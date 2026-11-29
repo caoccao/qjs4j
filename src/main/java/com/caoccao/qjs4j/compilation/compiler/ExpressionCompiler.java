@@ -86,48 +86,4 @@ final class ExpressionCompiler {
         compile(compilerContext, key);
         compilerContext.emitter.emitOpcode(Opcode.TO_PROPKEY);
     }
-
-    /**
-     * Extract the actual assignment target from an element, unwrapping default values.
-     */
-    private static Expression getAssignmentTarget(Expression element) {
-        if (element == null) {
-            return null;
-        }
-        if (element instanceof AssignmentExpression assignExpr
-                && assignExpr.getOperator() == AssignmentOperator.ASSIGN) {
-            return assignExpr.getLeft();
-        }
-        return element;
-    }
-
-    /**
-     * Pre-evaluate the LHS of a destructuring assignment element before calling FOR_OF_NEXT. Per spec
-     * (IteratorDestructuringAssignmentEvaluation step 1a): if the target is not a pattern, evaluate it first to get the
-     * reference. Returns the number of values pushed on the stack (the depth for FOR_OF_NEXT).
-     */
-    static int preEvaluateAssignmentTarget(CompilerContext compilerContext, Expression element) {
-        Expression target = getAssignmentTarget(element);
-        if (target == null) {
-            return 0; // hole
-        }
-        if (target instanceof MemberExpression memberExpr && !memberExpr.isOptional()) {
-            if (memberExpr.getObject().isSuperIdentifier()) {
-                // Pre-evaluate super reference: this, superObj, key
-                MemberExpressionCompiler.emitSuperPropertyReference(compilerContext, memberExpr);
-                return 3; // this, superObj, key on stack
-            }
-            // Pre-evaluate the object
-            compile(compilerContext, memberExpr.getObject());
-            if (memberExpr.isComputed()) {
-                // Pre-evaluate the computed key
-                compile(compilerContext, memberExpr.getProperty());
-                return 2; // obj + key on stack
-            }
-            return 1; // obj on stack
-        }
-        // Identifiers and nested patterns: no pre-evaluation needed
-        return 0;
-    }
-
 }

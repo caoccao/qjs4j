@@ -32,9 +32,8 @@ final class WhileStatementCompiler {
         StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
 
         int loopStart = emitter.currentOffset();
-        LoopContext loop = compilerContext.loopManager.createLoopContext(loopStart,
+        LoopContext loop = compilerContext.loopManager.enterLoop(loopStart,
                 compilerContext.scopeManager.getScopeDepth(), compilerContext.scopeManager.getScopeDepth());
-        compilerContext.loopManager.pushLoop(loop);
 
         boolean testAfterBody = statement instanceof DoWhileStatement;
         if (testAfterBody) {

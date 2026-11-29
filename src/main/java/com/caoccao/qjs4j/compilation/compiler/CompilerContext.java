@@ -33,8 +33,7 @@ import java.util.*;
  */
 final class CompilerContext {
     // Finally management
-    final Deque<List<Integer>> activeFinallyGosubPatches;
-    final Deque<Integer> activeFinallyNipCatchCounts;
+    final Deque<TryStatementCompiler.FinallyHandler> activeFinallyHandlers;
     // Annex B
     final Set<String> annexBFunctionNames;
     final Map<String, Integer> annexBFunctionScopeLocals;
@@ -124,8 +123,7 @@ final class CompilerContext {
     CompilerContext(boolean inheritedStrictMode, CaptureResolver parentCaptureResolver, JSContext context) {
         this.scopeManager = new ScopeManager();
 
-        this.activeFinallyGosubPatches = new ArrayDeque<>();
-        this.activeFinallyNipCatchCounts = new ArrayDeque<>();
+        this.activeFinallyHandlers = new ArrayDeque<>();
         this.annexBFunctionNames = new HashSet<>();
         this.annexBFunctionScopeLocals = new HashMap<>();
         this.captureResolver = new CaptureResolver(parentCaptureResolver, scopeManager::findBindingInScopes);
@@ -201,22 +199,26 @@ final class CompilerContext {
         return emitter.build(localCount, localNames);
     }
 
-    BytecodeCompiler newFunctionCompiler(SourceLocation location) {
-        BytecodeCompiler nested = newNestedCompiler(strictMode, privateSymbols);
-        CompilerContext child = nested.context();
-        child.mayContainDirectEval = mayContainDirectEval && sourceMayContainDirectEval(extractSourceCode(location));
-        FunctionExpressionCompiler.inheritVisibleWithObjectBindings(this, child);
-        return nested;
+    Bytecode finishInitializerScope() {
+        int localCount = scopeManager.currentScope().getLocalCount();
+        scopeManager.exitScope();
+        return emitter.build(localCount);
     }
 
-    BytecodeCompiler newNestedCompiler(boolean strict, Map<String, JSSymbol> symbols) {
-        BytecodeCompiler nested = new BytecodeCompiler(strict, captureResolver, context);
-        CompilerContext child = nested.context();
+    CompilerContext newFunctionContext(SourceLocation location) {
+        CompilerContext child = newNestedContext(strictMode, privateSymbols);
+        child.mayContainDirectEval = mayContainDirectEval && sourceMayContainDirectEval(extractSourceCode(location));
+        FunctionExpressionCompiler.inheritVisibleWithObjectBindings(this, child);
+        return child;
+    }
+
+    CompilerContext newNestedContext(boolean strict, Map<String, JSSymbol> symbols) {
+        CompilerContext child = new CompilerContext(strict, captureResolver, context);
         child.sourceCode = sourceCode;
         child.mayContainDirectEval = mayContainDirectEval;
         child.nonDeletableGlobalBindings.addAll(nonDeletableGlobalBindings);
         child.privateSymbols = symbols;
-        return nested;
+        return child;
     }
 
     void popState() {

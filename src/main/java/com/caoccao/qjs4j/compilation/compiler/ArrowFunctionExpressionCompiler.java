@@ -23,8 +23,6 @@ import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.Bytecode;
 import com.caoccao.qjs4j.vm.Opcode;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -38,8 +36,7 @@ final class ArrowFunctionExpressionCompiler {
     static void compile(CompilerContext compilerContext, ArrowFunctionExpression arrowExpr) {
         // Create a new compiler for the function body
         // Arrow functions inherit strict mode from parent (QuickJS behavior)
-        BytecodeCompiler functionCompiler = compilerContext.newFunctionCompiler(arrowExpr.getLocation());
-        CompilerContext functionContext = functionCompiler.context();
+        CompilerContext functionContext = compilerContext.newFunctionContext(arrowExpr.getLocation());
 
         // Enter function scope and add parameters as locals
         functionContext.enterFunctionScope(arrowExpr.isAsync(), false);
@@ -75,9 +72,7 @@ final class ArrowFunctionExpressionCompiler {
                 && arrowExpr.getDefaults() != null && !functionContext.hasEnclosingArgumentsBinding
                 && !hasArgumentsParameterBinding;
 
-        List<Integer> parameterSlotIndexes = new ArrayList<>();
-        List<int[]> destructuringParams = FunctionExpressionCompiler.declareParameters(arrowExpr.getParams(),
-                functionContext, parameterSlotIndexes);
+        FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, arrowExpr.getParams());
 
         // For top-level arrows with parameter expressions, keep a local slot for dynamically
         // declared `arguments` from direct eval in parameter initializers.
@@ -88,8 +83,7 @@ final class ArrowFunctionExpressionCompiler {
             functionContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, argumentsLocalIndex);
         }
 
-        FunctionExpressionCompiler.initializeParameters(compilerContext, functionCompiler, arrowExpr,
-                parameterSlotIndexes, destructuringParams, false);
+        parameters.initialize(arrowExpr, false);
 
         boolean enteredBodyScope = false;
         CompilerScope savedVarDeclarationScopeOverride = functionContext.varDeclarationScopeOverride;
@@ -155,7 +149,7 @@ final class ArrowFunctionExpressionCompiler {
         // Prototype chain will be initialized when the function is loaded
         // during bytecode execution (see FCLOSURE opcode handler)
 
-        functionCompiler.context().captureResolver.initializeTemplate(function);
+        functionContext.captureResolver.initializeTemplate(function);
         // Emit FCLOSURE opcode with function in constant pool
         compilerContext.emitter.emitOpcodeConstant(Opcode.FCLOSURE, function);
     }

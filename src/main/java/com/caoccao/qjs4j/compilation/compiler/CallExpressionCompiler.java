@@ -37,7 +37,7 @@ final class CallExpressionCompiler {
 
     private static void compileCall(CompilerContext compilerContext, CallExpression callExpr) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        boolean hasSpread = callExpr.getArguments().stream().anyMatch(arg -> arg instanceof SpreadElement);
+        boolean hasSpread = callExpr.hasSpreadArgument();
         if (callExpr.getCallee() instanceof Identifier calleeId && JSKeyword.SUPER.equals(calleeId.getName())) {
             if (hasSpread) {
                 compilerContext.emitTailCalls = false;
@@ -51,79 +51,58 @@ final class CallExpressionCompiler {
             emitPendingPostSuperInitialization(compilerContext);
             return;
         }
+        boolean tail = compilerContext.emitTailCalls;
+        compilerContext.emitTailCalls = false;
+        if (callExpr.isDirectEvalCall()) {
+            compilerContext.compileExpression(callExpr.getCallee());
+            emitArguments(compilerContext, callExpr, hasSpread);
+            if (hasSpread) {
+                emitter.emitIntOperand(Opcode.APPLY_EVAL, 0);
+            } else {
+                emitCallSourcePosition(compilerContext, callExpr);
+                emitter.emitOpcode(Opcode.EVAL);
+                emitter.emitU16(callExpr.getArguments().size());
+                int flags = tail ? 1 : 0;
+                if (compilerContext.inClassFieldInitializer || compilerContext.classFieldEvalContext) {
+                    flags |= 2;
+                }
+                emitter.emitU16(flags);
+            }
+            return;
+        }
+        boolean memberCall = callExpr.getCallee() instanceof MemberExpression;
+        if (callExpr.getCallee() instanceof MemberExpression member) {
+            emitMemberCalleeWithReceiver(compilerContext, member, callExpr.isPartOfOptionalChain());
+            if (callExpr.isOptional()) {
+                OptionalChainCompiler.emitOptionalChainTest(compilerContext, 2);
+            }
+        } else {
+            emitCalleeWithReceiver(compilerContext, callExpr);
+        }
+        // APPLY expects receiver, function. Ordinary CALL expects function, receiver.
+        if (memberCall != hasSpread) {
+            emitter.emitOpcode(Opcode.SWAP);
+        }
+        emitArguments(compilerContext, callExpr, hasSpread);
+        emitCallSourcePosition(compilerContext, callExpr);
         if (hasSpread) {
-            compileCallExpressionWithSpread(compilerContext, callExpr);
+            emitter.emitIntOperand(Opcode.APPLY, 0);
         } else {
-            compileCallExpressionRegular(compilerContext, callExpr);
+            Opcode op = memberCall
+                    ? (tail ? Opcode.TAIL_CALL_METHOD : Opcode.CALL_METHOD)
+                    : (tail ? Opcode.TAIL_CALL : Opcode.CALL);
+            emitter.emitOpcodeU16(op, callExpr.getArguments().size());
         }
     }
 
-    private static void compileCallExpressionRegular(CompilerContext compilerContext, CallExpression callExpr) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        boolean isTailCall = compilerContext.emitTailCalls;
-        compilerContext.emitTailCalls = false;
-
-        if (callExpr.isDirectEvalCall()) {
-            compilerContext.compileExpression(callExpr.getCallee());
-            for (Expression arg : callExpr.getArguments()) {
-                compilerContext.compileExpression(arg);
-            }
-            emitCallSourcePosition(compilerContext, callExpr);
-            emitter.emitOpcode(Opcode.EVAL);
-            emitter.emitU16(callExpr.getArguments().size());
-            int evalFlags = isTailCall ? 1 : 0;
-            if (compilerContext.inClassFieldInitializer || compilerContext.classFieldEvalContext) {
-                evalFlags |= 2;
-            }
-            emitter.emitU16(evalFlags);
-            return;
-        }
-
-        Opcode callOpcode;
-        if (callExpr.getCallee() instanceof MemberExpression memberExpr) {
-            // Stack: -> receiver function -> function receiver
-            emitMemberCalleeWithReceiver(compilerContext, memberExpr, callExpr.isPartOfOptionalChain());
-            if (callExpr.isOptional()) {
-                OptionalChainCompiler.emitOptionalChainTest(compilerContext, 2);
-            }
-            emitter.emitOpcode(Opcode.SWAP);
-            callOpcode = isTailCall ? Opcode.TAIL_CALL_METHOD : Opcode.CALL_METHOD;
+    static void emitArguments(CompilerContext ctx, InvocationExpression invocation, boolean spread) {
+        if (spread) {
+            ArrayExpressionCompiler.emitArray(ctx, invocation.getArguments());
         } else {
-            // Stack: -> function receiver
-            emitCalleeWithReceiver(compilerContext, callExpr);
-            callOpcode = isTailCall ? Opcode.TAIL_CALL : Opcode.CALL;
-        }
-        for (Expression arg : callExpr.getArguments()) {
-            compilerContext.compileExpression(arg);
-        }
-        emitCallSourcePosition(compilerContext, callExpr);
-        emitter.emitOpcodeU16(callOpcode, callExpr.getArguments().size());
-    }
-
-    private static void compileCallExpressionWithSpread(CompilerContext compilerContext, CallExpression callExpr) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        compilerContext.emitTailCalls = false;
-        if (callExpr.isDirectEvalCall()) {
-            compilerContext.compileExpression(callExpr.getCallee());
-            ArrayExpressionCompiler.emitArray(compilerContext, callExpr.getArguments());
-            emitter.emitIntOperand(Opcode.APPLY_EVAL, 0);
-            return;
-        }
-        if (callExpr.getCallee() instanceof MemberExpression memberExpr) {
-            // Stack: -> receiver function
-            emitMemberCalleeWithReceiver(compilerContext, memberExpr, callExpr.isPartOfOptionalChain());
-            if (callExpr.isOptional()) {
-                OptionalChainCompiler.emitOptionalChainTest(compilerContext, 2);
+            for (Expression argument : invocation.getArguments()) {
+                ctx.compileExpression(argument);
             }
-        } else {
-            // Stack: -> function receiver -> receiver function
-            emitCalleeWithReceiver(compilerContext, callExpr);
-            emitter.emitOpcode(Opcode.SWAP);
         }
-
-        ArrayExpressionCompiler.emitArray(compilerContext, callExpr.getArguments());
-        emitCallSourcePosition(compilerContext, callExpr);
-        emitter.emitIntOperand(Opcode.APPLY, 0);
     }
 
     /**
@@ -132,10 +111,9 @@ final class CallExpressionCompiler {
     private static void emitCalleeWithReceiver(CompilerContext compilerContext, CallExpression callExpr) {
         BytecodeEmitter emitter = compilerContext.emitter;
         if (callExpr.getCallee() instanceof Identifier calleeId
-                && (compilerContext.withObjectManager.hasActiveWithObject()
-                        || !compilerContext.withObjectManager.getInheritedBindingNames().isEmpty())) {
+                && (compilerContext.withObjectManager.hasVisibleWithObject())) {
             // Inside `with`, the receiver is the with object the name resolved on.
-            IdentifierCompiler.emitWithAwareIdentifierLookupForCall(compilerContext, calleeId.getName());
+            WithBindingCompiler.CALL.emitLookup(compilerContext, calleeId.getName());
             if (callExpr.isOptional()) {
                 emitter.emitOpcode(Opcode.SWAP);
                 OptionalChainCompiler.emitOptionalChainTest(compilerContext, 2);
@@ -188,20 +166,11 @@ final class CallExpressionCompiler {
             MemberExpressionCompiler.emitGetSuperValue(compilerContext, memberExpr, true);
         } else if (memberExpr.isPartOfOptionalChain() && !callIsPartOfOptionalChain) {
             OptionalChainCompiler.compileOptionalChain(compilerContext,
-                    () -> emitMemberLinkWithReceiver(compilerContext, memberExpr),
+                    () -> MemberExpressionCompiler.compileLink(compilerContext, memberExpr, true),
                     () -> compilerContext.emitter.emitOpcode(Opcode.UNDEFINED));
         } else {
-            emitMemberLinkWithReceiver(compilerContext, memberExpr);
+            MemberExpressionCompiler.compileLink(compilerContext, memberExpr, true);
         }
-    }
-
-    private static void emitMemberLinkWithReceiver(CompilerContext compilerContext, MemberExpression memberExpr) {
-        // Stack: -> object -> object function
-        OptionalChainCompiler.compileOptionalChainLinkTarget(compilerContext, memberExpr, memberExpr.getObject());
-        if (memberExpr.isOptional()) {
-            OptionalChainCompiler.emitOptionalChainTest(compilerContext, 1);
-        }
-        MemberExpressionCompiler.emitPropertyAccess(compilerContext, memberExpr, true);
     }
 
     private static void emitPendingPostSuperInitialization(CompilerContext compilerContext) {

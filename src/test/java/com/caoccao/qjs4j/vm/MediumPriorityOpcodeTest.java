@@ -26,6 +26,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class MediumPriorityOpcodeTest extends OpcodeTest {
 
+    private BytecodeEmitter computedClass(String name, JSNativeFunction constructor, boolean derived) {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitPushConstant(new JSString(name));
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        emitter.emitPushConstant(constructor);
+        emitter.emitOpcodeAtom(Opcode.DEFINE_CLASS_COMPUTED, "FallbackClass");
+        emitter.emitU8(derived ? 1 : 0);
+        emitter.emitOpcode(Opcode.RETURN);
+        return emitter;
+    }
+
     @Test
     public void testCopyDataProperties() {
         JSObject target = context.createJSObject();
@@ -72,13 +83,7 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
         JSNativeFunction constructor = new JSNativeFunction(context, "old", 0,
                 (ctx, thisArg, args) -> JSUndefined.INSTANCE);
 
-        BytecodeEmitter emitter = new BytecodeEmitter();
-        emitter.emitPushConstant(new JSString("DynamicClass"));
-        emitter.emitOpcode(Opcode.UNDEFINED);
-        emitter.emitPushConstant(constructor);
-        emitter.emitOpcodeAtom(Opcode.DEFINE_CLASS_COMPUTED, "FallbackClass");
-        emitter.emitU8(0);
-        emitter.emitOpcode(Opcode.RETURN);
+        BytecodeEmitter emitter = computedClass("DynamicClass", constructor, false);
 
         JSValue classCtorValue = execute(emitter, 0);
         assertThat(classCtorValue).isSameAs(constructor);
@@ -87,13 +92,7 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
         assertStringValue(classCtor.get("name"), "DynamicClass");
         assertThat(classCtor.get("prototype")).isInstanceOf(JSObject.class);
 
-        BytecodeEmitter fallbackEmitter = new BytecodeEmitter();
-        fallbackEmitter.emitPushConstant(new JSString(""));
-        fallbackEmitter.emitOpcode(Opcode.UNDEFINED);
-        fallbackEmitter.emitPushConstant(constructor);
-        fallbackEmitter.emitOpcodeAtom(Opcode.DEFINE_CLASS_COMPUTED, "FallbackClass");
-        fallbackEmitter.emitU8(0);
-        fallbackEmitter.emitOpcode(Opcode.RETURN);
+        BytecodeEmitter fallbackEmitter = computedClass("", constructor, false);
 
         JSValue fallbackCtor = execute(fallbackEmitter, 0);
         assertThat(fallbackCtor).isSameAs(constructor);
@@ -128,13 +127,7 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
     public void testDefineClassComputedRejectsUndefinedHeritage() {
         JSNativeFunction constructor = new JSNativeFunction(context, "old", 0,
                 (ctx, thisArg, args) -> JSUndefined.INSTANCE);
-        BytecodeEmitter emitter = new BytecodeEmitter();
-        emitter.emitPushConstant(new JSString("DynamicClass"));
-        emitter.emitOpcode(Opcode.UNDEFINED);
-        emitter.emitPushConstant(constructor);
-        emitter.emitOpcodeAtom(Opcode.DEFINE_CLASS_COMPUTED, "FallbackClass");
-        emitter.emitU8(1);
-        emitter.emitOpcode(Opcode.RETURN);
+        BytecodeEmitter emitter = computedClass("DynamicClass", constructor, true);
 
         assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSVirtualMachineException.class)
                 .hasMessageContaining("parent class must be constructor");

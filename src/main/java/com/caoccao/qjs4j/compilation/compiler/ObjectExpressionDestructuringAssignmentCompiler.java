@@ -76,7 +76,7 @@ final class ObjectExpressionDestructuringAssignmentCompiler {
                 compilerContext.emitter.emitPutLocal(propertyKeyLocalIndex);
             }
 
-            int targetDepth = ExpressionCompiler.preEvaluateAssignmentTarget(compilerContext, property.getValue());
+            int targetDepth = ExpressionDestructuringAssignmentCompiler.prepare(compilerContext, property.getValue());
 
             compilerContext.emitter.emitGetLocal(sourceLocalIndex);
             String atom = ObjectDestructuringCompiler.prepareRead(compilerContext, property, propertyKeyLocalIndex);

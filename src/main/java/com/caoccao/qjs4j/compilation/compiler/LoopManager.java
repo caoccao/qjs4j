@@ -35,10 +35,12 @@ final class LoopManager implements Iterable<LoopContext> {
         this.pendingLabel = null;
     }
 
-    LoopContext createLoopContext(int startOffset, int breakScopeDepth, int continueScopeDepth) {
+    LoopContext enterLoop(int startOffset, int breakScopeDepth, int continueScopeDepth) {
         String label = pendingLabel;
         pendingLabel = null;
-        return new LoopContext(startOffset, breakScopeDepth, continueScopeDepth, label);
+        LoopContext loop = new LoopContext(startOffset, breakScopeDepth, continueScopeDepth, label);
+        pushLoop(loop);
+        return loop;
     }
 
     boolean hasActiveIteratorLoops() {

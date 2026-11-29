@@ -69,7 +69,7 @@ final class StatementCompiler {
         } else if (stmt instanceof FunctionDeclaration funcDecl) {
             FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
         } else if (stmt instanceof ClassDeclaration classDecl) {
-            ClassDeclarationCompiler.compile(compilerContext, classDecl);
+            ClassExpressionCompiler.compile(compilerContext, classDecl);
         } else if (stmt instanceof LabeledStatement labeledStmt) {
             LabeledStatementCompiler.compile(compilerContext, labeledStmt);
         }
@@ -127,10 +127,7 @@ final class StatementCompiler {
 
     private static void initializeLexicalBinding(CompilerContext compilerContext, String name, boolean immutable) {
         var scope = compilerContext.scopeManager.currentScope();
-        Integer index = scope.getLocal(name);
-        if (index == null) {
-            index = scope.declareLocal(name);
-        }
+        int index = scope.declareLocal(name);
         if (immutable) {
             scope.markConstLocal(name);
         }
@@ -138,10 +135,12 @@ final class StatementCompiler {
         compilerContext.tdzLocals.add(name);
     }
 
-    static void predeclareLexicalBindings(CompilerContext compilerContext, List<Statement> statements,
+    static boolean predeclareLexicalBindings(CompilerContext compilerContext, List<Statement> statements,
             boolean includeFunctions) {
+        boolean hasUsing = false;
         for (Statement statement : statements) {
             if (statement instanceof VariableDeclaration declaration && declaration.getKind() != VariableKind.VAR) {
+                hasUsing |= declaration.getKind().isUsing();
                 boolean immutable = declaration.getKind().isImmutable();
                 for (VariableDeclarator declarator : declaration.getDeclarations()) {
                     if (declarator.getId() instanceof Identifier identifier) {
@@ -149,7 +148,7 @@ final class StatementCompiler {
                         continue;
                     }
                     Set<String> names = new HashSet<>();
-                    CompilerAnalysis.collectPatternBindingNames(declarator.getId(), names);
+                    declarator.collectBoundNames(names);
                     for (String name : names) {
                         initializeLexicalBinding(compilerContext, name, immutable);
                     }
@@ -163,5 +162,6 @@ final class StatementCompiler {
                 }
             }
         }
+        return hasUsing;
     }
 }

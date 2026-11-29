@@ -84,10 +84,9 @@ final class SwitchStatementCompiler {
         // Jump to default or end
         int jumpToDefault = compilerContext.emitter.emitJump(Opcode.GOTO);
 
-        LoopContext loop = compilerContext.loopManager.createLoopContext(compilerContext.emitter.currentOffset(),
+        LoopContext loop = compilerContext.loopManager.enterLoop(compilerContext.emitter.currentOffset(),
                 compilerContext.scopeManager.getScopeDepth(), compilerContext.scopeManager.getScopeDepth());
         loop.isSwitchStatement = true;
-        compilerContext.loopManager.pushLoop(loop);
 
         int defaultBodyStart = -1;
         for (int i = 0; i < switchStmt.getCases().size(); i++) {

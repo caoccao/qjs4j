@@ -109,9 +109,7 @@ final class OptionalChainCompiler {
         emitter.emitOpcode(Opcode.DUP);
         emitter.emitOpcode(Opcode.IS_UNDEFINED_OR_NULL);
         int jumpToNext = emitter.emitJump(Opcode.IF_FALSE);
-        for (int i = 0; i < dropCount; i++) {
-            emitter.emitOpcode(Opcode.DROP);
-        }
+        emitter.emitDrops(dropCount);
         emitter.emitOpcode(Opcode.UNDEFINED);
         compilerContext.optionalChainJumps.add(emitter.emitJump(Opcode.GOTO));
         emitter.patchJumpToHere(jumpToNext);

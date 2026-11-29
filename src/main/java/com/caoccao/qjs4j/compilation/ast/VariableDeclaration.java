@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
+import java.util.Collection;
+
 import java.util.List;
 
 /**
@@ -29,6 +31,13 @@ public final class VariableDeclaration extends Statement {
         super(location);
         this.declarations = declarations;
         this.kind = kind;
+    }
+
+    /** Append the BoundNames of this declaration in source order. */
+    public void collectBoundNames(Collection<String> names) {
+        for (VariableDeclarator declarator : declarations) {
+            declarator.collectBoundNames(names);
+        }
     }
 
     @Override
@@ -48,5 +57,4 @@ public final class VariableDeclaration extends Statement {
     public VariableKind getKind() {
         return kind;
     }
-
 }

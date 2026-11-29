@@ -37,15 +37,19 @@ public class AsyncGeneratorPrototypeTest extends BaseJavetTest {
         assertThat(context.hasPendingException()).isFalse();
     }
 
+    private void assertSuspendedStart(JSAsyncGenerator generator) {
+        assertThat(generator).isNotNull();
+        assertThat(generator.toString()).isEqualTo("[object AsyncGenerator]");
+        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.SUSPENDED_START);
+    }
+
     @Test
     public void testCreateDelayedGenerator() {
         // Test creating a delayed generator with some values
         JSValue[] values = {new JSNumber(1), new JSNumber(2), new JSNumber(3)};
         JSAsyncGenerator generator = AsyncGeneratorPrototype.createDelayedGenerator(context, values);
 
-        assertThat(generator).isNotNull();
-        assertThat(generator.toString()).isEqualTo("[object AsyncGenerator]");
-        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.SUSPENDED_START);
+        assertSuspendedStart(generator);
     }
 
     @Test
@@ -60,9 +64,7 @@ public class AsyncGeneratorPrototypeTest extends BaseJavetTest {
         JSPromise[] promises = {promise1, promise2};
         JSAsyncGenerator generator = AsyncGeneratorPrototype.createFromPromises(context, promises);
 
-        assertThat(generator).isNotNull();
-        assertThat(generator.toString()).isEqualTo("[object AsyncGenerator]");
-        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.SUSPENDED_START);
+        assertSuspendedStart(generator);
     }
 
     @Test
@@ -71,9 +73,7 @@ public class AsyncGeneratorPrototypeTest extends BaseJavetTest {
         JSValue[] values = {new JSString("hello"), new JSString("world")};
         JSAsyncGenerator generator = AsyncGeneratorPrototype.createFromValues(context, values);
 
-        assertThat(generator).isNotNull();
-        assertThat(generator.toString()).isEqualTo("[object AsyncGenerator]");
-        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.SUSPENDED_START);
+        assertSuspendedStart(generator);
     }
 
     @Test

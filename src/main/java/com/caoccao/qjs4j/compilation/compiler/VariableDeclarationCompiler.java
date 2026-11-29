@@ -37,7 +37,7 @@ final class VariableDeclarationCompiler {
                 && !compilerContext.inGlobalScope && !compilerContext.varInGlobalProgram) {
             for (VariableDeclarator declarator : varDecl.getDeclarations()) {
                 Set<String> bindingNames = new HashSet<>();
-                CompilerAnalysis.collectPatternBindingNames(declarator.getId(), bindingNames);
+                declarator.collectBoundNames(bindingNames);
                 for (String bindingName : bindingNames) {
                     if (varDecl.getKind() == VariableKind.CONST || isUsingDeclaration) {
                         compilerContext.scopeManager.currentScope().declareConstLocal(bindingName);
@@ -55,8 +55,7 @@ final class VariableDeclarationCompiler {
         }
         for (VariableDeclarator declarator : varDecl.getDeclarations()) {
             if ((compilerContext.inGlobalScope || compilerContext.varInGlobalProgram) && !compilerContext.evalMode) {
-                CompilerAnalysis.collectPatternBindingNames(declarator.getId(),
-                        compilerContext.nonDeletableGlobalBindings);
+                declarator.collectBoundNames(compilerContext.nonDeletableGlobalBindings);
             }
             if (isUsingDeclaration) {
                 if (declarator.getInit() == null) {

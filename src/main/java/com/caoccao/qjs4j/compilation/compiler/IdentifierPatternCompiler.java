@@ -66,10 +66,7 @@ final class IdentifierPatternCompiler {
             if (compilerContext.useExistingBindingInParentScopes
                     && compilerContext.varDeclarationScopeOverride != null) {
                 CompilerScope varDeclarationScope = compilerContext.varDeclarationScopeOverride;
-                localIndex = varDeclarationScope.getLocal(varName);
-                if (localIndex == null) {
-                    localIndex = varDeclarationScope.declareLocal(varName);
-                }
+                localIndex = varDeclarationScope.declareLocal(varName);
             } else if (compilerContext.useExistingBindingInParentScopes) {
                 localIndex = compilerContext.scopeManager.findLocalInScopes(varName);
                 if (localIndex == null) {
@@ -78,10 +75,7 @@ final class IdentifierPatternCompiler {
             } else {
                 // let/const declarations are lexical. They should resolve only against
                 // the current scope so block bindings shadow outer bindings.
-                localIndex = compilerContext.scopeManager.currentScope().getLocal(varName);
-                if (localIndex == null) {
-                    localIndex = compilerContext.scopeManager.currentScope().declareLocal(varName);
-                }
+                localIndex = compilerContext.scopeManager.currentScope().declareLocal(varName);
             }
             emitter.emitPutLocal(localIndex);
         }

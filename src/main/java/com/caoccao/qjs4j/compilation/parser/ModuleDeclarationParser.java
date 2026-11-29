@@ -88,7 +88,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
 
             if (tokens.match(TokenType.CLASS)) {
                 // export default class { ... } — infer name "default" per spec
-                ClassExpression classExpr = parserContext.functions.parseClassExpression();
+                ClassExpression classExpr = parserContext.classes().parseClassExpression();
                 String className = classExpr.getId() != null ? classExpr.getId().getName() : null;
                 if (classExpr.getId() == null) {
                     classExpr = new ClassExpression(new Identifier(JSKeyword.DEFAULT, classExpr.getLocation()),
@@ -154,7 +154,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
             return decl;
         }
         if (tokens.match(TokenType.CLASS)) {
-            Statement decl = parserContext.functions.parseClassDeclaration();
+            Statement decl = parserContext.classes().parseClassDeclaration();
             collectDeclaredNames(decl);
             return decl;
         }

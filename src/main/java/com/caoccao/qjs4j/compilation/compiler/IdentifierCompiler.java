@@ -19,10 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSKeyword;
-import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.vm.Opcode;
-
-import java.util.List;
 
 /**
  * Handles compilation of identifier expressions and with-scope-aware identifier resolution for reads, calls, and
@@ -66,7 +63,7 @@ final class IdentifierCompiler {
         }
 
         if (compilerContext.withObjectManager.hasActiveWithObject()) {
-            emitWithAwareIdentifierLookup(compilerContext, name);
+            WithBindingCompiler.READ.emitLookup(compilerContext, name);
             return;
         }
 
@@ -102,20 +99,6 @@ final class IdentifierCompiler {
         }
     }
 
-    static void emitConstAssignmentErrorForCaptured(CompilerContext compilerContext, String name, int capturedIndex) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        emitter.emitIntOperand(Opcode.GET_VAR_REF_CHECK, capturedIndex);
-        emitter.emitOpcode(Opcode.DROP);
-        compilerContext.emitter.emitConstAssignmentError(name);
-    }
-
-    static void emitConstAssignmentErrorForLocal(CompilerContext compilerContext, String name, int localIndex) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        emitter.emitIntOperand(Opcode.GET_LOC_CHECK, localIndex);
-        emitter.emitOpcode(Opcode.DROP);
-        compilerContext.emitter.emitConstAssignmentError(name);
-    }
-
     /**
      * Emit the Annex B.3.3 var store at the function declaration's source position. This copies the block-scoped
      * function value to the enclosing var-scope binding. Per spec, this happens when the FunctionDeclaration is
@@ -140,7 +123,7 @@ final class IdentifierCompiler {
         }
     }
 
-    private static void emitIdentifierLookupWithoutWith(CompilerContext compilerContext, String name) {
+    static void emitIdentifierLookupWithoutWith(CompilerContext compilerContext, String name) {
 
         // Always check local scopes first, even in global scope (for nested blocks/loops)
         // This must happen BEFORE the 'arguments' special handling so that
@@ -166,208 +149,16 @@ final class IdentifierCompiler {
             return;
         }
 
-        if (emitInheritedWithAwareIdentifierLookup(compilerContext, name)) {
+        if (!compilerContext.withObjectManager.getInheritedBindingNames().isEmpty()) {
+            WithBindingCompiler.READ.emitInheritedLookup(compilerContext, name);
             return;
         }
 
         emitCapturedOrGlobalIdentifierLookup(compilerContext, name, Opcode.GET_VAR);
     }
 
-    static void emitInheritedWithAwareDeleteIdentifier(CompilerContext compilerContext, String name,
-            List<String> withBindingNames, int withDepth) {
-        emitInheritedWithAwareDeleteIdentifier(compilerContext, name, withBindingNames, withDepth, false);
-    }
-
-    static void emitInheritedWithAwareDeleteIdentifier(CompilerContext compilerContext, String name,
-            List<String> withBindingNames, int withDepth, boolean fallbackToFalse) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        if (withDepth >= withBindingNames.size()) {
-            if (fallbackToFalse) {
-                emitter.emitOpcode(Opcode.PUSH_FALSE);
-            } else {
-                emitter.emitOpcodeAtom(Opcode.DELETE_VAR, name);
-            }
-            return;
-        }
-
-        if (!emitInheritedWithObject(compilerContext, withBindingNames.get(withDepth))) {
-            emitInheritedWithAwareDeleteIdentifier(compilerContext, name, withBindingNames, withDepth + 1,
-                    fallbackToFalse);
-            return;
-        }
-
-        emitWithObjectDelete(compilerContext, name, () -> emitInheritedWithAwareDeleteIdentifier(compilerContext, name,
-                withBindingNames, withDepth + 1, fallbackToFalse));
-    }
-
-    private static boolean emitInheritedWithAwareIdentifierLookup(CompilerContext compilerContext, String name) {
-        if (compilerContext.withObjectManager.getInheritedBindingNames().isEmpty()) {
-            return false;
-        }
-        emitInheritedWithAwareIdentifierLookup(compilerContext, name,
-                compilerContext.withObjectManager.getInheritedBindingNames(), 0, false);
-        return true;
-    }
-
-    private static void emitInheritedWithAwareIdentifierLookup(CompilerContext compilerContext, String name,
-            List<String> withBindingNames, int withDepth, boolean forCall) {
-        if (withDepth >= withBindingNames.size()) {
-            emitCapturedOrGlobalIdentifierLookup(compilerContext, name, Opcode.GET_VAR);
-            if (forCall) {
-                compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-            }
-            return;
-        }
-
-        if (!emitInheritedWithObject(compilerContext, withBindingNames.get(withDepth))) {
-            emitInheritedWithAwareIdentifierLookup(compilerContext, name, withBindingNames, withDepth + 1, forCall);
-            return;
-        }
-
-        emitWithObjectLookup(compilerContext, name, forCall,
-                () -> emitInheritedWithAwareIdentifierLookup(compilerContext, name, withBindingNames, withDepth + 1,
-                        forCall));
-    }
-
-    /**
-     * Load a captured with-object, or report that its binding is unavailable.
-     */
-    static boolean emitInheritedWithObject(CompilerContext compilerContext, String bindingName) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(bindingName);
-        if (localIndex != null) {
-            emitter.emitGetLocal(localIndex);
-            return true;
-        }
-        Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(bindingName);
-        if (capturedIndex != null) {
-            emitter.emitIntOperand(Opcode.GET_VAR_REF, capturedIndex);
-            return true;
-        }
-        return false;
-    }
-
-    /** A local in its temporal dead zone must throw even when read by typeof. */
     static void emitLocalRead(CompilerContext compilerContext, String name, int index) {
         Opcode opcode = compilerContext.tdzLocals.contains(name) ? Opcode.GET_LOC_CHECK : Opcode.GET_LOC;
         compilerContext.emitter.emitOpcodeU16(opcode, index);
-    }
-
-    static void emitWithAwareDeleteIdentifier(CompilerContext compilerContext, String name,
-            List<Integer> withObjectLocals, int withDepth) {
-        emitWithAwareDeleteIdentifier(compilerContext, name, withObjectLocals, withDepth, false);
-    }
-
-    static void emitWithAwareDeleteIdentifier(CompilerContext compilerContext, String name,
-            List<Integer> withObjectLocals, int withDepth, boolean fallbackToFalse) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        if (withDepth >= withObjectLocals.size()) {
-            if (fallbackToFalse) {
-                emitter.emitOpcode(Opcode.PUSH_FALSE);
-            } else {
-                emitter.emitOpcodeAtom(Opcode.DELETE_VAR, name);
-            }
-            return;
-        }
-
-        int withObjectLocalIndex = withObjectLocals.get(withDepth);
-        // Load with-object and check if it has the property
-        emitter.emitGetLocal(withObjectLocalIndex);
-        emitWithObjectDelete(compilerContext, name, () -> emitWithAwareDeleteIdentifier(compilerContext, name,
-                withObjectLocals, withDepth + 1, fallbackToFalse));
-    }
-
-    private static void emitWithAwareIdentifierLookup(CompilerContext compilerContext, String name) {
-        List<Integer> withObjectLocals = compilerContext.withObjectManager.getActiveLocals();
-        emitWithAwareIdentifierLookup(compilerContext, name, withObjectLocals, 0, false);
-    }
-
-    private static void emitWithAwareIdentifierLookup(CompilerContext compilerContext, String name,
-            List<Integer> withObjectLocals, int withDepth, boolean forCall) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        if (withDepth >= withObjectLocals.size()) {
-            emitIdentifierLookupWithoutWith(compilerContext, name);
-            if (forCall) {
-                emitter.emitOpcode(Opcode.UNDEFINED);
-            }
-            return;
-        }
-
-        int withObjectLocalIndex = withObjectLocals.get(withDepth);
-        emitter.emitGetLocal(withObjectLocalIndex);
-        emitWithObjectLookup(compilerContext, name, forCall,
-                () -> emitWithAwareIdentifierLookup(compilerContext, name, withObjectLocals, withDepth + 1, forCall));
-    }
-
-    static void emitWithAwareIdentifierLookupForCall(CompilerContext compilerContext, String name) {
-        List<Integer> withObjectLocals = compilerContext.withObjectManager.getActiveLocals();
-        if (!withObjectLocals.isEmpty()) {
-            emitWithAwareIdentifierLookup(compilerContext, name, withObjectLocals, 0, true);
-            return;
-        }
-        if (!compilerContext.withObjectManager.getInheritedBindingNames().isEmpty()) {
-            emitInheritedWithAwareIdentifierLookup(compilerContext, name,
-                    compilerContext.withObjectManager.getInheritedBindingNames(), 0, true);
-            return;
-        }
-        emitIdentifierLookupWithoutWith(compilerContext, name);
-        compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-    }
-
-    /**
-     * Resolve a delete against the with-object already on the stack. Stack: withObject -> boolean. The fallback starts
-     * with the with-object removed.
-     */
-    private static void emitWithObjectDelete(CompilerContext compilerContext, String name, Runnable emitFallback) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        var fallback = WithBindingCompiler.emitHasBinding(compilerContext, name);
-        emitter.emitPushConstant(new JSString(name));
-        emitter.emitOpcode(Opcode.DELETE);
-        int end = emitter.emitJump(Opcode.GOTO);
-        fallback.begin(emitter);
-        emitFallback.run();
-        emitter.patchJumpToHere(end);
-    }
-
-    /**
-     * Resolve a read or call against the with-object already on the stack. Stack: withObject -> value (read), or value,
-     * withObject (call). GetBindingValue must repeat HasProperty after HasBinding and the unscopables check: proxy
-     * traps or getters may have removed the binding in between.
-     */
-    private static void emitWithObjectLookup(CompilerContext compilerContext, String name, boolean forCall,
-            Runnable emitFallback) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        var fallback = WithBindingCompiler.emitHasBinding(compilerContext, name);
-        int jumpToMissingBinding = WithBindingCompiler.emitHasPropertyTest(emitter, name);
-        emitWithPropertyLookup(compilerContext, name, forCall);
-        int jumpToEnd = emitter.emitJump(Opcode.GOTO);
-
-        emitter.patchJumpToHere(jumpToMissingBinding);
-        if (forCall && !compilerContext.strictMode) {
-            // Stack: withObject -> undefined, withObject (preserve the call receiver).
-            emitter.emitOpcode(Opcode.UNDEFINED);
-            emitter.emitOpcode(Opcode.SWAP);
-        } else {
-            emitter.emitOpcode(Opcode.DROP);
-            if (compilerContext.strictMode) {
-                emitter.emitThrowError(name + " is not defined", 5);
-            } else {
-                emitter.emitOpcode(Opcode.UNDEFINED);
-            }
-        }
-        int jumpToEndFromMissing = emitter.emitJump(Opcode.GOTO);
-
-        fallback.begin(emitter);
-        emitFallback.run();
-        emitter.patchJumpToHere(jumpToEnd);
-        emitter.patchJumpToHere(jumpToEndFromMissing);
-    }
-
-    private static void emitWithPropertyLookup(CompilerContext compilerContext, String name, boolean forCall) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        emitter.emitOpcodeAtom(forCall ? Opcode.GET_FIELD2 : Opcode.GET_FIELD, name);
-        if (forCall) {
-            emitter.emitOpcode(Opcode.SWAP);
-        }
     }
 }

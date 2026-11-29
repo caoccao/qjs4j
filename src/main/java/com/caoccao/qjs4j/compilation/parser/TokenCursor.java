@@ -98,6 +98,13 @@ final class TokenCursor {
         return new SourceLocation(currentToken.line(), currentToken.column(), currentToken.offset());
     }
 
+    boolean hasFunctionName() {
+        return switch (currentToken.type()) {
+            case IDENTIFIER, AWAIT, YIELD, LET -> true;
+            default -> false;
+        };
+    }
+
     boolean hasNewlineBefore() {
         return currentToken.line() > previousTokenLine;
     }

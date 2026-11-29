@@ -17,13 +17,9 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Opcode;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * Handles compilation of assignment expressions.
@@ -65,7 +61,7 @@ final class AssignmentExpressionCompiler {
         }
         if (left instanceof ArrayExpression arrayExpr) {
             emitter.emitOpcode(Opcode.DUP);
-            ArrayExpressionDestructuringAssignmentCompiler.compile(compilerContext, arrayExpr);
+            ArrayDestructuringCompiler.compile(compilerContext, arrayExpr);
         } else if (left instanceof ObjectExpression objExpr) {
             emitter.emitOpcode(Opcode.DUP);
             ObjectExpressionDestructuringAssignmentCompiler.compile(compilerContext, objExpr);
@@ -99,23 +95,12 @@ final class AssignmentExpressionCompiler {
      * Stack: value
      */
     private static void compileDirectBindingAssignment(CompilerContext compilerContext, AssignmentExpression assignExpr,
-            String name, Integer localIndex, Integer capturedIndex) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        AssignmentOperator operator = assignExpr.getOperator();
-        if (operator != AssignmentOperator.ASSIGN) {
-            if (localIndex != null) {
-                emitter.emitIntOperand(Opcode.GET_LOC_CHECK, localIndex);
-            } else {
-                emitter.emitIntOperand(Opcode.GET_VAR_REF_CHECK, capturedIndex);
-            }
+            String name, CaptureResolver.CaptureSource slot) {
+        if (assignExpr.getOperator() != AssignmentOperator.ASSIGN) {
+            slot.emitRead(compilerContext.emitter, true);
         }
         compileAssignmentValue(compilerContext, assignExpr, name);
-        if (localIndex != null) {
-            emitter.emitIntOperand(Opcode.SET_LOC_CHECK, localIndex);
-        } else {
-            emitter.emitOpcode(Opcode.DUP);
-            emitter.emitIntOperand(Opcode.PUT_VAR_REF_CHECK, capturedIndex);
-        }
+        slot.emitCheckedStore(compilerContext.emitter, true, true);
     }
 
     private static void compileIdentifierAssignmentExpression(CompilerContext compilerContext,
@@ -123,58 +108,29 @@ final class AssignmentExpressionCompiler {
         BytecodeEmitter emitter = compilerContext.emitter;
         String name = identifier.getName();
         AssignmentOperator operator = assignExpr.getOperator();
-        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
-        Integer capturedIndex = localIndex == null
-                ? compilerContext.captureResolver.resolveCapturedBindingIndex(name)
-                : null;
-        boolean isConstLocalBinding = localIndex != null && compilerContext.scopeManager.isLocalBindingConst(name);
-        boolean isConstCapturedBinding = capturedIndex != null
-                && compilerContext.captureResolver.isCapturedBindingImmutable(name);
-
-        boolean isFunctionNameLocal = localIndex != null
-                && compilerContext.scopeManager.isLocalBindingFunctionName(name);
-        boolean isFunctionNameCaptured = capturedIndex != null
-                && compilerContext.captureResolver.isCapturedBindingFunctionName(name);
-        if (isFunctionNameLocal || isFunctionNameCaptured) {
+        var slot = compilerContext.captureResolver.resolveSlot(name);
+        if (slot != null && slot.functionName()) {
             if (operator != AssignmentOperator.ASSIGN) {
-                if (isFunctionNameLocal) {
-                    emitter.emitGetLocal(localIndex);
-                } else {
-                    emitter.emitIntOperand(Opcode.GET_VAR_REF, capturedIndex);
-                }
+                slot.emitRead(emitter, false);
             }
             compilerContext.compileExpression(assignExpr.getRight());
             finishAssignmentValue(compilerContext, assignExpr, name);
             return;
         }
-
-        if (isConstLocalBinding || isConstCapturedBinding) {
+        if (slot != null && slot.immutable()) {
             if (operator != AssignmentOperator.ASSIGN) {
-                if (localIndex != null) {
-                    emitter.emitIntOperand(Opcode.GET_LOC_CHECK, localIndex);
-                } else {
-                    emitter.emitIntOperand(Opcode.GET_VAR_REF_CHECK, capturedIndex);
-                }
+                slot.emitRead(emitter, true);
             }
-
             compilerContext.compileExpression(assignExpr.getRight());
-
             if (operator != AssignmentOperator.ASSIGN) {
                 emitCompoundOperator(compilerContext, operator);
             }
-
-            if (localIndex != null) {
-                IdentifierCompiler.emitConstAssignmentErrorForLocal(compilerContext, name, localIndex);
-            } else {
-                IdentifierCompiler.emitConstAssignmentErrorForCaptured(compilerContext, name, capturedIndex);
-            }
+            slot.emitConstError(emitter, name);
             return;
         }
-
-        if ((localIndex != null || capturedIndex != null) && !compilerContext.mayContainDirectEval
-                && !compilerContext.withObjectManager.hasActiveWithObject()
-                && compilerContext.withObjectManager.getInheritedBindingNames().isEmpty()) {
-            compileDirectBindingAssignment(compilerContext, assignExpr, name, localIndex, capturedIndex);
+        if (slot != null && !compilerContext.mayContainDirectEval
+                && !compilerContext.withObjectManager.hasVisibleWithObject()) {
+            compileDirectBindingAssignment(compilerContext, assignExpr, name, slot);
             return;
         }
 
@@ -200,21 +156,12 @@ final class AssignmentExpressionCompiler {
             String name = id.getName();
             Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
             if (localIndex != null) {
-                if (compilerContext.tdzLocals.contains(name)) {
-                    emitter.emitIntOperand(Opcode.GET_LOC_CHECK, localIndex);
-                } else {
-                    emitter.emitGetLocal(localIndex);
-                }
+                IdentifierCompiler.emitLocalRead(compilerContext, name, localIndex);
             } else {
-                Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(name);
-                if (capturedIndex != null) {
-                    emitter.emitIntOperand(Opcode.GET_VAR_REF_CHECK, capturedIndex);
-                } else {
-                    emitter.emitOpcodeAtom(Opcode.GET_VAR, name);
-                }
+                IdentifierCompiler.emitCapturedOrGlobalIdentifierLookup(compilerContext, name, Opcode.GET_VAR);
             }
         } else if (left instanceof MemberExpression member) {
-            depthLvalue = emitMemberReadForAssignment(compilerContext, member, true);
+            depthLvalue = MemberReferenceCompiler.readForAssignment(compilerContext, member, true);
             privateMemberAssignment = !member.getObject().isSuperIdentifier() && !member.isComputed()
                     && member.getProperty() instanceof PrivateIdentifier;
         } else {
@@ -249,37 +196,18 @@ final class AssignmentExpressionCompiler {
 
         if (left instanceof Identifier id) {
             String name = id.getName();
-            Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
-            if (localIndex != null) {
-                if (compilerContext.scopeManager.isLocalBindingFunctionName(name)) {
-                    if (compilerContext.strictMode) {
-                        IdentifierCompiler.emitConstAssignmentErrorForLocal(compilerContext, name, localIndex);
-                    }
-                } else if (compilerContext.scopeManager.isLocalBindingConst(name)) {
-                    IdentifierCompiler.emitConstAssignmentErrorForLocal(compilerContext, name, localIndex);
-                } else if (compilerContext.tdzLocals.contains(name)) {
-                    emitter.emitIntOperand(Opcode.SET_LOC_CHECK, localIndex);
-                } else {
-                    emitter.emitIntOperand(Opcode.SET_LOC, localIndex);
+            var slot = compilerContext.captureResolver.resolveSlot(name);
+            if (slot == null) {
+                emitter.emitOpcode(Opcode.DUP);
+                emitter.emitOpcodeAtom(Opcode.PUT_VAR, name);
+            } else if (slot.functionName()) {
+                if (compilerContext.strictMode) {
+                    slot.emitConstError(emitter, name);
                 }
+            } else if (slot.immutable()) {
+                slot.emitConstError(emitter, name);
             } else {
-                Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(name);
-                if (capturedIndex != null) {
-                    if (compilerContext.captureResolver.isCapturedBindingFunctionName(name)) {
-                        if (compilerContext.strictMode) {
-                            IdentifierCompiler.emitConstAssignmentErrorForCaptured(compilerContext, name,
-                                    capturedIndex);
-                        }
-                    } else if (compilerContext.captureResolver.isCapturedBindingImmutable(name)) {
-                        IdentifierCompiler.emitConstAssignmentErrorForCaptured(compilerContext, name, capturedIndex);
-                    } else {
-                        emitter.emitOpcode(Opcode.DUP);
-                        emitter.emitIntOperand(Opcode.PUT_VAR_REF_CHECK, capturedIndex);
-                    }
-                } else {
-                    emitter.emitOpcode(Opcode.DUP);
-                    emitter.emitOpcodeAtom(Opcode.PUT_VAR, name);
-                }
+                slot.emitCheckedStore(emitter, true, compilerContext.tdzLocals.contains(name));
             }
         } else if (left instanceof MemberExpression memberExpr) {
             if (memberExpr.getObject().isSuperIdentifier()) {
@@ -309,7 +237,7 @@ final class AssignmentExpressionCompiler {
         boolean compound = operator != AssignmentOperator.ASSIGN;
         boolean superProperty = member.getObject().isSuperIdentifier();
         if (compound) {
-            emitMemberReadForAssignment(compilerContext, member, false);
+            MemberReferenceCompiler.readForAssignment(compilerContext, member, false);
         } else if (superProperty) {
             MemberExpressionCompiler.emitSuperPropertyReference(compilerContext, member);
         } else if (member.isComputed()) {
@@ -353,7 +281,7 @@ final class AssignmentExpressionCompiler {
         compilerContext.emitter.emitOpcode(operator.getOpcode());
     }
 
-    private static void emitDirectIdentifierReference(CompilerContext compilerContext, String name) {
+    static void emitDirectIdentifierReference(CompilerContext compilerContext, String name) {
         Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
         if (localIndex != null) {
             emitScopedReference(compilerContext, Opcode.MAKE_LOC_REF, name, localIndex);
@@ -370,59 +298,11 @@ final class AssignmentExpressionCompiler {
     }
 
     static void emitIdentifierReference(CompilerContext compilerContext, String name) {
-        if (compilerContext.withObjectManager.hasActiveWithObject()
-                || !compilerContext.withObjectManager.getInheritedBindingNames().isEmpty()) {
-            emitWithAwareIdentifierReference(compilerContext, name);
+        if (compilerContext.withObjectManager.hasVisibleWithObject()) {
+            WithBindingCompiler.REFERENCE.emitReference(compilerContext, name);
         } else {
             emitDirectIdentifierReference(compilerContext, name);
         }
-    }
-
-    /** Leave the reference below its value and return the number of saved stack entries. */
-    private static int emitMemberReadForAssignment(CompilerContext compilerContext, MemberExpression member,
-            boolean logical) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        if (member.getObject().isSuperIdentifier()) {
-            MemberExpressionCompiler.emitSuperPropertyReference(compilerContext, member);
-            emitter.emitOpcode(Opcode.TO_PROPKEY);
-            emitter.emitOpcode(Opcode.DUP3);
-            emitter.emitOpcode(Opcode.GET_SUPER_VALUE);
-            return 3;
-        }
-        compilerContext.compileExpression(member.getObject());
-        if (member.isComputed()) {
-            compilerContext.compileExpression(member.getProperty());
-            if (logical) {
-                emitter.emitOpcode(Opcode.TO_PROPKEY);
-                emitter.emitOpcode(Opcode.DUP2);
-                emitter.emitOpcode(Opcode.GET_ARRAY_EL);
-            } else {
-                emitter.emitOpcode(Opcode.GET_ARRAY_EL3);
-            }
-            return 2;
-        }
-        if (member.getProperty() instanceof PrivateIdentifier id) {
-            JSSymbol symbol = compilerContext.privateSymbol(id);
-            if (logical) {
-                if (symbol == null) {
-                    throw new JSCompilerException("undefined private field '#" + id.getName() + "'", id);
-                }
-                emitter.emitPushConstant(symbol);
-                emitter.emitOpcode(Opcode.DUP2);
-            } else if (symbol != null) {
-                emitter.emitOpcode(Opcode.DUP);
-                emitter.emitPushConstant(symbol);
-            } else {
-                emitter.emitOpcode(Opcode.UNDEFINED);
-                return 1;
-            }
-            emitter.emitOpcode(Opcode.GET_PRIVATE_FIELD);
-            return logical ? 2 : 1;
-        }
-        if (member.getProperty() instanceof Identifier id) {
-            emitter.emitOpcodeAtom(Opcode.GET_FIELD2, id.getName());
-        }
-        return 1;
     }
 
     private static void emitScopedReference(CompilerContext compilerContext, Opcode makeReferenceOpcode, String name,
@@ -431,36 +311,6 @@ final class AssignmentExpressionCompiler {
         emitter.emitOpcode(makeReferenceOpcode);
         emitter.emitAtom(name);
         emitter.emitU16(referenceIndex);
-    }
-
-    private static void emitWithAwareIdentifierReference(CompilerContext compilerContext, String name) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        List<Integer> jumpToResolvedOffsets = new ArrayList<>();
-
-        List<Integer> withObjectLocals = compilerContext.withObjectManager.getActiveLocals();
-        for (int withObjectLocalIndex : withObjectLocals) {
-            emitter.emitGetLocal(withObjectLocalIndex);
-            emitWithCandidateReference(compilerContext, name, jumpToResolvedOffsets);
-        }
-
-        for (String withBindingName : compilerContext.withObjectManager.getInheritedBindingNames()) {
-            if (IdentifierCompiler.emitInheritedWithObject(compilerContext, withBindingName)) {
-                emitWithCandidateReference(compilerContext, name, jumpToResolvedOffsets);
-            }
-        }
-
-        emitDirectIdentifierReference(compilerContext, name);
-        int resolveEndOffset = emitter.currentOffset();
-        emitter.patchJumps(jumpToResolvedOffsets, resolveEndOffset);
-    }
-
-    private static void emitWithCandidateReference(CompilerContext compilerContext, String name,
-            List<Integer> resolved) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        var fallback = WithBindingCompiler.emitHasBinding(compilerContext, name);
-        emitter.emitPushConstant(new JSString(name));
-        resolved.add(emitter.emitJump(Opcode.GOTO));
-        fallback.begin(emitter);
     }
 
     private static void finishAssignmentValue(CompilerContext compilerContext, AssignmentExpression assignExpr,

@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.Bytecode;
@@ -51,78 +50,6 @@ final class FunctionExpressionCompiler {
         OrdinaryFunctionCompiler.compile(compilerContext, functionExpression, forceNonConstructor);
     }
 
-    static void declareAndInitializeImplicitArgumentsBinding(CompilerContext functionContext) {
-        if (functionContext.inGlobalScope || functionContext.isInArrowFunction) {
-            return;
-        }
-        if (functionContext.scopeManager.currentScope().getLocal(JSArguments.NAME) != null) {
-            return;
-        }
-
-        int argumentsLocalIndex = functionContext.scopeManager.currentScope().declareLocal(JSArguments.NAME);
-        functionContext.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 0);
-        functionContext.emitter.emitIntOperand(Opcode.PUT_LOC, argumentsLocalIndex);
-    }
-
-    /**
-     * Declare function parameters and emit destructuring for pattern params. For Identifier params, declares as a named
-     * parameter slot. For destructuring Pattern params (ObjectPattern, ArrayPattern), declares a synthetic parameter
-     * slot and emits destructuring code after defaults/rest.
-     *
-     * @return list of (index, pattern) pairs for destructuring params that need post-processing after default/rest
-     *         initialization
-     */
-    static List<int[]> declareParameters(List<Pattern> params, CompilerContext functionContext,
-            List<Integer> parameterSlotIndexes) {
-        List<int[]> destructuringParams = new ArrayList<>();
-        for (int i = 0; i < params.size(); i++) {
-            Pattern param = params.get(i);
-            if (param instanceof Identifier id) {
-                int slotIndex = functionContext.scopeManager.currentScope().declareParameter(id.getName());
-                parameterSlotIndexes.add(slotIndex);
-            } else {
-                // Destructuring parameter: declare a synthetic slot for the argument
-                int slotIndex = functionContext.scopeManager.currentScope().declareParameter("#param_" + i);
-                parameterSlotIndexes.add(slotIndex);
-                // Declare local variables for all bound names in the pattern
-                PatternCompiler.declarePatternVariables(functionContext, param);
-                destructuringParams.add(new int[]{slotIndex, i});
-            }
-        }
-        return destructuringParams;
-    }
-
-    static void emitParameterDestructuring(List<Pattern> params, List<int[]> destructuringParams,
-            CompilerContext functionContext) {
-        for (int[] entry : destructuringParams) {
-            int slotIndex = entry[0];
-            int paramIndex = entry[1];
-            Pattern pattern = params.get(paramIndex);
-            // A frame failing to destructure an argument reports the parameter's position.
-            functionContext.emitter.emitSourcePosition(pattern.getLocation());
-            // Push the argument value onto the stack
-            functionContext.emitter.emitGetLocal(slotIndex);
-            // Destructure and assign to local variables
-            functionContext.compilePattern(pattern);
-        }
-    }
-
-    /**
-     * Emit destructuring code for pattern parameters after defaults and rest handling. Reads the argument value from
-     * the synthetic parameter slot and destructures it.
-     */
-    static void emitRestParameterBinding(RestParameter restParameter, CompilerContext functionContext) {
-        if (restParameter.getArgument() instanceof Identifier restId) {
-            // Simple rest: ...args → declare local and store
-            String restParamName = restId.getName();
-            int restLocalIndex = functionContext.scopeManager.currentScope().declareLocal(restParamName);
-            functionContext.emitter.emitIntOperand(Opcode.PUT_LOC, restLocalIndex);
-        } else {
-            // Destructured rest: ...[a, b] or ...{a, b} → compile pattern assignment
-            functionContext.compilePattern(restParameter.getArgument());
-        }
-    }
-
     /**
      * Compile a class body expression ensuring it executes in strict mode. If the enclosing function is sloppy and not
      * a generator/async, wraps the expression in a strict-mode wrapper function called inline. Otherwise, compiles
@@ -144,8 +71,7 @@ final class FunctionExpressionCompiler {
 
     private static void emitStrictExpressionCall(CompilerContext compilerContext, Expression expression) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        BytecodeCompiler wrapperCompiler = compilerContext.newNestedCompiler(true, compilerContext.privateSymbols);
-        CompilerContext wrapperContext = wrapperCompiler.context();
+        CompilerContext wrapperContext = compilerContext.newNestedContext(true, compilerContext.privateSymbols);
         FunctionExpressionCompiler.inheritVisibleWithObjectBindings(compilerContext, wrapperContext);
         wrapperContext.scopeManager.enterScope();
         wrapperContext.inGlobalScope = false;
@@ -161,7 +87,7 @@ final class FunctionExpressionCompiler {
 
         JSBytecodeFunction wrapperFunction = new JSBytecodeFunction(compilerContext.context, bytecode, "", 0,
                 JSValue.NO_ARGS, null, false, false, false, false, true, null);
-        wrapperCompiler.context().captureResolver.initializeTemplate(wrapperFunction);
+        wrapperContext.captureResolver.initializeTemplate(wrapperFunction);
 
         emitter.emitOpcodeConstant(Opcode.FCLOSURE, wrapperFunction);
         emitter.emitOpcode(Opcode.UNDEFINED);
@@ -227,21 +153,6 @@ final class FunctionExpressionCompiler {
     static void inheritVisibleWithObjectBindings(CompilerContext compilerContext, CompilerContext functionContext) {
         functionContext.withObjectManager.addInheritedBindingNames(compilerContext.withObjectManager
                 .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager));
-    }
-
-    static <T extends ASTNode & FunctionNode> void initializeParameters(CompilerContext compilerContext,
-            BytecodeCompiler functionCompiler, T node, List<Integer> parameterSlots, List<int[]> destructuringParams,
-            boolean generator) {
-        CompilerContext functionContext = functionCompiler.context();
-        FunctionBodyCompiler.emitDefaultParameterInit(functionCompiler, node.getFunctionParams(), parameterSlots, node);
-        if (node.getRestParameter() != null) {
-            functionContext.emitter.emitIntOperand(Opcode.REST, node.getParams().size());
-            emitRestParameterBinding(node.getRestParameter(), functionContext);
-        }
-        emitParameterDestructuring(node.getParams(), destructuringParams, functionContext);
-        if (generator) {
-            functionContext.emitter.emitOpcode(Opcode.INITIAL_YIELD);
-        }
     }
 
     private static boolean mayContainDirectEvalInBody(CompilerContext compilerContext, BlockStatement functionBody) {

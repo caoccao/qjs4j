@@ -34,8 +34,7 @@ final class OrdinaryFunctionCompiler {
         boolean declaration = node instanceof FunctionDeclaration;
         // Create a new compiler for the function body
         // Nested functions inherit strict mode from parent (QuickJS behavior)
-        BytecodeCompiler functionCompiler = compilerContext.newFunctionCompiler(node.getLocation());
-        CompilerContext functionContext = functionCompiler.context();
+        CompilerContext functionContext = compilerContext.newFunctionContext(node.getLocation());
 
         // Enter function scope and add parameters as locals
         functionContext.enterFunctionScope(node.isAsync(), node.isGenerator());
@@ -52,11 +51,9 @@ final class OrdinaryFunctionCompiler {
             functionContext.strictMode = true;
         }
 
-        List<Integer> parameterSlotIndexes = new ArrayList<>();
-        List<int[]> destructuringParams = FunctionExpressionCompiler.declareParameters(node.getParams(),
-                functionContext, parameterSlotIndexes);
+        FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, node.getParams());
         if (node.needsArguments()) {
-            FunctionExpressionCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
+            FunctionParametersCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
         }
 
         // ES2024 15.2.5: the BindingIdentifier of a named function expression is bound in a
@@ -102,8 +99,7 @@ final class OrdinaryFunctionCompiler {
                     node.getId().getName());
         }
 
-        FunctionExpressionCompiler.initializeParameters(compilerContext, functionCompiler, node, parameterSlotIndexes,
-                destructuringParams, node.isGenerator());
+        parameters.initialize(node, node.isGenerator());
 
         // The parameter environment is fully built by now, so anything the body declares under the
         // function's own name takes over that name in a slot of its own. Bytecode emitted above for
@@ -156,7 +152,7 @@ final class OrdinaryFunctionCompiler {
         // Prototype chain will be initialized when the function is loaded
         // during bytecode execution (see FCLOSURE opcode handler)
 
-        functionCompiler.context().captureResolver.initializeTemplate(function);
+        functionContext.captureResolver.initializeTemplate(function);
         // Emit FCLOSURE opcode with function in constant pool
         compilerContext.emitter.emitOpcodeConstant(Opcode.FCLOSURE, function);
         return function;

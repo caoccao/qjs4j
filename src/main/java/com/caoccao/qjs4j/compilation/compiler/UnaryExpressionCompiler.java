@@ -20,11 +20,8 @@ import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Opcode;
-
-import java.util.List;
 
 /**
  * Handles compilation of unary expressions including delete, typeof, increment/decrement, and standard unary operators.
@@ -78,22 +75,7 @@ final class UnaryExpressionCompiler {
                         || compilerContext.captureResolver.resolveCapturedBindingIndex(identifierName) != null
                         || (JSArguments.NAME.equals(identifierName) && !compilerContext.inGlobalScope)
                         || compilerContext.nonDeletableGlobalBindings.contains(identifierName);
-                List<Integer> activeWithObjectLocals = compilerContext.withObjectManager.getActiveLocals();
-                if (!activeWithObjectLocals.isEmpty()) {
-                    IdentifierCompiler.emitWithAwareDeleteIdentifier(compilerContext, identifierName,
-                            activeWithObjectLocals, 0, fallsBackToNonDeletableBinding);
-                } else {
-                    List<String> inheritedWithBindingNames = compilerContext.withObjectManager
-                            .getInheritedBindingNames();
-                    if (!inheritedWithBindingNames.isEmpty()) {
-                        IdentifierCompiler.emitInheritedWithAwareDeleteIdentifier(compilerContext, identifierName,
-                                inheritedWithBindingNames, 0, fallsBackToNonDeletableBinding);
-                    } else if (fallsBackToNonDeletableBinding) {
-                        emitter.emitOpcode(Opcode.PUSH_FALSE);
-                    } else {
-                        emitter.emitOpcodeAtom(Opcode.DELETE_VAR, identifierName);
-                    }
-                }
+                WithBindingCompiler.emitDelete(compilerContext, identifierName, fallsBackToNonDeletableBinding);
             } else {
                 // delete non-reference expression => evaluate for side effects, then true
                 compilerContext.compileExpression(operand);
@@ -113,118 +95,11 @@ final class UnaryExpressionCompiler {
             boolean isInc = unaryExpr.getOperator() == UnaryExpression.UnaryOperator.INC;
             boolean isPrefix = unaryExpr.isPrefix();
 
+            Opcode update = isPrefix ? (isInc ? Opcode.INC : Opcode.DEC) : (isInc ? Opcode.POST_INC : Opcode.POST_DEC);
             if (operand instanceof Identifier id) {
-                Opcode update = isPrefix
-                        ? (isInc ? Opcode.INC : Opcode.DEC)
-                        : (isInc ? Opcode.POST_INC : Opcode.POST_DEC);
                 updateIdentifier(compilerContext, id, update, isPrefix);
-            } else if (operand instanceof MemberExpression memberExpr) {
-                if (memberExpr.getObject().isSuperIdentifier()) {
-                    // Super property update follows super-reference semantics:
-                    // [this, superObj, key] + GET_SUPER_VALUE -> old value -> update -> PUT_SUPER_VALUE
-                    MemberExpressionCompiler.emitSuperPropertyReference(compilerContext, memberExpr);
-                    emitter.emitOpcode(Opcode.TO_PROPKEY);
-                    emitter.emitOpcode(Opcode.DUP3);
-                    emitter.emitOpcode(Opcode.GET_SUPER_VALUE);
-
-                    if (isPrefix) {
-                        emitter.emitOpcode(isInc ? Opcode.INC : Opcode.DEC);
-                        emitter.emitOpcode(Opcode.PUT_SUPER_VALUE);
-                    } else {
-                        emitter.emitOpcode(isInc ? Opcode.POST_INC : Opcode.POST_DEC);
-                        emitter.emitOpcode(Opcode.PERM5); // old this superObj key new
-                        emitter.emitOpcode(Opcode.PUT_SUPER_VALUE); // old new
-                        emitter.emitOpcode(Opcode.DROP); // old
-                    }
-                    return;
-                }
-                if (memberExpr.isComputed()) {
-                    // Array element: obj[prop]
-                    compilerContext.compileExpression(memberExpr.getObject());
-                    compilerContext.compileExpression(memberExpr.getProperty());
-                    emitter.emitOpcode(Opcode.GET_ARRAY_EL3);
-
-                    if (isPrefix) {
-                        // Prefix: ++arr[i] - returns new value
-                        emitter.emitOpcode(isInc ? Opcode.INC : Opcode.DEC);
-                        // Stack: [obj, prop, new_val] — already in QuickJS order
-                        emitter.emitOpcode(Opcode.PUT_ARRAY_EL);
-                    } else {
-                        // Postfix: arr[i]++ - returns old value
-                        emitter.emitOpcode(isInc ? Opcode.POST_INC : Opcode.POST_DEC); // obj prop
-                                                                                       // old_val
-                                                                                       // new_val
-                        // PERM4 to rearrange: [obj, prop, old_val, new_val] -> [old_val, obj, prop, new_val]
-                        emitter.emitOpcode(Opcode.PERM4); // old_val obj prop new_val
-                        // PUT_ARRAY_EL leaves assigned value on stack, so drop it to preserve old value result.
-                        emitter.emitOpcode(Opcode.PUT_ARRAY_EL); // old_val new_val
-                        emitter.emitOpcode(Opcode.DROP); // old_val
-                    }
-                } else {
-                    // Object property: obj.prop or obj.#field
-                    if (memberExpr.getProperty() instanceof Identifier propId) {
-                        compilerContext.compileExpression(memberExpr.getObject());
-
-                        if (isPrefix) {
-                            // Prefix: ++obj.prop - returns new value
-                            emitter.emitOpcodeAtom(Opcode.GET_FIELD2, propId.getName());
-                            emitter.emitOpcode(isInc ? Opcode.INC : Opcode.DEC);
-                            // Stack: [obj, new_val] -> need [new_val, obj] for PUT_FIELD
-                            emitter.emitOpcode(Opcode.SWAP);
-                            // PUT_FIELD pops obj, peeks new_val, leaves [new_val]
-                            emitter.emitOpcodeAtom(Opcode.PUT_FIELD, propId.getName());
-                        } else {
-                            // Postfix: obj.prop++ - returns old value
-                            emitter.emitOpcodeAtom(Opcode.GET_FIELD2, propId.getName()); // obj old_val
-                            emitter.emitOpcode(isInc ? Opcode.POST_INC : Opcode.POST_DEC); // obj
-                                                                                           // old_val
-                                                                                           // new_val
-                            // Stack: [obj, old_val, new_val] - need [old_val, new_val, obj] for PUT_FIELD
-                            // ROT3L: [old_val, new_val, obj]
-                            emitter.emitOpcode(Opcode.ROT3L); // old_val new_val obj
-                            // PUT_FIELD pops obj, peeks new_val, leaves [old_val, new_val]
-                            emitter.emitOpcodeAtom(Opcode.PUT_FIELD, propId.getName()); // old_val
-                                                                                        // new_val
-                            emitter.emitOpcode(Opcode.DROP); // old_val
-                        }
-                    } else if (memberExpr.getProperty() instanceof PrivateIdentifier privateId) {
-                        // Private field: obj.#field
-                        String fieldName = privateId.getName();
-                        JSSymbol symbol = compilerContext.privateSymbols.get(fieldName);
-                        if (symbol == null) {
-                            throw new JSCompilerException("Private field not found: #" + fieldName, privateId);
-                        }
-
-                        compilerContext.compileExpression(memberExpr.getObject());
-
-                        if (isPrefix) {
-                            // Prefix: ++obj.#field - returns new value
-                            emitter.emitOpcode(Opcode.DUP); // obj obj
-                            emitter.emitPushConstant(symbol);
-                            emitter.emitOpcode(Opcode.GET_PRIVATE_FIELD); // obj old_val
-                            emitter.emitOpcode(isInc ? Opcode.INC : Opcode.DEC); // obj new_val
-                            emitter.emitPushConstant(symbol); // obj new_val symbol
-                            emitter.emitOpcode(Opcode.PUT_PRIVATE_FIELD); // new_val
-                        } else {
-                            // Postfix: obj.#field++ - returns old value
-                            emitter.emitOpcode(Opcode.DUP); // obj obj
-                            emitter.emitPushConstant(symbol);
-                            emitter.emitOpcode(Opcode.GET_PRIVATE_FIELD); // obj old_val
-                            emitter.emitOpcode(isInc ? Opcode.POST_INC : Opcode.POST_DEC); // obj
-                                                                                           // old_val
-                                                                                           // new_val
-                            emitter.emitOpcode(Opcode.ROT3L); // old_val new_val obj
-                            emitter.emitPushConstant(symbol); // old_val new_val
-                                                              // obj symbol
-                            emitter.emitOpcode(Opcode.ROT3L); // old_val obj symbol new_val
-                            emitter.emitOpcode(Opcode.SWAP); // old_val obj new_val symbol
-                            emitter.emitOpcode(Opcode.PUT_PRIVATE_FIELD); // old_val
-                        }
-                    } else {
-                        throw new JSCompilerException("Invalid member expression property for increment/decrement",
-                                memberExpr);
-                    }
-                }
+            } else if (operand instanceof MemberExpression member) {
+                MemberReferenceCompiler.update(compilerContext, member, update, isPrefix);
             } else if (operand instanceof CallExpression) {
                 // Annex B: CallExpression as increment/decrement target throws ReferenceError at runtime.
                 compilerContext.compileExpression(operand);
@@ -306,31 +181,18 @@ final class UnaryExpressionCompiler {
     private static void updateIdentifier(CompilerContext compilerContext, Identifier id, Opcode update,
             boolean isPrefix) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        if (!compilerContext.withObjectManager.hasActiveWithObject()
-                && compilerContext.withObjectManager.getInheritedBindingNames().isEmpty()) {
-            Integer localIndex = compilerContext.scopeManager.findLocalInScopes(id.getName());
-            if (localIndex != null) {
-                // Local binding.
+        if (!compilerContext.withObjectManager.hasVisibleWithObject()) {
+            var slot = compilerContext.captureResolver.resolveSlot(id.getName());
+            if (slot != null) {
                 compilerContext.compileExpression(id);
                 emitter.emitOpcode(update);
-                if (compilerContext.scopeManager.isLocalBindingConst(id.getName())) {
-                    IdentifierCompiler.emitConstAssignmentErrorForLocal(compilerContext, id.getName(), localIndex);
+                if (slot.immutable()) {
+                    slot.emitConstError(emitter, id.getName());
                 } else {
-                    emitter.emitOpcodeU16(isPrefix ? Opcode.SET_LOC : Opcode.PUT_LOC, localIndex);
-                }
-                return;
-            }
-
-            Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(id.getName());
-            if (capturedIndex != null) {
-                // Captured binding.
-                compilerContext.compileExpression(id);
-                emitter.emitOpcode(update);
-                if (compilerContext.captureResolver.isCapturedBindingImmutable(id.getName())) {
-                    IdentifierCompiler.emitConstAssignmentErrorForCaptured(compilerContext, id.getName(),
-                            capturedIndex);
-                } else {
-                    emitter.emitOpcodeU16(isPrefix ? Opcode.SET_VAR_REF : Opcode.PUT_VAR_REF, capturedIndex);
+                    Opcode store = slot.isLocal()
+                            ? (isPrefix ? Opcode.SET_LOC : Opcode.PUT_LOC)
+                            : (isPrefix ? Opcode.SET_VAR_REF : Opcode.PUT_VAR_REF);
+                    emitter.emitOpcodeU16(store, slot.index());
                 }
                 return;
             }

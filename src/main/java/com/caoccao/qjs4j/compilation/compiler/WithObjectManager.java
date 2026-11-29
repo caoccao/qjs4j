@@ -65,6 +65,10 @@ final class WithObjectManager {
         return !withObjectLocalStack.isEmpty();
     }
 
+    boolean hasVisibleWithObject() {
+        return hasActiveWithObject() || !getInheritedBindingNames().isEmpty();
+    }
+
     void popLocal() {
         withObjectLocalStack.pop();
     }

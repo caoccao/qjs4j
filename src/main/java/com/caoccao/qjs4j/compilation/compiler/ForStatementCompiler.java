@@ -63,9 +63,8 @@ final class ForStatementCompiler {
         }
 
         int loopStart = compilerContext.emitter.currentOffset();
-        LoopContext loop = compilerContext.loopManager.createLoopContext(loopStart,
+        LoopContext loop = compilerContext.loopManager.enterLoop(loopStart,
                 compilerContext.scopeManager.getScopeDepth() - 1, compilerContext.scopeManager.getScopeDepth());
-        compilerContext.loopManager.pushLoop(loop);
 
         int jumpToEnd = -1;
         if (forStmt.getTest() != null) {

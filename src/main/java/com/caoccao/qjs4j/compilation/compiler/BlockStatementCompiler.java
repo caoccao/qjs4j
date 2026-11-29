@@ -17,9 +17,7 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.vm.Opcode;
 
-import java.util.HashSet;
 import java.util.Set;
 
 final class BlockStatementCompiler {
@@ -34,39 +32,8 @@ final class BlockStatementCompiler {
         compilerContext.scopeManager.enterScope();
         compilerContext.inGlobalScope = false;
 
-        boolean hasUsingDeclarations = false;
-
-        // Phase 1: pre-declare lexical bindings for TDZ before compiling any hoisted functions.
-        for (Statement stmt : block.getBody()) {
-            if (stmt instanceof VariableDeclaration vd && vd.getKind() != VariableKind.VAR) {
-                if (vd.getKind().isUsing()) {
-                    hasUsingDeclarations = true;
-                }
-                for (VariableDeclarator d : vd.getDeclarations()) {
-                    Set<String> names = new HashSet<>();
-                    CompilerAnalysis.collectPatternBindingNames(d.getId(), names);
-                    for (String name : names) {
-                        Integer localIndex = compilerContext.scopeManager.currentScope().getLocal(name);
-                        if (localIndex == null) {
-                            localIndex = compilerContext.scopeManager.currentScope().declareLocal(name);
-                        }
-                        if (vd.getKind().isImmutable()) {
-                            compilerContext.scopeManager.currentScope().markConstLocal(name);
-                        }
-                        compilerContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
-                        compilerContext.tdzLocals.add(name);
-                    }
-                }
-            } else if (stmt instanceof ClassDeclaration classDeclaration && classDeclaration.getId() != null) {
-                String className = classDeclaration.getId().getName();
-                Integer localIndex = compilerContext.scopeManager.currentScope().getLocal(className);
-                if (localIndex == null) {
-                    localIndex = compilerContext.scopeManager.currentScope().declareLocal(className);
-                }
-                compilerContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
-                compilerContext.tdzLocals.add(className);
-            }
-        }
+        boolean hasUsingDeclarations = StatementCompiler.predeclareLexicalBindings(compilerContext, block.getBody(),
+                false);
 
         // Phase 2: hoist function declarations after lexical bindings exist,
         // so nested function bodies resolve captures against block-scoped names.

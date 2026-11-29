@@ -60,9 +60,7 @@ final class ProgramCompiler {
             }
             if (statement instanceof VariableDeclaration variableDeclaration) {
                 if (variableDeclaration.getKind() == VariableKind.VAR) {
-                    for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-                        CompilerAnalysis.collectPatternBindingNames(declarator.getId(), hoistedVarNames);
-                    }
+                    variableDeclaration.collectBoundNames(hoistedVarNames);
                 } else {
                     declareLexicals(compilerContext, variableDeclaration, true);
                 }
@@ -147,10 +145,7 @@ final class ProgramCompiler {
                 // Script/global var bindings are non-deletable. Direct eval var/function
                 // bindings are handled dynamically in JSGlobalObject.eval().
                 if (!compilerContext.evalMode) {
-                    for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-                        CompilerAnalysis.collectPatternBindingNames(declarator.getId(),
-                                compilerContext.nonDeletableGlobalBindings);
-                    }
+                    variableDeclaration.collectBoundNames(compilerContext.nonDeletableGlobalBindings);
                 }
                 // Collect var names for hoisting
                 if (variableDeclaration.getKind() == VariableKind.VAR) {
@@ -239,9 +234,7 @@ final class ProgramCompiler {
             boolean onlyInitializeNew) {
         CompilerScope scope = compilerContext.scopeManager.currentScope();
         Set<String> names = new HashSet<>();
-        for (VariableDeclarator declarator : declaration.getDeclarations()) {
-            CompilerAnalysis.collectPatternBindingNames(declarator.getId(), names);
-        }
+        declaration.collectBoundNames(names);
         for (String name : names) {
             if (!onlyInitializeNew || scope.getLocal(name) == null) {
                 compilerContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, scope.declareLocal(name));

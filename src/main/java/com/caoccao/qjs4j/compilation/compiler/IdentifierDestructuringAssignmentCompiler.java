@@ -33,47 +33,18 @@ final class IdentifierDestructuringAssignmentCompiler {
         // Stack: [value]
         // Assign value to identifier and pop value from stack
         String name = id.getName();
-        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
-        if (localIndex == null && JSArguments.NAME.equals(name)) {
-            localIndex = ensureImplicitArgumentsLocalBinding(compilerContext);
+        if (JSArguments.NAME.equals(name) && compilerContext.hasEnclosingArgumentsBinding
+                && compilerContext.scopeManager.findLocalInScopes(name) == null) {
+            compilerContext.scopeManager.currentScope().declareLocal(name);
         }
-        if (localIndex != null) {
-            if (compilerContext.scopeManager.isLocalBindingConst(name)) {
-                IdentifierCompiler.emitConstAssignmentErrorForLocal(compilerContext, name, localIndex);
-                return;
-            }
-            if (compilerContext.tdzLocals.contains(name)) {
-                emitter.emitIntOperand(Opcode.PUT_LOC_CHECK, localIndex);
-            } else {
-                emitter.emitPutLocal(localIndex);
-            }
+        var slot = compilerContext.captureResolver.resolveSlot(name);
+        if (slot == null) {
+            emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF, name);
+            emitter.emitStoreValueBelowReference();
+        } else if (slot.immutable()) {
+            slot.emitConstError(emitter, name);
         } else {
-            Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(name);
-            if (capturedIndex != null) {
-                if (compilerContext.captureResolver.isCapturedBindingImmutable(name)) {
-                    IdentifierCompiler.emitConstAssignmentErrorForCaptured(compilerContext, name, capturedIndex);
-                    return;
-                }
-                emitter.emitIntOperand(Opcode.PUT_VAR_REF_CHECK, capturedIndex);
-            } else {
-                emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF, name);
-                emitter.emitStoreValueBelowReference();
-            }
+            slot.emitCheckedStore(emitter, false, compilerContext.tdzLocals.contains(name));
         }
-    }
-
-    private static Integer ensureImplicitArgumentsLocalBinding(CompilerContext compilerContext) {
-        if (!compilerContext.hasEnclosingArgumentsBinding) {
-            return null;
-        }
-        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(JSArguments.NAME);
-        if (localIndex != null) {
-            return localIndex;
-        }
-        CompilerScope currentScope = compilerContext.scopeManager.currentScope();
-        if (currentScope == null) {
-            return null;
-        }
-        return currentScope.declareLocal(JSArguments.NAME);
     }
 }

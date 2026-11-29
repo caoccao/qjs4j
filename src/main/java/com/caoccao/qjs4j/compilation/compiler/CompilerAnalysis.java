@@ -40,9 +40,7 @@ final class CompilerAnalysis {
         Set<String> candidates = new HashSet<>();
         for (Statement stmt : body) {
             if (stmt instanceof VariableDeclaration vd && vd.getKind() != VariableKind.VAR) {
-                for (VariableDeclarator d : vd.getDeclarations()) {
-                    collectPatternBindingNames(d.getId(), topLevelLexicals);
-                }
+                vd.collectBoundNames(topLevelLexicals);
             }
             AnnexBFunctions.HOISTING.scan(stmt, topLevelLexicals, candidates);
         }
@@ -75,35 +73,12 @@ final class CompilerAnalysis {
             collectVarNamesFromStatement(statement, declaredNames);
             if (statement instanceof VariableDeclaration variableDeclaration
                     && variableDeclaration.getKind() != VariableKind.VAR) {
-                for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-                    collectPatternBindingNames(declarator.getId(), declaredNames);
-                }
+                variableDeclaration.collectBoundNames(declaredNames);
             } else if (statement instanceof ClassDeclaration classDeclaration && classDeclaration.getId() != null) {
                 declaredNames.add(classDeclaration.getId().getName());
             }
         }
         return declaredNames.contains(name);
-    }
-
-    /**
-     * Pre-declare all variable and function declaration names as locals in the current scope in a single pass over the
-     * function body.
-     * <p>
-     * This ensures bindings are visible during Phase 1 (function declaration hoisting), so nested function declarations
-     * can properly capture outer variables via VarRef, and sibling function declarations are visible to closure capture
-     * resolution.
-     * <p>
-     * Handles: - Function declarations: top-level names declared as locals - var declarations: function-scoped, recurse
-     * into blocks (they hoist) - let/const declarations: block-scoped, only top-level of function body (they don't
-     * hoist into nested blocks but ARE in scope at function level)
-     */
-
-    static void collectPatternBindingNames(Pattern pattern, Set<String> names) {
-        if (pattern instanceof Identifier identifier) {
-            names.add(identifier.getName());
-        } else if (pattern != null) {
-            names.addAll(pattern.getBoundNames());
-        }
     }
 
     /**
@@ -116,7 +91,7 @@ final class CompilerAnalysis {
             return;
         }
         for (VariableDeclarator declarator : stmt.getVarDeclarators()) {
-            collectPatternBindingNames(declarator.getId(), varNames);
+            declarator.collectBoundNames(varNames);
         }
     }
 
@@ -147,9 +122,7 @@ final class CompilerAnalysis {
             // Collect top-level let/const names (don't recurse — they're block-scoped)
             if (stmt instanceof VariableDeclaration vd && vd.getKind() != VariableKind.VAR) {
                 Set<String> declarationNames = new HashSet<>();
-                for (VariableDeclarator d : vd.getDeclarations()) {
-                    collectPatternBindingNames(d.getId(), declarationNames);
-                }
+                vd.collectBoundNames(declarationNames);
                 lexicalNames.addAll(declarationNames);
                 if (vd.getKind().isImmutable()) {
                     constLexicalNames.addAll(declarationNames);

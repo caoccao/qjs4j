@@ -28,6 +28,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Unit tests for Generator.prototype methods.
  */
 public class GeneratorPrototypeTest extends BaseJavetTest {
+    private void assertGeneratorThrowResult(JSValue result) {
+        assertThat(result).isInstanceOfSatisfying(JSObject.class, error -> {
+            assertThat(error.get("name")).isNotNull();
+            assertThat(error.get("message")).isNotNull();
+        });
+        assertThat(context.getPendingException()).isNotNull();
+    }
+
     @Test
     public void testBasicYield() {
         assertIntegerWithJavet("function* gen() { yield 1; yield 2; yield 3; } var g = gen(); g.next().value");
@@ -233,20 +241,12 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
         var throwMethod = nativeMethod(GeneratorPrototype::throwMethod);
         JSValue result = throwMethod.call(generator, "test exception");
         // In this simplified implementation, throw completes the generator and returns an error
-        assertThat(result).isInstanceOfSatisfying(JSObject.class, error -> {
-            assertThat(error.get("name")).isNotNull();
-            assertThat(error.get("message")).isNotNull();
-        });
-        assertThat(context.getPendingException()).isNotNull();
+        assertGeneratorThrowResult(result);
 
         // Normal case: throw without exception (undefined)
         JSGenerator generator2 = JSGenerator.fromArray(context, array);
         result = throwMethod.call(generator2);
-        assertThat(result).isInstanceOfSatisfying(JSObject.class, error -> {
-            assertThat(error.get("name")).isNotNull();
-            assertThat(error.get("message")).isNotNull();
-        });
-        assertThat(context.getPendingException()).isNotNull();
+        assertGeneratorThrowResult(result);
 
         // Edge case: called on non-generator
         result = throwMethod.call(123, "error");
@@ -381,5 +381,4 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
                 var outer = (function* () { yield* iter; })();
                 JSON.stringify(outer.next());""");
     }
-
 }

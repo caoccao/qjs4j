@@ -130,9 +130,7 @@ public class ObjectConstructorTest extends BaseJavetTest {
 
     @Test
     public void testEntries() {
-        JSObject obj = new JSObject(context);
-        obj.set("a", new JSNumber(1));
-        obj.set("b", new JSNumber(2));
+        JSObject obj = numberedProperties("a", "b");
 
         // Normal case
         var entriesMethod = builtin(ObjectConstructor::entries);
@@ -527,9 +525,7 @@ public class ObjectConstructorTest extends BaseJavetTest {
 
     @Test
     public void testHasOwnProperty() {
-        JSObject obj = new JSObject(context);
-        obj.set("a", new JSNumber(1));
-        obj.set("b", new JSNumber(2));
+        JSObject obj = numberedProperties("a", "b");
 
         // Normal case: property exists
         BuiltinAssertions hasOwnProperty = builtin(ObjectConstructor::hasOwnProperty, obj);
@@ -597,10 +593,7 @@ public class ObjectConstructorTest extends BaseJavetTest {
 
     @Test
     public void testKeys() {
-        JSObject obj = new JSObject(context);
-        obj.set("a", new JSNumber(1));
-        obj.set("b", new JSNumber(2));
-        obj.set("c", new JSNumber(3));
+        JSObject obj = numberedProperties("a", "b", "c");
 
         // Normal case
         var keysMethod = builtin(ObjectConstructor::keys);
@@ -724,10 +717,7 @@ public class ObjectConstructorTest extends BaseJavetTest {
 
     @Test
     public void testValues() {
-        JSObject obj = new JSObject(context);
-        obj.set("a", new JSNumber(1));
-        obj.set("b", new JSNumber(2));
-        obj.set("c", new JSNumber(3));
+        JSObject obj = numberedProperties("a", "b", "c");
 
         // Normal case
         var valuesMethod = builtin(ObjectConstructor::values);

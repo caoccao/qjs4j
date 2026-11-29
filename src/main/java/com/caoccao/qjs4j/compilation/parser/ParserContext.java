@@ -41,11 +41,12 @@ final class ParserContext {
 
     int classBodyNesting;
 
+    private ClassParser classes;
     final DeclarationEarlyErrors declarations;
     final Set<String> evalPrivateNames;
     final ExpressionParser expressions;
     int functionNesting;
-    final FunctionClassParser functions;
+    final FunctionParser functions;
     int generatorFunctionNesting;
     boolean inClassFieldInitializer;
     boolean inClassStaticInit;
@@ -89,10 +90,17 @@ final class ParserContext {
         declarations = new DeclarationEarlyErrors(this);
         statements = new StatementParser(this);
         patterns = new PatternParser(this);
-        functions = new FunctionClassParser(this);
+        functions = new FunctionParser(this);
         expressions = new ExpressionParser(this);
         primary = new ExpressionPrimaryParser(this);
         literals = new LiteralParser(this);
+    }
+
+    ClassParser classes() {
+        if (classes == null) {
+            classes = new ClassParser(this);
+        }
+        return classes;
     }
 
     PrivateIdentifier consumePrivateName() {

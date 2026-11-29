@@ -36,20 +36,20 @@ final class MemberExpressionCompiler {
         }
         if (!joinsOptionalChain && memberExpr.isPartOfOptionalChain()) {
             // The last link of an optional chain: every `?.` in it exits here.
-            OptionalChainCompiler.compileOptionalChain(compilerContext, () -> compileLink(compilerContext, memberExpr),
-                    null);
+            OptionalChainCompiler.compileOptionalChain(compilerContext,
+                    () -> compileLink(compilerContext, memberExpr, false), null);
         } else {
-            compileLink(compilerContext, memberExpr);
+            compileLink(compilerContext, memberExpr, false);
         }
     }
 
-    private static void compileLink(CompilerContext compilerContext, MemberExpression memberExpr) {
+    static void compileLink(CompilerContext compilerContext, MemberExpression memberExpr, boolean keepReceiver) {
         // Stack: -> value
         OptionalChainCompiler.compileOptionalChainLinkTarget(compilerContext, memberExpr, memberExpr.getObject());
         if (memberExpr.isOptional()) {
             OptionalChainCompiler.emitOptionalChainTest(compilerContext, 1);
         }
-        emitPropertyAccess(compilerContext, memberExpr, false);
+        emitPropertyAccess(compilerContext, memberExpr, keepReceiver);
     }
 
     static void emitGetSuperValue(CompilerContext compilerContext, MemberExpression member,

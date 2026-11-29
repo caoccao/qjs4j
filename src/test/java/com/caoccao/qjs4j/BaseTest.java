@@ -227,6 +227,15 @@ public abstract class BaseTest {
         return (receiver, arguments) -> callBuiltin(callback, receiver, arguments);
     }
 
+    /** Set the supplied keys in order to their one-based positions. */
+    protected JSObject numberedProperties(String... keys) {
+        JSObject object = new JSObject(context);
+        for (int i = 0; i < keys.length; i++) {
+            object.set(keys[i], new JSNumber(i + 1));
+        }
+        return object;
+    }
+
     protected JSContext resetContext() {
         IJSPromiseRejectCallback jsPromiseRejectCallback = context.getPromiseRejectCallback();
         context.getRuntime().close();

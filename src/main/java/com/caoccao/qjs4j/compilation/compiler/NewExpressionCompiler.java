@@ -16,9 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.compilation.ast.Expression;
 import com.caoccao.qjs4j.compilation.ast.NewExpression;
-import com.caoccao.qjs4j.compilation.ast.SpreadElement;
 import com.caoccao.qjs4j.vm.Opcode;
 
 final class NewExpressionCompiler {
@@ -26,25 +24,19 @@ final class NewExpressionCompiler {
     }
 
     static void compile(CompilerContext compilerContext, NewExpression newExpr) {
-        boolean hasSpread = newExpr.getArguments().stream().anyMatch(arg -> arg instanceof SpreadElement);
-
+        boolean spread = newExpr.hasSpreadArgument();
+        BytecodeEmitter emitter = compilerContext.emitter;
         compilerContext.compileExpression(newExpr.getCallee());
-
-        if (hasSpread) {
-            compilerContext.emitter.emitOpcode(Opcode.DUP);
-            ArrayExpressionCompiler.emitArray(compilerContext, newExpr.getArguments());
-            // A frame stopped at a `new` reports the position of the `new` keyword, as V8 does.
-            compilerContext.emitter.emitSourcePosition(newExpr.getLocation());
-            compilerContext.emitter.emitCallDescription(CallPrinter.describeCallee(newExpr.getCallee()));
-            compilerContext.emitter.emitIntOperand(Opcode.APPLY, 1);
-            return;
+        if (spread) {
+            emitter.emitOpcode(Opcode.DUP);
         }
-
-        for (Expression arg : newExpr.getArguments()) {
-            compilerContext.compileExpression(arg);
+        CallExpressionCompiler.emitArguments(compilerContext, newExpr, spread);
+        emitter.emitSourcePosition(newExpr.getLocation());
+        emitter.emitCallDescription(CallPrinter.describeCallee(newExpr.getCallee()));
+        if (spread) {
+            emitter.emitIntOperand(Opcode.APPLY, 1);
+        } else {
+            emitter.emitIntOperand(Opcode.CALL_CONSTRUCTOR, newExpr.getArguments().size());
         }
-        compilerContext.emitter.emitSourcePosition(newExpr.getLocation());
-        compilerContext.emitter.emitCallDescription(CallPrinter.describeCallee(newExpr.getCallee()));
-        compilerContext.emitter.emitIntOperand(Opcode.CALL_CONSTRUCTOR, newExpr.getArguments().size());
     }
 }

@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
+import java.util.Collection;
+
 public final class VariableDeclarator extends ASTNode {
     private final Pattern id;
     private final Expression init;
@@ -24,6 +26,14 @@ public final class VariableDeclarator extends ASTNode {
         super(SourceLocation.firstOf(id, init));
         this.id = id;
         this.init = init;
+    }
+
+    public void collectBoundNames(Collection<String> names) {
+        if (id instanceof Identifier identifier) {
+            names.add(identifier.getName());
+        } else if (id != null) {
+            names.addAll(id.getBoundNames());
+        }
     }
 
     @Override

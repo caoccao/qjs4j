@@ -30,8 +30,8 @@ import java.util.Set;
  * Recursive descent parser for JavaScript. Converts tokens into an Abstract Syntax Tree (AST).
  * <p>
  * This is the public facade that delegates to specialized parser classes: {@link ExpressionParser},
- * {@link StatementParser}, {@link FunctionClassParser}, {@link PatternParser}, and {@link LiteralParser}. All shared
- * mutable state is held in {@link ParserContext}.
+ * {@link StatementParser}, {@link FunctionParser}, {@link PatternParser}, and {@link LiteralParser}. All shared mutable
+ * state is held in {@link ParserContext}.
  */
 public final class Parser {
     private final ParserContext parserContext;

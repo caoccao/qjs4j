@@ -457,14 +457,14 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             case LBRACKET -> parserContext.literals.parseArrayExpression();
             case LBRACE -> parserContext.literals.parseObjectExpression();
             case FUNCTION -> parserContext.functions.parseFunctionExpression();
-            case CLASS -> parserContext.functions.parseClassExpression();
+            case CLASS -> parserContext.classes().parseClassExpression();
             case AT -> {
-                parserContext.functions.parseDecoratorList();
+                parserContext.classes().parseDecoratorList();
                 // After decorators, must be a class expression
                 if (!tokens.match(TokenType.CLASS)) {
                     throw new JSSyntaxErrorException("Decorators are not valid here");
                 }
-                yield parserContext.functions.parseClassExpression();
+                yield parserContext.classes().parseClassExpression();
             }
             case IMPORT -> {
                 tokens.requireUnescapedToken("Unexpected token IMPORT");

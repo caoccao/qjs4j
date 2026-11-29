@@ -185,9 +185,7 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testHasOwnProperty() {
-        JSObject obj = new JSObject(context);
-        obj.set("a", new JSNumber(1));
-        obj.set("b", new JSNumber(2));
+        JSObject obj = numberedProperties("a", "b");
 
         // Normal case: has property
         var hasOwnPropertyMethod = nativeMethod(ObjectPrototype::hasOwnProperty);
@@ -260,10 +258,7 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testKeys() {
-        JSObject obj = new JSObject(context);
-        obj.set("a", new JSNumber(1));
-        obj.set("b", new JSNumber(2));
-        obj.set("c", new JSNumber(3));
+        JSObject obj = numberedProperties("a", "b", "c");
 
         // Normal case: object with properties
         var keysMethod = builtin(ObjectPrototype::keys);

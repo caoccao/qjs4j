@@ -31,6 +31,37 @@ final class ClassExpressionCompiler {
     private ClassExpressionCompiler() {
     }
 
+    static void compile(CompilerContext compilerContext, ClassDeclaration classDecl) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        compile(compilerContext, classDecl.asExpression());
+
+        // Store the class constructor in a variable
+        if (classDecl.getId() != null) {
+            String varName = classDecl.getId().getName();
+            if (!compilerContext.inGlobalScope) {
+                emitter.emitPutLocal(compilerContext.scopeManager.currentScope().declareLocal(varName));
+            } else if (compilerContext.tdzLocals.contains(varName)) {
+                // TDZ local: class was pre-declared as a local for TDZ enforcement
+                Integer localIndex = compilerContext.scopeManager.findLocalInScopes(varName);
+                if (localIndex != null) {
+                    emitter.emitPutLocal(localIndex);
+                    // Direct eval creates an ephemeral lexical environment. When program
+                    // lexicals are predeclared as locals, do not materialize class bindings
+                    // on the global object.
+                    if (!compilerContext.predeclareProgramLexicalsAsLocals) {
+                        // Also store as global variable so class methods (compiled with separate
+                        // BytecodeCompiler contexts) can access this class via GET_VAR.
+                        emitter.emitGetLocal(localIndex);
+                        emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
+                    }
+                }
+            } else {
+                compilerContext.nonDeletableGlobalBindings.add(varName);
+                emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
+            }
+        }
+    }
+
     static void compile(CompilerContext compilerContext, ClassExpression classExpr) {
         String className = classExpr.getId() != null
                 ? classExpr.getId().getName()
@@ -78,7 +109,7 @@ final class ClassExpressionCompiler {
                             privateInstanceMethods.add(method);
                         }
                         if (method.getKey() instanceof PrivateIdentifier privateId) {
-                            ClassDeclarationCompiler.registerPrivateName(privateNameKinds, privateId.getName(),
+                            ClassElementCompiler.registerPrivateName(privateNameKinds, privateId.getName(),
                                     method.getKind(), privateId);
                         }
                     } else {
@@ -92,7 +123,7 @@ final class ClassExpressionCompiler {
                     }
 
                     if (field.isPrivate() && field.getKey() instanceof PrivateIdentifier privateId) {
-                        ClassDeclarationCompiler.registerPrivateName(privateNameKinds, privateId.getName(), "field",
+                        ClassElementCompiler.registerPrivateName(privateNameKinds, privateId.getName(), "field",
                                 privateId);
                     }
 
@@ -100,7 +131,7 @@ final class ClassExpressionCompiler {
                         String backingName = PropertyDefinition.createAutoAccessorBackingName(
                                 autoAccessorBackingNames.size() + 1, privateNameKinds.keySet());
                         autoAccessorBackingNames.put(field, backingName);
-                        ClassDeclarationCompiler.registerPrivateName(privateNameKinds, backingName, "field", field);
+                        ClassElementCompiler.registerPrivateName(privateNameKinds, backingName, "field", field);
                         methods.add(field.toAutoAccessorMethod(JSKeyword.GET, backingName));
                         methods.add(field.toAutoAccessorMethod(JSKeyword.SET, backingName));
                     }
@@ -128,31 +159,26 @@ final class ClassExpressionCompiler {
                     autoAccessorBackingSymbols.put(entry.getKey(), backingSymbol);
                 }
             }
-            List<ClassDeclarationCompiler.PrivateMethodEntry> privateInstanceMethodFunctions = ClassDeclarationCompiler
-                    .compilePrivateMethodFunctions(compilerContext, privateInstanceMethods, privateSymbols,
-                            computedFieldSymbols);
-            List<ClassDeclarationCompiler.PrivateMethodEntry> privateStaticMethodFunctions = ClassDeclarationCompiler
-                    .compilePrivateMethodFunctions(compilerContext, privateStaticMethods, privateSymbols,
-                            computedFieldSymbols);
+            ClassElementCompiler elements = new ClassElementCompiler(privateSymbols, computedFieldSymbols,
+                    autoAccessorBackingSymbols);
+            List<ClassElementCompiler.PrivateMethodEntry> privateInstanceMethodFunctions = elements
+                    .compilePrivateMethodFunctions(compilerContext, privateInstanceMethods);
+            List<ClassElementCompiler.PrivateMethodEntry> privateStaticMethodFunctions = elements
+                    .compilePrivateMethodFunctions(compilerContext, privateStaticMethods);
 
             JSBytecodeFunction constructorFunc;
             if (constructor != null) {
-                constructorFunc = ClassDeclarationCompiler.compileMethodAsFunction(compilerContext, constructor,
-                        className, classExpr.getSuperClass() != null, instanceFields, privateSymbols,
-                        computedFieldSymbols, autoAccessorBackingSymbols, privateInstanceMethodFunctions, true);
+                constructorFunc = elements.compileMethodAsFunction(compilerContext, constructor, className,
+                        classExpr.getSuperClass() != null, instanceFields, privateInstanceMethodFunctions, true);
             } else {
-                constructorFunc = ClassDeclarationCompiler.createDefaultConstructor(compilerContext, className,
-                        classExpr.getSuperClass() != null, instanceFields, privateSymbols, computedFieldSymbols,
-                        autoAccessorBackingSymbols, privateInstanceMethodFunctions, classExpr.getLocation());
+                constructorFunc = elements.createDefaultConstructor(compilerContext, className,
+                        classExpr.getSuperClass() != null, instanceFields, privateInstanceMethodFunctions,
+                        classExpr.getLocation());
             }
 
-            if (compilerContext.sourceCode != null && classExpr.getLocation() != null) {
-                int startPos = classExpr.getLocation().offset();
-                int endPos = classExpr.getLocation().endOffset();
-                if (startPos >= 0 && endPos <= compilerContext.sourceCode.length()) {
-                    String classSource = compilerContext.sourceCode.substring(startPos, endPos);
-                    constructorFunc.setSourceCode(classSource);
-                }
+            String source = compilerContext.extractSourceCode(classExpr.getLocation());
+            if (source != null) {
+                constructorFunc.setSourceCode(source);
             }
             constructorFunc.setClassPrivateSymbols(ownPrivateSymbols.values());
 
@@ -161,7 +187,7 @@ final class ClassExpressionCompiler {
 
             // The constructor now carries this evaluation's private-brand remapping. Close methods
             // while it is on the stack, so they share both that brand and the lexical environment.
-            for (ClassDeclarationCompiler.PrivateMethodEntry entry : privateInstanceMethodFunctions) {
+            for (ClassElementCompiler.PrivateMethodEntry entry : privateInstanceMethodFunctions) {
                 compilerContext.emitter.emitOpcodeConstant(Opcode.FCLOSURE, entry.function());
                 compilerContext.emitter
                         .emitPutLocal(compilerContext.scopeManager.currentScope().getLocal(entry.bindingName()));
@@ -170,7 +196,7 @@ final class ClassExpressionCompiler {
             // of the class in the same frame writes again. Close the slots as soon as they hold this evaluation's
             // methods, as a loop closes its per-iteration bindings, so the constructor keeps them when the next
             // evaluation overwrites the slots — including a constructor a throwing static block let escape.
-            for (ClassDeclarationCompiler.PrivateMethodEntry entry : privateInstanceMethodFunctions) {
+            for (ClassElementCompiler.PrivateMethodEntry entry : privateInstanceMethodFunctions) {
                 compilerContext.emitter.emitIntOperand(Opcode.CLOSE_LOC,
                         compilerContext.scopeManager.currentScope().getLocal(entry.bindingName()));
             }
@@ -182,21 +208,18 @@ final class ClassExpressionCompiler {
                     compilerContext.emitter.emitOpcode(Opcode.SWAP);
                 }
                 String methodName = method.getSimpleName();
-                JSBytecodeFunction methodFunc = ClassDeclarationCompiler.compileMethodAsFunction(compilerContext,
-                        method, methodName, false, List.of(), privateSymbols, computedFieldSymbols,
-                        autoAccessorBackingSymbols, List.of(), false);
-                ClassDeclarationCompiler.emitClassMethodDefinition(compilerContext, method, methodFunc, methodName);
+                JSBytecodeFunction methodFunc = elements.compileMethodAsFunction(compilerContext, method, methodName,
+                        false, List.of(), List.of(), false);
+                elements.emitClassMethodDefinition(compilerContext, method, methodFunc, methodName);
                 if (method.isStatic()) {
                     compilerContext.emitter.emitOpcode(Opcode.SWAP);
                 }
             }
 
-            ClassDeclarationCompiler.installPrivateStaticMethods(compilerContext, privateStaticMethodFunctions,
-                    privateSymbols);
+            elements.installPrivateStaticMethods(compilerContext, privateStaticMethodFunctions);
 
             for (PropertyDefinition field : computedFieldsInDefinitionOrder) {
-                ClassDeclarationCompiler.compileComputedFieldNameCache(compilerContext, field, computedFieldSymbols,
-                        privateSymbols);
+                elements.compileComputedFieldNameCache(compilerContext, field);
             }
 
             compilerContext.emitter.emitOpcode(Opcode.SWAP);
@@ -210,11 +233,10 @@ final class ClassExpressionCompiler {
             for (ClassElement staticInitializer : staticInitializers) {
                 JSBytecodeFunction staticInitializerFunc;
                 if (staticInitializer instanceof PropertyDefinition staticField) {
-                    staticInitializerFunc = ClassDeclarationCompiler.compileStaticFieldInitializer(compilerContext,
-                            staticField, computedFieldSymbols, privateSymbols, autoAccessorBackingSymbols, className);
+                    staticInitializerFunc = elements.compileStaticFieldInitializer(compilerContext, staticField,
+                            className);
                 } else if (staticInitializer instanceof StaticBlock staticBlock) {
-                    staticInitializerFunc = ClassDeclarationCompiler.compileStaticBlock(compilerContext, staticBlock,
-                            className, privateSymbols);
+                    staticInitializerFunc = elements.compileStaticBlock(compilerContext, staticBlock, className);
                 } else {
                     continue;
                 }

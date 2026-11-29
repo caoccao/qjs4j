@@ -20,7 +20,6 @@ import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.vm.Opcode;
 
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -139,7 +138,7 @@ final class TryStatementCompiler {
         List<Statement> body = block.getBody();
 
         // Phase 1: pre-declare lexical bindings for TDZ.
-        StatementCompiler.predeclareLexicalBindings(compilerContext, body, false);
+        boolean blockHasUsing = StatementCompiler.predeclareLexicalBindings(compilerContext, body, false);
 
         // Phase 2: hoist function declarations.
         for (Statement statement : body) {
@@ -149,7 +148,6 @@ final class TryStatementCompiler {
         }
 
         // Set up CATCH for exception-safe using disposal
-        boolean blockHasUsing = UsingScopeCompiler.hasUsingDeclarations(body);
         int usingCatchJump = UsingScopeCompiler.beginUsingScope(compilerContext, blockHasUsing);
 
         if (compilerContext.evalReturnLocalIndex >= 0) {
@@ -217,32 +215,20 @@ final class TryStatementCompiler {
 
     private static void compileTryStatementWithFinally(CompilerContext compilerContext, TryStatement tryStmt) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        List<Integer> gosubPatches = new ArrayList<>();
-        compilerContext.activeFinallyGosubPatches.push(gosubPatches);
-        int finallyNipCatchCount = tryStmt.getHandler() != null ? 2 : 1;
-        compilerContext.activeFinallyNipCatchCounts.push(finallyNipCatchCount);
+        FinallyHandler finallyHandler = new FinallyHandler(tryStmt.getHandler() == null ? 1 : 2);
+        compilerContext.activeFinallyHandlers.push(finallyHandler);
 
-        int finallyCatchJump = -1;
-        int catchFromTryJump;
-        if (tryStmt.getHandler() != null) {
-            finallyCatchJump = emitter.emitJump(Opcode.CATCH);
-            catchFromTryJump = emitter.emitJump(Opcode.CATCH);
-        } else {
-            catchFromTryJump = emitter.emitJump(Opcode.CATCH);
-        }
+        int finallyCatchJump = tryStmt.getHandler() != null ? emitter.emitJump(Opcode.CATCH) : -1;
+        int catchFromTryJump = emitter.emitJump(Opcode.CATCH);
 
         compileTryBlock(compilerContext, tryStmt.getBlock());
         emitter.emitOpcode(Opcode.NIP_CATCH);
         if (tryStmt.getHandler() != null) {
             emitter.emitOpcode(Opcode.NIP_CATCH);
         }
-        int tryNormalGosub = emitter.emitJump(Opcode.GOSUB);
-        List<Integer> jumpsToEnd = new ArrayList<>();
-        jumpsToEnd.add(emitter.emitJump(Opcode.GOTO));
-
-        int catchNormalGosub = -1;
-        int catchExceptionGosub = -1;
-        int finallyExceptionGosub = -1;
+        finallyHandler.emitCall(emitter);
+        int tryExit = emitter.emitJump(Opcode.GOTO);
+        int catchExit = -1;
 
         if (tryStmt.getHandler() != null) {
             emitter.patchJumpToHere(catchFromTryJump);
@@ -257,64 +243,43 @@ final class TryStatementCompiler {
             compileTryFinallyBlock(compilerContext, handler.getBody());
             emitter.emitOpcode(Opcode.NIP_CATCH);
             emitter.emitOpcode(Opcode.NIP_CATCH);
-            catchNormalGosub = emitter.emitJump(Opcode.GOSUB);
-            jumpsToEnd.add(emitter.emitJump(Opcode.GOTO));
+            finallyHandler.emitCall(emitter);
+            catchExit = emitter.emitJump(Opcode.GOTO);
             emitter.patchJumpToHere(catchBodyCatchJump);
             emitter.emitOpcode(Opcode.NIP_CATCH);
-            catchExceptionGosub = emitter.emitJump(Opcode.GOSUB);
+            finallyHandler.emitCall(emitter);
             emitter.emitOpcode(Opcode.THROW);
             if (handler.getParam() != null) {
                 exitCatchScope(compilerContext);
             }
-            emitter.patchJumpToHere(finallyCatchJump);
-            emitter.markCatchAsFinally(finallyCatchJump);
-            finallyExceptionGosub = emitter.emitJump(Opcode.GOSUB);
-            emitter.emitOpcode(Opcode.THROW);
-        } else {
-            emitter.patchJumpToHere(catchFromTryJump);
-            emitter.markCatchAsFinally(catchFromTryJump);
-            finallyExceptionGosub = emitter.emitJump(Opcode.GOSUB);
-            emitter.emitOpcode(Opcode.THROW);
         }
+        int exceptionHandler = finallyCatchJump >= 0 ? finallyCatchJump : catchFromTryJump;
+        emitter.patchJumpToHere(exceptionHandler);
+        emitter.markCatchAsFinally(exceptionHandler);
+        finallyHandler.emitCall(emitter);
+        emitter.emitOpcode(Opcode.THROW);
 
-        compilerContext.activeFinallyGosubPatches.pop();
-        compilerContext.activeFinallyNipCatchCounts.pop();
+        compilerContext.activeFinallyHandlers.pop();
 
         int finallyOffset = emitter.currentOffset();
         compileFinallyBlockBody(compilerContext, tryStmt.getFinalizer());
         emitter.emitOpcode(Opcode.RET);
 
-        emitter.patchJump(tryNormalGosub, finallyOffset);
-        if (catchNormalGosub >= 0) {
-            emitter.patchJump(catchNormalGosub, finallyOffset);
-        }
-        if (catchExceptionGosub >= 0) {
-            emitter.patchJump(catchExceptionGosub, finallyOffset);
-        }
-        if (finallyExceptionGosub >= 0) {
-            emitter.patchJump(finallyExceptionGosub, finallyOffset);
-        }
-        emitter.patchJumps(gosubPatches, finallyOffset);
-
-        int endOffset = emitter.currentOffset();
-        for (int jumpToEnd : jumpsToEnd) {
-            emitter.patchJump(jumpToEnd, endOffset);
+        emitter.patchJumps(finallyHandler.calls, finallyOffset);
+        emitter.patchJumpToHere(tryExit);
+        if (catchExit >= 0) {
+            emitter.patchJumpToHere(catchExit);
         }
     }
 
     static void emitActiveFinallyGosubs(CompilerContext compilerContext) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        Iterator<List<Integer>> gosubPatchIterator = compilerContext.activeFinallyGosubPatches.iterator();
-        Iterator<Integer> nipCatchCountIterator = compilerContext.activeFinallyNipCatchCounts.iterator();
-        while (gosubPatchIterator.hasNext() && nipCatchCountIterator.hasNext()) {
-            List<Integer> gosubPatches = gosubPatchIterator.next();
-            int nipCatchCount = nipCatchCountIterator.next();
+        for (FinallyHandler handler : compilerContext.activeFinallyHandlers) {
             emitter.emitOpcode(Opcode.UNDEFINED);
-            for (int i = 0; i < nipCatchCount; i++) {
+            for (int i = 0; i < handler.catchMarkers; i++) {
                 emitter.emitOpcode(Opcode.NIP_CATCH);
             }
-            int gosubPosition = emitter.emitJump(Opcode.GOSUB);
-            gosubPatches.add(gosubPosition);
+            handler.emitCall(emitter);
             emitter.emitOpcode(Opcode.DROP);
         }
     }
@@ -325,7 +290,7 @@ final class TryStatementCompiler {
      */
     private static void emitFreshCatchBindings(CompilerContext compilerContext, Pattern catchParam) {
         Set<String> names = new LinkedHashSet<>();
-        CompilerAnalysis.collectPatternBindingNames(catchParam, names);
+        names.addAll(catchParam.getBoundNames());
         // declarePatternVariables has just declared every one of these names in the catch scope.
         for (String name : names) {
             int localIndex = compilerContext.scopeManager.currentScope().getLocal(name);
@@ -367,5 +332,17 @@ final class TryStatementCompiler {
         UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
         compilerContext.scopeManager.exitScope();
         compilerContext.popState();
+    }
+    static final class FinallyHandler {
+        private final List<Integer> calls = new ArrayList<>();
+        private final int catchMarkers;
+
+        FinallyHandler(int catchMarkers) {
+            this.catchMarkers = catchMarkers;
+        }
+
+        void emitCall(BytecodeEmitter emitter) {
+            calls.add(emitter.emitJump(Opcode.GOSUB));
+        }
     }
 }

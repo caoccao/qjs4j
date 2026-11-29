@@ -46,6 +46,14 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         return new JSNativeFunction(context, "test", 1, (context, thisArg, args) -> impl.apply(args));
     }
 
+    private JSFunction descendingNumberComparator() {
+        return createTestFunction(args -> {
+            double first = args[0].asNumber().map(JSNumber::value).orElseThrow();
+            double second = args[1].asNumber().map(JSNumber::value).orElseThrow();
+            return new JSNumber(second - first);
+        });
+    }
+
     private JSFunction evenPredicate() {
         return createTestFunction(args -> JSBoolean.valueOf(args[0].asNumber().orElseThrow().value() % 2 == 0));
     }
@@ -907,11 +915,7 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         // With compare function
         JSArray arr2 = nativeArray(3, 1, 4);
 
-        JSFunction descCompare = createTestFunction(args -> {
-            double a = args[0].asNumber().map(JSNumber::value).orElseThrow();
-            double b = args[1].asNumber().map(JSNumber::value).orElseThrow();
-            return new JSNumber(b - a);
-        });
+        JSFunction descCompare = descendingNumberComparator();
 
         assertThat(sortMethod.call(arr2, descCompare)).isSameAs(arr2);
         assertThat(arr2.getLength()).isEqualTo(3);
@@ -1087,11 +1091,7 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         assertNumberElements(arr, 0, 3.0, 1.0, 2.0);
 
         // With custom compare function
-        JSFunction compareFn = createTestFunction(args -> {
-            double a = args[0].asNumber().map(JSNumber::value).orElseThrow();
-            double b = args[1].asNumber().map(JSNumber::value).orElseThrow();
-            return new JSNumber(b - a); // descending order
-        });
+        JSFunction compareFn = descendingNumberComparator();
 
         result = toSortedMethod.call(compareFn);
         JSArray sortedDesc = result.asArray().orElseThrow();

@@ -35,9 +35,9 @@ final class ExpressionDestructuringAssignmentCompiler {
         if (target instanceof Identifier id) {
             IdentifierDestructuringAssignmentCompiler.compile(compilerContext, id);
         } else if (target instanceof MemberExpression memberExpr) {
-            MemberExpressionDestructuringAssignmentCompiler.compile(compilerContext, memberExpr);
+            MemberReferenceCompiler.assignDestructured(compilerContext, memberExpr);
         } else if (target instanceof ArrayExpression nestedArray) {
-            ArrayExpressionDestructuringAssignmentCompiler.compile(compilerContext, nestedArray);
+            ArrayDestructuringCompiler.compile(compilerContext, nestedArray);
         } else if (target instanceof ObjectExpression nestedObj) {
             ObjectExpressionDestructuringAssignmentCompiler.compile(compilerContext, nestedObj);
         } else {
@@ -56,7 +56,7 @@ final class ExpressionDestructuringAssignmentCompiler {
         if (depth == 0) {
             compile(compilerContext, target);
         } else if (target instanceof MemberExpression member) {
-            MemberExpressionDestructuringAssignmentCompiler.store(compilerContext, member, true);
+            MemberReferenceCompiler.store(compilerContext, member, true);
         }
     }
 
@@ -72,4 +72,15 @@ final class ExpressionDestructuringAssignmentCompiler {
         compile(compilerContext, leftExpression);
     }
 
+    /** Return the reference depth below a destructured value before stepping its iterator or reading its property. */
+    static int prepare(CompilerContext ctx, Expression element) {
+        Expression target = element;
+        if (element instanceof AssignmentExpression assignment
+                && assignment.getOperator() == AssignmentOperator.ASSIGN) {
+            target = assignment.getLeft();
+        }
+        return target instanceof MemberExpression member && !member.isOptional()
+                ? MemberReferenceCompiler.prepare(ctx, member)
+                : 0;
+    }
 }

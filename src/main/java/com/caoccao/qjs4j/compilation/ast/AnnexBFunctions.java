@@ -78,7 +78,7 @@ public enum AnnexBFunctions {
                 if (lexicals == outer) {
                     lexicals = new HashSet<>(outer);
                 }
-                addBindings(declaration, lexicals);
+                declaration.collectBoundNames(lexicals);
             } else if (this == HOISTING) {
                 FunctionDeclaration function = child.unwrapLabeledFunctionDeclaration();
                 if (function != null && function.getId() != null) {
@@ -111,7 +111,7 @@ public enum AnnexBFunctions {
             if (loop.getHead() instanceof VariableDeclaration declaration
                     && declaration.getKind() != VariableKind.VAR) {
                 scope = new HashSet<>(lexicals);
-                addBindings(declaration, scope);
+                declaration.collectBoundNames(scope);
             }
             scan(loop.getBody(), scope, candidates);
         } else if (statement instanceof WhileLoop loop) {
@@ -134,20 +134,9 @@ public enum AnnexBFunctions {
         }
     }
 
-    private static void addBindings(VariableDeclaration declaration, Set<String> names) {
-        for (VariableDeclarator binding : declaration.getDeclarations()) {
-            Pattern pattern = binding.getId();
-            if (pattern instanceof Identifier identifier) {
-                names.add(identifier.getName());
-            } else if (pattern != null) {
-                names.addAll(pattern.getBoundNames());
-            }
-        }
-    }
-
     private static void addLexicals(Statement child, Set<String> names) {
         if (child instanceof VariableDeclaration declaration && declaration.getKind() != VariableKind.VAR) {
-            addBindings(declaration, names);
+            declaration.collectBoundNames(names);
         }
     }
 }

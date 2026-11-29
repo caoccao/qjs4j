@@ -115,9 +115,8 @@ final class ForEachStatementCompiler {
             boolean lexical) {
         BytecodeEmitter emitter = compilerContext.emitter;
         int loopStart = emitter.currentOffset();
-        LoopContext loop = compilerContext.loopManager.createLoopContext(loopStart,
+        LoopContext loop = compilerContext.loopManager.enterLoop(loopStart,
                 compilerContext.scopeManager.getScopeDepth() - 1, compilerContext.scopeManager.getScopeDepth());
-        compilerContext.loopManager.pushLoop(loop);
 
         emitter.emitOpcode(Opcode.FOR_IN_NEXT);
         emitter.emitOpcode(Opcode.DUP);
@@ -168,11 +167,10 @@ final class ForEachStatementCompiler {
         }
 
         int loopStart = emitter.currentOffset();
-        LoopContext loop = compilerContext.loopManager.createLoopContext(loopStart,
+        LoopContext loop = compilerContext.loopManager.enterLoop(loopStart,
                 compilerContext.scopeManager.getScopeDepth() - 1, compilerContext.scopeManager.getScopeDepth());
         loop.hasIterator = true;
         loop.asyncIteratorLocal = asyncIteratorLocal;
-        compilerContext.loopManager.pushLoop(loop);
 
         int jumpToEnd;
 

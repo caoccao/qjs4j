@@ -43,4 +43,13 @@ public abstract sealed class InvocationExpression extends Expression permits New
     public Expression getCallee() {
         return callee;
     }
+
+    public boolean hasSpreadArgument() {
+        for (Expression argument : arguments) {
+            if (argument instanceof SpreadElement) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

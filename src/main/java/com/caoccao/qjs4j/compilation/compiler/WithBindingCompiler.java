@@ -19,10 +19,102 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.vm.Opcode;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Emits the HasBinding checks for a with environment, including Symbol.unscopables. */
-final class WithBindingCompiler {
-    private WithBindingCompiler() {
+enum WithBindingCompiler {
+    CALL,
+    DELETE,
+    READ,
+    REFERENCE;
+
+    private void emitActive(CompilerContext ctx, String name, List<Integer> resolved) {
+        for (int local : ctx.withObjectManager.getActiveLocals()) {
+            ctx.emitter.emitGetLocal(local);
+            emitCandidate(ctx, name, resolved);
+        }
+    }
+
+    /** Each successful candidate branches past the remaining environments and the fallback. */
+    private void emitCandidate(CompilerContext ctx, String name, List<Integer> resolved) {
+        Fallback fallback = emitHasBinding(ctx, name);
+        switch (this) {
+            case READ, CALL -> emitRead(ctx, name, this == CALL, resolved);
+            case DELETE, REFERENCE -> {
+                ctx.emitter.emitPushConstant(new JSString(name));
+                if (this == DELETE) {
+                    ctx.emitter.emitOpcode(Opcode.DELETE);
+                }
+            }
+        }
+        resolved.add(ctx.emitter.emitJump(Opcode.GOTO));
+        fallback.begin(ctx.emitter);
+    }
+
+    private void emitDefaultReceiver(BytecodeEmitter emitter) {
+        if (this == CALL) {
+            emitter.emitOpcode(Opcode.UNDEFINED);
+        }
+    }
+
+    private void emitInherited(CompilerContext ctx, String name, List<Integer> resolved) {
+        for (String binding : ctx.withObjectManager.getInheritedBindingNames()) {
+            if (emitInheritedWithObject(ctx, binding)) {
+                emitCandidate(ctx, name, resolved);
+            }
+        }
+    }
+
+    void emitInheritedLookup(CompilerContext ctx, String name) {
+        List<Integer> resolved = new ArrayList<>();
+        emitInherited(ctx, name, resolved);
+        IdentifierCompiler.emitCapturedOrGlobalIdentifierLookup(ctx, name, Opcode.GET_VAR);
+        emitDefaultReceiver(ctx.emitter);
+        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
+    }
+
+    void emitLookup(CompilerContext ctx, String name) {
+        if (!ctx.withObjectManager.hasActiveWithObject()) {
+            emitInheritedLookup(ctx, name);
+            return;
+        }
+        List<Integer> resolved = new ArrayList<>();
+        emitActive(ctx, name, resolved);
+        IdentifierCompiler.emitIdentifierLookupWithoutWith(ctx, name);
+        emitDefaultReceiver(ctx.emitter);
+        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
+    }
+
+    void emitReference(CompilerContext ctx, String name) {
+        List<Integer> resolved = new ArrayList<>();
+        emitActive(ctx, name, resolved);
+        emitInherited(ctx, name, resolved);
+        AssignmentExpressionCompiler.emitDirectIdentifierReference(ctx, name);
+        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
+    }
+
+    static void emitDelete(CompilerContext ctx, String name, boolean nonDeletable) {
+        if (!ctx.withObjectManager.hasVisibleWithObject()) {
+            emitDeleteFallback(ctx.emitter, name, nonDeletable);
+            return;
+        }
+        List<Integer> resolved = new ArrayList<>();
+        if (ctx.withObjectManager.hasActiveWithObject()) {
+            DELETE.emitActive(ctx, name, resolved);
+        } else {
+            DELETE.emitInherited(ctx, name, resolved);
+        }
+        emitDeleteFallback(ctx.emitter, name, nonDeletable);
+        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
+    }
+
+    private static void emitDeleteFallback(BytecodeEmitter emitter, String name, boolean nonDeletable) {
+        if (nonDeletable) {
+            emitter.emitOpcode(Opcode.PUSH_FALSE);
+        } else {
+            emitter.emitOpcodeAtom(Opcode.DELETE_VAR, name);
+        }
     }
 
     /** On success, the with-object remains on the stack. Both failure paths enter the same fallback. */
@@ -55,6 +147,47 @@ final class WithBindingCompiler {
         emitter.emitOpcode(Opcode.ROT3L);
         emitter.emitOpcode(Opcode.IN);
         return emitter.emitJump(Opcode.IF_FALSE);
+    }
+
+    private static boolean emitInheritedWithObject(CompilerContext compilerContext, String bindingName) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(bindingName);
+        if (localIndex != null) {
+            emitter.emitGetLocal(localIndex);
+            return true;
+        }
+        Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(bindingName);
+        if (capturedIndex != null) {
+            emitter.emitIntOperand(Opcode.GET_VAR_REF, capturedIndex);
+            return true;
+        }
+        return false;
+    }
+
+    /** GetBindingValue repeats HasProperty because the unscopables lookup can remove the property. */
+    private static void emitRead(CompilerContext compilerContext, String name, boolean forCall,
+            List<Integer> resolved) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        int jumpToMissingBinding = emitHasPropertyTest(emitter, name);
+        emitter.emitOpcodeAtom(forCall ? Opcode.GET_FIELD2 : Opcode.GET_FIELD, name);
+        if (forCall) {
+            emitter.emitOpcode(Opcode.SWAP);
+        }
+        resolved.add(emitter.emitJump(Opcode.GOTO));
+
+        emitter.patchJumpToHere(jumpToMissingBinding);
+        if (forCall && !compilerContext.strictMode) {
+            // Stack: withObject -> undefined, withObject (preserve the call receiver).
+            emitter.emitOpcode(Opcode.UNDEFINED);
+            emitter.emitOpcode(Opcode.SWAP);
+        } else {
+            emitter.emitOpcode(Opcode.DROP);
+            if (compilerContext.strictMode) {
+                emitter.emitThrowError(name + " is not defined", 5);
+            } else {
+                emitter.emitOpcode(Opcode.UNDEFINED);
+            }
+        }
     }
 
     private static int[] emitWithUnscopablesSkipJumps(CompilerContext compilerContext) {

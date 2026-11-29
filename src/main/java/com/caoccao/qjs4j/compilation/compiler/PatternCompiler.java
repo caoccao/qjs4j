@@ -34,7 +34,7 @@ final class PatternCompiler {
         } else if (pattern instanceof ObjectPattern objPattern) {
             ObjectPatternCompiler.compile(compilerContext, objPattern);
         } else if (pattern instanceof ArrayPattern arrPattern) {
-            ArrayPatternCompiler.compile(compilerContext, arrPattern);
+            ArrayDestructuringCompiler.compile(compilerContext, arrPattern);
         } else if (pattern instanceof AssignmentPattern assignPattern) {
             AssignmentPatternCompiler.compile(compilerContext, assignPattern);
         } else if (pattern instanceof RestElement) {
@@ -82,35 +82,11 @@ final class PatternCompiler {
      */
     static void declarePatternVariables(CompilerContext compilerContext, Pattern pattern) {
         if (pattern instanceof Identifier id) {
-            // Simple identifier: declare it as a local variable
             compilerContext.scopeManager.currentScope().declareLocal(id.getName());
-        } else if (pattern instanceof ArrayPattern arrPattern) {
-            // Array destructuring: declare all element variables
-            for (Pattern element : arrPattern.getElements()) {
-                if (element != null) {
-                    if (element instanceof RestElement restElement) {
-                        // Rest element: declare the argument pattern
-                        declarePatternVariables(compilerContext, restElement.getArgument());
-                    } else {
-                        // Regular element: recursively declare
-                        declarePatternVariables(compilerContext, element);
-                    }
-                }
+        } else if (pattern != null) {
+            for (String name : pattern.getBoundNames()) {
+                compilerContext.scopeManager.currentScope().declareLocal(name);
             }
-        } else if (pattern instanceof ObjectPattern objPattern) {
-            // Object destructuring: declare all property variables
-            for (ObjectPatternProperty prop : objPattern.getProperties()) {
-                declarePatternVariables(compilerContext, prop.getValue());
-            }
-            if (objPattern.getRestElement() != null) {
-                declarePatternVariables(compilerContext, objPattern.getRestElement().getArgument());
-            }
-        } else if (pattern instanceof AssignmentPattern assignPattern) {
-            // Default value pattern: declare the left-hand side
-            declarePatternVariables(compilerContext, assignPattern.getLeft());
-        } else if (pattern instanceof RestElement restElement) {
-            // Rest element at top level (shouldn't normally happen, but handle it)
-            declarePatternVariables(compilerContext, restElement.getArgument());
         }
     }
 
@@ -156,31 +132,10 @@ final class PatternCompiler {
     static void markPatternConstBindings(CompilerContext compilerContext, Pattern pattern) {
         if (pattern instanceof Identifier id) {
             compilerContext.scopeManager.currentScope().markConstLocal(id.getName());
-            return;
-        }
-        if (pattern instanceof ArrayPattern arrayPattern) {
-            for (Pattern element : arrayPattern.getElements()) {
-                if (element != null) {
-                    markPatternConstBindings(compilerContext, element);
-                }
+        } else if (pattern != null) {
+            for (String name : pattern.getBoundNames()) {
+                compilerContext.scopeManager.currentScope().markConstLocal(name);
             }
-            return;
-        }
-        if (pattern instanceof ObjectPattern objectPattern) {
-            for (ObjectPatternProperty property : objectPattern.getProperties()) {
-                markPatternConstBindings(compilerContext, property.getValue());
-            }
-            if (objectPattern.getRestElement() != null) {
-                markPatternConstBindings(compilerContext, objectPattern.getRestElement().getArgument());
-            }
-            return;
-        }
-        if (pattern instanceof AssignmentPattern assignmentPattern) {
-            markPatternConstBindings(compilerContext, assignmentPattern.getLeft());
-            return;
-        }
-        if (pattern instanceof RestElement restElement) {
-            markPatternConstBindings(compilerContext, restElement.getArgument());
         }
     }
 }

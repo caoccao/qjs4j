@@ -480,7 +480,7 @@ final class StatementParser extends GrammarProduction {
                 case FUNCTION -> // Function declarations are treated as statements in JavaScript
                     parserContext.functions.parseFunctionDeclaration(false, false);
                 case CLASS -> // Class declarations are treated as statements in JavaScript
-                    parserContext.functions.parseClassDeclaration();
+                    parserContext.classes().parseClassDeclaration();
                 case EXPORT -> {
                     if (!parserContext.moduleMode || parserContext.statementNesting > 1) {
                         throw new JSSyntaxErrorException("Unexpected token 'export'");

@@ -36,7 +36,7 @@ final class ReturnStatementCompiler {
         // short-circuits, the call never runs, and the RETURN emitted below is what returns.
         if (retStmt.getArgument() instanceof CallExpression callExpression && !callExpression.isPartOfOptionalChain()
                 && callExpression.hasTailCallInTailPosition() && compilerContext.strictMode
-                && !compilerContext.isInAsyncFunction && compilerContext.activeFinallyGosubPatches.isEmpty()
+                && !compilerContext.isInAsyncFunction && compilerContext.activeFinallyHandlers.isEmpty()
                 && compilerContext.tryBlockDepth == 0 && !compilerContext.loopManager.hasActiveIteratorLoops()) {
             // Direct call in tail position: TAIL_CALL handles the return entirely
             compilerContext.emitTailCalls = true;
@@ -50,7 +50,7 @@ final class ReturnStatementCompiler {
         // set emitTailCalls and fall through to emit RETURN for non-tail paths.
         boolean enableTco = retStmt.getArgument() != null && retStmt.getArgument().hasTailCallInTailPosition()
                 && compilerContext.strictMode && !compilerContext.isInAsyncFunction
-                && compilerContext.activeFinallyGosubPatches.isEmpty() && compilerContext.tryBlockDepth == 0
+                && compilerContext.activeFinallyHandlers.isEmpty() && compilerContext.tryBlockDepth == 0
                 && !compilerContext.loopManager.hasActiveIteratorLoops();
 
         if (retStmt.getArgument() != null) {
