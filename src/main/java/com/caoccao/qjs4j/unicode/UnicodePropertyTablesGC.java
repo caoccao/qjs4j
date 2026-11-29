@@ -16,15 +16,14 @@
 
 package com.caoccao.qjs4j.unicode;
 
-import java.util.HexFormat;
+import com.caoccao.qjs4j.utils.AsciiHex;
 
 /**
  * General Category table data from QuickJS.
  */
 final class UnicodePropertyTablesGC {
 
-    static final byte[] GC_TABLE = HexFormat.of()
-            .parseHex("fa1817560d561213160c161136e902364c36e1121216130e100ee212120c130cfa1917166d0f160e0f05140c"
+    static final byte[] GC_TABLE = AsciiHex.parseHex("fa1817560d561213160c161136e902364c36e1121216130e100ee212120c130cfa1917166d0f160e0f05140c"
                     + "1b0f0e0f0c2b0e02360e0b05154b16e10f0cc1e2100ce200ff3002ff0802ff27bf2221025f5f212261022102"
                     + "4142210221029f7f025f5f21025f3f02053f2265010302010302010302ff0802ff0a020103025f2102ff32a2"
                     + "210221225f4102ff00e23c25e212e40a6ee404ee0684ce040e04ee09e6687f040e3f2004421601602e011641"
