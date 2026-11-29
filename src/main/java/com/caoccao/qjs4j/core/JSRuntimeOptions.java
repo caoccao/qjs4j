@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.builtins.buffer.AtomicsObject;
 import com.caoccao.qjs4j.core.module.IJSModuleLoader;
-import com.caoccao.qjs4j.core.module.JSFileSystemModuleLoader;
 
 import java.util.Objects;
 
@@ -54,6 +53,11 @@ public class JSRuntimeOptions {
     @Deprecated
     public static final long DEFAULT_MAX_MEMORY_USAGE = DEFAULT_MAX_DATA_BLOCK_BYTES;
     /**
+     * Default ceiling on the VM's operand stack: 65,536 slots shared by all active frames, which leaves room for the
+     * default call depth with a few operands per frame.
+     */
+    public static final int DEFAULT_MAX_OPERAND_STACK_SIZE = 65_536;
+    /**
      * The default call depth expressed as a deprecated stack budget.
      *
      * @deprecated use {@link #DEFAULT_MAX_CALL_DEPTH}
@@ -85,7 +89,13 @@ public class JSRuntimeOptions {
     protected AtomicsObject atomicsObject;
     protected int maxCallDepth;
     protected long maxDataBlockBytes;
+    protected int maxOperandStackSize;
     protected IJSModuleLoader moduleLoader;
+    /**
+     * Whether strict-mode calls in tail position replace the caller's frame (ES2015 proper tail calls). See
+     * {@link #setProperTailCalls(boolean)}.
+     */
+    protected boolean properTailCalls;
     protected long regExpBacktrackLimit;
     protected boolean shadowRealmEnabled;
     protected boolean temporalEnabled;
@@ -93,7 +103,9 @@ public class JSRuntimeOptions {
     public JSRuntimeOptions() {
         maxCallDepth = DEFAULT_MAX_CALL_DEPTH;
         maxDataBlockBytes = DEFAULT_MAX_DATA_BLOCK_BYTES;
+        maxOperandStackSize = DEFAULT_MAX_OPERAND_STACK_SIZE;
         moduleLoader = null;
+        properTailCalls = true;
         regExpBacktrackLimit = DEFAULT_REGEXP_BACKTRACK_LIMIT;
         shadowRealmEnabled = false;
         temporalEnabled = false;
@@ -143,6 +155,21 @@ public class JSRuntimeOptions {
     }
 
     /**
+     * The host hook every module is located and read through.
+     *
+     * @return the loader, or null when no module can be loaded
+     * @see #setModuleLoader(IJSModuleLoader)
+     */
+    /**
+     * The ceiling on the VM's operand stack, in slots shared by all active frames.
+     *
+     * @return the maximum operand stack size
+     */
+    public int getMaxOperandStackSize() {
+        return maxOperandStackSize;
+    }
+
+    /**
      * The maximum call depth.
      *
      * @return the maximum number of nested activations
@@ -164,12 +191,6 @@ public class JSRuntimeOptions {
         return maxCallDepth * BYTES_PER_STACK_FRAME;
     }
 
-    /**
-     * The host hook every module is located and read through.
-     *
-     * @return the loader, or null when no module can be loaded
-     * @see #setModuleLoader(IJSModuleLoader)
-     */
     public IJSModuleLoader getModuleLoader() {
         return moduleLoader;
     }
@@ -190,6 +211,15 @@ public class JSRuntimeOptions {
      */
     public boolean isAtomicsObjectInjected() {
         return atomicsObject != null;
+    }
+
+    /**
+     * Whether strict-mode calls in tail position replace the caller's frame.
+     *
+     * @return true when proper tail calls are compiled (the default)
+     */
+    public boolean isProperTailCalls() {
+        return properTailCalls;
     }
 
     public boolean isShadowRealmEnabled() {
@@ -279,21 +309,6 @@ public class JSRuntimeOptions {
     }
 
     /**
-     * Set the maximum call depth as a stack budget of {@link #BYTES_PER_STACK_FRAME} per activation.
-     *
-     * @param maxStackSize
-     *            the budget in bytes; values below one frame are treated as one frame
-     * @return this
-     * @deprecated use {@link #setMaxCallDepth(int)}
-     */
-    @Deprecated
-    public JSRuntimeOptions setMaxStackSize(long maxStackSize) {
-        long depth = maxStackSize / BYTES_PER_STACK_FRAME;
-        this.maxCallDepth = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, depth));
-        return this;
-    }
-
-    /**
      * Install the host hook every module is located and read through.
      * <p>
      * <strong>Without one, no module can be loaded.</strong> Every static {@code import}, dynamic {@code import()} and
@@ -308,8 +323,63 @@ public class JSRuntimeOptions {
      *            the loader, or null to load no modules
      * @return this
      */
+    /**
+     * Set the ceiling on the VM's operand stack, in slots shared by all active frames.
+     * <p>
+     * It sits beside {@link #setMaxCallDepth(int)}: deep recursion through calls with many operands on the stack can
+     * reach this limit first, and either is reported to the script as
+     * {@code RangeError: Maximum call stack size exceeded}. Applies to contexts created afterwards.
+     *
+     * @param maxOperandStackSize
+     *            the maximum number of operand slots, at least 1
+     * @return this
+     * @throws IllegalArgumentException
+     *             when the size is below 1
+     */
+    public JSRuntimeOptions setMaxOperandStackSize(int maxOperandStackSize) {
+        if (maxOperandStackSize < 1) {
+            throw new IllegalArgumentException("maxOperandStackSize must be at least 1: " + maxOperandStackSize);
+        }
+        this.maxOperandStackSize = maxOperandStackSize;
+        return this;
+    }
+
+    /**
+     * Set the maximum call depth as a stack budget of {@link #BYTES_PER_STACK_FRAME} per activation.
+     *
+     * @param maxStackSize
+     *            the budget in bytes; values below one frame are treated as one frame
+     * @return this
+     * @deprecated use {@link #setMaxCallDepth(int)}
+     */
+    @Deprecated
+    public JSRuntimeOptions setMaxStackSize(long maxStackSize) {
+        long depth = maxStackSize / BYTES_PER_STACK_FRAME;
+        this.maxCallDepth = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, depth));
+        return this;
+    }
+
     public JSRuntimeOptions setModuleLoader(IJSModuleLoader moduleLoader) {
         this.moduleLoader = moduleLoader;
+        return this;
+    }
+
+    /**
+     * Choose whether a strict-mode call in tail position replaces the caller's frame.
+     * <p>
+     * ES2015 specifies proper tail calls, QuickJS implements them and the Test262 {@code tail-call-optimization} tests
+     * require them, so they are on by default: strict recursion in tail position runs in constant stack. V8 does not
+     * implement them. With them off, every call keeps its caller's frame as in V8: a stack trace lists each frame (with
+     * them on, {@code return this.load(id)} in a class method drops the method from {@code e.stack}), and deep strict
+     * recursion reaches {@code RangeError: Maximum call stack size exceeded}. The setting applies to code compiled
+     * after it is changed.
+     *
+     * @param properTailCalls
+     *            false to compile every call as an ordinary call, as V8 does
+     * @return this
+     */
+    public JSRuntimeOptions setProperTailCalls(boolean properTailCalls) {
+        this.properTailCalls = properTailCalls;
         return this;
     }
 

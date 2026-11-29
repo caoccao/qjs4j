@@ -56,6 +56,17 @@ public class EarlyErrorParityTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDotsTemplatesAndRestElements() {
+        // Two dots are two DOT tokens, a template substitution needs an expression, and a rest element in an
+        // assignment pattern cannot be followed by a comma.
+        assertStringWithJavet(
+                """
+                        ['var a = { b: 1 }; a..b', 'a..', '`${}`', '`${ }`', 'var a; [...a,] = []', 'var a; [...a, `[`] = []', 'var a; [...a] = [1, 2]; a.length',
+                          'var a = {}; [...a[`[`]] = [1, 2]; JSON.stringify(a)']
+                          .map(code => { try { return String(eval(code)); } catch (e) { return e.name; } }).join(' | ')""");
+    }
+
+    @Test
     public void testFunctionBodiesAndClassElementNames() {
         assertErrorWithJavet("function f() {", "() => {", "(a + b) => 1", "class A { static {", "x = { a() {",
                 "class A { async, }", "class A { async: 1 }", "'use strict'; function eval() {}",

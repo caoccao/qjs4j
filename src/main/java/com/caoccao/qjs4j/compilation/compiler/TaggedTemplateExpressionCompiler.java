@@ -45,7 +45,7 @@ final class TaggedTemplateExpressionCompiler {
             // We need to preserve obj as the 'this' value: Stack: -> receiver function
             CallExpressionCompiler.emitMemberCalleeWithReceiver(compilerContext, memberExpr, false);
 
-            // SWAP converts obj/func to func/obj for internalHandleCall and locks property chain
+            // SWAP converts obj/func to func/obj for CallOpcodes.call and locks property chain
             emitter.emitOpcode(Opcode.SWAP);
         } else {
             // Regular function call: func`template`

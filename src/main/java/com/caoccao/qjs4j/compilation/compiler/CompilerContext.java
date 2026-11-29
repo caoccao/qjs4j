@@ -32,18 +32,20 @@ import java.util.*;
  * loop, and with-object logic is delegated to dedicated managers.
  */
 final class CompilerContext {
-    // Finally management
     final Deque<TryStatementCompiler.FinallyHandler> activeFinallyHandlers;
-    // Annex B
     final Set<String> annexBFunctionNames;
     final Map<String, Integer> annexBFunctionScopeLocals;
-    // Services
     final CaptureResolver captureResolver;
-    // Other flags (not stack-managed)
     boolean classFieldEvalContext;
     String classInnerNameToCapture;
     JSContext context;
-    // Flags (managed by state stack)
+    /**
+     * Whether the code being compiled may contain a sloppy direct {@code eval}, which can declare a binding that
+     * shadows an assignment target while the right-hand side runs; such code keeps reference semantics for assignments.
+     * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
+     */
+    /** See {@link com.caoccao.qjs4j.compilation.ast.Program#getDirectEvalCallOffsets()}. */
+    int[] directEvalCallOffsets;
     boolean emitTailCalls;
     final BytecodeEmitter emitter;
     boolean evalMode;
@@ -60,14 +62,13 @@ final class CompilerContext {
     boolean isInGeneratorFunction;
     boolean isLastInProgram;
     final LoopManager loopManager;
-    /**
-     * Whether the code being compiled may contain a sloppy direct {@code eval}, which can declare a binding that
-     * shadows an assignment target while the right-hand side runs; such code keeps reference semantics for assignments.
-     * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
-     */
     boolean mayContainDirectEval;
-    // TDZ and global bindings
-    final Set<String> nonDeletableGlobalBindings;
+    /**
+     * The script's top-level {@code var}, function and class names, which {@code delete} cannot remove. Only the
+     * program context adds to the set, before or between its nested functions are compiled, and nested contexts only
+     * read it, so every context of one compilation shares the program's set instead of copying it.
+     */
+    Set<String> nonDeletableGlobalBindings;
     /**
      * The jumps to the end of the optional chain being compiled, or null outside one: QuickJS's
      * {@code optional_chaining_label}. Every {@code ?.} that finds a nullish value jumps there with {@code undefined}
@@ -105,7 +106,6 @@ final class CompilerContext {
     Map<String, JSSymbol> privateSymbols;
     final ScopeManager scopeManager;
     String sourceCode;
-    // State stack
     private final Deque<CompilerStateFrame> stateStack;
     boolean strictMode;
     boolean suppressAnnexBVarStore;
@@ -205,9 +205,38 @@ final class CompilerContext {
         return emitter.build(localCount);
     }
 
+    /**
+     * Whether calls in tail position may be compiled as tail calls: the runtime's
+     * {@link com.caoccao.qjs4j.core.JSRuntimeOptions#isProperTailCalls()}. A tail call is in a function, and a function
+     * is compiled only with a realm.
+     */
+    boolean isProperTailCallsEnabled() {
+        return context.getRuntime().getOptions().isProperTailCalls();
+    }
+
+    /**
+     * Whether the source range of {@code location} may contain a direct {@code eval} call: one of the parser's
+     * {@link com.caoccao.qjs4j.compilation.ast.Program#getDirectEvalCallOffsets() direct eval call offsets} lies in it.
+     * An unknown range, or a program whose calls are unknown, may.
+     *
+     * @param location
+     *            the range, or null
+     * @return false only when the range certainly contains no direct eval call
+     */
+    boolean mayContainDirectEvalCall(SourceLocation location) {
+        if (directEvalCallOffsets == null || location == null) {
+            return true;
+        }
+        int index = Arrays.binarySearch(directEvalCallOffsets, location.offset());
+        if (index < 0) {
+            index = -index - 1;
+        }
+        return index < directEvalCallOffsets.length && directEvalCallOffsets[index] < location.endOffset();
+    }
+
     CompilerContext newFunctionContext(SourceLocation location) {
         CompilerContext child = newNestedContext(strictMode, privateSymbols);
-        child.mayContainDirectEval = mayContainDirectEval && sourceMayContainDirectEval(extractSourceCode(location));
+        child.mayContainDirectEval = mayContainDirectEval && mayContainDirectEvalCall(location);
         FunctionExpressionCompiler.inheritVisibleWithObjectBindings(this, child);
         return child;
     }
@@ -215,8 +244,9 @@ final class CompilerContext {
     CompilerContext newNestedContext(boolean strict, Map<String, JSSymbol> symbols) {
         CompilerContext child = new CompilerContext(strict, captureResolver, context);
         child.sourceCode = sourceCode;
+        child.directEvalCallOffsets = directEvalCallOffsets;
         child.mayContainDirectEval = mayContainDirectEval;
-        child.nonDeletableGlobalBindings.addAll(nonDeletableGlobalBindings);
+        child.nonDeletableGlobalBindings = nonDeletableGlobalBindings;
         child.privateSymbols = symbols;
         return child;
     }
@@ -247,17 +277,6 @@ final class CompilerContext {
         int local = declareTemporary(prefix);
         emitter.emitPutLocal(local);
         return local;
-    }
-
-    /**
-     * Whether source text may contain a direct {@code eval}; null text, being unknown, may.
-     *
-     * @param text
-     *            the source text, or null
-     * @return false only when the text certainly contains no direct eval
-     */
-    static boolean sourceMayContainDirectEval(String text) {
-        return text == null || text.contains("eval") || text.contains("\\u");
     }
 
     record PreResolvedReference(int objectLocalIndex, int propertyLocalIndex) {

@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
@@ -42,7 +43,7 @@ final class AssignmentExpressionCompiler {
         if (left instanceof CallExpression) {
             compilerContext.compileExpression(left);
             emitter.emitOpcode(Opcode.DROP);
-            emitter.emitThrowError("invalid assignment left-hand side", 5);
+            emitter.emitThrowError("invalid assignment left-hand side", BytecodeOperands.THROW_ERROR_REFERENCE);
             return;
         }
 

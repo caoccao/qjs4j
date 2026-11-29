@@ -54,7 +54,6 @@ public final class JSGeneratorState {
     private int suspendedProgramCounter;
     private JSStackValue[] suspendedStackValues;
     private final JSValue thisArg;
-    private int yieldCount; // Track how many times we've yielded (workaround for no PC saving)
     // yield* delegation completion: set when a delegated next/throw/return completes with done=true
     // The generator should resume past yield* with this value
     private JSValue yieldStarCompletionValue;
@@ -66,7 +65,6 @@ public final class JSGeneratorState {
         this.args = args;
         this.state = State.SUSPENDED_START;
         this.isCompleted = false;
-        this.yieldCount = 0;
         this.resumeRecords = new ArrayList<>();
         this.pendingResumeValue = null;
         this.pendingResumeKind = null;
@@ -146,10 +144,6 @@ public final class JSGeneratorState {
         return thisArg;
     }
 
-    public int getYieldCount() {
-        return yieldCount;
-    }
-
     public JSValue getYieldStarCompletionValue() {
         return yieldStarCompletionValue;
     }
@@ -160,10 +154,6 @@ public final class JSGeneratorState {
 
     public boolean hasSuspendedExecutionState() {
         return suspendedFrame != null && suspendedStackValues != null;
-    }
-
-    public void incrementYieldCount() {
-        this.yieldCount++;
     }
 
     public boolean isAwaitSuspended() {

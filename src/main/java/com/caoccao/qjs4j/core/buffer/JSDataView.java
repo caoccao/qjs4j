@@ -118,7 +118,6 @@ public final class JSDataView extends JSObject {
         return byteOffset;
     }
 
-    // Float32 operations
     public float getFloat16(long byteOffset, boolean littleEndian) {
         int halfFloat = getUint16(byteOffset, littleEndian);
         return Float16.toFloat((short) halfFloat);
@@ -128,12 +127,10 @@ public final class JSDataView extends JSObject {
         return Float.intBitsToFloat(getInt32(byteOffset, littleEndian));
     }
 
-    // Float64 operations
     public double getFloat64(long byteOffset, boolean littleEndian) {
         return Double.longBitsToDouble(getInt64(byteOffset, littleEndian));
     }
 
-    // Int16 operations
     public short getInt16(long byteOffset, boolean littleEndian) {
         checkOffset(byteOffset, 2);
         JSByteBuffer buf = buffer.getBuffer();
@@ -141,7 +138,6 @@ public final class JSDataView extends JSObject {
         return littleEndian == (buf.order() == ByteOrder.LITTLE_ENDIAN) ? bits : Short.reverseBytes(bits);
     }
 
-    // Int32 operations
     public int getInt32(long byteOffset, boolean littleEndian) {
         checkOffset(byteOffset, 4);
         JSByteBuffer buf = buffer.getBuffer();
@@ -156,23 +152,19 @@ public final class JSDataView extends JSObject {
         return littleEndian == (buf.order() == ByteOrder.LITTLE_ENDIAN) ? bits : Long.reverseBytes(bits);
     }
 
-    // Int8 operations
     public byte getInt8(long byteOffset) {
         checkOffset(byteOffset, 1);
         return buffer.getBuffer().get(this.byteOffset + byteOffset);
     }
 
-    // Uint16 operations
     public int getUint16(long byteOffset, boolean littleEndian) {
         return getInt16(byteOffset, littleEndian) & 0xFFFF;
     }
 
-    // Uint32 operations
     public long getUint32(long byteOffset, boolean littleEndian) {
         return getInt32(byteOffset, littleEndian) & 0xFFFFFFFFL;
     }
 
-    // Uint8 operations
     public int getUint8(long byteOffset) {
         return getInt8(byteOffset) & 0xFF;
     }

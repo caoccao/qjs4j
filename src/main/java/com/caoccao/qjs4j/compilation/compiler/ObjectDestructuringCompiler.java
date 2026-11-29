@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.vm.Opcode;
@@ -30,12 +31,12 @@ final class ObjectDestructuringCompiler {
     static void copyRest(BytecodeEmitter emitter, boolean hasExclusions) {
         emitter.emitOpcode(Opcode.OBJECT);
         if (hasExclusions) {
-            emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, 68);
+            emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, BytecodeOperands.copyDataPropertiesMask(0, 1, 2));
         } else {
             emitter.emitOpcode(Opcode.DUP);
             emitter.emitOpcode(Opcode.ROT3L);
             emitter.emitOpcode(Opcode.NULL);
-            emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, 7);
+            emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, BytecodeOperands.copyDataPropertiesMask(3, 1, 0));
             emitter.emitDrops(2);
         }
     }

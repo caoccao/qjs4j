@@ -130,7 +130,6 @@ public final class JSAsyncGenerator extends JSObject {
     }
 
     private void executeRequest(AsyncGeneratorRequest request) {
-        boolean isThrow = request.kind() == AsyncGeneratorRequestKind.THROW;
         if (state == AsyncGeneratorState.COMPLETED) {
             completeRequest(request);
             scheduleDrainRequestQueue();
@@ -139,80 +138,67 @@ public final class JSAsyncGenerator extends JSObject {
 
         state = AsyncGeneratorState.EXECUTING;
 
-        try {
-            // Store the request promise so the lambda's await handler can fulfill it directly,
-            // bypassing the intermediate promise layer to avoid extra microtask ticks.
-            pendingRequestPromise = request.promise();
-            JSPromise resultPromise = generatorFunction.executeNext(request.value(), request.kind());
-            if (resultPromise.getState() == JSPromise.PromiseState.FULFILLED) {
-                pendingRequestPromise = null;
-                JSValue result = resultPromise.getResult();
-                processResult(result);
-                if (state == AsyncGeneratorState.COMPLETED) {
-                    // Generator completed — per spec, no extra Await tick for completion.
-                    // Resolve the request promise synchronously.
+        // executeNext settles its promise for every JavaScript completion, and the result it gives is an iterator
+        // result the engine made, so nothing here throws one; an engine defect propagates.
+        // Store the request promise so the lambda's await handler can fulfill it directly,
+        // bypassing the intermediate promise layer to avoid extra microtask ticks.
+        pendingRequestPromise = request.promise();
+        JSPromise resultPromise = generatorFunction.executeNext(request.value(), request.kind());
+        if (resultPromise.getState() == JSPromise.PromiseState.FULFILLED) {
+            pendingRequestPromise = null;
+            JSValue result = resultPromise.getResult();
+            processResult(result);
+            if (state == AsyncGeneratorState.COMPLETED) {
+                // Generator completed — per spec, no extra Await tick for completion.
+                // Resolve the request promise synchronously.
+                request.promise().fulfill(result);
+                scheduleDrainRequestQueue();
+            } else {
+                // Generator yielded — per AsyncGeneratorYield step 5, the yielded value
+                // goes through Await which takes 1 microtask tick. Prevent immediate
+                // draining so that requests enqueued before this tick (e.g., .return())
+                // are processed AFTER the yield's Await resolves, matching QuickJS behavior.
+                drainScheduled = true;
+                context.enqueueMicrotask(() -> {
+                    request.promise().fulfill(result);
+                    drainScheduled = false;
+                    drainRequestQueue();
+                });
+            }
+            return;
+        }
+        if (resultPromise.getState() == JSPromise.PromiseState.REJECTED) {
+            // Consumed directly rather than through a reaction, so record that it is handled.
+            resultPromise.markHandled();
+            pendingRequestPromise = null;
+            state = AsyncGeneratorState.COMPLETED;
+            request.promise().reject(resultPromise.getResult());
+            scheduleDrainRequestQueue();
+            return;
+        }
+        // Result is PENDING (e.g., await suspension, yield* delegation, thenable yield value).
+        // Add fallback reactions that guard against double-fulfillment since the lambda's
+        // await handler may directly fulfill request.promise() via completeCurrentRequest.
+        resultPromise.observe(context,
+                new JSNativeFunction(context, "onFulfilled", 1, (childContext, thisArg, args) -> {
+                    if (request.promise().getState() != JSPromise.PromiseState.PENDING) {
+                        return JSUndefined.INSTANCE;
+                    }
+                    JSValue result = JSValue.argumentOrUndefined(args, 0);
+                    processResult(result);
                     request.promise().fulfill(result);
                     scheduleDrainRequestQueue();
-                } else {
-                    // Generator yielded — per AsyncGeneratorYield step 5, the yielded value
-                    // goes through Await which takes 1 microtask tick. Prevent immediate
-                    // draining so that requests enqueued before this tick (e.g., .return())
-                    // are processed AFTER the yield's Await resolves, matching QuickJS behavior.
-                    drainScheduled = true;
-                    context.enqueueMicrotask(() -> {
-                        request.promise().fulfill(result);
-                        drainScheduled = false;
-                        drainRequestQueue();
-                    });
-                }
-                return;
-            }
-            if (resultPromise.getState() == JSPromise.PromiseState.REJECTED) {
-                // Consumed directly rather than through a reaction, so record that it is handled.
-                resultPromise.markHandled();
-                pendingRequestPromise = null;
-                state = AsyncGeneratorState.COMPLETED;
-                request.promise().reject(resultPromise.getResult());
-                scheduleDrainRequestQueue();
-                return;
-            }
-            // Result is PENDING (e.g., await suspension, yield* delegation, thenable yield value).
-            // Add fallback reactions that guard against double-fulfillment since the lambda's
-            // await handler may directly fulfill request.promise() via completeCurrentRequest.
-            resultPromise.observe(context,
-                    new JSNativeFunction(context, "onFulfilled", 1, (childContext, thisArg, args) -> {
-                        if (request.promise().getState() != JSPromise.PromiseState.PENDING) {
-                            return JSUndefined.INSTANCE;
-                        }
-                        JSValue result = JSValue.argumentOrUndefined(args, 0);
-                        processResult(result);
-                        request.promise().fulfill(result);
-                        scheduleDrainRequestQueue();
+                    return JSUndefined.INSTANCE;
+                }), new JSNativeFunction(context, "onRejected", 1, (childContext, thisArg, args) -> {
+                    if (request.promise().getState() != JSPromise.PromiseState.PENDING) {
                         return JSUndefined.INSTANCE;
-                    }), new JSNativeFunction(context, "onRejected", 1, (childContext, thisArg, args) -> {
-                        if (request.promise().getState() != JSPromise.PromiseState.PENDING) {
-                            return JSUndefined.INSTANCE;
-                        }
-                        state = AsyncGeneratorState.COMPLETED;
-                        JSValue error = JSValue.argumentOrUndefined(args, 0);
-                        request.promise().reject(error);
-                        scheduleDrainRequestQueue();
-                        return JSUndefined.INSTANCE;
-                    }));
-        } catch (Exception e) {
-            state = AsyncGeneratorState.COMPLETED;
-            if (context.hasPendingException()) {
-                JSValue error = context.takeExecutionException();
-                request.promise().reject(error);
-            } else if (isThrow) {
-                request.promise().reject(request.value());
-            } else {
-                String message = e.getMessage();
-                request.promise()
-                        .reject(new JSString("Async generator error: " + (message != null ? message : e.toString())));
-            }
-            scheduleDrainRequestQueue();
-        }
+                    }
+                    state = AsyncGeneratorState.COMPLETED;
+                    JSValue error = JSValue.argumentOrUndefined(args, 0);
+                    request.promise().reject(error);
+                    scheduleDrainRequestQueue();
+                    return JSUndefined.INSTANCE;
+                }));
     }
 
     /**

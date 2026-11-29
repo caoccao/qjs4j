@@ -101,6 +101,26 @@ public class ArrayConstructorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testFromAsyncRejectsWithTheDefinitionsOwnError() {
+        // A failed definition on an iterable's result closes the iterator and rejects with the trap's own error, or
+        // a TypeError when the definition reported false.
+        assertStringWithJavet("""
+                var log = [];
+                var iterable = () => ({ [Symbol.iterator]() {
+                  return { next() { return { done: false, value: 1 }; }, return() { log.push('closed'); return {}; } };
+                } });
+                Promise.all([
+                  Array.fromAsync.call(function () {
+                    return new Proxy({}, { defineProperty() { throw new RangeError('trap'); } });
+                  }, iterable()).catch(e => log.push('throwing trap ' + e.name + ': ' + e.message)),
+                  Array.fromAsync.call(function () { return new Proxy({}, { defineProperty() { return false; } }); },
+                    iterable()).catch(e => log.push('false trap ' + e.name)),
+                  Array.fromAsync.call(function () { return Object.freeze({}); }, [1])
+                    .catch(e => log.push('frozen ' + e.name))
+                ]).then(() => log.sort().join());""");
+    }
+
+    @Test
     public void testFromAsyncWithAsyncGenerator() {
         assertStringWithJavet("""
                 async function test() {

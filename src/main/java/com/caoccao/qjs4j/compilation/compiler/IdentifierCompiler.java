@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSKeyword;
@@ -44,14 +45,14 @@ final class IdentifierCompiler {
                 // ES2024: eval in class field initializer treats new.target as undefined
                 emitter.emitOpcode(Opcode.UNDEFINED);
             } else {
-                emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 3);
+                emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_NEW_TARGET);
             }
             return;
         }
 
         // Handle 'import.meta' meta-property
         if ("import.meta".equals(name)) {
-            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 6);
+            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_IMPORT_META);
             return;
         }
 
@@ -145,7 +146,7 @@ final class IdentifierCompiler {
         if (JSArguments.NAME.equals(name) && compilerContext.hasEnclosingArgumentsBinding) {
             // Emit SPECIAL_OBJECT opcode with type 0 (SPECIAL_OBJECT_ARGUMENTS)
             // The VM will handle differently for arrow vs regular functions
-            compilerContext.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 0); // Type 0 = arguments object
+            compilerContext.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS);
             return;
         }
 

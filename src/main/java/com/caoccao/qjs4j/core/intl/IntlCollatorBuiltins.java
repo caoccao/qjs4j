@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.core.intl;
 import com.caoccao.qjs4j.core.*;
 
 import java.util.*;
-import java.util.stream.Collectors;
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.*;
 
 /** Intl.Collator construction, locale options and bound comparison. */

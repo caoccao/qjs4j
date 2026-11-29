@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class Review02ResourcesTest extends BaseJavetTest {
+class ResourceRetentionAndInterruptTest extends BaseJavetTest {
     private WeakReference<JSObject> captureCycle() {
         JSObject object = context.createJSObject();
         context.captureStackTrace(object);

@@ -163,8 +163,6 @@ public record IsoTime(int hour, int minute, int second, int millisecond, int mic
         return millisecond * 1_000_000 + microsecond * 1_000 + nanosecond;
     }
 
-    /** Append ISO fractional seconds at fixed precision, or trim trailing zeros for automatic precision. */
-
     public static IsoTime regulate(JSContext context, String overflow, String invalidTimeMessage, int hour, int minute,
             int second, int millisecond, int microsecond, int nanosecond) {
         if (!"reject".equals(overflow)) {

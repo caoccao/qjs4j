@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * A stack frame must own its arguments.
  * <p>
- * {@code internalHandleCall} passes the VM's single shared reusable buffer whenever the callee is a
+ * {@code CallOpcodes.call} passes the VM's single shared reusable buffer whenever the callee is a
  * {@link JSBytecodeFunction}. {@link StackFrame} copied it only when the function declared locals; a bytecode function
  * with no locals adopted the shared array directly, so the next borrow — by anything that frame went on to call — would
  * rewrite this frame's arguments in place.

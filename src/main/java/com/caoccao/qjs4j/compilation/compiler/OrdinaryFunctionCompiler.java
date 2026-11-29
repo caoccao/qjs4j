@@ -139,6 +139,8 @@ final class OrdinaryFunctionCompiler {
                 node.getFunctionParams().computeDefinedArgCount(), JSValue.NO_ARGS, null, constructable, node.isAsync(),
                 node.isGenerator(), false, functionContext.strictMode, functionSource, selfCaptureIndex);
         function.setHasParameterExpressions(node.getFunctionParams().hasNonSimpleParameters());
+        // Arrow functions created by this function capture its arguments object only when something can read it.
+        functionBytecode.setArgumentsReferenced(node.needsArguments());
         if (selfNameLocalIndex != null) {
             function.setSelfLocalIndex(selfNameLocalIndex);
         }

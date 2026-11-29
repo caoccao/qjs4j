@@ -21,7 +21,6 @@ import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Iterator;
-import java.util.Objects;
 
 /**
  * Manages lexical scopes during compilation. Tracks scope depth, local variables, and provides scope traversal

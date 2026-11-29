@@ -777,6 +777,7 @@ public final class JSGlobalObject {
             JSObject proto = new JSObject(context);
             proto.setPrototype(iteratorPrototype);
             defineMethod(proto, "next", 0, IteratorPrototype::next);
+            context.registerIteratorNextIntrinsic(proto.get(PropertyKey.NEXT));
             proto.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG,
                     PropertyDescriptor.dataDescriptor(new JSString(tag), PropertyDescriptor.DataState.Configurable));
             context.registerIteratorPrototype(tag, proto);

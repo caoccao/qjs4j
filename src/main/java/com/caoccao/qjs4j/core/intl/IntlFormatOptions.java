@@ -247,17 +247,8 @@ final class IntlFormatOptions {
         if (context.hasPendingException()) {
             return null;
         }
-        JSValue intlObj = functionRealm.getGlobalObject().get("Intl");
-        if (intlObj instanceof JSObject intlObject) {
-            JSValue ctor = intlObject.get(intlConstructorName);
-            if (ctor instanceof JSObject ctorObj) {
-                JSValue proto = ctorObj.get("prototype");
-                if (proto instanceof JSObject protoObj) {
-                    return protoObj;
-                }
-            }
-        }
-        return defaultPrototype;
+        JSObject intrinsicPrototype = functionRealm.getIntrinsicPrototypeByName("Intl." + intlConstructorName);
+        return Objects.requireNonNullElse(intrinsicPrototype, defaultPrototype);
     }
 
     static boolean validateUnicodeType(JSContext context, String key, String value) {

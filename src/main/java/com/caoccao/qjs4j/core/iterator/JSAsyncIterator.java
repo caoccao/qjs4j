@@ -297,7 +297,7 @@ public class JSAsyncIterator extends JSObject {
             JSObject result;
             try {
                 result = iterator.next();
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
                 return createRejectedPromise(context, context.takeRejectionReason(e));
             }
             if (context.hasPendingException()) {
@@ -473,7 +473,7 @@ public class JSAsyncIterator extends JSObject {
             JSValue result;
             try {
                 result = nextFunc.call(context, iterObj);
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
                 return createRejectedPromise(context, context.takeRejectionReason(e));
             }
             if (context.hasPendingException()) {

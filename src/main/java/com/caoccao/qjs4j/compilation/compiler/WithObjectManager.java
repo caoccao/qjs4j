@@ -50,6 +50,9 @@ final class WithObjectManager {
     }
 
     List<String> getVisibleBindingNamesForNestedFunction(ScopeManager scopeManager) {
+        if (withObjectLocalStack.isEmpty() && inheritedBindingNames.isEmpty()) {
+            return List.of();
+        }
         List<String> names = new ArrayList<>();
         for (Integer localIndex : withObjectLocalStack) {
             String localName = scopeManager.findLocalNameByIndex(localIndex);

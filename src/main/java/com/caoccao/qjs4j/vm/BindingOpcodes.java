@@ -19,35 +19,17 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.core.*;
 
 import java.util.IdentityHashMap;
-import java.util.Set;
 
 /** Bytecode access to frame locals, arguments, captured variables, and named bindings. */
 final class BindingOpcodes {
-    private static final int MAX_CLOSURE_SCAN_FRAME_COUNT = 65_536;
-
     private BindingOpcodes() {
     }
 
-    private static VarRef findClosureVarRef(ExecutionContext executionContext, String variableName) {
-        StackFrame checkFrame = executionContext.frame;
-        int scannedFrameCount = 0;
-        while (checkFrame != null && scannedFrameCount < MAX_CLOSURE_SCAN_FRAME_COUNT) {
-            JSFunction checkFunction = checkFrame.getFunction();
-            if (checkFunction instanceof JSBytecodeFunction checkBytecodeFunction) {
-                VarRef[] closureVarRefs = checkBytecodeFunction.getVarRefs();
-                String[] closureVarNames = checkBytecodeFunction.getCapturedVarNames();
-                if (closureVarRefs != null && closureVarNames != null) {
-                    for (int i = 0; i < closureVarNames.length && i < closureVarRefs.length; i++) {
-                        if (variableName.equals(closureVarNames[i]) && closureVarRefs[i] != null) {
-                            return closureVarRefs[i];
-                        }
-                    }
-                }
-            }
-            checkFrame = checkFrame.getCaller();
-            scannedFrameCount++;
+    private static boolean deleteDynamicVarBinding(StackFrame stackFrame, String variableName) {
+        if (stackFrame.hasDynamicVarBindingAlias(variableName)) {
+            return false;
         }
-        return null;
+        return stackFrame.removeDynamicVarBinding(variableName);
     }
 
     private static StackFrame findDynamicVarBindingFrame(ExecutionContext executionContext, String variableName) {
@@ -58,7 +40,7 @@ final class BindingOpcodes {
         if (currentFrame.hasDynamicVarBinding(variableName)) {
             return currentFrame;
         }
-        StackFrame evalDynamicScopeFrame = internalResolveEvalDynamicScopeFrameForCurrentFunction(executionContext);
+        StackFrame evalDynamicScopeFrame = resolveEvalDynamicScopeFrameForCurrentFunction(executionContext);
         if (evalDynamicScopeFrame != null && evalDynamicScopeFrame != currentFrame
                 && evalDynamicScopeFrame.hasDynamicVarBinding(variableName)) {
             return evalDynamicScopeFrame;
@@ -126,6 +108,53 @@ final class BindingOpcodes {
         return null;
     }
 
+    /**
+     * A captured variable of this name that the running code can see lexically: one of its own function's, or — for
+     * direct-eval code, whose caller is the scope it was called from — one of that caller's, and so on outwards through
+     * nested direct evals.
+     * <p>
+     * Only lexical frames are searched: walking every caller would be dynamic scoping, where a function reading an
+     * undeclared global {@code x} finds whatever captured {@code x} some caller has, and V8 throws a ReferenceError or
+     * answers {@code typeof x === 'undefined'}. The running frame and the caller of direct-eval code are both running
+     * bytecode.
+     */
+    private static VarRef findLexicalClosureVarRef(ExecutionContext executionContext, String variableName) {
+        StackFrame frame = executionContext.frame;
+        while (true) {
+            JSBytecodeFunction function = (JSBytecodeFunction) frame.getFunction();
+            VarRef[] closureVarRefs = function.getVarRefs();
+            String[] closureVarNames = function.getCapturedVarNames();
+            if (closureVarRefs != null && closureVarNames != null) {
+                for (int i = 0; i < closureVarNames.length && i < closureVarRefs.length; i++) {
+                    if (variableName.equals(closureVarNames[i]) && closureVarRefs[i] != null) {
+                        return closureVarRefs[i];
+                    }
+                }
+            }
+            if (!function.isDirectEvalCode()) {
+                return null;
+            }
+            frame = frame.getCaller();
+        }
+    }
+
+    /**
+     * {@code GET_ARG0}..{@code GET_ARG3} and {@code GET_ARG}, with the index and instruction size of each form fixed.
+     */
+    static void getArgument(ExecutionContext executionContext, int argumentIndex, int instructionSize) {
+        executionContext.push(executionContext.virtualMachine.getArgumentValue(argumentIndex));
+        executionContext.pc += instructionSize;
+    }
+
+    /**
+     * {@code GET_LOC0}..{@code GET_LOC3}: push a local whose index the opcode itself encodes. Each compact form has its
+     * own handler, so none decodes an operand width at run time. Stack: -> value
+     */
+    static void getLocal(ExecutionContext executionContext, int localIndex) {
+        executionContext.stack()[executionContext.sp++] = executionContext.locals[localIndex];
+        executionContext.pc++;
+    }
+
     static void handleCloseLoc(Opcode op, ExecutionContext executionContext) {
         int pc = executionContext.pc;
         int localIndex = executionContext.operandU16();
@@ -140,7 +169,7 @@ final class BindingOpcodes {
         JSContext context = executionContext.virtualMachine.context;
         StackFrame dynamicBindingFrame = findDynamicVarBindingFrame(executionContext, variableName);
         if (dynamicBindingFrame != null) {
-            deleted = internalDeleteDynamicVarBinding(dynamicBindingFrame, variableName);
+            deleted = deleteDynamicVarBinding(dynamicBindingFrame, variableName);
             if (deleted && context.hasEvalOverlayFrames() && context.hasEvalOverlayBinding(variableName)) {
                 JSObject globalObject = context.getGlobalObject();
                 PropertyKey variableKey = PropertyKey.fromString(variableName);
@@ -158,13 +187,19 @@ final class BindingOpcodes {
     }
 
     static void handleGetArg(Opcode op, ExecutionContext executionContext) {
-        int argumentIndex = executionContext.indexOperand(op, Opcode.GET_ARG0);
-        executionContext.push(executionContext.virtualMachine.getArgumentValue(argumentIndex));
-        executionContext.advance(op);
+        getArgument(executionContext, executionContext.operandU16(), 3);
     }
 
+    /** {@code GET_LOC} with a 16-bit index. Stack: -> value */
     static void handleGetLoc(Opcode op, ExecutionContext executionContext) {
-        pushLocal(op, executionContext, executionContext.indexOperand(op, Opcode.GET_LOC0));
+        executionContext.stack()[executionContext.sp++] = executionContext.locals[executionContext.operandU16()];
+        executionContext.pc += 3;
+    }
+
+    /** {@code GET_LOC8} with an 8-bit index. Stack: -> value */
+    static void handleGetLoc8(Opcode op, ExecutionContext executionContext) {
+        executionContext.stack()[executionContext.sp++] = executionContext.locals[executionContext.operandU8()];
+        executionContext.pc += 2;
     }
 
     static void handleGetLocCheck(Opcode op, ExecutionContext executionContext) {
@@ -199,18 +234,13 @@ final class BindingOpcodes {
      * typeof, but still rejects an uninitialized lexical binding.
      */
     private static void handleGetVar(Opcode op, ExecutionContext executionContext, boolean allowMissing) {
-        int pc = executionContext.pc;
+        // The operand is always an atom; closure variables have their own opcodes (GET_VAR_REF*).
         int atomIndex = executionContext.operandI32();
-        String[] atoms = executionContext.bytecode.getAtoms();
-        JSValue value;
-        if (atomIndex < 0 || atomIndex >= atoms.length) {
-            value = readVarRefValue(executionContext, executionContext.bytecode.readU16(pc + 1));
-        } else {
-            value = readVariable(executionContext, atoms[atomIndex],
-                    executionContext.bytecode.getCachedPropertyKey(atomIndex), allowMissing);
-        }
+        Bytecode bytecode = executionContext.bytecode;
+        JSValue value = readVariable(executionContext, bytecode.getAtom(atomIndex),
+                bytecode.getCachedPropertyKey(atomIndex), allowMissing);
         executionContext.push(value);
-        executionContext.pc = pc + op.getSize();
+        executionContext.advance(op);
     }
 
     static void handleGetVarRef(Opcode op, ExecutionContext executionContext) {
@@ -277,10 +307,16 @@ final class BindingOpcodes {
         executionContext.advance(op);
     }
 
+    /** {@code PUT_LOC} with a 16-bit index. Stack: value -> */
     static void handlePutLoc(Opcode op, ExecutionContext executionContext) {
-        int localIndex = executionContext.indexOperand(op, Opcode.PUT_LOC0);
-        executionContext.locals[localIndex] = executionContext.pop();
-        executionContext.advance(op);
+        executionContext.locals[executionContext.operandU16()] = executionContext.pop();
+        executionContext.pc += 3;
+    }
+
+    /** {@code PUT_LOC8} with an 8-bit index. Stack: value -> */
+    static void handlePutLoc8(Opcode op, ExecutionContext executionContext) {
+        executionContext.locals[executionContext.operandU8()] = executionContext.pop();
+        executionContext.pc += 2;
     }
 
     static void handlePutLocCheck(Opcode op, ExecutionContext executionContext) {
@@ -382,14 +418,10 @@ final class BindingOpcodes {
     }
 
     static void handlePutVar(Opcode op, ExecutionContext executionContext) {
+        // The operand is always an atom; closure variables have their own opcodes (PUT_VAR_REF*).
         int pc = executionContext.pc;
         int atomIndex = executionContext.operandI32();
-        String[] atomPool = executionContext.bytecode.getAtoms();
-        if (atomPool.length == 0 || atomIndex < 0 || atomIndex >= atomPool.length) {
-            handlePutVarRef(op, executionContext);
-            return;
-        }
-        String variableName = atomPool[atomIndex];
+        String variableName = executionContext.bytecode.getAtom(atomIndex);
         JSValue value = executionContext.pop();
         JSContext context = executionContext.virtualMachine.context;
         StackFrame dynamicBindingFrame = findDynamicVarBindingFrame(executionContext, variableName);
@@ -397,14 +429,14 @@ final class BindingOpcodes {
             dynamicBindingFrame.setDynamicVarBinding(variableName, value);
             if (context.hasEvalOverlayFrames() && context.hasEvalOverlayBinding(variableName)) {
                 JSObject globalObject = context.getGlobalObject();
-                PropertyKey variableKey = PropertyKey.fromString(variableName);
+                PropertyKey variableKey = executionContext.bytecode.getCachedPropertyKey(atomIndex);
                 globalObject.set(variableKey, value);
                 executionContext.capturePendingException();
             }
             executionContext.pc = pc + op.getSize();
             return;
         }
-        PropertyKey variableKey = PropertyKey.fromString(variableName);
+        PropertyKey variableKey = executionContext.bytecode.getCachedPropertyKey(atomIndex);
         JSObject globalObject = context.getGlobalObject();
         JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(executionContext, variableName);
         if (overlayBinding != null && (overlayBinding.isDisplaced() || globalObject.has(variableKey))) {
@@ -422,9 +454,10 @@ final class BindingOpcodes {
             executionContext.pc = pc + op.getSize();
             return;
         }
-        if (context.hasGlobalLexicalBinding(variableName)) {
-            if (context.hasGlobalConstDeclaration(variableName)
-                    && context.isGlobalLexicalBindingInitialized(variableName)) {
+        JSValue lexicalValue = context.lookupGlobalLexicalBinding(variableName);
+        if (lexicalValue != null) {
+            if (!JSContext.isUninitializedGlobalLexicalBinding(lexicalValue)
+                    && context.hasGlobalConstDeclaration(variableName)) {
                 executionContext.virtualMachine.pendingException = context
                         .throwTypeError("Assignment to constant variable.");
                 executionContext.pc = pc + op.getSize();
@@ -509,10 +542,16 @@ final class BindingOpcodes {
         executionContext.advance(op);
     }
 
+    /** {@code SET_LOC} with a 16-bit index. Stack: value -> value */
     static void handleSetLoc(Opcode op, ExecutionContext executionContext) {
-        int localIndex = executionContext.indexOperand(op, Opcode.SET_LOC0);
-        executionContext.locals[localIndex] = executionContext.peek(0);
-        executionContext.advance(op);
+        executionContext.locals[executionContext.operandU16()] = executionContext.peek(0);
+        executionContext.pc += 3;
+    }
+
+    /** {@code SET_LOC8} with an 8-bit index. Stack: value -> value */
+    static void handleSetLoc8(Opcode op, ExecutionContext executionContext) {
+        executionContext.locals[executionContext.operandU8()] = executionContext.peek(0);
+        executionContext.pc += 2;
     }
 
     static void handleSetLocCheck(Opcode op, ExecutionContext executionContext) {
@@ -535,27 +574,10 @@ final class BindingOpcodes {
         executionContext.advance(op);
     }
 
-    private static boolean internalDeleteDynamicVarBinding(StackFrame stackFrame, String variableName) {
-        if (stackFrame.hasDynamicVarBindingAlias(variableName)) {
-            return false;
-        }
-        return stackFrame.removeDynamicVarBinding(variableName);
-    }
-
-    private static StackFrame internalResolveEvalDynamicScopeFrameForCurrentFunction(
-            ExecutionContext executionContext) {
-        if (executionContext.frame == null
-                || !(executionContext.frame.getFunction() instanceof JSBytecodeFunction currentBytecodeFunction)
-                || !currentBytecodeFunction.isEvalDynamicScopeLookupEnabled()) {
-            return null;
-        }
-        return currentBytecodeFunction.getEvalDynamicScopeFrame();
-    }
-
-    private static void pushLocal(Opcode op, ExecutionContext executionContext, int index) {
-        JSValue value = executionContext.locals[index];
-        executionContext.stack()[executionContext.sp++] = value;
-        executionContext.advance(op);
+    /** {@code PUT_LOC0}..{@code PUT_LOC3}. Stack: value -> */
+    static void putLocal(ExecutionContext executionContext, int localIndex) {
+        executionContext.locals[localIndex] = executionContext.pop();
+        executionContext.pc++;
     }
 
     private static JSValue readNamedBindingValue(ExecutionContext executionContext, String variableName,
@@ -589,10 +611,11 @@ final class BindingOpcodes {
                 }
                 return local.value() != null ? local.value() : JSUndefined.INSTANCE;
             }
-            if (!unresolved && context.hasGlobalLexicalBinding(name)) {
-                return context.isGlobalLexicalBindingInitialized(name)
-                        ? context.readGlobalLexicalBinding(name)
-                        : uninitializedReference(vm, name);
+            JSValue lexicalValue = unresolved ? null : context.lookupGlobalLexicalBinding(name);
+            if (lexicalValue != null) {
+                return JSContext.isUninitializedGlobalLexicalBinding(lexicalValue)
+                        ? uninitializedReference(vm, name)
+                        : lexicalValue;
             }
         }
         if (unresolved || !object.has(key)) {
@@ -617,10 +640,9 @@ final class BindingOpcodes {
         // GET_VAR_UNDEF retains its closure-first lookup when that scan is enabled.
         if (shouldScanClosureVarRefsForGetVar(executionContext)
                 && (allowMissing || !executionContext.virtualMachine.context.hasEvalOverlayBinding(variableName))) {
-            // Check closure VarRefs in current frame and caller frames.
-            // VarRef-based closure variables are checked so that eval() inside class
+            // Check the closure VarRefs the running code can see lexically, so that eval() inside class
             // member functions can resolve the class inner name binding.
-            VarRef closureVarRef = findClosureVarRef(executionContext, variableName);
+            VarRef closureVarRef = findLexicalClosureVarRef(executionContext, variableName);
             if (closureVarRef != null) {
                 return readNamedBindingValue(executionContext, variableName, closureVarRef.get());
             }
@@ -643,15 +665,16 @@ final class BindingOpcodes {
         if (moduleEnvironment != null && moduleEnvironment.has(variableName)) {
             return moduleEnvironment.get(variableName);
         }
-        if (context.hasGlobalLexicalBinding(variableName)) {
-            return context.isGlobalLexicalBindingInitialized(variableName)
-                    ? context.readGlobalLexicalBinding(variableName)
-                    : uninitializedReference(executionContext.virtualMachine, variableName);
+        JSValue lexicalValue = context.lookupGlobalLexicalBinding(variableName);
+        if (lexicalValue != null) {
+            return JSContext.isUninitializedGlobalLexicalBinding(lexicalValue)
+                    ? uninitializedReference(executionContext.virtualMachine, variableName)
+                    : lexicalValue;
         }
         JSValue variableValue = globalObject.get(propertyKey);
         boolean hasProperty = !(variableValue instanceof JSUndefined) || globalObject.has(propertyKey);
         if (!hasProperty && !shouldScanClosureVarRefsForGetVar(executionContext)) {
-            VarRef closureVarRef = findClosureVarRef(executionContext, variableName);
+            VarRef closureVarRef = findLexicalClosureVarRef(executionContext, variableName);
             if (closureVarRef != null) {
                 return readNamedBindingValue(executionContext, variableName, closureVarRef.get());
             }
@@ -676,6 +699,15 @@ final class BindingOpcodes {
         return executionContext.frame.getVarRef(varRefIndex);
     }
 
+    private static StackFrame resolveEvalDynamicScopeFrameForCurrentFunction(ExecutionContext executionContext) {
+        if (executionContext.frame == null
+                || !(executionContext.frame.getFunction() instanceof JSBytecodeFunction currentBytecodeFunction)
+                || !currentBytecodeFunction.isEvalDynamicScopeLookupEnabled()) {
+            return null;
+        }
+        return currentBytecodeFunction.getEvalDynamicScopeFrame();
+    }
+
     /**
      * The binding an active direct eval overlays for {@code name} as the running function sees it, or null. The
      * function sees an overlay when it is that eval's code, was created inside it, or runs an eval nested in it. A
@@ -691,6 +723,12 @@ final class BindingOpcodes {
         return environment == null
                 ? null
                 : executionContext.virtualMachine.context.resolveEvalOverlayBinding(name, environment);
+    }
+
+    /** {@code SET_LOC0}..{@code SET_LOC3}. Stack: value -> value */
+    static void setLocal(ExecutionContext executionContext, int localIndex) {
+        executionContext.locals[localIndex] = executionContext.peek(0);
+        executionContext.pc++;
     }
 
     private static boolean shouldScanClosureVarRefsForGetVar(ExecutionContext executionContext) {

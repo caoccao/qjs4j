@@ -3,7 +3,7 @@ package com.caoccao.qjs4j.core.intl;
 import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
-class Review02IntlTest extends BaseJavetTest {
+class IntlCollatorPluralSegmentTest extends BaseJavetTest {
     @Test
     void collatorUsesNumericAndCaseOptions() {
         assertStringWithJavet(

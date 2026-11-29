@@ -18,12 +18,21 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
+import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 /** Iterator records, spread and for-of loops. */
 final class IteratorOpcodes {
+    /**
+     * Put in a for-of iterator record's next-method slot once the iterator has reported done: the record's
+     * {@code [[Done]]} field, kept with the record as QuickJS keeps it (it stores {@code undefined} there). Later steps
+     * of the record answer done without calling {@code next}, and closing the record does not call {@code return}. It
+     * replaced a VM-wide weak set of exhausted iterator objects, which cost a {@code WeakHashMap} probe per step and
+     * shared one flag between every record of the same iterator object.
+     */
+    static final JSInternalValue ITERATOR_DONE = new JSInternalValue("iterator done");
 
     private IteratorOpcodes() {
     }
@@ -214,10 +223,23 @@ final class IteratorOpcodes {
 
         boolean done = false;
         JSValue value = JSUndefined.INSTANCE;
-        boolean iteratorAlreadyDone = iterator instanceof JSObject iteratorObject
-                && vm.isForOfIteratorExhausted(iteratorObject);
+        boolean iteratorAlreadyDone = nextMethodStackValue == ITERATOR_DONE;
 
-        if (!iteratorAlreadyDone) {
+        if (!iteratorAlreadyDone && iterator instanceof JSIterator engineIterator
+                && vm.context.isIteratorNextIntrinsic(nextMethod)) {
+            // The engine's own Array, Map, Set or String iterator with its intrinsic next: step it in Java, without
+            // building the {value, done} object that next() would return and reading both properties back.
+            JSIterator.IteratorResult step = engineIterator.step();
+            if (captureForOfStepException(executionContext, preservedMarkers, preservedMarkerCount, depth, nextPc)) {
+                return;
+            }
+            done = step.done;
+            if (done) {
+                operandStack.stack[stackTop - 1] = ITERATOR_DONE;
+            } else {
+                value = step.value;
+            }
+        } else if (!iteratorAlreadyDone) {
             // Call iterator.next()
             if (!JSTypeChecking.isCallable(nextMethod)) {
                 String actualType = nextMethodStackValue == null
@@ -271,13 +293,9 @@ final class IteratorOpcodes {
             }
             done = JSTypeConversions.toBoolean(doneValue) == JSBoolean.TRUE;
             if (done) {
-                if (iterator instanceof JSObject iteratorObject) {
-                    vm.markForOfIteratorExhausted(iteratorObject);
-                }
+                // The record's [[Done]]: later steps answer done without calling next, and no close calls return().
+                operandStack.stack[stackTop - 1] = ITERATOR_DONE;
             } else {
-                if (iterator instanceof JSObject iteratorObject) {
-                    vm.clearForOfIteratorExhausted(iteratorObject);
-                }
                 value = resultObj.get(PropertyKey.VALUE);
                 if (captureForOfStepException(executionContext, preservedMarkers, preservedMarkerCount, depth,
                         nextPc)) {
@@ -376,6 +394,7 @@ final class IteratorOpcodes {
 
         int removeStartIndex = markerIndex - 2;
         JSValue iteratorValue = stack[removeStartIndex] instanceof JSValue jsValue ? jsValue : JSUndefined.INSTANCE;
+        boolean iteratorAlreadyExhausted = stack[removeStartIndex + 1] == ITERATOR_DONE;
         // A for-await loop's iterator is only removed here; the compiled code calls return() and awaits it.
         boolean asyncIterator = stack[markerIndex] instanceof JSCatchOffset marker
                 && marker.isAsyncIteratorCloseMarker();
@@ -389,8 +408,6 @@ final class IteratorOpcodes {
         }
 
         if (!asyncIterator && iteratorValue instanceof JSObject iteratorObject) {
-            boolean iteratorAlreadyExhausted = executionContext.virtualMachine.isForOfIteratorExhausted(iteratorObject);
-            executionContext.virtualMachine.clearForOfIteratorExhausted(iteratorObject);
             if (!iteratorAlreadyExhausted) {
                 JSValue returnMethodValue = iteratorObject.get(PropertyKey.RETURN);
                 if (captureCloseException(executionContext.virtualMachine, originalPendingException)) {
@@ -527,7 +544,6 @@ final class IteratorOpcodes {
             vm.pendingException = context.throwTypeError("iterator must have a next method");
             return;
         }
-        vm.clearForOfIteratorExhausted(iterator);
         if (async && syncMethod) {
             next = JSAsyncIterator.createAsyncFromSyncNextMethod(context, iterator, next);
             // The loop awaits the wrapper's return() on an early exit.

@@ -107,7 +107,6 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
      *
      * @return the source location, or {@code null} when it is unavailable
      */
-
     public SourceLocation getSourceLocation() {
         return sourceLocation;
     }

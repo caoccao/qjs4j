@@ -354,6 +354,21 @@ public class WithIdentifierResolutionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testFunctionsNestedTwiceInsideWithStillResolveThroughIt() {
+        // The middle function holds no with object of its own, only the names it inherited; the innermost one
+        // inherits them from it.
+        assertStringWithJavet("""
+                var f = Function('o', "with (o) { return function () { return function () { return x; }; }; }");
+                var x = 'global';
+                var scope = { x: 'from with' };
+                var inner = f(scope)();
+                var before = inner();
+                scope.x = 'changed';
+                delete scope.x;
+                [before, inner()].join('|')""");
+    }
+
+    @Test
     public void testPropertyDisappearsAfterHasBinding() {
         assertStringWithTest262Semantics(
                 "undefined|has,get:Symbol(Symbol.unscopables),has;undefined|has,get:Symbol(Symbol.unscopables),has",

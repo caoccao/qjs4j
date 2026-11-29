@@ -24,7 +24,6 @@ import com.caoccao.qjs4j.vm.VirtualMachine;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 /**
  * Builds the realm's error values and the stack traces attached to them — QuickJS's {@code JS_ThrowError2} family, as a
@@ -38,8 +37,6 @@ import java.util.Set;
  * {@code context.throwTypeError(...)} call sites in builtins and the VM are untouched.
  */
 final class JSErrorReporter {
-    private static final Set<String> STATIC_INITIALIZER_NAMES = Set.of("<static initializer>",
-            "<static field initializer>");
     private final JSContext context;
     // Stack trace capture
     private final List<StackTraceElement> errorStackTrace = new ArrayList<>();
@@ -399,7 +396,7 @@ final class JSErrorReporter {
         if (!(frame.getNewTarget() instanceof JSUndefined)) {
             return "new " + (functionName.isEmpty() ? "<anonymous>" : functionName);
         }
-        if (STATIC_INITIALIZER_NAMES.contains(functionName)) {
+        if (function.getBytecode().isStaticInitializer()) {
             // V8 runs static blocks and static field initializers as one `<static_initializer>`.
             return "<static_initializer>";
         }

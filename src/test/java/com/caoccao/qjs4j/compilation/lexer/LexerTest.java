@@ -47,6 +47,16 @@ class LexerTest {
     }
 
     @Test
+    void testDotsAndAt() {
+        // Three dots are one token, two dots are two; '@' is its own token for the parser to reject.
+        assertThat(tokenTypes("a..b")).containsExactly(TokenType.IDENTIFIER, TokenType.DOT, TokenType.DOT,
+                TokenType.IDENTIFIER);
+        assertThat(tokenTypes("[...a]")).containsExactly(TokenType.LBRACKET, TokenType.ELLIPSIS, TokenType.IDENTIFIER,
+                TokenType.RBRACKET);
+        assertThat(tokenTypes("@dec")).containsExactly(TokenType.AT, TokenType.IDENTIFIER);
+    }
+
+    @Test
     void testExportDefaultIsFollowedByARegularExpression() {
         // `export default` takes an AssignmentExpression, so a '/' after it opens a regular
         // expression. It was read as division, and `export default /\(/;` did not lex at all

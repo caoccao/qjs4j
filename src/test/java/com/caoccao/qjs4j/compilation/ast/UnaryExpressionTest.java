@@ -55,6 +55,22 @@ public class UnaryExpressionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCallExpressionTargetsThrowAtRunTime() {
+        // Annex B: in sloppy code a call as an assignment or update target is called, then throws a ReferenceError.
+        // The cases run through a sloppy function so the strict run sees the same code.
+        assertStringWithJavet(
+                """
+                        var calls = 0;
+                        function f() { calls++; return {}; }
+                        var sloppyEval = new Function('code', 'return eval(code)');
+                        var r = ['for (f() of [1]) {}', 'for (f() in { a: 1 }) {}', 'f()++', '--f()', '[f()] = [1]',
+                          '(function (a) { return (() => typeof arguments)(); })(1)', '(function () { return (() => delete arguments)(); })()']
+                          .map(code => { try { return String(sloppyEval(code)); } catch (e) { return e.name; } });
+                        r.push(calls);
+                        r.join()""");
+    }
+
+    @Test
     public void testDeleteIdentifierBehavior() {
         assertBooleanWithJavetWithoutStrict("var x = 1; delete x;");
         assertBooleanWithJavetWithoutStrict("x = 1; delete x;");
@@ -62,6 +78,28 @@ public class UnaryExpressionTest extends BaseJavetTest {
         assertBooleanWithJavetWithoutStrict("function f() { var y = 1; return delete y; } f();");
         assertBooleanWithJavetWithoutStrict("function f() { let z = 1; return delete z; } f();");
         assertBooleanWithJavetWithoutStrict("function f(a) { return delete arguments; } f(1);");
+    }
+
+    @Test
+    public void testDeleteOfASuperPropertyThrows() {
+        assertStringWithJavet(
+                """
+                        var log = [];
+                        class A { m() { try { delete super.x; } catch (e) { return e.name + ': ' + e.message; } } }
+                        class B { m() { try { delete super[log.push('key'), 'y']; } catch (e) { return e.constructor === ReferenceError; } } }
+                        [new A().m(), new B().m(), log.join()].join(' | ')""");
+    }
+
+    @Test
+    public void testDeleteOfTopLevelBindingsFromNestedFunctions() {
+        // Every nested function reads the script's set of non-deletable top-level names; the set is shared,
+        // not copied, so names declared after a function was compiled are still non-deletable from it.
+        assertBooleanWithJavetWithoutStrict("var g = 1; function f() { return delete g; } f();");
+        assertBooleanWithJavetWithoutStrict(
+                "function f() { return function () { return delete h; }(); } function h() {} f();");
+        assertBooleanWithJavetWithoutStrict("function f() { return () => delete C; } class C {} f()();");
+        assertBooleanWithJavetWithoutStrict("function f() { return delete later; } var later = 2; f();");
+        assertBooleanWithJavetWithoutStrict("function f() { return delete implicit; } implicit = 3; f();");
     }
 
     @Test

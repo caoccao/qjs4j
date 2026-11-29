@@ -1,3 +1,19 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.JSContext;
@@ -7,12 +23,10 @@ import com.caoccao.qjs4j.core.JSUndefined;
 
 final class ExecutionContext {
     final Bytecode bytecode;
-    final Opcode[] decodedOpcodes;
     final StackFrame frame;
     final int frameStackBase;
     final byte[] instructions;
     final JSValue[] locals;
-    final byte[] opcodeRebaseOffsets;
     boolean opcodeRequestedReturn;
     int pc;
     final StackFrame previousFrame;
@@ -27,8 +41,6 @@ final class ExecutionContext {
         this.virtualMachine = virtualMachine;
         this.bytecode = bytecode;
         this.instructions = bytecode.getInstructions();
-        this.decodedOpcodes = bytecode.getDecodedOpcodes();
-        this.opcodeRebaseOffsets = bytecode.getOpcodeRebaseOffsets();
         this.frame = frame;
         this.previousFrame = previousFrame;
         this.frameStackBase = frameStackBase;
@@ -42,6 +54,11 @@ final class ExecutionContext {
         this.sp = 0;
     }
 
+    /**
+     * Move past the current instruction. Handlers advance the program counter in one of three ways: a handler of a
+     * single one-byte opcode increments {@link #pc}; a handler shared by opcodes of different sizes calls this; and a
+     * handler that read {@link #pc} into a local before decoding its operands stores {@code pc + op.getSize()}.
+     */
     void advance(Opcode op) {
         pc += op.getSize();
     }

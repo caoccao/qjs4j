@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Opcode;
@@ -293,7 +294,7 @@ final class ForEachStatementCompiler {
         compilerContext.compileExpression(callExpr);
         emitter.emitOpcode(Opcode.DROP);
         // Throw ReferenceError
-        emitter.emitThrowError("invalid assignment left-hand side", 5); // JS_THROW_ERROR_INVALID_LVALUE
+        emitter.emitThrowError("invalid assignment left-hand side", BytecodeOperands.THROW_ERROR_REFERENCE);
 
         // End label (when done=true)
         emitter.patchJumpToHere(jumpToEnd);

@@ -83,7 +83,7 @@ final class JSValueFactory {
                 return null;
             }
             if (constructorRealm != context) {
-                JSValue realmArrayConstructor = constructorRealm.getGlobalObject().get(JSArray.NAME);
+                JSValue realmArrayConstructor = constructorRealm.getIntrinsicGlobal(JSArray.NAME);
                 if (ctor == realmArrayConstructor) {
                     ctor = JSUndefined.INSTANCE;
                 }

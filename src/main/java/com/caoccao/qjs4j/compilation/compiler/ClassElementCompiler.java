@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
@@ -134,6 +135,7 @@ final class ClassElementCompiler {
                 functionExpression.isAsync());
 
         Bytecode methodBytecode = functionContext.finishFunctionScope();
+        methodBytecode.setArgumentsReferenced(method.getValue().needsArguments());
 
         // Create JSBytecodeFunction for the method
         // Private symbols are accessed via PUSH_CONST (bytecode constants), not closureVars
@@ -377,7 +379,7 @@ final class ClassElementCompiler {
             if (field.isStatic()) {
                 ctx.emitter.emitOpcode(Opcode.PUSH_THIS);
             } else {
-                ctx.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 2);
+                ctx.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC);
             }
             ctx.emitter.emitPushConstant(symbol);
             ctx.emitter.emitOpcode(Opcode.GET_ARRAY_EL);
@@ -469,6 +471,7 @@ final class ClassElementCompiler {
     private static JSBytecodeFunction finishStaticInitializer(CompilerContext compilerContext, CompilerContext ctx,
             String name, String source) {
         Bytecode bytecode = ctx.finishInitializerScope();
+        bytecode.markStaticInitializer();
         JSBytecodeFunction initializer = new JSBytecodeFunction(compilerContext.context, bytecode, name, 0,
                 JSValue.NO_ARGS, null, false, false, false, false, true, source);
         ctx.captureResolver.initializeTemplate(initializer);

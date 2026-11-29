@@ -95,8 +95,6 @@ public final class ByteArrayAtomics {
         return locks;
     }
 
-    // --- 8-bit ---
-
     public static byte getAndAddByte(byte[] array, int offset, byte delta) {
         if (LOCK_FREE) {
             return (byte) BYTE_VH.getAndAdd(array, offset, delta);
@@ -153,8 +151,6 @@ public final class ByteArrayAtomics {
         return (int) Fallback.INT.update(array, offset, Update.OR, operand);
     }
 
-    // --- 16-bit ---
-
     public static long getAndBitwiseOrLong(byte[] array, int offset, long operand) {
         if (LOCK_FREE) {
             return (long) LONG_VH.getAndBitwiseOr(array, offset, operand);
@@ -168,8 +164,6 @@ public final class ByteArrayAtomics {
         }
         return (byte) Fallback.BYTE.update(array, offset, Update.XOR, operand);
     }
-
-    // --- 32-bit ---
 
     public static int getAndBitwiseXorInt(byte[] array, int offset, int operand) {
         if (LOCK_FREE) {
@@ -226,8 +220,6 @@ public final class ByteArrayAtomics {
         }
         return Fallback.LONG.get(array, offset);
     }
-
-    // --- 64-bit ---
 
     public static short getVolatileShort(byte[] array, int offset) {
         if (LOCK_FREE) {
@@ -311,8 +303,6 @@ public final class ByteArrayAtomics {
         }
         Fallback.INT.set(array, offset, value);
     }
-
-    // --- little-endian plain accessors used by the fallback ---
 
     public static void setVolatileLong(byte[] array, int offset, long value) {
         if (LOCK_FREE) {

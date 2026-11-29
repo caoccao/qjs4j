@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 import com.caoccao.qjs4j.core.buffer.JSInt32Array;
 import com.caoccao.qjs4j.core.buffer.JSSharedArrayBuffer;
 import com.caoccao.qjs4j.core.promise.JSPromise;
@@ -269,9 +270,7 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
         // Wait for all waiters to start
         assertThat(allWaitersStarted.await(2, TimeUnit.SECONDS)).isTrue();
-
-        // Give waiters time to enter wait state
-        Thread.sleep(100);
+        awaitWaiters(atomics(), arr, 0, waiterCount);
 
         // Notify all waiters
         JSValue notifyResult = atomics().notify(context, null, nativeArguments(arr, 0, new JSNumber(waiterCount)));
@@ -302,7 +301,7 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
         waiter.start();
         assertThat(waiterStarted.await(1, TimeUnit.SECONDS)).isTrue();
-        Thread.sleep(100);
+        awaitWaiters(atomics(), arr, 0, 1);
 
         // Notify with Integer.MAX_VALUE (equivalent to +Infinity in the spec)
         JSValue notifyResult = atomics().notify(context, null, new JSValue[]{arr, new JSNumber(0) // No count parameter
@@ -406,9 +405,7 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
         // Wait for waiter to start
         assertThat(waitStarted.await(1, TimeUnit.SECONDS)).isTrue();
-
-        // Give waiter time to enter wait state
-        Thread.sleep(100);
+        awaitWaiters(atomics(), arr, 0, 1);
 
         // Thread 2: Notify
         JSValue notifyResult = atomics().notify(context, null, nativeArguments(arr, 0, 1));
@@ -460,5 +457,17 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
         // Test XOR with same value: 10 ^ 10 = 0
         assertAtomicUpdate(atomics()::xor, arr, 1, 10, 0, 10);
+    }
+
+    /**
+     * Wait until {@code count} agents are registered to wait at an element. A registered waiter cannot miss a
+     * notification, so this replaces sleeping for "long enough" before notifying.
+     */
+    private static void awaitWaiters(AtomicsObject atomics, JSTypedArray array, long index, int count) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (atomics.getWaiterCount(array, index) < count) {
+            assertThat(System.nanoTime()).as("the waiters never registered").isLessThan(deadline);
+            Thread.onSpinWait();
+        }
     }
 }

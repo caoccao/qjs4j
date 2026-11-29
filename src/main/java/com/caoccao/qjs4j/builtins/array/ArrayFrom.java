@@ -143,7 +143,7 @@ final class ArrayFrom {
                     if (context.hasPendingException() || !define(context, targetArray, k, mappedValue)) {
                         return iteratorCloseAndRestoreException(context, iteratorObject, context.getPendingException());
                     }
-                } catch (Exception e) {
+                } catch (RuntimeException e) {
                     return iteratorCloseAndRestoreException(context, iteratorObject, context.takeRejectionReason(e));
                 }
                 k++;

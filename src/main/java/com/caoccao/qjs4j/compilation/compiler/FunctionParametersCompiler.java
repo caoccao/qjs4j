@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.vm.Opcode;
@@ -150,7 +151,7 @@ final class FunctionParametersCompiler {
         }
 
         int argumentsLocalIndex = functionContext.scopeManager.currentScope().declareLocal(JSArguments.NAME);
-        functionContext.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 0);
+        functionContext.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS);
         functionContext.emitter.emitIntOperand(Opcode.PUT_LOC, argumentsLocalIndex);
     }
 }

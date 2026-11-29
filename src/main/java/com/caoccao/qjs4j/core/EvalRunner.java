@@ -552,6 +552,7 @@ final class EvalRunner {
         private void parseAndCompile() {
             compileResult = compiler.compile(isModule);
             func = compileResult.function();
+            func.setDirectEvalCode(directEvalCallerFrame != null);
         }
 
         /**

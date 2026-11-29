@@ -30,7 +30,7 @@ import java.time.ZoneId;
  * Implementation of Temporal.Now namespace methods.
  */
 public final class TemporalNow {
-    private static final BigInteger BILLION = TemporalConstants.BI_BILLION;
+    private static final BigInteger BILLION = TemporalConstants.BI_SECOND_NANOSECONDS;
 
     private TemporalNow() {
     }

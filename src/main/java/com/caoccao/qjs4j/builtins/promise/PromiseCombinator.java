@@ -203,10 +203,9 @@ enum PromiseCombinator {
             if (!context.hasPendingException()) {
                 context.setPendingException(e.getErrorValue());
             }
-        } catch (Exception e) {
-            if (!context.hasPendingException()) {
-                context.throwError(e.getMessage() != null ? e.getMessage() : "Unhandled exception");
-            }
+        } catch (RuntimeException e) {
+            // A close that fails does not replace the abrupt completion; an engine defect still propagates.
+            context.takeRejectionReason(e);
         }
         if (context.hasPendingException()) {
             context.clearPendingException();
@@ -220,7 +219,7 @@ enum PromiseCombinator {
         JSObject result;
         try {
             result = JSIteratorHelper.iteratorNext(iterator, context);
-        } catch (Exception exception) {
+        } catch (RuntimeException exception) {
             captureException(context, exception);
             return null;
         }

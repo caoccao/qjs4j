@@ -51,6 +51,9 @@ final class ArrayMutation {
         if (copy == null) {
             return context.getPendingException();
         }
+        if (obj instanceof JSArray array && array.copyWithinDense(length, copy.target(), copy.start(), copy.count())) {
+            return obj;
+        }
         return moveElements(context, obj, copy.start(), copy.target(), copy.count(), copy.overlapsForward())
                 ? obj
                 : context.getPendingException();
@@ -87,6 +90,9 @@ final class ArrayMutation {
         if (range == null) {
             return context.getPendingException();
         }
+        if (obj instanceof JSArray array && array.fillDense(length, value, range.start(), range.end())) {
+            return obj;
+        }
 
         // Step 8: Repeat, while k < final
         for (long i = range.start(); i < range.end(); i++) {
@@ -101,28 +107,20 @@ final class ArrayMutation {
         return obj;
     }
 
-    static JSValue insertAtEnd(JSContext context, JSValue thisArg, JSValue[] args, boolean front) {
-        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, front ? "unshift" : "push");
-        long length = ArrayPrototype.checkedLength(context, obj);
-        if (length < 0) {
-            return context.getPendingException();
-        }
-
-        // Per ES2024 step 4: If len + argCount > 2^53 - 1, throw a TypeError
+    /**
+     * The new length after inserting {@code args}, or -1 with a pending TypeError when it exceeds 2^53 - 1 (push and
+     * unshift step 4).
+     *
+     * @param tooLongMessage
+     *            the TypeError message, in V8's wording for the calling builtin
+     */
+    private static long lengthAfterInsert(JSContext context, long length, JSValue[] args, String tooLongMessage) {
         long newLen = length + args.length;
         if (newLen > NumberPrototype.MAX_SAFE_INTEGER) {
-            return context.throwTypeError("Array too long");
+            context.throwTypeError(tooLongMessage);
+            return -1;
         }
-
-        if (front && args.length > 0 && !moveElements(context, obj, 0, args.length, length, true)) {
-            return context.getPendingException();
-        }
-        JSNumber resultLength = JSNumber.of(newLen);
-        if (!writeArguments(context, obj, front ? 0 : length, args, 0)
-                || !setOrThrow(context, obj, PropertyKey.LENGTH, resultLength)) {
-            return context.getPendingException();
-        }
-        return resultLength;
+        return newLen;
     }
 
     private static boolean moveElements(JSContext context, JSObject object, long from, long to, long count,
@@ -139,40 +137,57 @@ final class ArrayMutation {
         return true;
     }
 
-    private static String objectTag(JSObject obj) {
-        if (obj instanceof JSArray) {
-            return "[object Array]";
+    /**
+     * Array.prototype.pop() ES2024 23.1.3.22.
+     */
+    static JSValue pop(JSContext context, JSValue thisArg) {
+        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "pop");
+        long length = ArrayPrototype.checkedLength(context, obj);
+        if (length < 0) {
+            return context.getPendingException();
         }
-        if (obj instanceof JSStringObject) {
-            return "[object String]";
+        if (obj instanceof JSArray array) {
+            JSValue removed = array.popDense();
+            if (removed != null) {
+                return removed;
+            }
         }
-        return "[object Object]";
+        if (length == 0) {
+            return setEmptyLength(context, obj);
+        }
+        JSValue removed = obj.get(PropertyKey.fromIndexString(length - 1));
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        return removeLastIndex(context, obj, length, removed);
+    }
+
+    /**
+     * Array.prototype.push(...items) ES2024 23.1.3.23.
+     */
+    static JSValue push(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "push");
+        long length = ArrayPrototype.checkedLength(context, obj);
+        if (length < 0) {
+            return context.getPendingException();
+        }
+        if (obj instanceof JSArray array && array.pushDense(args)) {
+            return JSNumber.of(array.getLength());
+        }
+        long newLen = lengthAfterInsert(context, length, args, "Pushing " + args.length
+                + " elements on an array-like of length " + length + " is disallowed, as the total surpasses 2**53-1");
+        if (newLen < 0) {
+            return context.getPendingException();
+        }
+        return writeInsertedValues(context, obj, length, args, newLen);
     }
 
     private static JSValue readPresent(JSContext context, JSObject object, PropertyKey key, boolean present) {
         return present && !context.hasPendingException() ? object.get(key) : JSUndefined.INSTANCE;
     }
 
-    static JSValue removeEndElement(JSContext context, JSValue thisArg, boolean first) {
-        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, first ? "shift" : "pop");
-        long length = ArrayPrototype.checkedLength(context, obj);
-        if (length < 0) {
-            return context.getPendingException();
-        }
-
-        if (length == 0) {
-            if (!setOrThrow(context, obj, PropertyKey.LENGTH, JSNumber.of(0))) {
-                return context.getPendingException();
-            }
-            return JSUndefined.INSTANCE;
-        }
-        JSValue removed = obj.get(first ? PropertyKey.ZERO : PropertyKey.fromIndexString(length - 1));
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        if (first && !moveElements(context, obj, 1, 0, length - 1, false)) {
-            return context.getPendingException();
-        }
+    /** Delete index {@code length - 1} and store the shorter length, then answer {@code removed}. */
+    private static JSValue removeLastIndex(JSContext context, JSObject obj, long length, JSValue removed) {
         if (!deleteOrThrow(context, obj, PropertyKey.fromIndexString(length - 1))
                 || !setOrThrow(context, obj, PropertyKey.LENGTH, JSNumber.of(length - 1))) {
             return context.getPendingException();
@@ -189,9 +204,11 @@ final class ArrayMutation {
         if (length < 0) {
             return context.getPendingException();
         }
+        if (obj instanceof JSArray array && array.reverseDense()) {
+            return obj;
+        }
 
         for (long lower = 0, upper = length - 1; lower < upper; lower++, upper--) {
-
             context.checkExecutionInterrupt();
             PropertyKey lowerKey = PropertyKey.fromIndexString(lower);
             PropertyKey upperKey = PropertyKey.fromIndexString(upper);
@@ -216,6 +233,14 @@ final class ArrayMutation {
         return obj;
     }
 
+    /** Store length 0 on an empty receiver and answer {@code undefined}; pop and shift on an empty array-like. */
+    private static JSValue setEmptyLength(JSContext context, JSObject obj) {
+        if (!setOrThrow(context, obj, PropertyKey.LENGTH, JSNumber.of(0))) {
+            return context.getPendingException();
+        }
+        return JSUndefined.INSTANCE;
+    }
+
     /**
      * ES2024 Set(O, P, V, true) — always throws TypeError on failure regardless of strict mode. Generates V8-matching
      * error messages based on the failure reason.
@@ -225,8 +250,8 @@ final class ArrayMutation {
             if (!context.hasPendingException()) {
                 PropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
                 if (desc != null && desc.isDataDescriptor() && !desc.isWritable()) {
-                    context.throwTypeError("Cannot assign to read only property '" + key.toPropertyString()
-                            + "' of object '" + objectTag(obj) + "'");
+                    context.throwTypeError("Cannot assign to read only property '" + key.toPropertyString() + "' of "
+                            + obj.getObjectDescriptionForError(false));
                 } else if (!obj.isExtensible()) {
                     context.throwTypeError(
                             "Cannot add property " + key.toPropertyString() + ", object is not extensible");
@@ -239,6 +264,34 @@ final class ArrayMutation {
         return !context.hasPendingException();
     }
 
+    /**
+     * Array.prototype.shift() ES2024 23.1.3.27.
+     */
+    static JSValue shift(JSContext context, JSValue thisArg) {
+        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "shift");
+        long length = ArrayPrototype.checkedLength(context, obj);
+        if (length < 0) {
+            return context.getPendingException();
+        }
+        if (obj instanceof JSArray array) {
+            JSValue removed = array.shiftDense();
+            if (removed != null) {
+                return removed;
+            }
+        }
+        if (length == 0) {
+            return setEmptyLength(context, obj);
+        }
+        JSValue removed = obj.get(PropertyKey.ZERO);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        if (!moveElements(context, obj, 1, 0, length - 1, false)) {
+            return context.getPendingException();
+        }
+        return removeLastIndex(context, obj, length, removed);
+    }
+
     static JSValue spliceInPlace(JSContext context, JSObject obj, JSValue[] args, long length, long start,
             long deleteCount, long insertCount, long newLen) {
         JSObject deletedObj = ArrayCopy.copySpeciesRange(context, obj, start, deleteCount);
@@ -248,7 +301,11 @@ final class ArrayMutation {
 
         // Step 12: If len + insertCount - actualDeleteCount > 2^53 - 1, throw TypeError
         if (newLen > NumberPrototype.MAX_SAFE_INTEGER) {
-            return context.throwTypeError("Array too long");
+            return context.throwTypeError("Invalid array length");
+        }
+        // Creating the result array can run script (a species constructor), so the guard is checked only now.
+        if (obj instanceof JSArray array && array.spliceDense(length, start, deleteCount, args)) {
+            return deletedObj;
         }
 
         if (insertCount != deleteCount && !moveElements(context, obj, start + deleteCount, start + insertCount,
@@ -269,6 +326,28 @@ final class ArrayMutation {
         return deletedObj;
     }
 
+    /**
+     * Array.prototype.unshift(...items) ES2024 23.1.3.37.
+     */
+    static JSValue unshift(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "unshift");
+        long length = ArrayPrototype.checkedLength(context, obj);
+        if (length < 0) {
+            return context.getPendingException();
+        }
+        if (obj instanceof JSArray array && array.unshiftDense(args)) {
+            return JSNumber.of(array.getLength());
+        }
+        long newLen = lengthAfterInsert(context, length, args, "Invalid array length");
+        if (newLen < 0) {
+            return context.getPendingException();
+        }
+        if (args.length > 0 && !moveElements(context, obj, 0, args.length, length, true)) {
+            return context.getPendingException();
+        }
+        return writeInsertedValues(context, obj, 0, args, newLen);
+    }
+
     private static boolean writeArguments(JSContext context, JSObject object, long target, JSValue[] args, int first) {
         for (int i = first; i < args.length; i++) {
             context.checkExecutionInterrupt();
@@ -277,6 +356,17 @@ final class ArrayMutation {
             }
         }
         return true;
+    }
+
+    /** Write the inserted values from {@code target} on, then the new length; push and unshift's final steps. */
+    private static JSValue writeInsertedValues(JSContext context, JSObject obj, long target, JSValue[] args,
+            long newLen) {
+        JSNumber resultLength = JSNumber.of(newLen);
+        if (!writeArguments(context, obj, target, args, 0)
+                || !setOrThrow(context, obj, PropertyKey.LENGTH, resultLength)) {
+            return context.getPendingException();
+        }
+        return resultLength;
     }
 
     private static boolean writeOrDelete(JSContext context, JSObject object, PropertyKey key, boolean present,

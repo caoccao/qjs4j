@@ -37,6 +37,26 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAsyncDelegationAwaitsOnlyAnAsyncIteratorsResult() {
+        // yield* over a sync iterator awaits the result's value only; over an async iterator it awaits the result.
+        assertStringWithJavet(
+                """
+                        var log = [];
+                        function wrap(result) {
+                          return (async function* () { yield* { [Symbol.iterator]() { return { next() { return result; } }; } }; })();
+                        }
+                        var thenable = { done: false, value: 1, then(resolve) { log.push('then called'); resolve({ done: true }); } };
+                        var asyncThenable = { then(resolve) { log.push('async then'); resolve({ done: false, value: 4 }); } };
+                        Promise.all([
+                          wrap(thenable).next().then(v => log.push('thenable ' + JSON.stringify(v))),
+                          wrap(Promise.resolve({ done: false, value: 2 })).next().then(v => log.push('promise ' + JSON.stringify(v))),
+                          wrap({ done: false, value: Promise.resolve(3) }).next().then(v => log.push('value promise ' + JSON.stringify(v))),
+                          (async function* () { yield* { [Symbol.asyncIterator]() { return { next() { return asyncThenable; } }; } }; })()
+                            .next().then(v => log.push('async ' + JSON.stringify(v)))
+                        ]).then(() => log.sort().join('\\n'));""");
+    }
+
+    @Test
     public void testBasicYield() {
         assertIntegerWithJavet("function* gen() { yield 1; yield 2; yield 3; } var g = gen(); g.next().value");
     }
@@ -66,6 +86,21 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
 
         result = next.call();
         assertIteratorResult(result, JSUndefined.INSTANCE, true);
+    }
+
+    @Test
+    public void testDelegatingThrowToAnIteratorWithoutThrow() {
+        assertStringWithJavet(
+                """
+                        var log = [];
+                        var inner = () => ({ next() { return { done: false, value: 1 }; }, return() { log.push('closed'); return {}; } });
+                        function* sync() { yield* { [Symbol.iterator]: inner }; }
+                        async function* async() { yield* { [Symbol.asyncIterator]: inner }; }
+                        var it = sync(); it.next();
+                        try { it.throw(new Error('x')); } catch (e) { log.push(e.name + ': ' + e.message); }
+                        var ait = async();
+                        ait.next().then(() => ait.throw(new Error('y'))).then(() => 'resolved', e => e.name + ': ' + e.message)
+                          .then(outcome => log.concat(outcome).join(' | '));""");
     }
 
     @Test

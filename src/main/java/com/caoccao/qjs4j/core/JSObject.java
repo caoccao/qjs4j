@@ -291,8 +291,6 @@ public non-sealed class JSObject implements JSValue {
         }
     }
 
-    // Property operations
-
     /**
      * The {@code delete} operator: {@code [[Delete]]} followed by the strict-mode failure throw.
      * <p>
@@ -555,17 +553,6 @@ public non-sealed class JSObject implements JSValue {
         return null;
     }
 
-    private StackFrame findInnermostFrameForFunction(JSContext propertyAccessContext, JSFunction currentFunction) {
-        StackFrame currentFrame = propertyAccessContext.getVirtualMachine().getCurrentFrame();
-        while (currentFrame != null) {
-            if (currentFrame.getFunction() == currentFunction) {
-                return currentFrame;
-            }
-            currentFrame = currentFrame.getCaller();
-        }
-        return null;
-    }
-
     /**
      * Freeze this object: SetIntegrityLevel(O, frozen) ES2024 7.3.16, exactly what {@code Object.freeze} does.
      * <p>
@@ -696,7 +683,7 @@ public non-sealed class JSObject implements JSValue {
      *            true for a delete error, which uses a different message shape
      * @return a description built without running any script
      */
-    protected final String getObjectDescriptionForError(boolean forDelete) {
+    public final String getObjectDescriptionForError(boolean forDelete) {
         // A function is named by its source text: `function 'src'` in an assignment error, bare in a delete error
         // (V8's "Cannot delete property 'prototype' of function f(){}").
         if (this instanceof JSFunction func) {
@@ -1123,7 +1110,7 @@ public non-sealed class JSObject implements JSValue {
      * Whether a write is to the legacy {@code caller} or {@code arguments} property of a sloppy function, which V8
      * accepts and ignores: its {@code Function.prototype} setter does nothing for such a function. The specification's
      * setter is {@code %ThrowTypeError%}, which test262 checks by identity, so the accessor stays and the write is
-     * intercepted here, as the read of the live value is in {@link #lookupOwnForGet}.
+     * intercepted here, as the read of the live value is in {@link JSBytecodeFunction#lookupOwnForGet}.
      */
     private boolean isIgnoredLegacyFunctionPropertyWrite(PropertyKey key, JSObject receiver, JSFunction setter) {
         return setter == context.getThrowTypeErrorIntrinsic() && receiver instanceof JSFunction receiverFunction
@@ -1175,14 +1162,6 @@ public non-sealed class JSObject implements JSValue {
                 // A pre-existing cycle that does not pass through this object.
                 return false;
             }
-        }
-        return false;
-    }
-
-    private boolean isLegacyFunctionPropertyAccessible(JSFunction currentFunction) {
-        if (currentFunction instanceof JSBytecodeFunction bytecodeFunction) {
-            return !bytecodeFunction.isStrict() && bytecodeFunction.isConstructor() && !bytecodeFunction.isArrow()
-                    && !bytecodeFunction.isAsync() && !bytecodeFunction.isGenerator();
         }
         return false;
     }
@@ -1307,48 +1286,6 @@ public non-sealed class JSObject implements JSValue {
             return storedValue == null ? JSUndefined.INSTANCE : storedValue;
         }
 
-        // Legacy SpiderMonkey-style function.caller/arguments extension.
-        // Function.prototype itself exposes %ThrowTypeError% accessors, but regular
-        // non-strict functions still report dynamic caller/arguments information.
-        if (key.isString() && this instanceof JSFunction currentFunction
-                && isLegacyFunctionPropertyAccessible(currentFunction)) {
-            String propertyName = key.asString();
-            if (JSKeyword.ARGUMENTS.equals(propertyName)) {
-                JSContext propertyAccessContext = this.context;
-                StackFrame currentFunctionFrame = findInnermostFrameForFunction(propertyAccessContext, currentFunction);
-                if (currentFunctionFrame == null) {
-                    return JSNull.INSTANCE;
-                }
-                JSArguments argumentsObject = currentFunctionFrame.getArgumentsObject(false);
-                if (argumentsObject == null) {
-                    argumentsObject = new JSArguments(propertyAccessContext, currentFunctionFrame.getArguments(), true,
-                            null);
-                    propertyAccessContext.transferPrototype(argumentsObject, JSObject.NAME);
-                    currentFunctionFrame.setArgumentsObject(false, argumentsObject);
-                }
-                return argumentsObject;
-            }
-            if ("caller".equals(propertyName)) {
-                JSContext propertyAccessContext = this.context;
-                StackFrame currentFunctionFrame = findInnermostFrameForFunction(propertyAccessContext, currentFunction);
-                if (currentFunctionFrame == null) {
-                    return JSNull.INSTANCE;
-                }
-                StackFrame callerFrame = currentFunctionFrame.getCaller();
-                while (callerFrame != null && shouldSkipLegacyCallerFrame(callerFrame)) {
-                    callerFrame = callerFrame.getCaller();
-                }
-                if (callerFrame == null || callerFrame.getCaller() == null) {
-                    return JSNull.INSTANCE;
-                }
-                JSFunction callerFunction = callerFrame.getFunction();
-                if (!isLegacyFunctionPropertyAccessible(callerFunction)) {
-                    return JSNull.INSTANCE;
-                }
-                return callerFunction;
-            }
-        }
-
         return null;
     }
 
@@ -1405,6 +1342,18 @@ public non-sealed class JSObject implements JSValue {
 
     public void markSuperConstructorCalled() {
         this.superConstructorCalled = true;
+    }
+
+    /**
+     * Whether this object may have an own property whose key is an array index, as far as the array fast paths are
+     * concerned (see {@link JSArray#hasFastElements()}). Every subclass that does not answer for itself answers true,
+     * because exotic objects keep indexed properties outside the shape (string wrappers, typed arrays, arguments
+     * objects) or run script to find them (proxies). An ordinary object keeps every property in its shape.
+     *
+     * @return false only when this object certainly has no indexed own property
+     */
+    boolean mayHaveIndexedProperties() {
+        return getClass() != JSObject.class || shape.hasIndexProperties();
     }
 
     /**
@@ -1540,8 +1489,6 @@ public non-sealed class JSObject implements JSValue {
         constructorType = type;
     }
 
-    // Prototype chain
-
     /**
      * Set the [IsHTMLDDA] internal slot.
      */
@@ -1556,8 +1503,6 @@ public non-sealed class JSObject implements JSValue {
     public void setImmutablePrototype() {
         immutablePrototype = true;
     }
-
-    // Object integrity levels (ES5)
 
     /**
      * SetIntegrityLevel(O, level) ES2024 7.3.16.
@@ -1892,31 +1837,6 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /**
-     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order; nested
-     * objects convert too, each object once, so cycles and deep nests are safe.
-     *
-     * @see JavaObjectConverter
-     */
-    private boolean shouldSkipLegacyCallerFrame(StackFrame stackFrame) {
-        JSFunction stackFunction = stackFrame.getFunction();
-        if (stackFunction instanceof JSNativeFunction nativeFunction) {
-            String functionName = nativeFunction.getName();
-            return JSKeyword.EVAL.equals(functionName);
-        }
-        if (stackFunction instanceof JSBytecodeFunction bytecodeFunction) {
-            String functionName = bytecodeFunction.getName();
-            if ("<eval>".equals(functionName)) {
-                return true;
-            } else {
-                String importMetaFilename = bytecodeFunction.getImportMetaFilename();
-                return importMetaFilename != null && !importMetaFilename.isEmpty()
-                        && importMetaFilename.equals(functionName);
-            }
-        }
-        return false;
-    }
-
-    /**
      * Throw the TypeError V8 throws when DefinePropertyOrThrow on this object fails without an exception of its own.
      * <p>
      * {@code Object.defineProperty} used to say "object is not extensible" for every failure, including a redefinition
@@ -1951,8 +1871,6 @@ public non-sealed class JSObject implements JSValue {
         }
         return context.throwTypeError("Cannot redefine property: " + keyName);
     }
-
-    // JSValue implementation
 
     @Override
     public Object toJavaObject() {
@@ -2006,6 +1924,25 @@ public non-sealed class JSObject implements JSValue {
         return weakEntryTable;
     }
 
+    static StackFrame findInnermostFrameForFunction(JSContext propertyAccessContext, JSFunction currentFunction) {
+        StackFrame currentFrame = propertyAccessContext.getVirtualMachine().getCurrentFrame();
+        while (currentFrame != null) {
+            if (currentFrame.getFunction() == currentFunction) {
+                return currentFrame;
+            }
+            currentFrame = currentFrame.getCaller();
+        }
+        return null;
+    }
+
+    static boolean isLegacyFunctionPropertyAccessible(JSFunction currentFunction) {
+        if (currentFunction instanceof JSBytecodeFunction bytecodeFunction) {
+            return !bytecodeFunction.isStrict() && bytecodeFunction.isConstructor() && !bytecodeFunction.isArrow()
+                    && !bytecodeFunction.isAsync() && !bytecodeFunction.isGenerator();
+        }
+        return false;
+    }
+
     /** ECMAScript SameValue, including NaN equality and distinct signed zeroes. */
     public static boolean sameValue(JSValue x, JSValue y) {
         if (x == y) {
@@ -2044,6 +1981,31 @@ public non-sealed class JSObject implements JSValue {
             // Symbol, Object, and Function types are same-value only by identity.
             case SYMBOL, OBJECT, FUNCTION -> false;
         };
+    }
+
+    /**
+     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order; nested
+     * objects convert too, each object once, so cycles and deep nests are safe.
+     *
+     * @see JavaObjectConverter
+     */
+    static boolean shouldSkipLegacyCallerFrame(StackFrame stackFrame) {
+        JSFunction stackFunction = stackFrame.getFunction();
+        if (stackFunction instanceof JSNativeFunction nativeFunction) {
+            String functionName = nativeFunction.getName();
+            return JSKeyword.EVAL.equals(functionName);
+        }
+        if (stackFunction instanceof JSBytecodeFunction bytecodeFunction) {
+            String functionName = bytecodeFunction.getName();
+            if ("<eval>".equals(functionName)) {
+                return true;
+            } else {
+                String importMetaFilename = bytecodeFunction.getImportMetaFilename();
+                return importMetaFilename != null && !importMetaFilename.isEmpty()
+                        && importMetaFilename.equals(functionName);
+            }
+        }
+        return false;
     }
 
     public enum SetPrototypeResult {

@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.core;
 
-import java.util.Optional;
-
 /**
  * Represents a JavaScript property descriptor. Based on ECMAScript specification and QuickJS implementation.
  * <p>
@@ -25,25 +23,36 @@ import java.util.Optional;
  * <p>
  * Both types can have enumerable and configurable attributes.
  * <p>
- * Optional fields use empty vs present to distinguish "not specified" from "specified". Getter/setter use JSUndefined
- * sentinel for "not specified", null for "explicitly undefined", and a JSFunction instance for a real accessor. All
- * fields are initialized and never null.
+ * A descriptor can be partial, so every field has a presence bit in {@link #flags} besides its value: a {@code HAS_}
+ * bit says the field is specified, and for the three boolean attributes a second bit holds the value. A specified
+ * getter or setter of {@code null} is an explicit {@code undefined}. The bits replaced four {@code Optional} fields and
+ * a {@code JSUndefined} sentinel for "no getter": every descriptor allocated up to four {@code Optional} objects, and
+ * the engine allocates one or more descriptors per property it defines.
  */
 public final class PropertyDescriptor {
-    private Optional<Boolean> configurable;
-    private Optional<Boolean> enumerable;
-    private JSValue getter;
-    private JSValue setter;
-    private Optional<JSValue> value;
-    private Optional<Boolean> writable;
+    private static final int CONFIGURABLE = 1 << 1;
+    private static final int ENUMERABLE = 1 << 3;
+    private static final int HAS_CONFIGURABLE = 1;
+    private static final int HAS_ENUMERABLE = 1 << 2;
+    private static final int HAS_GETTER = 1 << 7;
+    private static final int HAS_SETTER = 1 << 8;
+    private static final int HAS_VALUE = 1 << 6;
+    private static final int HAS_WRITABLE = 1 << 4;
+    /**
+     * The length of {@code "PropertyDescriptor{"}, the prefix {@link #toString()} builds on.
+     */
+    private static final int TO_STRING_PREFIX_LENGTH = 19;
+    private static final int WRITABLE = 1 << 5;
+    private int flags;
+    private JSFunction getter;
+    private JSFunction setter;
+    private JSValue value;
 
     public PropertyDescriptor() {
-        this.configurable = Optional.empty();
-        this.enumerable = Optional.empty();
-        this.getter = JSUndefined.INSTANCE;
-        this.setter = JSUndefined.INSTANCE;
-        this.value = Optional.empty();
-        this.writable = Optional.empty();
+        this.flags = 0;
+        this.getter = null;
+        this.setter = null;
+        this.value = null;
     }
 
     /** Whether a partial descriptor can describe a data property with these fixed attributes. */
@@ -57,12 +66,7 @@ public final class PropertyDescriptor {
      * Complete this descriptor with default values for accessor.
      */
     public void completeAsAccessor() {
-        if (getter instanceof JSUndefined) {
-            getter = null;
-        }
-        if (setter instanceof JSUndefined) {
-            setter = null;
-        }
+        flags |= HAS_GETTER | HAS_SETTER;
         completeAttributes();
     }
 
@@ -70,22 +74,18 @@ public final class PropertyDescriptor {
      * Complete this descriptor with default values. Used when defining a new property.
      */
     public void completeAsData() {
-        if (value.isEmpty()) {
+        if (!hasValue()) {
             setValue(JSUndefined.INSTANCE);
         }
-        if (writable.isEmpty()) {
-            setWritable(false);
-        }
+        flags |= HAS_WRITABLE;
         completeAttributes();
     }
 
+    /**
+     * Unspecified boolean attributes default to false, which is what their clear value bits already say.
+     */
     private void completeAttributes() {
-        if (enumerable.isEmpty()) {
-            setEnumerable(false);
-        }
-        if (configurable.isEmpty()) {
-            setConfigurable(false);
-        }
+        flags |= HAS_ENUMERABLE | HAS_CONFIGURABLE;
     }
 
     /**
@@ -113,74 +113,77 @@ public final class PropertyDescriptor {
         return this;
     }
 
+    /**
+     * The getter: a function, or null when it is unspecified or explicitly undefined ({@link #hasGetter()} tells
+     * which).
+     */
     public JSFunction getGetter() {
-        return getter instanceof JSFunction f ? f : null;
+        return getter;
     }
 
+    /**
+     * The setter: a function, or null when it is unspecified or explicitly undefined ({@link #hasSetter()} tells
+     * which).
+     */
     public JSFunction getSetter() {
-        return setter instanceof JSFunction f ? f : null;
+        return setter;
     }
-
-    // Getters
 
     public JSValue getValue() {
-        return value.orElse(null);
+        return value;
     }
 
     public boolean hasConfigurable() {
-        return configurable.isPresent();
+        return (flags & HAS_CONFIGURABLE) != 0;
     }
 
     public boolean hasEnumerable() {
-        return enumerable.isPresent();
+        return (flags & HAS_ENUMERABLE) != 0;
     }
 
     public boolean hasGetter() {
-        return !(getter instanceof JSUndefined);
+        return (flags & HAS_GETTER) != 0;
     }
 
     public boolean hasSetter() {
-        return !(setter instanceof JSUndefined);
+        return (flags & HAS_SETTER) != 0;
     }
 
     public boolean hasValue() {
-        return value.isPresent();
+        return (flags & HAS_VALUE) != 0;
     }
 
     public boolean hasWritable() {
-        return writable.isPresent();
+        return (flags & HAS_WRITABLE) != 0;
     }
-
-    // "Has" checks for partial descriptors
 
     /**
      * Check if this is an accessor descriptor. An accessor descriptor has getter or setter attributes.
      */
     public boolean isAccessorDescriptor() {
-        return !(getter instanceof JSUndefined) || !(setter instanceof JSUndefined);
+        return (flags & (HAS_GETTER | HAS_SETTER)) != 0;
     }
 
     public boolean isConfigurable() {
-        return configurable.orElse(false);
+        return (flags & CONFIGURABLE) != 0;
     }
 
     /**
      * Check if this is a data descriptor. A data descriptor has value or writable attributes.
      */
     public boolean isDataDescriptor() {
-        return value.isPresent() || writable.isPresent();
+        return (flags & (HAS_VALUE | HAS_WRITABLE)) != 0;
     }
 
     /**
      * Check if descriptor is empty (no attributes set).
      */
     public boolean isEmpty() {
-        return value.isEmpty() && writable.isEmpty() && enumerable.isEmpty() && configurable.isEmpty()
-                && getter instanceof JSUndefined && setter instanceof JSUndefined;
+        return (flags & (HAS_VALUE | HAS_WRITABLE | HAS_ENUMERABLE | HAS_CONFIGURABLE | HAS_GETTER | HAS_SETTER)) == 0;
     }
 
     public boolean isEnumerable() {
-        return enumerable.orElse(false);
+        return (flags & ENUMERABLE) != 0;
     }
 
     /**
@@ -190,10 +193,8 @@ public final class PropertyDescriptor {
         return !isDataDescriptor() && !isAccessorDescriptor();
     }
 
-    // Setters
-
     public boolean isWritable() {
-        return writable.orElse(false);
+        return (flags & WRITABLE) != 0;
     }
 
     /**
@@ -204,13 +205,14 @@ public final class PropertyDescriptor {
     public void mergeFrom(PropertyDescriptor other) {
         // Handle data → accessor conversion: clear data attributes
         if ((other.hasGetter() || other.hasSetter()) && isDataDescriptor()) {
-            value = Optional.empty();
-            writable = Optional.empty();
+            flags &= ~(HAS_VALUE | HAS_WRITABLE | WRITABLE);
+            value = null;
         }
         // Handle accessor → data conversion: clear accessor attributes
         if ((other.hasValue() || other.hasWritable()) && isAccessorDescriptor()) {
-            getter = JSUndefined.INSTANCE;
-            setter = JSUndefined.INSTANCE;
+            flags &= ~(HAS_GETTER | HAS_SETTER);
+            getter = null;
+            setter = null;
         }
         if (other.hasValue()) {
             setValue(other.getValue());
@@ -233,29 +235,48 @@ public final class PropertyDescriptor {
     }
 
     public void setConfigurable(boolean configurable) {
-        this.configurable = Optional.of(configurable);
+        flags = setAttribute(flags, HAS_CONFIGURABLE, CONFIGURABLE, configurable);
     }
 
     public void setEnumerable(boolean enumerable) {
-        this.enumerable = Optional.of(enumerable);
+        flags = setAttribute(flags, HAS_ENUMERABLE, ENUMERABLE, enumerable);
     }
 
+    /**
+     * Specify the getter.
+     *
+     * @param getter
+     *            the getter, or null for an explicit {@code undefined}
+     */
     public void setGetter(JSFunction getter) {
+        flags |= HAS_GETTER;
         this.getter = getter;
     }
 
+    /**
+     * Specify the setter.
+     *
+     * @param setter
+     *            the setter, or null for an explicit {@code undefined}
+     */
     public void setSetter(JSFunction setter) {
+        flags |= HAS_SETTER;
         this.setter = setter;
     }
 
+    /**
+     * Specify the value.
+     *
+     * @param value
+     *            the value; null leaves the value unspecified
+     */
     public void setValue(JSValue value) {
-        this.value = Optional.ofNullable(value);
+        this.value = value;
+        flags = value != null ? flags | HAS_VALUE : flags & ~HAS_VALUE;
     }
 
-    // Type checks
-
     public void setWritable(boolean writable) {
-        this.writable = Optional.of(writable);
+        flags = setAttribute(flags, HAS_WRITABLE, WRITABLE, writable);
     }
 
     public JSObject toDescriptorObject(JSContext context) {
@@ -295,27 +316,28 @@ public final class PropertyDescriptor {
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder("PropertyDescriptor{");
-        if (value.isPresent()) {
+        if (hasValue()) {
             sb.append("value=").append(getValue()).append(", ");
         }
-        if (writable.isPresent()) {
+        if (hasWritable()) {
             sb.append("writable=").append(isWritable()).append(", ");
         }
-        if (enumerable.isPresent()) {
+        if (hasEnumerable()) {
             sb.append("enumerable=").append(isEnumerable()).append(", ");
         }
-        if (configurable.isPresent()) {
+        if (hasConfigurable()) {
             sb.append("configurable=").append(isConfigurable()).append(", ");
         }
-        if (!(getter instanceof JSUndefined)) {
-            sb.append("get=").append(getter instanceof JSFunction ? "function" : "undefined").append(", ");
+        if (hasGetter()) {
+            sb.append("get=").append(getter != null ? "function" : "undefined").append(", ");
         }
-        if (!(setter instanceof JSUndefined)) {
-            sb.append("set=").append(setter instanceof JSFunction ? "function" : "undefined").append(", ");
+        if (hasSetter()) {
+            sb.append("set=").append(setter != null ? "function" : "undefined").append(", ");
         }
-        if (sb.length() > 19) {
+        if (sb.length() > TO_STRING_PREFIX_LENGTH) {
+            // Remove the trailing ", ".
             sb.setLength(sb.length() - 2);
-        } // Remove trailing ", "
+        }
         sb.append("}");
         return sb.toString();
     }
@@ -501,6 +523,10 @@ public final class PropertyDescriptor {
         }
 
         return descriptor;
+    }
+
+    private static int setAttribute(int flags, int presentBit, int valueBit, boolean value) {
+        return value ? flags | presentBit | valueBit : (flags | presentBit) & ~valueBit;
     }
 
     public enum AccessorState {

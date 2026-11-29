@@ -402,42 +402,26 @@ public final class ModuleSourceScan {
         return lineIndex;
     }
 
+    /**
+     * The source with every comment and every template literal's text replaced by spaces, line breaks kept: what the
+     * line-anchored import and export patterns are matched against. Offsets are unchanged, so a match can be mapped
+     * back to the source.
+     * <p>
+     * Template text is masked as well as comments, so that a line of a template that reads like an import declaration,
+     * such as a code generator's output or a CLI's help text, is not loaded as one. A substitution inside a template is
+     * code, and is scanned like the rest of the module.
+     *
+     * @param sourceCode
+     *            the module source
+     * @return the masked source, the same string when nothing needed masking
+     */
     public static String maskModuleComments(String sourceCode) {
         if (sourceCode == null || sourceCode.isEmpty()) {
             return "";
         }
-        char[] masked = null;
-        int length = sourceCode.length();
-        for (int i = 0; i < length; i++) {
-            char ch = sourceCode.charAt(i);
-            if (ch == '\'' || ch == '"' || ch == '`') {
-                i = ModuleSourceText.skipQuotedText(sourceCode, i);
-            } else if (ch == '/' && i + 1 < length) {
-                char next = sourceCode.charAt(i + 1);
-                if (next != '/' && next != '*') {
-                    continue;
-                }
-                if (masked == null) {
-                    masked = sourceCode.toCharArray();
-                }
-                int end = i + 2;
-                if (next == '/') {
-                    while (end < length && sourceCode.charAt(end) != '\n' && sourceCode.charAt(end) != '\r') {
-                        end++;
-                    }
-                } else {
-                    int close = sourceCode.indexOf("*/", end);
-                    end = close < 0 ? length : close + 2;
-                }
-                for (; i < end; i++) {
-                    if (masked[i] != '\n' && masked[i] != '\r') {
-                        masked[i] = ' ';
-                    }
-                }
-                i--;
-            }
-        }
-        return masked == null ? sourceCode : new String(masked);
+        CommentMask mask = new CommentMask(sourceCode);
+        mask.maskCode(0, false);
+        return mask.masked == null ? sourceCode : new String(mask.masked);
     }
 
     /**
@@ -541,6 +525,97 @@ public final class ModuleSourceScan {
             // The compiler supplies the syntax error. Callers fall back to their textual scan.
             context.clearPendingException();
             return null;
+        }
+    }
+
+    /**
+     * The scanner behind {@link #maskModuleComments(String)}: code, with its strings, comments and templates, where a
+     * template substitution is code again.
+     */
+    private static final class CommentMask {
+        private final int length;
+        private char[] masked;
+        private final String source;
+
+        private CommentMask(String source) {
+            this.source = source;
+            this.length = source.length();
+        }
+
+        private void mask(int from, int to) {
+            if (masked == null) {
+                masked = source.toCharArray();
+            }
+            for (int i = from; i < to; i++) {
+                if (masked[i] != '\n' && masked[i] != '\r') {
+                    masked[i] = ' ';
+                }
+            }
+        }
+
+        /**
+         * Scan code from {@code start}; inside a template substitution, stop at its closing brace.
+         *
+         * @return the index of the closing brace, or the length when the code runs to the end
+         */
+        private int maskCode(int start, boolean substitution) {
+            int depth = 0;
+            for (int i = start; i < length; i++) {
+                char ch = source.charAt(i);
+                if (ch == '\'' || ch == '"') {
+                    i = ModuleSourceText.skipQuotedText(source, i);
+                } else if (ch == '`') {
+                    i = maskTemplate(i);
+                } else if (ch == '{') {
+                    depth++;
+                } else if (ch == '}') {
+                    if (depth == 0 && substitution) {
+                        return i;
+                    }
+                    depth--;
+                } else if (ch == '/' && i + 1 < length) {
+                    char next = source.charAt(i + 1);
+                    if (next == '/') {
+                        int end = i + 2;
+                        while (end < length && source.charAt(end) != '\n' && source.charAt(end) != '\r') {
+                            end++;
+                        }
+                        mask(i, end);
+                        i = end - 1;
+                    } else if (next == '*') {
+                        int close = source.indexOf("*/", i + 2);
+                        int end = close < 0 ? length : close + 2;
+                        mask(i, end);
+                        i = end - 1;
+                    }
+                }
+            }
+            return length;
+        }
+
+        /**
+         * Mask a template's text from its opening backtick at {@code start}, scanning its substitutions as code.
+         *
+         * @return the index of the closing backtick, or the length when the template is unterminated
+         */
+        private int maskTemplate(int start) {
+            int i = start + 1;
+            while (i < length) {
+                char ch = source.charAt(i);
+                if (ch == '`') {
+                    return i;
+                }
+                if (ch == '\\') {
+                    mask(i, Math.min(i + 2, length));
+                    i += 2;
+                } else if (ch == '$' && i + 1 < length && source.charAt(i + 1) == '{') {
+                    i = maskCode(i + 2, true) + 1;
+                } else {
+                    mask(i, i + 1);
+                    i++;
+                }
+            }
+            return length;
         }
     }
 

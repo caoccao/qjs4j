@@ -32,7 +32,6 @@ public final class UnicodePropertyResolver {
 
     private static final int SCRIPT_COMMON = 26;
     private static final int SCRIPT_INHERITED = 59;
-    // Script index constants
     private static final int SCRIPT_UNKNOWN = 0;
 
     private final Map<String, int[]> gcCache = new HashMap<>();
@@ -57,8 +56,6 @@ public final class UnicodePropertyResolver {
         }
         return ranges;
     }
-
-    // --- Derived properties ---
 
     /**
      * Resolve a General Category name (or alias) to code point ranges. Returns null if the name is not recognized.
@@ -108,8 +105,6 @@ public final class UnicodePropertyResolver {
         }
         return ranges;
     }
-
-    // --- Table decoders ---
 
     /**
      * Build ranges of code points that change under case operations. Ported from QuickJS unicode_case1().
@@ -433,8 +428,6 @@ public final class UnicodePropertyResolver {
         };
     }
 
-    // --- Case change detection ---
-
     /**
      * Intersection of two sorted range arrays.
      */
@@ -488,8 +481,6 @@ public final class UnicodePropertyResolver {
         }
         return result.toArray();
     }
-
-    // --- Range set operations ---
 
     private static SequencePropertyResult resolveBasicEmoji() {
         // Basic_Emoji1: single code points (length-1 sequences -> codePointRanges)

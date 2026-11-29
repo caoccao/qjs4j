@@ -122,7 +122,7 @@ public final class JSGenerator extends JSObject {
         }
 
         try {
-            JSValue yieldValue = context.getVirtualMachine().executeGenerator(generatorState, context);
+            JSValue yieldValue = context.getVirtualMachine().executeGenerator(generatorState);
             if (generatorState.isAwaitSuspended()) {
                 state = State.SUSPENDED_YIELD;
                 return createIteratorResult(JSUndefined.INSTANCE, false);
@@ -191,7 +191,7 @@ public final class JSGenerator extends JSObject {
             generatorState.setPendingResumeRecord(kind, value);
         }
         try {
-            JSValue result = context.getVirtualMachine().executeGenerator(generatorState, context);
+            JSValue result = context.getVirtualMachine().executeGenerator(generatorState);
             if (generatorState.isCompleted()) {
                 return completeReturnWithoutResume(result);
             }

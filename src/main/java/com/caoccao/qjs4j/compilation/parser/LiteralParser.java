@@ -233,12 +233,12 @@ final class LiteralParser extends GrammarProduction {
         return new ObjectExpression(properties, location);
     }
 
-    Expression parseTemplateExpression(String expressionSource) {
-        if (expressionSource.isBlank()) {
+    Expression parseTemplateExpression(String template, SourceLocation substitutionLocation, int start, int end) {
+        Lexer expressionLexer = Lexer.forTemplateSubstitution(template, substitutionLocation, start, end);
+        if (expressionLexer.getSource().isBlank()) {
             throw new JSSyntaxErrorException("Empty template expression");
         }
 
-        Lexer expressionLexer = new Lexer(expressionSource);
         expressionLexer.setStrictMode(parserContext.strictMode);
         Parser expressionParser = new Parser(expressionLexer, parserContext.moduleMode, parserContext.isEval,
                 parserContext.inheritedStrictMode, parserContext.functionNesting, parserContext.asyncFunctionNesting,
@@ -249,6 +249,7 @@ final class LiteralParser extends GrammarProduction {
         if (expressionParser.currentToken().type() != TokenType.EOF) {
             throw new JSSyntaxErrorException("Invalid template expression");
         }
+        expressionParser.copyDirectEvalCallsTo(parserContext);
         return expression;
     }
 
@@ -260,6 +261,9 @@ final class LiteralParser extends GrammarProduction {
         List<String> rawQuasis = new ArrayList<>();
         List<Expression> expressions = new ArrayList<>();
 
+        // The template's text starts after the opening backtick.
+        SourceLocation textLocation = new SourceLocation(location.line(), location.column() + 1, location.offset() + 1);
+        int textIndex = 0;
         int start = 0;
         while (true) {
             int delimiter = LexerTemplateScanner.nextDelimiter(templateStr, start);
@@ -271,7 +275,10 @@ final class LiteralParser extends GrammarProduction {
             }
             int expressionStart = delimiter + 2;
             int end = LexerTemplateScanner.expressionEnd(templateStr, expressionStart);
-            expressions.add(parseTemplateExpression(templateStr.substring(expressionStart, end)));
+            // Locations are found walking forward from the last substitution, so a template is scanned once.
+            textLocation = Lexer.locationAfter(templateStr, textIndex, expressionStart, textLocation);
+            textIndex = expressionStart;
+            expressions.add(parseTemplateExpression(templateStr, textLocation, expressionStart, end));
             start = end + 1;
         }
         return new TemplateLiteral(quasis, rawQuasis, expressions, location);

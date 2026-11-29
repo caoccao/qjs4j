@@ -41,7 +41,11 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     private CallExpression createCallExpression(Expression callee, List<Expression> arguments, boolean optional,
             SourceLocation location) {
         boolean partOfOptionalChain = optional || continuesOptionalChain(callee);
-        return new CallExpression(callee, arguments, optional, partOfOptionalChain, location);
+        CallExpression callExpression = new CallExpression(callee, arguments, optional, partOfOptionalChain, location);
+        if (callExpression.isDirectEvalCall()) {
+            parserContext.recordDirectEvalCall(location.offset());
+        }
+        return callExpression;
     }
 
     private MemberExpression createMemberExpression(Expression object, Expression property, boolean computed,

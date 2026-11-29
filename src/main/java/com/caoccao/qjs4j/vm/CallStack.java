@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSCatchOffset;
 import com.caoccao.qjs4j.core.JSStackValue;
 import com.caoccao.qjs4j.core.JSValue;
@@ -31,19 +32,30 @@ import java.util.Arrays;
 public final class CallStack {
     private static final int INITIAL_STACK_SIZE = 8192;
     /**
-     * Maximum number of operand slots across all active frames.
+     * Maximum number of operand slots across all active frames: the runtime's
+     * {@link com.caoccao.qjs4j.core.JSRuntimeOptions#getMaxOperandStackSize()}.
      * <p>
      * Exhausting it is what a script sees as call-stack exhaustion, so it is reported as
      * {@code RangeError: Maximum call stack size exceeded} — the same error V8 raises and the same error the VM's own
-     * frame-depth limit raises. It used to surface as an untyped {@code "Stack overflow"}, so the same condition
-     * reached scripts under two different names depending on which limit tripped first.
+     * frame-depth limit raises.
      */
-    private static final int MAX_STACK_SIZE = 65536;
+    private final int maxStackSize;
     JSStackValue[] stack; // package-private for direct access from VirtualMachine
     int stackTop; // package-private for direct access from VirtualMachine
 
     public CallStack() {
-        this.stack = new JSStackValue[INITIAL_STACK_SIZE];
+        this(JSRuntimeOptions.DEFAULT_MAX_OPERAND_STACK_SIZE);
+    }
+
+    /**
+     * Create an operand stack that holds at most {@code maxStackSize} slots.
+     *
+     * @param maxStackSize
+     *            the ceiling, at least 1
+     */
+    public CallStack(int maxStackSize) {
+        this.maxStackSize = maxStackSize;
+        this.stack = new JSStackValue[Math.min(INITIAL_STACK_SIZE, maxStackSize)];
         this.stackTop = 0;
     }
 
@@ -92,18 +104,15 @@ public final class CallStack {
         return stackTop;
     }
 
+    /**
+     * Double the stack, but never past the ceiling: a stack is full only when it holds the ceiling's worth of values,
+     * whatever the ceiling is. The doubling is computed in {@code long} so that it cannot wrap negative.
+     */
     private void grow() {
-        growTo(stack.length * 2);
-    }
-
-    private void growTo(int minCapacity) {
-        // The capacity check comes first. Doubling until newCapacity >= minCapacity overflows to a
-        // negative int for minCapacity > 2^30, then to 0, and 0 < minCapacity stays true forever:
-        // the loop never terminates and never reaches the MAX_STACK_SIZE guard below it.
-        if (minCapacity < 0 || minCapacity > MAX_STACK_SIZE) {
+        if (stack.length >= maxStackSize) {
             throw new JSRangeErrorException("Maximum call stack size exceeded");
         }
-        int newCapacity = Math.min(MAX_STACK_SIZE, Math.max(stack.length * 2, minCapacity));
+        int newCapacity = (int) Math.min(maxStackSize, stack.length * 2L);
         JSStackValue[] newStack = new JSStackValue[newCapacity];
         System.arraycopy(stack, 0, newStack, 0, stackTop);
         stack = newStack;
@@ -173,7 +182,7 @@ public final class CallStack {
      * Set the stack top position. Used to restore stack state after function calls.
      * <p>
      * When the stack shrinks, the vacated slots are cleared. Leaving them populated pinned whatever object graph the
-     * dead values referenced for as long as the slot was not overwritten — up to {@code MAX_STACK_SIZE} entries' worth.
+     * dead values referenced for as long as the slot was not overwritten — up to {@code maxStackSize} entries' worth.
      * This is the once-per-return sweep, so the cost is one short {@code Arrays.fill} per call rather than a write
      * barrier on every {@code pop()}.
      *

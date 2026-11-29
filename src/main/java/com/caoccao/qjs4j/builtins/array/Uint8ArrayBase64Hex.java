@@ -317,14 +317,6 @@ public final class Uint8ArrayBase64Hex {
     }
 
     /**
-     * Parse the "alphabet" option from the options argument. Returns "base64" or "base64url", or null if an error was
-     * thrown.
-     */
-    /**
-     * Parse the "lastChunkHandling" option from the options argument. Returns "loose", "strict", or
-     * "stop-before-partial", or null if an error was thrown.
-     */
-    /**
      * Parse the "omitPadding" option from the options argument.
      */
     private static boolean getOmitPaddingOption(JSContext context, JSValue options) {

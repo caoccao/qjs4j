@@ -36,7 +36,7 @@ tasks, a pinned suite revision and time zone, and the CI `test262` job):
 - Break/continue in nested for-await-of loops
 - Error handling in async iteration
 
-From [ASYNC_AWAIT_ENHANCEMENTS.md](ASYNC_AWAIT_ENHANCEMENTS.md):
+From [ASYNC_AWAIT_ENHANCEMENTS.md](archive/ASYNC_AWAIT_ENHANCEMENTS.md):
 - Destructuring patterns in for-of loops (`for (const {x, y} of items)`)
 - Full promise awaiting in async loops
 
@@ -85,8 +85,8 @@ deliberate limit.
 - [FEATURES.md](FEATURES.md) - Complete feature implementation status
 - [MIGRATION_STATUS.md](MIGRATION_STATUS.md) - Migration progress from QuickJS C
 - [OPCODE_IMPLEMENTATION_STATUS.md](OPCODE_IMPLEMENTATION_STATUS.md) - Bytecode instruction coverage
-- [TESTING_NOTES.md](TESTING_NOTES.md) - Known test issues
+- [TESTING_NOTES.md](archive/TESTING_NOTES.md) - Known test issues
 - [TEST262_PLAN.md](TEST262_PLAN.md) - ECMAScript conformance test runner plan
-- [ASYNC_AWAIT_ENHANCEMENTS.md](ASYNC_AWAIT_ENHANCEMENTS.md) - Async/await implementation details
-- [PRIVATE_FIELDS_IMPLEMENTATION.md](PRIVATE_FIELDS_IMPLEMENTATION.md) - Class features status
-- [ASYNC_DISPOSABLE_STACK_PLAN.md](ASYNC_DISPOSABLE_STACK_PLAN.md) - Planned ES2024 feature
+- [ASYNC_AWAIT_ENHANCEMENTS.md](archive/ASYNC_AWAIT_ENHANCEMENTS.md) - Async/await implementation details
+- [PRIVATE_FIELDS_IMPLEMENTATION.md](archive/PRIVATE_FIELDS_IMPLEMENTATION.md) - Class features status
+- [ASYNC_DISPOSABLE_STACK_PLAN.md](archive/ASYNC_DISPOSABLE_STACK_PLAN.md) - Planned ES2024 feature

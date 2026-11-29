@@ -163,63 +163,36 @@ final class GeneratorOpcodes {
         // Initial yield - generator is being created
         // Per ES spec, parameter defaults are evaluated before INITIAL_YIELD,
         // so errors during parameter initialization are thrown during the generator function call.
-        if (vm.yieldSkipCount > 0) {
-            vm.yieldSkipCount--;
-        } else {
-            // Signal suspension at INITIAL_YIELD.
-            vm.yieldResult = INITIAL_YIELD;
-        }
+        // Signal suspension at INITIAL_YIELD.
+        vm.yieldResult = INITIAL_YIELD;
         executionContext.finishStackOpcode(op);
-        if (vm.yieldResult != null) {
-            // Save suspended execution state so the generator resumes after INITIAL_YIELD
-            // instead of re-executing from the start (which would re-run parameter
-            // destructuring, causing side effects like double iterator close).
-            suspendGenerator(executionContext, JSUndefined.INSTANCE);
-        }
+        // Save suspended execution state so the generator resumes after INITIAL_YIELD
+        // instead of re-executing from the start (which would re-run parameter
+        // destructuring, causing side effects like double iterator close).
+        suspendGenerator(executionContext, JSUndefined.INSTANCE);
     }
 
     static void handleYield(Opcode op, ExecutionContext executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         CallStack operandStack = executionContext.beginStackOpcode();
-        // Check if we should skip this yield (resuming from later point)
-        if (vm.yieldSkipCount > 0) {
-            vm.yieldSkipCount--;
-            operandStack.pop();
-            JSGeneratorState.ResumeRecord resumeRecord = vm.currentGeneratorResumeRecord();
-            if (resumeRecord != null) {
-                vm.generatorResumeIndex++;
-            }
-            if (resumeRecord != null && resumeRecord.kind() == JSGeneratorState.ResumeKind.THROW) {
-                vm.pendingException = resumeRecord.value();
-                vm.context.setPendingException(resumeRecord.value());
-            } else if (resumeRecord != null) {
-                operandStack.push(resumeRecord.value());
-            } else {
-                // If resume data is missing, default to undefined to preserve stack shape.
-                operandStack.push(JSUndefined.INSTANCE);
-            }
-            // Don't yield - just continue execution from the resumed generator state.
+        // A RETURN resume record pending at this yield forces a return through the finally handlers.
+        JSGeneratorState.ResumeRecord resumeRecord = vm.currentGeneratorResumeRecord();
+        if (resumeRecord != null && resumeRecord.kind() == JSGeneratorState.ResumeKind.RETURN) {
+            vm.generatorResumeIndex++;
+            operandStack.pop(); // Pop the yielded value
+            vm.generatorReturnValue = resumeRecord.value();
+            vm.pendingException = resumeRecord.value();
+            vm.context.setPendingException(resumeRecord.value());
+            operandStack.push(resumeRecord.value());
         } else {
-            // At the target yield - check for RETURN/THROW resume records (replay mode)
-            JSGeneratorState.ResumeRecord resumeRecord = vm.currentGeneratorResumeRecord();
-            if (resumeRecord != null && resumeRecord.kind() == JSGeneratorState.ResumeKind.RETURN) {
-                vm.generatorResumeIndex++;
-                operandStack.pop(); // Pop the yielded value
-                // Trigger force return through finally handlers
-                vm.generatorReturnValue = resumeRecord.value();
-                vm.pendingException = resumeRecord.value();
-                vm.context.setPendingException(resumeRecord.value());
-                operandStack.push(resumeRecord.value());
-            } else {
-                // Pop the yielded value from stack
-                JSValue value = operandStack.pop();
+            // Pop the yielded value from stack
+            JSValue value = operandStack.pop();
 
-                // Create yield result to signal suspension.
-                vm.yieldResult = new YieldResult(YieldResult.Type.YIELD, value);
+            // Create yield result to signal suspension.
+            vm.yieldResult = new YieldResult(YieldResult.Type.YIELD, value);
 
-                // Push the value back so it can be returned
-                operandStack.push(value);
-            }
+            // Push the value back so it can be returned
+            operandStack.push(value);
         }
         executionContext.finishStackOpcode(op);
         if (vm.yieldResult != null) {
@@ -294,12 +267,6 @@ final class GeneratorOpcodes {
         }
     }
 
-    private static void internalStartGeneratorReturnCompletion(ExecutionContext executionContext, JSValue returnValue) {
-        executionContext.virtualMachine.generatorReturnValue = returnValue;
-        executionContext.virtualMachine.pendingException = VirtualMachine.GENERATOR_RETURN_SIGNAL;
-        executionContext.virtualMachine.context.setPendingException(VirtualMachine.GENERATOR_RETURN_SIGNAL);
-    }
-
     private static boolean pushDelegateValue(ExecutionContext execution, JSObject result) {
         JSValue value = result.get(PropertyKey.VALUE);
         if (execution.capturePendingException()) {
@@ -307,23 +274,6 @@ final class GeneratorOpcodes {
         }
         execution.virtualMachine.valueStack.push(value);
         return true;
-    }
-
-    /** Replay one previously yielded value. A completed iterator leaves the yield* expression value on the stack. */
-    private static ReplayStep replayDelegateStep(ExecutionContext execution, JSObject iterator, JSValue next,
-            JSValue[] args) {
-        JSObject result = callForResult(execution, iterator, next, args, "Iterator result must be an object");
-        if (result == null) {
-            return ReplayStep.ABRUPT;
-        }
-        JSValue done = result.get(PropertyKey.DONE);
-        if (execution.capturePendingException()) {
-            return ReplayStep.ABRUPT;
-        }
-        if (!JSTypeChecking.isTruthy(done)) {
-            return ReplayStep.YIELDED;
-        }
-        return pushDelegateValue(execution, result) ? ReplayStep.DONE : ReplayStep.ABRUPT;
     }
 
     private static boolean resumeAbruptDelegate(Opcode op, ExecutionContext executionContext, JSObject iterator,
@@ -367,11 +317,11 @@ final class GeneratorOpcodes {
                     return false;
                 }
             }
-            executionContext.raiseTypeError("iterator does not have a throw method");
+            executionContext.raiseTypeError("The iterator does not provide a 'throw' method.");
             return false;
         }
         if (returning && synchronous) {
-            internalStartGeneratorReturnCompletion(executionContext, value);
+            startGeneratorReturnCompletion(executionContext, value);
             executionContext.finishStackOpcode(op);
             return false;
         }
@@ -379,7 +329,7 @@ final class GeneratorOpcodes {
         return true;
     }
 
-    /** Advance the delegate past replayed yields, then perform the current next, return, or throw step. */
+    /** Perform the current next, return, or throw step of a yield* delegation. */
     private static boolean resumeDelegate(Opcode op, ExecutionContext execution, JSObject iterator,
             JSGeneratorState.ResumeRecord record, boolean reused, boolean nativeAsync) {
         if (record != null && record.kind() != JSGeneratorState.ResumeKind.NEXT) {
@@ -400,24 +350,6 @@ final class GeneratorOpcodes {
             vm.generatorResumeIndex++;
             argument = record.value();
         }
-        if (!reused && vm.yieldSkipCount > 0) {
-            JSValue[] args = {JSUndefined.INSTANCE};
-            int remaining = vm.yieldSkipCount;
-            while (remaining > 0) {
-                ReplayStep step = replayDelegateStep(execution, iterator, next, args);
-                if (step == ReplayStep.ABRUPT) {
-                    return false;
-                }
-                if (step == ReplayStep.DONE) {
-                    if (!async) {
-                        vm.yieldSkipCount = remaining;
-                    }
-                    return true;
-                }
-                remaining = async ? --vm.yieldSkipCount : remaining - 1;
-            }
-            vm.yieldSkipCount = remaining;
-        }
         JSObject result = callForResult(execution, iterator, next, new JSValue[]{argument},
                 "Iterator result must be an object");
         if (result == null) {
@@ -429,14 +361,17 @@ final class GeneratorOpcodes {
                 return false;
             }
             if (JSTypeChecking.isTruthy(done)) {
-                if (reused && vm.yieldSkipCount > 0) {
-                    vm.yieldSkipCount--;
-                }
                 return pushDelegateValue(execution, result);
             }
         }
         yieldDelegateResult(execution, iterator, result, async ? next : null, async ? -1 : execution.pc, nativeAsync);
         return true;
+    }
+
+    private static void startGeneratorReturnCompletion(ExecutionContext executionContext, JSValue returnValue) {
+        executionContext.virtualMachine.generatorReturnValue = returnValue;
+        executionContext.virtualMachine.pendingException = VirtualMachine.GENERATOR_RETURN_SIGNAL;
+        executionContext.virtualMachine.context.setPendingException(VirtualMachine.GENERATOR_RETURN_SIGNAL);
     }
 
     private static void suspendGenerator(ExecutionContext executionContext, JSValue value) {
@@ -452,11 +387,5 @@ final class GeneratorOpcodes {
         vm.yieldResult = new YieldResult(YieldResult.Type.YIELD_STAR, result, iterator, nextMethod, resumePc,
                 nativeAsync);
         vm.valueStack.push(result);
-    }
-
-    private enum ReplayStep {
-        ABRUPT,
-        DONE,
-        YIELDED
     }
 }

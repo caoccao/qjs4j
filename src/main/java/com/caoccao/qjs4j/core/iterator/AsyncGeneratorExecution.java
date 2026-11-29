@@ -113,7 +113,7 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
                     fulfillAsyncYield(context, request, result.get(PropertyKey.VALUE), done);
                 }
             }
-        } catch (Exception exception) {
+        } catch (RuntimeException exception) {
             request.reject(context.takeRejectionReason(exception));
         }
         return request;

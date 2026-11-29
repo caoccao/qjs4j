@@ -26,7 +26,7 @@ import com.caoccao.qjs4j.core.collection.JSSet;
  * An iterator is an object that implements the iterator protocol by having a next() method that returns an object with
  * two properties: value and done.
  */
-public class JSIterator extends JSObject {
+public final class JSIterator extends JSObject {
     public static final String NAME = "Iterator";
     private final JSContext context;
     private boolean exhausted;
@@ -87,15 +87,25 @@ public class JSIterator extends JSObject {
      * Get the next value in the iteration. Returns an object with 'value' and 'done' properties.
      */
     public JSObject next() {
-        if (exhausted) {
-            return IteratorResult.done(context).toObject();
-        }
+        return step().toObject();
+    }
 
+    /**
+     * Advance the iteration without building the {@code {value, done}} result object: what {@link #next()} does before
+     * wrapping the answer. A {@code for...of} over an engine iterator whose {@code next} is the intrinsic one steps
+     * through here.
+     *
+     * @return the step's value and done flag
+     */
+    public IteratorResult step() {
+        if (exhausted) {
+            return IteratorResult.done(context);
+        }
         IteratorResult result = iteratorFunction.next();
         if (result.done) {
             exhausted = true;
         }
-        return result.toObject();
+        return result;
     }
 
     @Override

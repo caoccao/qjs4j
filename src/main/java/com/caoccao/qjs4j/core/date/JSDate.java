@@ -46,6 +46,15 @@ public final class JSDate extends JSObject {
             .ofPattern("EEE MMM dd yyyy HH:mm:ss 'GMT'Z (zzzz)", Locale.ENGLISH);
     public static final DateTimeFormatter TO_STRING_FORMATTER_SHORT = DateTimeFormatter
             .ofPattern("EEE MMM dd yyyy HH:mm:ss 'GMT'Z (z)", Locale.ENGLISH);
+    /**
+     * The full, DST-aware zone name, such as "Central European Standard Time"; formatters are immutable and shared.
+     */
+    private static final DateTimeFormatter ZONE_NAME_LONG_FORMATTER = DateTimeFormatter.ofPattern("zzzz",
+            Locale.ENGLISH);
+    /**
+     * The short zone name, such as "CET".
+     */
+    private static final DateTimeFormatter ZONE_NAME_SHORT_FORMATTER = DateTimeFormatter.ofPattern("z", Locale.ENGLISH);
     private double timeValue;
 
     public JSDate(JSContext context) {
@@ -245,10 +254,7 @@ public final class JSDate extends JSObject {
         // Use DateTimeFormatter pattern to get DST-aware timezone name
         // "zzzz" gives full name like "Central European Standard Time"
         // "z" gives short name like "CET"
-        DateTimeFormatter formatter = longFormat
-                ? DateTimeFormatter.ofPattern("zzzz", Locale.ENGLISH)
-                : DateTimeFormatter.ofPattern("z", Locale.ENGLISH);
-        return zdt.format(formatter);
+        return zdt.format(longFormat ? ZONE_NAME_LONG_FORMATTER : ZONE_NAME_SHORT_FORMATTER);
     }
 
     public static int getTimezoneOffset(long epochMillis) {

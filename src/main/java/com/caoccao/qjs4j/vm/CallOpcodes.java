@@ -253,8 +253,8 @@ final class CallOpcodes {
         int pc = executionContext.pc;
         int argumentCount = executionContext.operandU16();
         int evalFlags = executionContext.bytecode.readU16(pc + 3);
-        boolean inClassFieldInitializer = (evalFlags & 2) != 0;
-        int tailFlag = evalFlags & 1;
+        boolean inClassFieldInitializer = (evalFlags & BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER) != 0;
+        int tailFlag = evalFlags & BytecodeOperands.EVAL_FLAG_TAIL_CALL;
 
         // Schedule class field eval flag before the eval function is called
         if (inClassFieldInitializer) {
@@ -292,19 +292,13 @@ final class CallOpcodes {
     private static JSValue invokeFunction(VirtualMachine virtualMachine, JSFunction function, JSValue receiver,
             JSValue[] args, int argCount) {
         JSContext context = virtualMachine.context;
-        if (function.getHomeObject() == null && receiver instanceof JSObject receiverObject
-                && function instanceof JSBytecodeFunction bytecodeFunction) {
-            String functionName = bytecodeFunction.getName();
-            if ("<static initializer>".equals(functionName) || "<static field initializer>".equals(functionName)) {
-                bytecodeFunction.setHomeObject(receiverObject);
-            }
+        // A class's static initializer runs once, with the class as its receiver and its home object.
+        if (function instanceof JSBytecodeFunction bytecodeFunction && receiver instanceof JSObject receiverObject
+                && bytecodeFunction.getBytecode().isStaticInitializer()) {
+            bytecodeFunction.setHomeObject(receiverObject);
         }
 
-        boolean isClassCtor = function instanceof JSClass;
-        if (!isClassCtor && function instanceof JSBytecodeFunction bytecodeFunc) {
-            isClassCtor = bytecodeFunc.isClassConstructor();
-        }
-        if (isClassCtor) {
+        if (function instanceof JSBytecodeFunction bytecodeFunc && bytecodeFunc.isClassConstructor()) {
             JSContext errorContext = function.getRealmContext() != null ? function.getRealmContext() : context;
             virtualMachine.pendingException = errorContext
                     .throwTypeError("Class constructor " + function.getName() + " cannot be invoked without 'new'");
@@ -365,11 +359,10 @@ final class CallOpcodes {
         }
         try {
             JSValue result;
-            if (directEvalSyntax && JSKeyword.EVAL.equals(nativeFunc.getName())) {
-                JSContext evalRealmContext = nativeFunc.getRealmContext() != null
-                        ? nativeFunc.getRealmContext()
-                        : context;
-                result = JSGlobalObject.GlobalFunction.eval(evalRealmContext, context, args, true);
+            // Direct eval is a call spelled eval(...) whose callee is this realm's %eval% itself: another realm's
+            // eval, or an embedder's function named "eval", is an ordinary call.
+            if (directEvalSyntax && nativeFunc == context.getIntrinsicGlobal(JSKeyword.EVAL)) {
+                result = JSGlobalObject.GlobalFunction.eval(context, context, args, true);
             } else {
                 result = nativeFunc.call(context, receiver, args);
             }
@@ -389,8 +382,8 @@ final class CallOpcodes {
     private static void tailCall(Opcode op, ExecutionContext ctx, int count, boolean directEval) {
         VirtualMachine vm = ctx.virtualMachine;
         JSValue callee = ctx.peek(count + (directEval ? 0 : 1));
-        if (callee instanceof JSBytecodeFunction function && !(callee instanceof JSClass)
-                && !function.isClassConstructor() && !function.isAsync() && !function.isGenerator()) {
+        if (callee instanceof JSBytecodeFunction function && !function.isClassConstructor() && !function.isAsync()
+                && !function.isGenerator()) {
             JSValue[] args = vm.borrowArgsBuffer(count);
             int firstArgument = ctx.sp - count;
             copyArguments(vm.valueStack.stack, firstArgument, args, count);

@@ -72,13 +72,13 @@ qjs4j includes features not present in the original QuickJS:
 - **`WeakMap`/`WeakSet` are ephemeron-correct but not enumerable**, as the specification requires;
   a collection that dies while its keys live leaves entries to be pruned lazily.
 
-See [ASYNC_AWAIT_ENHANCEMENTS.md](docs/migration/ASYNC_AWAIT_ENHANCEMENTS.md) for async/await implementation details.
+See [ASYNC_AWAIT_ENHANCEMENTS.md](docs/migration/archive/ASYNC_AWAIT_ENHANCEMENTS.md) for async/await implementation details.
 
 ## Documentation
 
 - **[Features](docs/migration/FEATURES.md)**: Complete list of implemented JavaScript features
 - **[Migration Status](docs/migration/MIGRATION_STATUS.md)**: Migration progress from QuickJS C to Java
-- **[Async/Await](docs/migration/ASYNC_AWAIT_ENHANCEMENTS.md)**: Async/await and iteration implementation
+- **[Async/Await](docs/migration/archive/ASYNC_AWAIT_ENHANCEMENTS.md)**: Async/await and iteration implementation
 
 ## Installation
 
@@ -116,8 +116,8 @@ dependencies {
 ```java
 import com.caoccao.qjs4j.core.*;
 
-// Create a JavaScript runtime and context
-try (JSContext context = new JSContext(new JSRuntime())) {
+// Create a JavaScript runtime and a context in it; closing them releases what they hold
+try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
     // Evaluate JavaScript code
     JSValue result = context.eval("2 + 2");
     System.out.println(result); // 4

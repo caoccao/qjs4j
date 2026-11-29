@@ -16,6 +16,9 @@
 
 package com.caoccao.qjs4j.core.collection;
 
+import com.caoccao.qjs4j.exceptions.JSErrorException;
+import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.core.*;
 
 import java.lang.ref.PhantomReference;
@@ -77,8 +80,13 @@ public final class JSFinalizationRegistry extends JSObject {
             if (record != null) {
                 try {
                     cleanupCallback.call(context, JSUndefined.INSTANCE, record.heldValue);
-                } catch (Exception e) {
-                    // Cleanup callback errors should not crash the program
+                    if (context.hasPendingException()) {
+                        context.recordMicrotaskFailure(new JSException(context.takePendingException()));
+                    }
+                } catch (JSException | JSVirtualMachineException | JSErrorException e) {
+                    // A cleanup callback that throws is reported like a failing microtask, and the remaining
+                    // cleanups still run. An engine defect propagates.
+                    context.recordMicrotaskFailure(e);
                 }
             }
             ref.clear();

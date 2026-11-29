@@ -17,12 +17,9 @@
 package com.caoccao.qjs4j.builtins.temporal;
 
 import com.caoccao.qjs4j.BaseTest;
-import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSValue;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 @Tag("performance")
 public class TemporalHotPathPerformanceTest extends BaseTest {

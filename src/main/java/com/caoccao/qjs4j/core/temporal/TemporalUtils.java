@@ -49,8 +49,6 @@ public final class TemporalUtils {
     private static final BigInteger NS_MAX_INSTANT = new BigInteger("8640000000000000000000");
     private static final BigInteger NS_MIN_INSTANT = new BigInteger("-8640000000000000000000");
 
-    private static final PropertyKey TEMPORAL = PropertyKey.fromString("Temporal");
-
     private TemporalUtils() {
     }
 
@@ -258,19 +256,12 @@ public final class TemporalUtils {
         return getTemporalPrototypeByKey(context, PropertyKey.fromString(typeName));
     }
 
-    /** Look up the constructor and prototype in the active realm, including any accessor calls. */
+    /**
+     * The active realm's intrinsic prototype of a Temporal type, such as {@code %Temporal.PlainDate.prototype%}: what
+     * the engine gives the Temporal objects it creates, whatever {@code Temporal} or its members hold now.
+     */
     public static JSObject getTemporalPrototypeByKey(JSContext context, PropertyKey type) {
-        JSValue temporal = context.getGlobalObject().get(TEMPORAL);
-        if (temporal instanceof JSObject temporalObject) {
-            JSValue constructor = temporalObject.get(type);
-            if (constructor instanceof JSObject constructorObject) {
-                JSValue prototype = constructorObject.get(PropertyKey.PROTOTYPE);
-                if (prototype instanceof JSObject prototypeObject) {
-                    return prototypeObject;
-                }
-            }
-        }
-        return null;
+        return context.getIntrinsicPrototypeByName("Temporal." + type.toPropertyString());
     }
 
     public static long hebrewElapsedDays(long hebrewYear) {

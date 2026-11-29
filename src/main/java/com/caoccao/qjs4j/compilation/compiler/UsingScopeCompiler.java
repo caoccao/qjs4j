@@ -22,8 +22,6 @@ import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Opcode;
 
-import java.util.List;
-
 /** Emits resource registration and disposal on normal and abrupt scope exits. */
 final class UsingScopeCompiler {
     private UsingScopeCompiler() {

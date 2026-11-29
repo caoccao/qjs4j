@@ -39,16 +39,33 @@ final class ArrayFromAsync {
         promise = context.createJSPromise();
     }
 
+    /**
+     * CreateDataPropertyOrThrow on the result, then IfAbruptCloseAsyncIterator: a failed definition closes the iterator
+     * and rejects with the definition's own error — the one a proxy trap threw, or a TypeError when it returned false.
+     */
     private void appendIterableValue(JSAsyncIterator iterator, JSValue value, JSPromise completion) {
         if (target instanceof JSArray array) {
             array.push(value);
-        } else if (!target.createDataProperty(PropertyKey.fromIndexString(index), value)) {
-            iterator.close();
-            context.processMicrotasks();
-            JSValue error = context.throwTypeError("Cannot define property " + index + " on result object");
-            context.clearAllPendingExceptions();
-            completion.reject(error);
-            return;
+        } else {
+            JSValue error = null;
+            try {
+                if (!target.createDataProperty(PropertyKey.fromIndexString(index), value)) {
+                    if (context.hasPendingException()) {
+                        error = context.takeExecutionException();
+                    } else {
+                        error = context.throwTypeError("Cannot define property " + index + " on result object");
+                        context.clearAllPendingExceptions();
+                    }
+                }
+            } catch (RuntimeException e) {
+                error = context.takeRejectionReason(e);
+            }
+            if (error != null) {
+                iterator.close();
+                context.processMicrotasks();
+                completion.reject(error);
+                return;
+            }
         }
         index++;
         completion.fulfill(JSUndefined.INSTANCE);
@@ -74,7 +91,7 @@ final class ArrayFromAsync {
                     }
                 });
             }
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             promise.reject(context.takeRejectionReason(e));
         }
     }
@@ -84,7 +101,7 @@ final class ArrayFromAsync {
                 new JSNativeFunction(context, onResolve, 1, (ctx, receiver, args) -> {
                     try {
                         next.accept(JSValue.argumentOrUndefined(args, 0));
-                    } catch (Exception e) {
+                    } catch (RuntimeException e) {
                         promise.reject(context.takeRejectionReason(e));
                     }
                     return JSUndefined.INSTANCE;
@@ -106,7 +123,7 @@ final class ArrayFromAsync {
                 JSValue mappedValue;
                 try {
                     mappedValue = ArrayFrom.map(context, mappingFunc, mapThis, value, index);
-                } catch (Exception e) {
+                } catch (RuntimeException e) {
                     return closeIteratorAndReject(context, asyncIterator, context.takeRejectionReason(e));
                 }
                 if (context.hasPendingException()) {
@@ -197,10 +214,8 @@ final class ArrayFromAsync {
             if (!promise.rejectPendingException(context)) {
                 arrayLikeStep(source, 0, (int) length);
             }
-        } catch (Exception e) {
-            if (!promise.rejectPendingException(context)) {
-                rejectWithError(promise, context, "Error", e.getMessage() != null ? e.getMessage() : e.toString());
-            }
+        } catch (RuntimeException e) {
+            promise.reject(context.takeRejectionReason(e));
         }
     }
 
@@ -235,7 +250,7 @@ final class ArrayFromAsync {
                     resultPromise.reject(error);
                     return;
                 }
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
                 resultPromise.reject(context.takeRejectionReason(e));
                 return;
             }

@@ -28,6 +28,7 @@ import static com.caoccao.qjs4j.core.ModuleSourceTransformer.*;
 /** Builds one module's evaluation script and export records from the same declaration scan. */
 final class ModuleSourceRewrite {
     private static final Pattern AWAIT = Pattern.compile("\\bawait\\b");
+    private static final Pattern EXPORT_ALIAS_PATTERN = Pattern.compile("^([A-Za-z_$][A-Za-z0-9_$]*)\\s+(.*)$");
     private final JSContext context;
     private final Set<Integer> declarationLines;
     private final Map<Integer, ModuleSourceScan.DefaultExportExtent> defaultExportExtents;
@@ -357,7 +358,7 @@ final class ModuleSourceRewrite {
                 exportedName = afterAs.substring(1, closeQuote);
                 remainingAfterName = afterAs.substring(closeQuote + 1).trim();
             } else {
-                Matcher identMatcher = Pattern.compile("^([A-Za-z_$][A-Za-z0-9_$]*)\\s+(.*)$").matcher(afterAs);
+                Matcher identMatcher = EXPORT_ALIAS_PATTERN.matcher(afterAs);
                 if (!identMatcher.find()) {
                     throw invalidExport();
                 }

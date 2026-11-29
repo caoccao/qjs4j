@@ -34,7 +34,11 @@ public final class StackFrame {
     private VarRef derivedThisRef;
     private Map<String, Integer> dynamicVarBindingLocalIndexes;
     private Map<String, JSValue> dynamicVarBindings;
-    private Map<String, VarRef> evalScopeVarRefs;
+    /**
+     * Whether a closure keeps this frame as the scope its direct {@code eval} resolves names in. Such a closure reads
+     * and writes this frame's locals by name after the frame exits, so the frame's VarRefs must stay attached to them.
+     */
+    private boolean evalDynamicScopeRetained;
     /**
      * The activation running this frame, whose program counter is current while the frame is on the stack.
      */
@@ -101,7 +105,7 @@ public final class StackFrame {
             }
         } else if (function instanceof JSBytecodeFunction) {
             // A bytecode function with no locals still receives the VM's shared reusable buffer
-            // (internalHandleCall borrows it whenever the callee is a JSBytecodeFunction). Aliasing
+            // (CallOpcodes.call borrows it whenever the callee is a JSBytecodeFunction). Aliasing
             // it here would let the next borrow — by anything this frame calls — silently rewrite
             // this frame's arguments. Take an owned copy; argCount is 0 or a handful of slots.
             this.arguments = argCount == 0 ? JSValue.NO_ARGS : new JSValue[argCount];
@@ -169,6 +173,30 @@ public final class StackFrame {
             closedVarRefs = new VarRef[locals.length];
         }
         closedVarRefs[index] = ref;
+    }
+
+    /**
+     * Close the VarRefs still open on this frame's locals as the frame exits: QuickJS {@code close_var_refs}.
+     * <p>
+     * A captured local is a VarRef into this frame's {@code locals} array, and a closure that outlives the call kept
+     * that whole array alive, with every uncaptured local in it: 3,000 closures that each captured one number pinned
+     * 3,000 large arrays nobody could reach. Closing moves each captured value into its VarRef, so the frame's array is
+     * released. The table is null for a frame that created no closure, so the usual cost is one null check.
+     * <p>
+     * A frame a closure keeps as its direct-eval scope is left as it is, because that closure resolves this frame's
+     * locals by name later, and so is a frame that aliases eval-declared names onto its locals.
+     */
+    void closeVarRefsOnExit() {
+        VarRef[] refs = localVarRefs;
+        if (refs == null || evalDynamicScopeRetained || dynamicVarBindingLocalIndexes != null) {
+            return;
+        }
+        for (VarRef ref : refs) {
+            if (ref != null) {
+                ref.close();
+            }
+        }
+        localVarRefs = null;
     }
 
     /**
@@ -355,6 +383,13 @@ public final class StackFrame {
             return false;
         }
         return dynamicVarBindings.remove(name) != null;
+    }
+
+    /**
+     * Record that a closure created here keeps this frame as its direct-eval scope (see {@link #closeVarRefsOnExit()}).
+     */
+    public void retainForEvalDynamicScope() {
+        evalDynamicScopeRetained = true;
     }
 
     /**

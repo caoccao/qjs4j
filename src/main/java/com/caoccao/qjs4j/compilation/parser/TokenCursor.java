@@ -140,7 +140,7 @@ final class TokenCursor {
             return false;
         }
 
-        int offset = directiveToken.offset();
+        int offset = directiveToken.offset() - lexer.getSourceOffset();
         String source = lexer.getSource();
         if (offset < 0 || offset >= source.length()) {
             return false;
@@ -222,6 +222,11 @@ final class TokenCursor {
 
     String source() {
         return lexer.getSource();
+    }
+
+    /** Where {@link #source()} starts in the script; subtract it from a location offset to index {@link #source()}. */
+    int sourceOffset() {
+        return lexer.getSourceOffset();
     }
 
     JSSyntaxErrorException unexpectedToken() {

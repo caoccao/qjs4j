@@ -49,6 +49,9 @@ public final class BytecodeCompiler {
      */
     public Bytecode compile(ASTNode ast) {
         if (ast instanceof Program program) {
+            compilerContext.directEvalCallOffsets = program.getDirectEvalCallOffsets();
+            compilerContext.mayContainDirectEval = compilerContext.directEvalCallOffsets == null
+                    || compilerContext.directEvalCallOffsets.length > 0;
             ProgramCompiler.compile(compilerContext, program);
         } else {
             throw new JSCompilerException("Expected Program node", ast);
@@ -89,6 +92,5 @@ public final class BytecodeCompiler {
      */
     public void setSourceCode(String sourceCode) {
         compilerContext.sourceCode = sourceCode;
-        compilerContext.mayContainDirectEval = CompilerContext.sourceMayContainDirectEval(sourceCode);
     }
 }

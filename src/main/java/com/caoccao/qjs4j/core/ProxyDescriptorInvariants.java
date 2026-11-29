@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.*;
-
 /** Restrictions shared by the defineProperty and getOwnPropertyDescriptor proxy traps. */
 final class ProxyDescriptorInvariants {
     private ProxyDescriptorInvariants() {

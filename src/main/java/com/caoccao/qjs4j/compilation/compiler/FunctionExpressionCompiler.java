@@ -156,21 +156,7 @@ final class FunctionExpressionCompiler {
     }
 
     private static boolean mayContainDirectEvalInBody(CompilerContext compilerContext, BlockStatement functionBody) {
-        if (compilerContext.sourceCode == null || functionBody == null || functionBody.getLocation() == null) {
-            return false;
-        }
-        int sourceLength = compilerContext.sourceCode.length();
-        int startOffset = Math.max(0, functionBody.getLocation().offset());
-        int endOffset = Math.min(sourceLength, Math.max(startOffset, functionBody.getLocation().endOffset()));
-        if (endOffset <= startOffset) {
-            return false;
-        }
-        String functionBodySourceSlice = compilerContext.sourceCode.substring(startOffset, endOffset);
-        if (functionBodySourceSlice.contains("eval(")) {
-            return true;
-        } else {
-            return functionBodySourceSlice.contains("eval (");
-        }
+        return compilerContext.mayContainDirectEvalCall(functionBody.getLocation());
     }
 
 }

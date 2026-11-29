@@ -22,8 +22,10 @@ import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -41,11 +43,27 @@ import java.util.Map;
  * this one.
  */
 final class RealmIntrinsics {
+    /**
+     * The namespace objects whose members {@link #cacheFromGlobalObject} also records.
+     */
+    private static final List<String> INTRINSIC_NAMESPACES = List.of("Intl", "JSON", "Temporal");
+    /**
+     * {@code %Array.prototype.values%}, which every unmapped and mapped arguments object gets as its
+     * {@code @@iterator}, whatever {@code Array.prototype[Symbol.iterator]} holds by then.
+     */
+    private JSObject arrayPrototypeValues;
     // Internal constructor references (not exposed in global scope)
     private JSObject asyncFunctionConstructor;
     private JSObject asyncGeneratorFunctionPrototype;
     // Async generator prototype chain (not exposed in global scope)
     private JSObject asyncGeneratorPrototype;
+    /**
+     * {@code %BigInt.prototype%}, {@code %Boolean.prototype%}, {@code %Number.prototype%}, {@code %String.prototype%}
+     * and {@code %Symbol.prototype%}: where a property read on a primitive starts. Null until the realm has finished
+     * initializing.
+     */
+    private JSObject bigIntPrototype;
+    private JSObject booleanPrototype;
     private JSObject cachedDatePrototype;
     private JSObject cachedErrorConstructor;
     // Cached Object.prototype for fast internal object creation
@@ -56,8 +74,30 @@ final class RealmIntrinsics {
     private final JSContext context;
     // Generator prototype chain (not exposed in global scope)
     private JSObject generatorFunctionPrototype;
+    /**
+     * The realm's global constructors and namespace objects ({@code %Array%}, {@code %JSON%}, ...) by global name, as
+     * the global object held them when the realm finished initializing. Empty until then.
+     * <p>
+     * Engine-created values take their prototype from here, never from the live global binding: a script that assigns
+     * {@code Array = function () {}} must not take {@code push} away from every array literal, and a replaced
+     * {@code TypeError} must not change what the engine throws. It is also one hash lookup per allocation instead of a
+     * global-object lookup followed by a {@code prototype} lookup.
+     */
+    private final Map<String, JSObject> intrinsicGlobals = new HashMap<>();
+    /**
+     * The {@code prototype} of each constructor in {@link #intrinsicGlobals}: {@code %Array.prototype%} and so on.
+     */
+    private final Map<String, JSObject> intrinsicPrototypes = new HashMap<>();
     // Shared iterator prototypes by toStringTag (e.g., "Array Iterator" → %ArrayIteratorPrototype%)
+    /**
+     * The {@code next} functions of the Array, Map, Set and String iterator prototypes.
+     */
+    private final List<JSValue> iteratorNextIntrinsics = new ArrayList<>(4);
     private final Map<String, JSObject> iteratorPrototypes = new HashMap<>();
+    private JSObject numberPrototype;
+    private JSObject stringPrototype;
+    private JSObject symbolPrototype;
+
     // The %ThrowTypeError% intrinsic (shared across Function.prototype and strict arguments)
     private JSNativeFunction throwTypeErrorIntrinsic;
 
@@ -85,6 +125,42 @@ final class RealmIntrinsics {
             cachedRegExpConstructor = regExpCtorObject;
             cachedRegExpPrototype = prototypeOrDefault(regExpCtorObject, cachedRegExpPrototype);
         }
+        cacheIntrinsics(globalObject, "");
+        // The members of the namespaces whose constructors and functions the engine itself uses, as
+        // "Intl.Collator", "JSON.parse", "Temporal.PlainDate".
+        for (String namespace : INTRINSIC_NAMESPACES) {
+            JSObject namespaceObject = intrinsicGlobals.get(namespace);
+            if (namespaceObject != null) {
+                cacheIntrinsics(namespaceObject, namespace + ".");
+            }
+        }
+        bigIntPrototype = intrinsicPrototypes.get(JSBigIntObject.NAME);
+        booleanPrototype = intrinsicPrototypes.get(JSBooleanObject.NAME);
+        numberPrototype = intrinsicPrototypes.get(JSNumberObject.NAME);
+        stringPrototype = intrinsicPrototypes.get(JSStringObject.NAME);
+        symbolPrototype = intrinsicPrototypes.get(JSSymbolObject.NAME);
+        // Array.prototype and its @@iterator, %Array.prototype.values%, exist once the realm is initialized.
+        arrayPrototypeValues = (JSObject) intrinsicPrototypes.get(JSArray.NAME).get(PropertyKey.SYMBOL_ITERATOR);
+    }
+
+    private void cacheIntrinsics(JSObject holder, String prefix) {
+        for (PropertyKey key : holder.getOwnPropertyKeys()) {
+            if (key.isString() && holder.get(key) instanceof JSObject intrinsic) {
+                String name = prefix + key.asString();
+                intrinsicGlobals.put(name, intrinsic);
+                if (intrinsic instanceof JSFunction
+                        && intrinsic.get(PropertyKey.PROTOTYPE) instanceof JSObject prototype) {
+                    intrinsicPrototypes.put(name, prototype);
+                }
+            }
+        }
+    }
+
+    /**
+     * {@code %Array.prototype.values%}, or null before the realm has finished initializing.
+     */
+    JSObject getArrayPrototypeValues() {
+        return arrayPrototypeValues;
     }
 
     /**
@@ -168,9 +244,6 @@ final class RealmIntrinsics {
         if (constructorType != null) {
             return constructorType.defaultPrototypeName();
         }
-        if (function instanceof JSClass) {
-            return JSObject.NAME;
-        }
         String functionName = function.getName();
         if (JSFunction.NAME.equals(functionName)) {
             return JSFunction.NAME;
@@ -188,6 +261,21 @@ final class RealmIntrinsics {
             return JSIterator.NAME;
         }
         return JSObject.NAME;
+    }
+
+    /**
+     * The intrinsic global constructor or namespace object with this name ({@code %Array%}, {@code %JSON%}), whatever
+     * the global binding holds now. Until the realm has finished initializing, the global object itself is read.
+     *
+     * @param name
+     *            the global name
+     * @return the intrinsic, or null when the realm has none by that name
+     */
+    JSObject getIntrinsicGlobal(String name) {
+        if (intrinsicGlobals.isEmpty()) {
+            return context.getGlobalObject().get(name) instanceof JSObject value ? value : null;
+        }
+        return intrinsicGlobals.get(name);
     }
 
     JSObject getIntrinsicPrototype(JSContext realmContext, String intrinsicDefaultPrototypeName) {
@@ -216,9 +304,24 @@ final class RealmIntrinsics {
             intrinsicDefaultPrototypeName = JSFunction.NAME;
         }
 
-        JSValue constructor = realmContext.getGlobalObject().get(intrinsicDefaultPrototypeName);
-        JSObject prototype = prototypeOrDefault(constructor, null);
+        JSObject prototype = realmContext.getIntrinsicPrototypeByName(intrinsicDefaultPrototypeName);
         return prototype != null ? prototype : realmContext.getObjectPrototype();
+    }
+
+    /**
+     * The {@code prototype} of the intrinsic constructor with this name ({@code %Array.prototype%}), whatever the
+     * global binding holds now. Until the realm has finished initializing, the global object itself is read.
+     *
+     * @param constructorName
+     *            the constructor's global name
+     * @return the prototype, or null when the realm has no such constructor
+     */
+    JSObject getIntrinsicPrototypeByName(String constructorName) {
+        JSObject prototype = intrinsicPrototypes.get(constructorName);
+        if (prototype != null || !intrinsicPrototypes.isEmpty()) {
+            return prototype;
+        }
+        return prototypeOrDefault(context.getGlobalObject().get(constructorName), null);
     }
 
     JSObject getIteratorPrototype(String tag) {
@@ -231,6 +334,33 @@ final class RealmIntrinsics {
 
     JSObject getObjectPrototype() {
         return cachedObjectPrototype;
+    }
+
+    /**
+     * The intrinsic prototype a property read on a primitive starts at, the prototype of the wrapper {@code ToObject}
+     * would make.
+     *
+     * @param value
+     *            the primitive
+     * @return the prototype, or null for an object, null or undefined, or before the realm is initialized
+     */
+    JSObject getPrimitivePrototype(JSValue value) {
+        if (value instanceof JSString) {
+            return stringPrototype;
+        }
+        if (value instanceof JSNumber) {
+            return numberPrototype;
+        }
+        if (value instanceof JSBoolean) {
+            return booleanPrototype;
+        }
+        if (value instanceof JSSymbol) {
+            return symbolPrototype;
+        }
+        if (value instanceof JSBigInt) {
+            return bigIntPrototype;
+        }
+        return null;
     }
 
     JSObject getPrototypeFromConstructor(JSObject constructor, String intrinsicDefaultPrototypeName) {
@@ -260,6 +390,19 @@ final class RealmIntrinsics {
     /**
      * Register a module in the cache.
      */
+    boolean isIteratorNextIntrinsic(JSValue function) {
+        for (JSValue next : iteratorNextIntrinsics) {
+            if (next == function) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void registerIteratorNextIntrinsic(JSValue nextFunction) {
+        iteratorNextIntrinsics.add(nextFunction);
+    }
+
     void registerIteratorPrototype(String tag, JSObject prototype) {
         iteratorPrototypes.put(tag, prototype);
     }
@@ -270,7 +413,16 @@ final class RealmIntrinsics {
      * Called from {@link JSContext#close()}: each cached prototype is a live handle on the realm.
      */
     void release() {
+        arrayPrototypeValues = null;
+        bigIntPrototype = null;
+        booleanPrototype = null;
+        numberPrototype = null;
+        stringPrototype = null;
+        symbolPrototype = null;
+        iteratorNextIntrinsics.clear();
         iteratorPrototypes.clear();
+        intrinsicGlobals.clear();
+        intrinsicPrototypes.clear();
         asyncFunctionConstructor = null;
         asyncGeneratorFunctionPrototype = null;
         asyncGeneratorPrototype = null;
@@ -322,12 +474,18 @@ final class RealmIntrinsics {
         return false;
     }
 
+    /**
+     * Give {@code receiver} the prototype of this realm's intrinsic constructor with the given name.
+     *
+     * @return false when the realm has no such constructor, leaving the prototype unchanged
+     */
     boolean transferPrototype(JSObject receiver, String constructorName) {
-        JSValue constructor = context.getGlobalObject().get(constructorName);
-        if (constructor instanceof JSObject jsObject) {
-            return transferPrototype(receiver, jsObject);
+        JSObject prototype = getIntrinsicPrototypeByName(constructorName);
+        if (prototype == null) {
+            return false;
         }
-        return false;
+        receiver.setPrototype(prototype);
+        return true;
     }
 
     /**

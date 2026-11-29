@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.builtins.iterator;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSException;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 /**
  * %AsyncIteratorPrototype% built-in methods.
@@ -70,18 +69,8 @@ public final class AsyncIteratorPrototype {
         } catch (JSException e) {
             resultPromise.reject(e.getErrorValue());
             return resultPromise;
-        } catch (Exception e) {
-            if (context.hasPendingException()) {
-                resultPromise.reject(context.takeExecutionException());
-            } else if (e instanceof JSVirtualMachineException vmError && vmError.getJsValue() != null) {
-                resultPromise.reject(vmError.getJsValue());
-            } else if (e instanceof JSVirtualMachineException vmError && vmError.getJsError() != null) {
-                resultPromise.reject(vmError.getJsError());
-            } else {
-                JSValue error = context.throwError(e.getMessage() != null ? e.getMessage() : e.toString());
-                context.clearAllPendingExceptions();
-                resultPromise.reject(error);
-            }
+        } catch (RuntimeException e) {
+            resultPromise.reject(context.takeRejectionReason(e));
             return resultPromise;
         }
         if (resultPromise.rejectPendingException(context)) {

@@ -46,7 +46,6 @@ public final class JSString implements JSValue {
      */
     static final int ROPE_MIN_LENGTH = 256;
 
-    private final int atomIndex;
     private JSString left;
     private final int length;
     private JSString right;
@@ -57,32 +56,21 @@ public final class JSString implements JSValue {
     private volatile String value;
     private JSString(JSString left, JSString right, int length) {
         this.value = null;
-        this.atomIndex = -1;
         this.length = length;
         this.left = left;
         this.right = right;
     }
 
     public JSString(String value) {
-        this(value, -1);
-    }
-
-    public JSString(String value, int atomIndex) {
         this.value = Objects.requireNonNull(value, "A JavaScript string cannot be null");
-        this.atomIndex = atomIndex;
         this.length = value.length();
         this.left = null;
         this.right = null;
     }
 
-    public int atomIndex() {
-        return atomIndex;
-    }
-
     @Override
     public boolean equals(Object object) {
-        return object == this
-                || object instanceof JSString other && atomIndex == other.atomIndex && value().equals(other.value());
+        return object == this || object instanceof JSString other && value().equals(other.value());
     }
 
     /**
@@ -111,7 +99,7 @@ public final class JSString implements JSValue {
 
     @Override
     public int hashCode() {
-        return 31 * value().hashCode() + atomIndex;
+        return value().hashCode();
     }
 
     /**

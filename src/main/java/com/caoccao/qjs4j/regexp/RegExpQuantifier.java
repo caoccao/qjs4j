@@ -23,7 +23,20 @@ record RegExpQuantifier(int min, int max) {
     private static final RegExpQuantifier STAR = new RegExpQuantifier(0, Integer.MAX_VALUE);
     private static final RegExpQuantifier PLUS = new RegExpQuantifier(1, Integer.MAX_VALUE);
     private static final RegExpQuantifier OPTIONAL = new RegExpQuantifier(0, 1);
-    private static final int MAX_UNROLLED_QUANTIFIER_REPETITIONS = 4096;
+    /**
+     * The most bytecode, in bytes, that the mandatory repetitions of one quantifier may expand to by copying the atom;
+     * a larger {@code {n}} is a counted loop instead. Copying runs one instruction per repetition where the loop runs
+     * two, which is worth keeping for {@code \d{4}} or {@code a{32}}, but a copied atom can itself be copied atoms, so
+     * nested counted quantifiers multiply: copying up to 4,096 repetitions of anything made
+     * {@code (?:(?:a{4096}){4096}){4096}} 2^36 copies of {@code a} and an uncatchable {@link OutOfMemoryError}. With a
+     * byte bound the inner {@code a{4096}} is still copied and the two outer levels loop over it. QuickJS never copies.
+     */
+    private static final int MAX_UNROLLED_QUANTIFIER_BYTES = 16 * 1024;
+    /**
+     * The most bytecode, in bytes, that all the quantifiers of one pattern together may produce by copying atoms; later
+     * quantifiers loop. It bounds a pattern made of many sibling quantifiers, each within its own limit.
+     */
+    private static final int MAX_UNROLLED_PATTERN_BYTES = 256 * 1024;
 
     /** Consume a complete quantifier. Leave an incomplete brace expression at its opening brace. */
     static RegExpQuantifier read(RegExpCompilation context) {
@@ -202,8 +215,10 @@ record RegExpQuantifier(int min, int max) {
                 context.buffer.appendU32(offset);
             }
         } else {
-            // Count large repetitions instead of changing their bounds or expanding bytecode linearly.
-            if (min > MAX_UNROLLED_QUANTIFIER_REPETITIONS) {
+            // Copy the atom for the mandatory repetitions while the copies stay small; count them otherwise.
+            long unrolledSize = (long) min * atomSize;
+            if (unrolledSize > MAX_UNROLLED_QUANTIFIER_BYTES
+                    || context.unrolledBytes + unrolledSize > MAX_UNROLLED_PATTERN_BYTES) {
                 int register = allocateRegister(context);
                 emitCounter(context, register, min);
                 int loopStart = context.buffer.size();
@@ -212,6 +227,7 @@ record RegExpQuantifier(int min, int max) {
                 // The counter is dead once the loop has run; the optional repetitions below can count in it.
                 context.nextRegister = register;
             } else {
+                context.unrolledBytes += unrolledSize;
                 for (int i = 0; i < min; i++) {
                     context.buffer.append(atomCode);
                 }

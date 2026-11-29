@@ -94,6 +94,13 @@ public final class Parser {
     }
 
     // Package-private: used by LiteralParser for nested template expression parsing
+    void copyDirectEvalCallsTo(ParserContext enclosingContext) {
+        for (int offset : parserContext.getDirectEvalCallOffsets()) {
+            enclosingContext.recordDirectEvalCall(offset);
+        }
+    }
+
+    // Package-private: used by LiteralParser for nested template expression parsing
     Token currentToken() {
         return parserContext.tokens.current();
     }
@@ -139,7 +146,8 @@ public final class Parser {
         }
 
         return new Program(body, parserContext.moduleMode,
-                strict || parserContext.moduleMode || parserContext.inheritedStrictMode, location);
+                strict || parserContext.moduleMode || parserContext.inheritedStrictMode, location,
+                parserContext.getDirectEvalCallOffsets());
     }
 
     public void setClassFieldEval(boolean classFieldEval) {

@@ -238,7 +238,7 @@ public final class ArrayPrototype {
      * Array.prototype.pop() Removes and returns the last element of an array.
      */
     public static JSValue pop(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayMutation.removeEndElement(context, thisArg, false);
+        return ArrayMutation.pop(context, thisArg);
     }
 
     /**
@@ -247,7 +247,7 @@ public final class ArrayPrototype {
      * @see <a href="https://tc39.es/ecma262/#sec-array.prototype.push">ECMAScript Array.prototype.push</a>
      */
     public static JSValue push(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayMutation.insertAtEnd(context, thisArg, args, false);
+        return ArrayMutation.push(context, thisArg, args);
     }
 
     /**
@@ -294,7 +294,7 @@ public final class ArrayPrototype {
      * Array.prototype.shift() Removes and returns the first element of an array.
      */
     public static JSValue shift(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayMutation.removeEndElement(context, thisArg, true);
+        return ArrayMutation.shift(context, thisArg);
     }
 
     /**
@@ -397,7 +397,7 @@ public final class ArrayPrototype {
      * Array.prototype.unshift(...items) Adds elements to the beginning of an array.
      */
     public static JSValue unshift(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayMutation.insertAtEnd(context, thisArg, args, true);
+        return ArrayMutation.unshift(context, thisArg, args);
     }
 
     /**

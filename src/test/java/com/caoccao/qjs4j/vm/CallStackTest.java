@@ -17,6 +17,9 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.JSCatchOffset;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
@@ -139,5 +142,51 @@ public class CallStackTest {
                 .hasMessageContaining("Invalid stack top");
         assertThatThrownBy(() -> stack.setStackTop(Integer.MAX_VALUE)).isInstanceOf(JSVirtualMachineException.class)
                 .hasMessageContaining("Invalid stack top");
+    }
+
+    @Test
+    public void testTheOperandStackCeilingIsARuntimeOption() {
+        JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(512));
+        try (JSContext small = runtime.createContext()) {
+            assertThat(runtime.getOptions().getMaxOperandStackSize()).isEqualTo(512);
+            assertThat(small.eval("""
+                    function deep(n) { return n === 0 ? 0 : 1 + deep(n - 1); }
+                    var outcome;
+                    try { deep(2000); outcome = 'completed'; } catch (e) { outcome = e.name + ': ' + e.message; }
+                    outcome""").toString()).isEqualTo("RangeError: Maximum call stack size exceeded");
+        } finally {
+            runtime.close();
+        }
+        JSRuntime defaultRuntime = new JSRuntime(new JSRuntimeOptions());
+        try (JSContext roomy = defaultRuntime.createContext()) {
+            assertThat(roomy.eval("""
+                    function deep(n) { return n === 0 ? 0 : 1 + deep(n - 1); }
+                    deep(2000)""").toString()).isEqualTo("2000");
+        } finally {
+            defaultRuntime.close();
+        }
+        // A ceiling that is not the initial size times a power of two is reached in full.
+        assertThat(maxRecursionDepth(16_384)).isLessThan(maxRecursionDepth(20_000));
+        assertThat(new JSRuntimeOptions().getMaxOperandStackSize())
+                .isEqualTo(JSRuntimeOptions.DEFAULT_MAX_OPERAND_STACK_SIZE);
+        assertThatThrownBy(() -> new JSRuntimeOptions().setMaxOperandStackSize(0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static int maxRecursionDepth(int maxOperandStackSize) {
+        JSRuntime runtime = new JSRuntime(
+                new JSRuntimeOptions().setMaxOperandStackSize(maxOperandStackSize).setMaxCallDepth(1_000_000));
+        try (JSContext context = runtime.createContext()) {
+            return (int) ((JSNumber) context.eval("""
+                    function deep(n) { return n === 0 ? 0 : 1 + deep(n - 1); }
+                    var lo = 0, hi = 200000;
+                    while (lo < hi) {
+                      var mid = (lo + hi + 1) >> 1;
+                      try { deep(mid); lo = mid; } catch (e) { hi = mid - 1; }
+                    }
+                    lo""")).value();
+        } finally {
+            runtime.close();
+        }
     }
 }

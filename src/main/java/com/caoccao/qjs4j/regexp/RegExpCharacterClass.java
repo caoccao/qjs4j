@@ -46,10 +46,20 @@ final class RegExpCharacterClass {
             0x3000, 0x3000, // IDEOGRAPHIC SPACE
             0xFEFF, 0xFEFF, // ZERO WIDTH NO-BREAK SPACE (BOM)
     };
-    private static final int[] NON_DIGITS = UnicodePropertyResolver.invertRanges(DIGITS);
-    private static final int[] NON_FOLDED_WORD = UnicodePropertyResolver.invertRanges(FOLDED_WORD);
-    private static final int[] NON_WHITESPACE = UnicodePropertyResolver.invertRanges(JS_WHITESPACE_RANGES);
-    private static final int[] NON_WORD = UnicodePropertyResolver.invertRanges(ASCII_WORD);
+    private static final int[] NON_DIGITS;
+    private static final int[] NON_FOLDED_WORD;
+    private static final int[] NON_WHITESPACE;
+    private static final int[] NON_WORD;
+
+    static {
+        // Derived here rather than at their declarations, so that sorting the declarations cannot put one before
+        // the table it inverts.
+        NON_DIGITS = UnicodePropertyResolver.invertRanges(DIGITS);
+        NON_FOLDED_WORD = UnicodePropertyResolver.invertRanges(FOLDED_WORD);
+        NON_WHITESPACE = UnicodePropertyResolver.invertRanges(JS_WHITESPACE_RANGES);
+        NON_WORD = UnicodePropertyResolver.invertRanges(ASCII_WORD);
+    }
+
     private RegExpCharacterClass() {
     }
 

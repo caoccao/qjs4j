@@ -83,6 +83,16 @@ final class PropertyOpcodes {
         JSValue objectValue = (JSValue) stack[sp - 1];
 
         int resultIndex = preserveReceiver ? sp : sp - 1;
+        if (objectValue instanceof JSArray array && indexValue instanceof JSNumber number) {
+            double numericIndex = number.value();
+            int index = (int) numericIndex;
+            JSValue element = index == numericIndex && index >= 0 ? array.getDenseElement(index) : null;
+            if (element != null) {
+                stack[resultIndex] = element;
+                executionContext.finishOpcode(op, resultIndex + 1);
+                return;
+            }
+        }
         if (objectValue instanceof JSString string && indexValue instanceof JSNumber number) {
             int index = (int) number.value();
             if (index == number.value() && index >= 0 && index < string.value().length()) {
@@ -122,6 +132,15 @@ final class PropertyOpcodes {
     private static JSValue getNamedProperty(ExecutionContext execution, JSValue value, PropertyKey key, String name,
             JSValue receiver) {
         VirtualMachine vm = execution.virtualMachine;
+        // A primitive's wrapper has no own properties besides a string's length and indices, so a read starts at the
+        // intrinsic prototype with the primitive as the receiver, without allocating the wrapper ToObject would make.
+        // A string's length never gets here (GET_FIELD and GET_LENGTH answer it first); an index can, from a
+        // destructuring pattern such as {0: first}.
+        JSObject primitivePrototype = vm.context.getPrimitivePrototype(value);
+        if (primitivePrototype != null && !(value instanceof JSString && key.toArrayIndex() >= 0)) {
+            JSValue result = primitivePrototype.get(key, value);
+            return execution.capturePendingException() ? JSUndefined.INSTANCE : result;
+        }
         JSObject target = vm.toObject(value);
         if (target == null) {
             vm.pendingException = vm.context.throwTypeError("Cannot read properties of "
@@ -294,6 +313,15 @@ final class PropertyOpcodes {
         JSValue indexValue = (JSValue) stack[--sp];
         JSValue objectValue = (JSValue) stack[--sp];
 
+        if (objectValue instanceof JSArray array && indexValue instanceof JSNumber number) {
+            double numericIndex = number.value();
+            int index = (int) numericIndex;
+            if (index == numericIndex && index >= 0 && array.setDenseElement(index, assignedValue)) {
+                stack[sp++] = assignedValue;
+                executionContext.finishOpcode(op, sp);
+                return;
+            }
+        }
         putProperty(executionContext, objectValue, null, null, indexValue, assignedValue);
         stack[sp++] = assignedValue;
         executionContext.finishOpcode(op, sp);

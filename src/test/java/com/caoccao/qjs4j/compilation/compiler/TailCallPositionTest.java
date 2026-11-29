@@ -28,6 +28,29 @@ import org.junit.jupiter.api.Test;
  */
 public class TailCallPositionTest extends BaseJavetTest {
     @Test
+    public void testCalleesThatCannotReplaceTheFrame() {
+        // A tail call replaces the frame only for an ordinary bytecode function; class constructors, async and
+        // generator functions, native and bound functions are called normally from tail position.
+        assertStringWithJavet("""
+                'use strict';
+                class K {}
+                async function af() { return 1; }
+                function* gf() { yield 2; }
+                function plain(n) { return n * 3; }
+                function tailClass() { return K(); }
+                function tailAsync() { return af(); }
+                function tailGenerator() { return gf(); }
+                function tailNative() { return Math.max(4, 1); }
+                function tailBound() { return plain.bind(null, 5)(); }
+                function tailPlain() { return plain(6); }
+                var results = [];
+                try { tailClass(); } catch (e) { results.push(e.name + ': ' + e.message); }
+                results.push(tailAsync() instanceof Promise, tailGenerator().next().value, tailNative(), tailBound(),
+                  tailPlain());
+                results.join()""");
+    }
+
+    @Test
     public void testCallsInTryStatements() {
         assertStringWithJavet("""
                 'use strict';

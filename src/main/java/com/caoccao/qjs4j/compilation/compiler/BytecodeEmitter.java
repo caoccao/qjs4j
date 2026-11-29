@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.Bytecode;
@@ -161,7 +162,7 @@ public final class BytecodeEmitter {
 
     void emitConstAssignmentError(String name) {
         emitOpcode(Opcode.DROP);
-        emitThrowError(name, 0);
+        emitThrowError(name, BytecodeOperands.THROW_ERROR_ASSIGN_TO_CONSTANT);
     }
 
     void emitDrops(int count) {
@@ -330,7 +331,7 @@ public final class BytecodeEmitter {
 
     /** Push the prototype of the home object for a super property access. */
     void emitSuperBase() {
-        emitIntOperand(Opcode.SPECIAL_OBJECT, 4); // SPECIAL_OBJECT_HOME_OBJECT
+        emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_HOME_OBJECT);
         emitOpcode(Opcode.GET_SUPER);
     }
 

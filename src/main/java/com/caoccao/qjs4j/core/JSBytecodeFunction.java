@@ -60,6 +60,7 @@ public final class JSBytecodeFunction extends JSFunction {
     private Set<JSSymbol> classPrivateSymbols;
     private final JSValue[] closureVars;
     private boolean derivedConstructor;
+    private boolean directEvalCode;
     private boolean displaysAsArgumentsObjectInToString;
     private StackFrame evalDynamicScopeFrame;
     private boolean evalDynamicScopeLookupEnabled;
@@ -546,6 +547,16 @@ public final class JSBytecodeFunction extends JSFunction {
         return derivedConstructor;
     }
 
+    /**
+     * Whether this is the code of a direct {@code eval}, whose frame's caller is the frame that called eval: its
+     * lexically enclosing scope.
+     *
+     * @return true for direct-eval code
+     */
+    public boolean isDirectEvalCode() {
+        return directEvalCode;
+    }
+
     public boolean isEvalDynamicScopeLookupEnabled() {
         return evalDynamicScopeLookupEnabled;
     }
@@ -591,6 +602,62 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public boolean isStrict() {
         return strict;
+    }
+
+    /**
+     * Own-property lookup with the legacy {@code function.caller} and {@code function.arguments} extension: a sloppy
+     * ordinary function with no own property of either name reports, while it runs, its caller and its arguments.
+     * {@code Function.prototype} itself exposes {@code %ThrowTypeError%} accessors for both. Kept here rather than in
+     * {@link JSObject}, whose lookup every object runs.
+     */
+    @Override
+    protected JSValue lookupOwnForGet(PropertyKey key, JSValue receiver) {
+        JSValue own = super.lookupOwnForGet(key, receiver);
+        if (own != null) {
+            return own;
+        }
+        if (key.isString() && isLegacyFunctionPropertyAccessible(this)) {
+            String propertyName = key.asString();
+            if (JSKeyword.ARGUMENTS.equals(propertyName)) {
+                JSContext propertyAccessContext = this.context;
+                StackFrame thisFrame = findInnermostFrameForFunction(propertyAccessContext, this);
+                if (thisFrame == null) {
+                    return JSNull.INSTANCE;
+                }
+                JSArguments argumentsObject = thisFrame.getArgumentsObject(false);
+                if (argumentsObject == null) {
+                    argumentsObject = new JSArguments(propertyAccessContext, thisFrame.getArguments(), true, null);
+                    propertyAccessContext.transferPrototype(argumentsObject, JSObject.NAME);
+                    thisFrame.setArgumentsObject(false, argumentsObject);
+                }
+                return argumentsObject;
+            }
+            if ("caller".equals(propertyName)) {
+                JSContext propertyAccessContext = this.context;
+                StackFrame thisFrame = findInnermostFrameForFunction(propertyAccessContext, this);
+                if (thisFrame == null) {
+                    return JSNull.INSTANCE;
+                }
+                StackFrame callerFrame = thisFrame.getCaller();
+                while (callerFrame != null && shouldSkipLegacyCallerFrame(callerFrame)) {
+                    callerFrame = callerFrame.getCaller();
+                }
+                if (callerFrame == null || callerFrame.getCaller() == null) {
+                    return JSNull.INSTANCE;
+                }
+                // A sloppy function, arrow or method is reported, as in V8; a strict function never is, and neither is
+                // a generator or an async function (test262 staging/sm/Function/function-caller-restrictions.js).
+                // Native functions leave no frame here (native eval's is skipped above): every caller frame is a
+                // script function's.
+                JSBytecodeFunction callerFunction = (JSBytecodeFunction) callerFrame.getFunction();
+                if (callerFunction.isStrict() || callerFunction.isGenerator() || callerFunction.isAsync()) {
+                    return JSNull.INSTANCE;
+                }
+                return callerFunction;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -667,6 +734,10 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public void setDerivedConstructor(boolean derivedConstructor) {
         this.derivedConstructor = derivedConstructor;
+    }
+
+    public void setDirectEvalCode(boolean directEvalCode) {
+        this.directEvalCode = directEvalCode;
     }
 
     public void setDisplaysAsArgumentsObjectInToString(boolean displaysAsArgumentsObjectInToString) {
@@ -746,7 +817,7 @@ public final class JSBytecodeFunction extends JSFunction {
     private JSObject startGenerator(JSContext executionContext, JSValue thisArg, JSValue[] args) {
         // Both kinds execute through INITIAL_YIELD so parameter errors surface at the call site.
         JSGeneratorState state = new JSGeneratorState(this, thisArg, args);
-        executionContext.getVirtualMachine().executeGenerator(state, executionContext);
+        executionContext.getVirtualMachine().executeGenerator(state);
         JSGenerator driver = new JSGenerator(executionContext, state);
         JSObject generator = isAsync ? AsyncGeneratorExecution.create(executionContext, state, driver) : driver;
         JSValue prototype = get(PropertyKey.PROTOTYPE);
@@ -811,7 +882,7 @@ public final class JSBytecodeFunction extends JSFunction {
     private static void resumeAsyncFunctionExecution(JSContext context, JSGeneratorState asyncFunctionState,
             JSPromise outerPromise) {
         try {
-            JSValue result = context.getVirtualMachine().executeAsyncFunction(asyncFunctionState, context);
+            JSValue result = context.getVirtualMachine().executeAsyncFunction(asyncFunctionState);
             JSPromise awaitedPromise = context.getVirtualMachine().consumeAwaitSuspensionPromise();
             if (awaitedPromise != null) {
                 awaitedPromise.observe(context,

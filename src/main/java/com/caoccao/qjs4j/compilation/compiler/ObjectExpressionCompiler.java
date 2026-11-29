@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.FunctionExpression;
 import com.caoccao.qjs4j.compilation.ast.Identifier;
 import com.caoccao.qjs4j.compilation.ast.ObjectExpression;
@@ -51,8 +52,8 @@ final class ObjectExpressionCompiler {
                 // Stack: obj -> obj expr null -> obj (via COPY_DATA_PROPERTIES)
                 compilerContext.compileExpression(prop.getValue());
                 compilerContext.emitter.emitOpcode(Opcode.NULL);
-                // mask=6: target@sp[-3](offset 2), source@sp[-2](offset 1), exclude@sp[-1](offset 0)
-                compilerContext.emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, 6);
+                compilerContext.emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES,
+                        BytecodeOperands.copyDataPropertiesMask(2, 1, 0));
                 compilerContext.emitter.emitDrops(2);
                 continue;
             }

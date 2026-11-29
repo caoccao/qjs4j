@@ -113,17 +113,6 @@ public final class TypedArrayConstructor {
         return thisArg;
     }
 
-    private static JSConstructorType getTypedArrayConstructorType(JSContext context, JSValue thisArg,
-            String methodName) {
-        if (thisArg instanceof JSObject jsObject) {
-            JSConstructorType constructorType = jsObject.getConstructorType();
-            if (constructorType != null && constructorType.name().startsWith("TYPED_ARRAY_")) {
-                return constructorType;
-            }
-        }
-        return context.rejectTypeError(methodName + " called on non-TypedArray constructor");
-    }
-
     public static JSValue of(JSContext context, JSValue thisArg, JSValue[] args) {
         // Per ES2024 spec: C must be a constructor, but not necessarily a TypedArray constructor
         if (!JSTypeChecking.isConstructor(thisArg)) {

@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.vm.Opcode;
@@ -183,7 +184,7 @@ enum WithBindingCompiler {
         } else {
             emitter.emitOpcode(Opcode.DROP);
             if (compilerContext.strictMode) {
-                emitter.emitThrowError(name + " is not defined", 5);
+                emitter.emitThrowError(name + " is not defined", BytecodeOperands.THROW_ERROR_REFERENCE);
             } else {
                 emitter.emitOpcode(Opcode.UNDEFINED);
             }

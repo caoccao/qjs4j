@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.promise;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -243,15 +244,11 @@ public final class JSPromise extends JSObject {
                 }
             } catch (JSVirtualMachineException e) {
                 rejectVmException(context, resolveState, e, "Error in promise resolution: ");
-            } catch (Exception e) {
+            } catch (JSErrorException e) {
+                JSValue error = context.takeRejectionReason(e);
                 if (!resolveState.alreadyResolved) {
                     resolveState.alreadyResolved = true;
-                    if (context.hasPendingException()) {
-                        JSValue error = context.takePendingException();
-                        reject(error);
-                    } else {
-                        reject(new JSString("Error in promise resolution: " + e.getMessage()));
-                    }
+                    reject(error);
                 }
             }
         });
@@ -344,19 +341,10 @@ public final class JSPromise extends JSObject {
                     if (reaction.context.hasPendingException()) {
                         reaction.context.clearPendingException();
                     }
-                } catch (Exception e) {
-                    // If handler throws, reject the chained promise with the JS error value
-                    JSValue errorValue = null;
-                    if (reaction.context.hasPendingException()) {
-                        errorValue = reaction.context.takePendingException();
-                    } else if (e instanceof JSVirtualMachineException vmException && vmException.getJsValue() != null) {
-                        errorValue = vmException.getJsValue();
-                    }
-                    if (errorValue != null) {
-                        rejectReactionTarget(reaction, errorValue);
-                    } else {
-                        rejectReactionTarget(reaction, new JSString("Error in promise handler: " + e.getMessage()));
-                    }
+                } catch (RuntimeException e) {
+                    // A handler that throws rejects the chained promise with the thrown value; an engine defect
+                    // propagates instead (JSContext.takeRejectionReason).
+                    rejectReactionTarget(reaction, reaction.context.takeRejectionReason(e));
                 }
             } else {
                 // No handler, just pass the value through
@@ -406,14 +394,12 @@ public final class JSPromise extends JSObject {
             }
         } catch (JSVirtualMachineException e) {
             jsPromise.rejectVmException(context, resolveState, e, "");
-        } catch (Exception e) {
-            // If executor throws, reject the promise
+        } catch (JSErrorException e) {
+            // An executor that throws rejects the promise
+            JSValue error = context.takeRejectionReason(e);
             if (!resolveState.alreadyResolved) {
                 resolveState.alreadyResolved = true;
-                jsPromise.reject(new JSString("Error in Promise executor: " + e.getMessage()));
-            }
-            if (context.hasPendingException()) {
-                context.clearPendingException();
+                jsPromise.reject(error);
             }
         }
         context.transferPrototype(jsPromise, NAME);

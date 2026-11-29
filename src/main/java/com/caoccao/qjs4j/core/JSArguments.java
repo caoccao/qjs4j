@@ -138,29 +138,11 @@ public final class JSArguments extends JSObject {
             // This matches V8 behavior where arguments.caller is deprecated and undefined
         }
 
-        // Add Symbol.iterator property (points to Array.prototype[Symbol.iterator])
-        // This enables for-of iteration over arguments
-        try {
-            JSValue symbolCtor = context.getGlobalObject().get(PropertyKey.SYMBOL);
-            if (symbolCtor instanceof JSObject symbolObj) {
-                JSValue iteratorSymbol = symbolObj.get(PropertyKey.ITERATOR);
-                if (iteratorSymbol instanceof JSSymbol sym) {
-                    // Get Array.prototype
-                    JSValue arrayCtor = context.getGlobalObject().get(JSArray.NAME);
-                    if (arrayCtor instanceof JSObject arrayCtorObj) {
-                        JSValue arrayProto = arrayCtorObj.get(PropertyKey.PROTOTYPE);
-                        if (arrayProto instanceof JSObject arrayProtoObj) {
-                            JSValue arrayIterator = arrayProtoObj.get(PropertyKey.fromSymbol(sym));
-                            if (arrayIterator != null && !(arrayIterator instanceof JSUndefined)) {
-                                defineProperty(PropertyKey.fromSymbol(sym), arrayIterator,
-                                        PropertyDescriptor.DataState.ConfigurableWritable);
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Exception e) {
-            // Ignore errors setting up Symbol.iterator - not critical
+        // CreateMappedArgumentsObject / CreateUnmappedArgumentsObject: @@iterator is %Array.prototype.values%,
+        // the intrinsic, not whatever Array.prototype[Symbol.iterator] or the global Symbol hold now.
+        JSObject arrayValues = context.getArrayPrototypeValuesIntrinsic();
+        if (arrayValues != null) {
+            defineProperty(PropertyKey.SYMBOL_ITERATOR, arrayValues, PropertyDescriptor.DataState.ConfigurableWritable);
         }
     }
 

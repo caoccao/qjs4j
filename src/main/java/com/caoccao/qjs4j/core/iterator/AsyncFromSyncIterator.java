@@ -21,8 +21,6 @@ import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
-import java.util.Iterator;
-
 /** Promise continuations for adapting synchronous iterator methods to asynchronous iteration. */
 final class AsyncFromSyncIterator {
     private AsyncFromSyncIterator() {
@@ -146,11 +144,8 @@ final class AsyncFromSyncIterator {
                 context.clearAllPendingExceptions();
             }
             return JSAsyncIterator.createRejectedPromise(context, e.getErrorValue());
-        } catch (Exception e) {
-            JSValue reason = context.hasPendingException()
-                    ? context.takeExecutionException()
-                    : new JSString(e.getMessage() != null ? e.getMessage() : e.toString());
-            return JSAsyncIterator.createRejectedPromise(context, reason);
+        } catch (RuntimeException e) {
+            return JSAsyncIterator.createRejectedPromise(context, context.takeRejectionReason(e));
         }
         if (context.hasPendingException()) {
             return JSAsyncIterator.rejectPendingException(context);

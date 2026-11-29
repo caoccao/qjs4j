@@ -96,13 +96,13 @@ public class ModuleSourceScanTest extends BaseTest {
     }
 
     @Test
-    public void testMaskModuleCommentsKeepsStringAndTemplateContents() {
-        // Masking blanks comments only. String and template bodies are left verbatim, which is why
-        // membership in a declaration line is decided by the lexer rather than by this scan.
-        String sourceCode = "const s = '// not a comment';\nconst t = `export const fake = 1;`;\n";
+    public void testMaskModuleCommentsKeepsStringsAndMasksTemplateText() {
+        // A string cannot span a line, so a line-anchored pattern cannot match inside one, and its body is left
+        // verbatim. A template's text can, so it is masked like a comment, with its substitutions kept as code.
+        String sourceCode = "const s = '// not a comment';\nconst t = `export const fake = ${real};`;\n";
         String masked = ModuleSourceScan.maskModuleComments(sourceCode);
         assertThat(masked).contains("'// not a comment'");
-        assertThat(masked).contains("export const fake = 1;");
+        assertThat(masked).doesNotContain("export const fake").contains("${real}").hasSameSizeAs(sourceCode);
     }
 
     @Test

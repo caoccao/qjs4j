@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.builtins.promise;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.exceptions.JSException;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 import java.util.Arrays;
 
@@ -73,7 +71,7 @@ public final class PromiseConstructor {
     public static JSValue callCallable(JSContext context, JSValue callable, JSValue thisArg, JSValue[] args) {
         try {
             return JSCall.call(context, callable, thisArg, args);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             captureException(context, e);
             return JSUndefined.INSTANCE;
         }
@@ -89,23 +87,17 @@ public final class PromiseConstructor {
                 return JSUndefined.INSTANCE;
             }
             return boxedTarget.get(propertyKey);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             captureException(context, e);
             return JSUndefined.INSTANCE;
         }
     }
 
-    static void captureException(JSContext context, Exception exception) {
-        if (context.hasPendingException()) {
-            return;
-        }
-        if (exception instanceof JSException jsException) {
-            context.setPendingException(jsException.getErrorValue());
-        } else if (exception instanceof JSVirtualMachineException vmException && vmException.getThrownValue() != null) {
-            context.setPendingException(vmException.getThrownValue());
-        } else {
-            context.throwError(exception.getMessage() != null ? exception.getMessage() : "Unhandled exception");
-        }
+    /**
+     * Leave what JavaScript code threw as the pending exception; an engine defect propagates instead.
+     */
+    static void captureException(JSContext context, RuntimeException exception) {
+        context.setPendingException(context.takeRejectionReason(exception));
     }
 
     static JSNativeFunction createBuiltinFunction(JSContext context, String functionName, int length,

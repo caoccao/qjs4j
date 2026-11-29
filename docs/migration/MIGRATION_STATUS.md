@@ -394,7 +394,7 @@ This fix enables:
 #### Notes
 - Promise constructor (via `new Promise(executor)`) already sets prototype correctly in VirtualMachine.handleCallConstructor()
 - Bug only affected static methods creating promises internally
-- See PROMISE_PROTOTYPE_FIX.md for detailed analysis
+- See archive/PROMISE_PROTOTYPE_FIX.md for detailed analysis
 
 #### Bug Fixes
 - Fixed StackOverflow in JSObject.get() by adding cycle detection for prototype chain traversal

@@ -3,7 +3,7 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
-class Review02LanguageTest extends BaseJavetTest {
+class LanguageSemanticsTest extends BaseJavetTest {
     @Test
     void asyncFromSyncClosesOnlyWhenAwaitingAnUnfinishedValueRejects() {
         assertStringWithJavet(

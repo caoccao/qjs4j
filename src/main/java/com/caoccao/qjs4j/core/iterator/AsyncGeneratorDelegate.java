@@ -42,7 +42,7 @@ final class AsyncGeneratorDelegate {
             try {
                 thenFunc.call(context, rawResult, delegatedResultHandler(context, "", delegateIterator, resultPromise),
                         resultPromise.rejectHandler(context, ""));
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
                 JSValue error = context.takeRejectionReason(e);
                 return JSAsyncIterator.createRejectedPromise(context, error);
             }
@@ -101,39 +101,42 @@ final class AsyncGeneratorDelegate {
 
     static void fulfillResult(JSContext context, JSPromise promise, JSObject iteratorResultObject,
             JSObject delegateIterator, boolean nativeAsyncIterator) {
-        // Per ES2024 spec: "If generatorKind is async, then set innerResult to ? Await(innerResult)"
-        // If the iterator result is a Promise, await it first before reading .done/.value
-        if (iteratorResultObject instanceof JSPromise promiseResult) {
-            awaitYieldStar(context, promiseResult, promise, delegateIterator, nativeAsyncIterator, "onAwaitInnerResult",
-                    "onAwaitInnerReject");
-            return;
-        }
-
-        // Check for callable `then` (thenable iterator result) — per Await spec PromiseResolve
-        JSValue thenMethod = iteratorResultObject.get(PropertyKey.THEN);
-        if (promise.rejectPendingException(context)) {
-            return;
-        }
-        if (thenMethod instanceof JSFunction thenFunc) {
-            // Thenable: call then() and wait for resolution, per Await spec step 2
-            JSPromise thenablePromise = context.createJSPromise();
-            try {
-                thenFunc.call(context, iteratorResultObject, thenablePromise.fulfillHandler(context, ""),
-                        thenablePromise.rejectHandler(context, ""));
-            } catch (Exception e) {
-                JSValue error = context.takeRejectionReason(e);
-                promise.reject(error);
+        // yield* in an async generator awaits an async iterator's result (ES2024 27.6.3.8 step 7.a.ii: "If
+        // generatorKind is async, set innerResult to ? Await(innerResult)"). A sync iterator's result is read as it is:
+        // CreateAsyncFromSyncIterator awaits only its value, never the result object or a then method on it.
+        if (nativeAsyncIterator) {
+            if (iteratorResultObject instanceof JSPromise promiseResult) {
+                awaitYieldStar(context, promiseResult, promise, delegateIterator, nativeAsyncIterator,
+                        "onAwaitInnerResult", "onAwaitInnerReject");
                 return;
             }
+
+            // Check for callable `then` (thenable iterator result) — per Await spec PromiseResolve
+            JSValue thenMethod = iteratorResultObject.get(PropertyKey.THEN);
             if (promise.rejectPendingException(context)) {
                 return;
             }
-            awaitYieldStar(context, thenablePromise, promise, delegateIterator, nativeAsyncIterator,
-                    "onThenableResolve", "onThenableReject");
-            return;
+            if (thenMethod instanceof JSFunction thenFunc) {
+                // Thenable: call then() and wait for resolution, per Await spec step 2
+                JSPromise thenablePromise = context.createJSPromise();
+                try {
+                    thenFunc.call(context, iteratorResultObject, thenablePromise.fulfillHandler(context, ""),
+                            thenablePromise.rejectHandler(context, ""));
+                } catch (RuntimeException e) {
+                    JSValue error = context.takeRejectionReason(e);
+                    promise.reject(error);
+                    return;
+                }
+                if (promise.rejectPendingException(context)) {
+                    return;
+                }
+                awaitYieldStar(context, thenablePromise, promise, delegateIterator, nativeAsyncIterator,
+                        "onThenableResolve", "onThenableReject");
+                return;
+            }
         }
 
-        // Non-thenable, non-Promise: proceed with direct property access
+        // A sync iterator's result, or an async iterator's result that is neither a promise nor a thenable.
         JSValue doneValue = iteratorResultObject.get(PropertyKey.DONE);
         if (promise.rejectPendingException(context)) {
             return;
@@ -164,7 +167,7 @@ final class AsyncGeneratorDelegate {
         }
         try {
             return callDelegatedMethod(context, delegateIterator, method, inputValue, "next");
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             return JSAsyncIterator.createRejectedPromise(context, context.takeRejectionReason(e));
         }
     }
@@ -215,7 +218,7 @@ final class AsyncGeneratorDelegate {
                 return returnResultPromise;
             }
             return callDelegatedMethod(context, delegateIterator, returnMethodValue, argumentValue, "return");
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             return JSAsyncIterator.createRejectedPromise(context, context.takeRejectionReason(e));
         }
     }
@@ -242,7 +245,7 @@ final class AsyncGeneratorDelegate {
                     return JSAsyncIterator.rejectTypeError(context, "iterator must return an object");
                 }
             }
-            return JSAsyncIterator.rejectTypeError(context, "iterator does not have a throw method");
+            return JSAsyncIterator.rejectTypeError(context, "The iterator does not provide a 'throw' method.");
         }
         return callDelegatedMethod(context, delegateIterator, throwMethodValue, argumentValue, "throw");
     }

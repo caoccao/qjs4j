@@ -158,6 +158,60 @@ public class FunctionPrototypeTest extends BaseJavetTest {
         // Strict function .caller and .arguments access should throw TypeError
         assertErrorWithJavet("(() => {}).caller", "(() => {}).arguments", "(function() { 'use strict'; }).caller",
                 "(function() { 'use strict'; }).arguments");
+
+        // A running sloppy function reports its caller, skipping eval code, and its arguments; a strict caller, the
+        // script itself and a function that is not running report null. The functions come from the Function
+        // constructor so that they are sloppy in the strict run too.
+        assertStringWithJavet(
+                """
+                        var lib = new Function(`
+                          function callee() {
+                            var c = callee.caller;
+                            return [c === null ? 'null' : c.name, callee.arguments.length, callee.arguments[0]].join(':');
+                          }
+                          function usesArguments(a) { var own = arguments; return [usesArguments.arguments[0], own.length].join(':'); }
+                          function caller() { return callee(1, 2); }
+                          function viaEval() { return eval('callee(3)'); }
+                          function strictCaller() { 'use strict'; return callee(4); }
+                          return { callee, usesArguments, caller, viaEval, strictCaller };
+                        `)();
+                        [lib.caller(), lib.viaEval(), lib.strictCaller(), lib.callee(5), lib.usesArguments(6, 7),
+                          String(lib.callee.caller), String(lib.callee.arguments)].join(' | ')""");
+    }
+
+    @Test
+    public void testCallerIsASloppyFunctionArrowOrMethod() {
+        // A sloppy function, arrow, method or accessor is reported as the caller, as in V8; a strict one is not.
+        assertStringWithJavet("""
+                new Function(`
+                  function callee() { var c = callee.caller; return c === null ? 'null' : (c.name || 'anon'); }
+                  var arrowCaller = () => { var r = callee(); return r; };
+                  function strictCaller() { 'use strict'; var r = callee(); return r; }
+                  class K { m() { var r = callee(); return r; } }
+                  var obj = { method() { var r = callee(); return r; }, get g() { var r = callee(); return r; } };
+                  return [arrowCaller(), strictCaller(), new K().m(), obj.method(), obj.g].join();
+                `)()""");
+        // A generator or async function is not reported (test262 staging/sm/Function/function-caller-restrictions.js),
+        // where V8 reports it.
+        context.eval("""
+                var results = [];
+                var lib = new Function(`
+                  function callee() { return String(callee.caller); }
+                  function* generatorCaller() { var r = callee(); yield r; }
+                  async function asyncCaller() { results.push(callee()); }
+                  results.push(generatorCaller().next().value);
+                  asyncCaller();
+                `);
+                lib();""");
+        context.processMicrotasks();
+        assertThat(context.eval("results.join()").toString()).isEqualTo("null,null");
+    }
+
+    @Test
+    public void testCallerOfAFunctionCalledByAJobIsNull() {
+        assertStringWithJavet("""
+                var callee = new Function('return String(arguments.callee.caller)');
+                Promise.resolve().then(callee)""");
     }
 
     @Test

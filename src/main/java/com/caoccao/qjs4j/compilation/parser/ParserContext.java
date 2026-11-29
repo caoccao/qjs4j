@@ -43,6 +43,11 @@ final class ParserContext {
 
     private ClassParser classes;
     final DeclarationEarlyErrors declarations;
+    private int directEvalCallCount;
+    /**
+     * Offsets of the direct eval calls parsed so far, in parse order; see {@link Program#getDirectEvalCallOffsets()}.
+     */
+    private int[] directEvalCallOffsets = new int[0];
     final Set<String> evalPrivateNames;
     final ExpressionParser expressions;
     int functionNesting;
@@ -227,6 +232,13 @@ final class ParserContext {
         functionNesting--;
     }
 
+    /** The offsets recorded by {@link #recordDirectEvalCall(int)}, sorted. */
+    int[] getDirectEvalCallOffsets() {
+        int[] offsets = Arrays.copyOf(directEvalCallOffsets, directEvalCallCount);
+        Arrays.sort(offsets);
+        return offsets;
+    }
+
     boolean isAlwaysReservedIdentifier(String name) {
         return isAlwaysReservedIdentifierName(name);
     }
@@ -392,6 +404,17 @@ final class ParserContext {
     Identifier parseIdentifier() {
         SourceLocation location = tokens.getLocation();
         return new Identifier(parseBindingIdentifierName(), location);
+    }
+
+    /**
+     * Record the offset of a direct eval call: a call, not optional, whose callee is the identifier {@code eval}. The
+     * compiler asks whether a function's range contains one instead of searching the function's source text.
+     */
+    void recordDirectEvalCall(int offset) {
+        if (directEvalCallCount == directEvalCallOffsets.length) {
+            directEvalCallOffsets = Arrays.copyOf(directEvalCallOffsets, Math.max(4, directEvalCallCount * 2));
+        }
+        directEvalCallOffsets[directEvalCallCount++] = offset;
     }
 
     void setStrictMode(boolean strict) {

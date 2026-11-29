@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSKeyword;
@@ -46,7 +47,7 @@ final class UnaryExpressionCompiler {
                     emitter.emitOpcode(Opcode.PUSH_THIS);
                     emitter.emitSuperBase();
                     MemberExpressionCompiler.emitSuperPropertyKey(compilerContext, memberExpr);
-                    emitter.emitThrowError("", 3); // JS_THROW_ERROR_DELETE_SUPER
+                    emitter.emitThrowError("", BytecodeOperands.THROW_ERROR_DELETE_SUPER);
                 } else {
                     if (memberExpr.isPartOfOptionalChain()) {
                         compileDeleteOptionalMemberExpression(compilerContext, memberExpr);
@@ -104,7 +105,7 @@ final class UnaryExpressionCompiler {
                 // Annex B: CallExpression as increment/decrement target throws ReferenceError at runtime.
                 compilerContext.compileExpression(operand);
                 emitter.emitOpcode(Opcode.DROP);
-                emitter.emitThrowError("invalid increment/decrement operand", 5); // JS_THROW_ERROR_INVALID_LVALUE
+                emitter.emitThrowError("invalid increment/decrement operand", BytecodeOperands.THROW_ERROR_REFERENCE);
             } else {
                 throw new JSCompilerException("Invalid operand for increment/decrement operator", operand);
             }
@@ -123,7 +124,7 @@ final class UnaryExpressionCompiler {
                 emitter.emitOpcode(Opcode.PUSH_THIS);
             } else if (JSArguments.NAME.equals(name) && compilerContext.hasEnclosingArgumentsBinding
                     && compilerContext.scopeManager.findLocalInScopes(name) == null) {
-                emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 0);
+                emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS);
             } else {
                 Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
                 if (localIndex != null) {

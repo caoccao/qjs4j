@@ -330,15 +330,8 @@ public final class IteratorPrototype {
     }
 
     private static boolean isIteratorInstance(JSContext context, JSObject object) {
-        JSValue iteratorConstructorValue = context.getGlobalObject().get(PropertyKey.ITERATOR_CAP);
-        if (context.hasPendingException()
-                || !(iteratorConstructorValue instanceof JSObject iteratorConstructorObject)) {
-            return false;
-        }
-        JSValue iteratorPrototypeValue = iteratorConstructorObject.get(PropertyKey.PROTOTYPE);
-        if (context.hasPendingException() || !(iteratorPrototypeValue instanceof JSObject iteratorPrototypeObject)) {
-            return false;
-        }
+        // OrdinaryHasInstance(%Iterator%, O); %Iterator%.prototype is non-writable and non-configurable.
+        JSObject iteratorPrototypeObject = context.getIntrinsicPrototypeByName(JSIterator.NAME);
         JSObject current = object;
         while (current != null) {
             if (current == iteratorPrototypeObject) {
