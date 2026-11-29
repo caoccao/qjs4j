@@ -792,8 +792,7 @@ public final class JSProxy extends JSObject {
             return;
         }
         if (!success) {
-            executionContext
-                    .throwTypeError("'setPrototypeOf' on proxy: trap returned falsish for property 'undefined'");
+            executionContext.throwTypeError("'setPrototypeOf' on proxy: trap returned falsish");
         }
     }
 

@@ -54,10 +54,6 @@ public final class JSGeneratorState {
     private int suspendedProgramCounter;
     private JSStackValue[] suspendedStackValues;
     private final JSValue thisArg;
-    // yield* delegation completion: set when a delegated next/throw/return completes with done=true
-    // The generator should resume past yield* with this value
-    private JSValue yieldStarCompletionValue;
-    private boolean yieldStarReturnCompletion;
 
     public JSGeneratorState(JSBytecodeFunction function, JSValue thisArg, JSValue[] args) {
         this.function = function;
@@ -79,11 +75,6 @@ public final class JSGeneratorState {
         this.suspendedFrame = null;
         this.suspendedProgramCounter = 0;
         this.suspendedStackValues = null;
-    }
-
-    public void clearYieldStarCompletion() {
-        this.yieldStarCompletionValue = null;
-        this.yieldStarReturnCompletion = false;
     }
 
     public ResumeRecord consumePendingResumeRecord() {
@@ -144,10 +135,6 @@ public final class JSGeneratorState {
         return thisArg;
     }
 
-    public JSValue getYieldStarCompletionValue() {
-        return yieldStarCompletionValue;
-    }
-
     public boolean hasPendingResumeRecord() {
         return pendingResumeKind != null;
     }
@@ -162,10 +149,6 @@ public final class JSGeneratorState {
 
     public boolean isCompleted() {
         return isCompleted;
-    }
-
-    public boolean isYieldStarReturnCompletion() {
-        return yieldStarReturnCompletion;
     }
 
     public void recordResume(ResumeKind kind, JSValue value) {
@@ -209,11 +192,6 @@ public final class JSGeneratorState {
 
     public void setState(State state) {
         this.state = state;
-    }
-
-    public void setYieldStarCompletion(JSValue value, boolean isReturn) {
-        this.yieldStarCompletionValue = value;
-        this.yieldStarReturnCompletion = isReturn;
     }
 
     public enum ResumeKind {

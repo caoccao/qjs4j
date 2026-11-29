@@ -26,7 +26,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Test class declaration compilation and execution.
  */
 public class ClassCompilerTest extends BaseJavetTest {
-
     @Test
     public void testClassBodyComputedFieldKeyIsStrict() {
         assertErrorWithJavet("""
@@ -834,8 +833,66 @@ public class ClassCompilerTest extends BaseJavetTest {
     }
 
     @Test
+    public void testGetAndSetAreAccessorsOnlyBeforeAnElementName() {
+        assertStringWithJavet("""
+                class A {
+                  get
+                  x() { return 3; }
+                  set
+                  y(v) {}
+                  static get
+                  z() { return 4; }
+                }
+                [typeof Object.getOwnPropertyDescriptor(A.prototype, 'x').get,
+                  typeof Object.getOwnPropertyDescriptor(A.prototype, 'y').set, A.z].join()""", """
+                class A {
+                  get
+                  *x() {}
+                  set
+                }
+                [typeof A.prototype.x, 'get' in new A(), 'set' in new A()].join()""", """
+                class A {
+                  get
+                  = 1
+                  set
+                  ;
+                  get() { return 7; }
+                }
+                [new A().get, 'set' in new A()].join()""", """
+                class A {
+                  get 'x'() { return 1; }
+                  get 1() { return 2; }
+                  get 2n() { return 3; }
+                  get [Symbol.iterator]() { return 4; }
+                  get if() { return 5; }
+                  get null() { return 6; }
+                  get #p() { return 7; }
+                  static t(a) { return a.#p; }
+                }
+                const a = new A();
+                [a.x, a[1], a[2], a[Symbol.iterator], a.if, a.null, A.t(a)].join()""", """
+                class A { get; set = 1; static get() { return 9; } }
+                [JSON.stringify(Object.keys(new A())), A.get()].join()""");
+        assertErrorWithJavet("class A { get *x(){} }", "class A { set *x(){} }");
+    }
+
+    @Test
     public void testPrivateInOperatorOutsideClassThrows() {
         assertThatThrownBy(() -> resetContext().eval("#x in ({})")).isInstanceOf(JSException.class)
                 .hasMessageContaining("undefined private field '#x'");
+    }
+
+    @Test
+    public void testStaticIsAModifierOnlyBeforeAnElement() {
+        assertStringWithJavet("""
+                class A { static; }
+                class B { static }
+                class C { static() { return 1; } }
+                class D { static = 2 }
+                class E {
+                  static
+                  x() { return 3; }
+                }
+                ['static' in new A(), 'static' in new B(), new C().static(), new D().static, E.x()].join()""");
     }
 }

@@ -195,8 +195,7 @@ public final class JSBytecodeFunction extends JSFunction {
         // If this is an async function, wrap execution in a promise
         if (isAsync) {
             JSPromise promise = context.createJSPromise();
-            JSGeneratorState asyncFunctionState = new JSGeneratorState(this, thisArg, args);
-            resumeAsyncFunctionExecution(context, asyncFunctionState, promise);
+            new AsyncFunctionActivation(context, new JSGeneratorState(this, thisArg, args), promise).resume();
             return promise;
         }
 
@@ -869,48 +868,66 @@ public final class JSBytecodeFunction extends JSFunction {
         return JSValueType.FUNCTION;
     }
 
-    private static JSNativeFunction awaitContinuation(JSContext context, JSGeneratorState state, JSPromise outerPromise,
-            JSGeneratorState.ResumeKind kind) {
-        String name = kind == JSGeneratorState.ResumeKind.NEXT ? "onAwaitResolve" : "onAwaitReject";
-        return new JSNativeFunction(context, name, 1, (childContext, receiver, arguments) -> {
-            state.setPendingResumeRecord(kind, JSValue.argumentOrUndefined(arguments, 0));
-            resumeAsyncFunctionExecution(context, state, outerPromise);
-            return JSUndefined.INSTANCE;
-        });
-    }
+    /**
+     * One call of an async function: its suspended state, its promise, and the reactions that resume it after an await.
+     * The reactions capture only the call, so every await of the call shares the same two.
+     */
+    private static final class AsyncFunctionActivation {
+        private final JSContext context;
+        private JSPromise.ReactionRecord onAwaitFulfilled;
+        private JSPromise.ReactionRecord onAwaitRejected;
+        private final JSPromise outerPromise;
+        private final JSGeneratorState state;
 
-    private static void resumeAsyncFunctionExecution(JSContext context, JSGeneratorState asyncFunctionState,
-            JSPromise outerPromise) {
-        try {
-            JSValue result = context.getVirtualMachine().executeAsyncFunction(asyncFunctionState);
-            JSPromise awaitedPromise = context.getVirtualMachine().consumeAwaitSuspensionPromise();
-            if (awaitedPromise != null) {
-                awaitedPromise.observe(context,
-                        awaitContinuation(context, asyncFunctionState, outerPromise, JSGeneratorState.ResumeKind.NEXT),
-                        awaitContinuation(context, asyncFunctionState, outerPromise,
-                                JSGeneratorState.ResumeKind.THROW));
-                return;
-            }
-            asyncFunctionState.clearSuspendedExecutionState();
-            if (outerPromise.rejectPendingException(context)) {
-                return;
-            }
-            outerPromise.resolve(context, result);
-        } catch (Exception e) {
-            if (e instanceof JSVirtualMachineException vmException) {
+        private AsyncFunctionActivation(JSContext context, JSGeneratorState state, JSPromise outerPromise) {
+            this.context = context;
+            this.state = state;
+            this.outerPromise = outerPromise;
+        }
+
+        private JSPromise.ReactionRecord continuation(JSGeneratorState.ResumeKind kind) {
+            String name = kind == JSGeneratorState.ResumeKind.NEXT ? "onAwaitResolve" : "onAwaitReject";
+            JSNativeFunction callback = new JSNativeFunction(context, name, 1, (childContext, receiver, arguments) -> {
+                state.setPendingResumeRecord(kind, JSValue.argumentOrUndefined(arguments, 0));
+                resume();
+                return JSUndefined.INSTANCE;
+            });
+            return new JSPromise.ReactionRecord(callback, null, context);
+        }
+
+        private void resume() {
+            try {
+                JSValue result = context.getVirtualMachine().executeAsyncFunction(state);
+                JSPromise awaitedPromise = context.getVirtualMachine().consumeAwaitSuspensionPromise();
+                if (awaitedPromise != null) {
+                    if (onAwaitFulfilled == null) {
+                        onAwaitFulfilled = continuation(JSGeneratorState.ResumeKind.NEXT);
+                        onAwaitRejected = continuation(JSGeneratorState.ResumeKind.THROW);
+                    }
+                    awaitedPromise.addReactions(onAwaitFulfilled, onAwaitRejected);
+                    return;
+                }
+                state.clearSuspendedExecutionState();
                 if (outerPromise.rejectPendingException(context)) {
                     return;
                 }
-                JSValue reason = vmException.getThrownValue();
-                if (reason != null) {
-                    outerPromise.reject(reason);
-                    return;
+                outerPromise.resolve(context, result);
+            } catch (Exception e) {
+                if (e instanceof JSVirtualMachineException vmException) {
+                    if (outerPromise.rejectPendingException(context)) {
+                        return;
+                    }
+                    JSValue reason = vmException.getThrownValue();
+                    if (reason != null) {
+                        outerPromise.reject(reason);
+                        return;
+                    }
                 }
+                String errorMessage = e.getMessage() != null ? e.getMessage() : e.toString();
+                JSObject errorObj = context.createJSObject();
+                errorObj.set(PropertyKey.MESSAGE, new JSString(errorMessage));
+                outerPromise.reject(errorObj);
             }
-            String errorMessage = e.getMessage() != null ? e.getMessage() : e.toString();
-            JSObject errorObj = context.createJSObject();
-            errorObj.set(PropertyKey.MESSAGE, new JSString(errorMessage));
-            outerPromise.reject(errorObj);
         }
     }
 }

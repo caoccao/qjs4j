@@ -97,28 +97,25 @@ public final class JSGenerator extends JSObject {
             return createIteratorResult(JSUndefined.INSTANCE, true);
         }
 
-        State previousState = state;
         state = State.EXECUTING;
 
         if (generatorState != null) {
-            return nextBytecode(value, previousState);
+            return nextBytecode(value);
         } else {
             return nextIterator();
         }
     }
 
-    private JSObject nextBytecode(JSValue value, State previousState) {
+    private JSObject nextBytecode(JSValue value) {
         if (generatorState.isCompleted()) {
             state = State.COMPLETED;
             return createIteratorResult(JSUndefined.INSTANCE, true);
         }
 
-        // The first next resumes after INITIAL_YIELD; later next calls also record a value for replay.
+        // The first next resumes after INITIAL_YIELD, and every later one its saved frame, with this value. A generator
+        // has a saved frame from INITIAL_YIELD on, so next() keeps no replay record: one per call would only grow.
         if (generatorState.hasSuspendedExecutionState() && !generatorState.hasPendingResumeRecord()) {
             generatorState.setPendingResumeRecord(JSGeneratorState.ResumeKind.NEXT, value);
-        }
-        if (previousState == State.SUSPENDED_YIELD) {
-            generatorState.recordResume(JSGeneratorState.ResumeKind.NEXT, value);
         }
 
         try {

@@ -75,7 +75,7 @@ object Config {
         const val ASSERTJ_CORE = "3.27.6"
         const val COMMONS_IO = "2.18.0"
         const val JAVA_VERSION = "17"
-        const val JAVET = "6.0.0"
+        const val JAVET = "6.0.4"
         const val JMH = "1.37"
         const val JSCPD = "5.4.3"
         const val JSON_UNIT_ASSERTJ = "5.1.0"

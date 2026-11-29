@@ -467,8 +467,7 @@ public final class VirtualMachine {
             int suspendedProgramCounter = generatorStateForExecution.getSuspendedProgramCounter();
             executionContext.pc = suspendedProgramCounter;
             Opcode suspendedOpcode = Opcode.fromInt(executionContext.bytecode.readU8(suspendedProgramCounter));
-            boolean suspendedAtYieldStar = suspendedOpcode == Opcode.YIELD_STAR
-                    || suspendedOpcode == Opcode.ASYNC_YIELD_STAR;
+            boolean suspendedAtYieldStar = suspendedOpcode == Opcode.YIELD_STAR;
             YieldResult suspendedYieldResult = generatorStateForExecution.getLastYieldResult();
             boolean resumingActiveYieldStarDelegation = suspendedAtYieldStar && suspendedYieldResult != null
                     && suspendedYieldResult.isYieldStar()
@@ -479,6 +478,14 @@ public final class VirtualMachine {
                 if (resumingActiveYieldStarDelegation) {
                     generatorResumeRecords = List.of(pendingResumeRecord);
                     generatorResumeIndex = 0;
+                } else if (suspendedYieldResult != null && suspendedYieldResult.isAsyncYieldStar()) {
+                    // An async yield* step resumes with what it received and how; its loop delegates the request.
+                    executionContext.push(pendingResumeRecord.value());
+                    executionContext.push(JSNumber.of(switch (pendingResumeRecord.kind()) {
+                        case NEXT -> 0;
+                        case RETURN -> 1;
+                        case THROW -> 2;
+                    }));
                 } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.THROW) {
                     pendingException = pendingResumeRecord.value();
                     context.setPendingException(pendingResumeRecord.value());
@@ -925,6 +932,8 @@ public final class VirtualMachine {
         } else if (awaitSuspensionPromise != null) {
             state.setAwaitSuspended(true);
             state.setState(JSGeneratorState.State.SUSPENDED_YIELD);
+            // An await resumes with its value alone, whatever the last yield was.
+            state.setLastYieldResult(null);
             return JSUndefined.INSTANCE;
         } else {
             // Generator completed (returned)

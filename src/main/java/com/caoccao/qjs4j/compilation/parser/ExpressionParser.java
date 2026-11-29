@@ -62,12 +62,12 @@ final class ExpressionParser extends GrammarProduction {
                 || startTokenType == TokenType.AWAIT || startTokenType == TokenType.YIELD
                 || startTokenType == TokenType.FROM || startTokenType == TokenType.OF;
 
-        // ES2024 12.7.1: Escaped contextual keywords (e.g. \u0061sync) are IDENTIFIER tokens.
-        // When escaped `async` precedes `function` on the same line, V8 gives
-        // "Keyword must not contain escaped characters" rather than a generic parse error.
+        // ES2024 12.7.1: Escaped contextual keywords (e.g. \u0061sync) are IDENTIFIER tokens, so an escaped `async`
+        // before `function` on the same line is an identifier followed by a token that cannot follow it, as V8
+        // reports it.
         if (tokens.match(TokenType.IDENTIFIER) && tokens.current().escaped()
                 && JSKeyword.ASYNC.equals(tokens.current().value()) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
-            throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
+            throw new JSSyntaxErrorException("Unexpected token 'function'");
         }
         if (tokens.match(TokenType.ASYNC)) {
             SourceLocation asyncLocation = location;

@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSAsyncGenerator;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,6 +42,50 @@ public class AsyncGeneratorPrototypeTest extends BaseJavetTest {
         assertThat(generator).isNotNull();
         assertThat(generator.toString()).isEqualTo("[object AsyncGenerator]");
         assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.SUSPENDED_START);
+    }
+
+    @Test
+    public void testAStepResultDecidesWhetherTheGeneratorCompleted() {
+        // A Java-implemented generator completes when a step's result object has a truthy done; any other result
+        // leaves it suspended.
+        JSObject truthyDone = context.createJSObject();
+        truthyDone.set(PropertyKey.VALUE, new JSNumber(1));
+        truthyDone.set(PropertyKey.DONE, new JSNumber(1));
+        JSValue[] steps = {new JSNumber(5), truthyDone};
+        int[] index = {0};
+        JSAsyncGenerator generator = JSAsyncGenerator.create(inputValue -> {
+            JSPromise step = context.createJSPromise();
+            step.fulfill(steps[index[0]++]);
+            return step;
+        }, context);
+        JSPromise first = generator.next(JSUndefined.INSTANCE);
+        assertThat(first.getResult()).isEqualTo(new JSNumber(5));
+        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.SUSPENDED_YIELD);
+        JSPromise second = generator.next(JSUndefined.INSTANCE);
+        assertThat(second.getResult()).isSameAs(truthyDone);
+        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.COMPLETED);
+    }
+
+    @Test
+    public void testAStepThatThrowsRejectsTheRequest() {
+        JSAsyncGenerator generator = JSAsyncGenerator.create(inputValue -> {
+            throw new JSException(new JSString("boom"));
+        }, context);
+        JSPromise promise = generator.next(JSUndefined.INSTANCE);
+        assertThat(promise.getState()).isEqualTo(JSPromise.PromiseState.REJECTED);
+        assertThat(promise.getResult()).isEqualTo(new JSString("boom"));
+        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.COMPLETED);
+        assertIteratorResult(generator.next(JSUndefined.INSTANCE).getResult(), JSUndefined.INSTANCE, true);
+    }
+
+    @Test
+    public void testCompletingWithNoRequestRunningChangesNothing() {
+        JSAsyncGenerator generator = AsyncGeneratorPrototype.createFromValues(context, new JSValue[]{new JSNumber(1)});
+        generator.completeCurrentRequest(new JSNumber(2));
+        generator.rejectCurrentRequest(new JSString("ignored"));
+        assertSuspendedStart(generator);
+        JSPromise promise = generator.next(JSUndefined.INSTANCE);
+        assertIteratorResult(promise.getResult(), new JSNumber(1), false);
     }
 
     @Test
@@ -68,12 +113,45 @@ public class AsyncGeneratorPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCreateFromPromisesRejectsWhenAPendingPromiseRejects() {
+        JSPromise later = context.createJSPromise();
+        JSAsyncGenerator generator = AsyncGeneratorPrototype.createFromPromises(context, new JSPromise[]{later});
+        JSPromise first = generator.next(JSUndefined.INSTANCE);
+        JSPromise queued = generator.next(JSUndefined.INSTANCE);
+        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.EXECUTING);
+        later.reject(new JSString("late"));
+        assertThat(awaitPromise(queued)).isTrue();
+        assertThat(first.getState()).isEqualTo(JSPromise.PromiseState.REJECTED);
+        assertThat(first.getResult()).isEqualTo(new JSString("late"));
+        // The rejection completed the generator, so the request queued behind it finishes as done.
+        assertIteratorResult(queued.getResult(), JSUndefined.INSTANCE, true);
+        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.COMPLETED);
+    }
+
+    @Test
     public void testCreateFromValues() {
         // Test creating a generator from values
         JSValue[] values = {new JSString("hello"), new JSString("world")};
         JSAsyncGenerator generator = AsyncGeneratorPrototype.createFromValues(context, values);
 
         assertSuspendedStart(generator);
+    }
+
+    @Test
+    public void testDelayedGeneratorYieldsEachValueAfterItsStep() {
+        JSValue[] values = {new JSNumber(1), new JSNumber(2)};
+        JSAsyncGenerator generator = AsyncGeneratorPrototype.createDelayedGenerator(context, values);
+        JSPromise first = generator.next(JSUndefined.INSTANCE);
+        JSPromise second = generator.next(JSUndefined.INSTANCE);
+        JSPromise third = generator.next(JSUndefined.INSTANCE);
+        // The first step settles in a later job; the requests behind it wait in the queue.
+        assertThat(first.getState()).isEqualTo(JSPromise.PromiseState.PENDING);
+        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.EXECUTING);
+        assertThat(awaitPromise(third)).isTrue();
+        assertIteratorResult(first.getResult(), new JSNumber(1), false);
+        assertIteratorResult(second.getResult(), new JSNumber(2), false);
+        assertIteratorResult(third.getResult(), JSUndefined.INSTANCE, true);
+        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.COMPLETED);
     }
 
     @Test

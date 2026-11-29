@@ -552,8 +552,8 @@ final class IteratorOpcodes {
         }
         if (async && syncMethod) {
             next = JSAsyncIterator.createAsyncFromSyncNextMethod(context, iterator, next);
-            // The loop awaits the wrapper's return() on an early exit.
-            iterator = JSAsyncIterator.createAsyncFromSyncIteratorForClose(context, iterator);
+            // A loop's early exit awaits the wrapper's return(); yield* also delegates return() and throw() to it.
+            iterator = JSAsyncIterator.createAsyncFromSyncIterator(context, iterator);
         }
         vm.valueStack.push(iterator);
         vm.valueStack.push(next == null ? JSUndefined.INSTANCE : next);

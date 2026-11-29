@@ -257,10 +257,18 @@ public final class JSDate extends JSObject {
         return zdt.format(longFormat ? ZONE_NAME_LONG_FORMATTER : ZONE_NAME_SHORT_FORMATTER);
     }
 
-    public static int getTimezoneOffset(long epochMillis) {
+    /**
+     * Date.prototype.getTimezoneOffset: (t - LocalTime(t)) / msPerMinute, in minutes. An offset with seconds, such as a
+     * local mean time, gives a fraction (Berlin before 1893: -53.46666666666667), as in V8.
+     *
+     * @param epochMillis
+     *            the time value
+     * @return the offset in minutes
+     */
+    public static double getTimezoneOffset(long epochMillis) {
         long epochSecond = Math.floorDiv(epochMillis, 1000L);
         ZoneOffset zoneOffset = SYSTEM_ZONE_RULES.getOffset(Instant.ofEpochSecond(epochSecond));
-        return -zoneOffset.getTotalSeconds() / 60;
+        return -zoneOffset.getTotalSeconds() / 60.0;
     }
 
     /**

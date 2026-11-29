@@ -193,7 +193,7 @@ public class BaseJavetTest extends BaseTest {
         super.setUp();
         debugMode = false;
         moduleMode = false;
-        V8RuntimeOptions.V8_FLAGS.setJsFloat16Array(true).setUseStrict(false);
+        V8RuntimeOptions.V8_FLAGS.setUseStrict(false);
         v8Runtime = V8Host.getV8I18nInstance().createV8Runtime();
     }
 

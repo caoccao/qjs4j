@@ -237,9 +237,16 @@ final class StatementParser extends GrammarProduction {
 
         // Check for 'await' keyword (for await...of)
         boolean isAwait = false;
+        if (tokens.identifier(JSKeyword.AWAIT)) {
+            // An IDENTIFIER `await` is an escaped one (the word itself is the AWAIT token); V8 reads it after `for` as
+            // the keyword it spells.
+            throw new JSSyntaxErrorException(parserContext.isAwaitExpressionAllowed()
+                    ? "Keyword must not contain escaped characters"
+                    : "Unexpected reserved word");
+        }
         if (tokens.match(TokenType.AWAIT)) {
             if (!parserContext.isAwaitExpressionAllowed()) {
-                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             isAwait = true;
             tokens.advance();

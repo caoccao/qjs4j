@@ -53,56 +53,18 @@ final class GeneratorOpcodes {
         return null;
     }
 
+    /**
+     * One step of {@code yield*} in an async generator: yield the delegate result's value without awaiting it
+     * (AsyncGeneratorYield). The generator resumes with the received value and its kind, 0 for next, 1 for return and 2
+     * for throw, and the compiled loop delegates the request. Stack: value -> received kind
+     */
     static void handleAsyncYieldStar(Opcode op, ExecutionContext executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         executionContext.beginStackOpcode();
-        JSContext context = vm.context;
-
-        // yield* in async generators uses GetIterator(obj, async) per ES2024 7.4.3
-        JSValue asyncYieldStarIterable = vm.valueStack.pop();
-
-        JSObject iterable = vm.toObject(asyncYieldStarIterable);
-        if (iterable == null) {
-            executionContext.raiseTypeError(asyncYieldStarIterable + " is not iterable");
-            return;
-        }
-        JSValue method = iterable.get(PropertyKey.SYMBOL_ASYNC_ITERATOR);
-        if (executionContext.capturePendingException()) {
-            return;
-        }
-        boolean isNativeAsyncIterator = !method.isNullOrUndefined();
-        if (!isNativeAsyncIterator) {
-            method = iterable.get(PropertyKey.SYMBOL_ITERATOR);
-            if (executionContext.capturePendingException()) {
-                return;
-            }
-        }
-        if (!JSTypeChecking.isCallable(method)) {
-            executionContext.raiseTypeError("is not a function");
-            return;
-        }
-        JSValue iterator = JSCall.call(context, method, asyncYieldStarIterable);
-        if (executionContext.capturePendingException()) {
-            return;
-        }
-        if (!(iterator instanceof JSObject iteratorObj)) {
-            executionContext.raiseTypeError(isNativeAsyncIterator
-                    ? "Result of the Symbol.asyncIterator method is not an object"
-                    : "Result of the Symbol.iterator method is not an object");
-            return;
-        }
-
-        if (!resumeDelegate(op, executionContext, iteratorObj, vm.currentGeneratorResumeRecord(), false,
-                isNativeAsyncIterator)) {
-            return;
-        }
+        JSValue value = vm.valueStack.pop();
+        vm.yieldResult = new YieldResult(YieldResult.Type.ASYNC_YIELD_STAR, value);
         executionContext.finishStackOpcode(op);
-        if (vm.yieldResult != null) {
-            JSValue returnValue = executionContext.pop();
-            // Save execution state so the generator can resume from after ASYNC_YIELD_STAR
-            // when the delegate iterator completes (done=true), avoiding side-effect replay
-            suspendGenerator(executionContext, returnValue);
-        }
+        suspendGenerator(executionContext, value);
     }
 
     static void handleAwait(Opcode op, ExecutionContext executionContext) {
@@ -217,8 +179,10 @@ final class GeneratorOpcodes {
                     && lastYieldResult.delegationProgramCounter() == executionContext.pc;
 
             JSObject iteratorObj;
+            JSValue nextMethod;
             if (reuseDelegateIterator) {
                 iteratorObj = lastYieldResult.delegateIterator();
+                nextMethod = lastYieldResult.delegateNextMethod();
             } else {
                 JSValue iterable = operandStack.pop();
                 JSObject iterableObj;
@@ -249,9 +213,14 @@ final class GeneratorOpcodes {
                     return;
                 }
                 iteratorObj = iteratorObject;
+                // GetIterator reads next once; every step of the delegation calls that method.
+                nextMethod = iteratorObj.get(PropertyKey.NEXT);
+                if (executionContext.capturePendingException()) {
+                    return;
+                }
             }
 
-            if (!resumeDelegate(op, executionContext, iteratorObj, resumeRecord, reuseDelegateIterator, false)) {
+            if (!resumeDelegate(executionContext, iteratorObj, nextMethod, resumeRecord)) {
                 return;
             }
             if (vm.yieldResult != null) {
@@ -277,10 +246,9 @@ final class GeneratorOpcodes {
         return true;
     }
 
-    private static boolean resumeAbruptDelegate(Opcode op, ExecutionContext executionContext, JSObject iterator,
-            JSGeneratorState.ResumeRecord record, boolean nativeAsync) {
+    private static boolean resumeAbruptDelegate(ExecutionContext executionContext, JSObject iterator,
+            JSValue nextMethod, JSGeneratorState.ResumeRecord record) {
         VirtualMachine vm = executionContext.virtualMachine;
-        boolean synchronous = op == Opcode.YIELD_STAR;
         boolean returning = record.kind() == JSGeneratorState.ResumeKind.RETURN;
         vm.generatorResumeIndex++;
         JSValue method = iterator.get(returning ? PropertyKey.RETURN : PropertyKey.THROW);
@@ -299,8 +267,7 @@ final class GeneratorOpcodes {
                 return false;
             }
             if (!JSTypeChecking.isTruthy(done)) {
-                yieldDelegateResult(executionContext, iterator, result, null, synchronous ? executionContext.pc : -1,
-                        nativeAsync);
+                yieldDelegateResult(executionContext, iterator, nextMethod, result);
                 return true;
             }
             value = result.get(PropertyKey.VALUE);
@@ -309,45 +276,40 @@ final class GeneratorOpcodes {
             }
         } else if (!returning) {
             JSValue close = iterator.get(PropertyKey.RETURN);
-            if (synchronous && executionContext.capturePendingException()) {
+            if (executionContext.capturePendingException()) {
                 return false;
             }
             if (JSTypeChecking.isCallable(close)) {
                 JSCall.call(vm.context, close, iterator);
-                if (synchronous && executionContext.capturePendingException()) {
+                if (executionContext.capturePendingException()) {
                     return false;
                 }
             }
             executionContext.raiseTypeError("The iterator does not provide a 'throw' method.");
             return false;
         }
-        if (returning && synchronous) {
+        if (returning) {
             startGeneratorReturnCompletion(executionContext, value);
-            executionContext.finishStackOpcode(op);
+            executionContext.finishStackOpcode(Opcode.YIELD_STAR);
             return false;
         }
         vm.valueStack.push(value);
         return true;
     }
 
-    /** Perform the current next, return, or throw step of a yield* delegation. */
-    private static boolean resumeDelegate(Opcode op, ExecutionContext execution, JSObject iterator,
-            JSGeneratorState.ResumeRecord record, boolean reused, boolean nativeAsync) {
+    /** Perform the current next, return, or throw step of a sync generator's yield* delegation. */
+    private static boolean resumeDelegate(ExecutionContext execution, JSObject iterator, JSValue next,
+            JSGeneratorState.ResumeRecord record) {
         if (record != null && record.kind() != JSGeneratorState.ResumeKind.NEXT) {
-            return resumeAbruptDelegate(op, execution, iterator, record, nativeAsync);
+            return resumeAbruptDelegate(execution, iterator, next, record);
         }
-        boolean async = op == Opcode.ASYNC_YIELD_STAR;
         VirtualMachine vm = execution.virtualMachine;
-        JSValue next = iterator.get(PropertyKey.NEXT);
-        if (execution.capturePendingException()) {
-            return false;
-        }
         if (!JSTypeChecking.isCallable(next)) {
-            execution.raiseTypeError(async ? "is not a function" : "Iterator must have a next method");
+            execution.raiseTypeError("Iterator must have a next method");
             return false;
         }
         JSValue argument = JSUndefined.INSTANCE;
-        if (!async && record != null) {
+        if (record != null) {
             vm.generatorResumeIndex++;
             argument = record.value();
         }
@@ -356,16 +318,14 @@ final class GeneratorOpcodes {
         if (result == null) {
             return false;
         }
-        if (!async) {
-            JSValue done = result.get(PropertyKey.DONE);
-            if (execution.capturePendingException()) {
-                return false;
-            }
-            if (JSTypeChecking.isTruthy(done)) {
-                return pushDelegateValue(execution, result);
-            }
+        JSValue done = result.get(PropertyKey.DONE);
+        if (execution.capturePendingException()) {
+            return false;
         }
-        yieldDelegateResult(execution, iterator, result, async ? next : null, async ? -1 : execution.pc, nativeAsync);
+        if (JSTypeChecking.isTruthy(done)) {
+            return pushDelegateValue(execution, result);
+        }
+        yieldDelegateResult(execution, iterator, next, result);
         return true;
     }
 
@@ -382,11 +342,12 @@ final class GeneratorOpcodes {
         vm.requestOpcodeReturnFromExecute(executionContext, value);
     }
 
-    private static void yieldDelegateResult(ExecutionContext executionContext, JSObject iterator, JSObject result,
-            JSValue nextMethod, int resumePc, boolean nativeAsync) {
+    /** Yield a sync delegate's result object as it is, and resume at the same YIELD_STAR. */
+    private static void yieldDelegateResult(ExecutionContext executionContext, JSObject iterator, JSValue nextMethod,
+            JSObject result) {
         VirtualMachine vm = executionContext.virtualMachine;
-        vm.yieldResult = new YieldResult(YieldResult.Type.YIELD_STAR, result, iterator, nextMethod, resumePc,
-                nativeAsync);
+        vm.yieldResult = new YieldResult(YieldResult.Type.YIELD_STAR, result, iterator, nextMethod,
+                executionContext.pc);
         vm.valueStack.push(result);
     }
 }

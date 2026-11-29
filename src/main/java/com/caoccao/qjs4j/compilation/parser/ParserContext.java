@@ -140,8 +140,19 @@ final class ParserContext {
      * @return the diagnostic message
      */
     String describeUnexpectedToken() {
-        String value = tokens.current().value();
-        return switch (tokens.current().type()) {
+        return describeUnexpectedToken(tokens.current());
+    }
+
+    /**
+     * Name a token the way {@link #describeUnexpectedToken()} names the current one.
+     *
+     * @param token
+     *            the token that cannot be where it is
+     * @return the diagnostic message
+     */
+    String describeUnexpectedToken(Token token) {
+        String value = token.value();
+        return switch (token.type()) {
             case EOF -> "Unexpected end of input";
             case NUMBER, BIGINT -> "Unexpected number";
             case STRING -> "Unexpected string";

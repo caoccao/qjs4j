@@ -62,7 +62,24 @@ final class ReturnStatementCompiler {
         } else {
             compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
         }
+        emitReturnOfValue(compilerContext, retStmt.getArgument() != null);
+    }
 
+    /**
+     * Return the value on top of the stack from the current function: dispose its resources, run the active finally
+     * blocks, close its iterator loops and return. Stack: value -> (returns)
+     *
+     * @param explicitValue
+     *            whether the value is a return expression's, which an async generator awaits; an implicit
+     *            {@code undefined} is not
+     */
+    static void emitReturnOfValue(CompilerContext compilerContext, boolean explicitValue) {
+        // ES2024 ReturnStatement step 3: in an async generator an explicit return value is awaited, before the
+        // completion leaves any block, so a rejection is thrown inside the enclosing try and finally blocks run after
+        // the await (QuickJS emit_return). An implicit return is not awaited.
+        if (compilerContext.isInAsyncFunction && compilerContext.isInGeneratorFunction && explicitValue) {
+            compilerContext.emitter.emitOpcode(Opcode.AWAIT);
+        }
         int returnValueIndex = compilerContext.storeTemporary("#return_value_");
 
         UsingScopeCompiler.emitUsingDisposalsForScopeDepthGreaterThan(compilerContext, 0);
@@ -82,12 +99,6 @@ final class ReturnStatementCompiler {
         }
 
         compilerContext.emitter.emitGetLocal(returnValueIndex);
-        // ES2024 ReturnStatement step 3: If GetGeneratorKind() is async, set exprValue to Await(exprValue)
-        // This only applies to explicit return expressions in async generators, not implicit returns
-        if (compilerContext.isInAsyncFunction && compilerContext.isInGeneratorFunction
-                && retStmt.getArgument() != null) {
-            compilerContext.emitter.emitOpcode(Opcode.AWAIT);
-        }
         // Emit RETURN_ASYNC for async functions, RETURN for sync functions
         compilerContext.emitter.emitOpcode(compilerContext.isInAsyncFunction ? Opcode.RETURN_ASYNC : Opcode.RETURN);
     }

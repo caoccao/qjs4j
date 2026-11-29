@@ -188,6 +188,50 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDelegatingPropagatesErrorsFromTheDelegate() {
+        assertStringWithJavet(
+                """
+                        (() => {
+                          const out = [];
+                          const attempt = (f) => { try { f(); out.push('no error'); } catch (e) { out.push(String(e)); } };
+                          function* a() { yield* { [Symbol.iterator]() { return { get next() { throw 'N'; } }; } }; }
+                          attempt(() => a().next());
+                          function* b() {
+                            yield* { [Symbol.iterator]() { return this; }, next() { return { get done() { throw 'D'; } }; } };
+                          }
+                          attempt(() => b().next());
+                          const r = { [Symbol.iterator]() { return this; }, next() { return { done: false }; }, get return() { throw 'R'; } };
+                          function* c() { yield* r; }
+                          const ic = c();
+                          ic.next();
+                          attempt(() => ic.return(1));
+                          const t = {
+                            [Symbol.iterator]() { return this; }, next() { return { done: false }; },
+                            throw() { return { get done() { throw 'T'; } }; },
+                          };
+                          function* d() { yield* t; }
+                          const id = d();
+                          id.next();
+                          attempt(() => id.throw(1));
+                          return out.join(', ');
+                        })()""");
+    }
+
+    @Test
+    public void testDelegatingThrowToAnIteratorThatFinishes() {
+        assertStringWithJavet("""
+                const it = {
+                  [Symbol.iterator]() { return this; },
+                  next() { return { done: false, value: 1 }; },
+                  throw(v) { return { done: true, value: 't' + v }; },
+                };
+                function* g() { const r = yield* it; return 'r=' + r; }
+                const gi = g();
+                gi.next();
+                JSON.stringify(gi.throw('E'))""");
+    }
+
+    @Test
     public void testDelegatingThrowToAnIteratorWithoutThrow() {
         assertStringWithJavet(
                 """
@@ -200,6 +244,33 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
                         var ait = async();
                         ait.next().then(() => ait.throw(new Error('y'))).then(() => 'resolved', e => e.name + ': ' + e.message)
                           .then(outcome => log.concat(outcome).join(' | '));""");
+    }
+
+    @Test
+    public void testDelegatingToAnIteratorReadsItsNextOnce() {
+        // GetIterator reads next once; every step of the delegation calls that method.
+        assertStringWithJavet("""
+                const it = {
+                  [Symbol.iterator]() { return this; }, n: 0,
+                  next() { this.next = 1; return { done: ++this.n > 2, value: this.n }; },
+                };
+                function* g() { yield* it; }
+                let reads = 0;
+                const it2 = {
+                  [Symbol.iterator]() { return this; }, n: 0,
+                  get next() { reads++; return () => ({ done: ++this.n > 3, value: this.n }); },
+                };
+                function* g2() { yield* it2; }
+                [JSON.stringify([...g()]), JSON.stringify([...g2()]), reads].join(' ')""");
+        assertBooleanWithJavet("""
+                (() => {
+                  function* g() { yield* { [Symbol.iterator]() { return { next: 1 }; } }; }
+                  try { g().next(); return false; } catch (e) { return e instanceof TypeError; }
+                })()""", """
+                (() => {
+                  function* g() { yield* { [Symbol.iterator]() { return {}; } }; }
+                  try { g().next(); return false; } catch (e) { return e instanceof TypeError; }
+                })()""");
     }
 
     @Test

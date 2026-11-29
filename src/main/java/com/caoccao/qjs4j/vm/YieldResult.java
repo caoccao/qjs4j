@@ -28,36 +28,21 @@ import com.caoccao.qjs4j.core.JSValue;
  * @param value
  *            The yielded value
  * @param delegateIterator
- *            The delegated iterator for yield* (optional)
- * @param cachedNextMethod
- *            The cached next method from GetIterator for yield* (optional)
+ *            The delegated iterator of a sync generator's yield* (optional)
+ * @param delegateNextMethod
+ *            The delegated iterator's next method, read once when the delegation started (GetIterator) (optional)
  * @param delegationProgramCounter
- *            The opcode program counter for yield* delegation (optional)
- * @param nativeAsyncIterator
- *            True if the delegate iterator was obtained via Symbol.asyncIterator
+ *            The program counter of the YIELD_STAR a sync generator resumes at (optional)
  */
-public record YieldResult(Type type, JSValue value, JSObject delegateIterator, JSValue cachedNextMethod,
-        int delegationProgramCounter, boolean nativeAsyncIterator) {
+public record YieldResult(Type type, JSValue value, JSObject delegateIterator, JSValue delegateNextMethod,
+        int delegationProgramCounter) {
     public YieldResult(Type type, JSValue value) {
-        this(type, value, null, null, -1, false);
+        this(type, value, null, null, -1);
     }
 
-    public YieldResult(Type type, JSValue value, JSObject delegateIterator) {
-        this(type, value, delegateIterator, null, -1, false);
-    }
-
-    public YieldResult(Type type, JSValue value, JSObject delegateIterator, JSValue cachedNextMethod) {
-        this(type, value, delegateIterator, cachedNextMethod, -1, false);
-    }
-
-    public YieldResult(Type type, JSValue value, JSObject delegateIterator, JSValue cachedNextMethod,
-            int delegationProgramCounter) {
-        this(type, value, delegateIterator, cachedNextMethod, delegationProgramCounter, false);
-    }
-
-    public YieldResult(Type type, JSValue value, JSObject delegateIterator, JSValue cachedNextMethod,
-            boolean nativeAsyncIterator) {
-        this(type, value, delegateIterator, cachedNextMethod, -1, nativeAsyncIterator);
+    /** Whether this is a step of an async generator's yield*, which resumes with the received value and its kind. */
+    public boolean isAsyncYieldStar() {
+        return type == Type.ASYNC_YIELD_STAR;
     }
 
     public boolean isInitialYield() {
@@ -76,11 +61,13 @@ public record YieldResult(Type type, JSValue value, JSObject delegateIterator, J
      * Yield types matching QuickJS FUNC_RET_* constants
      */
     public enum Type {
+        /** A step of yield* in an async generator: the delegate's value, not awaited (FUNC_RET_YIELD_STAR) */
+        ASYNC_YIELD_STAR,
         /** Initial yield at generator start (FUNC_RET_INITIAL_YIELD) */
         INITIAL_YIELD,
         /** Regular yield (FUNC_RET_YIELD) */
         YIELD,
-        /** Delegating yield* (FUNC_RET_YIELD_STAR) */
+        /** Delegating yield* of a sync generator (FUNC_RET_YIELD_STAR) */
         YIELD_STAR
     }
 }

@@ -175,9 +175,43 @@ public class LiteralTest extends BaseJavetTest {
     }
 
     @Test
+    public void testUnexpectedTokenAfterAPropertyName() {
+        // Where a shorthand property would end, the key is what cannot be there; otherwise the token after it.
+        assertErrorWithJavet("({ [x] })", "({ [x], })", "({ [x] = 1 })", "({ [x] b })", "({ 'a' })", "({ 'a', })",
+                "({ 'a' = 1 })", "({ 'a' b })", "({ 1 })", "({ 1n })", "({ 1 b })", "({ a b })", "({ a 'b' })",
+                "({ a 1 })", "({ a [b] })", "({ a ; })", "({ a ) })", "({ a `t` })", "({ a",
+                "async function f() { ({ a await }) }", """
+                        ({ async
+                          x() {} })""");
+        assertStringWithJavet("""
+                const o = { *g() { yield 1; }, async h() {}, async *i() {}, 'str': 2 };
+                [o.g().next().value, o.h() instanceof Promise, typeof o.i().next, o.str].join()""");
+    }
+
+    @Test
     public void testUnicodeEscapedAsyncNotKeyword() {
         // \u0061sync is not the async keyword — it's just an identifier "async"
         assertIntegerWithJavet("var \\u0061sync = 42; \\u0061sync");
+    }
+
+    @Test
+    public void testUnicodeEscapedContextualKeywordsAreOnlyNames() {
+        // An escaped async, get, set or static is an identifier, never the modifier it spells, so the token after it
+        // is the unexpected one, as V8 reports it.
+        assertErrorWithJavet("({ \\u0067et x(){} })", "({ \\u0073et x(v){} })", "({ \\u0067et 'x'(){} })",
+                "({ \\u0067et 1(){} })", "({ \\u0067et [x](){} })", "({ \\u0067et #x(){} })", "x = { \\u0067et x(){} }",
+                "({ \\u0061sync x(){} })", "({ \\u0061sync *x(){} })", "({ \\u0061sync 'x'(){} })",
+                "({ \\u0061sync [x](){} })", "class A { \\u0067et x(){} }", "class A { \\u0073et x(v){} }",
+                "class A { \\u0067et 'x'(){} }", "class A { \\u0067et [x](){} }", "class A { \\u0067et #x(){} }",
+                "class A { \\u0073tatic x(){} }", "class A { \\u0073tatic *x(){} }", "class A { \\u0073tatic #x(){} }",
+                "class A { \\u0073tatic { } }", "var x = \\u0061sync function(){}", "(\\u0061sync function(){})",
+                "\\u0061sync function* f(){}");
+        assertBooleanWithJavet("class A { \\u0067et } 'get' in new A()", "class A { get } 'get' in new A()",
+                "class A { static get } 'get' in A", "class A { \\u0073et = 1 } new A().set === 1",
+                "class A { \\u0073tatic = 1 } new A().static === 1",
+                "class A { \\u0073tatic\n  x(){} } typeof A.prototype.x === 'function' && 'static' in new A()",
+                "({ \\u0067et: 1, \\u0073et: 2, \\u0061sync: 3 }).get === 1",
+                "({ \\u0061sync(){ return 4; } }).async() === 4", "typeof ({ \\u0067et(){} }).get === 'function'");
     }
 
     @Test

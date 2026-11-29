@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.compilation.parser;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.compilation.lexer.Token;
 import com.caoccao.qjs4j.compilation.lexer.TokenType;
 import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
@@ -107,13 +106,12 @@ final class ClassParser extends GrammarProduction {
             methodStartLocation = location;
         }
 
-        // Check for 'static' keyword
+        // Check for 'static' keyword. An escaped `static` is never the modifier, only an element named static.
         if (tokens.identifier(JSKeyword.STATIC)) {
             TokenType nextType = tokens.next().type();
-            boolean treatAsStaticModifier = nextType != TokenType.SEMICOLON && nextType != TokenType.RBRACE
-                    && nextType != TokenType.LPAREN && nextType != TokenType.ASSIGN;
+            boolean treatAsStaticModifier = !tokens.current().escaped() && nextType != TokenType.SEMICOLON
+                    && nextType != TokenType.RBRACE && nextType != TokenType.LPAREN && nextType != TokenType.ASSIGN;
             if (treatAsStaticModifier) {
-                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
                 tokens.advance();
                 isStatic = true;
                 methodStartLocation = tokens.getLocation();
@@ -183,15 +181,13 @@ final class ClassParser extends GrammarProduction {
             return parseNamedClassMethod("method", methodStartLocation, false, true, isStatic);
         }
 
-        // Check for getter/setter
-        if (tokens.match(TokenType.IDENTIFIER)) {
+        // Check for getter/setter: `get` or `set` before an element name, on the same line or not (the grammar has no
+        // [no LineTerminator here] there). Before anything else (`get;`, `get = 1`, `get() {}`, `get }`, and `*` after
+        // a line break) it is an element named get or set, and so is an escaped one.
+        if (tokens.match(TokenType.IDENTIFIER) && !tokens.current().escaped()) {
             String name = tokens.current().value();
-            Token peekNext = tokens.next();
-            boolean hasNoLineTerminatorAfterGetSet = peekNext.line() == tokens.current().line();
-            if ((JSKeyword.GET.equals(name) || JSKeyword.SET.equals(name)) && hasNoLineTerminatorAfterGetSet
-                    && peekNext.type() != TokenType.LPAREN && peekNext.type() != TokenType.ASSIGN
-                    && peekNext.type() != TokenType.SEMICOLON) {
-                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
+            if ((JSKeyword.GET.equals(name) || JSKeyword.SET.equals(name))
+                    && startsClassElementName(tokens.next().type())) {
                 String kind = name;
                 tokens.advance(); // consume 'get' or 'set'
 
@@ -371,6 +367,14 @@ final class ClassParser extends GrammarProduction {
             return JSKeyword.CONSTRUCTOR.equals(privateIdentifier.getName());
         }
         return false;
+    }
+
+    /**
+     * Whether a token can begin a ClassElementName: an identifier name, a private name, a literal or a computed key.
+     */
+    private static boolean startsClassElementName(TokenType type) {
+        return type.isIdentifierName() || type == TokenType.PRIVATE_NAME || type == TokenType.STRING
+                || type == TokenType.NUMBER || type == TokenType.BIGINT || type == TokenType.LBRACKET;
     }
 
     /**

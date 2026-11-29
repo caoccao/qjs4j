@@ -212,6 +212,16 @@ public class AsyncTest extends BaseJavetTest {
     }
 
     @Test
+    void testAwaitAfterFor() {
+        // An escaped await after `for` is read as the keyword it spells; outside an async function the keyword is
+        // reserved.
+        assertErrorWithJavet("async function f(){ for \\u0061wait (x of []) {} }", "for \\u0061wait (x of []) {}",
+                "function f(){ for \\u0061wait (x of []) {} }", "for await (x of []) {}",
+                "function f(){ for await (x of []) {} }");
+        assertBooleanWithJavet("async function f(){ for await (x of []) {} } typeof f === 'function'");
+    }
+
+    @Test
     void testAwaitIdentifierInNonAsyncNestedInAsyncBody() {
         // await as identifier inside non-async function nested in async function body
         assertBooleanWithJavet("async function f() { let a = function(a = await) {}; } typeof f === 'function'",

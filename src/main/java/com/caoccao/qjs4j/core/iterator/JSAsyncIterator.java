@@ -133,28 +133,32 @@ public class JSAsyncIterator extends JSObject {
     }
 
     /**
-     * The iterator a {@code for await} loop over a sync iterable keeps, for closing: an object whose {@code return} is
-     * %AsyncFromSyncIteratorPrototype%.return, so a {@code break} or {@code return} awaits a promise exactly as it
-     * would for the wrapper the specification creates (CreateAsyncFromSyncIterator). The loop's {@code next} is
-     * supplied separately.
+     * CreateAsyncFromSyncIterator: the async iterator a {@code for await} loop or an async generator's {@code yield*}
+     * uses for a sync iterable. Its {@code return} and {@code throw} are %AsyncFromSyncIteratorPrototype%'s, so closing
+     * the loop or delegating a request awaits a promise exactly as for the wrapper the specification creates; its
+     * {@code next} is {@link #createAsyncFromSyncNextMethod}, which the caller reads once.
      *
      * @param context
      *            the context
      * @param syncIterator
      *            the sync iterator
-     * @return the object to close the loop through
+     * @return the wrapper
      */
-    public static JSObject createAsyncFromSyncIteratorForClose(JSContext context, JSObject syncIterator) {
+    public static JSObject createAsyncFromSyncIterator(JSContext context, JSObject syncIterator) {
         JSObject wrapper = context.createJSObject();
         wrapper.set(PropertyKey.RETURN, new JSNativeFunction(context, "return", 1,
-                (childContext, thisArg, args) -> AsyncFromSyncIterator.close(childContext, syncIterator)));
+                (childContext, thisArg, args) -> AsyncFromSyncIterator.returnMethod(childContext, syncIterator, args)));
+        wrapper.set(PropertyKey.THROW, new JSNativeFunction(context, "throw", 1,
+                (childContext, thisArg, args) -> AsyncFromSyncIterator.throwMethod(childContext, syncIterator, args)));
         return wrapper;
     }
 
-    /** The cached next method used by a for-await loop over a synchronous iterator. */
+    /**
+     * %AsyncFromSyncIteratorPrototype%.next for a sync iterator, with the sync next method read when it was wrapped.
+     */
     public static JSNativeFunction createAsyncFromSyncNextMethod(JSContext context, JSObject iterator, JSValue next) {
-        return new JSNativeFunction(context, "next", 0,
-                (child, receiver, args) -> AsyncFromSyncIterator.next(child, iterator, next));
+        return new JSNativeFunction(context, "next", 1,
+                (child, receiver, args) -> AsyncFromSyncIterator.next(child, iterator, next, args));
     }
 
     /**
@@ -492,7 +496,7 @@ public class JSAsyncIterator extends JSObject {
                 return rejectPendingException(context);
             }
             if (result instanceof JSObject resultObj) {
-                return AsyncFromSyncIterator.continueNext(context, resultObj, null);
+                return AsyncFromSyncIterator.continueWithResult(context, resultObj, null);
             }
             return createRejectedPromise(context, new JSString("Iterator result is not an object"));
         });
