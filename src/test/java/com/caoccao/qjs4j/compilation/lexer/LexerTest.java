@@ -37,15 +37,6 @@ class LexerTest {
     }
 
     @Test
-    void testUnicodeWhitespaceAndIdentifier() {
-        Lexer lexer = new Lexer("\u2003\u03a9");
-        Token token = lexer.nextToken();
-        assertThat(token.type()).isEqualTo(TokenType.IDENTIFIER);
-        assertThat(token.value()).isEqualTo("\u03a9");
-        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.EOF);
-    }
-
-    @Test
     void testDefaultAsAPropertyNameIsFollowedByDivision() {
         // `default` is the one keyword that is also a legal property name, and there the '/' is
         // division. Reading it as a regular expression would swallow the rest of the line.
@@ -170,6 +161,15 @@ class LexerTest {
         assertTemplateLineComment("`${1 // } ` ${ ignored\n+ 2}`;", "${1 // } ` ${ ignored\n+ 2}");
         assertTemplateLineComment("`${1 // } ` ${ ignored\r+ 2}`;", "${1 // } ` ${ ignored\r+ 2}");
         assertTemplateLineComment("`${1 // } ` ${ ignored\r\n+ 2}`;", "${1 // } ` ${ ignored\r\n+ 2}");
+    }
+
+    @Test
+    void testUnicodeWhitespaceAndIdentifier() {
+        Lexer lexer = new Lexer("\u2003\u03a9");
+        Token token = lexer.nextToken();
+        assertThat(token.type()).isEqualTo(TokenType.IDENTIFIER);
+        assertThat(token.value()).isEqualTo("\u03a9");
+        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.EOF);
     }
 
     @Test

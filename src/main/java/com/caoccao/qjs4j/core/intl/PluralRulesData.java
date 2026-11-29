@@ -283,10 +283,8 @@ final class PluralRulesData {
             String condition = definition.substring(separator + 1);
             List<List<Relation>> alternatives = condition.isEmpty()
                     ? List.of()
-                    : Arrays.stream(condition.split(" or "))
-                            .map(part -> Arrays.stream(part.split(" and ")).map(Relation::parse)
-                                    .collect(Collectors.toList()))
-                            .collect(Collectors.toList());
+                    : Arrays.stream(condition.split(" or ")).map(part -> Arrays.stream(part.split(" and "))
+                            .map(Relation::parse).collect(Collectors.toList())).collect(Collectors.toList());
             return new Rule(definition.substring(0, separator), alternatives);
         }
 
