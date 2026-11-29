@@ -149,6 +149,28 @@ public class JSPromiseRejectionTrackingTest extends BaseJavetTest {
     }
 
     @Test
+    public void testPendingObserversKeepRegistrationOrder() {
+        List<String> log = new ArrayList<>();
+        JSPromise fulfilled = context.createJSPromise();
+        JSPromise rejected = context.createJSPromise();
+        for (String label : List.of("first", "second", "third")) {
+            JSNativeFunction handler = new JSNativeFunction(context, label, 1, (ctx, self, args) -> {
+                log.add(args[0] + ":" + label);
+                return JSUndefined.INSTANCE;
+            });
+            JSPromise.ReactionRecord reaction = new JSPromise.ReactionRecord(handler, null, context);
+            fulfilled.addReactions(reaction, null);
+            rejected.addReactions(null, reaction);
+        }
+        fulfilled.fulfill(new JSString("ok"));
+        rejected.reject(new JSString("error"));
+        assertThat(log).isEmpty();
+        context.processMicrotasks();
+        assertThat(log).containsExactly("ok:first", "ok:second", "ok:third", "error:first", "error:second",
+                "error:third");
+    }
+
+    @Test
     public void testReactionsAndSettlementFromJava() {
         List<String> seen = new ArrayList<>();
         JSNativeFunction record = new JSNativeFunction(context, "record", 1, (callContext, thisArg, args) -> {

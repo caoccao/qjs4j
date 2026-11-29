@@ -195,7 +195,7 @@ final class SortOperations {
         for (JSValue value : sorted) {
             context.checkExecutionInterrupt();
             PropertyKey key = PropertyKey.fromIndexString(writeIndex);
-            if (!ArrayCopy.setOrThrow(context, obj, key, value)) {
+            if (!ArrayMutation.setOrThrow(context, obj, key, value)) {
                 return context.getPendingException();
             }
             writeIndex++;
@@ -205,7 +205,7 @@ final class SortOperations {
         for (int i = 0; i < undefinedCount; i++) {
             context.checkExecutionInterrupt();
             PropertyKey key = PropertyKey.fromIndexString(writeIndex);
-            if (!ArrayCopy.setOrThrow(context, obj, key, JSUndefined.INSTANCE)) {
+            if (!ArrayMutation.setOrThrow(context, obj, key, JSUndefined.INSTANCE)) {
                 return context.getPendingException();
             }
             writeIndex++;
@@ -215,7 +215,7 @@ final class SortOperations {
         for (long i = writeIndex; i < length; i++) {
             context.checkExecutionInterrupt();
             PropertyKey key = PropertyKey.fromIndexString(i);
-            if (!ArrayCopy.deleteOrThrow(context, obj, key)) {
+            if (!ArrayMutation.deleteOrThrow(context, obj, key)) {
                 return context.getPendingException();
             }
         }

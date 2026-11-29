@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.core.disposable;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.JSSuppressedError;
+import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -76,6 +78,24 @@ public abstract sealed class JSDisposableStackBase extends JSObject permits JSDi
 
     public abstract JSValue use(JSContext context, JSValue value);
 
+    /** Guest exceptions participate in SuppressedError nesting. Other host failures escape disposal. */
+    static JSValue disposalError(JSContext context, RuntimeException exception, String prefix) {
+        JSValue pending = context.takePendingException();
+        if (pending != null) {
+            return pending;
+        }
+        if (exception instanceof JSException thrown) {
+            return thrown.getErrorValue();
+        }
+        JSValue value = ((JSVirtualMachineException) exception).getThrownValue();
+        if (value != null) {
+            return value;
+        }
+        JSValue error = context.throwError(prefix + exception.getMessage());
+        pending = context.takePendingException();
+        return pending == null ? error : pending;
+    }
+
     static JSValue mergeDisposalError(JSContext context, JSValue currentError, JSValue accumulatedError) {
         if (currentError == null) {
             return accumulatedError;
@@ -88,5 +108,8 @@ public abstract sealed class JSDisposableStackBase extends JSObject permits JSDi
     }
 
     record DisposeRecord(JSFunction function, JSValue thisArg, JSValue[] args, boolean awaitResult) {
+        JSValue invoke(JSContext context) {
+            return function.call(context, thisArg, args);
+        }
     }
 }

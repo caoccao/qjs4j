@@ -152,7 +152,7 @@ final class IteratorZip {
     }
 
     private IteratorStep step(JSContext context, int index, IteratorRecord record) {
-        IteratorStep result = iteratorStep(context, record.iterator(), record.nextMethod());
+        IteratorStep result = record.step(context);
         if (result == null || result.done()) {
             iterators.set(index, null);
             remaining--;
@@ -232,63 +232,6 @@ final class IteratorZip {
         return mode;
     }
 
-    private static IteratorRecord getIterator(JSContext context, JSObject iterable, String missing, String invalid) {
-        JSValue method = iterable.get(PropertyKey.SYMBOL_ITERATOR);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!(method instanceof JSFunction function)) {
-            return context.rejectTypeError(missing);
-        }
-        JSValue result = callSafe(context, function, iterable, JSValue.NO_ARGS);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!(result instanceof JSObject iterator)) {
-            return context.rejectTypeError(invalid);
-        }
-        JSValue next = iterator.get(PropertyKey.NEXT);
-        return context.hasPendingException() ? null : new IteratorRecord(iterator, next);
-    }
-
-    /**
-     * GetIteratorFlattenable(obj, reject-strings)
-     */
-    private static IteratorRecord getIteratorFlattenable(JSContext context, JSValue obj) {
-        if (!(obj instanceof JSObject objObject)) {
-            return context.rejectTypeError("value is not an object");
-        }
-
-        JSValue iteratorMethod = objObject.get(PropertyKey.SYMBOL_ITERATOR);
-        if (context.hasPendingException()) {
-            return null;
-        }
-
-        JSObject iterator;
-        if (JSTypeChecking.isNullish(iteratorMethod)) {
-            // Use the object itself as the iterator
-            iterator = objObject;
-        } else {
-            if (!(iteratorMethod instanceof JSFunction iterFunc)) {
-                return context.rejectTypeError("Symbol.iterator is not a function");
-            }
-            JSValue iterValue = callSafe(context, iterFunc, objObject, JSValue.NO_ARGS);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (!(iterValue instanceof JSObject iterObj)) {
-                return context.rejectTypeError("iterator is not an object");
-            }
-            iterator = iterObj;
-        }
-
-        JSValue nextMethod = iterator.get(PropertyKey.NEXT);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        return new IteratorRecord(iterator, nextMethod);
-    }
-
     /**
      * GetOptionsObject(options) - ES2024 spec
      */
@@ -365,7 +308,7 @@ final class IteratorZip {
                     return closeAll(context, records, context.getPendingException());
                 }
                 if (!(value instanceof JSUndefined)) {
-                    IteratorRecord record = getIteratorFlattenable(context, value);
+                    IteratorRecord record = IteratorRecord.flattenable(context, value);
                     if (record == null) {
                         return closeAll(context, records, context.getPendingException());
                     }
@@ -394,21 +337,21 @@ final class IteratorZip {
     }
 
     private static JSValue zipSequence(JSContext context, JSObject iterable, String mode, JSValue paddingOption) {
-        IteratorRecord input = getIterator(context, iterable, "iterables is not iterable",
+        IteratorRecord input = IteratorRecord.iterable(context, iterable, "iterables is not iterable",
                 "iterator result is not an object");
         if (input == null) {
             return context.getPendingException();
         }
         List<IteratorRecord> records = new ArrayList<>();
         while (true) {
-            IteratorStep step = iteratorStep(context, input.iterator(), input.nextMethod());
+            IteratorStep step = input.step(context);
             if (step == null) {
                 return closeAll(context, records, context.getPendingException());
             }
             if (step.done()) {
                 break;
             }
-            IteratorRecord record = getIteratorFlattenable(context, step.value());
+            IteratorRecord record = IteratorRecord.flattenable(context, step.value());
             if (record == null) {
                 records.add(0, input); // Close the input after the iterators it produced.
                 return closeAll(context, records, context.getPendingException());
@@ -418,7 +361,7 @@ final class IteratorZip {
 
         JSValue[] padding = null;
         if (paddingOption instanceof JSObject object) {
-            IteratorRecord pad = getIterator(context, object, "padding is not iterable",
+            IteratorRecord pad = IteratorRecord.iterable(context, object, "padding is not iterable",
                     "padding iterator is not an object");
             if (pad == null) {
                 return closeAll(context, records, context.getPendingException());
@@ -426,7 +369,7 @@ final class IteratorZip {
             padding = new JSValue[records.size()];
             int i = 0;
             for (; i < padding.length; i++) {
-                IteratorStep step = iteratorStep(context, pad.iterator(), pad.nextMethod());
+                IteratorStep step = pad.step(context);
                 if (step == null) {
                     return closeAll(context, records, context.getPendingException());
                 }
@@ -443,9 +386,6 @@ final class IteratorZip {
             }
         }
         return new IteratorZip(records, mode, padding, null).create(context);
-    }
-
-    private record IteratorRecord(JSObject iterator, JSValue nextMethod) {
     }
 
     /**

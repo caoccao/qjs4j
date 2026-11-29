@@ -34,7 +34,7 @@ public final class JSGenerator extends JSObject {
     private boolean done;
     private final JSGeneratorState generatorState;
     private final JSIterator.IteratorFunction iteratorFunction;
-    private JSValue returnValue;
+    private JSValue returnValue = JSUndefined.INSTANCE;
     private State state;
 
     /**
@@ -45,8 +45,6 @@ public final class JSGenerator extends JSObject {
         this.context = context;
         this.generatorState = generatorState;
         this.iteratorFunction = null;
-        this.done = false;
-        this.returnValue = JSUndefined.INSTANCE;
         this.state = State.SUSPENDED_START;
     }
 
@@ -59,8 +57,6 @@ public final class JSGenerator extends JSObject {
         this.context = context;
         this.generatorState = null;
         this.iteratorFunction = iteratorFunction;
-        this.done = false;
-        this.returnValue = JSUndefined.INSTANCE;
         this.state = State.SUSPENDED_START;
     }
 
@@ -107,7 +103,7 @@ public final class JSGenerator extends JSObject {
         if (generatorState != null) {
             return nextBytecode(value, previousState);
         } else {
-            return nextIterator(value);
+            return nextIterator();
         }
     }
 
@@ -117,18 +113,12 @@ public final class JSGenerator extends JSObject {
             return createIteratorResult(JSUndefined.INSTANCE, true);
         }
 
+        // The first next resumes after INITIAL_YIELD; later next calls also record a value for replay.
+        if (generatorState.hasSuspendedExecutionState() && !generatorState.hasPendingResumeRecord()) {
+            generatorState.setPendingResumeRecord(JSGeneratorState.ResumeKind.NEXT, value);
+        }
         if (previousState == State.SUSPENDED_YIELD) {
-            if (generatorState.hasSuspendedExecutionState() && !generatorState.hasPendingResumeRecord()) {
-                generatorState.setPendingResumeRecord(JSGeneratorState.ResumeKind.NEXT, value);
-            }
             generatorState.recordResume(JSGeneratorState.ResumeKind.NEXT, value);
-        } else if (previousState == State.SUSPENDED_START && generatorState.hasSuspendedExecutionState()) {
-            // Resume after INITIAL_YIELD: the generator saved execution state at
-            // INITIAL_YIELD, so set a pending resume record to trigger the
-            // suspended-state resume path instead of re-executing from the start.
-            if (!generatorState.hasPendingResumeRecord()) {
-                generatorState.setPendingResumeRecord(JSGeneratorState.ResumeKind.NEXT, value);
-            }
         }
 
         try {
@@ -150,7 +140,7 @@ public final class JSGenerator extends JSObject {
         }
     }
 
-    private JSObject nextIterator(JSValue value) {
+    private JSObject nextIterator() {
         if (done) {
             state = State.COMPLETED;
             return createIteratorResult(returnValue, true);
@@ -208,7 +198,6 @@ public final class JSGenerator extends JSObject {
             return suspendedResult(result);
         } catch (RuntimeException e) {
             state = State.COMPLETED;
-            done = true;
             generatorState.setCompleted(true);
             if (!throwing) {
                 throw e;
@@ -254,14 +243,7 @@ public final class JSGenerator extends JSObject {
      * Helper to create a generator from an array.
      */
     public static JSGenerator fromArray(JSContext context, JSArray array) {
-        final int[] index = {0};
-        return new JSGenerator(context, () -> {
-            if (index[0] < array.getLength()) {
-                JSValue value = array.get(index[0]++);
-                return JSIterator.IteratorResult.of(context, value);
-            }
-            return JSIterator.IteratorResult.done(context);
-        });
+        return new JSGenerator(context, JSIterator.arrayValues(context, array));
     }
 
     /**

@@ -18,20 +18,15 @@ package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.buffer.JSTypedArray;
-import com.caoccao.qjs4j.core.collection.JSMap;
-import com.caoccao.qjs4j.core.collection.JSSet;
+import com.caoccao.qjs4j.builtins.collection.MapPrototype;
+import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * Implementation of iterator-related prototype methods. Based on ES2020 iteration protocols.
  */
 public final class IteratorPrototype {
-    private static final List<PropertyKey> ITERATOR_RESULT_KEY_LIST = List.of(PropertyKey.VALUE, PropertyKey.DONE);
-    private static final PropertyKey[] ITERATOR_RESULT_KEYS = {PropertyKey.VALUE, PropertyKey.DONE};
 
     private IteratorPrototype() {
     }
@@ -240,7 +235,7 @@ public final class IteratorPrototype {
      * Iterator.prototype.every(predicate) Tests whether all elements satisfy the predicate.
      */
     public static JSValue every(JSContext context, JSValue thisArg, JSValue[] args) {
-        return iterateWithCallback(context, thisArg, args, PredicateOperation.EVERY);
+        return IteratorConsumer.EVERY.consume(context, thisArg, args);
     }
 
     /**
@@ -254,7 +249,7 @@ public final class IteratorPrototype {
      * Iterator.prototype.find(predicate) Returns the first element that satisfies the predicate.
      */
     public static JSValue find(JSContext context, JSValue thisArg, JSValue[] args) {
-        return iterateWithCallback(context, thisArg, args, PredicateOperation.FIND);
+        return IteratorConsumer.FIND.consume(context, thisArg, args);
     }
 
     /**
@@ -268,7 +263,7 @@ public final class IteratorPrototype {
      * Iterator.prototype.forEach(fn) Calls fn for each element.
      */
     public static JSValue forEach(JSContext context, JSValue thisArg, JSValue[] args) {
-        return iterateWithCallback(context, thisArg, args, PredicateOperation.FOR_EACH);
+        return IteratorConsumer.FOR_EACH.consume(context, thisArg, args);
     }
 
     /**
@@ -354,50 +349,6 @@ public final class IteratorPrototype {
         return false;
     }
 
-    private static JSValue iterateWithCallback(JSContext context, JSValue thisArg, JSValue[] args,
-            PredicateOperation operation) {
-        JSObject iteratorObject = requireObject(context, thisArg);
-        if (iteratorObject == null) {
-            return context.getPendingException();
-        }
-        JSFunction predicate = requireFunction(context, JSValue.argumentOrUndefined(args, 0));
-        if (predicate == null) {
-            closeIteratorIgnoringResult(context, iteratorObject);
-            return context.getPendingException();
-        }
-        JSValue nextMethod = iteratorObject.get(PropertyKey.NEXT);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        JSBoolean stopResult = operation == PredicateOperation.EVERY ? JSBoolean.FALSE : JSBoolean.TRUE;
-        long index = 0;
-        while (true) {
-            IteratorStep step = iteratorStep(context, iteratorObject, nextMethod);
-            if (step == null) {
-                return context.getPendingException();
-            }
-            if (step.done()) {
-                return operation == PredicateOperation.FIND || operation == PredicateOperation.FOR_EACH
-                        ? JSUndefined.INSTANCE
-                        : JSBoolean.valueOf(operation == PredicateOperation.EVERY);
-            }
-            JSValue result = callSafe(context, predicate, JSUndefined.INSTANCE,
-                    new JSValue[]{step.value(), JSNumber.of(index++)});
-            if (context.hasPendingException()) {
-                // A callback error takes precedence over any error from return().
-                closeIteratorIgnoringResult(context, iteratorObject);
-                return context.getPendingException();
-            }
-            if (operation != PredicateOperation.FOR_EACH && JSTypeConversions.toBoolean(result) == stopResult) {
-                closeIterator(context, iteratorObject);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
-                }
-                return operation == PredicateOperation.FIND ? step.value() : stopResult;
-            }
-        }
-    }
-
     static JSObject iteratorResult(JSContext context, JSValue value, boolean done) {
         JSValue actualValue = value != null ? value : JSUndefined.INSTANCE;
         JSValue doneValue = JSBoolean.valueOf(done);
@@ -423,7 +374,7 @@ public final class IteratorPrototype {
         }
         boolean isDone = JSTypeConversions.toBoolean(doneValue).isBooleanTrue();
         if (isDone) {
-            return new IteratorStep(JSUndefined.INSTANCE, true);
+            return IteratorStep.DONE;
         }
         JSValue value = resultObject.get(PropertyKey.VALUE);
         if (context.hasPendingException()) {
@@ -446,33 +397,21 @@ public final class IteratorPrototype {
      * Map.prototype.entries() - returns iterator Returns an iterator of [key, value] pairs.
      */
     public static JSValue mapEntriesIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.entries called on non-Map");
-        }
-
-        return JSIterator.mapEntriesIterator(context, map);
+        return MapPrototype.entries(context, thisArg, args);
     }
 
     /**
      * Map.prototype.keys() - returns iterator Returns an iterator of keys.
      */
     public static JSValue mapKeysIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.keys called on non-Map");
-        }
-
-        return JSIterator.mapKeysIterator(context, map);
+        return MapPrototype.keys(context, thisArg, args);
     }
 
     /**
      * Map.prototype.values() - returns iterator Returns an iterator of values.
      */
     public static JSValue mapValuesIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.values called on non-Map");
-        }
-
-        return JSIterator.mapValuesIterator(context, map);
+        return MapPrototype.values(context, thisArg, args);
     }
 
     /**
@@ -490,53 +429,15 @@ public final class IteratorPrototype {
      * Iterator.prototype.reduce(reducer, initialValue) Reduces the iterator to a single value.
      */
     public static JSValue reduce(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSObject iteratorObject = requireObject(context, thisArg);
-        if (iteratorObject == null) {
-            return context.getPendingException();
-        }
-        JSFunction reducer = requireFunction(context, JSValue.argumentOrUndefined(args, 0));
-        if (reducer == null) {
-            closeIteratorIgnoringResult(context, iteratorObject);
-            return context.getPendingException();
-        }
-        JSValue nextMethod = iteratorObject.get(PropertyKey.NEXT);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
+        return IteratorConsumer.REDUCE.consume(context, thisArg, args);
+    }
 
-        long index;
-        JSValue accumulator;
-        if (args.length > 1) {
-            accumulator = args[1];
-            index = 0;
-        } else {
-            IteratorStep firstStep = iteratorStep(context, iteratorObject, nextMethod);
-            if (firstStep == null) {
-                return context.getPendingException();
-            }
-            if (firstStep.done()) {
-                return context.throwTypeError("empty iterator");
-            }
-            accumulator = firstStep.value();
-            index = 1;
+    static JSFunction requireCallback(JSContext context, JSObject iterator, JSValue[] args) {
+        JSFunction callback = requireFunction(context, JSValue.argumentOrUndefined(args, 0));
+        if (callback == null) {
+            closeIteratorIgnoringResult(context, iterator);
         }
-
-        while (true) {
-            IteratorStep step = iteratorStep(context, iteratorObject, nextMethod);
-            if (step == null) {
-                return context.getPendingException();
-            }
-            if (step.done()) {
-                return accumulator;
-            }
-            JSValue reduced = callSafe(context, reducer, JSUndefined.INSTANCE,
-                    new JSValue[]{accumulator, step.value(), JSNumber.of(index++),});
-            if (context.hasPendingException()) {
-                closeIteratorIgnoringResult(context, iteratorObject);
-                return context.getPendingException();
-            }
-            accumulator = reduced;
-        }
+        return callback;
     }
 
     static JSFunction requireFunction(JSContext context, JSValue value) {
@@ -557,35 +458,28 @@ public final class IteratorPrototype {
      * Set.prototype.entries() - returns iterator Returns an iterator of [value, value] pairs.
      */
     public static JSValue setEntriesIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype.entries called on non-Set");
-        }
-        return JSIterator.setEntriesIterator(context, set);
+        return SetPrototype.entries(context, thisArg, args);
     }
 
     /**
      * Set.prototype.keys() - returns iterator In Set, keys() is the same as values().
      */
     public static JSValue setKeysIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setValuesIterator(context, thisArg, args);
+        return SetPrototype.keys(context, thisArg, args);
     }
 
     /**
      * Set.prototype.values() - returns iterator Returns an iterator of values.
      */
     public static JSValue setValuesIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype.values called on non-Set");
-        }
-
-        return JSIterator.setValuesIterator(context, set);
+        return SetPrototype.values(context, thisArg, args);
     }
 
     /**
      * Iterator.prototype.some(predicate) Tests whether any element satisfies the predicate.
      */
     public static JSValue some(JSContext context, JSValue thisArg, JSValue[] args) {
-        return iterateWithCallback(context, thisArg, args, PredicateOperation.SOME);
+        return IteratorConsumer.SOME.consume(context, thisArg, args);
     }
 
     /**
@@ -629,26 +523,7 @@ public final class IteratorPrototype {
      * Iterator.prototype.toArray() Converts the iterator to an array.
      */
     public static JSValue toArray(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSObject iteratorObject = requireObject(context, thisArg);
-        if (iteratorObject == null) {
-            return context.getPendingException();
-        }
-        JSValue nextMethod = iteratorObject.get(PropertyKey.NEXT);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-
-        JSArray result = context.createJSArray();
-        while (true) {
-            IteratorStep step = iteratorStep(context, iteratorObject, nextMethod);
-            if (step == null) {
-                return context.getPendingException();
-            }
-            if (step.done()) {
-                return result;
-            }
-            result.push(step.value());
-        }
+        return IteratorConsumer.TO_ARRAY.consume(context, thisArg, args);
     }
 
     public static JSValue wrapOrHelperNext(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -695,152 +570,7 @@ public final class IteratorPrototype {
     }
 
     record IteratorStep(JSValue value, boolean done) {
-    }
-
-    /**
-     * Specialized CreateIteratorResultObject for iterator helper hot paths. It lazily materializes to a normal object
-     * when mutated.
-     */
-    private static final class JSIteratorResultObject extends JSObject {
-        private JSValue doneValue;
-        private boolean pristine;
-        private JSValue valueValue;
-
-        private JSIteratorResultObject(JSContext context, JSValue valueValue, JSValue doneValue) {
-            super(context);
-            this.valueValue = valueValue;
-            this.doneValue = doneValue;
-            this.pristine = true;
-        }
-
-        @Override
-        public boolean defineProperty(PropertyKey key, PropertyDescriptor descriptor) {
-            materialize();
-            return super.defineProperty(key, descriptor);
-        }
-
-        @Override
-        public boolean delete(PropertyKey key, boolean throwOnFailure) {
-            materialize();
-            return super.delete(key, throwOnFailure);
-        }
-
-        @Override
-        public boolean delete(String propertyName) {
-            materialize();
-            return super.delete(propertyName);
-        }
-
-        @Override
-        public PropertyKey[] enumerableKeys() {
-            if (pristine) {
-                return ITERATOR_RESULT_KEYS.clone();
-            }
-            return super.enumerableKeys();
-        }
-
-        @Override
-        public JSValue get(PropertyKey key) {
-            if (pristine) {
-                if (PropertyKey.VALUE.equals(key)) {
-                    return valueValue;
-                }
-                if (PropertyKey.DONE.equals(key)) {
-                    return doneValue;
-                }
-            }
-            return super.get(key);
-        }
-
-        @Override
-        public JSValue get(PropertyKey key, JSValue receiver) {
-            if (pristine) {
-                if (PropertyKey.VALUE.equals(key)) {
-                    return valueValue;
-                }
-                if (PropertyKey.DONE.equals(key)) {
-                    return doneValue;
-                }
-            }
-            return super.get(key, receiver);
-        }
-
-        @Override
-        protected PropertyDescriptor getOwnPropertyDescriptorRaw(PropertyKey key) {
-            if (pristine) {
-                if (PropertyKey.VALUE.equals(key)) {
-                    return PropertyDescriptor.defaultData(valueValue);
-                }
-                if (PropertyKey.DONE.equals(key)) {
-                    return PropertyDescriptor.defaultData(doneValue);
-                }
-                return null;
-            }
-            return super.getOwnPropertyDescriptorRaw(key);
-        }
-
-        @Override
-        public List<PropertyKey> getOwnPropertyKeys() {
-            if (pristine) {
-                return ITERATOR_RESULT_KEY_LIST;
-            }
-            return super.getOwnPropertyKeys();
-        }
-
-        @Override
-        public boolean hasOwnProperty(PropertyKey key) {
-            if (pristine && (PropertyKey.VALUE.equals(key) || PropertyKey.DONE.equals(key))) {
-                return true;
-            }
-            return super.hasOwnProperty(key);
-        }
-
-        @Override
-        public boolean hasOwnProperty(String propertyName) {
-            if (pristine && ("value".equals(propertyName) || "done".equals(propertyName))) {
-                return true;
-            }
-            return super.hasOwnProperty(propertyName);
-        }
-
-        private void materialize() {
-            if (!pristine) {
-                return;
-            }
-            initProperties(ITERATOR_RESULT_KEYS.clone(), new PropertyDescriptor[]{
-                    PropertyDescriptor.defaultData(valueValue), PropertyDescriptor.defaultData(doneValue)},
-                    new JSValue[]{valueValue, doneValue});
-            pristine = false;
-            valueValue = JSUndefined.INSTANCE;
-            doneValue = JSUndefined.INSTANCE;
-        }
-
-        @Override
-        public PropertyKey[] ownPropertyKeys() {
-            if (pristine) {
-                return ITERATOR_RESULT_KEYS.clone();
-            }
-            return super.ownPropertyKeys();
-        }
-
-        @Override
-        public void set(int index, JSValue value) {
-            materialize();
-            super.set(index, value);
-        }
-
-        @Override
-        public void set(PropertyKey key, JSValue value) {
-            materialize();
-            super.set(key, value);
-        }
-
-        @Override
-        public void set(String propertyName, JSValue value) {
-            materialize();
-            super.set(propertyName, value);
-        }
-
+        static final IteratorStep DONE = new IteratorStep(JSUndefined.INSTANCE, true);
     }
 
     private static final class JSWrapOrHelperIteratorObject extends JSObject {
@@ -866,11 +596,5 @@ public final class IteratorPrototype {
         private void setInternalReturn(JSFunction internalReturn) {
             this.internalReturn = internalReturn;
         }
-    }
-    private enum PredicateOperation {
-        EVERY,
-        FIND,
-        FOR_EACH,
-        SOME
     }
 }

@@ -62,7 +62,7 @@ public final class ArrayPrototype {
      * array.
      */
     public static JSValue copyWithin(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayCopy.copyWithin(context, thisArg, args);
+        return ArrayMutation.copyWithin(context, thisArg, args);
     }
 
     /**
@@ -92,7 +92,7 @@ public final class ArrayPrototype {
      * to an end index with a static value.
      */
     public static JSValue fill(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayCopy.fill(context, thisArg, args);
+        return ArrayMutation.fill(context, thisArg, args);
     }
 
     /**
@@ -238,7 +238,7 @@ public final class ArrayPrototype {
      * Array.prototype.pop() Removes and returns the last element of an array.
      */
     public static JSValue pop(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayCopy.removeEndElement(context, thisArg, false);
+        return ArrayMutation.removeEndElement(context, thisArg, false);
     }
 
     /**
@@ -247,7 +247,7 @@ public final class ArrayPrototype {
      * @see <a href="https://tc39.es/ecma262/#sec-array.prototype.push">ECMAScript Array.prototype.push</a>
      */
     public static JSValue push(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayCopy.insertAtEnd(context, thisArg, args, false);
+        return ArrayMutation.insertAtEnd(context, thisArg, args, false);
     }
 
     /**
@@ -282,7 +282,7 @@ public final class ArrayPrototype {
      * Array.prototype.reverse() Reverses the elements of an array in place.
      */
     public static JSValue reverse(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayCopy.reverse(context, thisArg, args);
+        return ArrayMutation.reverse(context, thisArg, args);
     }
 
     private static JSValue searchIndex(JSContext context, JSValue thisArg, JSValue[] args, boolean fromEnd) {
@@ -294,7 +294,7 @@ public final class ArrayPrototype {
      * Array.prototype.shift() Removes and returns the first element of an array.
      */
     public static JSValue shift(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayCopy.removeEndElement(context, thisArg, true);
+        return ArrayMutation.removeEndElement(context, thisArg, true);
     }
 
     /**
@@ -397,7 +397,7 @@ public final class ArrayPrototype {
      * Array.prototype.unshift(...items) Adds elements to the beginning of an array.
      */
     public static JSValue unshift(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayCopy.insertAtEnd(context, thisArg, args, true);
+        return ArrayMutation.insertAtEnd(context, thisArg, args, true);
     }
 
     /**

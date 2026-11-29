@@ -21,7 +21,6 @@ import com.caoccao.qjs4j.core.error.JSError;
 import com.caoccao.qjs4j.core.error.JSRangeError;
 import com.caoccao.qjs4j.core.error.JSTypeError;
 import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 
 /** Array.fromAsync construction and its promise continuations. */
@@ -62,11 +61,11 @@ final class ArrayFromAsync {
         }
         try {
             JSValue value = source.get(PropertyKey.fromIndexString(index));
-            if (!rejectPending()) {
+            if (!promise.rejectPendingException(context)) {
                 await(value, "onValueResolve", "onValueReject", resolved -> {
                     if (mapper instanceof JSFunction function) {
                         JSValue mapped = ArrayFrom.map(context, function, mapThis, resolved, index);
-                        if (!rejectPending()) {
+                        if (!promise.rejectPendingException(context)) {
                             await(mapped, "onMapResolve", "onMapReject",
                                     result -> storeAndContinue(source, index, length, result));
                         }
@@ -94,7 +93,7 @@ final class ArrayFromAsync {
 
     private void fromIterator(JSAsyncIterator asyncIterator, JSValue constructor) {
         target = ArrayFrom.construct(context, constructor, JSValue.NO_ARGS, 0, "Array.fromAsync");
-        if (rejectPending()) {
+        if (promise.rejectPendingException(context)) {
             return;
         }
 
@@ -144,14 +143,6 @@ final class ArrayFromAsync {
 
     }
 
-    private boolean rejectPending() {
-        if (!context.hasPendingException()) {
-            return false;
-        }
-        promise.reject(context.takeExecutionException());
-        return true;
-    }
-
     private void start(JSValue constructor, JSValue arrayLike) {
         if (!(mapper instanceof JSUndefined) && !(mapper instanceof JSFunction)) {
             rejectWithError(promise, context, "TypeError",
@@ -167,17 +158,17 @@ final class ArrayFromAsync {
                     method = ArrayFrom.iteratorMethod(context, object, PropertyKey.SYMBOL_ITERATOR, object,
                             "Symbol.iterator is not a function");
                 }
-                if (rejectPending()) {
+                if (promise.rejectPendingException(context)) {
                     return;
                 }
                 if (method != null) {
                     JSValue iterator = method.call(context, arrayLike);
-                    if (rejectPending()) {
+                    if (promise.rejectPendingException(context)) {
                         return;
                     }
-                    JSAsyncIterator wrapped = wrapIterator(context, iterator, async);
+                    JSAsyncIterator wrapped = JSAsyncIterator.wrapIterator(context, iterator, async);
                     if (wrapped == null) {
-                        if (!rejectPending()) {
+                        if (!promise.rejectPendingException(context)) {
                             rejectWithError(promise, context, "TypeError",
                                     async
                                             ? "Result of Symbol.asyncIterator is not an async iterator"
@@ -190,11 +181,11 @@ final class ArrayFromAsync {
                 }
             }
             JSObject source = ArrayPrototype.toObjectChecked(context, arrayLike);
-            if (rejectPending()) {
+            if (promise.rejectPendingException(context)) {
                 return;
             }
             long length = ArrayPrototype.lengthOfArrayLike(context, source);
-            if (rejectPending()) {
+            if (promise.rejectPendingException(context)) {
                 return;
             }
             if (length > 0xFFFF_FFFFL) {
@@ -203,11 +194,11 @@ final class ArrayFromAsync {
             }
             target = ArrayFrom.construct(context, constructor, new JSValue[]{JSNumber.of(length)}, length,
                     "Array.fromAsync");
-            if (!rejectPending()) {
+            if (!promise.rejectPendingException(context)) {
                 arrayLikeStep(source, 0, (int) length);
             }
         } catch (Exception e) {
-            if (!rejectPending()) {
+            if (!promise.rejectPendingException(context)) {
                 rejectWithError(promise, context, "Error", e.getMessage() != null ? e.getMessage() : e.toString());
             }
         }
@@ -217,7 +208,7 @@ final class ArrayFromAsync {
         if (ArrayFrom.define(context, target, index, value)) {
             arrayLikeStep(source, index + 1, length);
         } else {
-            rejectPending();
+            promise.rejectPendingException(context);
         }
     }
 
@@ -295,17 +286,4 @@ final class ArrayFromAsync {
         return promise;
     }
 
-    private static JSAsyncIterator wrapIterator(JSContext context, JSValue value, boolean async) {
-        if (!(value instanceof JSObject object)) {
-            return null;
-        }
-        if (async) {
-            return object instanceof JSAsyncIterator iterator
-                    ? iterator
-                    : JSAsyncIterator.wrapAsAsyncIterator(object, context);
-        }
-        return object instanceof JSIterator iterator
-                ? JSAsyncIterator.fromIterator(iterator, context)
-                : JSAsyncIterator.wrapSyncAsAsyncIterator(object, context);
-    }
 }

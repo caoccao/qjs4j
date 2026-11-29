@@ -34,13 +34,16 @@ import java.util.List;
  */
 public final class JSPromise extends JSObject {
     public static final String NAME = "Promise";
-    private final List<ReactionRecord> fulfillReactions;
+    // A pending promise usually has at most one observer. Grow the lists only for additional reactions.
+    private ReactionRecord firstFulfill;
+    private ReactionRecord firstReject;
     /**
      * {@code [[PromiseIsHandled]]}: whether a handler has ever been attached, which decides whether a rejection is
      * reported to the host as unhandled.
      */
     private boolean handled;
-    private final List<ReactionRecord> rejectReactions;
+    private List<ReactionRecord> moreFulfill;
+    private List<ReactionRecord> moreReject;
     private JSValue result;
     private PromiseState state;
 
@@ -51,9 +54,7 @@ public final class JSPromise extends JSObject {
         super(context);
         this.state = PromiseState.PENDING;
         this.result = JSUndefined.INSTANCE;
-        this.fulfillReactions = new ArrayList<>();
         this.handled = false;
-        this.rejectReactions = new ArrayList<>();
     }
 
     /**
@@ -63,11 +64,15 @@ public final class JSPromise extends JSObject {
         // PerformPromiseThen: attaching reactions is what handles a rejection.
         markHandled();
         if (state == PromiseState.PENDING) {
-            if (onFulfill != null) {
-                fulfillReactions.add(onFulfill);
+            if (firstFulfill == null) {
+                firstFulfill = onFulfill;
+            } else if (onFulfill != null) {
+                moreFulfill = appendReaction(moreFulfill, onFulfill);
             }
-            if (onReject != null) {
-                rejectReactions.add(onReject);
+            if (firstReject == null) {
+                firstReject = onReject;
+            } else if (onReject != null) {
+                moreReject = appendReaction(moreReject, onReject);
             }
         } else if (state == PromiseState.FULFILLED && onFulfill != null) {
             // Already fulfilled, trigger immediately
@@ -78,23 +83,16 @@ public final class JSPromise extends JSObject {
         }
     }
 
+    /** Forward settlement in a reaction job without resolving the value a second time. */
+    public void forwardTo(JSContext context, JSPromise target, String onFulfill, String onReject) {
+        observe(context, target.fulfillHandler(context, onFulfill), target.rejectHandler(context, onReject));
+    }
+
     /**
      * Fulfill the promise with a value. ES2020 25.6.1.4
      */
     public void fulfill(JSValue value) {
-        if (state != PromiseState.PENDING) {
-            return; // Promise already settled
-        }
-        state = PromiseState.FULFILLED;
-        result = value;
-        List<ReactionRecord> reactionsToTrigger = new ArrayList<>(fulfillReactions);
-        fulfillReactions.clear();
-        rejectReactions.clear();
-
-        // Trigger all fulfill reactions
-        for (ReactionRecord reaction : reactionsToTrigger) {
-            triggerReaction(reaction, value);
-        }
+        settle(PromiseState.FULFILLED, value);
     }
 
     public JSNativeFunction fulfillHandler(JSContext context, String name) {
@@ -154,24 +152,7 @@ public final class JSPromise extends JSObject {
      * Reject the promise with a reason. ES2020 25.6.1.7
      */
     public void reject(JSValue reason) {
-        if (state != PromiseState.PENDING) {
-            return; // Promise already settled
-        }
-        state = PromiseState.REJECTED;
-        result = reason;
-        List<ReactionRecord> reactionsToTrigger = new ArrayList<>(rejectReactions);
-        fulfillReactions.clear();
-        rejectReactions.clear();
-        boolean rejectedWithNoHandler = !handled;
-        // RejectPromise step 7: HostPromiseRejectionTracker(promise, "reject") when nothing handles it yet.
-        if (rejectedWithNoHandler) {
-            trackRejection(PromiseRejectEvent.PromiseRejectWithNoHandler);
-        }
-
-        // Trigger all reject reactions
-        for (ReactionRecord reaction : reactionsToTrigger) {
-            triggerReaction(reaction, reason);
-        }
+        settle(PromiseState.REJECTED, reason);
     }
 
     public JSNativeFunction rejectHandler(JSContext context, String name) {
@@ -179,6 +160,14 @@ public final class JSPromise extends JSObject {
             reject(JSValue.argumentOrUndefined(args, 0));
             return JSUndefined.INSTANCE;
         });
+    }
+
+    public boolean rejectPendingException(JSContext context) {
+        if (!context.hasPendingException()) {
+            return false;
+        }
+        reject(context.takeExecutionException());
+        return true;
     }
 
     private void rejectVmException(JSContext context, ResolveState state, JSVirtualMachineException exception,
@@ -288,6 +277,32 @@ public final class JSPromise extends JSObject {
         return new JSValue[]{resolve, reject};
     }
 
+    private void settle(PromiseState outcome, JSValue value) {
+        if (state != PromiseState.PENDING) {
+            return;
+        }
+        state = outcome;
+        result = value;
+        // Subsequent observers use the settled result directly, including a reentrant host rejection tracker.
+        ReactionRecord first = outcome == PromiseState.FULFILLED ? firstFulfill : firstReject;
+        List<ReactionRecord> remaining = outcome == PromiseState.FULFILLED ? moreFulfill : moreReject;
+        firstFulfill = null;
+        firstReject = null;
+        moreFulfill = null;
+        moreReject = null;
+        if (outcome == PromiseState.REJECTED && !handled) {
+            trackRejection(PromiseRejectEvent.PromiseRejectWithNoHandler);
+        }
+        if (first != null) {
+            triggerReaction(first, value);
+        }
+        if (remaining != null) {
+            for (ReactionRecord reaction : remaining) {
+                triggerReaction(reaction, value);
+            }
+        }
+    }
+
     @Override
     public String toString() {
         return "[object Promise]";
@@ -352,6 +367,14 @@ public final class JSPromise extends JSObject {
                 }
             }
         });
+    }
+
+    private static List<ReactionRecord> appendReaction(List<ReactionRecord> list, ReactionRecord reaction) {
+        if (list == null) {
+            list = new ArrayList<>();
+        }
+        list.add(reaction);
+        return list;
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

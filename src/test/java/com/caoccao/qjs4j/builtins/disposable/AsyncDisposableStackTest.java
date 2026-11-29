@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.disposable;
 
 import com.caoccao.qjs4j.BaseTest;
+import com.caoccao.qjs4j.core.JSBoolean;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSTypeConversions;
 import com.caoccao.qjs4j.core.JSValue;
@@ -63,6 +64,24 @@ public class AsyncDisposableStackTest extends BaseTest {
         settle(evalPromise("__stack.disposeAsync();"));
         settle(evalPromise("__stack.disposeAsync();"));
         assertThat(evalToString("__count();")).isEqualTo("1");
+    }
+
+    @Test
+    public void testManySynchronousDisposersRunInReverseOrder() {
+        JSPromise promise = evalPromise("""
+                (async () => {
+                    const stack = new AsyncDisposableStack();
+                    const seen = [];
+                    for (let i = 0; i < 16000; ++i) {
+                        stack.use({ [Symbol.dispose]() { seen.push(i); } });
+                    }
+                    await stack.disposeAsync();
+                    return seen.length === 16000 && seen.every((value, i) => value === 15999 - i);
+                })()
+                """);
+        settle(promise);
+        assertThat(promise.getState()).isEqualTo(JSPromise.PromiseState.FULFILLED);
+        assertThat(promise.getResult()).isEqualTo(JSBoolean.TRUE);
     }
 
     @Test

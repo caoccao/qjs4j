@@ -50,8 +50,7 @@ public final class AsyncIteratorPrototype {
         }
 
         JSValue returnMethodValue = iteratorObject.get(PropertyKey.RETURN);
-        if (context.hasPendingException()) {
-            resultPromise.reject(context.takeExecutionException());
+        if (resultPromise.rejectPendingException(context)) {
             return resultPromise;
         }
         if (returnMethodValue.isNullOrUndefined()) {
@@ -85,8 +84,7 @@ public final class AsyncIteratorPrototype {
             }
             return resultPromise;
         }
-        if (context.hasPendingException()) {
-            resultPromise.reject(context.takeExecutionException());
+        if (resultPromise.rejectPendingException(context)) {
             return resultPromise;
         }
 
@@ -103,15 +101,12 @@ public final class AsyncIteratorPrototype {
         JSPromise wrapperPromise = context.createJSPromise();
         if (value instanceof JSPromise promiseValue) {
             promiseValue.get(PropertyKey.CONSTRUCTOR);
-            if (context.hasPendingException()) {
-                wrapperPromise.reject(context.takeExecutionException());
+            if (wrapperPromise.rejectPendingException(context)) {
                 return wrapperPromise;
             }
         }
         wrapperPromise.resolve(context, value);
-        if (context.hasPendingException()) {
-            wrapperPromise.reject(context.takeExecutionException());
-        }
+        wrapperPromise.rejectPendingException(context);
         return wrapperPromise;
     }
 }

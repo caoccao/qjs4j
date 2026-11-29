@@ -41,9 +41,9 @@ public enum Opcode {
     /** args -> array (npop args not counted) */
     ARRAY_FROM(38, 3, -1, 1, OpcodeHandler::handleArrayFrom),
     /** val -> sent_val resume_kind (async generator delegation) */
-    ASYNC_YIELD_STAR(136, 1, 1, 2, IteratorOpcodes::handleAsyncYieldStar),
+    ASYNC_YIELD_STAR(136, 1, 1, 2, GeneratorOpcodes::handleAsyncYieldStar),
     /** promise -> resolved_val (await expression) */
-    AWAIT(137, 1, 1, 1, IteratorOpcodes::handleAwait),
+    AWAIT(137, 1, 1, 1, GeneratorOpcodes::handleAwait),
     /** func args -> ret (npop args not counted) */
     CALL(34, 3, -1, 1, CallOpcodes::handleCall),
     /** func new.target args -> ret (npop args not counted) */
@@ -87,7 +87,7 @@ public enum Opcode {
     /** obj key func -> obj (define method with computed name, u8 flags) */
     DEFINE_METHOD_COMPUTED(82, 2, 3, 1, ClassOpcodes::handleDefineMethodComputed),
     /** obj prop value -> obj */
-    DEFINE_PRIVATE_FIELD(66, 1, 3, 1, PropertyOpcodes::handleDefinePrivateField),
+    DEFINE_PRIVATE_FIELD(66, 1, 3, 1, ClassPropertyOpcodes::handleDefinePrivateField),
     /** obj prop -> bool (delete property) */
     DELETE(150, 1, 2, 1, PropertyOpcodes::handleDelete),
     /** -> bool (delete variable by atom name) */
@@ -163,13 +163,13 @@ public enum Opcode {
     /** -> val (get local, u8 index) */
     GET_LOC8(192, 2, 0, 1, BindingOpcodes::handleGetLoc),
     /** obj prop -> value */
-    GET_PRIVATE_FIELD(64, 1, 2, 1, PropertyOpcodes::handleGetPrivateField),
+    GET_PRIVATE_FIELD(64, 1, 2, 1, ClassPropertyOpcodes::handlePrivateField),
     /** obj prop -> obj prop val (get reference value) */
     GET_REF_VALUE(59, 1, 2, 3, BindingOpcodes::handleGetRefValue),
     /** obj -> super */
-    GET_SUPER(53, 1, 1, 1, PropertyOpcodes::handleGetSuper),
+    GET_SUPER(53, 1, 1, 1, ClassPropertyOpcodes::handleGetSuper),
     /** this obj prop -> value */
-    GET_SUPER_VALUE(71, 1, 3, 1, PropertyOpcodes::handleGetSuperValue),
+    GET_SUPER_VALUE(71, 1, 3, 1, ClassPropertyOpcodes::handleSuperValue),
     /** throw exception if variable does not exist -> val */
     GET_VAR(56, 5, 0, 1, BindingOpcodes::handleGetVar),
     /** -> val (get closure variable by u16 index) */
@@ -217,7 +217,7 @@ public enum Opcode {
     /** initialize constructor this object -> this */
     INIT_CTOR(44, 1, 0, 1, ClassOpcodes::handleInitCtor),
     /** suspend generator at start */
-    INITIAL_YIELD(133, 1, 0, 0, IteratorOpcodes::handleInitialYield),
+    INITIAL_YIELD(133, 1, 0, 0, GeneratorOpcodes::handleInitialYield),
     /** obj a -> a obj a (dup_x1) */
     INSERT2(21, 1, 2, 3, (op, ctx) -> StackOpcodes.insertTop(ctx, 2)),
     /** obj prop a -> a obj prop a (dup_x2) */
@@ -297,9 +297,9 @@ public enum Opcode {
     /** a b -> a**b */
     POW(157, 1, 2, 1, NumericOpcodes::handleNumericOperands),
     /** sym obj -> bool (private field existence check) */
-    PRIVATE_IN(175, 1, 2, 1, PropertyOpcodes::handlePrivateIn),
+    PRIVATE_IN(175, 1, 2, 1, ClassPropertyOpcodes::handlePrivateIn),
     /** push private symbol from atom -> sym */
-    PRIVATE_SYMBOL(5, 5, 0, 1, PropertyOpcodes::handlePrivateSymbol),
+    PRIVATE_SYMBOL(5, 5, 0, 1, ClassPropertyOpcodes::handlePrivateSymbol),
     /** -> 0 (push integer 0) */
     PUSH_0(179, 1, 0, 1, OpcodeHandler::pushSmallInteger),
     /** -> 1 (push integer 1) */
@@ -372,11 +372,11 @@ public enum Opcode {
     /** val -> (put local, u8 index) */
     PUT_LOC8(193, 2, 1, 0, BindingOpcodes::handlePutLoc),
     /** obj value prop -> */
-    PUT_PRIVATE_FIELD(65, 1, 3, 0, PropertyOpcodes::handlePutPrivateField),
+    PUT_PRIVATE_FIELD(65, 1, 3, 0, ClassPropertyOpcodes::handlePrivateField),
     /** obj prop val -> (put reference value) */
     PUT_REF_VALUE(60, 1, 3, 0, BindingOpcodes::handlePutRefValue),
     /** this obj prop value -> */
-    PUT_SUPER_VALUE(72, 1, 4, 1, PropertyOpcodes::handlePutSuperValue),
+    PUT_SUPER_VALUE(72, 1, 4, 1, ClassPropertyOpcodes::handleSuperValue),
     /** val -> (store to variable) */
     PUT_VAR(57, 5, 1, 0, BindingOpcodes::handlePutVar),
     /** val -> (initialize global lexical variable) */
@@ -511,9 +511,9 @@ public enum Opcode {
     /** a b -> a^b (bitwise XOR) */
     XOR(172, 1, 2, 1, NumericOpcodes::bitwise),
     /** val -> sent_val resume_kind (yield value) */
-    YIELD(134, 1, 1, 2, IteratorOpcodes::handleYield),
+    YIELD(134, 1, 1, 2, GeneratorOpcodes::handleYield),
     /** val -> sent_val resume_kind (delegate to iterable) */
-    YIELD_STAR(135, 1, 1, 2, IteratorOpcodes::handleYieldStar);
+    YIELD_STAR(135, 1, 1, 2, GeneratorOpcodes::handleYieldStar);
 
     // Total: 244 opcodes
 

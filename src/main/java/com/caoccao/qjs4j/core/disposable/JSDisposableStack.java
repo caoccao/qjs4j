@@ -70,40 +70,6 @@ public final class JSDisposableStack extends JSDisposableStackBase {
                 "Cannot call DisposableStack.prototype." + operation + " on an already-disposed DisposableStack");
     }
 
-    private JSValue invokeDisposer(JSContext context, DisposeRecord record) {
-        try {
-            record.function().call(context, record.thisArg(), record.args());
-        } catch (JSException e) {
-            if (context.hasPendingException()) {
-                JSValue pending = context.takePendingException();
-                return pending;
-            }
-            return e.getErrorValue();
-        } catch (JSVirtualMachineException e) {
-            if (context.hasPendingException()) {
-                JSValue pending = context.takePendingException();
-                return pending;
-            }
-            if (e.getJsValue() != null) {
-                return e.getJsValue();
-            }
-            if (e.getJsError() != null) {
-                return e.getJsError();
-            }
-            JSValue error = context.throwError("Error during disposal: " + e.getMessage());
-            JSValue pending = context.takePendingException();
-            return pending != null ? pending : error;
-        }
-        // Anything else — a host defect, OutOfMemoryError, termination — is not a JavaScript error: it reaches the
-        // virtual machine, which reports it to the embedder uncatchably. It used to become an "Error during disposal"
-        // that the script could catch, and execution went on in a JVM that had just failed an allocation.
-        if (context.hasPendingException()) {
-            JSValue pending = context.takePendingException();
-            return pending;
-        }
-        return null;
-    }
-
     @Override
     public JSValue move(JSContext context) {
         if (disposed) {
@@ -137,5 +103,14 @@ public final class JSDisposableStack extends JSDisposableStackBase {
 
     public static JSObject create(JSContext context, JSValue... args) {
         return context.createJSDisposableStack();
+    }
+
+    private static JSValue invokeDisposer(JSContext context, DisposeRecord record) {
+        try {
+            record.invoke(context);
+            return context.takePendingException();
+        } catch (JSException | JSVirtualMachineException exception) {
+            return disposalError(context, exception, "Error during disposal: ");
+        }
     }
 }

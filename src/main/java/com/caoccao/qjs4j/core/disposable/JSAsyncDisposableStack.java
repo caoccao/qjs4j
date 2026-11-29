@@ -33,6 +33,26 @@ public final class JSAsyncDisposableStack extends JSDisposableStackBase {
         super(context);
     }
 
+    private void awaitDisposer(JSContext context, JSValue result, int nextIndex, JSValue error, JSPromise completion) {
+        JSPromise awaited = context.createJSPromise();
+        awaited.resolve(context, result);
+        awaited.observe(context, continuation(context, nextIndex, error, completion, false),
+                continuation(context, nextIndex, error, completion, true));
+    }
+
+    private JSNativeFunction continuation(JSContext context, int nextIndex, JSValue error, JSPromise completion,
+            boolean rejected) {
+        JSNativeFunction handler = new JSNativeFunction(context, "", 1, (child, receiver, args) -> {
+            JSValue nextError = rejected
+                    ? mergeDisposalError(child, JSValue.argumentOrUndefined(args, 0), error)
+                    : error;
+            disposeNextRecord(child, nextIndex, nextError, true, completion);
+            return JSUndefined.INSTANCE;
+        });
+        context.transferPrototype(handler, JSFunction.NAME);
+        return handler;
+    }
+
     public JSValue disposeAsync(JSContext context) {
         return disposeAsync(context, null);
     }
@@ -43,11 +63,7 @@ public final class JSAsyncDisposableStack extends JSDisposableStackBase {
         JSValue initialError = completionError == null ? context.takePendingException() : completionError;
 
         if (disposed) {
-            if (initialError != null) {
-                promise.reject(initialError);
-            } else {
-                promise.fulfill(JSUndefined.INSTANCE);
-            }
+            settleCompletion(promise, initialError);
             return promise;
         }
         disposed = true;
@@ -68,78 +84,41 @@ public final class JSAsyncDisposableStack extends JSDisposableStackBase {
 
     private void disposeNextRecord(JSContext context, int index, JSValue accumulatedError, boolean hasAwaited,
             JSPromise completionPromise) {
-        if (index < 0) {
-            disposeRecords.clear();
-            if (needsAwait && !hasAwaited) {
-                // Per spec: If needsAwait is true and hasAwaited is false, Perform ! Await(undefined).
-                JSPromise awaitPromise = context.createJSPromise();
-                awaitPromise.resolve(context, JSUndefined.INSTANCE);
-                JSNativeFunction finish = new JSNativeFunction(context, "", 1, (childContext, thisArg, args) -> {
-                    settleCompletion(completionPromise, accumulatedError);
-                    return JSUndefined.INSTANCE;
-                });
-                context.transferPrototype(finish, JSFunction.NAME);
-                awaitPromise.observe(context, finish, finish);
+        while (index >= 0) {
+            DisposeRecord record = disposeRecords.get(index--);
+            JSValue result = JSUndefined.INSTANCE;
+            JSValue error;
+            try {
+                result = record.invoke(context);
+                error = context.takePendingException();
+            } catch (JSException | JSVirtualMachineException exception) {
+                error = disposalError(context, exception, "Error during async disposal: ");
+            }
+            if (error != null) {
+                accumulatedError = mergeDisposalError(context, error, accumulatedError);
+            } else if (record.awaitResult()) {
+                awaitDisposer(context, result, index, accumulatedError, completionPromise);
                 return;
             }
-            settleCompletion(completionPromise, accumulatedError);
-            return;
         }
-        DisposeRecord record = disposeRecords.get(index);
-        JSValue disposerResult = JSUndefined.INSTANCE;
-        JSValue currentError = null;
-        try {
-            disposerResult = record.function().call(context, record.thisArg(), record.args());
-        } catch (JSException e) {
-            if (context.hasPendingException()) {
-                currentError = context.takePendingException();
-            } else {
-                currentError = e.getErrorValue();
-            }
-        } catch (JSVirtualMachineException e) {
-            if (context.hasPendingException()) {
-                currentError = context.takePendingException();
-            } else if (e.getJsValue() != null) {
-                currentError = e.getJsValue();
-            } else if (e.getJsError() != null) {
-                currentError = e.getJsError();
-            } else {
-                JSValue error = context.throwError("Error during async disposal: " + e.getMessage());
-                JSValue pending = context.takePendingException();
-                currentError = pending != null ? pending : error;
-            }
-        }
-        // Anything else — a host defect, OutOfMemoryError, termination — is not a JavaScript error and reaches the
-        // virtual machine, which reports it to the embedder uncatchably.
+        finishDisposal(context, accumulatedError, hasAwaited, completionPromise);
+    }
 
-        if (currentError == null && context.hasPendingException()) {
-            currentError = context.takePendingException();
-        }
-        JSValue nextAccumulatedError = mergeDisposalError(context, currentError, accumulatedError);
-        if (currentError != null) {
-            disposeNextRecord(context, index - 1, nextAccumulatedError, hasAwaited, completionPromise);
+    private void finishDisposal(JSContext context, JSValue error, boolean hasAwaited, JSPromise completionPromise) {
+        disposeRecords.clear();
+        if (needsAwait && !hasAwaited) {
+            // Per spec: If needsAwait is true and hasAwaited is false, Perform ! Await(undefined).
+            JSPromise awaitPromise = context.createJSPromise();
+            awaitPromise.resolve(context, JSUndefined.INSTANCE);
+            JSNativeFunction finish = new JSNativeFunction(context, "", 1, (childContext, thisArg, args) -> {
+                settleCompletion(completionPromise, error);
+                return JSUndefined.INSTANCE;
+            });
+            context.transferPrototype(finish, JSFunction.NAME);
+            awaitPromise.observe(context, finish, finish);
             return;
         }
-        if (!record.awaitResult()) {
-            disposeNextRecord(context, index - 1, nextAccumulatedError, hasAwaited, completionPromise);
-            return;
-        }
-        JSPromise awaitedResult = context.createJSPromise();
-        awaitedResult.resolve(context, disposerResult);
-        JSNativeFunction onFulfilled = new JSNativeFunction(context, "", 1, (childContext, thisArg, args) -> {
-            disposeNextRecord(childContext, index - 1, nextAccumulatedError, true, completionPromise);
-            return JSUndefined.INSTANCE;
-        });
-        JSNativeFunction onRejected = new JSNativeFunction(context, "", 1, (childContext, thisArg, args) -> {
-            JSValue rejectionValue = JSValue.argumentOrUndefined(args, 0);
-            JSValue mergedError = mergeDisposalError(childContext, rejectionValue, nextAccumulatedError);
-            disposeNextRecord(childContext, index - 1, mergedError, true, completionPromise);
-            return JSUndefined.INSTANCE;
-        });
-        context.transferPrototype(onFulfilled, JSFunction.NAME);
-        context.transferPrototype(onRejected, JSFunction.NAME);
-        awaitedResult.observe(context, onFulfilled, onRejected);
-
+        settleCompletion(completionPromise, error);
     }
 
     @Override
@@ -169,18 +148,14 @@ public final class JSAsyncDisposableStack extends JSDisposableStackBase {
         }
 
         JSValue disposeMethodValue = objectValue.get(PropertyKey.SYMBOL_ASYNC_DISPOSE);
-        JSFunction disposeMethod;
-        if (disposeMethodValue instanceof JSFunction asyncDisposeMethod) {
-            disposeMethod = asyncDisposeMethod;
-            disposeRecords.add(new DisposeRecord(disposeMethod, objectValue, JSValue.NO_ARGS, true));
-        } else {
+        boolean awaitResult = disposeMethodValue instanceof JSFunction;
+        if (!awaitResult) {
             disposeMethodValue = objectValue.get(PropertyKey.SYMBOL_DISPOSE);
-            if (!(disposeMethodValue instanceof JSFunction syncDisposeMethod)) {
-                return context.throwTypeError("Object is not async disposable");
-            }
-            disposeMethod = syncDisposeMethod;
-            disposeRecords.add(new DisposeRecord(disposeMethod, objectValue, JSValue.NO_ARGS, false));
         }
+        if (!(disposeMethodValue instanceof JSFunction function)) {
+            return context.throwTypeError("Object is not async disposable");
+        }
+        disposeRecords.add(new DisposeRecord(function, objectValue, JSValue.NO_ARGS, awaitResult));
         return value;
     }
 

@@ -113,11 +113,7 @@ public class JSAsyncIterator extends JSObject {
 
     public static JSPromise awaitIteratorValue(JSContext context, JSPromise promise) {
         JSPromise resultPromise = context.createJSPromise();
-        JSNativeFunction onFulfilled = new JSNativeFunction(context, "onFulfilled", 1, (ctx, receiver, args) -> {
-            JSValue value = JSValue.argumentOrUndefined(args, 0);
-            resultPromise.fulfill(JSIteratorHelper.createResult(ctx, value, false));
-            return JSUndefined.INSTANCE;
-        });
+        JSNativeFunction onFulfilled = resultHandler(context, "onFulfilled", resultPromise, false);
         promise.addReactions(new JSPromise.ReactionRecord(onFulfilled, resultPromise, context),
                 new JSPromise.ReactionRecord(resultPromise.rejectHandler(context, "onRejected"), resultPromise,
                         context));
@@ -222,22 +218,14 @@ public class JSAsyncIterator extends JSObject {
      * @return A promise that resolves when iteration is complete
      */
     public static JSPromise forAwaitOf(JSContext context, JSValue iterable, AsyncIterationCallback callback) {
-        JSPromise completionPromise = context.createJSPromise();
-
-        // Get async iterator
         JSAsyncIterator iterator = getAsyncIterator(iterable, context);
-        if (iterator == null) {
-            JSObject error = context.createJSObject();
-            error.set(PropertyKey.NAME, new JSString("TypeError"));
-            error.set(PropertyKey.MESSAGE, new JSString("Object is not async iterable"));
-            completionPromise.reject(error);
-            return completionPromise;
+        if (iterator != null) {
+            return forAwaitOfIterator(context, iterator, callback);
         }
-
-        // Start iteration
-        iterateNext(iterator, callback, context, completionPromise);
-
-        return completionPromise;
+        JSObject error = context.createJSObject();
+        error.set(PropertyKey.NAME, new JSString("TypeError"));
+        error.set(PropertyKey.MESSAGE, new JSString("Object is not async iterable"));
+        return createRejectedPromise(context, error);
     }
 
     /**
@@ -245,9 +233,7 @@ public class JSAsyncIterator extends JSObject {
      */
     public static JSPromise forAwaitOfIterator(JSContext context, JSAsyncIterator iterator,
             AsyncIterationCallback callback) {
-        JSPromise completionPromise = context.createJSPromise();
-        iterateNext(iterator, callback, context, completionPromise);
-        return completionPromise;
+        return new AsyncIteratorLoop(context, iterator, callback).start();
     }
 
     /**
@@ -306,7 +292,7 @@ public class JSAsyncIterator extends JSObject {
      * @return An async iterator
      */
     public static JSAsyncIterator fromIterator(JSIterator iterator, JSContext context) {
-        JSAsyncIterator asyncIter = new JSAsyncIterator(() -> {
+        return wrap(context, iterator, () -> {
             // Per ES spec: IfAbruptRejectPromise - catch sync iterator next() exceptions
             JSObject result;
             try {
@@ -321,9 +307,7 @@ public class JSAsyncIterator extends JSObject {
             JSValue doneValue = result.get("done");
             boolean done = doneValue instanceof JSBoolean && ((JSBoolean) doneValue).value();
             return createAsyncFromSyncResultPromise(context, value, done);
-        }, context);
-        asyncIter.setUnderlyingIterator(iterator);
-        return asyncIter;
+        });
     }
 
     /**
@@ -363,42 +347,11 @@ public class JSAsyncIterator extends JSObject {
      * @return An async iterator, or null if not iterable
      */
     public static JSAsyncIterator getAsyncIterator(JSValue iterable, JSContext context) {
-        if (!(iterable instanceof JSObject obj)) {
+        if (!(iterable instanceof JSObject object)) {
             return null;
         }
-
-        // First, try Symbol.asyncIterator
-        JSValue asyncIteratorMethod = obj.get(PropertyKey.SYMBOL_ASYNC_ITERATOR);
-
-        if (asyncIteratorMethod instanceof JSFunction asyncIterFunc) {
-            JSValue result = asyncIterFunc.call(context, iterable);
-            if (result instanceof JSAsyncIterator asyncIter) {
-                return asyncIter;
-            }
-            // Accept any JSObject with next() as an async iterator (e.g., JSAsyncGenerator)
-            if (result instanceof JSObject iterObj) {
-                JSAsyncIterator wrapped = wrapAsAsyncIterator(iterObj, context);
-                if (wrapped != null) {
-                    return wrapped;
-                }
-            }
-        }
-
-        // Fall back to Symbol.iterator (sync iterator)
-        JSValue iteratorMethod = obj.get(PropertyKey.SYMBOL_ITERATOR);
-
-        if (iteratorMethod instanceof JSFunction iterFunc) {
-            JSValue result = iterFunc.call(context, iterable);
-            if (result instanceof JSIterator syncIter) {
-                return fromIterator(syncIter, context);
-            }
-            // Accept any JSObject with next() as a sync iterator, wrap as async
-            if (result instanceof JSObject iterObj) {
-                return wrapSyncAsAsyncIterator(iterObj, context);
-            }
-        }
-
-        return null;
+        JSAsyncIterator iterator = open(context, object, true);
+        return iterator != null ? iterator : open(context, object, false);
     }
 
     /**
@@ -409,84 +362,15 @@ public class JSAsyncIterator extends JSObject {
      * @return True if the value has Symbol.asyncIterator or Symbol.iterator
      */
     public static boolean isAsyncIterable(JSValue value) {
-        if (!(value instanceof JSObject obj)) {
-            return false;
-        }
-
-        // Check for Symbol.asyncIterator
-        PropertyKey asyncIteratorKey = PropertyKey.SYMBOL_ASYNC_ITERATOR;
-        JSValue asyncIteratorMethod = obj.get(asyncIteratorKey);
-        if (asyncIteratorMethod instanceof JSFunction) {
-            return true;
-        }
-
-        // Check for Symbol.iterator (can be converted to async)
-        PropertyKey iteratorKey = PropertyKey.SYMBOL_ITERATOR;
-        JSValue iteratorMethod = obj.get(iteratorKey);
-        return iteratorMethod instanceof JSFunction;
+        return value instanceof JSObject object && (object.get(PropertyKey.SYMBOL_ASYNC_ITERATOR) instanceof JSFunction
+                || object.get(PropertyKey.SYMBOL_ITERATOR) instanceof JSFunction);
     }
 
-    /**
-     * Internal helper to iterate to the next value. Uses continuation-passing style to avoid deep recursion.
-     */
-    private static void iterateNext(JSAsyncIterator iterator, AsyncIterationCallback callback, JSContext context,
-            JSPromise completionPromise) {
-        // Get next promise
-        JSPromise nextPromise = iterator.next();
-
-        // When next promise resolves, process the result
-        nextPromise.observe(context,
-                new JSNativeFunction(context, "onNextFulfilled", 1, (childContext, thisArg, args) -> {
-                    JSValue result = JSValue.argumentOrUndefined(args, 0);
-
-                    if (!(result instanceof JSObject resultObj)) {
-                        completionPromise.reject(new JSString("Iterator result is not an object"));
-                        return JSUndefined.INSTANCE;
-                    }
-
-                    // Check if done
-                    JSValue doneValue = resultObj.get("done");
-                    boolean done = JSTypeConversions.toBoolean(doneValue) == JSBoolean.TRUE;
-
-                    if (done) {
-                        // Iteration complete
-                        completionPromise.fulfill(JSUndefined.INSTANCE);
-                        return JSUndefined.INSTANCE;
-                    }
-
-                    // Get value and process it
-                    JSValue value = resultObj.get(PropertyKey.VALUE);
-                    JSPromise processingPromise = callback.iterate(value);
-
-                    // When processing completes, continue to next iteration
-                    processingPromise.observe(childContext,
-                            new JSNativeFunction(context, "onProcessed", 1, (innerContext, innerThisArg, innerArgs) -> {
-                                // Continue iteration
-                                iterateNext(iterator, callback, childContext, completionPromise);
-                                return JSUndefined.INSTANCE;
-                            }), completionPromise.rejectHandler(context, "onProcessError"));
-
-                    return JSUndefined.INSTANCE;
-                }), new JSNativeFunction(context, "onNextRejected", 1, (childContext, thisArg, args) -> {
-                    // If next() fails, reject completion promise
-                    JSValue error = JSValue.argumentOrUndefined(args, 0);
-                    JSPromise closePromise = iterator.close();
-                    if (closePromise == null) {
-                        completionPromise.reject(error);
-                        return JSUndefined.INSTANCE;
-                    }
-                    closePromise.observe(childContext, new JSNativeFunction(context, "onCloseResolve", 1,
-                            (innerContext, innerThisArg, innerArgs) -> {
-                                completionPromise.reject(error);
-                                return JSUndefined.INSTANCE;
-                            }), new JSNativeFunction(context, "onCloseReject", 1,
-                                    (innerContext, innerThisArg, innerArgs) -> {
-                                        // Preserve the original next() rejection reason.
-                                        completionPromise.reject(error);
-                                        return JSUndefined.INSTANCE;
-                                    }));
-                    return JSUndefined.INSTANCE;
-                }));
+    private static JSAsyncIterator open(JSContext context, JSObject object, boolean async) {
+        JSValue method = object.get(async ? PropertyKey.SYMBOL_ASYNC_ITERATOR : PropertyKey.SYMBOL_ITERATOR);
+        return method instanceof JSFunction function
+                ? wrapIterator(context, function.call(context, object), async)
+                : null;
     }
 
     static JSPromise rejectPendingException(JSContext context) {
@@ -497,6 +381,14 @@ public class JSAsyncIterator extends JSObject {
         JSValue error = context.throwTypeError(message);
         context.clearAllPendingExceptions();
         return createRejectedPromise(context, error);
+    }
+
+    static JSNativeFunction resultHandler(JSContext context, String name, JSPromise promise, boolean done) {
+        return new JSNativeFunction(context, name, 1, (child, receiver, args) -> {
+            JSValue value = JSValue.argumentOrUndefined(args, 0);
+            promise.fulfill(JSIteratorHelper.createResult(context, value, done));
+            return JSUndefined.INSTANCE;
+        });
     }
 
     /**
@@ -529,6 +421,12 @@ public class JSAsyncIterator extends JSObject {
         return resultPromise;
     }
 
+    private static JSAsyncIterator wrap(JSContext context, JSObject iterator, AsyncIteratorFunction next) {
+        JSAsyncIterator wrapper = new JSAsyncIterator(next, context);
+        wrapper.setUnderlyingIterator(iterator);
+        return wrapper;
+    }
+
     /**
      * Wrap any JSObject that has a next() method as an async iterator. The next() method is expected to return a
      * Promise that resolves to {value, done}.
@@ -538,7 +436,7 @@ public class JSAsyncIterator extends JSObject {
         if (!(nextMethod instanceof JSFunction nextFunc)) {
             return null;
         }
-        JSAsyncIterator asyncIter = new JSAsyncIterator(() -> {
+        return wrap(context, iterObj, () -> {
             JSValue result = nextFunc.call(context, iterObj);
             if (result instanceof JSPromise promise) {
                 return promise;
@@ -547,9 +445,19 @@ public class JSAsyncIterator extends JSObject {
             JSPromise promise = context.createJSPromise();
             promise.fulfill(result);
             return promise;
-        }, context);
-        asyncIter.setUnderlyingIterator(iterObj);
-        return asyncIter;
+        });
+    }
+
+    public static JSAsyncIterator wrapIterator(JSContext context, JSValue value, boolean async) {
+        if (!(value instanceof JSObject object)) {
+            return null;
+        }
+        if (async) {
+            return object instanceof JSAsyncIterator iterator ? iterator : wrapAsAsyncIterator(object, context);
+        }
+        return object instanceof JSIterator iterator
+                ? fromIterator(iterator, context)
+                : wrapSyncAsAsyncIterator(object, context);
     }
 
     /**
@@ -560,7 +468,7 @@ public class JSAsyncIterator extends JSObject {
         if (!(nextMethod instanceof JSFunction nextFunc)) {
             return null;
         }
-        JSAsyncIterator asyncIter = new JSAsyncIterator(() -> {
+        return wrap(context, iterObj, () -> {
             // Per ES spec: IfAbruptRejectPromise - catch sync iterator next() exceptions
             JSValue result;
             try {
@@ -575,9 +483,7 @@ public class JSAsyncIterator extends JSObject {
                 return AsyncFromSyncIterator.continueNext(context, resultObj, null);
             }
             return createRejectedPromise(context, new JSString("Iterator result is not an object"));
-        }, context);
-        asyncIter.setUnderlyingIterator(iterObj);
-        return asyncIter;
+        });
     }
 
     /**

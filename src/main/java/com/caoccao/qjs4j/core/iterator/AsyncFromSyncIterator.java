@@ -125,13 +125,8 @@ final class AsyncFromSyncIterator {
         }
 
         JSPromise resultPromise = context.createJSPromise();
-        valueWrapperPromise.observe(context,
-                new JSNativeFunction(context, "onResolve", 1, (callbackContext, callbackThisArg, callbackArgs) -> {
-                    JSValue resolved = JSValue.argumentOrUndefined(callbackArgs, 0);
-                    JSObject result = JSIteratorHelper.createResult(context, resolved, done);
-                    resultPromise.fulfill(result);
-                    return JSUndefined.INSTANCE;
-                }), new JSNativeFunction(context, "onReject", 1, (callbackContext, callbackThisArg, callbackArgs) -> {
+        valueWrapperPromise.observe(context, JSAsyncIterator.resultHandler(context, "onResolve", resultPromise, done),
+                new JSNativeFunction(context, "onReject", 1, (callbackContext, callbackThisArg, callbackArgs) -> {
                     JSValue reason = JSValue.argumentOrUndefined(callbackArgs, 0);
                     if (!done) {
                         closeSyncIteratorAfterRejection(context, syncIterator);

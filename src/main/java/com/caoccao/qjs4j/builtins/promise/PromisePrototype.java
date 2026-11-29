@@ -142,37 +142,13 @@ public final class PromisePrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        PromiseConstructor.PromiseCapability promiseCapability = PromiseConstructor.newPromiseCapability(context,
-                constructor);
+        PromiseCapability promiseCapability = PromiseCapability.create(context, constructor);
         if (promiseCapability == null) {
             return JSUndefined.INSTANCE;
         }
 
-        JSFunction onFulfilled = null;
-        JSFunction onRejected = null;
-
-        if (args.length > 0 && args[0] instanceof JSFunction) {
-            onFulfilled = (JSFunction) args[0];
-        }
-
-        if (args.length > 1 && args[1] instanceof JSFunction) {
-            onRejected = (JSFunction) args[1];
-        }
-
-        JSPromise.ReactionRecord fulfillReaction;
-        JSPromise.ReactionRecord rejectReaction;
-        if (promiseCapability.promise() instanceof JSPromise chainedPromise) {
-            fulfillReaction = new JSPromise.ReactionRecord(onFulfilled, chainedPromise, context);
-            rejectReaction = new JSPromise.ReactionRecord(onRejected, chainedPromise, context);
-        } else {
-            fulfillReaction = new JSPromise.ReactionRecord(onFulfilled, context, promiseCapability.resolve(),
-                    promiseCapability.reject());
-            rejectReaction = new JSPromise.ReactionRecord(onRejected, context, promiseCapability.resolve(),
-                    promiseCapability.reject());
-        }
-
-        // Add reactions to the promise
-        promise.addReactions(fulfillReaction, rejectReaction);
+        promise.addReactions(promiseCapability.reaction(context, JSValue.argumentOrUndefined(args, 0)),
+                promiseCapability.reaction(context, JSValue.argumentOrUndefined(args, 1)));
 
         return promiseCapability.promise();
     }

@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 
 /** Callback iteration shared by Array and TypedArray. */
 enum ArrayIteration {
@@ -41,27 +40,25 @@ enum ArrayIteration {
         this.completion = completion;
     }
 
-    private JSValue iterate(JSContext context, JSObject object, JSTypedArray typedArray, long length, JSValue[] args) {
+    private JSValue iterate(JSContext context, ArrayLikeElements elements, JSValue[] args) {
         JSValue callback = args[0];
         JSValue callbackThis = JSValue.argumentOrUndefined(args, 1);
         boolean reverse = this == FIND_LAST || this == FIND_LAST_INDEX;
         long step = reverse ? -1 : 1;
+        long length = elements.length;
         long end = reverse ? -1 : length;
         boolean visitsHoles = visitsHoles();
         for (long i = reverse ? length - 1 : 0; i != end; i += step) {
             context.checkExecutionInterrupt();
-            JSValue element = typedArray != null
-                    ? typedArray.getElementOrUndefined(i)
-                    : visitsHoles
-                            ? ArrayPrototype.getElement(context, object, i)
-                            : ArrayLikeElements.getPresent(context, object, i);
+            JSValue element = visitsHoles ? elements.get(i) : elements.getPresent(i);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
             if (!visitsHoles && element == null) {
                 continue;
             }
-            JSValue result = ArrayLikeElements.callElement(context, callback, callbackThis, element, i, object);
+            JSValue result = ArrayLikeElements.callElement(context, callback, callbackThis, element, i,
+                    elements.object);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -81,14 +78,13 @@ enum ArrayIteration {
     }
 
     JSValue onArray(JSContext context, JSValue receiver, JSValue[] args) {
-        JSObject object = ArrayPrototype.requireArrayLike(context, receiver, methodName);
-        long length = ArrayLikeElements.callbackLength(context, object, args);
-        return length < 0 ? context.getPendingException() : iterate(context, object, null, length, args);
+        ArrayLikeElements elements = ArrayLikeElements.arrayCallback(context, receiver, args, methodName);
+        return elements == null ? context.getPendingException() : iterate(context, elements, args);
     }
 
     JSValue onTypedArray(JSContext context, JSValue receiver, JSValue[] args) {
-        JSTypedArray array = TypedArrayPrototype.toTypedArrayForCallback(context, receiver, args, typedArrayMethod);
-        return array == null ? context.getPendingException() : iterate(context, array, array, array.getLength(), args);
+        ArrayLikeElements elements = ArrayLikeElements.typedCallback(context, receiver, args, typedArrayMethod);
+        return elements == null ? context.getPendingException() : iterate(context, elements, args);
     }
 
     private boolean visitsHoles() {

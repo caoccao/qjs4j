@@ -71,9 +71,8 @@ final class IteratorHelpers {
             }
             count = limit;
         } else {
-            callback = requireFunction(context, JSValue.argumentOrUndefined(args, 0));
+            callback = requireCallback(context, iterator, args);
             if (callback == null) {
-                closeIteratorIgnoringResult(context, iterator);
                 return context.getPendingException();
             }
         }
@@ -134,8 +133,7 @@ final class IteratorHelpers {
     }
 
     private static final class ConcatCursor extends IteratorCursor {
-        JSObject currentIterator;
-        JSValue currentNextMethod;
+        IteratorRecord currentIterator;
         int sourceIndex;
         private final List<ConcatSource> sources;
 
@@ -157,15 +155,14 @@ final class IteratorHelpers {
                         done = true;
                         return context.throwTypeError("not an object");
                     }
-                    currentIterator = iteratorObject;
-                    currentNextMethod = iteratorObject.get(PropertyKey.NEXT);
-                    if (context.hasPendingException()) {
+                    currentIterator = IteratorRecord.capture(context, iteratorObject);
+                    if (currentIterator == null) {
                         done = true;
                         return context.getPendingException();
                     }
                 }
 
-                IteratorStep step = iteratorStep(context, currentIterator, currentNextMethod);
+                IteratorStep step = currentIterator.step(context);
                 if (step == null) {
                     done = true;
                     return context.getPendingException();
@@ -174,7 +171,6 @@ final class IteratorHelpers {
                     return iteratorResult(context, step.value(), false);
                 }
                 currentIterator = null;
-                currentNextMethod = JSUndefined.INSTANCE;
                 sourceIndex++;
             }
             done = true;
@@ -190,9 +186,8 @@ final class IteratorHelpers {
                 if (currentIterator == null) {
                     return completed(context);
                 }
-                JSValue returnMethod = currentIterator.get(PropertyKey.RETURN);
-                currentNextMethod = JSUndefined.INSTANCE;
-                JSObject iter = currentIterator;
+                JSValue returnMethod = currentIterator.iterator().get(PropertyKey.RETURN);
+                JSObject iter = currentIterator.iterator();
                 currentIterator = null;
                 return returnFromHelper(context, iter, returnMethod, ReturnMode.FORWARD);
             } finally {
@@ -211,8 +206,7 @@ final class IteratorHelpers {
 
     private static final class FlatMapCursor extends IteratorCursor {
         long index;
-        JSObject innerIterator;
-        JSValue innerNextMethod;
+        IteratorRecord innerIterator;
         private final JSObject iteratorObject;
         private final JSFunction mapper;
         private final JSValue nextMethod;
@@ -227,10 +221,10 @@ final class IteratorHelpers {
         JSValue advance(JSContext context) {
             while (true) {
                 if (innerIterator != null) {
-                    IteratorStep innerStep = iteratorStep(context, innerIterator, innerNextMethod);
+                    IteratorStep innerStep = innerIterator.step(context);
                     if (innerStep == null) {
                         done = true;
-                        closeIteratorIgnoringResult(context, innerIterator);
+                        closeIteratorIgnoringResult(context, innerIterator.iterator());
                         innerIterator = null;
                         closeIteratorIgnoringResult(context, iteratorObject);
                         return context.getPendingException();
@@ -239,7 +233,6 @@ final class IteratorHelpers {
                         return iteratorResult(context, innerStep.value(), false);
                     }
                     innerIterator = null;
-                    innerNextMethod = JSUndefined.INSTANCE;
                     continue;
                 }
 
@@ -282,9 +275,8 @@ final class IteratorHelpers {
                     mappedIteratorObject = jsObject;
                 }
 
-                innerIterator = mappedIteratorObject;
-                innerNextMethod = mappedIteratorObject.get(PropertyKey.NEXT);
-                if (context.hasPendingException()) {
+                innerIterator = IteratorRecord.capture(context, mappedIteratorObject);
+                if (innerIterator == null) {
                     return fail(context, null);
                 }
             }
@@ -297,9 +289,8 @@ final class IteratorHelpers {
             }
             done = true;
             if (innerIterator != null) {
-                closeIteratorIgnoringResult(context, innerIterator);
+                closeIteratorIgnoringResult(context, innerIterator.iterator());
                 innerIterator = null;
-                innerNextMethod = JSUndefined.INSTANCE;
             }
             return returnFromHelper(context, iteratorObject, iteratorObject.get(PropertyKey.RETURN), ReturnMode.SAFE);
         }

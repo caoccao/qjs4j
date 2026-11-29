@@ -107,14 +107,20 @@ public class JSIterator extends JSObject {
      * Create an array iterator.
      */
     public static JSIterator arrayIterator(JSContext context, JSArray array) {
-        final int[] index = {0};
-        return new JSIterator(context, () -> {
-            if (index[0] < array.getLength()) {
-                JSValue value = array.get(index[0]++);
-                return IteratorResult.of(context, value);
+        return new JSIterator(context, arrayValues(context, array), "Array Iterator", false);
+    }
+
+    static IteratorFunction arrayValues(JSContext context, JSArray array) {
+        return new IteratorFunction() {
+            private int index;
+
+            @Override
+            public IteratorResult next() {
+                return index < array.getLength()
+                        ? IteratorResult.of(context, array.get(index++))
+                        : IteratorResult.done(context);
             }
-            return IteratorResult.done(context);
-        }, "Array Iterator", false);
+        };
     }
 
     /**
@@ -158,16 +164,17 @@ public class JSIterator extends JSObject {
      * Create a Set entries iterator. Returns [value, value] pairs (Set uses value twice for consistency with Map).
      */
     public static JSIterator setEntriesIterator(JSContext context, JSSet set) {
-        final JSSet.IterationCursor cursor = set.createIterationCursor();
+        return setIterator(context, set, true);
+    }
+
+    private static JSIterator setIterator(JSContext context, JSSet set, boolean entries) {
+        JSSet.IterationCursor cursor = set.createIterationCursor();
         return new JSIterator(context, () -> {
             JSValue value = set.nextIterationValue(cursor);
-            if (value != null) {
-                JSArray pair = context.createJSArray();
-                pair.push(value);
-                pair.push(value); // In Set, both elements are the same value
-                return IteratorResult.of(context, pair);
+            if (value == null) {
+                return IteratorResult.done(context);
             }
-            return IteratorResult.done(context);
+            return IteratorResult.of(context, entries ? context.createJSArray(value, value) : value);
         }, "Set Iterator", false);
     }
 
@@ -175,14 +182,7 @@ public class JSIterator extends JSObject {
      * Create a Set values iterator.
      */
     public static JSIterator setValuesIterator(JSContext context, JSSet set) {
-        final JSSet.IterationCursor cursor = set.createIterationCursor();
-        return new JSIterator(context, () -> {
-            JSValue value = set.nextIterationValue(cursor);
-            if (value != null) {
-                return IteratorResult.of(context, value);
-            }
-            return IteratorResult.done(context);
-        }, "Set Iterator", false);
+        return setIterator(context, set, false);
     }
 
     /**

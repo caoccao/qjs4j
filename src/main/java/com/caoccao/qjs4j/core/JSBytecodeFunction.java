@@ -821,18 +821,16 @@ public final class JSBytecodeFunction extends JSFunction {
                 return;
             }
             asyncFunctionState.clearSuspendedExecutionState();
-            if (context.hasPendingException()) {
-                outerPromise.reject(context.takeExecutionException());
+            if (outerPromise.rejectPendingException(context)) {
                 return;
             }
             outerPromise.resolve(context, result);
         } catch (Exception e) {
             if (e instanceof JSVirtualMachineException vmException) {
-                if (context.hasPendingException()) {
-                    outerPromise.reject(context.takeExecutionException());
+                if (outerPromise.rejectPendingException(context)) {
                     return;
                 }
-                JSValue reason = vmException.getJsValue() != null ? vmException.getJsValue() : vmException.getJsError();
+                JSValue reason = vmException.getThrownValue();
                 if (reason != null) {
                     outerPromise.reject(reason);
                     return;

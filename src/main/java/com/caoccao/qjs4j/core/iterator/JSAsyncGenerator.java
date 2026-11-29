@@ -38,7 +38,6 @@ public final class JSAsyncGenerator extends JSObject {
     private final Queue<AsyncGeneratorRequest> requestQueue;
     private JSValue returnValue;
     private AsyncGeneratorState state;
-    private JSValue thrownValue;
 
     /**
      * Create a new async generator.
@@ -56,7 +55,6 @@ public final class JSAsyncGenerator extends JSObject {
         this.requestQueue = new ArrayDeque<>();
         this.drainScheduled = false;
         this.returnValue = JSUndefined.INSTANCE;
-        this.thrownValue = null;
 
         setPrototype(context.getAsyncGeneratorPrototype());
     }
@@ -78,31 +76,23 @@ public final class JSAsyncGenerator extends JSObject {
         }
     }
 
-    private JSPromise createIteratorResultFromResult(JSValue result) {
-        JSPromise promise = context.createJSPromise();
-        promise.fulfill(result);
-        return promise;
-    }
-
-    private JSObject createIteratorResultObject(JSValue value, boolean done) {
-        JSObject result = JSIteratorHelper.createResult(context, value, done);
-        return result;
-    }
-
-    /**
-     * Create an iterator result promise.
-     *
-     * @param value
-     *            The iterator value
-     * @param done
-     *            Whether iteration is complete
-     * @return A promise that resolves to {value, done}
-     */
-    private JSPromise createIteratorResultPromise(JSValue value, boolean done) {
-        JSPromise promise = context.createJSPromise();
-        JSObject result = JSIteratorHelper.createResult(context, value, done);
-        promise.fulfill(result);
-        return promise;
+    private void completeRequest(AsyncGeneratorRequest request) {
+        JSPromise target = request.promise();
+        switch (request.kind()) {
+            case THROW -> target.reject(request.value());
+            case NEXT -> target.fulfill(JSIteratorHelper.createResult(context, JSUndefined.INSTANCE, true));
+            case RETURN -> {
+                JSPromise completion = JSAsyncIterator.createAsyncFromSyncResultPromise(context, request.value(), true);
+                switch (completion.getState()) {
+                    case FULFILLED -> context.enqueueMicrotask(() -> target.fulfill(completion.getResult()));
+                    case REJECTED -> {
+                        completion.markHandled();
+                        context.enqueueMicrotask(() -> target.reject(completion.getResult()));
+                    }
+                    case PENDING -> completion.forwardTo(context, target, "onReturnResolve", "onReturnReject");
+                }
+            }
+        }
     }
 
     private void drainRequestQueue() {
@@ -130,9 +120,7 @@ public final class JSAsyncGenerator extends JSObject {
     private JSPromise enqueueRequest(AsyncGeneratorRequestKind kind, JSValue value) {
         JSPromise promise = context.createJSPromise();
         requestQueue.offer(new AsyncGeneratorRequest(kind, value, promise));
-        if (state == AsyncGeneratorState.COMPLETED) {
-            drainRequestQueue();
-        } else if (!drainScheduled) {
+        if (state == AsyncGeneratorState.COMPLETED || !drainScheduled) {
             drainRequestQueue();
         }
         if (context.hasPendingException()) {
@@ -142,56 +130,14 @@ public final class JSAsyncGenerator extends JSObject {
     }
 
     private void executeRequest(AsyncGeneratorRequest request) {
-        switch (request.kind()) {
-            case NEXT, THROW, RETURN -> executeRequestWithGeneratorFunction(request);
-        }
-    }
-
-    private void executeRequestWithGeneratorFunction(AsyncGeneratorRequest request) {
         boolean isThrow = request.kind() == AsyncGeneratorRequestKind.THROW;
         if (state == AsyncGeneratorState.COMPLETED) {
-            if (isThrow) {
-                request.promise().reject(request.value());
-            } else {
-                JSValue completedValue = request.kind() == AsyncGeneratorRequestKind.NEXT
-                        ? JSUndefined.INSTANCE
-                        : request.value();
-                if (request.kind() == AsyncGeneratorRequestKind.RETURN) {
-                    JSPromise completionPromise = JSAsyncIterator.createAsyncFromSyncResultPromise(context,
-                            completedValue, true);
-                    if (completionPromise.getState() == JSPromise.PromiseState.FULFILLED) {
-                        JSValue completionResult = completionPromise.getResult();
-                        context.enqueueMicrotask(() -> request.promise().fulfill(completionResult));
-                    } else if (completionPromise.getState() == JSPromise.PromiseState.REJECTED) {
-                        // Consumed directly rather than through a reaction, so record that it is handled.
-                        completionPromise.markHandled();
-                        JSValue completionError = completionPromise.getResult();
-                        context.enqueueMicrotask(() -> request.promise().reject(completionError));
-                    } else {
-                        completionPromise.observe(context,
-                                new JSNativeFunction(context, "onReturnResolve", 1, (childContext, thisArg, args) -> {
-                                    JSValue result = JSValue.argumentOrUndefined(args, 0);
-                                    request.promise().fulfill(result);
-                                    return JSUndefined.INSTANCE;
-                                }),
-                                new JSNativeFunction(context, "onReturnReject", 1, (childContext, thisArg, args) -> {
-                                    JSValue error = JSValue.argumentOrUndefined(args, 0);
-                                    request.promise().reject(error);
-                                    return JSUndefined.INSTANCE;
-                                }));
-                    }
-                } else {
-                    request.promise().fulfill(createIteratorResultObject(completedValue, true));
-                }
-            }
+            completeRequest(request);
             scheduleDrainRequestQueue();
             return;
         }
 
         state = AsyncGeneratorState.EXECUTING;
-        if (request.kind() == AsyncGeneratorRequestKind.THROW) {
-            thrownValue = request.value();
-        }
 
         try {
             // Store the request promise so the lambda's await handler can fulfill it directly,
