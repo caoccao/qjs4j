@@ -32,19 +32,13 @@ public final class LabeledStatement extends Statement {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = body != null && body.containsAwait();
-        }
-        return awaitInside;
+    protected List<VariableDeclarator> computeVarDeclarators() {
+        return body != null ? body.getVarDeclarators() : List.of();
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = body != null && body.containsYield();
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(body);
     }
 
     public Statement getBody() {
@@ -53,14 +47,6 @@ public final class LabeledStatement extends Statement {
 
     public Identifier getLabel() {
         return label;
-    }
-
-    @Override
-    public List<VariableDeclarator> getVarDeclarators() {
-        if (varDeclarators == null) {
-            varDeclarators = body != null ? body.getVarDeclarators() : List.of();
-        }
-        return varDeclarators;
     }
 
 }

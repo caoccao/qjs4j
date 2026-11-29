@@ -57,6 +57,14 @@ public class JSPrototypeChainWalkTest extends BaseJavetTest {
         return object;
     }
 
+    private JSObject cyclicPrototype() {
+        JSObject first = context.createJSObject();
+        JSObject second = context.createJSObject();
+        first.setPrototype(second);
+        second.setPrototype(first);
+        return first;
+    }
+
     @Test
     public void testArrayElementsAreVisibleThroughAPrototypeChain() {
         assertStringWithJavet("""
@@ -68,10 +76,7 @@ public class JSPrototypeChainWalkTest extends BaseJavetTest {
     @Test
     @Timeout(60)
     public void testCyclicPrototypeChainRaisesRangeErrorForGet() {
-        JSObject first = context.createJSObject();
-        JSObject second = context.createJSObject();
-        first.setPrototype(second);
-        second.setPrototype(first);
+        JSObject first = cyclicPrototype();
 
         assertThatThrownBy(() -> first.get(PropertyKey.fromString("missing"))).isInstanceOf(JSRangeErrorException.class)
                 .hasMessageContaining("Cyclic prototype chain");
@@ -82,10 +87,7 @@ public class JSPrototypeChainWalkTest extends BaseJavetTest {
     public void testCyclicPrototypeChainRaisesRangeErrorForHas() {
         // setPrototype is the raw embedder API and does not run the cycle check, so a cycle is
         // reachable. It used to recurse until the Java stack was exhausted.
-        JSObject first = context.createJSObject();
-        JSObject second = context.createJSObject();
-        first.setPrototype(second);
-        second.setPrototype(first);
+        JSObject first = cyclicPrototype();
 
         assertThatThrownBy(() -> first.has(PropertyKey.fromString("missing"))).isInstanceOf(JSRangeErrorException.class)
                 .hasMessageContaining("Cyclic prototype chain");

@@ -30,35 +30,8 @@ public final class ArrayExpression extends Expression {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-            if (elements != null) {
-                for (Expression element : elements) {
-                    if (element != null && element.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-            if (elements != null) {
-                for (Expression element : elements) {
-                    if (element != null && element.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(elements);
     }
 
     public List<Expression> getElements() {

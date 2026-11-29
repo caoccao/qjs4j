@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.util.*;
@@ -350,7 +351,7 @@ public final class JSArray extends JSObject {
         }
 
         if (sealed || frozen) {
-            PropertyKey stringKey = key.isString() ? key : PropertyKey.fromString(Long.toString(index));
+            PropertyKey stringKey = key.isString() ? key : PropertyKey.fromIndexString(index);
             return super.delete(stringKey, throwOnFailure);
         }
 
@@ -445,32 +446,8 @@ public final class JSArray extends JSObject {
             return JSUndefined.INSTANCE;
         }
 
-        // Own indexed elements cannot exist at or above length, but inherited
-        // numeric properties must still be observable through prototype lookup.
-        if (index < length && index <= Integer.MAX_VALUE) {
-            int intIndex = (int) index;
-
-            // Try dense array first
-            JSValue denseValue = denseValue(intIndex);
-            if (denseValue != null) {
-                return denseValue;
-            }
-
-            // Check sparse storage
-            if (sparseProperties != null) {
-                JSValue value = sparseProperties.get(intIndex);
-                if (value != null) {
-                    return value;
-                }
-            }
-        }
-
-        JSValue value = super.get(PropertyKey.fromString(Long.toString(index)));
-        if (!(value instanceof JSUndefined)) {
-            return value;
-        }
-
-        return JSUndefined.INSTANCE;
+        JSValue value = storedElement(index);
+        return value != null ? value : super.get(PropertyKey.fromIndexString(index));
     }
 
     /**
@@ -485,26 +462,11 @@ public final class JSArray extends JSObject {
             if (desc != null && desc.hasGetter()) {
                 return super.get(key);
             }
-            // Try own dense/sparse storage
-            if (index < length && index <= Integer.MAX_VALUE) {
-                int intIndex = (int) index;
-                JSValue denseValue = denseValue(intIndex);
-                if (denseValue != null) {
-                    return denseValue;
-                }
-                if (sparseProperties != null) {
-                    JSValue value = sparseProperties.get(intIndex);
-                    if (value != null) {
-                        return value;
-                    }
-                }
+            JSValue value = storedElement(index);
+            if (value != null) {
+                return value;
             }
-            // Not found in own storage — delegate to JSObject.get with context
-            // so prototype chain getters are properly invoked
-            return super.get(key);
         }
-
-        // Otherwise, use the shape-based storage from JSObject
         return super.get(key);
     }
 
@@ -542,7 +504,7 @@ public final class JSArray extends JSObject {
         } else {
             // getOwnPropertyDescriptorRaw, not getOwnPropertyDescriptor: the public method
             // dispatches back to this override, so `super.` on it recurses forever.
-            return super.getOwnPropertyDescriptorRaw(PropertyKey.fromString(Long.toString(index)));
+            return super.getOwnPropertyDescriptorRaw(PropertyKey.fromIndexString(index));
         }
 
         return null;
@@ -616,7 +578,7 @@ public final class JSArray extends JSObject {
                             if (index <= Integer.MAX_VALUE) {
                                 numericKeys.add(Map.entry(index, PropertyKey.fromIndex((int) index)));
                             } else {
-                                numericKeys.add(Map.entry(index, PropertyKey.fromString(Long.toString(index))));
+                                numericKeys.add(Map.entry(index, PropertyKey.fromIndexString(index)));
                             }
                         }
                     }
@@ -681,7 +643,7 @@ public final class JSArray extends JSObject {
             }
             return sparseProperties != null && sparseProperties.containsKey(intIndex);
         }
-        return super.hasOwnProperty(PropertyKey.fromString(Long.toString(index)));
+        return super.hasOwnProperty(PropertyKey.fromIndexString(index));
     }
 
     @Override
@@ -698,7 +660,7 @@ public final class JSArray extends JSObject {
         if (index <= Integer.MAX_VALUE) {
             return hasDenseValue((int) index);
         }
-        return super.hasOwnProperty(PropertyKey.fromString(Long.toString(index)));
+        return super.hasOwnProperty(PropertyKey.fromIndexString(index));
     }
 
     private boolean hasPrototypeSetInterference(PropertyKey key) {
@@ -794,24 +756,8 @@ public final class JSArray extends JSObject {
      */
     @Override
     protected JSValue lookupOwnForGet(PropertyKey key, JSValue receiver) {
-        long index = key.toArrayIndex();
-        if (index >= 0 && index < length && index <= Integer.MAX_VALUE) {
-            int intIndex = (int) index;
-            // Check dense array
-            JSValue denseValue = denseValue(intIndex);
-            if (denseValue != null) {
-                return denseValue;
-            }
-            // Check sparse storage
-            if (sparseProperties != null) {
-                JSValue value = sparseProperties.get(intIndex);
-                if (value != null) {
-                    return value;
-                }
-            }
-        }
-        // Delegate to JSObject for shape properties and getters
-        return super.lookupOwnForGet(key, receiver);
+        JSValue value = storedElement(key.toArrayIndex());
+        return value != null ? value : super.lookupOwnForGet(key, receiver);
     }
 
     @Override
@@ -838,7 +784,7 @@ public final class JSArray extends JSObject {
         } else {
             // Two-argument form so the call stays non-virtual: the one-argument delete now
             // routes back through the overridable [[Delete]], which would re-enter this class.
-            super.delete(PropertyKey.fromString(Long.toString(lastIndex)), context.isStrictMode());
+            super.delete(PropertyKey.fromIndexString(lastIndex), context.isStrictMode());
         }
 
         setLength(lastIndex);
@@ -892,7 +838,7 @@ public final class JSArray extends JSObject {
     public void set(long index, JSValue value) {
         if (index < 0 || index > MAX_ARRAY_INDEX) {
             // Negative indices are treated as string properties
-            super.set(PropertyKey.fromString(Long.toString(index)), value);
+            super.set(PropertyKey.fromIndexString(index), value);
             return;
         }
 
@@ -930,7 +876,7 @@ public final class JSArray extends JSObject {
         // delegate to JSObject.set which handles descriptor constraints (writable, accessor, etc.).
         // Following QuickJS which checks find_own_property before using the fast array path.
         if (!isAddingNewElement && index <= Integer.MAX_VALUE) {
-            PropertyKey key = PropertyKey.fromString(Long.toString(index));
+            PropertyKey key = PropertyKey.fromIndexString(index);
             if (super.hasOwnShapeProperty(key)) {
                 super.set(key, value);
                 return;
@@ -954,7 +900,7 @@ public final class JSArray extends JSObject {
             putElement((int) index, value);
         } else {
             // Preserve semantics for very large array indices without integer overflow.
-            super.set(PropertyKey.fromString(Long.toString(index)), value);
+            super.set(PropertyKey.fromIndexString(index), value);
         }
     }
 
@@ -1120,6 +1066,15 @@ public final class JSArray extends JSObject {
         }
     }
 
+    private JSValue storedElement(long index) {
+        if (index < 0 || index >= length || index > Integer.MAX_VALUE) {
+            return null;
+        }
+        int intIndex = (int) index;
+        JSValue value = denseValue(intIndex);
+        return value != null || sparseProperties == null ? value : sparseProperties.get(intIndex);
+    }
+
     /**
      * Raise the {@code TypeError} for a length truncation a non-configurable element blocked.
      * <p>
@@ -1162,17 +1117,8 @@ public final class JSArray extends JSObject {
     }
 
     private Long toArrayLengthForLengthProperty(JSContext context, JSValue value) {
-        if (value.isSymbol() || value.isSymbolObject()) {
-            context.throwTypeError("cannot convert symbol to number");
-            return null;
-        }
-        if (value.isBigInt() || value.isBigIntObject()) {
-            context.throwTypeError("cannot convert bigint to number");
-            return null;
-        }
-
-        JSNumber uint32Source = JSTypeConversions.toNumber(context, value);
-        if (context.hasPendingException()) {
+        JSNumber uint32Source = JSTypeConversions.toNumberOrNull(context, value);
+        if (uint32Source == null) {
             return null;
         }
         long uint32Length = toUint32(uint32Source.value());
@@ -1183,8 +1129,7 @@ public final class JSArray extends JSObject {
         }
         Long exactLength = toArrayLengthFromNumber(numericValue.value());
         if (exactLength == null || exactLength != uint32Length) {
-            context.throwRangeError("Invalid array length");
-            return null;
+            return context.rejectRangeError("Invalid array length");
         }
         return exactLength;
     }

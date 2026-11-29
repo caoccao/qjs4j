@@ -17,9 +17,13 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.Expression;
+import com.caoccao.qjs4j.compilation.ast.Statement;
+import com.caoccao.qjs4j.compilation.ast.Pattern;
+import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSSymbol;
+import com.caoccao.qjs4j.vm.Bytecode;
 
 import java.util.*;
 
@@ -29,55 +33,23 @@ import java.util.*;
  */
 final class CompilerContext {
     // Finally management
-    final Deque<List<Integer>> activeFinallyGosubPatches;
-    final Deque<Integer> activeFinallyNipCatchCounts;
+    final Deque<TryStatementCompiler.FinallyHandler> activeFinallyHandlers;
     // Annex B
     final Set<String> annexBFunctionNames;
     final Map<String, Integer> annexBFunctionScopeLocals;
-    // Delegate compilers (initialized via initializeDelegates)
-    ArrayExpressionCompiler arrayExpressionCompiler;
-    ArrayExpressionDestructuringAssignmentCompiler arrayExpressionDestructuringAssignmentCompiler;
-    ArrayPatternCompiler arrayPatternCompiler;
-    ArrowFunctionExpressionCompiler arrowFunctionExpressionCompiler;
-    AssignmentExpressionCompiler assignmentExpressionCompiler;
-    AssignmentPatternCompiler assignmentPatternCompiler;
-    AwaitExpressionCompiler awaitExpressionCompiler;
-    BinaryExpressionCompiler binaryExpressionCompiler;
-    BlockStatementCompiler blockStatementCompiler;
-    BreakStatementCompiler breakStatementCompiler;
-    CallExpressionCompiler callExpressionCompiler;
     // Services
     final CaptureResolver captureResolver;
-    ClassDeclarationCompiler classDeclarationCompiler;
-    ClassExpressionCompiler classExpressionCompiler;
     // Other flags (not stack-managed)
     boolean classFieldEvalContext;
     String classInnerNameToCapture;
-    CompilerAnalysis compilerAnalysis;
-    ConditionalExpressionCompiler conditionalExpressionCompiler;
     JSContext context;
-    ContinueStatementCompiler continueStatementCompiler;
-    DoWhileStatementCompiler doWhileStatementCompiler;
-    EmitHelpers emitHelpers;
     // Flags (managed by state stack)
     boolean emitTailCalls;
     final BytecodeEmitter emitter;
     boolean evalMode;
     int evalReturnLocalIndex;
-    ExpressionCompiler expressionCompiler;
-    ExpressionDestructuringAssignmentCompiler expressionDestructuringAssignmentCompiler;
     int finallySubroutineDepth;
-    ForInStatementCompiler forInStatementCompiler;
-    ForOfStatementCompiler forOfStatementCompiler;
-    ForStatementCompiler forStatementCompiler;
-    FunctionDeclarationCompiler functionDeclarationCompiler;
-    FunctionExpressionCompiler functionExpressionCompiler;
     boolean hasEnclosingArgumentsBinding;
-    IdentifierCompiler identifierCompiler;
-    IdentifierDestructuringAssignmentCompiler identifierDestructuringAssignmentCompiler;
-    IdentifierPatternCompiler identifierPatternCompiler;
-    IfStatementCompiler ifStatementCompiler;
-    ImportExpressionCompiler importExpressionCompiler;
     boolean inClassBody;
     boolean inClassFieldInitializer;
     String inferredClassName;
@@ -87,8 +59,6 @@ final class CompilerContext {
     boolean isInAsyncFunction;
     boolean isInGeneratorFunction;
     boolean isLastInProgram;
-    LabeledStatementCompiler labeledStatementCompiler;
-    LiteralCompiler literalCompiler;
     final LoopManager loopManager;
     /**
      * Whether the code being compiled may contain a sloppy direct {@code eval}, which can declare a binding that
@@ -96,14 +66,8 @@ final class CompilerContext {
      * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
      */
     boolean mayContainDirectEval;
-    MemberExpressionCompiler memberExpressionCompiler;
-    MemberExpressionDestructuringAssignmentCompiler memberExpressionDestructuringAssignmentCompiler;
-    NewExpressionCompiler newExpressionCompiler;
     // TDZ and global bindings
     final Set<String> nonDeletableGlobalBindings;
-    ObjectExpressionCompiler objectExpressionCompiler;
-    ObjectExpressionDestructuringAssignmentCompiler objectExpressionDestructuringAssignmentCompiler;
-    ObjectPatternCompiler objectPatternCompiler;
     /**
      * The jumps to the end of the optional chain being compiled, or null outside one: QuickJS's
      * {@code optional_chaining_label}. Every {@code ?.} that finds a nullish value jumps there with {@code undefined}
@@ -134,48 +98,32 @@ final class CompilerContext {
      * @see com.caoccao.qjs4j.core.JSBytecodeFunction#getInheritedParameterScopeFunctionNames()
      */
     Set<String> parameterScopeFunctionNames = Set.of();
-    PatternCompiler patternCompiler;
     Runnable pendingPostSuperInitialization;
     boolean predeclareProgramLexicalsAsLocals;
     // Pre-resolved binding references for with-statement var destructuring
     final Map<String, Deque<PreResolvedReference>> preResolvedBindingReferences;
     Map<String, JSSymbol> privateSymbols;
-    ProgramCompiler programCompiler;
-    ReturnStatementCompiler returnStatementCompiler;
     final ScopeManager scopeManager;
-    SequenceExpressionCompiler sequenceExpressionCompiler;
     String sourceCode;
-    StatementCompiler statementCompiler;
     // State stack
     private final Deque<CompilerStateFrame> stateStack;
     boolean strictMode;
     boolean suppressAnnexBVarStore;
-    SwitchStatementCompiler switchStatementCompiler;
-    TaggedTemplateExpressionCompiler taggedTemplateExpressionCompiler;
     final Set<String> tdzLocals;
-    TemplateLiteralCompiler templateLiteralCompiler;
-    ThrowStatementCompiler throwStatementCompiler;
     /**
      * How many try blocks enclose the code being compiled. A call in a try block is not in tail position (ES2024
      * 15.10.2 HasCallInTailPosition): its frame must survive for the catch handler to run.
      */
     int tryBlockDepth;
-    TryStatementCompiler tryStatementCompiler;
-    UnaryExpressionCompiler unaryExpressionCompiler;
     boolean useExistingBindingInParentScopes;
     CompilerScope varDeclarationScopeOverride;
-    VariableDeclarationCompiler variableDeclarationCompiler;
     boolean varInGlobalProgram;
-    WhileStatementCompiler whileStatementCompiler;
     final WithObjectManager withObjectManager;
-    WithStatementCompiler withStatementCompiler;
-    YieldExpressionCompiler yieldExpressionCompiler;
 
     CompilerContext(boolean inheritedStrictMode, CaptureResolver parentCaptureResolver, JSContext context) {
         this.scopeManager = new ScopeManager();
 
-        this.activeFinallyGosubPatches = new ArrayDeque<>();
-        this.activeFinallyNipCatchCounts = new ArrayDeque<>();
+        this.activeFinallyHandlers = new ArrayDeque<>();
         this.annexBFunctionNames = new HashSet<>();
         this.annexBFunctionScopeLocals = new HashMap<>();
         this.captureResolver = new CaptureResolver(parentCaptureResolver, scopeManager::findBindingInScopes);
@@ -204,7 +152,29 @@ final class CompilerContext {
         this.varDeclarationScopeOverride = null;
         this.varInGlobalProgram = false;
         this.withObjectManager = new WithObjectManager();
-        initializeDelegates();
+    }
+
+    void compileExpression(Expression node) {
+        ExpressionCompiler.compile(this, node);
+    }
+
+    void compilePattern(Pattern node) {
+        PatternCompiler.compile(this, node);
+    }
+
+    void compileStatement(Statement node) {
+        StatementCompiler.compile(this, node);
+    }
+
+    int declareTemporary(String prefix) {
+        return scopeManager.currentScope().declareLocal(prefix + emitter.currentOffset());
+    }
+
+    void enterFunctionScope(boolean async, boolean generator) {
+        scopeManager.enterScope();
+        inGlobalScope = false;
+        isInAsyncFunction = async;
+        isInGeneratorFunction = generator;
     }
 
     String extractSourceCode(SourceLocation location) {
@@ -222,62 +192,33 @@ final class CompilerContext {
         return sourceCode.substring(startOffset, endOffset);
     }
 
-    private void initializeDelegates() {
-        this.arrayExpressionCompiler = new ArrayExpressionCompiler(this);
-        this.arrayExpressionDestructuringAssignmentCompiler = new ArrayExpressionDestructuringAssignmentCompiler(this);
-        this.arrayPatternCompiler = new ArrayPatternCompiler(this);
-        this.arrowFunctionExpressionCompiler = new ArrowFunctionExpressionCompiler(this);
-        this.assignmentExpressionCompiler = new AssignmentExpressionCompiler(this);
-        this.assignmentPatternCompiler = new AssignmentPatternCompiler(this);
-        this.awaitExpressionCompiler = new AwaitExpressionCompiler(this);
-        this.binaryExpressionCompiler = new BinaryExpressionCompiler(this);
-        this.blockStatementCompiler = new BlockStatementCompiler(this);
-        this.breakStatementCompiler = new BreakStatementCompiler(this);
-        this.callExpressionCompiler = new CallExpressionCompiler(this);
-        this.classDeclarationCompiler = new ClassDeclarationCompiler(this);
-        this.classExpressionCompiler = new ClassExpressionCompiler(this);
-        this.compilerAnalysis = new CompilerAnalysis(this);
-        this.conditionalExpressionCompiler = new ConditionalExpressionCompiler(this);
-        this.continueStatementCompiler = new ContinueStatementCompiler(this);
-        this.doWhileStatementCompiler = new DoWhileStatementCompiler(this);
-        this.emitHelpers = new EmitHelpers(this);
-        this.expressionCompiler = new ExpressionCompiler(this);
-        this.expressionDestructuringAssignmentCompiler = new ExpressionDestructuringAssignmentCompiler(this);
-        this.forInStatementCompiler = new ForInStatementCompiler(this);
-        this.forOfStatementCompiler = new ForOfStatementCompiler(this);
-        this.forStatementCompiler = new ForStatementCompiler(this);
-        this.functionDeclarationCompiler = new FunctionDeclarationCompiler(this);
-        this.functionExpressionCompiler = new FunctionExpressionCompiler(this);
-        this.identifierCompiler = new IdentifierCompiler(this);
-        this.identifierDestructuringAssignmentCompiler = new IdentifierDestructuringAssignmentCompiler(this);
-        this.identifierPatternCompiler = new IdentifierPatternCompiler(this);
-        this.ifStatementCompiler = new IfStatementCompiler(this);
-        this.importExpressionCompiler = new ImportExpressionCompiler(this);
-        this.labeledStatementCompiler = new LabeledStatementCompiler(this);
-        this.literalCompiler = new LiteralCompiler(this);
-        this.memberExpressionCompiler = new MemberExpressionCompiler(this);
-        this.memberExpressionDestructuringAssignmentCompiler = new MemberExpressionDestructuringAssignmentCompiler(
-                this);
-        this.newExpressionCompiler = new NewExpressionCompiler(this);
-        this.objectExpressionCompiler = new ObjectExpressionCompiler(this);
-        this.objectExpressionDestructuringAssignmentCompiler = new ObjectExpressionDestructuringAssignmentCompiler(
-                this);
-        this.objectPatternCompiler = new ObjectPatternCompiler(this);
-        this.patternCompiler = new PatternCompiler(this);
-        this.programCompiler = new ProgramCompiler(this);
-        this.returnStatementCompiler = new ReturnStatementCompiler(this);
-        this.sequenceExpressionCompiler = new SequenceExpressionCompiler(this);
-        this.statementCompiler = new StatementCompiler(this);
-        this.switchStatementCompiler = new SwitchStatementCompiler(this);
-        this.taggedTemplateExpressionCompiler = new TaggedTemplateExpressionCompiler(this);
-        this.templateLiteralCompiler = new TemplateLiteralCompiler(this);
-        this.throwStatementCompiler = new ThrowStatementCompiler(this);
-        this.tryStatementCompiler = new TryStatementCompiler(this);
-        this.unaryExpressionCompiler = new UnaryExpressionCompiler(this);
-        this.variableDeclarationCompiler = new VariableDeclarationCompiler(this);
-        this.whileStatementCompiler = new WhileStatementCompiler(this);
-        this.withStatementCompiler = new WithStatementCompiler(this);
-        this.yieldExpressionCompiler = new YieldExpressionCompiler(this);
+    Bytecode finishFunctionScope() {
+        int localCount = scopeManager.currentScope().getLocalCount();
+        String[] localNames = scopeManager.getLocalVarNames();
+        scopeManager.exitScope();
+        return emitter.build(localCount, localNames);
+    }
+
+    Bytecode finishInitializerScope() {
+        int localCount = scopeManager.currentScope().getLocalCount();
+        scopeManager.exitScope();
+        return emitter.build(localCount);
+    }
+
+    CompilerContext newFunctionContext(SourceLocation location) {
+        CompilerContext child = newNestedContext(strictMode, privateSymbols);
+        child.mayContainDirectEval = mayContainDirectEval && sourceMayContainDirectEval(extractSourceCode(location));
+        FunctionExpressionCompiler.inheritVisibleWithObjectBindings(this, child);
+        return child;
+    }
+
+    CompilerContext newNestedContext(boolean strict, Map<String, JSSymbol> symbols) {
+        CompilerContext child = new CompilerContext(strict, captureResolver, context);
+        child.sourceCode = sourceCode;
+        child.mayContainDirectEval = mayContainDirectEval;
+        child.nonDeletableGlobalBindings.addAll(nonDeletableGlobalBindings);
+        child.privateSymbols = symbols;
+        return child;
     }
 
     void popState() {
@@ -292,9 +233,20 @@ final class CompilerContext {
         inferredClassName = frame.inferredClassName();
     }
 
+    JSSymbol privateSymbol(PrivateIdentifier identifier) {
+        return privateSymbols == null ? null : privateSymbols.get(identifier.getName());
+    }
+
     void pushState() {
         stateStack.push(new CompilerStateFrame(strictMode, inGlobalScope, inClassBody, inClassFieldInitializer,
                 emitTailCalls, varInGlobalProgram, privateSymbols, inferredClassName));
+    }
+
+    /** Save the operand at the top of the stack and return the local that holds it. */
+    int storeTemporary(String prefix) {
+        int local = declareTemporary(prefix);
+        emitter.emitPutLocal(local);
+        return local;
     }
 
     /**

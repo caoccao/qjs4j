@@ -16,11 +16,12 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
+import com.caoccao.qjs4j.compilation.lexer.TokenType;
+
 /**
  * Represents a unary expression.
  */
 public final class UnaryExpression extends Expression {
-    private Boolean directEvalVarArgumentsInside;
     private final Expression operand;
     private final UnaryOperator operator;
     private final boolean prefix;
@@ -30,31 +31,16 @@ public final class UnaryExpression extends Expression {
         this.operator = operator;
         this.operand = operand;
         this.prefix = prefix;
-        directEvalVarArgumentsInside = null;
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = operand != null && operand.containsAwait();
-        }
-        return awaitInside;
+    boolean computeDirectEvalVarArguments() {
+        return SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(operand);
     }
 
     @Override
-    public boolean containsDirectEvalVarArguments() {
-        if (directEvalVarArgumentsInside == null) {
-            directEvalVarArgumentsInside = operand != null && operand.containsDirectEvalVarArguments();
-        }
-        return directEvalVarArgumentsInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = operand != null && operand.containsYield();
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(operand);
     }
 
     public Expression getOperand() {
@@ -70,6 +56,39 @@ public final class UnaryExpression extends Expression {
     }
 
     public enum UnaryOperator {
-        BIT_NOT, DEC, DELETE, INC, MINUS, NOT, PLUS, TYPEOF, VOID
+        BIT_NOT(TokenType.BIT_NOT),
+        DEC(TokenType.DEC),
+        DELETE(TokenType.DELETE),
+        INC(TokenType.INC),
+        MINUS(TokenType.MINUS),
+        NOT(TokenType.NOT),
+        PLUS(TokenType.PLUS),
+        TYPEOF(TokenType.TYPEOF),
+        VOID(TokenType.VOID);
+
+        private static final UnaryOperator[] PREFIX = new UnaryOperator[TokenType.values().length];
+        static {
+            for (UnaryOperator operator : values()) {
+                if (operator != INC && operator != DEC) {
+                    PREFIX[operator.token.ordinal()] = operator;
+                }
+            }
+        }
+        private final String displayText;
+
+        private final TokenType token;
+
+        UnaryOperator(TokenType token) {
+            this.token = token;
+            displayText = token.isIdentifierName() ? token.fixedText() + " " : token.fixedText();
+        }
+
+        public String displayText() {
+            return displayText;
+        }
+
+        public static UnaryOperator prefixOperator(TokenType token) {
+            return PREFIX[token.ordinal()];
+        }
     }
 }

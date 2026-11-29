@@ -39,35 +39,8 @@ public final class TemplateLiteral extends Expression {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-            if (expressions != null) {
-                for (Expression expression : expressions) {
-                    if (expression != null && expression.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-            if (expressions != null) {
-                for (Expression expression : expressions) {
-                    if (expression != null && expression.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(expressions);
     }
 
     public List<Expression> getExpressions() {

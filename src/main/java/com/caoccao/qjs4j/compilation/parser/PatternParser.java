@@ -28,106 +28,103 @@ import java.util.List;
 /**
  * Delegate parser for destructuring patterns (array patterns, object patterns).
  */
-record PatternParser(ParserContext parserContext, ParserDelegates delegates) {
+final class PatternParser extends GrammarProduction {
+    PatternParser(ParserContext parserContext) {
+        super(parserContext);
+    }
 
     ArrayPattern parseArrayPattern() {
-        SourceLocation location = parserContext.getLocation();
-        parserContext.expect(TokenType.LBRACKET);
+        SourceLocation location = tokens.getLocation();
+        tokens.expect(TokenType.LBRACKET);
         List<Pattern> elements = new ArrayList<>();
-        while (!parserContext.match(TokenType.RBRACKET) && !parserContext.match(TokenType.EOF)) {
+        while (!tokens.match(TokenType.RBRACKET) && !tokens.match(TokenType.EOF)) {
             if (!elements.isEmpty()) {
-                parserContext.expect(TokenType.COMMA);
-                if (parserContext.match(TokenType.RBRACKET)) {
+                tokens.expect(TokenType.COMMA);
+                if (tokens.match(TokenType.RBRACKET)) {
                     break;
                 }
             }
-            if (parserContext.match(TokenType.COMMA)) {
+            if (tokens.match(TokenType.COMMA)) {
                 elements.add(null);
-            } else if (parserContext.match(TokenType.ELLIPSIS)) {
-                SourceLocation restLocation = parserContext.getLocation();
-                parserContext.advance();
+            } else if (tokens.match(TokenType.ELLIPSIS)) {
+                SourceLocation restLocation = tokens.consumeLocation();
                 Pattern argument = parsePattern();
                 elements.add(new RestElement(argument, restLocation));
-                if (parserContext.match(TokenType.COMMA)) {
+                if (tokens.match(TokenType.COMMA)) {
                     throw new RuntimeException("Rest element must be last in array pattern at line "
-                            + parserContext.currentToken.line() + ", column " + parserContext.currentToken.column());
+                            + tokens.current().line() + ", column " + tokens.current().column());
                 }
                 break;
             } else {
                 Pattern element = parsePattern();
-                if (parserContext.match(TokenType.ASSIGN)) {
-                    SourceLocation assignLoc = parserContext.getLocation();
-                    parserContext.advance();
-                    Expression defaultValue = delegates.expressions.parseAssignmentExpression();
+                if (tokens.match(TokenType.ASSIGN)) {
+                    SourceLocation assignLoc = tokens.consumeLocation();
+                    Expression defaultValue = parserContext.expressions.parseAssignmentExpression();
                     element = new AssignmentPattern(element, defaultValue, assignLoc);
                 }
                 elements.add(element);
             }
         }
-        parserContext.expect(TokenType.RBRACKET);
+        tokens.expect(TokenType.RBRACKET);
         return new ArrayPattern(elements, location);
     }
 
     ObjectPattern parseObjectPattern() {
-        SourceLocation location = parserContext.getLocation();
-        parserContext.expect(TokenType.LBRACE);
+        SourceLocation location = tokens.getLocation();
+        tokens.expect(TokenType.LBRACE);
         List<ObjectPatternProperty> properties = new ArrayList<>();
         RestElement restElement = null;
-        while (!parserContext.match(TokenType.RBRACE) && !parserContext.match(TokenType.EOF)) {
+        while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
             if (!properties.isEmpty() || restElement != null) {
-                parserContext.expect(TokenType.COMMA);
-                if (parserContext.match(TokenType.RBRACE)) {
+                tokens.expect(TokenType.COMMA);
+                if (tokens.match(TokenType.RBRACE)) {
                     break;
                 }
             }
-            if (parserContext.match(TokenType.ELLIPSIS)) {
-                SourceLocation restLoc = parserContext.getLocation();
-                parserContext.advance();
+            if (tokens.match(TokenType.ELLIPSIS)) {
+                SourceLocation restLoc = tokens.consumeLocation();
                 Pattern restArgument = parsePattern();
                 restElement = new RestElement(restArgument, restLoc);
-                if (!parserContext.match(TokenType.RBRACE)) {
+                if (!tokens.match(TokenType.RBRACE)) {
                     throw new JSSyntaxErrorException("Rest element must be last element");
                 }
                 break;
             }
-            boolean computed = parserContext.match(TokenType.LBRACKET);
-            Token propertyNameToken = parserContext.currentToken;
-            Expression key = delegates.expressions.parsePropertyName();
+            boolean computed = tokens.match(TokenType.LBRACKET);
+            Token propertyNameToken = tokens.current();
+            Expression key = parserContext.primary.parsePropertyName();
             Pattern value;
             boolean shorthand = false;
-            if (parserContext.match(TokenType.COLON)) {
-                parserContext.advance();
+            if (tokens.consumeIf(TokenType.COLON)) {
                 value = parsePattern();
-                if (parserContext.match(TokenType.ASSIGN)) {
-                    SourceLocation assignLoc = parserContext.getLocation();
-                    parserContext.advance();
-                    Expression defaultValue = delegates.expressions.parseAssignmentExpression();
+                if (tokens.match(TokenType.ASSIGN)) {
+                    SourceLocation assignLoc = tokens.consumeLocation();
+                    Expression defaultValue = parserContext.expressions.parseAssignmentExpression();
                     value = new AssignmentPattern(value, defaultValue, assignLoc);
                 }
             } else if (!computed && key instanceof Identifier keyIdentifier) {
                 validateObjectPatternShorthandIdentifier(keyIdentifier, propertyNameToken);
                 value = keyIdentifier;
                 shorthand = true;
-                if (parserContext.match(TokenType.ASSIGN)) {
-                    SourceLocation assignLoc = parserContext.getLocation();
-                    parserContext.advance();
-                    Expression defaultValue = delegates.expressions.parseAssignmentExpression();
+                if (tokens.match(TokenType.ASSIGN)) {
+                    SourceLocation assignLoc = tokens.consumeLocation();
+                    Expression defaultValue = parserContext.expressions.parseAssignmentExpression();
                     value = new AssignmentPattern(value, defaultValue, assignLoc);
                 }
             } else {
                 throw new JSSyntaxErrorException("Expected ':' in object binding pattern at line "
-                        + parserContext.currentToken.line() + ", column " + parserContext.currentToken.column());
+                        + tokens.current().line() + ", column " + tokens.current().column());
             }
             properties.add(new ObjectPatternProperty(key, value, computed, shorthand));
         }
-        parserContext.expect(TokenType.RBRACE);
+        tokens.expect(TokenType.RBRACE);
         return new ObjectPattern(properties, restElement, location);
     }
 
     Pattern parsePattern() {
-        if (parserContext.match(TokenType.LBRACE)) {
+        if (tokens.match(TokenType.LBRACE)) {
             return parseObjectPattern();
-        } else if (parserContext.match(TokenType.LBRACKET)) {
+        } else if (tokens.match(TokenType.LBRACKET)) {
             return parseArrayPattern();
         } else {
             return parserContext.parseIdentifier();

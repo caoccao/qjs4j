@@ -18,35 +18,19 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.AssignmentPattern;
 import com.caoccao.qjs4j.compilation.ast.Identifier;
-import com.caoccao.qjs4j.vm.Opcode;
 
 /**
  * Compiles AssignmentPattern (destructuring with default value) into bytecode. Handles patterns like [x = defaultVal]
  * or { y = defaultVal }.
  */
-final class AssignmentPatternCompiler extends AstNodeCompiler<AssignmentPattern> {
+final class AssignmentPatternCompiler {
 
-    AssignmentPatternCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+    private AssignmentPatternCompiler() {
     }
 
-    @Override
-    void compile(AssignmentPattern assignPattern) {
-        // Stack: [value]
-        // If value is undefined, use the default value instead
-        compilerContext.emitter.emitOpcode(Opcode.DUP);
-        compilerContext.emitter.emitOpcode(Opcode.IS_UNDEFINED);
-        int jumpNotUndefined = compilerContext.emitter.emitJump(Opcode.IF_FALSE);
-        // Value is undefined: drop it and use default
-        compilerContext.emitter.emitOpcode(Opcode.DROP);
-        compilerContext.expressionCompiler.compile(assignPattern.getRight());
-        if (assignPattern.getLeft() instanceof Identifier identifier
-                && assignPattern.getRight().isAnonymousFunction()) {
-            compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, identifier.getName());
-        }
-        // Patch jump target
-        compilerContext.emitter.patchJump(jumpNotUndefined, compilerContext.emitter.currentOffset());
-        // Now the stack has the resolved value; assign to the inner pattern
-        compilerContext.patternCompiler.compile(assignPattern.getLeft());
+    static void compile(CompilerContext compilerContext, AssignmentPattern assignPattern) {
+        PatternCompiler.emitDefaultValue(compilerContext,
+                assignPattern.getLeft() instanceof Identifier id ? id.getName() : null, assignPattern.getRight());
+        compilerContext.compilePattern(assignPattern.getLeft());
     }
 }

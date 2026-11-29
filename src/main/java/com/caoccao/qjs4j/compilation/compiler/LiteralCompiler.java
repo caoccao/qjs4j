@@ -19,8 +19,8 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.Literal;
 import com.caoccao.qjs4j.core.JSBigInt;
 import com.caoccao.qjs4j.core.JSNumber;
-import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.regexp.RegExpLiteralValue;
@@ -28,13 +28,11 @@ import com.caoccao.qjs4j.vm.Opcode;
 
 import java.math.BigInteger;
 
-final class LiteralCompiler extends AstNodeCompiler<Literal> {
-    LiteralCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class LiteralCompiler {
+    private LiteralCompiler() {
     }
 
-    @Override
-    void compile(Literal literal) {
+    static void compile(CompilerContext compilerContext, Literal literal) {
         Object value = literal.getValue();
 
         if (value == null) {
@@ -46,23 +44,21 @@ final class LiteralCompiler extends AstNodeCompiler<Literal> {
             // Match QuickJS: emit PUSH_BIGINT_I32 when the literal fits in signed i32.
             if (bigInt.compareTo(BigInteger.valueOf(Integer.MIN_VALUE)) >= 0
                     && bigInt.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) <= 0) {
-                compilerContext.emitter.emitOpcode(Opcode.PUSH_BIGINT_I32);
-                compilerContext.emitter.emitI32(bigInt.intValue());
+                compilerContext.emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, bigInt.intValue());
             } else {
-                compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, new JSBigInt(bigInt));
+                compilerContext.emitter.emitPushConstant(new JSBigInt(bigInt));
             }
         } else if (value instanceof Number num) {
             // Try to emit as i32 if it's an integer in range
             if (num instanceof Integer || num instanceof Long) {
                 long longValue = num.longValue();
                 if (longValue >= Integer.MIN_VALUE && longValue <= Integer.MAX_VALUE) {
-                    compilerContext.emitter.emitOpcode(Opcode.PUSH_I32);
-                    compilerContext.emitter.emitI32((int) longValue);
+                    compilerContext.emitter.emitIntOperand(Opcode.PUSH_I32, (int) longValue);
                     return;
                 }
             }
             // Otherwise emit as constant
-            compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, JSNumber.of(num.doubleValue()));
+            compilerContext.emitter.emitPushConstant(JSNumber.of(num.doubleValue()));
         } else if (value instanceof RegExpLiteralValue regExpLiteralValue) {
             String source = regExpLiteralValue.source();
             int lastSlash = source.lastIndexOf('/');
@@ -83,7 +79,7 @@ final class LiteralCompiler extends AstNodeCompiler<Literal> {
             }
             throw new JSSyntaxErrorException("Invalid regular expression literal: " + source, literal.getLocation());
         } else if (value instanceof String str) {
-            compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, new JSString(str));
+            compilerContext.emitter.emitPushConstant(new JSString(str));
         } else {
             // Other types as constants
             throw new JSCompilerException("Unsupported literal type: " + value.getClass(), literal);

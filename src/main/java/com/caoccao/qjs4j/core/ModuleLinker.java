@@ -18,12 +18,14 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.compilation.lexer.Token;
-import com.caoccao.qjs4j.compilation.lexer.TokenType;
+import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.core.module.ModuleSourceScan;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.io.IOException;
 import java.nio.file.Paths;
+import java.util.function.Consumer;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -100,40 +102,18 @@ final class ModuleLinker {
         if (sourceCode == null || (!sourceCode.contains("import") && !sourceCode.contains("export"))) {
             return List.of();
         }
-        List<Token> tokens;
-        try {
-            tokens = ModuleSourceTransformer.tokenizeModuleSource(sourceCode);
-        } catch (RuntimeException notTokenisable) {
-            // Source that does not tokenise is not this pass's problem to report: the compiler
-            // rejects it with a proper SyntaxError.
-            context.clearPendingException();
+        List<Token> tokens = ModuleSourceScan.tokenize(context, sourceCode);
+        if (tokens == null) {
             return null;
         }
-        List<LinkedModuleRequest> requests = new ArrayList<>();
-        int depth = 0;
-        for (int index = 0; index < tokens.size(); index++) {
-            Token token = tokens.get(index);
-            switch (token.type()) {
-                case LBRACE, LPAREN, LBRACKET -> depth++;
-                case RBRACE, RPAREN, RBRACKET -> depth = Math.max(0, depth - 1);
-                default -> {
-                }
-            }
-            if (depth != 0 || index + 1 >= tokens.size()) {
-                continue;
-            }
-            if (token.type() == TokenType.EXPORT) {
-                index = readExportDeclaration(tokens, index, sourceCode, requests);
-                continue;
-            }
-            if (token.type() != TokenType.IMPORT || tokens.get(index + 1).type() == TokenType.LPAREN
-                    || tokens.get(index + 1).type() == TokenType.DOT) {
-                // `import(...)` and `import.meta` are expressions, not declarations.
-                continue;
-            }
-            index = readImportDeclaration(tokens, index, sourceCode, requests);
-        }
-        return requests;
+        return new ModuleRequestReader(tokens, sourceCode).read();
+    }
+
+    private JSDynamicImportModule loadReExportTarget(JSDynamicImportModule module,
+            JSDynamicImportModule.ReExportBinding binding) {
+        String specifier = context.moduleLoader().resolveDynamicImportSpecifier(binding.sourceSpecifier(),
+                module.resolvedSpecifier(), binding.sourceSpecifier());
+        return context.moduleLoader().loadJSDynamicImportModule(specifier, new HashSet<>(), null);
     }
 
     void mergeStarReExport(JSDynamicImportModule moduleRecord, JSDynamicImportModule targetModuleRecord,
@@ -197,177 +177,6 @@ final class ModuleLinker {
     }
 
     /**
-     * Read one {@code export} declaration, and record what it asks another module for.
-     * <p>
-     * Only the forms with a {@code from} clause name a module. {@code export \{ a \} from '…'} asks for {@code a}
-     * exactly as an import does; {@code export * from '…'} and {@code export * as ns from '…'} ask for no particular
-     * name but still name a module, which has to link.
-     *
-     * @param tokens
-     *            the token list
-     * @param start
-     *            the index of the {@code export} keyword
-     * @param sourceCode
-     *            the source the tokens came from, for positions
-     * @param requests
-     *            collects the declaration, when it names a module
-     * @return the index of the last token consumed
-     */
-    int readExportDeclaration(List<Token> tokens, int start, String sourceCode, List<LinkedModuleRequest> requests) {
-        int index = start + 1;
-        List<LinkedExportNameRequest> requestedNames = new ArrayList<>();
-        if (tokens.get(index).type() == TokenType.MUL) {
-            index++;
-            if (index < tokens.size() && tokens.get(index).type() == TokenType.AS) {
-                index += 2;
-            }
-        } else if (tokens.get(index).type() == TokenType.LBRACE) {
-            index = readNamedImports(tokens, index, sourceCode, requestedNames) + 1;
-        } else {
-            // `export default …` and `export <declaration>` name no module.
-            return start;
-        }
-        if (index >= tokens.size() || tokens.get(index).type() != TokenType.FROM) {
-            // `export { a, b };` re-exports local bindings, which are this module's own.
-            return Math.min(Math.max(index - 1, start), tokens.size() - 1);
-        }
-        index++;
-        if (index >= tokens.size() || tokens.get(index).type() != TokenType.STRING) {
-            return Math.min(index, tokens.size() - 1);
-        }
-        requests.add(new LinkedModuleRequest(tokens.get(index).value(),
-                transformer.moduleTokenLocation(tokens, index, sourceCode), readImportAttributes(tokens, index),
-                List.copyOf(requestedNames)));
-        return ModuleSourceTransformer.skipModuleDeclarationTail(tokens, index);
-    }
-
-    /**
-     * Read a {@code with}/{@code assert} attributes clause that follows a module specifier.
-     *
-     * @param tokens
-     *            the token list
-     * @param specifierIndex
-     *            the index of the specifier string token
-     * @return the attributes, empty when the declaration carries none
-     */
-    Map<String, String> readImportAttributes(List<Token> tokens, int specifierIndex) {
-        int index = specifierIndex + 1;
-        if (index + 1 >= tokens.size()
-                || !("with".equals(tokens.get(index).value()) || "assert".equals(tokens.get(index).value()))
-                || tokens.get(index + 1).type() != TokenType.LBRACE) {
-            return Map.of();
-        }
-        Map<String, String> attributes = new LinkedHashMap<>();
-        index += 2;
-        while (index < tokens.size() && tokens.get(index).type() != TokenType.RBRACE) {
-            if (tokens.get(index).type() == TokenType.COMMA) {
-                index++;
-                continue;
-            }
-            String key = tokens.get(index).value();
-            index++;
-            if (index < tokens.size() && tokens.get(index).type() == TokenType.COLON) {
-                index++;
-                if (index < tokens.size()) {
-                    attributes.put(key, tokens.get(index).value());
-                    index++;
-                }
-            }
-        }
-        return attributes;
-    }
-
-    /**
-     * Read one static {@code import} declaration, from its keyword to its last token.
-     *
-     * @param tokens
-     *            the token list
-     * @param start
-     *            the index of the {@code import} keyword
-     * @param sourceCode
-     *            the source the tokens came from, for positions
-     * @param requests
-     *            collects the declaration, when it names a module
-     * @return the index of the declaration's last token
-     */
-    int readImportDeclaration(List<Token> tokens, int start, String sourceCode, List<LinkedModuleRequest> requests) {
-        int index = start + 1;
-        List<LinkedExportNameRequest> importedNames = new ArrayList<>();
-        if (tokens.get(index).type() != TokenType.STRING) {
-            // `import defer * as ns from '…'` is this engine's deferred-namespace form.
-            if ("defer".equals(tokens.get(index).value()) && index + 1 < tokens.size()
-                    && tokens.get(index + 1).type() == TokenType.MUL) {
-                index++;
-            }
-            if (tokens.get(index).type() == TokenType.LBRACE) {
-                index = readNamedImports(tokens, index, sourceCode, importedNames);
-            } else if (tokens.get(index).type() != TokenType.MUL) {
-                // An ImportedDefaultBinding asks for the name `default`, and fails to link exactly
-                // as any other name does.
-                importedNames.add(new LinkedExportNameRequest("default",
-                        transformer.moduleTokenLocation(tokens, index, sourceCode)));
-                index++;
-                if (index < tokens.size() && tokens.get(index).type() == TokenType.COMMA) {
-                    index++;
-                    if (index < tokens.size() && tokens.get(index).type() == TokenType.LBRACE) {
-                        index = readNamedImports(tokens, index, sourceCode, importedNames);
-                    }
-                }
-            }
-            // Whatever the clause was, the specifier is the string after `from`.
-            while (index < tokens.size() && tokens.get(index).type() != TokenType.FROM
-                    && tokens.get(index).type() != TokenType.SEMICOLON) {
-                index++;
-            }
-            if (index >= tokens.size() || tokens.get(index).type() != TokenType.FROM) {
-                return Math.min(index, tokens.size() - 1);
-            }
-            index++;
-        }
-        if (index >= tokens.size() || tokens.get(index).type() != TokenType.STRING) {
-            return Math.min(Math.max(index, start + 1), tokens.size() - 1);
-        }
-        requests.add(new LinkedModuleRequest(tokens.get(index).value(),
-                transformer.moduleTokenLocation(tokens, index, sourceCode), readImportAttributes(tokens, index),
-                List.copyOf(importedNames)));
-        return ModuleSourceTransformer.skipModuleDeclarationTail(tokens, index);
-    }
-
-    /**
-     * Read a {@code \{ a, b as c, "d-e" as f \}} import clause.
-     *
-     * @param tokens
-     *            the token list
-     * @param lbraceIndex
-     *            the index of the opening brace
-     * @param sourceCode
-     *            the source the tokens came from, for positions
-     * @param importedNames
-     *            collects the names the clause asks the exporting module for
-     * @return the index of the closing brace
-     */
-    int readNamedImports(List<Token> tokens, int lbraceIndex, String sourceCode,
-            List<LinkedExportNameRequest> importedNames) {
-        int index = lbraceIndex + 1;
-        while (index < tokens.size() && tokens.get(index).type() != TokenType.RBRACE) {
-            if (tokens.get(index).type() == TokenType.COMMA) {
-                index++;
-                continue;
-            }
-            // A ModuleExportName is an IdentifierName — reserved words included — or a string, and
-            // the token's value is the decoded one either way.
-            importedNames.add(new LinkedExportNameRequest(tokens.get(index).value(),
-                    transformer.moduleTokenLocation(tokens, index, sourceCode)));
-            index++;
-            if (index < tokens.size() && tokens.get(index).type() == TokenType.AS) {
-                // `as` and the local binding it introduces, which the exporting module never sees.
-                index += 2;
-            }
-        }
-        return Math.min(index, tokens.size() - 1);
-    }
-
-    /**
      * Load and parse every module the graph reaches, and check every name it imports, before any module body is
      * evaluated.
      * <p>
@@ -427,11 +236,7 @@ final class ModuleLinker {
             if (!exportName.equals(reExportBinding.exportedName())) {
                 continue;
             }
-            String targetSpecifier = context.moduleLoader().resolveDynamicImportSpecifier(
-                    reExportBinding.sourceSpecifier(), moduleRecord.resolvedSpecifier(),
-                    reExportBinding.sourceSpecifier());
-            JSDynamicImportModule targetModuleRecord = context.moduleLoader().loadJSDynamicImportModule(targetSpecifier,
-                    new HashSet<>(), null);
+            JSDynamicImportModule targetModuleRecord = loadReExportTarget(moduleRecord, reExportBinding);
             if (ModuleSourceTransformer.MODULE_NAMESPACE_EXPORT_NAME.equals(reExportBinding.importedName())) {
                 return DynamicImportExportResolution.resolvedResolution(targetModuleRecord,
                         ModuleSourceTransformer.MODULE_NAMESPACE_EXPORT_NAME);
@@ -454,11 +259,7 @@ final class ModuleLinker {
             if (!reExportBinding.starExport()) {
                 continue;
             }
-            String targetSpecifier = context.moduleLoader().resolveDynamicImportSpecifier(
-                    reExportBinding.sourceSpecifier(), moduleRecord.resolvedSpecifier(),
-                    reExportBinding.sourceSpecifier());
-            JSDynamicImportModule targetModuleRecord = context.moduleLoader().loadJSDynamicImportModule(targetSpecifier,
-                    new HashSet<>(), null);
+            JSDynamicImportModule targetModuleRecord = loadReExportTarget(moduleRecord, reExportBinding);
             DynamicImportExportResolution resolution = resolveDynamicImportExport(targetModuleRecord, exportName,
                     resolveSet, exportStarSet);
             if (resolution.ambiguous()) {
@@ -599,6 +400,13 @@ final class ModuleLinker {
         }
     }
 
+    private void validateImportClause(String importClause, Consumer<String> checkName) {
+        ModuleImportDeclaration.visitBindings(importClause, local -> checkName.accept("default"),
+                clause -> transformer.forEachNamedImport(clause, (imported, local) -> checkName.accept(imported)),
+                local -> {
+                });
+    }
+
     void validateImportNameAgainstModuleRecord(JSDynamicImportModule moduleRecord, String importedName) {
         DynamicImportExportResolution resolution = resolveDynamicImportExport(moduleRecord, importedName,
                 new HashSet<>(), new HashSet<>());
@@ -634,113 +442,16 @@ final class ModuleLinker {
      * binding is missing (ES2024 linking error).
      */
     void validateNamedImportBindings(JSImportNamespaceObject namespace, String importClause) {
-        String clause = importClause.trim();
-        if (clause.isEmpty() || clause.startsWith("*") || clause.startsWith("defer *")) {
-            return;
-        }
-        if (clause.startsWith("{")) {
-            validateNamedImportSpecifiers(namespace, clause);
-            return;
-        }
-        int commaIdx = clause.indexOf(',');
-        if (commaIdx < 0) {
-            PropertyKey defaultKey = PropertyKey.fromString("default");
-            if (!namespace.has(defaultKey)) {
-                throw new JSSyntaxErrorException("The requested module does not provide an export named 'default'");
+        validateImportClause(importClause, name -> {
+            if (!namespace.has(PropertyKey.fromString(name))) {
+                throw new JSSyntaxErrorException(
+                        "The requested module does not provide an export named '" + name + "'");
             }
-            return;
-        }
-
-        String defaultBinding = clause.substring(0, commaIdx).trim();
-        if (!defaultBinding.isEmpty()) {
-            PropertyKey defaultKey = PropertyKey.fromString("default");
-            if (!namespace.has(defaultKey)) {
-                throw new JSSyntaxErrorException("The requested module does not provide an export named 'default'");
-            }
-        }
-
-        String remainder = clause.substring(commaIdx + 1).trim();
-        if (remainder.startsWith("{")) {
-            validateNamedImportSpecifiers(namespace, remainder);
-        }
+        });
     }
 
     void validateNamedImportBindingsAgainstExplicitExports(JSDynamicImportModule moduleRecord, String importClause) {
-        String clause = importClause.trim();
-        if (clause.isEmpty() || clause.startsWith("*") || clause.startsWith("defer *")) {
-            return;
-        }
-        if (clause.startsWith("{")) {
-            validateNamedImportSpecifiersAgainstModuleRecord(moduleRecord, clause);
-            return;
-        }
-        int commaIdx = clause.indexOf(',');
-        if (commaIdx < 0) {
-            validateImportNameAgainstModuleRecord(moduleRecord, "default");
-            return;
-        }
-
-        String defaultBinding = clause.substring(0, commaIdx).trim();
-        if (!defaultBinding.isEmpty()) {
-            validateImportNameAgainstModuleRecord(moduleRecord, "default");
-        }
-
-        String remainder = clause.substring(commaIdx + 1).trim();
-        if (remainder.startsWith("{")) {
-            validateNamedImportSpecifiersAgainstModuleRecord(moduleRecord, remainder);
-        }
-    }
-
-    void validateNamedImportSpecifiers(JSImportNamespaceObject namespace, String namedClause) {
-        if (!namedClause.startsWith("{") || !namedClause.endsWith("}")) {
-            return;
-        }
-        String specifiersText = namedClause.substring(1, namedClause.length() - 1).trim();
-        if (specifiersText.isEmpty()) {
-            return;
-        }
-        for (String rawSpecifier : transformer.splitOnTopLevelCommas(specifiersText)) {
-            String specifier = rawSpecifier.trim();
-            if (specifier.isEmpty()) {
-                continue;
-            }
-            String importedName;
-            int asIndex = transformer.findTopLevelAs(specifier);
-            if (asIndex >= 0) {
-                importedName = transformer.parseModuleExportNameValue(specifier.substring(0, asIndex).trim());
-            } else {
-                importedName = transformer.parseModuleExportNameValue(specifier);
-            }
-            PropertyKey importKey = PropertyKey.fromString(importedName);
-            if (!namespace.has(importKey)) {
-                throw new JSSyntaxErrorException(
-                        "The requested module does not provide an export named '" + importedName + "'");
-            }
-        }
-    }
-
-    void validateNamedImportSpecifiersAgainstModuleRecord(JSDynamicImportModule moduleRecord, String namedClause) {
-        if (!namedClause.startsWith("{") || !namedClause.endsWith("}")) {
-            return;
-        }
-        String specifiersText = namedClause.substring(1, namedClause.length() - 1).trim();
-        if (specifiersText.isEmpty()) {
-            return;
-        }
-        for (String rawSpecifier : transformer.splitOnTopLevelCommas(specifiersText)) {
-            String specifier = rawSpecifier.trim();
-            if (specifier.isEmpty()) {
-                continue;
-            }
-            String importedName;
-            int asIndex = transformer.findTopLevelAs(specifier);
-            if (asIndex >= 0) {
-                importedName = transformer.parseModuleExportNameValue(specifier.substring(0, asIndex).trim());
-            } else {
-                importedName = transformer.parseModuleExportNameValue(specifier);
-            }
-            validateImportNameAgainstModuleRecord(moduleRecord, importedName);
-        }
+        validateImportClause(importClause, name -> validateImportNameAgainstModuleRecord(moduleRecord, name));
     }
 
     record DynamicImportExportResolution(JSDynamicImportModule moduleRecord, String bindingName, boolean ambiguous) {

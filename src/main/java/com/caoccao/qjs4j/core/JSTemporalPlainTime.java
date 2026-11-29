@@ -16,13 +16,13 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 
 /**
  * JSObject subclass representing a Temporal.PlainTime value. Internal slot: [[ISOTime]]
  */
-public final class JSTemporalPlainTime extends JSObject {
+public final class JSTemporalPlainTime extends JSObject implements JSTemporalTimeValue {
     private final IsoTime isoTime;
 
     public JSTemporalPlainTime(JSContext context, IsoTime isoTime) {
@@ -30,6 +30,7 @@ public final class JSTemporalPlainTime extends JSObject {
         this.isoTime = isoTime;
     }
 
+    @Override
     public IsoTime getIsoTime() {
         return isoTime;
     }
@@ -40,10 +41,6 @@ public final class JSTemporalPlainTime extends JSObject {
     }
 
     public static JSTemporalPlainTime create(JSContext context, IsoTime isoTime, JSObject prototype) {
-        JSTemporalPlainTime plainTime = new JSTemporalPlainTime(context, isoTime);
-        if (prototype != null) {
-            plainTime.setPrototype(prototype);
-        }
-        return plainTime;
+        return TemporalUtils.withPrototype(new JSTemporalPlainTime(context, isoTime), prototype);
     }
 }

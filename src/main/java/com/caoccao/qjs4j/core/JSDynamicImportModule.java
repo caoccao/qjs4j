@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.promise.JSPromise;
+
 import java.util.*;
 
 /**
@@ -116,6 +118,11 @@ final class JSDynamicImportModule {
         return exportOrigins;
     }
 
+    void failEvaluation(JSValue evaluationError) {
+        this.evaluationError = evaluationError;
+        this.status = Status.EVALUATED_ERROR;
+    }
+
     boolean hasExportSyntax() {
         return hasExportSyntax;
     }
@@ -180,10 +187,6 @@ final class JSDynamicImportModule {
         this.deferredPreload = deferredPreload;
     }
 
-    void setEvaluationError(JSValue evaluationError) {
-        this.evaluationError = evaluationError;
-    }
-
     void setExportBindingName(String exportBindingName) {
         this.exportBindingName = exportBindingName;
     }
@@ -234,6 +237,10 @@ final class JSDynamicImportModule {
     }
 
     enum Status {
-        EVALUATED, EVALUATED_ERROR, EVALUATING, EVALUATING_ASYNC, LOADING
+        EVALUATED,
+        EVALUATED_ERROR,
+        EVALUATING,
+        EVALUATING_ASYNC,
+        LOADING
     }
 }

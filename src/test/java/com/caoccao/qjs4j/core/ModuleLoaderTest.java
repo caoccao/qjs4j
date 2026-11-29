@@ -16,10 +16,10 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.BaseTest;
+import com.caoccao.qjs4j.core.buffer.JSUint8Array;
+import com.caoccao.qjs4j.core.module.ModuleFileTest;
 import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -46,9 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * The cases below drive the loader through its own package-private surface and read the answers off module records, so
  * a failure names the transition rather than the module that tripped over it.
  */
-public class ModuleLoaderTest extends BaseTest {
-    @TempDir
-    Path moduleDirectory;
+public class ModuleLoaderTest extends ModuleFileTest {
 
     private ModuleLoader loader() {
         return context.moduleLoader();
@@ -97,9 +95,9 @@ public class ModuleLoaderTest extends BaseTest {
     public void testAsyncEvaluationOrderIsHandedOutInSequence() {
         // ES2024 16.2.1.5.2 runs the modules that become ready in the order they were deferred, so
         // the stamps have to be distinct and increasing.
-        int first = loader().nextAsyncEvaluationOrder();
-        int second = loader().nextAsyncEvaluationOrder();
-        int third = loader().nextAsyncEvaluationOrder();
+        int first = loader().asyncEvaluation.nextAsyncEvaluationOrder();
+        int second = loader().asyncEvaluation.nextAsyncEvaluationOrder();
+        int third = loader().asyncEvaluation.nextAsyncEvaluationOrder();
         assertThat(second).isEqualTo(first + 1);
         assertThat(third).isEqualTo(second + 1);
     }
@@ -111,12 +109,12 @@ public class ModuleLoaderTest extends BaseTest {
                 Map.of("type", "bytes"));
 
         assertThat(moduleRecord.status()).isEqualTo(JSDynamicImportModule.Status.EVALUATED);
-        JSValue defaultExport = moduleRecord.namespace().get(PropertyKey.fromString("default"));
-        assertThat(defaultExport).isInstanceOfSatisfying(JSUint8Array.class, uint8Array -> {
-            assertThat(uint8Array.getLength()).isEqualTo(2);
-            assertThat(uint8Array.getBuffer().isImmutable())
-                    .as("a bytes payload is read-only, so a module cannot rewrite what it imported").isTrue();
-        });
+        assertThat(moduleRecord.namespace().get(PropertyKey.fromString("default")))
+                .isInstanceOfSatisfying(JSUint8Array.class, uint8Array -> {
+                    assertThat(uint8Array.getLength()).isEqualTo(2);
+                    assertThat(uint8Array.getBuffer().isImmutable())
+                            .as("a bytes payload is read-only, so a module cannot rewrite what it imported").isTrue();
+                });
         assertThat(moduleRecord.rawSource()).as("bytes are not source").isEmpty();
     }
 
@@ -179,7 +177,7 @@ public class ModuleLoaderTest extends BaseTest {
         finished.pendingDependents().add(stillWaiting);
 
         List<JSDynamicImportModule> execList = new ArrayList<>();
-        loader().gatherAvailableAncestors(finished, execList);
+        loader().asyncEvaluation.gatherAvailableAncestors(finished, execList);
 
         assertThat(execList).containsExactly(ready);
         assertThat(stillWaiting.pendingAsyncDependencyCount())
@@ -201,7 +199,7 @@ public class ModuleLoaderTest extends BaseTest {
         middle.pendingDependents().add(top);
 
         List<JSDynamicImportModule> execList = new ArrayList<>();
-        loader().gatherAvailableAncestors(finished, execList);
+        loader().asyncEvaluation.gatherAvailableAncestors(finished, execList);
         assertThat(execList).containsExactly(middle, top);
 
         JSDynamicImportModule awaitingFinished = moduleRecord("/modules/awaiting-finished.mjs");
@@ -214,7 +212,7 @@ public class ModuleLoaderTest extends BaseTest {
         awaiting.pendingDependents().add(aboveAwaiting);
 
         List<JSDynamicImportModule> awaitingExecList = new ArrayList<>();
-        loader().gatherAvailableAncestors(awaitingFinished, awaitingExecList);
+        loader().asyncEvaluation.gatherAvailableAncestors(awaitingFinished, awaitingExecList);
         assertThat(awaitingExecList).containsExactly(awaiting);
     }
 
@@ -258,6 +256,20 @@ public class ModuleLoaderTest extends BaseTest {
     }
 
     @Test
+    public void testIndirectExportResolutionReportsMissingAndAmbiguousBindings() {
+        JSDynamicImportModule target = moduleRecord("target.mjs");
+        target.localExportBindings().add(new JSDynamicImportModule.LocalExportBinding("local", "exported"));
+        target.ambiguousExportNames().add("conflict");
+        ModuleLinker linker = context.moduleLinker();
+        assertThat(linker.getDynamicImportModuleExport(target, "exported", "target.mjs")).isEqualTo("exported");
+        assertThatThrownBy(() -> linker.getDynamicImportModuleExport(target, "default", "target.mjs"))
+                .isInstanceOf(JSException.class).hasMessageContaining("does not provide export 'default'");
+        context.clearPendingException();
+        assertThatThrownBy(() -> linker.getDynamicImportModuleExport(target, "conflict", "target.mjs"))
+                .isInstanceOf(JSException.class).hasMessageContaining("ambiguous indirect export: conflict");
+    }
+
+    @Test
     public void testJsonImportParsesThroughTheRealmsJson() throws IOException {
         String resolvedSpecifier = write("data.json", "{\"answer\": 42}");
         JSDynamicImportModule moduleRecord = loader().loadJSDynamicImportModule(resolvedSpecifier, new HashSet<>(),
@@ -265,8 +277,8 @@ public class ModuleLoaderTest extends BaseTest {
 
         assertThat(moduleRecord.status()).isEqualTo(JSDynamicImportModule.Status.EVALUATED);
         assertThat(moduleRecord.explicitExportNames()).containsExactly("default");
-        JSValue defaultExport = moduleRecord.namespace().get(PropertyKey.fromString("default"));
-        assertThat(defaultExport).isInstanceOfSatisfying(JSObject.class,
+        assertThat(moduleRecord.namespace().get(PropertyKey.fromString("default"))).isInstanceOfSatisfying(
+                JSObject.class,
                 jsObject -> assertThat(jsObject.get(PropertyKey.fromString("answer"))).hasToString("42"));
     }
 
@@ -357,6 +369,21 @@ public class ModuleLoaderTest extends BaseTest {
     }
 
     @Test
+    public void testStarReExportKeepsExplicitBindingsAndWithdrawsAmbiguousNames() {
+        JSDynamicImportModule target = moduleRecord("target.mjs");
+        JSDynamicImportModule entry = moduleRecord("entry.mjs");
+        target.explicitExportNames().addAll(List.of("default", "own", "missing", "conflict", "valid"));
+        target.localExportBindings().add(new JSDynamicImportModule.LocalExportBinding("value", "valid"));
+        target.ambiguousExportNames().add("conflict");
+        entry.explicitExportNames().add("own");
+        context.moduleLinker().mergeStarReExport(entry, target, entry.exportOrigins(), "target.mjs");
+        assertThat(entry.exportOrigins()).containsOnlyKeys("valid");
+        assertThat(entry.ambiguousExportNames()).containsExactly("conflict");
+        assertThat(entry.namespace().has("valid")).isTrue();
+        assertThat(entry.namespace().has("default")).isFalse();
+    }
+
+    @Test
     public void testTextImportIsDataAndNotSource() throws IOException {
         // The payload used to go through the module normaliser, so a text file whose bytes happened
         // to look like a declaration was tokenised and compiled as JavaScript.
@@ -396,9 +423,25 @@ public class ModuleLoaderTest extends BaseTest {
                 .as("an unresolvable name is answered, not thrown, and leaves no exception behind").isFalse();
     }
 
+    @Test
+    public void testWithoutALoaderAPathReadDirectlyIsStillRefused() throws IOException {
+        // The loader's own entry points, below specifier resolution, also refuse.
+        Path payload = moduleDirectory.resolve("payload.txt");
+        Files.writeString(payload, "data");
+        try (JSRuntime runtime = new JSRuntime(); JSContext loaderContext = runtime.createContext()) {
+            assertThat(runtime.getOptions().getModuleLoader()).isNull();
+            assertThatThrownBy(() -> loaderContext.moduleLoader().readModuleText(payload.toString()))
+                    .isInstanceOf(IOException.class).hasMessage("No module loader is installed");
+            assertThatThrownBy(() -> loaderContext.moduleLoader().loadJSDynamicImportModule(payload.toString(),
+                    new HashSet<>(), Map.of("type", "text"))).isInstanceOf(JSException.class)
+                    .hasMessageContaining("Cannot find module");
+        }
+    }
+
     private String write(String fileName, String content) throws IOException {
         Path path = moduleDirectory.resolve(fileName);
         Files.writeString(path, content, StandardCharsets.UTF_8);
         return path.toString();
     }
+
 }

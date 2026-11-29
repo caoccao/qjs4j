@@ -19,17 +19,19 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.vm.Opcode;
 
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 /**
  * Compiles statement AST nodes into bytecode. Extracted from BytecodeCompiler to separate statement compilation
  * concerns.
  */
-final class StatementCompiler extends AstNodeCompiler<Statement> {
-    StatementCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class StatementCompiler {
+    private StatementCompiler() {
     }
 
-    @Override
-    void compile(Statement stmt) {
+    static void compile(CompilerContext compilerContext, Statement stmt) {
         if (stmt == null) {
             // An absent statement, such as the hoisted-away body of an Annex B `else function f() {}`.
             return;
@@ -37,62 +39,129 @@ final class StatementCompiler extends AstNodeCompiler<Statement> {
         // The fallback position of everything the statement emits, for stack traces.
         compilerContext.emitter.emitSourcePosition(stmt.getLocation());
         if (stmt instanceof ExpressionStatement exprStmt) {
-            compileExpressionStatement(exprStmt.getExpression());
+            compileExpressionStatement(compilerContext, exprStmt.getExpression());
         } else if (stmt instanceof BlockStatement block) {
-            compilerContext.blockStatementCompiler.compile(block);
+            BlockStatementCompiler.compile(compilerContext, block);
         } else if (stmt instanceof IfStatement ifStmt) {
-            compilerContext.ifStatementCompiler.compile(ifStmt);
-        } else if (stmt instanceof WhileStatement whileStmt) {
-            compilerContext.whileStatementCompiler.compile(whileStmt);
-        } else if (stmt instanceof DoWhileStatement doWhileStmt) {
-            compilerContext.doWhileStatementCompiler.compile(doWhileStmt);
+            IfStatementCompiler.compile(compilerContext, ifStmt);
+        } else if (stmt instanceof WhileLoop loop) {
+            WhileStatementCompiler.compile(compilerContext, loop);
         } else if (stmt instanceof ForStatement forStmt) {
-            compilerContext.forStatementCompiler.compile(forStmt);
-        } else if (stmt instanceof ForInStatement forInStmt) {
-            compilerContext.forInStatementCompiler.compile(forInStmt);
-        } else if (stmt instanceof ForOfStatement forOfStmt) {
-            compilerContext.forOfStatementCompiler.compile(forOfStmt);
+            ForStatementCompiler.compile(compilerContext, forStmt);
+        } else if (stmt instanceof ForEachStatement forEach) {
+            ForEachStatementCompiler.compile(compilerContext, forEach);
         } else if (stmt instanceof ReturnStatement retStmt) {
-            compilerContext.returnStatementCompiler.compile(retStmt);
-        } else if (stmt instanceof BreakStatement breakStmt) {
-            compilerContext.breakStatementCompiler.compile(breakStmt);
-        } else if (stmt instanceof ContinueStatement contStmt) {
-            compilerContext.continueStatementCompiler.compile(contStmt);
+            ReturnStatementCompiler.compile(compilerContext, retStmt);
+        } else if (stmt instanceof JumpStatement jump) {
+            JumpStatementCompiler.compile(compilerContext, jump);
         } else if (stmt instanceof ThrowStatement throwStmt) {
-            compilerContext.throwStatementCompiler.compile(throwStmt);
+            ThrowStatementCompiler.compile(compilerContext, throwStmt);
         } else if (stmt instanceof TryStatement tryStmt) {
-            compilerContext.tryStatementCompiler.compile(tryStmt);
+            TryStatementCompiler.compile(compilerContext, tryStmt);
         } else if (stmt instanceof SwitchStatement switchStmt) {
-            compilerContext.switchStatementCompiler.compile(switchStmt);
+            SwitchStatementCompiler.compile(compilerContext, switchStmt);
         } else if (stmt instanceof WithStatement withStmt) {
-            compilerContext.withStatementCompiler.compile(withStmt);
+            WithStatementCompiler.compile(compilerContext, withStmt);
         } else if (stmt instanceof DebuggerStatement) {
             // No-op in runtime unless a debugger is attached.
         } else if (stmt instanceof VariableDeclaration varDecl) {
-            compilerContext.variableDeclarationCompiler.compile(varDecl);
+            VariableDeclarationCompiler.compile(compilerContext, varDecl);
         } else if (stmt instanceof FunctionDeclaration funcDecl) {
-            compilerContext.functionDeclarationCompiler.compile(funcDecl);
+            FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
         } else if (stmt instanceof ClassDeclaration classDecl) {
-            compilerContext.classDeclarationCompiler.compile(classDecl);
+            ClassExpressionCompiler.compile(compilerContext, classDecl);
         } else if (stmt instanceof LabeledStatement labeledStmt) {
-            compilerContext.labeledStatementCompiler.compile(labeledStmt);
+            LabeledStatementCompiler.compile(compilerContext, labeledStmt);
         }
     }
 
-    private void compileExpressionStatement(Expression expr) {
-        compilerContext.expressionCompiler.compile(expr);
+    static void compileBlockStatements(CompilerContext compilerContext, List<Statement> statements) {
+        boolean savedIsLastInProgram = compilerContext.isLastInProgram;
+        compilerContext.isLastInProgram = false;
+        for (Statement stmt : statements) {
+            FunctionDeclaration hoistedFunction = stmt.unwrapLabeledFunctionDeclaration();
+            if (hoistedFunction != null) {
+                // Per Annex B.3.3: emit the var store at the source position
+                IdentifierCompiler.emitDeferredAnnexBVarStore(compilerContext, hoistedFunction);
+                continue;
+            }
+            compilerContext.compileStatement(stmt);
+        }
+        compilerContext.isLastInProgram = savedIsLastInProgram;
+    }
+
+    private static void compileExpressionStatement(CompilerContext compilerContext, Expression expr) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        compilerContext.compileExpression(expr);
         if (compilerContext.evalReturnLocalIndex >= 0) {
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, compilerContext.evalReturnLocalIndex);
+            emitter.emitPutLocal(compilerContext.evalReturnLocalIndex);
         } else if (!compilerContext.isLastInProgram) {
-            compilerContext.emitter.emitOpcode(Opcode.DROP);
+            emitter.emitOpcode(Opcode.DROP);
         }
     }
 
-    public void emitEvalReturnUndefinedIfNeeded() {
+    static void compileNestedStatement(CompilerContext compilerContext, Statement statement) {
+        boolean saved = compilerContext.isLastInProgram;
+        compilerContext.isLastInProgram = false;
+        try {
+            compile(compilerContext, statement);
+        } finally {
+            compilerContext.isLastInProgram = saved;
+        }
+    }
+
+    static void emitEvalReturnUndefinedIfNeeded(CompilerContext compilerContext) {
         if (compilerContext.evalReturnLocalIndex >= 0) {
-            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, compilerContext.evalReturnLocalIndex);
+            compilerContext.emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
     }
 
+    static void hoistBlockFunctions(CompilerContext compilerContext, List<Statement> statements) {
+        for (Statement stmt : statements) {
+            FunctionDeclaration funcDecl = stmt.unwrapLabeledFunctionDeclaration();
+            if (funcDecl != null) {
+                FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
+            }
+        }
+    }
+
+    private static void initializeLexicalBinding(CompilerContext compilerContext, String name, boolean immutable) {
+        var scope = compilerContext.scopeManager.currentScope();
+        int index = scope.declareLocal(name);
+        if (immutable) {
+            scope.markConstLocal(name);
+        }
+        compilerContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, index);
+        compilerContext.tdzLocals.add(name);
+    }
+
+    static boolean predeclareLexicalBindings(CompilerContext compilerContext, List<Statement> statements,
+            boolean includeFunctions) {
+        boolean hasUsing = false;
+        for (Statement statement : statements) {
+            if (statement instanceof VariableDeclaration declaration && declaration.getKind() != VariableKind.VAR) {
+                hasUsing |= declaration.getKind().isUsing();
+                boolean immutable = declaration.getKind().isImmutable();
+                for (VariableDeclarator declarator : declaration.getDeclarations()) {
+                    if (declarator.getId() instanceof Identifier identifier) {
+                        initializeLexicalBinding(compilerContext, identifier.getName(), immutable);
+                        continue;
+                    }
+                    Set<String> names = new HashSet<>();
+                    declarator.collectBoundNames(names);
+                    for (String name : names) {
+                        initializeLexicalBinding(compilerContext, name, immutable);
+                    }
+                }
+            } else if (statement instanceof ClassDeclaration declaration && declaration.getId() != null) {
+                initializeLexicalBinding(compilerContext, declaration.getId().getName(), false);
+            } else if (includeFunctions) {
+                FunctionDeclaration function = statement.unwrapLabeledFunctionDeclaration();
+                if (function != null && function.getId() != null) {
+                    initializeLexicalBinding(compilerContext, function.getId().getName(), false);
+                }
+            }
+        }
+        return hasUsing;
+    }
 }

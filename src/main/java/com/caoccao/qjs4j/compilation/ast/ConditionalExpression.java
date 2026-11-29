@@ -22,7 +22,6 @@ package com.caoccao.qjs4j.compilation.ast;
 public final class ConditionalExpression extends Expression {
     private final Expression alternate;
     private final Expression consequent;
-    private Boolean directEvalVarArgumentsInside;
     private final Expression test;
 
     public ConditionalExpression(Expression test, Expression consequent, Expression alternate,
@@ -31,49 +30,17 @@ public final class ConditionalExpression extends Expression {
         this.test = test;
         this.consequent = consequent;
         this.alternate = alternate;
-        directEvalVarArgumentsInside = null;
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = test != null && test.containsAwait();
-            if (!awaitInside && consequent != null && consequent.containsAwait()) {
-                awaitInside = true;
-            }
-            if (!awaitInside && alternate != null && alternate.containsAwait()) {
-                awaitInside = true;
-            }
-        }
-        return awaitInside;
+    boolean computeDirectEvalVarArguments() {
+        return SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(test) || SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(consequent)
+                || SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(alternate);
     }
 
     @Override
-    public boolean containsDirectEvalVarArguments() {
-        if (directEvalVarArgumentsInside == null) {
-            directEvalVarArgumentsInside = test != null && test.containsDirectEvalVarArguments();
-            if (!directEvalVarArgumentsInside && consequent != null && consequent.containsDirectEvalVarArguments()) {
-                directEvalVarArgumentsInside = true;
-            }
-            if (!directEvalVarArgumentsInside && alternate != null && alternate.containsDirectEvalVarArguments()) {
-                directEvalVarArgumentsInside = true;
-            }
-        }
-        return directEvalVarArgumentsInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = test != null && test.containsYield();
-            if (!yieldInside && consequent != null && consequent.containsYield()) {
-                yieldInside = true;
-            }
-            if (!yieldInside && alternate != null && alternate.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(test) || kind.in(consequent) || kind.in(alternate);
     }
 
     public Expression getAlternate() {

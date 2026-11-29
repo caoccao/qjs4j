@@ -32,19 +32,8 @@ public final class YieldExpression extends Expression {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = argument != null && argument.containsAwait();
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = true;
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind == SyntaxQuery.YIELD || kind.in(argument);
     }
 
     public Expression getArgument() {

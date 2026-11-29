@@ -21,33 +21,14 @@ public final class ExportSpecifier extends ASTNode {
     private final Identifier local;
 
     public ExportSpecifier(Identifier local, Identifier exported) {
-        super(local != null
-                ? local.getLocation()
-                : (exported != null ? exported.getLocation() : new SourceLocation(0, 0, 0, 0)));
+        super(SourceLocation.firstOf(local, exported));
         this.local = local;
         this.exported = exported;
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = local != null && local.containsAwait();
-            if (!awaitInside && exported != null && exported.containsAwait()) {
-                awaitInside = true;
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = local != null && local.containsYield();
-            if (!yieldInside && exported != null && exported.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(local) || kind.in(exported);
     }
 
     public Identifier getExported() {

@@ -32,57 +32,24 @@ public final class BlockStatement extends Statement {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-            if (body != null) {
-                for (Statement item : body) {
-                    if (item != null && item.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
-                }
-            }
+    protected List<VariableDeclarator> computeVarDeclarators() {
+        if (body == null || body.isEmpty()) {
+            return List.of();
         }
-        return awaitInside;
+        List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
+        for (Statement statement : body) {
+            appendVarDeclarators(collectedVarDeclarators, statement);
+        }
+        return collectedVarDeclarators;
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-            if (body != null) {
-                for (Statement item : body) {
-                    if (item != null && item.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(body);
     }
 
     public List<Statement> getBody() {
         return body;
-    }
-
-    @Override
-    public List<VariableDeclarator> getVarDeclarators() {
-        if (varDeclarators == null) {
-            if (body == null || body.isEmpty()) {
-                varDeclarators = List.of();
-            } else {
-                List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
-                for (Statement statement : body) {
-                    if (statement != null) {
-                        collectedVarDeclarators.addAll(statement.getVarDeclarators());
-                    }
-                }
-                varDeclarators = collectedVarDeclarators;
-            }
-        }
-        return varDeclarators;
     }
 
     public boolean hasUseStrictDirective() {

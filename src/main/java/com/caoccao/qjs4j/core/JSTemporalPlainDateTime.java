@@ -16,11 +16,13 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.temporal.IsoDateTime;
-import com.caoccao.qjs4j.core.temporal.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
+import com.caoccao.qjs4j.core.temporal.iso.IsoDateTime;
+import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 
-public final class JSTemporalPlainDateTime extends JSObject {
+public final class JSTemporalPlainDateTime extends JSObject implements JSTemporalDateValue, JSTemporalTimeValue {
     private final TemporalCalendarId calendarId;
     private final IsoDateTime isoDateTime;
 
@@ -30,12 +32,23 @@ public final class JSTemporalPlainDateTime extends JSObject {
         this.calendarId = calendarId;
     }
 
+    @Override
     public TemporalCalendarId getCalendarId() {
         return calendarId;
     }
 
+    @Override
+    public IsoDate getIsoDate() {
+        return isoDateTime.date();
+    }
+
     public IsoDateTime getIsoDateTime() {
         return isoDateTime;
+    }
+
+    @Override
+    public IsoTime getIsoTime() {
+        return isoDateTime.time();
     }
 
     public static JSTemporalPlainDateTime create(JSContext context, IsoDateTime isoDateTime,
@@ -46,10 +59,6 @@ public final class JSTemporalPlainDateTime extends JSObject {
 
     public static JSTemporalPlainDateTime create(JSContext context, IsoDateTime isoDateTime,
             TemporalCalendarId calendarId, JSObject prototype) {
-        JSTemporalPlainDateTime plainDateTime = new JSTemporalPlainDateTime(context, isoDateTime, calendarId);
-        if (prototype != null) {
-            plainDateTime.setPrototype(prototype);
-        }
-        return plainDateTime;
+        return TemporalUtils.withPrototype(new JSTemporalPlainDateTime(context, isoDateTime, calendarId), prototype);
     }
 }

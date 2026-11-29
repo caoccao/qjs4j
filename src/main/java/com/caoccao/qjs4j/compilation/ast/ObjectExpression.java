@@ -30,35 +30,8 @@ public final class ObjectExpression extends Expression {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-            if (properties != null) {
-                for (ObjectExpressionProperty property : properties) {
-                    if (property != null && property.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-            if (properties != null) {
-                for (ObjectExpressionProperty property : properties) {
-                    if (property != null && property.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(properties);
     }
 
     public List<ObjectExpressionProperty> getProperties() {

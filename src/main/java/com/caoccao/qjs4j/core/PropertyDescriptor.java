@@ -46,6 +46,13 @@ public final class PropertyDescriptor {
         this.writable = Optional.empty();
     }
 
+    /** Whether a partial descriptor can describe a data property with these fixed attributes. */
+    public boolean acceptsDataAttributes(DataState state) {
+        return !isAccessorDescriptor() && (!hasConfigurable() || isConfigurable() == state.isConfigurable())
+                && (!hasEnumerable() || isEnumerable() == state.isEnumerable())
+                && (!hasWritable() || isWritable() == state.isWritable());
+    }
+
     /**
      * Complete this descriptor with default values for accessor.
      */
@@ -56,12 +63,7 @@ public final class PropertyDescriptor {
         if (setter instanceof JSUndefined) {
             setter = null;
         }
-        if (enumerable.isEmpty()) {
-            setEnumerable(false);
-        }
-        if (configurable.isEmpty()) {
-            setConfigurable(false);
-        }
+        completeAttributes();
     }
 
     /**
@@ -74,6 +76,10 @@ public final class PropertyDescriptor {
         if (writable.isEmpty()) {
             setWritable(false);
         }
+        completeAttributes();
+    }
+
+    private void completeAttributes() {
         if (enumerable.isEmpty()) {
             setEnumerable(false);
         }
@@ -115,11 +121,11 @@ public final class PropertyDescriptor {
         return setter instanceof JSFunction f ? f : null;
     }
 
+    // Getters
+
     public JSValue getValue() {
         return value.orElse(null);
     }
-
-    // Getters
 
     public boolean hasConfigurable() {
         return configurable.isPresent();
@@ -252,6 +258,40 @@ public final class PropertyDescriptor {
         this.writable = Optional.of(writable);
     }
 
+    public JSObject toDescriptorObject(JSContext context) {
+        JSObject descriptorObject = context.createJSObject();
+
+        if (isDataDescriptor()) {
+            descriptorObject.set(PropertyKey.VALUE, getValue() != null ? getValue() : JSUndefined.INSTANCE);
+            descriptorObject.set(PropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
+        } else if (isAccessorDescriptor()) {
+            descriptorObject.set(PropertyKey.GET, getGetter() != null ? getGetter() : JSUndefined.INSTANCE);
+            descriptorObject.set(PropertyKey.SET, getSetter() != null ? getSetter() : JSUndefined.INSTANCE);
+        }
+
+        writeAttributes(descriptorObject, false);
+        return descriptorObject;
+    }
+
+    /** FromPropertyDescriptor keeps absent fields absent in the descriptor passed to a proxy trap. */
+    JSObject toPartialDescriptorObject(JSContext context) {
+        JSObject result = context.createJSObject();
+        if (hasValue()) {
+            result.set(PropertyKey.VALUE, getValue());
+        }
+        if (hasWritable()) {
+            result.set(PropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
+        }
+        if (hasGetter()) {
+            result.set(PropertyKey.GET, getGetter());
+        }
+        if (hasSetter()) {
+            result.set(PropertyKey.SET, getSetter());
+        }
+        writeAttributes(result, true);
+        return result;
+    }
+
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder("PropertyDescriptor{");
@@ -278,6 +318,15 @@ public final class PropertyDescriptor {
         } // Remove trailing ", "
         sb.append("}");
         return sb.toString();
+    }
+
+    private void writeAttributes(JSObject object, boolean partial) {
+        if (!partial || hasEnumerable()) {
+            object.set(PropertyKey.ENUMERABLE, JSBoolean.valueOf(isEnumerable()));
+        }
+        if (!partial || hasConfigurable()) {
+            object.set(PropertyKey.CONFIGURABLE, JSBoolean.valueOf(isConfigurable()));
+        }
     }
 
     /**
@@ -315,8 +364,150 @@ public final class PropertyDescriptor {
         return dataDescriptor(value, DataState.All);
     }
 
+    public static PropertyDescriptor fromDescriptorObject(JSContext context, JSObject descObj,
+            boolean describeInvalidAccessor) {
+        PropertyDescriptor desc = new PropertyDescriptor();
+        boolean hasAccessor = false;
+        boolean hasData = false;
+
+        // Step 2: If HasProperty(Obj, "enumerable"), set [[Enumerable]] to ToBoolean(Get(Obj, "enumerable"))
+        if (descObj.has(PropertyKey.ENUMERABLE)) {
+            JSValue enumerable = descObj.get(PropertyKey.ENUMERABLE);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            desc.setEnumerable(JSTypeChecking.isTruthy(enumerable));
+        }
+
+        // Step 3: If HasProperty(Obj, "configurable"), set [[Configurable]] to ToBoolean(Get(Obj, "configurable"))
+        if (descObj.has(PropertyKey.CONFIGURABLE)) {
+            JSValue configurable = descObj.get(PropertyKey.CONFIGURABLE);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            desc.setConfigurable(JSTypeChecking.isTruthy(configurable));
+        }
+
+        // Step 4: If HasProperty(Obj, "value"), set [[Value]] to Get(Obj, "value")
+        if (descObj.has(PropertyKey.VALUE)) {
+            JSValue value = descObj.get(PropertyKey.VALUE);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            desc.setValue(value);
+            hasData = true;
+        }
+
+        // Step 5: If HasProperty(Obj, "writable"), set [[Writable]] to ToBoolean(Get(Obj, "writable"))
+        if (descObj.has(PropertyKey.WRITABLE)) {
+            JSValue writable = descObj.get(PropertyKey.WRITABLE);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            desc.setWritable(JSTypeChecking.isTruthy(writable));
+            hasData = true;
+        }
+
+        if (descObj.has(PropertyKey.GET)) {
+            if (!readAccessor(context, descObj, desc, true, describeInvalidAccessor)) {
+                return null;
+            }
+            hasAccessor = true;
+        }
+        if (descObj.has(PropertyKey.SET)) {
+            if (!readAccessor(context, descObj, desc, false, describeInvalidAccessor)) {
+                return null;
+            }
+            hasAccessor = true;
+        }
+
+        // Step 8: If accessor and data properties are both present, throw TypeError
+        if (hasAccessor && hasData) {
+            return context.rejectTypeError(
+                    "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>");
+        }
+
+        return desc;
+    }
+
+    private static boolean readAccessor(JSContext context, JSObject source, PropertyDescriptor descriptor,
+            boolean getter, boolean describeInvalidAccessor) {
+        JSValue value = source.get(getter ? PropertyKey.GET : PropertyKey.SET);
+        if (context.hasPendingException()) {
+            return false;
+        }
+        if (!(value instanceof JSUndefined) && !JSTypeChecking.isCallable(value)) {
+            String message = getter ? "Getter must be a function" : "Setter must be a function";
+            if (describeInvalidAccessor) {
+                message += ": " + JSTypeConversions.toJavaString(context, value);
+            }
+            context.throwTypeError(message);
+            return false;
+        }
+        JSFunction function = value instanceof JSFunction fn ? fn : null;
+        if (getter) {
+            descriptor.setGetter(function);
+        } else {
+            descriptor.setSetter(function);
+        }
+        return true;
+    }
+
+    public static PropertyDescriptor readDefinition(JSContext context, JSObject descriptorObject, boolean reflect) {
+        PropertyDescriptor descriptor = new PropertyDescriptor();
+
+        // Following QuickJS js_obj_to_desc: use HasProperty to check field existence.
+        // {value: undefined} is a valid descriptor with an explicit value field.
+
+        if (descriptorObject.has(PropertyKey.ENUMERABLE)) {
+            JSValue enumerable = descriptorObject.get(PropertyKey.ENUMERABLE);
+            descriptor.setEnumerable(JSTypeConversions.toBoolean(enumerable) == JSBoolean.TRUE);
+        }
+
+        if (descriptorObject.has(PropertyKey.CONFIGURABLE)) {
+            JSValue configurable = descriptorObject.get(PropertyKey.CONFIGURABLE);
+            descriptor.setConfigurable(JSTypeConversions.toBoolean(configurable) == JSBoolean.TRUE);
+        }
+
+        if (descriptorObject.has(PropertyKey.VALUE)) {
+            JSValue value = descriptorObject.get(PropertyKey.VALUE);
+            descriptor.setValue(value);
+        }
+
+        if (descriptorObject.has(PropertyKey.WRITABLE)) {
+            JSValue writable = descriptorObject.get(PropertyKey.WRITABLE);
+            descriptor.setWritable(JSTypeConversions.toBoolean(writable) == JSBoolean.TRUE);
+        }
+
+        if (descriptorObject.has(PropertyKey.GET)) {
+            JSValue get = descriptorObject.get(PropertyKey.GET);
+            if (!(get instanceof JSUndefined) && !(get instanceof JSFunction)) {
+                return context.rejectTypeError(reflect ? "invalid getter" : "Getter must be a function");
+            }
+            descriptor.setGetter(get instanceof JSFunction getter ? getter : null);
+        }
+
+        if (descriptorObject.has(PropertyKey.SET)) {
+            JSValue set = descriptorObject.get(PropertyKey.SET);
+            if (!(set instanceof JSUndefined) && !(set instanceof JSFunction)) {
+                return context.rejectTypeError(reflect ? "invalid setter" : "Setter must be a function");
+            }
+            descriptor.setSetter(set instanceof JSFunction setter ? setter : null);
+        }
+
+        if (descriptor.isAccessorDescriptor() && descriptor.isDataDescriptor()) {
+            String message = "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute";
+            return context.rejectTypeError(reflect ? message : message + ", #<Object>");
+        }
+
+        return descriptor;
+    }
+
     public enum AccessorState {
-        All(true, true), Configurable(false, true), Enumerable(true, false), None(false, false);
+        All(true, true),
+        Configurable(false, true),
+        Enumerable(true, false),
+        None(false, false);
 
         private final boolean configurable;
         private final boolean enumerable;
@@ -336,9 +527,14 @@ public final class PropertyDescriptor {
     }
 
     public enum DataState {
-        All(true, true, true), Configurable(false, false, true), ConfigurableWritable(true, false, true), Enumerable(
-                false, true, false), EnumerableConfigurable(false, true, true), EnumerableWritable(true, true,
-                        false), None(false, false, false), Writable(true, false, false);
+        All(true, true, true),
+        Configurable(false, false, true),
+        ConfigurableWritable(true, false, true),
+        Enumerable(false, true, false),
+        EnumerableConfigurable(false, true, true),
+        EnumerableWritable(true, true, false),
+        None(false, false, false),
+        Writable(true, false, false);
 
         private final boolean configurable;
         private final boolean enumerable;

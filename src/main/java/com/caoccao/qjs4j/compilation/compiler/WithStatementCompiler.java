@@ -23,13 +23,11 @@ import com.caoccao.qjs4j.vm.Opcode;
 /**
  * Compiles with-statement AST nodes into bytecode.
  */
-final class WithStatementCompiler extends AstNodeCompiler<WithStatement> {
-    WithStatementCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class WithStatementCompiler {
+    private WithStatementCompiler() {
     }
 
-    @Override
-    void compile(WithStatement withStmt) {
+    static void compile(CompilerContext compilerContext, WithStatement withStmt) {
         if (compilerContext.strictMode) {
             throw new JSSyntaxErrorException("Strict mode code may not include a with statement",
                     withStmt.getLocation());
@@ -37,23 +35,22 @@ final class WithStatementCompiler extends AstNodeCompiler<WithStatement> {
 
         if (compilerContext.evalReturnLocalIndex >= 0) {
             // Default with completion value is undefined.
-            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, compilerContext.evalReturnLocalIndex);
+            compilerContext.emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
 
         compilerContext.scopeManager.enterScope();
         int withObjectLocalIndex = compilerContext.scopeManager.currentScope()
                 .declareLocal("#withObject" + compilerContext.scopeManager.getScopeDepth());
-        compilerContext.expressionCompiler.compile(withStmt.getObject());
+        compilerContext.compileExpression(withStmt.getObject());
         compilerContext.emitter.emitOpcode(Opcode.TO_OBJECT);
-        compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, withObjectLocalIndex);
+        compilerContext.emitter.emitPutLocal(withObjectLocalIndex);
 
         compilerContext.withObjectManager.pushLocal(withObjectLocalIndex);
         boolean savedIsLastInProgram = compilerContext.isLastInProgram;
         compilerContext.isLastInProgram = false;
         try {
             if (withStmt.getBody() != null) {
-                compilerContext.statementCompiler.compile(withStmt.getBody());
+                compilerContext.compileStatement(withStmt.getBody());
             }
         } finally {
             compilerContext.isLastInProgram = savedIsLastInProgram;
@@ -63,7 +60,7 @@ final class WithStatementCompiler extends AstNodeCompiler<WithStatement> {
             compilerContext.withObjectManager.popLocal();
         }
 
-        compilerContext.emitHelpers.emitCurrentScopeUsingDisposal();
+        UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
         compilerContext.scopeManager.exitScope();
     }
 }

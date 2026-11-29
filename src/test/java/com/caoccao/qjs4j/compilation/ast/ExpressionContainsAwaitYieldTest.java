@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.compilation.ast;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,7 +34,7 @@ public class ExpressionContainsAwaitYieldTest {
                 LOCATION);
 
         assertThat(awaitArrayExpression.containsAwait()).isTrue();
-        assertThat(identifierForAwait.awaitInside).isNull();
+        assertThat(ASTNode.SyntaxQuery.AWAIT.cachedResult(identifierForAwait)).isNull();
 
         YieldExpression yieldExpression = new YieldExpression(new Literal(1, LOCATION), false, LOCATION);
         Identifier identifierForYield = new Identifier("x", LOCATION);
@@ -41,7 +42,19 @@ public class ExpressionContainsAwaitYieldTest {
                 LOCATION);
 
         assertThat(yieldArrayExpression.containsYield()).isTrue();
-        assertThat(identifierForYield.yieldInside).isNull();
+        assertThat(ASTNode.SyntaxQuery.YIELD.cachedResult(identifierForYield)).isNull();
+    }
+
+    @Test
+    public void testAwaitAndYieldAreCachedIndependently() {
+        List<Expression> elements = new ArrayList<>();
+        ArrayExpression array = new ArrayExpression(elements, LOCATION);
+        assertThat(array.containsAwait()).isFalse();
+
+        elements.add(new AwaitExpression(new Literal(1, LOCATION), LOCATION));
+        elements.add(new YieldExpression(new Literal(2, LOCATION), false, LOCATION));
+        assertThat(array.containsYield()).isTrue();
+        assertThat(array.containsAwait()).isFalse();
     }
 
     @Test
@@ -72,11 +85,8 @@ public class ExpressionContainsAwaitYieldTest {
                         new YieldExpression(new Literal(1, LOCATION), false, LOCATION)), LOCATION),
                 false, LOCATION);
 
-        // ES2024 8.1.4: Contains always returns false for function boundaries.
-        assertThat(functionExpression.containsAwait()).isFalse();
-        assertThat(functionExpression.containsYield()).isFalse();
-        assertThat(arrowFunctionExpression.containsAwait()).isFalse();
-        assertThat(arrowFunctionExpression.containsYield()).isFalse();
+        assertFunctionBoundary(functionExpression);
+        assertFunctionBoundary(arrowFunctionExpression);
     }
 
     @Test
@@ -92,11 +102,8 @@ public class ExpressionContainsAwaitYieldTest {
                                 new AwaitExpression(new Literal(1, LOCATION), LOCATION), LOCATION), LOCATION)),
                 new Identifier("body", LOCATION), false, LOCATION);
 
-        // ES2024 8.1.4: Contains always returns false for function boundaries.
-        assertThat(functionExpression.containsAwait()).isFalse();
-        assertThat(functionExpression.containsYield()).isFalse();
-        assertThat(arrowFunctionExpression.containsAwait()).isFalse();
-        assertThat(arrowFunctionExpression.containsYield()).isFalse();
+        assertFunctionBoundary(functionExpression);
+        assertFunctionBoundary(arrowFunctionExpression);
     }
 
     @Test
@@ -124,12 +131,18 @@ public class ExpressionContainsAwaitYieldTest {
         assertThat(awaitChain.containsAwait()).isTrue();
         assertThat(awaitChain.containsYield()).isFalse();
         // The await is the leftmost operand, so no right operand needed to be asked.
-        assertThat(lastRightOfAwaitChain.awaitInside).isNull();
+        assertThat(ASTNode.SyntaxQuery.AWAIT.cachedResult(lastRightOfAwaitChain)).isNull();
         assertThat(yieldChain.containsYield()).isTrue();
         assertThat(yieldChain.containsAwait()).isFalse();
         assertThat(evalChain.containsDirectEvalVarArguments()).isTrue();
         assertThat(awaitChain.containsDirectEvalVarArguments()).isFalse();
         // Cached on every node of the spine.
         assertThat(((BinaryExpression) yieldChain).getLeft().containsYield()).isFalse();
+    }
+
+    /** ES2024 8.1.4 stops Contains at an ordinary or arrow function boundary. */
+    private static void assertFunctionBoundary(Expression function) {
+        assertThat(function.containsAwait()).isFalse();
+        assertThat(function.containsYield()).isFalse();
     }
 }

@@ -16,6 +16,9 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.vm.Opcode;
+
 import java.util.Collection;
 import java.util.LinkedHashMap;
 
@@ -31,6 +34,12 @@ final class CaptureResolver {
         this.parentResolver = parentResolver;
         this.bindingLookup = bindingLookup;
         this.capturedBindings = new LinkedHashMap<>();
+    }
+
+    private CaptureBinding addBinding(String name, CaptureSource source) {
+        CaptureBinding binding = new CaptureBinding(capturedBindings.size(), source);
+        capturedBindings.put(name, binding);
+        return binding;
     }
 
     Integer findCapturedBindingIndex(String name) {
@@ -57,104 +66,106 @@ final class CaptureResolver {
         return capturedBindings.values();
     }
 
-    boolean isCapturedBindingFunctionName(String name) {
-        CaptureBinding captureBinding = capturedBindings.get(name);
-        if (captureBinding != null) {
-            return captureBinding.source().functionName();
+    /**
+     * Build capture source info and set it on the template function. Instead of emitting GET_LOCAL/GET_VAR_REF opcodes
+     * to push values onto the stack, we store the capture source information in the template function so FCLOSURE can
+     * create VarRef objects directly from the parent frame at runtime. This enables reference-based closure capture
+     * (mutations visible across closures).
+     */
+    void initializeTemplate(JSBytecodeFunction templateFunction) {
+        int captureCount = getCapturedBindingCount();
+        if (captureCount == 0) {
+            return;
         }
-        if (parentResolver == null) {
-            return false;
+        int[] captureSourceInfos = new int[captureCount];
+        int i = 0;
+        for (CaptureResolver.CaptureBinding binding : getCapturedBindings()) {
+            if (binding.source().type() == CaptureResolver.CaptureSourceType.LOCAL) {
+                // Positive value = LOCAL capture at this index
+                captureSourceInfos[i] = binding.source().index();
+            } else {
+                // Negative value = VAR_REF capture, encoded as -(index + 1)
+                captureSourceInfos[i] = -(binding.source().index() + 1);
+            }
+            i++;
         }
-        Integer capturedIndex = resolveCapturedBindingIndex(name);
-        if (capturedIndex == null) {
-            return false;
-        }
-        CaptureBinding resolvedBinding = capturedBindings.get(name);
-        return resolvedBinding != null && resolvedBinding.source().functionName();
+        templateFunction.setCaptureSourceInfos(captureSourceInfos);
+        templateFunction.setCapturedVarNames(getCapturedBindingNamesBySlot());
     }
 
-    boolean isCapturedBindingImmutable(String name) {
-        CaptureBinding captureBinding = capturedBindings.get(name);
-        if (captureBinding != null) {
-            return captureBinding.source().immutable();
+    private CaptureBinding resolveBinding(String name) {
+        CaptureBinding binding = capturedBindings.get(name);
+        if (binding != null || parentResolver == null) {
+            return binding;
         }
-        if (parentResolver == null) {
-            return false;
-        }
-        Integer capturedIndex = resolveCapturedBindingIndex(name);
-        if (capturedIndex == null) {
-            return false;
-        }
-        CaptureBinding resolvedBinding = capturedBindings.get(name);
-        return resolvedBinding != null && resolvedBinding.source().immutable();
-    }
-
-    int registerCapturedBinding(String name, CaptureSource source) {
-        CaptureBinding existing = capturedBindings.get(name);
-        if (existing != null) {
-            return existing.slot();
-        }
-        int slot = capturedBindings.size();
-        capturedBindings.put(name, new CaptureBinding(slot, source));
-        return slot;
-    }
-
-    Integer resolveCapturedBindingIndex(String name) {
-        Integer capturedIndex = findCapturedBindingIndex(name);
-        if (capturedIndex != null || parentResolver == null) {
-            return capturedIndex;
-        }
-        CaptureSource captureSource = parentResolver.resolveCaptureSourceForChild(name);
+        CaptureSource captureSource = parentResolver.resolveSlot(name);
         if (captureSource == null) {
             return null;
         }
-        return registerCapturedBinding(name, captureSource);
+        return addBinding(name, captureSource);
     }
 
-    CaptureSource resolveCaptureSourceForChild(String name) {
-        BindingInfo bindingInfo = bindingLookup.findBinding(name);
-        if (bindingInfo != null) {
-            return new CaptureSource(CaptureSourceType.LOCAL, bindingInfo.index(), bindingInfo.immutable(),
-                    bindingInfo.functionName());
-        }
-
-        Integer capturedIndex = findCapturedBindingIndex(name);
-        if (capturedIndex != null) {
-            CaptureBinding captureBinding = capturedBindings.get(name);
-            return new CaptureSource(CaptureSourceType.VAR_REF, capturedIndex,
-                    captureBinding != null && captureBinding.source().immutable(),
-                    captureBinding != null && captureBinding.source().functionName());
-        }
-
-        if (parentResolver == null) {
-            return null;
-        }
-
-        CaptureSource parentSource = parentResolver.resolveCaptureSourceForChild(name);
-        if (parentSource == null) {
-            return null;
-        }
-
-        int capturedSlot = registerCapturedBinding(name, parentSource);
-        return new CaptureSource(CaptureSourceType.VAR_REF, capturedSlot, parentSource.immutable(),
-                parentSource.functionName());
+    Integer resolveCapturedBindingIndex(String name) {
+        CaptureBinding binding = resolveBinding(name);
+        return binding == null ? null : binding.slot();
     }
 
-    record BindingInfo(int index, boolean immutable, boolean functionName) {
+    /** Resolve a slot in this function, capturing from the parent only when there is no local. */
+    CaptureSource resolveSlot(String name) {
+        CaptureSource local = bindingLookup.findBinding(name);
+        if (local != null) {
+            return local;
+        }
+        CaptureBinding binding = resolveBinding(name);
+        return binding == null
+                ? null
+                : new CaptureSource(CaptureSourceType.VAR_REF, binding.slot(), binding.source().immutable(),
+                        binding.source().functionName());
     }
 
     @FunctionalInterface
     interface BindingLookup {
-        BindingInfo findBinding(String name);
+        CaptureSource findBinding(String name);
     }
 
     record CaptureBinding(int slot, CaptureSource source) {
     }
 
     record CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName) {
+        boolean isLocal() {
+            return type == CaptureSourceType.LOCAL;
+        }
+
+        void emitRead(BytecodeEmitter emitter, boolean checked) {
+            Opcode op = isLocal()
+                    ? (checked ? Opcode.GET_LOC_CHECK : Opcode.GET_LOC)
+                    : (checked ? Opcode.GET_VAR_REF_CHECK : Opcode.GET_VAR_REF);
+            emitter.emitIntOperand(op, index);
+        }
+
+        void emitCheckedStore(BytecodeEmitter emitter, boolean keepValue, boolean checkLocal) {
+            if (isLocal()) {
+                Opcode op = keepValue
+                        ? (checkLocal ? Opcode.SET_LOC_CHECK : Opcode.SET_LOC)
+                        : (checkLocal ? Opcode.PUT_LOC_CHECK : Opcode.PUT_LOC);
+                emitter.emitIntOperand(op, index);
+            } else {
+                if (keepValue) {
+                    emitter.emitOpcode(Opcode.DUP);
+                }
+                emitter.emitIntOperand(Opcode.PUT_VAR_REF_CHECK, index);
+            }
+        }
+
+        void emitConstError(BytecodeEmitter emitter, String name) {
+            emitRead(emitter, true);
+            emitter.emitOpcode(Opcode.DROP);
+            emitter.emitConstAssignmentError(name);
+        }
     }
 
     enum CaptureSourceType {
-        LOCAL, VAR_REF
+        LOCAL,
+        VAR_REF
     }
 }

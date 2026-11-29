@@ -25,53 +25,48 @@ import java.util.Deque;
  * Compiles Identifier pattern assignments into bytecode. Handles var/let/const declarations, global scope, TDZ,
  * with-objects, and pre-resolved binding references.
  */
-final class IdentifierPatternCompiler extends AstNodeCompiler<Identifier> {
+final class IdentifierPatternCompiler {
 
-    IdentifierPatternCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+    private IdentifierPatternCompiler() {
     }
 
-    @Override
-    void compile(Identifier id) {
+    static void compile(CompilerContext compilerContext, Identifier id) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         // Stack: [value]
         // Assign value to identifier binding
         String varName = id.getName();
-        if (emitAssignmentUsingPreResolvedBindingReference(varName)) {
+        if (emitAssignmentUsingPreResolvedBindingReference(compilerContext, varName)) {
             // Assignment consumed by a cached ResolveBinding reference.
         } else if (compilerContext.useExistingBindingInParentScopes
                 && compilerContext.withObjectManager.hasActiveWithObject()) {
-            compilerContext.assignmentExpressionCompiler.emitIdentifierReference(varName);
-            compilerContext.emitter.emitOpcode(Opcode.ROT3L);
-            compilerContext.emitter.emitOpcode(Opcode.PUT_REF_VALUE);
+            AssignmentExpressionCompiler.emitIdentifierReference(compilerContext, varName);
+            emitter.emitStoreValueBelowReference();
         } else if (compilerContext.inGlobalScope && compilerContext.tdzLocals.contains(varName)) {
             // TDZ local: let/const was pre-declared as a local for TDZ enforcement
             Integer tdzLocal = compilerContext.scopeManager.findLocalInScopes(varName);
             if (tdzLocal != null) {
-                compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, tdzLocal);
+                emitter.emitPutLocal(tdzLocal);
             } else {
-                compilerContext.emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
+                emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
             }
         } else if (compilerContext.inGlobalScope) {
-            compilerContext.emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
+            emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
         } else if (compilerContext.varInGlobalProgram) {
             // var declaration in global program inside a block (for, try, if, etc.).
             // var is global-scoped, so use PUT_VAR — UNLESS the name is already
             // a local (e.g., catch parameter per ES B.3.5), in which case use PUT_LOCAL.
             Integer existingLocal = compilerContext.scopeManager.findLocalInScopes(varName);
             if (existingLocal != null) {
-                compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, existingLocal);
+                emitter.emitPutLocal(existingLocal);
             } else {
-                compilerContext.emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
+                emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
             }
         } else {
             Integer localIndex;
             if (compilerContext.useExistingBindingInParentScopes
                     && compilerContext.varDeclarationScopeOverride != null) {
                 CompilerScope varDeclarationScope = compilerContext.varDeclarationScopeOverride;
-                localIndex = varDeclarationScope.getLocal(varName);
-                if (localIndex == null) {
-                    localIndex = varDeclarationScope.declareLocal(varName);
-                }
+                localIndex = varDeclarationScope.declareLocal(varName);
             } else if (compilerContext.useExistingBindingInParentScopes) {
                 localIndex = compilerContext.scopeManager.findLocalInScopes(varName);
                 if (localIndex == null) {
@@ -80,16 +75,15 @@ final class IdentifierPatternCompiler extends AstNodeCompiler<Identifier> {
             } else {
                 // let/const declarations are lexical. They should resolve only against
                 // the current scope so block bindings shadow outer bindings.
-                localIndex = compilerContext.scopeManager.currentScope().getLocal(varName);
-                if (localIndex == null) {
-                    localIndex = compilerContext.scopeManager.currentScope().declareLocal(varName);
-                }
+                localIndex = compilerContext.scopeManager.currentScope().declareLocal(varName);
             }
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, localIndex);
+            emitter.emitPutLocal(localIndex);
         }
     }
 
-    private boolean emitAssignmentUsingPreResolvedBindingReference(String variableName) {
+    private static boolean emitAssignmentUsingPreResolvedBindingReference(CompilerContext compilerContext,
+            String variableName) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         Deque<CompilerContext.PreResolvedReference> references = compilerContext.preResolvedBindingReferences
                 .get(variableName);
         if (references == null || references.isEmpty()) {
@@ -101,10 +95,9 @@ final class IdentifierPatternCompiler extends AstNodeCompiler<Identifier> {
             compilerContext.preResolvedBindingReferences.remove(variableName);
         }
 
-        compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, reference.objectLocalIndex());
-        compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, reference.propertyLocalIndex());
-        compilerContext.emitter.emitOpcode(Opcode.ROT3L);
-        compilerContext.emitter.emitOpcode(Opcode.PUT_REF_VALUE);
+        emitter.emitGetLocal(reference.objectLocalIndex());
+        emitter.emitGetLocal(reference.propertyLocalIndex());
+        emitter.emitStoreValueBelowReference();
         return true;
     }
 }

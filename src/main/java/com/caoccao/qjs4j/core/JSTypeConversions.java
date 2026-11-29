@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.builtins.NumberPrototype;
+import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.exceptions.*;
 
 import java.math.BigDecimal;
@@ -31,7 +31,10 @@ import java.math.BigInteger;
  */
 public final class JSTypeConversions {
     private static final int MAX_CACHED_NUMBER_STRING_LENGTH = 256;
+    private static final PropertyKey[] NUMBER_METHODS = {PropertyKey.VALUE_OF, PropertyKey.TO_STRING};
     private static volatile NumberStringCacheEntry numberStringCacheEntry;
+
+    private static final PropertyKey[] STRING_METHODS = {PropertyKey.TO_STRING, PropertyKey.VALUE_OF};
 
     /**
      * Abstract Equality Comparison (==). ES2020 7.2.14
@@ -116,6 +119,15 @@ public final class JSTypeConversions {
         return false;
     }
 
+    private static JSValue callConversion(JSContext context, JSObject object, JSFunction method, JSValue[] arguments) {
+        try {
+            return method.call(context, object, arguments);
+        } catch (RuntimeException failure) {
+            setPendingExceptionFromInvocation(context, failure);
+            return JSUndefined.INSTANCE;
+        }
+    }
+
     private static int compareBigIntAndNumber(BigInteger bigInt, double number) {
         if (Double.isNaN(number)) {
             return 1;
@@ -129,59 +141,8 @@ public final class JSTypeConversions {
         return new BigDecimal(bigInt).compareTo(new BigDecimal(number));
     }
 
-    private static boolean isAsciiDigit(char c) {
-        return c >= '0' && c <= '9';
-    }
-
-    /**
-     * Check if a character is ECMAScript whitespace (StrWhiteSpaceChar). Includes all characters from the ES spec's
-     * WhiteSpace and LineTerminator productions.
-     */
-    private static boolean isEcmaWhitespace(char c) {
-        if (c <= 0x20) {
-            return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B';
-        }
-        return c == '\u00A0' || c == '\u1680' || (c >= '\u2000' && c <= '\u200A') || c == '\u2028' || c == '\u2029'
-                || c == '\u202F' || c == '\u205F' || c == '\u3000' || c == '\uFEFF';
-    }
-
-    /**
-     * Check if a value is primitive.
-     */
-    public static boolean isPrimitive(JSValue value) {
-        return value instanceof JSUndefined || value instanceof JSNull || value instanceof JSBoolean
-                || value instanceof JSNumber || value instanceof JSString || value instanceof JSSymbol
-                || value instanceof JSBigInt;
-    }
-
-    private static boolean isValidBigIntDigits(String digits, int radix) {
-        for (int i = 0; i < digits.length(); i++) {
-            char c = digits.charAt(i);
-            boolean valid = switch (radix) {
-                case 2 -> c == '0' || c == '1';
-                case 8 -> c >= '0' && c <= '7';
-                case 10 -> c >= '0' && c <= '9';
-                case 16 -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-                default -> false;
-            };
-            if (!valid) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean isValidDecimalNumberString(String str) {
-        int index = 0;
+    public static boolean hasDecimalDigits(String str, int index) {
         int length = str.length();
-
-        if (index < length && (str.charAt(index) == '+' || str.charAt(index) == '-')) {
-            index++;
-        }
-        if (index >= length) {
-            return false;
-        }
-
         boolean hasIntegerDigits = false;
         while (index < length && isAsciiDigit(str.charAt(index))) {
             hasIntegerDigits = true;
@@ -216,6 +177,61 @@ public final class JSTypeConversions {
         }
 
         return index == length;
+    }
+
+    private static boolean isAsciiDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    /**
+     * Check if a character is ECMAScript whitespace (StrWhiteSpaceChar). Includes all characters from the ES spec's
+     * WhiteSpace and LineTerminator productions.
+     */
+    public static boolean isEcmaWhitespace(char c) {
+        if (c <= 0x20) {
+            return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B';
+        }
+        return c == '\u00A0' || c == '\u1680' || (c >= '\u2000' && c <= '\u200A') || c == '\u2028' || c == '\u2029'
+                || c == '\u202F' || c == '\u205F' || c == '\u3000' || c == '\uFEFF';
+    }
+
+    /**
+     * Check if a value is primitive.
+     */
+    public static boolean isPrimitive(JSValue value) {
+        return JSTypeChecking.isNullish(value) || value instanceof JSBoolean || value instanceof JSNumber
+                || value instanceof JSString || value instanceof JSSymbol || value instanceof JSBigInt;
+    }
+
+    private static boolean isValidBigIntDigits(String digits, int radix) {
+        for (int i = 0; i < digits.length(); i++) {
+            char c = digits.charAt(i);
+            boolean valid = switch (radix) {
+                case 2 -> c == '0' || c == '1';
+                case 8 -> c >= '0' && c <= '7';
+                case 10 -> c >= '0' && c <= '9';
+                case 16 -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                default -> false;
+            };
+            if (!valid) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isValidDecimalNumberString(String str) {
+        int index = 0;
+        int length = str.length();
+
+        if (index < length && (str.charAt(index) == '+' || str.charAt(index) == '-')) {
+            index++;
+        }
+        if (index >= length) {
+            return false;
+        }
+
+        return hasDecimalDigits(str, index);
     }
 
     /**
@@ -271,7 +287,7 @@ public final class JSTypeConversions {
                         ? RelationalComparisonResult.TRUE
                         : RelationalComparisonResult.FALSE;
             }
-            double numberY = py instanceof JSNumber number ? number.value() : toNumber(context, py).value();
+            double numberY = toDouble(context, py);
             if (context.hasPendingException()) {
                 return RelationalComparisonResult.UNDEFINED;
             }
@@ -293,7 +309,7 @@ public final class JSTypeConversions {
                         ? RelationalComparisonResult.TRUE
                         : RelationalComparisonResult.FALSE;
             }
-            double numberX = px instanceof JSNumber number ? number.value() : toNumber(context, px).value();
+            double numberX = toDouble(context, px);
             if (context.hasPendingException()) {
                 return RelationalComparisonResult.UNDEFINED;
             }
@@ -305,11 +321,11 @@ public final class JSTypeConversions {
                     : RelationalComparisonResult.FALSE;
         }
 
-        double numberX = toNumber(context, px).value();
+        double numberX = toDouble(context, px);
         if (context.hasPendingException()) {
             return RelationalComparisonResult.UNDEFINED;
         }
-        double numberY = toNumber(context, py).value();
+        double numberY = toDouble(context, py);
         if (context.hasPendingException()) {
             return RelationalComparisonResult.UNDEFINED;
         }
@@ -407,6 +423,17 @@ public final class JSTypeConversions {
         return JSNumber.of(Double.parseDouble(str));
     }
 
+    /** ECMA-262 SameValueZero, used by includes and keyed collections. */
+    public static boolean sameValueZero(JSValue left, JSValue right) {
+        if (left == right) {
+            return true;
+        }
+        if (left instanceof JSNumber a && right instanceof JSNumber b) {
+            return a.value() == b.value() || Double.isNaN(a.value()) && Double.isNaN(b.value());
+        }
+        return strictEquals(left, right);
+    }
+
     private static void setPendingExceptionFromInvocation(JSContext context, Throwable throwable) {
         if (context == null) {
             return;
@@ -431,31 +458,31 @@ public final class JSTypeConversions {
         context.throwError("Error", throwable.getMessage() == null ? "Unhandled exception" : throwable.getMessage());
     }
 
+    static int skipLeadingWhitespace(String str) {
+        int index = 0;
+        while (index < str.length() && isEcmaWhitespace(str.charAt(index))) {
+            index++;
+        }
+        return index;
+    }
+
     /**
      * Strict Equality Comparison (===). ES2020 7.2.15
      */
     public static boolean strictEquals(JSValue x, JSValue y) {
+        // IEEE 754 equality also handles NaN and the two signs of zero.
+        if (x instanceof JSNumber xNum) {
+            return y instanceof JSNumber yNum && xNum.value() == yNum.value();
+        }
+
         // Different types
         if (x.getClass() != y.getClass()) {
             return false;
         }
 
         // Undefined and null
-        if (x instanceof JSUndefined || x instanceof JSNull) {
+        if (JSTypeChecking.isNullish(x)) {
             return true;
-        }
-
-        // Numbers
-        if (x instanceof JSNumber xNum && y instanceof JSNumber yNum) {
-            double xVal = xNum.value();
-            double yVal = yNum.value();
-
-            // NaN is not equal to anything, including itself
-            if (Double.isNaN(xVal) || Double.isNaN(yVal)) {
-                return false;
-            }
-
-            return xVal == yVal;
         }
 
         // Strings
@@ -475,6 +502,24 @@ public final class JSTypeConversions {
 
         // Objects (reference equality)
         return x == y;
+    }
+
+    private static JSValue stringOperand(JSContext context, JSValue value) {
+        if (value instanceof JSSymbol) {
+            if (context != null) {
+                context.throwTypeError("Cannot convert a Symbol value to a string");
+            }
+            return JSString.EMPTY;
+        }
+        if (!(value instanceof JSObject) || value.isNullOrUndefined() || value.isBigInt() || value.isBoolean()
+                || value.isNumber() || value.isTypedArray()) {
+            return value;
+        }
+        JSValue primitive = toPrimitive(context, value, PreferredType.STRING);
+        if (context != null && context.hasPendingException()) {
+            return JSString.EMPTY;
+        }
+        return primitive == value ? new JSString("[object Object]") : stringOperand(context, primitive);
     }
 
     /**
@@ -556,11 +601,8 @@ public final class JSTypeConversions {
      * Strip leading and trailing ECMAScript whitespace from a string.
      */
     private static String stripEcmaWhitespace(String str) {
-        int start = 0;
+        int start = skipLeadingWhitespace(str);
         int end = str.length();
-        while (start < end && isEcmaWhitespace(str.charAt(start))) {
-            start++;
-        }
         while (end > start && isEcmaWhitespace(str.charAt(end - 1))) {
             end--;
         }
@@ -571,30 +613,21 @@ public final class JSTypeConversions {
      * ToBigInt(value) ES2020 7.1.13 Converts a value to a BigInt.
      */
     public static JSBigInt toBigInt(JSContext context, JSValue value) {
-        if (value instanceof JSBigInt bigInt) {
+        JSValue primitive = toBigIntPrimitive(context, value);
+        if (primitive == null && context != null && context.hasPendingException()) {
+            return new JSBigInt(BigInteger.ZERO);
+        }
+        if (primitive instanceof JSBigInt bigInt) {
             return bigInt;
         }
-        if (value instanceof JSBigIntObject bigIntObject) {
-            return bigIntObject.getValue();
-        }
-        if (value instanceof JSBoolean booleanValue) {
-            return new JSBigInt(booleanValue.value() ? 1L : 0L);
-        }
-        if (value instanceof JSString stringValue) {
+        if (primitive instanceof JSString stringValue) {
             JSBigInt parsed = stringToBigInt(stringValue.value());
             if (parsed == null) {
                 throw new JSSyntaxErrorException("Cannot convert " + stringValue.value() + " to a BigInt");
             }
             return parsed;
         }
-        if (value instanceof JSObject objectValue) {
-            JSValue primitive = toPrimitive(context, objectValue, PreferredType.NUMBER);
-            if (context != null && context.hasPendingException()) {
-                return new JSBigInt(BigInteger.ZERO);
-            }
-            return toBigInt(context, primitive);
-        }
-        throw new JSTypeErrorException("Cannot convert " + value + " to a BigInt");
+        throw new JSTypeErrorException("Cannot convert " + primitive + " to a BigInt");
     }
 
     /**
@@ -606,36 +639,30 @@ public final class JSTypeConversions {
         return bigInt.value().longValue(); // longValue() gives the low 64 bits
     }
 
+    /** Resolve object and boolean inputs before applying the caller's BigInt syntax and type error policy. */
+    public static JSValue toBigIntPrimitive(JSContext context, JSValue value) {
+        if (value instanceof JSBigIntObject boxed) {
+            return boxed.getValue();
+        }
+        if (value instanceof JSObject object) {
+            value = toPrimitive(context, object, PreferredType.NUMBER);
+            if (context != null && context.hasPendingException()) {
+                return null;
+            }
+        }
+        return value instanceof JSBoolean bool ? new JSBigInt(bool.value() ? 1L : 0L) : value;
+    }
+
     /**
      * ToBoolean(argument) ES2020 7.1.2
      */
     public static JSBoolean toBoolean(JSValue value) {
-        if (value instanceof JSUndefined) {
-            return JSBoolean.FALSE;
-        }
-        if (value instanceof JSNull) {
-            return JSBoolean.FALSE;
-        }
-        if (value instanceof JSBoolean b) {
-            return b;
-        }
-        if (value instanceof JSNumber n) {
-            return n.value() == 0.0 || Double.isNaN(n.value()) ? JSBoolean.FALSE : JSBoolean.TRUE;
-        }
-        if (value instanceof JSString s) {
-            return s.value().isEmpty() ? JSBoolean.FALSE : JSBoolean.TRUE;
-        }
-        if (value instanceof JSBigInt b) {
-            return b.value().equals(BigInteger.ZERO) ? JSBoolean.FALSE : JSBoolean.TRUE;
-        }
-        if (value instanceof JSSymbol) {
-            return JSBoolean.TRUE; // Symbols are always truthy
-        }
-        if (value instanceof JSObject obj && obj.isHTMLDDA()) {
-            return JSBoolean.FALSE;
-        }
-        // Objects are truthy
-        return JSBoolean.TRUE;
+        return value instanceof JSBoolean bool ? bool : JSBoolean.valueOf(JSTypeChecking.isTruthy(value));
+    }
+
+    /** ToNumber for callers performing arithmetic on the result. */
+    public static double toDouble(JSContext context, JSValue value) {
+        return value instanceof JSNumber number ? number.value() : toNumber(context, value).value();
     }
 
     /**
@@ -669,7 +696,11 @@ public final class JSTypeConversions {
      * ToInt32 for a primitive double value. Mirrors QuickJS JS_ToInt32Free() bit-level conversion semantics.
      */
     public static int toInt32(double d) {
-        if (!Double.isFinite(d) || d == 0.0d) {
+        int intValue = (int) d;
+        if (intValue == d) {
+            return intValue;
+        }
+        if (!Double.isFinite(d)) {
             return 0;
         }
         double integer = Math.copySign(Math.floor(Math.abs(d)), d);
@@ -715,6 +746,11 @@ public final class JSTypeConversions {
 
         // Truncate towards zero
         return d > 0 ? Math.floor(d) : Math.ceil(d);
+    }
+
+    /** ToString for callers that need UTF-16 text rather than a JavaScript string value. */
+    public static String toJavaString(JSContext context, JSValue value) {
+        return String.valueOf(stringOperand(context, value));
     }
 
     /**
@@ -774,6 +810,21 @@ public final class JSTypeConversions {
         return toNumber(context, primitive);
     }
 
+    /** Coerces a numeric argument and rejects both primitive and boxed Symbol and BigInt values. */
+    public static JSNumber toNumberOrNull(JSContext context, JSValue value) {
+        if (value.isSymbol() || value.isSymbolObject()) {
+            return context.rejectTypeError("cannot convert symbol to number");
+        }
+        if (value.isBigInt() || value.isBigIntObject()) {
+            return context.rejectTypeError("cannot convert bigint to number");
+        }
+        JSNumber number = JSTypeConversions.toNumber(context, value);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        return number;
+    }
+
     /**
      * ToObject(argument) ES2024 7.1.18 Converts a value to an Object by auto-boxing primitives. Returns null for
      * null/undefined.
@@ -782,7 +833,7 @@ public final class JSTypeConversions {
         if (value instanceof JSObject jsObj) {
             return jsObj;
         }
-        if (value instanceof JSNull || value instanceof JSUndefined) {
+        if (JSTypeChecking.isNullish(value)) {
             return null;
         }
         if (value instanceof JSString str) {
@@ -836,13 +887,8 @@ public final class JSTypeConversions {
                     case NUMBER -> "number";
                     case DEFAULT -> "default";
                 };
-                JSValue result;
-                try {
-                    result = toPrimitiveFunction.call(context, obj, new JSValue[]{new JSString(hintString)});
-                } catch (RuntimeException runtimeException) {
-                    setPendingExceptionFromInvocation(context, runtimeException);
-                    return JSUndefined.INSTANCE;
-                }
+                JSValue result = callConversion(context, obj, toPrimitiveFunction,
+                        new JSValue[]{new JSString(hintString)});
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
@@ -854,23 +900,15 @@ public final class JSTypeConversions {
             }
 
             // OrdinaryToPrimitive: DEFAULT behaves like NUMBER.
-            String[] methodNames = hint == PreferredType.STRING
-                    ? new String[]{"toString", "valueOf"}
-                    : new String[]{"valueOf", "toString"};
+            PropertyKey[] methodNames = hint == PreferredType.STRING ? STRING_METHODS : NUMBER_METHODS;
 
-            for (String methodName : methodNames) {
-                JSValue method = obj.get(PropertyKey.fromString(methodName));
+            for (PropertyKey methodName : methodNames) {
+                JSValue method = obj.get(methodName);
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
                 if (method instanceof JSFunction func) {
-                    JSValue result;
-                    try {
-                        result = func.call(context, obj, JSValue.NO_ARGS);
-                    } catch (RuntimeException runtimeException) {
-                        setPendingExceptionFromInvocation(context, runtimeException);
-                        return JSUndefined.INSTANCE;
-                    }
+                    JSValue result = callConversion(context, obj, func, JSValue.NO_ARGS);
                     if (context.hasPendingException()) {
                         return JSUndefined.INSTANCE;
                     }
@@ -890,29 +928,8 @@ public final class JSTypeConversions {
      * ToString(argument) ES2020 7.1.17
      */
     public static JSString toString(JSContext context, JSValue value) {
-        if (value == null) {
-            return new JSString("null");
-        } else if (value.isNullOrUndefined() || value.isBigInt() || value.isBoolean() || value.isNumber()
-                || value.isTypedArray()) {
-            return new JSString(value.toString());
-        } else if (value instanceof JSString s) {
-            return s;
-        } else if (value instanceof JSSymbol s) {
-            if (context != null) {
-                context.throwTypeError("Cannot convert a Symbol value to a string");
-            }
-            return new JSString("");
-        }
-
-        // For objects, call ToPrimitive with STRING hint
-        JSValue primitive = toPrimitive(context, value, PreferredType.STRING);
-        if (context != null && context.hasPendingException()) {
-            return new JSString("");
-        }
-        if (primitive == value) {
-            return new JSString("[object Object]");
-        }
-        return toString(context, primitive);
+        JSValue operand = stringOperand(context, value);
+        return operand instanceof JSString string ? string : new JSString(String.valueOf(operand));
     }
 
     /**
@@ -956,7 +973,7 @@ public final class JSTypeConversions {
      * ToUint8Clamp(value) ES operation used by Uint8ClampedArray element writes.
      */
     public static int toUint8Clamp(JSContext context, JSValue value) {
-        return toUint8Clamp(toNumber(context, value).value());
+        return toUint8Clamp(toDouble(context, value));
     }
 
     private static JSBigInt tryStringToBigInt(String value) {
@@ -970,10 +987,14 @@ public final class JSTypeConversions {
      * Preferred type for ToPrimitive operation.
      */
     public enum PreferredType {
-        DEFAULT, NUMBER, STRING
+        DEFAULT,
+        NUMBER,
+        STRING
     }
 
     public enum RelationalComparisonResult {
-        FALSE, TRUE, UNDEFINED
+        FALSE,
+        TRUE,
+        UNDEFINED
     }
 }

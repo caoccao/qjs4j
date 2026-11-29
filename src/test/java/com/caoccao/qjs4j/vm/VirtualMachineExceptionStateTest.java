@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.JSError;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -46,7 +47,7 @@ public class VirtualMachineExceptionStateTest extends BaseTest {
         context.throwTypeError("outer");
         Throwable nestedFailure = null;
         try {
-            failing.call(context, JSUndefined.INSTANCE, JSValue.NO_ARGS);
+            failing.call(context, JSUndefined.INSTANCE);
         } catch (RuntimeException e) {
             nestedFailure = e;
         }
@@ -61,10 +62,9 @@ public class VirtualMachineExceptionStateTest extends BaseTest {
 
     @Test
     public void testOrdinaryEvaluationLeavesNoPendingException() {
-        assertThat(context.eval("1 + 1")).isEqualTo(JSNumber.of(2));
+        assertEvalValue("1 + 1", JSNumber.of(2));
         assertThat(context.hasPendingException()).isFalse();
-        assertThat(context.eval("(function () { try { null.x } catch (e) { return 'caught' } })()").toString())
-                .isEqualTo("caught");
+        assertEvalText("(function () { try { null.x } catch (e) { return 'caught' } })()", "caught");
         assertThat(context.hasPendingException()).as("a caught error must not leave the context in an exception state")
                 .isFalse();
     }
@@ -77,7 +77,7 @@ public class VirtualMachineExceptionStateTest extends BaseTest {
         // A native callee that raises an error and then invokes a bytecode function re-enters
         // VirtualMachine.execute(). The error it raised must still be pending afterwards.
         context.throwTypeError("set before the nested call");
-        inner.call(context, JSUndefined.INSTANCE, JSValue.NO_ARGS);
+        inner.call(context, JSUndefined.INSTANCE);
 
         assertThat(readGlobal("ran")).as("the nested bytecode function must still run").isEqualTo(JSBoolean.TRUE);
         assertThat(context.hasPendingException()).as("the exception set before the nested call must survive it")
@@ -93,10 +93,9 @@ public class VirtualMachineExceptionStateTest extends BaseTest {
         // the specifier speculatively. That failure is expected, and catching only the Java
         // exception used to leave the matching error pending on the context, where a later
         // activation reported it as its own failure.
-        JSValue result = context.eval("""
+        assertThat(context.eval("""
                 const f = async () => await Promise.resolve(5);
-                await f();""", "not-a-real-module.js", true);
-        assertThat(result).isNotNull();
+                await f();""", "not-a-real-module.js", true)).isNotNull();
         context.processMicrotasks();
         assertThat(context.hasPendingException()).as("a speculative module resolution failure must not linger")
                 .isFalse();

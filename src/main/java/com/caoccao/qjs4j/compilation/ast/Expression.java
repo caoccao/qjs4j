@@ -25,15 +25,19 @@ import java.util.List;
  */
 public abstract sealed class Expression extends Pattern
         permits Literal, Identifier, PrivateIdentifier, BinaryExpression, UnaryExpression, AssignmentExpression,
-        ConditionalExpression, CallExpression, MemberExpression, NewExpression, FunctionExpression,
-        ArrowFunctionExpression, ArrayExpression, ObjectExpression, AwaitExpression, YieldExpression, TemplateLiteral,
-        TaggedTemplateExpression, ClassExpression, SpreadElement, SequenceExpression, ImportExpression {
+        ConditionalExpression, InvocationExpression, MemberExpression, FunctionExpression, ArrowFunctionExpression,
+        ArrayExpression, ObjectExpression, AwaitExpression, YieldExpression, TemplateLiteral, TaggedTemplateExpression,
+        ClassExpression, SpreadElement, SequenceExpression, ImportExpression {
     protected Expression(SourceLocation location) {
         super(location);
     }
 
-    public boolean containsDirectEvalVarArguments() {
+    boolean computeDirectEvalVarArguments() {
         return false;
+    }
+
+    public final boolean containsDirectEvalVarArguments() {
+        return SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(this);
     }
 
     /**
@@ -44,14 +48,6 @@ public abstract sealed class Expression extends Pattern
      */
     public boolean containsOptionalChain() {
         return false;
-    }
-
-    @Override
-    public List<String> getBoundNames() {
-        if (boundNames == null) {
-            boundNames = List.of();
-        }
-        return boundNames;
     }
 
     public boolean hasTailCallInTailPosition() {

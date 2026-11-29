@@ -30,31 +30,17 @@ public final class RestElement extends Pattern {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = argument != null && argument.containsAwait();
-        }
-        return awaitInside;
+    protected List<String> computeBoundNames() {
+        return argument == null ? List.of() : argument.getBoundNames();
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = argument != null && argument.containsYield();
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(argument);
     }
 
     public Pattern getArgument() {
         return argument;
-    }
-
-    @Override
-    public List<String> getBoundNames() {
-        if (boundNames == null) {
-            boundNames = argument == null ? List.of() : argument.getBoundNames();
-        }
-        return boundNames;
     }
 
     @Override

@@ -33,60 +33,24 @@ public final class ObjectPattern extends Pattern {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-            if (properties != null) {
-                for (ObjectPatternProperty property : properties) {
-                    if (property != null && property.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
+    protected List<String> computeBoundNames() {
+        List<String> collectedBoundNames = new ArrayList<>();
+        if (properties != null) {
+            for (ObjectPatternProperty property : properties) {
+                if (property != null && property.getValue() != null) {
+                    collectedBoundNames.addAll(property.getValue().getBoundNames());
                 }
             }
-            if (!awaitInside && restElement != null && restElement.containsAwait()) {
-                awaitInside = true;
-            }
         }
-        return awaitInside;
+        if (restElement != null && restElement.getArgument() != null) {
+            collectedBoundNames.addAll(restElement.getArgument().getBoundNames());
+        }
+        return List.copyOf(collectedBoundNames);
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-            if (properties != null) {
-                for (ObjectPatternProperty property : properties) {
-                    if (property != null && property.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-            if (!yieldInside && restElement != null && restElement.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
-    }
-
-    @Override
-    public List<String> getBoundNames() {
-        if (boundNames == null) {
-            List<String> collectedBoundNames = new ArrayList<>();
-            if (properties != null) {
-                for (ObjectPatternProperty property : properties) {
-                    if (property != null && property.getValue() != null) {
-                        collectedBoundNames.addAll(property.getValue().getBoundNames());
-                    }
-                }
-            }
-            if (restElement != null && restElement.getArgument() != null) {
-                collectedBoundNames.addAll(restElement.getArgument().getBoundNames());
-            }
-            boundNames = List.copyOf(collectedBoundNames);
-        }
-        return boundNames;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(properties) || kind.in(restElement);
     }
 
     public List<ObjectPatternProperty> getProperties() {

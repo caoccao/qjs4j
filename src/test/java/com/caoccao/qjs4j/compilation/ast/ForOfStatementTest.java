@@ -1,7 +1,6 @@
 package com.caoccao.qjs4j.compilation.ast;
 
 import com.caoccao.qjs4j.BaseJavetTest;
-import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSValue;
 import org.junit.jupiter.api.Test;
@@ -12,6 +11,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Simplest possible for-of test.
  */
 public class ForOfStatementTest extends BaseJavetTest {
+    @Override
+    protected JSRuntime createRuntime() {
+        return new JSRuntime();
+    }
+
     @Test
     void testArrayForOf() {
         // Compare with array
@@ -24,7 +28,6 @@ public class ForOfStatementTest extends BaseJavetTest {
 
     @Test
     void testArrayOfArraysWithDestructuring() {
-        // for-of with array destructuring over an array of arrays
         assertStringWithJavet("""
                 var result = '';
                 for (var [k, v] of [[1, 'a'], [2, 'b']]) result += k + v;
@@ -33,44 +36,30 @@ public class ForOfStatementTest extends BaseJavetTest {
 
     @Test
     void testForOfArrayDestructuring() {
-        try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
-            String code = """
-                    var result = '';
-                    for (var [k, v] of [[1, 'a'], [2, 'b']]) result += k + v;
-                    result""";
-            JSValue value = context.eval(code);
-            String result = value.toString();
-            assertThat(result).isEqualTo("1a2b");
-        }
+        assertEvalText("""
+                var result = '';
+                for (var [k, v] of [[1, 'a'], [2, 'b']]) result += k + v;
+                result""", "1a2b");
     }
 
     @Test
     void testForOfInFunction() {
-        try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
-            String code = """
-                    function test() {
-                      var result = '';
-                      for (var x of ['a', 'b', 'c']) result += x;
-                      return result;
-                    }
-                    test()""";
-            JSValue value = context.eval(code);
-            String result = value.toString();
-            assertThat(result).isEqualTo("abc");
-        }
+        String code = """
+                function test() {
+                  var result = '';
+                  for (var x of ['a', 'b', 'c']) result += x;
+                  return result;
+                }
+                test()""";
+        assertThat(context.eval(code).toString()).isEqualTo("abc");
     }
 
     @Test
     void testForOfInGlobalScope() {
-        try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
-            String code = """
-                    var result = '';
-                    for (var x of ['a', 'b', 'c']) result += x;
-                    result""";
-            JSValue value = context.eval(code);
-            String result = value.toString();
-            assertThat(result).isEqualTo("abc");
-        }
+        assertEvalText("""
+                var result = '';
+                for (var x of ['a', 'b', 'c']) result += x;
+                result""", "abc");
     }
 
     @Test
@@ -85,15 +74,10 @@ public class ForOfStatementTest extends BaseJavetTest {
 
     @Test
     void testForOfSimpleArray() {
-        try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
-            String code = """
-                    var result = '';
-                    for (var x of ['a', 'b', 'c']) result += x;
-                    result""";
-            JSValue value = context.eval(code);
-            String result = value.toString();
-            assertThat(result).isEqualTo("abc");
-        }
+        assertEvalText("""
+                var result = '';
+                for (var x of ['a', 'b', 'c']) result += x;
+                result""", "abc");
     }
 
     @Test

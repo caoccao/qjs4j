@@ -46,12 +46,11 @@ import java.util.List;
  * @see JSProxy
  * @see JSString
  */
-public final class JSStringObject extends JSObject {
+public final class JSStringObject extends JSPrimitiveObject<JSString> {
     public static final String NAME = "String";
-    private final JSString value;
 
     public JSStringObject(JSContext context) {
-        this(context, new JSString(""));
+        this(context, JSString.EMPTY);
     }
 
     /**
@@ -61,11 +60,9 @@ public final class JSStringObject extends JSObject {
      *            the JSString value to wrap
      */
     public JSStringObject(JSContext context, JSString value) {
-        super(context);
-        this.value = value;
-        this.setPrimitiveValue(value);
+        super(context, value);
         // String objects have a non-writable, non-enumerable, non-configurable length property
-        defineProperty(PropertyKey.fromString("length"),
+        defineProperty(PropertyKey.LENGTH,
                 PropertyDescriptor.dataDescriptor(JSNumber.of(value.length()), PropertyDescriptor.DataState.None));
     }
 
@@ -121,7 +118,7 @@ public final class JSStringObject extends JSObject {
     @Override
     public JSValue get(int index) {
         if (index >= 0 && index < value.value().length()) {
-            return new JSString(String.valueOf(value.value().charAt(index)));
+            return JSString.of(value.value().charAt(index));
         }
         return super.get(index);
     }
@@ -138,7 +135,7 @@ public final class JSStringObject extends JSObject {
     public JSValue get(String propertyName) {
         int index = PropertyKey.fromString(propertyName).toIndex();
         if (index >= 0 && index < value.value().length()) {
-            return new JSString(String.valueOf(value.value().charAt(index)));
+            return JSString.of(value.value().charAt(index));
         }
         return super.get(propertyName);
     }
@@ -159,7 +156,7 @@ public final class JSStringObject extends JSObject {
     protected PropertyDescriptor getOwnPropertyDescriptorRaw(PropertyKey key) {
         int charIndex = key.toIndex();
         if (charIndex >= 0 && charIndex < value.value().length()) {
-            JSValue charValue = new JSString(String.valueOf(value.value().charAt(charIndex)));
+            JSValue charValue = JSString.of(value.value().charAt(charIndex));
             return PropertyDescriptor.dataDescriptor(charValue, PropertyDescriptor.DataState.Enumerable);
         }
 
@@ -235,11 +232,6 @@ public final class JSStringObject extends JSObject {
     }
 
     @Override
-    public Object toJavaObject() {
-        return value.value();
-    }
-
-    @Override
     public String toString() {
         return value.value();
     }
@@ -247,7 +239,7 @@ public final class JSStringObject extends JSObject {
     public static JSObject create(JSContext context, JSValue... args) {
         JSString strValue;
         if (args.length == 0) {
-            strValue = new JSString("");
+            strValue = JSString.EMPTY;
         } else {
             strValue = JSTypeConversions.toString(context, args[0]);
         }

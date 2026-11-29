@@ -20,7 +20,7 @@ package com.caoccao.qjs4j.core;
  * Abstract base class for JavaScript function types. In JavaScript, functions are objects, so JSFunction extends
  * JSObject.
  */
-public abstract sealed class JSFunction extends JSObject
+public abstract sealed class JSFunction extends JSObject implements JSNativeCallback
         permits JSBytecodeFunction, JSNativeFunction, JSBoundFunction, JSClass {
     public static final String NAME = "Function";
     /**
@@ -42,7 +42,8 @@ public abstract sealed class JSFunction extends JSObject
     /**
      * Call this function with the given context, this value, and arguments.
      */
-    public abstract JSValue call(JSContext context, JSValue thisArg, JSValue[] args);
+    @Override
+    public abstract JSValue call(JSContext context, JSValue thisArg, JSValue... args);
 
     public JSEvalEnvironment getEvalEnvironment() {
         return evalEnvironment;
@@ -80,6 +81,22 @@ public abstract sealed class JSFunction extends JSObject
 
     public JSContext getRealmContext() {
         return homeContext != null ? homeContext : getContext();
+    }
+
+    final void initializeConstructorPrototype(PropertyDescriptor.DataState attributes) {
+        JSObject functionPrototype = new JSObject(context);
+        functionPrototype.definePropertyInternal(PropertyKey.CONSTRUCTOR,
+                PropertyDescriptor.dataDescriptor(this, PropertyDescriptor.DataState.ConfigurableWritable));
+        definePropertyInternal(PropertyKey.PROTOTYPE, PropertyDescriptor.dataDescriptor(functionPrototype, attributes));
+    }
+
+    /** Installs the initial own properties, in ECMAScript order, on a newly allocated function. */
+    final void initializeNameAndLength(String functionName, JSNumber functionLength) {
+        // Both descriptors are already complete and these slots have no existing attributes to merge.
+        definePropertyInternal(PropertyKey.LENGTH,
+                PropertyDescriptor.dataDescriptor(functionLength, PropertyDescriptor.DataState.Configurable));
+        definePropertyInternal(PropertyKey.NAME, PropertyDescriptor.dataDescriptor(new JSString(functionName),
+                PropertyDescriptor.DataState.Configurable));
     }
 
     /**

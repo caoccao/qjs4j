@@ -20,25 +20,20 @@ import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.vm.Opcode;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
-final class SwitchStatementCompiler extends AstNodeCompiler<SwitchStatement> {
-    SwitchStatementCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class SwitchStatementCompiler {
+    private SwitchStatementCompiler() {
     }
 
-    @Override
-    void compile(SwitchStatement switchStmt) {
+    static void compile(CompilerContext compilerContext, SwitchStatement switchStmt) {
         if (compilerContext.evalReturnLocalIndex >= 0) {
             // Default switch completion value is undefined.
-            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, compilerContext.evalReturnLocalIndex);
+            compilerContext.emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
 
         // Compile discriminant
-        compilerContext.expressionCompiler.compile(switchStmt.getDiscriminant());
+        compilerContext.compileExpression(switchStmt.getDiscriminant());
 
         compilerContext.pushState();
         compilerContext.scopeManager.enterScope();
@@ -46,48 +41,7 @@ final class SwitchStatementCompiler extends AstNodeCompiler<SwitchStatement> {
 
         // Switch creates a lexical environment before evaluating case selectors.
         for (SwitchStatement.SwitchCase switchCase : switchStmt.getCases()) {
-            for (Statement statement : switchCase.getConsequent()) {
-                if (statement instanceof VariableDeclaration variableDeclaration
-                        && variableDeclaration.getKind() != VariableKind.VAR) {
-                    for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-                        Set<String> declarationNames = new HashSet<>();
-                        compilerContext.compilerAnalysis.collectPatternBindingNames(declarator.getId(),
-                                declarationNames);
-                        for (String declarationName : declarationNames) {
-                            Integer localIndex = compilerContext.scopeManager.currentScope().getLocal(declarationName);
-                            if (localIndex == null) {
-                                localIndex = compilerContext.scopeManager.currentScope().declareLocal(declarationName);
-                            }
-                            if (variableDeclaration.getKind() == VariableKind.CONST
-                                    || variableDeclaration.getKind() == VariableKind.USING
-                                    || variableDeclaration.getKind() == VariableKind.AWAIT_USING) {
-                                compilerContext.scopeManager.currentScope().markConstLocal(declarationName);
-                            }
-                            compilerContext.emitter.emitOpcodeU16(Opcode.SET_LOC_UNINITIALIZED, localIndex);
-                            compilerContext.tdzLocals.add(declarationName);
-                        }
-                    }
-                } else if (statement instanceof ClassDeclaration classDeclaration && classDeclaration.getId() != null) {
-                    String className = classDeclaration.getId().getName();
-                    Integer localIndex = compilerContext.scopeManager.currentScope().getLocal(className);
-                    if (localIndex == null) {
-                        localIndex = compilerContext.scopeManager.currentScope().declareLocal(className);
-                    }
-                    compilerContext.emitter.emitOpcodeU16(Opcode.SET_LOC_UNINITIALIZED, localIndex);
-                    compilerContext.tdzLocals.add(className);
-                } else {
-                    FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
-                    if (functionDeclaration != null && functionDeclaration.getId() != null) {
-                        String functionName = functionDeclaration.getId().getName();
-                        Integer localIndex = compilerContext.scopeManager.currentScope().getLocal(functionName);
-                        if (localIndex == null) {
-                            localIndex = compilerContext.scopeManager.currentScope().declareLocal(functionName);
-                        }
-                        compilerContext.emitter.emitOpcodeU16(Opcode.SET_LOC_UNINITIALIZED, localIndex);
-                        compilerContext.tdzLocals.add(functionName);
-                    }
-                }
-            }
+            StatementCompiler.predeclareLexicalBindings(compilerContext, switchCase.getConsequent(), true);
         }
 
         // BlockDeclarationInstantiation for switch case block: initialize function declarations.
@@ -95,12 +49,7 @@ final class SwitchStatementCompiler extends AstNodeCompiler<SwitchStatement> {
         // Suppress Annex B var store during hoisting — it's deferred to the source position.
         compilerContext.suppressAnnexBVarStore = true;
         for (SwitchStatement.SwitchCase switchCase : switchStmt.getCases()) {
-            for (Statement statement : switchCase.getConsequent()) {
-                FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
-                if (functionDeclaration != null) {
-                    compilerContext.functionDeclarationCompiler.compile(functionDeclaration);
-                }
-            }
+            StatementCompiler.hoistBlockFunctions(compilerContext, switchCase.getConsequent());
         }
         compilerContext.suppressAnnexBVarStore = false;
 
@@ -115,7 +64,7 @@ final class SwitchStatementCompiler extends AstNodeCompiler<SwitchStatement> {
             if (switchCase.getTest() != null) {
                 // Duplicate discriminant for comparison
                 compilerContext.emitter.emitOpcode(Opcode.DUP);
-                compilerContext.expressionCompiler.compile(switchCase.getTest());
+                compilerContext.compileExpression(switchCase.getTest());
                 compilerContext.emitter.emitOpcode(Opcode.STRICT_EQ);
 
                 // If no match, skip to next test
@@ -125,7 +74,7 @@ final class SwitchStatementCompiler extends AstNodeCompiler<SwitchStatement> {
                 int jumpToBody = compilerContext.emitter.emitJump(Opcode.GOTO);
                 caseJumps.add(jumpToBody);
                 // Patch IF_FALSE to continue with next test
-                compilerContext.emitter.patchJump(jumpToNextTest, compilerContext.emitter.currentOffset());
+                compilerContext.emitter.patchJumpToHere(jumpToNextTest);
             }
         }
 
@@ -135,10 +84,9 @@ final class SwitchStatementCompiler extends AstNodeCompiler<SwitchStatement> {
         // Jump to default or end
         int jumpToDefault = compilerContext.emitter.emitJump(Opcode.GOTO);
 
-        LoopContext loop = compilerContext.loopManager.createLoopContext(compilerContext.emitter.currentOffset(),
+        LoopContext loop = compilerContext.loopManager.enterLoop(compilerContext.emitter.currentOffset(),
                 compilerContext.scopeManager.getScopeDepth(), compilerContext.scopeManager.getScopeDepth());
         loop.isSwitchStatement = true;
-        compilerContext.loopManager.pushLoop(loop);
 
         int defaultBodyStart = -1;
         for (int i = 0; i < switchStmt.getCases().size(); i++) {
@@ -151,18 +99,7 @@ final class SwitchStatementCompiler extends AstNodeCompiler<SwitchStatement> {
                 defaultBodyStart = compilerContext.emitter.currentOffset();
             }
 
-            boolean savedIsLastInProgram = compilerContext.isLastInProgram;
-            compilerContext.isLastInProgram = false;
-            for (Statement stmt : switchCase.getConsequent()) {
-                FunctionDeclaration hoistedFunction = stmt.unwrapLabeledFunctionDeclaration();
-                if (hoistedFunction != null) {
-                    // Per Annex B.3.3: emit the var store at the source position
-                    compilerContext.emitHelpers.emitDeferredAnnexBVarStore(hoistedFunction);
-                    continue;
-                }
-                compilerContext.statementCompiler.compile(stmt);
-            }
-            compilerContext.isLastInProgram = savedIsLastInProgram;
+            StatementCompiler.compileBlockStatements(compilerContext, switchCase.getConsequent());
         }
 
         int switchEnd = compilerContext.emitter.currentOffset();
@@ -180,13 +117,11 @@ final class SwitchStatementCompiler extends AstNodeCompiler<SwitchStatement> {
         }
 
         // Patch break statements
-        for (int breakPos : loop.breakPositions) {
-            compilerContext.emitter.patchJump(breakPos, switchEnd);
-        }
+        compilerContext.emitter.patchJumps(loop.breakPositions, switchEnd);
 
         compilerContext.loopManager.popLoop();
 
-        compilerContext.emitHelpers.emitCurrentScopeUsingDisposal();
+        UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
         compilerContext.scopeManager.exitScope();
         compilerContext.popState();
     }

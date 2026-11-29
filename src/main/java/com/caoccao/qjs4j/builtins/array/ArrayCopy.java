@@ -1,0 +1,222 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.builtins.array;
+
+import com.caoccao.qjs4j.builtins.number.NumberPrototype;
+import com.caoccao.qjs4j.core.*;
+
+/** Copying indexed properties into a new array or species object. */
+final class ArrayCopy {
+    private ArrayCopy() {
+    }
+
+    static JSObject copySpeciesRange(JSContext context, JSObject object, long start, long count) {
+        JSObject result = ArraySpecies.createSpeciesObject(context, object, count);
+        if (result == null) {
+            return null;
+        }
+        for (long i = 0; i < count; i++) {
+            context.checkExecutionInterrupt();
+            JSValue element = ArrayLikeElements.getPresent(context, object, start + i);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            if (element != null && !ArraySpecies.define(context, result, i, element)) {
+                return null;
+            }
+        }
+        result.set(PropertyKey.LENGTH, JSNumber.of(count));
+        return context.hasPendingException() ? null : result;
+    }
+
+    private static JSValue copySpliced(JSContext context, JSObject obj, JSValue[] args, long length, long start,
+            long deleteCount, long newLen) {
+
+        // Step 12: If newLen > 2^53 - 1, throw a TypeError exception.
+        if (newLen > NumberPrototype.MAX_SAFE_INTEGER) {
+            return context.throwTypeError("Array length out of range");
+        }
+
+        // ArrayCreate step 1: If newLen > 2^32 - 1, throw a RangeError exception.
+        if (newLen > 0xFFFF_FFFFL) {
+            return context.throwRangeError("Invalid array length");
+        }
+
+        CopyResult result = new CopyResult(context, newLen);
+        if (!result.copy(context, obj, 0, start, 1)) {
+            return context.getPendingException();
+        }
+        for (int i = 2; i < args.length; i++) {
+            context.checkExecutionInterrupt();
+            result.append(args[i]);
+        }
+        long suffix = start + deleteCount;
+        return result.copy(context, obj, suffix, length - suffix, 1)
+                ? result.finish(context)
+                : context.getPendingException();
+    }
+
+    /**
+     * Array.prototype.slice([begin[, end]]) Returns a shallow copy of a portion of an array.
+     */
+    static JSValue slice(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "slice");
+        long length = ArrayPrototype.checkedLength(context, obj);
+        if (length < 0) {
+            return context.getPendingException();
+        }
+
+        ArrayIndexRange range = ArrayIndexRange.read(context, args, 0, length);
+        if (range == null) {
+            return context.getPendingException();
+        }
+
+        JSObject result = copySpeciesRange(context, obj, range.start(), range.count());
+        return result != null
+                ? result
+                : context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
+    }
+
+    private static long spliceDeleteCount(JSContext context, JSValue[] args, long remaining) {
+        if (args.length < 2) {
+            return args.length == 0 ? 0 : remaining;
+        }
+        long count = ArrayIndexRange.toIntegerIndex(context, args[1]);
+        return Math.max(0, Math.min(count, remaining));
+    }
+
+    static JSValue spliceElements(JSContext context, JSValue thisArg, JSValue[] args, boolean copy) {
+        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, copy ? "toSpliced" : "splice");
+        long length = ArrayPrototype.checkedLength(context, obj);
+        if (length < 0) {
+            return context.getPendingException();
+        }
+
+        long start = ArrayIndexRange.relativeIndex(context, args, 0, length, 0);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        long deleteCount = spliceDeleteCount(context, args, length - start);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+
+        long insertCount = Math.max(0, args.length - 2);
+        long newLen = length - deleteCount + insertCount;
+        return copy
+                ? copySpliced(context, obj, args, length, start, deleteCount, newLen)
+                : ArrayMutation.spliceInPlace(context, obj, args, length, start, deleteCount, insertCount, newLen);
+    }
+
+    /**
+     * Array.prototype.toReversed() ES2023 23.1.3.31 Returns a new array with elements in reversed order (immutable
+     * version of reverse).
+     */
+    static JSValue toReversed(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "toReversed");
+        long length = ArrayPrototype.checkedLength(context, obj);
+        if (length < 0) {
+            return context.getPendingException();
+        }
+
+        // ArrayCreate step 1: If length > 2^32 - 1, throw a RangeError exception.
+        if (length > 0xFFFF_FFFFL) {
+            return context.throwRangeError("Invalid array length");
+        }
+
+        CopyResult result = new CopyResult(context, length);
+        return result.copy(context, obj, length - 1, length, -1)
+                ? result.finish(context)
+                : context.getPendingException();
+    }
+
+    /**
+     * Array.prototype.with(index, value) ES2023 23.1.3.34 Returns a new array with the element at the given index
+     * replaced (immutable version of arr[index] = value).
+     */
+    static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "with");
+        long length = ArrayPrototype.checkedLength(context, obj);
+        if (length < 0) {
+            return context.getPendingException();
+        }
+
+        // ArrayCreate step 1: If length > 2^32 - 1, throw a RangeError exception.
+        if (length > 0xFFFF_FFFFL) {
+            return context.throwRangeError("Invalid array length");
+        }
+
+        if (args.length < 2) {
+            return context.throwTypeError("Array.prototype.with requires 2 arguments");
+        }
+
+        long index = ArrayIndexRange.elementIndex(context, args, length);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+
+        if (index < 0 || index >= length) {
+            return context.throwRangeError("Index out of bounds");
+        }
+
+        CopyResult result = new CopyResult(context, length);
+        if (!result.copy(context, obj, 0, index, 1)) {
+            return context.getPendingException();
+        }
+        context.checkExecutionInterrupt();
+        result.append(args[1]);
+        return result.copy(context, obj, index + 1, length - index - 1, 1)
+                ? result.finish(context)
+                : context.getPendingException();
+    }
+
+    private static final class CopyResult {
+        private final JSValue[] dense;
+        private int next;
+        private final JSArray sparse;
+
+        CopyResult(JSContext context, long length) {
+            dense = length <= JSArray.MAX_DENSE_SIZE ? new JSValue[(int) length] : null;
+            sparse = dense == null ? context.createJSArray(0, (int) length) : null;
+        }
+
+        void append(JSValue value) {
+            if (dense != null) {
+                dense[next++] = value;
+            } else {
+                sparse.push(value);
+            }
+        }
+
+        boolean copy(JSContext context, JSObject source, long start, long count, int step) {
+            for (long i = 0; i < count; i++) {
+                context.checkExecutionInterrupt();
+                JSValue value = ArrayPrototype.getElement(context, source, start);
+                if (context.hasPendingException()) {
+                    return false;
+                }
+                append(value);
+                start += step;
+            }
+            return true;
+        }
+
+        JSArray finish(JSContext context) {
+            return dense == null ? sparse : context.createJSArray(dense, true);
+        }
+    }
+}

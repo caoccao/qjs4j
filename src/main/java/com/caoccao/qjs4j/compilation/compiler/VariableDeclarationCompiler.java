@@ -26,21 +26,18 @@ import java.util.Set;
 /**
  * Compiles variable declaration AST nodes into bytecode.
  */
-final class VariableDeclarationCompiler extends AstNodeCompiler<VariableDeclaration> {
-    VariableDeclarationCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class VariableDeclarationCompiler {
+    private VariableDeclarationCompiler() {
     }
 
-    @Override
-    void compile(VariableDeclaration varDecl) {
-        boolean isUsingDeclaration = varDecl.getKind() == VariableKind.USING
-                || varDecl.getKind() == VariableKind.AWAIT_USING;
+    static void compile(CompilerContext compilerContext, VariableDeclaration varDecl) {
+        boolean isUsingDeclaration = varDecl.getKind().isUsing();
         boolean isAwaitUsingDeclaration = varDecl.getKind() == VariableKind.AWAIT_USING;
         if ((varDecl.getKind() == VariableKind.CONST || varDecl.getKind() == VariableKind.LET || isUsingDeclaration)
                 && !compilerContext.inGlobalScope && !compilerContext.varInGlobalProgram) {
             for (VariableDeclarator declarator : varDecl.getDeclarations()) {
                 Set<String> bindingNames = new HashSet<>();
-                compilerContext.compilerAnalysis.collectPatternBindingNames(declarator.getId(), bindingNames);
+                declarator.collectBoundNames(bindingNames);
                 for (String bindingName : bindingNames) {
                     if (varDecl.getKind() == VariableKind.CONST || isUsingDeclaration) {
                         compilerContext.scopeManager.currentScope().declareConstLocal(bindingName);
@@ -58,8 +55,7 @@ final class VariableDeclarationCompiler extends AstNodeCompiler<VariableDeclarat
         }
         for (VariableDeclarator declarator : varDecl.getDeclarations()) {
             if ((compilerContext.inGlobalScope || compilerContext.varInGlobalProgram) && !compilerContext.evalMode) {
-                compilerContext.compilerAnalysis.collectPatternBindingNames(declarator.getId(),
-                        compilerContext.nonDeletableGlobalBindings);
+                declarator.collectBoundNames(compilerContext.nonDeletableGlobalBindings);
             }
             if (isUsingDeclaration) {
                 if (declarator.getInit() == null) {
@@ -67,19 +63,11 @@ final class VariableDeclarationCompiler extends AstNodeCompiler<VariableDeclarat
                             declarator);
                 }
 
-                if (declarator.getId() instanceof Identifier targetId
-                        && declarator.getInit() instanceof ClassExpression classExpr && classExpr.getId() == null) {
-                    compilerContext.inferredClassName = targetId.getName();
-                }
-                compilerContext.expressionCompiler.compile(declarator.getInit());
-                if (declarator.getId() instanceof Identifier targetId && declarator.getInit().isAnonymousFunction()) {
-                    compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, targetId.getName());
-                }
-                compilerContext.inferredClassName = null;
-                int usingStackLocalIndex = compilerContext.emitHelpers.ensureUsingStackLocal(isAwaitUsingDeclaration,
-                        declarator);
-                compilerContext.emitHelpers.emitMethodCallWithSingleArgOnLocalObject(usingStackLocalIndex, "use");
-                compilerContext.patternCompiler.compile(declarator.getId());
+                compileInitializer(compilerContext, declarator);
+                int usingStackLocalIndex = UsingScopeCompiler.ensureUsingStackLocal(compilerContext,
+                        isAwaitUsingDeclaration, declarator);
+                UsingScopeCompiler.emitRegisterResource(compilerContext, usingStackLocalIndex);
+                compilerContext.compilePattern(declarator.getId());
                 continue;
             }
 
@@ -92,7 +80,7 @@ final class VariableDeclarationCompiler extends AstNodeCompiler<VariableDeclarat
                     // function-name environment. A same-name `var` declaration in the body
                     // must initialize the function-scope binding to undefined.
                     compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-                    compilerContext.patternCompiler.compileVarPatternAssignment(declarator.getId());
+                    PatternCompiler.compileVarPatternAssignment(compilerContext, declarator.getId());
                     continue;
                 }
                 if (!(declarator.getId() instanceof Identifier)) {
@@ -104,47 +92,43 @@ final class VariableDeclarationCompiler extends AstNodeCompiler<VariableDeclarat
             if (varDecl.getKind() == VariableKind.VAR && declarator.getId() instanceof Identifier identifier
                     && declarator.getInit() != null && compilerContext.withObjectManager.hasActiveWithObject()) {
                 // Resolve binding before evaluating initializer (ES VariableDeclaration semantics).
-                compilerContext.assignmentExpressionCompiler.emitIdentifierReference(identifier.getName());
-                int preResolvedPropertyLocalIndex = compilerContext.scopeManager.currentScope()
-                        .declareLocal("#preResolvedVarProperty_" + compilerContext.emitter.currentOffset());
-                compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, preResolvedPropertyLocalIndex);
-                int preResolvedObjectLocalIndex = compilerContext.scopeManager.currentScope()
-                        .declareLocal("#preResolvedVarObject_" + compilerContext.emitter.currentOffset());
-                compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, preResolvedObjectLocalIndex);
+                AssignmentExpressionCompiler.emitIdentifierReference(compilerContext, identifier.getName());
+                int preResolvedPropertyLocalIndex = compilerContext.storeTemporary("#preResolvedVarProperty_");
+                int preResolvedObjectLocalIndex = compilerContext.storeTemporary("#preResolvedVarObject_");
 
-                compilerContext.expressionCompiler.compile(declarator.getInit());
-                if (declarator.getInit().isAnonymousFunction()) {
-                    compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, identifier.getName());
-                }
-                compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, preResolvedObjectLocalIndex);
-                compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, preResolvedPropertyLocalIndex);
-                compilerContext.emitter.emitOpcode(Opcode.ROT3L);
-                compilerContext.emitter.emitOpcode(Opcode.PUT_REF_VALUE);
+                ExpressionCompiler.compileNamed(compilerContext, declarator.getInit(), identifier.getName());
+                compilerContext.emitter.emitGetLocal(preResolvedObjectLocalIndex);
+                compilerContext.emitter.emitGetLocal(preResolvedPropertyLocalIndex);
+                compilerContext.emitter.emitStoreValueBelowReference();
                 continue;
             }
 
             // Compile initializer or push undefined
             if (declarator.getInit() != null) {
-                // Pass inferred name to anonymous class expressions for NamedEvaluation
-                if (declarator.getId() instanceof Identifier targetId
-                        && declarator.getInit() instanceof ClassExpression classExpr && classExpr.getId() == null) {
-                    compilerContext.inferredClassName = targetId.getName();
-                }
-                compilerContext.expressionCompiler.compile(declarator.getInit());
-                if (declarator.getId() instanceof Identifier targetId && declarator.getInit().isAnonymousFunction()) {
-                    compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, targetId.getName());
-                }
-                compilerContext.inferredClassName = null;
+                compileInitializer(compilerContext, declarator);
             } else {
                 compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
             }
             // Assign to pattern (handles Identifier, ObjectPattern, ArrayPattern)
             if (varDecl.getKind() == VariableKind.VAR) {
-                compilerContext.patternCompiler.compileVarPatternAssignment(declarator.getId());
+                PatternCompiler.compileVarPatternAssignment(compilerContext, declarator.getId());
             } else {
-                compilerContext.patternCompiler.compile(declarator.getId());
+                compilerContext.compilePattern(declarator.getId());
             }
         }
         compilerContext.popState();
+    }
+
+    private static void compileInitializer(CompilerContext compilerContext, VariableDeclarator declarator) {
+        // NamedEvaluation supplies the binding name while compiling an anonymous class.
+        if (declarator.getId() instanceof Identifier targetId
+                && declarator.getInit() instanceof ClassExpression classExpr && classExpr.getId() == null) {
+            compilerContext.inferredClassName = targetId.getName();
+        }
+        compilerContext.compileExpression(declarator.getInit());
+        if (declarator.getId() instanceof Identifier targetId && declarator.getInit().isAnonymousFunction()) {
+            compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, targetId.getName());
+        }
+        compilerContext.inferredClassName = null;
     }
 }

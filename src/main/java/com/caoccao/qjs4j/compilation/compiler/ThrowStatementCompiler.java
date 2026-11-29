@@ -20,18 +20,15 @@ import com.caoccao.qjs4j.compilation.ast.ThrowStatement;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.vm.Opcode;
 
-final class ThrowStatementCompiler extends AstNodeCompiler<ThrowStatement> {
-    ThrowStatementCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class ThrowStatementCompiler {
+    private ThrowStatementCompiler() {
     }
 
-    @Override
-    void compile(ThrowStatement throwStmt) {
+    static void compile(CompilerContext compilerContext, ThrowStatement throwStmt) {
         if (compilerContext.evalReturnLocalIndex >= 0) {
-            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, compilerContext.evalReturnLocalIndex);
+            compilerContext.emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
-        compilerContext.expressionCompiler.compile(throwStmt.getArgument());
+        compilerContext.compileExpression(throwStmt.getArgument());
 
         // Check if any scope in the disposal path has a CATCH handler for using declarations.
         // If so, just throw directly - the CATCH handler will handle disposal with the error
@@ -52,29 +49,24 @@ final class ThrowStatementCompiler extends AstNodeCompiler<ThrowStatement> {
         }
 
         // Legacy path: when no block-level CATCH protects using declarations
-        int throwValueIndex = compilerContext.scopeManager.currentScope()
-                .declareLocal("#throw_value_" + compilerContext.emitter.currentOffset());
-        compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, throwValueIndex);
+        int throwValueIndex = compilerContext.storeTemporary("#throw_value_");
 
         int disposalCatchJump = compilerContext.emitter.emitJump(Opcode.CATCH);
-        compilerContext.emitHelpers.emitUsingDisposalsForScopeDepthGreaterThan(0);
+        UsingScopeCompiler.emitUsingDisposalsForScopeDepthGreaterThan(compilerContext, 0);
         compilerContext.emitter.emitOpcode(Opcode.DROP);
 
-        compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, throwValueIndex);
+        compilerContext.emitter.emitGetLocal(throwValueIndex);
         compilerContext.emitter.emitOpcode(Opcode.THROW);
 
-        compilerContext.emitter.patchJump(disposalCatchJump, compilerContext.emitter.currentOffset());
+        compilerContext.emitter.patchJumpToHere(disposalCatchJump);
 
-        int disposalErrorIndex = compilerContext.scopeManager.currentScope()
-                .declareLocal("#disposal_error_" + compilerContext.emitter.currentOffset());
-        compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, disposalErrorIndex);
+        int disposalErrorIndex = compilerContext.storeTemporary("#disposal_error_");
 
         compilerContext.emitter.emitOpcodeAtom(Opcode.GET_VAR, "SuppressedError");
-        compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, disposalErrorIndex);
-        compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, throwValueIndex);
-        compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST,
-                new JSString("An error was suppressed during disposal"));
-        compilerContext.emitter.emitOpcodeU16(Opcode.CALL_CONSTRUCTOR, 3);
+        compilerContext.emitter.emitGetLocal(disposalErrorIndex);
+        compilerContext.emitter.emitGetLocal(throwValueIndex);
+        compilerContext.emitter.emitPushConstant(new JSString("An error was suppressed during disposal"));
+        compilerContext.emitter.emitIntOperand(Opcode.CALL_CONSTRUCTOR, 3);
         compilerContext.emitter.emitOpcode(Opcode.THROW);
     }
 }

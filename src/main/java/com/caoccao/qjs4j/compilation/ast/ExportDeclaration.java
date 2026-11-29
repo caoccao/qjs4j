@@ -35,19 +35,8 @@ public final class ExportDeclaration extends ModuleItem {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = declaration != null && declaration.containsAwait();
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = declaration != null && declaration.containsYield();
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(declaration);
     }
 
     public Declaration getDeclaration() {

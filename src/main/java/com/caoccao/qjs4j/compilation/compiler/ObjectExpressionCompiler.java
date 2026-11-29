@@ -25,13 +25,11 @@ import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Opcode;
 
-final class ObjectExpressionCompiler extends AstNodeCompiler<ObjectExpression> {
-    ObjectExpressionCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class ObjectExpressionCompiler {
+    private ObjectExpressionCompiler() {
     }
 
-    @Override
-    void compile(ObjectExpression objExpr) {
+    static void compile(CompilerContext compilerContext, ObjectExpression objExpr) {
         int protoDataPropertyCount = 0;
         for (ObjectExpressionProperty property : objExpr.getProperties()) {
             if (property.isProtoDataProperty()) {
@@ -51,77 +49,65 @@ final class ObjectExpressionCompiler extends AstNodeCompiler<ObjectExpression> {
             if ("spread".equals(kind)) {
                 // Object spread: {...expr}
                 // Stack: obj -> obj expr null -> obj (via COPY_DATA_PROPERTIES)
-                compilerContext.expressionCompiler.compile(prop.getValue());
+                compilerContext.compileExpression(prop.getValue());
                 compilerContext.emitter.emitOpcode(Opcode.NULL);
                 // mask=6: target@sp[-3](offset 2), source@sp[-2](offset 1), exclude@sp[-1](offset 0)
-                compilerContext.emitter.emitOpcodeU8(Opcode.COPY_DATA_PROPERTIES, 6);
-                compilerContext.emitter.emitOpcode(Opcode.DROP);
-                compilerContext.emitter.emitOpcode(Opcode.DROP);
+                compilerContext.emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, 6);
+                compilerContext.emitter.emitDrops(2);
                 continue;
             }
 
             if (JSKeyword.GET.equals(kind) || JSKeyword.SET.equals(kind)) {
                 // Getter/setter property: use DEFINE_METHOD_COMPUTED
                 // Stack: obj -> obj key method -> obj
-                // Push key
-                if (prop.isComputed()) {
-                    compilerContext.expressionCompiler.compile(prop.getKey());
-                    compilerContext.emitter.emitOpcode(Opcode.TO_PROPKEY);
-                } else if (prop.getKey() instanceof Identifier id) {
-                    compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, new JSString(id.getName()));
-                } else {
-                    compilerContext.expressionCompiler.compile(prop.getKey());
-                    compilerContext.emitter.emitOpcode(Opcode.TO_PROPKEY);
-                }
+                emitMethodKey(compilerContext, prop);
 
                 // Compile the getter/setter function (not constructable per ES spec)
-                compilerContext.functionExpressionCompiler.compile((FunctionExpression) prop.getValue(), true);
+                FunctionExpressionCompiler.compile(compilerContext, (FunctionExpression) prop.getValue(), true);
 
                 // DEFINE_METHOD_COMPUTED with flags: kind (1=get, 2=set) | enumerable (4)
                 int methodKind = JSKeyword.GET.equals(kind) ? 1 : 2;
                 int flags = methodKind | 4; // enumerable = true for object literal properties
-                compilerContext.emitter.emitOpcodeU8(Opcode.DEFINE_METHOD_COMPUTED, flags);
+                compilerContext.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, flags);
             } else {
                 // Regular property: key: value
                 // ES2015 B.3.1: __proto__ in object literal sets prototype
                 if (prop.isProtoDataProperty()) {
                     // Stack: obj -> obj proto -> obj
-                    compilerContext.expressionCompiler.compile(prop.getValue());
+                    compilerContext.compileExpression(prop.getValue());
                     compilerContext.emitter.emitOpcode(Opcode.SET_PROTO);
                 } else {
                     // Push value
                     if (prop.isMethod() && prop.getValue() instanceof FunctionExpression methodFunc) {
-                        // Push key for DEFINE_METHOD_COMPUTED
-                        if (prop.getKey() instanceof Identifier id && !prop.isComputed()) {
-                            compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, new JSString(id.getName()));
-                        } else {
-                            compilerContext.expressionCompiler.compile(prop.getKey());
-                            compilerContext.emitter.emitOpcode(Opcode.TO_PROPKEY);
-                        }
+                        emitMethodKey(compilerContext, prop);
                         // Concise methods are not constructors per ES spec
-                        compilerContext.functionExpressionCompiler.compile(methodFunc, true);
+                        FunctionExpressionCompiler.compile(compilerContext, methodFunc, true);
                         // Object literal methods are enumerable.
-                        compilerContext.emitter.emitOpcodeU8(Opcode.DEFINE_METHOD_COMPUTED, 4);
+                        compilerContext.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, 4);
                     } else if (prop.getKey() instanceof Identifier id && !prop.isComputed()) {
                         // Non-computed identifier key: use DEFINE_FIELD with atom
-                        compilerContext.expressionCompiler.compile(prop.getValue());
-                        if (prop.getValue().isAnonymousFunction()) {
-                            compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, id.getName());
-                        }
+                        ExpressionCompiler.compileNamed(compilerContext, prop.getValue(), id.getName());
                         compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, id.getName());
                     } else {
                         // Computed or non-identifier key: define own data property directly.
                         // Stack: [obj] -> [obj, key, value] -> [obj]
-                        compilerContext.expressionCompiler.compile(prop.getKey());
-                        compilerContext.emitter.emitOpcode(Opcode.TO_PROPKEY);
-                        compilerContext.expressionCompiler.compile(prop.getValue());
+                        ExpressionCompiler.compilePropertyKey(compilerContext, prop.getKey());
+                        compilerContext.compileExpression(prop.getValue());
                         if (prop.getValue().isAnonymousFunction()) {
                             compilerContext.emitter.emitOpcode(Opcode.SET_NAME_COMPUTED);
                         }
-                        compilerContext.emitter.emitOpcodeU8(Opcode.DEFINE_METHOD_COMPUTED, 4);
+                        compilerContext.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, 4);
                     }
                 }
             }
+        }
+    }
+
+    private static void emitMethodKey(CompilerContext compilerContext, ObjectExpressionProperty property) {
+        if (!property.isComputed() && property.getKey() instanceof Identifier id) {
+            compilerContext.emitter.emitPushConstant(new JSString(id.getName()));
+        } else {
+            ExpressionCompiler.compilePropertyKey(compilerContext, property.getKey());
         }
     }
 }

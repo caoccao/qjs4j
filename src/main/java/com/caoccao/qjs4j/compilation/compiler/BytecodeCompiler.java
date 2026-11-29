@@ -29,23 +29,15 @@ import java.util.Map;
  * Compiles AST into bytecode.
  * <p>
  * This is the public facade that delegates to specialized compiler classes: {@link ExpressionCompiler},
- * {@link StatementCompiler}, {@link FunctionDeclarationCompiler}, {@link ClassDeclarationCompiler},
- * {@link PatternCompiler}, {@link EmitHelpers}, and {@link CompilerAnalysis}. All shared mutable state and delegate
- * references are held in {@link CompilerContext}.
+ * {@link StatementCompiler}, {@link FunctionDeclarationCompiler}, {@link ClassElementCompiler},
+ * {@link PatternCompiler}, {@link BytecodeEmitter}, and {@link CompilerAnalysis}. Shared compilation state is held in
+ * {@link CompilerContext}.
  */
 public final class BytecodeCompiler {
     private final CompilerContext compilerContext;
 
     public BytecodeCompiler() {
-        this(false, null);
-    }
-
-    BytecodeCompiler(boolean inheritedStrictMode, CaptureResolver parentCaptureResolver) {
-        this(inheritedStrictMode, parentCaptureResolver, null);
-    }
-
-    BytecodeCompiler(boolean inheritedStrictMode, CaptureResolver parentCaptureResolver, JSContext context) {
-        compilerContext = new CompilerContext(inheritedStrictMode, parentCaptureResolver, context);
+        compilerContext = new CompilerContext(false, null, null);
     }
 
     /**
@@ -57,7 +49,7 @@ public final class BytecodeCompiler {
      */
     public Bytecode compile(ASTNode ast) {
         if (ast instanceof Program program) {
-            compilerContext.programCompiler.compile(program);
+            ProgramCompiler.compile(compilerContext, program);
         } else {
             throw new JSCompilerException("Expected Program node", ast);
         }
@@ -70,13 +62,6 @@ public final class BytecodeCompiler {
         }
         String[] localVarNames = compilerContext.scopeManager.getLocalVarNames();
         return compilerContext.emitter.build(localCount, localVarNames);
-    }
-
-    /**
-     * Get the CompilerContext for this compiler. Used by delegate classes to access nested compiler state.
-     */
-    CompilerContext context() {
-        return compilerContext;
     }
 
     public void setClassFieldEvalContext(boolean classFieldEvalContext) {

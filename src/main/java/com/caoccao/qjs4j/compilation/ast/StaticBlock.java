@@ -27,41 +27,14 @@ public final class StaticBlock extends ClassElement {
     public StaticBlock(List<Statement> body) {
         super(body != null
                 ? body.stream().filter(statement -> statement != null).map(Statement::getLocation).findFirst()
-                        .orElse(new SourceLocation(0, 0, 0, 0))
-                : new SourceLocation(0, 0, 0, 0));
+                        .orElse(SourceLocation.UNKNOWN)
+                : SourceLocation.UNKNOWN);
         this.body = body;
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-            if (body != null) {
-                for (Statement statement : body) {
-                    if (statement != null && statement.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-            if (body != null) {
-                for (Statement statement : body) {
-                    if (statement != null && statement.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(body);
     }
 
     public List<Statement> getBody() {

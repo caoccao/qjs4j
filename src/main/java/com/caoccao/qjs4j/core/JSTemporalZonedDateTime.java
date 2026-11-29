@@ -16,12 +16,15 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.temporal.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
+import com.caoccao.qjs4j.core.temporal.iso.IsoDateTime;
+import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 
 import java.math.BigInteger;
 
-public final class JSTemporalZonedDateTime extends JSObject {
+public final class JSTemporalZonedDateTime extends JSObject implements JSTemporalDateValue, JSTemporalTimeValue {
     private final TemporalCalendarId calendarId;
     private final BigInteger epochNanoseconds;
     private final String timeZoneId;
@@ -34,6 +37,7 @@ public final class JSTemporalZonedDateTime extends JSObject {
         this.calendarId = calendarId;
     }
 
+    @Override
     public TemporalCalendarId getCalendarId() {
         return calendarId;
     }
@@ -42,8 +46,22 @@ public final class JSTemporalZonedDateTime extends JSObject {
         return epochNanoseconds;
     }
 
+    @Override
+    public IsoDate getIsoDate() {
+        return toLocalDateTime().date();
+    }
+
+    @Override
+    public IsoTime getIsoTime() {
+        return toLocalDateTime().time();
+    }
+
     public String getTimeZoneId() {
         return timeZoneId;
+    }
+
+    public IsoDateTime toLocalDateTime() {
+        return IsoDateTime.createFromEpochNsAndTimeZoneId(epochNanoseconds, timeZoneId);
     }
 
     public static JSTemporalZonedDateTime create(JSContext context, BigInteger epochNanoseconds, String timeZoneId,
@@ -54,11 +72,7 @@ public final class JSTemporalZonedDateTime extends JSObject {
 
     public static JSTemporalZonedDateTime create(JSContext context, BigInteger epochNanoseconds, String timeZoneId,
             TemporalCalendarId calendarId, JSObject prototype) {
-        JSTemporalZonedDateTime zonedDateTime = new JSTemporalZonedDateTime(context, epochNanoseconds, timeZoneId,
-                calendarId);
-        if (prototype != null) {
-            zonedDateTime.setPrototype(prototype);
-        }
-        return zonedDateTime;
+        return TemporalUtils.withPrototype(
+                new JSTemporalZonedDateTime(context, epochNanoseconds, timeZoneId, calendarId), prototype);
     }
 }

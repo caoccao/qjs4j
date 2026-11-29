@@ -16,14 +16,10 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-
 /**
  * Represents a function declaration.
  */
-public final class FunctionDeclaration extends Declaration {
+public final class FunctionDeclaration extends Declaration implements OrdinaryFunctionNode {
     private final BlockStatement body;
     private final FunctionParams functionParams;
     private final Identifier id;
@@ -43,61 +39,35 @@ public final class FunctionDeclaration extends Declaration {
     }
 
     @Override
-    public boolean containsAwait() {
-        // ES2024 8.1.4: Contains always returns false for function boundaries.
-        return false;
-    }
-
-    @Override
-    public boolean containsYield() {
-        // ES2024 8.1.4: Contains always returns false for function boundaries.
-        return false;
-    }
-
     public BlockStatement getBody() {
         return body;
     }
 
-    public List<Expression> getDefaults() {
-        return functionParams.defaults();
-    }
-
+    @Override
     public FunctionParams getFunctionParams() {
         return functionParams;
     }
 
+    @Override
     public Identifier getId() {
         return id;
-    }
-
-    public Set<String> getParameterNames() {
-        Set<String> paramNames = new HashSet<>();
-        for (Pattern param : functionParams.params()) {
-            paramNames.addAll(param.getBoundNames());
-        }
-        return paramNames;
-    }
-
-    public List<Pattern> getParams() {
-        return functionParams.params();
-    }
-
-    public RestParameter getRestParameter() {
-        return functionParams.restParameter();
     }
 
     public boolean isAnnexBSimpleDeclaration() {
         return !isAsync && !isGenerator;
     }
 
+    @Override
     public boolean isAsync() {
         return isAsync;
     }
 
+    @Override
     public boolean isGenerator() {
         return isGenerator;
     }
 
+    @Override
     public boolean needsArguments() {
         return needsArguments;
     }

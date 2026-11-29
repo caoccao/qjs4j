@@ -91,6 +91,12 @@ public final class BytecodeEmitter {
         return codeSize;
     }
 
+    /** Define the array element and advance the index for the next literal or spread element. */
+    void emitArrayElement() {
+        emitOpcode(Opcode.DEFINE_ARRAY_EL);
+        emitOpcode(Opcode.INC);
+    }
+
     /**
      * Emit an atom (interned string) reference. Returns the atom index.
      */
@@ -126,6 +132,16 @@ public final class BytecodeEmitter {
         callDescriptions.put(codeSize, description);
     }
 
+    void emitConditionalVarInit(String name) {
+        emitOpcodeAtom(Opcode.PUSH_ATOM_VALUE, name);
+        emitOpcodeAtom(Opcode.GET_VAR, "globalThis");
+        emitOpcode(Opcode.IN);
+        int skipJump = emitJump(Opcode.IF_TRUE);
+        emitOpcode(Opcode.UNDEFINED);
+        emitOpcodeAtom(Opcode.PUT_VAR, name);
+        patchJumpToHere(skipJump);
+    }
+
     /**
      * Add a constant to the constant pool and emit its index. Returns the constant index.
      */
@@ -143,11 +159,41 @@ public final class BytecodeEmitter {
         return index;
     }
 
+    void emitConstAssignmentError(String name) {
+        emitOpcode(Opcode.DROP);
+        emitThrowError(name, 0);
+    }
+
+    void emitDrops(int count) {
+        for (int i = 0; i < count; i++) {
+            emitOpcode(Opcode.DROP);
+        }
+    }
+
+    public void emitGetLocal(int localIndex) {
+        emitIntOperand(Opcode.GET_LOC, localIndex);
+    }
+
+    void emitGoto(int target) {
+        emitOpcode(Opcode.GOTO);
+        emitU32(target - (currentOffset() + 4));
+    }
+
     /**
      * Emit a signed 32-bit integer value.
      */
     public void emitI32(int value) {
         emitU32(value);
+    }
+
+    /** Emit an instruction whose only operand is an integer of the width specified by the opcode table. */
+    public void emitIntOperand(Opcode op, int value) {
+        switch (op.getSize()) {
+            case 2 -> emitOpcodeU8(op, value);
+            case 3 -> emitOpcodeU16(op, value);
+            case 5 -> emitOpcodeU32(op, value);
+            default -> throw new IllegalArgumentException("Expected a single integer operand for " + op);
+        }
     }
 
     /**
@@ -158,6 +204,17 @@ public final class BytecodeEmitter {
         int jumpPos = currentOffset();
         emitU32(0xFFFFFFFF); // Placeholder
         return jumpPos;
+    }
+
+    /** Stack on entry is empty or already contains the evaluated call argument in a local. */
+    void emitLocalMethodCall(int receiverLocal, String method, int argumentLocal) {
+        emitGetLocal(receiverLocal);
+        emitOpcodeAtom(Opcode.GET_FIELD2, method);
+        emitOpcode(Opcode.SWAP);
+        if (argumentLocal >= 0) {
+            emitGetLocal(argumentLocal);
+        }
+        emitIntOperand(Opcode.CALL, argumentLocal >= 0 ? 1 : 0);
     }
 
     /**
@@ -221,6 +278,21 @@ public final class BytecodeEmitter {
         emitU8(value);
     }
 
+    public void emitPushConstant(JSValue value) {
+        emitOpcodeConstant(Opcode.PUSH_CONST, value);
+    }
+
+    public void emitPutLocal(int localIndex) {
+        emitIntOperand(Opcode.PUT_LOC, localIndex);
+    }
+
+    /** Reject null and undefined while leaving the original value on the stack. */
+    void emitRequireObjectCoercible() {
+        emitOpcode(Opcode.DUP);
+        emitOpcode(Opcode.TO_OBJECT);
+        emitOpcode(Opcode.DROP);
+    }
+
     /**
      * Record the source position of the instructions emitted from here on, for stack traces.
      * <p>
@@ -250,6 +322,23 @@ public final class BytecodeEmitter {
         sourcePositions[sourcePositionsSize++] = location.column();
     }
 
+    /** Store a value emitted before its object and property key. */
+    void emitStoreValueBelowReference() {
+        emitOpcode(Opcode.ROT3L);
+        emitOpcode(Opcode.PUT_REF_VALUE);
+    }
+
+    /** Push the prototype of the home object for a super property access. */
+    void emitSuperBase() {
+        emitIntOperand(Opcode.SPECIAL_OBJECT, 4); // SPECIAL_OBJECT_HOME_OBJECT
+        emitOpcode(Opcode.GET_SUPER);
+    }
+
+    void emitThrowError(String message, int errorKind) {
+        emitOpcodeAtom(Opcode.THROW_ERROR, message);
+        emitU8(errorKind);
+    }
+
     /**
      * Emit an unsigned 16-bit value (big-endian).
      */
@@ -273,6 +362,12 @@ public final class BytecodeEmitter {
      */
     public void emitU8(int value) {
         write(value);
+    }
+
+    /** Store undefined in a local without leaving a value on the operand stack. */
+    void emitUndefinedLocal(int localIndex) {
+        emitOpcode(Opcode.UNDEFINED);
+        emitPutLocal(localIndex);
     }
 
     /**
@@ -321,6 +416,16 @@ public final class BytecodeEmitter {
         code[offset + 1] = (byte) (jumpDistance >> 16);
         code[offset + 2] = (byte) (jumpDistance >> 8);
         code[offset + 3] = (byte) jumpDistance;
+    }
+
+    void patchJumps(Iterable<Integer> offsets, int target) {
+        for (int offset : offsets) {
+            patchJump(offset, target);
+        }
+    }
+
+    void patchJumpToHere(int operandOffset) {
+        patchJump(operandOffset, currentOffset());
     }
 
     /**

@@ -23,7 +23,6 @@ import com.caoccao.qjs4j.compilation.lexer.TokenType;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -31,11 +30,10 @@ import java.util.Set;
  * Recursive descent parser for JavaScript. Converts tokens into an Abstract Syntax Tree (AST).
  * <p>
  * This is the public facade that delegates to specialized parser classes: {@link ExpressionParser},
- * {@link StatementParser}, {@link FunctionClassParser}, {@link PatternParser}, and {@link LiteralParser}. All shared
- * mutable state is held in {@link ParserContext}.
+ * {@link StatementParser}, {@link FunctionParser}, {@link PatternParser}, and {@link LiteralParser}. All shared mutable
+ * state is held in {@link ParserContext}.
  */
 public final class Parser {
-    private final ParserDelegates delegates;
     private final ParserContext parserContext;
 
     public Parser(Lexer lexer) {
@@ -93,12 +91,11 @@ public final class Parser {
         if (allowSuperCallInEval) {
             this.parserContext.inDerivedConstructor = true;
         }
-        this.delegates = new ParserDelegates(parserContext);
     }
 
     // Package-private: used by LiteralParser for nested template expression parsing
     Token currentToken() {
-        return parserContext.currentToken;
+        return parserContext.tokens.current();
     }
 
     /**
@@ -108,37 +105,37 @@ public final class Parser {
         try {
             return parseProgram();
         } catch (JSSyntaxErrorException e) {
-            throw e.withSourceLocation(parserContext.getLocation());
+            throw e.withSourceLocation(parserContext.tokens.getLocation());
         }
     }
 
     // Package-private: used by LiteralParser for nested template expression parsing
     Expression parseExpression() {
-        return delegates.expressions.parseExpression();
+        return parserContext.expressions.parseExpression();
     }
 
     private Program parseProgram() {
+        TokenCursor tokens = parserContext.tokens;
         List<Statement> body = new ArrayList<>();
-        SourceLocation location = parserContext.getLocation();
+        SourceLocation location = tokens.getLocation();
 
         // Parse directives (like "use strict") at the beginning
         // Pass body so directive strings are also added as expression statements
         // (required for eval completion value per ES spec)
         boolean strict = parserContext.parseDirectives(body);
-        parserContext.strictMode = strict || parserContext.moduleMode || parserContext.inheritedStrictMode;
-        parserContext.lexer.setStrictMode(parserContext.strictMode);
+        parserContext.setStrictMode(strict || parserContext.moduleMode || parserContext.inheritedStrictMode);
 
-        while (!parserContext.match(TokenType.EOF)) {
-            Statement stmt = delegates.statements.parseStatement();
+        while (!tokens.match(TokenType.EOF)) {
+            Statement stmt = parserContext.statements.parseStatement();
             if (stmt != null) {
                 body.add(stmt);
             }
         }
 
         if (parserContext.moduleMode) {
-            validateModuleEarlyErrors(body);
+            parserContext.modules().validateModuleEarlyErrors(body);
         } else {
-            delegates.statements.validateProgramEarlyErrors(body);
+            parserContext.declarations.validateProgramEarlyErrors(body);
         }
 
         return new Program(body, parserContext.moduleMode,
@@ -151,72 +148,4 @@ public final class Parser {
         }
     }
 
-    /**
-     * Validate module-level early errors per ES2024 16.2.1.1. In modules, top-level function declarations are lexical
-     * (not var-hoisted), so duplicate function names are errors. Also checks for lex/var conflicts, duplicate lexical
-     * declarations, and unresolvable export bindings.
-     */
-    private void validateModuleEarlyErrors(List<Statement> body) {
-        // Collect all top-level bound names (lex + var + import bindings)
-        Set<String> allBoundNames = new HashSet<>();
-        Set<String> lexicalNames = new HashSet<>();
-        Set<String> varNames = new HashSet<>();
-
-        for (Statement stmt : body) {
-            if (stmt instanceof VariableDeclaration varDecl) {
-                boolean isVar = varDecl.getKind() == VariableKind.VAR;
-                for (VariableDeclarator declarator : varDecl.getDeclarations()) {
-                    declarator.getId().getBoundNames().forEach(name -> {
-                        allBoundNames.add(name);
-                        if (isVar) {
-                            if (lexicalNames.contains(name)) {
-                                throw new JSSyntaxErrorException("Identifier '" + name + "' has already been declared");
-                            }
-                            varNames.add(name);
-                        } else {
-                            if (varNames.contains(name) || !lexicalNames.add(name)) {
-                                throw new JSSyntaxErrorException("Identifier '" + name + "' has already been declared");
-                            }
-                        }
-                    });
-                }
-            } else if (stmt instanceof FunctionDeclaration funcDecl && funcDecl.getId() != null) {
-                String name = funcDecl.getId().getName();
-                allBoundNames.add(name);
-                // In modules (always strict), all functions are lexical
-                if (varNames.contains(name) || !lexicalNames.add(name)) {
-                    throw new JSSyntaxErrorException("Identifier '" + name + "' has already been declared");
-                }
-            } else if (stmt instanceof ClassDeclaration classDecl && classDecl.getId() != null) {
-                String name = classDecl.getId().getName();
-                allBoundNames.add(name);
-                if (varNames.contains(name) || !lexicalNames.add(name)) {
-                    throw new JSSyntaxErrorException("Identifier '" + name + "' has already been declared");
-                }
-            } else if (stmt instanceof ExpressionStatement exprStmt
-                    && exprStmt.getExpression() instanceof ClassExpression classExpr && classExpr.getId() != null
-                    && !"default".equals(classExpr.getId().getName())) {
-                // export default class with explicit name
-                String name = classExpr.getId().getName();
-                allBoundNames.add(name);
-                if (varNames.contains(name) || !lexicalNames.add(name)) {
-                    throw new JSSyntaxErrorException("Identifier '" + name + "' has already been declared");
-                }
-            }
-            // Note: import bindings are tracked via pendingExportBindings check only
-        }
-
-        // Also add import bindings to allBoundNames
-        // Import local names are always lexical bindings
-        allBoundNames.addAll(parserContext.moduleLexicalNames);
-        allBoundNames.addAll(parserContext.moduleVarNames);
-
-        // ES2024 16.2.1.1: For each name in ExportedBindings,
-        // it must be in the module's BoundNames.
-        for (String exportBinding : parserContext.pendingExportBindings) {
-            if (!allBoundNames.contains(exportBinding)) {
-                throw new JSSyntaxErrorException("Export '" + exportBinding + "' is not defined in module");
-            }
-        }
-    }
 }

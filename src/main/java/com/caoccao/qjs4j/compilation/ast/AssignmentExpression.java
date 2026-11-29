@@ -20,7 +20,6 @@ package com.caoccao.qjs4j.compilation.ast;
  * Represents an assignment expression.
  */
 public final class AssignmentExpression extends Expression {
-    private Boolean directEvalVarArgumentsInside;
     private final Expression left;
     private final boolean lhsIsIdentifierRef;
     private final AssignmentOperator operator;
@@ -33,7 +32,6 @@ public final class AssignmentExpression extends Expression {
         this.operator = operator;
         this.right = right;
         this.lhsIsIdentifierRef = lhsIsIdentifierRef;
-        directEvalVarArgumentsInside = null;
     }
 
     public AssignmentExpression(Expression left, AssignmentOperator operator, Expression right,
@@ -42,33 +40,13 @@ public final class AssignmentExpression extends Expression {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = left != null && left.containsAwait();
-            if (!awaitInside && right != null && right.containsAwait()) {
-                awaitInside = true;
-            }
-        }
-        return awaitInside;
+    boolean computeDirectEvalVarArguments() {
+        return SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(right);
     }
 
     @Override
-    public boolean containsDirectEvalVarArguments() {
-        if (directEvalVarArgumentsInside == null) {
-            directEvalVarArgumentsInside = right != null && right.containsDirectEvalVarArguments();
-        }
-        return directEvalVarArgumentsInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = left != null && left.containsYield();
-            if (!yieldInside && right != null && right.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(left) || kind.in(right);
     }
 
     public Expression getLeft() {

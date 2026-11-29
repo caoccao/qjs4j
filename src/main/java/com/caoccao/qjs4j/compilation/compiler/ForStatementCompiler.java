@@ -19,31 +19,25 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.vm.Opcode;
 
-final class ForStatementCompiler extends AstNodeCompiler<ForStatement> {
-    ForStatementCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class ForStatementCompiler {
+    private ForStatementCompiler() {
     }
 
-    @Override
-    void compile(ForStatement forStmt) {
-        compilerContext.statementCompiler.emitEvalReturnUndefinedIfNeeded();
+    static void compile(CompilerContext compilerContext, ForStatement forStmt) {
+        StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
 
         boolean initCompiled = false;
         if (forStmt.getInit() instanceof VariableDeclaration varDecl && varDecl.getKind() == VariableKind.VAR) {
-            compilerContext.variableDeclarationCompiler.compile(varDecl);
+            VariableDeclarationCompiler.compile(compilerContext, varDecl);
             initCompiled = true;
         }
 
         compilerContext.scopeManager.enterScope();
 
         boolean hasUsingInit = !initCompiled && forStmt.getInit() instanceof VariableDeclaration usingCheck
-                && (usingCheck.getKind() == VariableKind.USING || usingCheck.getKind() == VariableKind.AWAIT_USING);
+                && usingCheck.getKind().isUsing();
 
-        int forUsingCatchJump = -1;
-        if (hasUsingInit) {
-            forUsingCatchJump = compilerContext.emitter.emitJump(Opcode.CATCH);
-            compilerContext.scopeManager.currentScope().setUsingCatchJumpPosition(forUsingCatchJump);
-        }
+        int forUsingCatchJump = UsingScopeCompiler.beginUsingScope(compilerContext, hasUsingInit);
 
         if (!initCompiled && forStmt.getInit() != null) {
             if (forStmt.getInit() instanceof VariableDeclaration varDecl) {
@@ -51,55 +45,49 @@ final class ForStatementCompiler extends AstNodeCompiler<ForStatement> {
                 if (compilerContext.inGlobalScope && varDecl.getKind() != VariableKind.VAR) {
                     compilerContext.inGlobalScope = false;
                 }
-                compilerContext.variableDeclarationCompiler.compile(varDecl);
+                VariableDeclarationCompiler.compile(compilerContext, varDecl);
                 compilerContext.popState();
             } else if (forStmt.getInit() instanceof Expression expr) {
-                compilerContext.expressionCompiler.compile(expr);
+                compilerContext.compileExpression(expr);
                 compilerContext.emitter.emitOpcode(Opcode.DROP);
             } else if (forStmt.getInit() instanceof ExpressionStatement exprStmt) {
                 compilerContext.emitter.emitSourcePosition(exprStmt.getLocation());
-                compilerContext.expressionCompiler.compile(exprStmt.getExpression());
+                compilerContext.compileExpression(exprStmt.getExpression());
                 compilerContext.emitter.emitOpcode(Opcode.DROP);
             }
         }
 
         if (forStmt.getInit() instanceof VariableDeclaration lexicalForInit
                 && lexicalForInit.getKind() != VariableKind.VAR) {
-            compilerContext.emitHelpers.emitCloseLocForPattern(lexicalForInit);
+            PatternCompiler.emitCloseLocForPattern(compilerContext, lexicalForInit);
         }
 
         int loopStart = compilerContext.emitter.currentOffset();
-        LoopContext loop = compilerContext.loopManager.createLoopContext(loopStart,
+        LoopContext loop = compilerContext.loopManager.enterLoop(loopStart,
                 compilerContext.scopeManager.getScopeDepth() - 1, compilerContext.scopeManager.getScopeDepth());
-        compilerContext.loopManager.pushLoop(loop);
 
         int jumpToEnd = -1;
         if (forStmt.getTest() != null) {
-            compilerContext.expressionCompiler.compile(forStmt.getTest());
+            compilerContext.compileExpression(forStmt.getTest());
             jumpToEnd = compilerContext.emitter.emitJump(Opcode.IF_FALSE);
         }
-        compilerContext.statementCompiler.emitEvalReturnUndefinedIfNeeded();
+        StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
 
-        boolean savedIsLastInProgram = compilerContext.isLastInProgram;
-        compilerContext.isLastInProgram = false;
-        compilerContext.statementCompiler.compile(forStmt.getBody());
-        compilerContext.isLastInProgram = savedIsLastInProgram;
+        StatementCompiler.compileNestedStatement(compilerContext, forStmt.getBody());
 
         if (forStmt.getInit() instanceof VariableDeclaration varDeclForClose
                 && varDeclForClose.getKind() != VariableKind.VAR) {
-            compilerContext.emitHelpers.emitCloseLocForPattern(varDeclForClose);
+            PatternCompiler.emitCloseLocForPattern(compilerContext, varDeclForClose);
         }
 
         int updateStart = compilerContext.emitter.currentOffset();
 
         if (forStmt.getUpdate() != null) {
-            compilerContext.expressionCompiler.compile(forStmt.getUpdate());
+            compilerContext.compileExpression(forStmt.getUpdate());
             compilerContext.emitter.emitOpcode(Opcode.DROP);
         }
 
-        compilerContext.emitter.emitOpcode(Opcode.GOTO);
-        int backJumpPos = compilerContext.emitter.currentOffset();
-        compilerContext.emitter.emitU32(loopStart - (backJumpPos + 4));
+        compilerContext.emitter.emitGoto(loopStart);
 
         int loopEnd = compilerContext.emitter.currentOffset();
 
@@ -107,34 +95,16 @@ final class ForStatementCompiler extends AstNodeCompiler<ForStatement> {
             compilerContext.emitter.patchJump(jumpToEnd, loopEnd);
         }
 
-        for (int continuePos : loop.continuePositions) {
-            compilerContext.emitter.patchJump(continuePos, updateStart);
-        }
+        compilerContext.emitter.patchJumps(loop.continuePositions, updateStart);
 
         compilerContext.loopManager.popLoop();
 
-        if (hasUsingInit) {
-            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-            compilerContext.emitter.emitOpcode(Opcode.NIP_CATCH);
-            compilerContext.emitter.emitOpcode(Opcode.DROP);
-            compilerContext.emitHelpers.emitCurrentScopeUsingDisposal();
-            int jumpOverCatch = compilerContext.emitter.emitJump(Opcode.GOTO);
-
-            compilerContext.emitter.patchJump(forUsingCatchJump, compilerContext.emitter.currentOffset());
-            compilerContext.emitHelpers
-                    .emitScopeUsingDisposalWithException(compilerContext.scopeManager.currentScope());
-
-            compilerContext.emitter.patchJump(jumpOverCatch, compilerContext.emitter.currentOffset());
-        } else {
-            compilerContext.emitHelpers.emitCurrentScopeUsingDisposal();
-        }
+        UsingScopeCompiler.finishUsingScope(compilerContext, forUsingCatchJump, false);
 
         // Patch break positions AFTER disposal code, since break already handles
         // its own disposal via emitUsingDisposalsForScopeDepthGreaterThan
         int exitPoint = compilerContext.emitter.currentOffset();
-        for (int breakPos : loop.breakPositions) {
-            compilerContext.emitter.patchJump(breakPos, exitPoint);
-        }
+        compilerContext.emitter.patchJumps(loop.breakPositions, exitPoint);
 
         compilerContext.scopeManager.exitScope();
     }

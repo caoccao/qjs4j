@@ -25,19 +25,4 @@ public abstract sealed class ModuleItem extends ASTNode permits ImportDeclaratio
         super(location);
     }
 
-    @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-        }
-        return yieldInside;
-    }
 }

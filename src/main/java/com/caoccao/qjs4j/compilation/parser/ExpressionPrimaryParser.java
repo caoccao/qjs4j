@@ -28,143 +28,125 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 
-final class ExpressionPrimaryParser {
-    private final ParserDelegates delegates;
-    private final ExpressionParser expressions;
-    private final ParserContext parserContext;
+final class ExpressionPrimaryParser extends GrammarProduction {
 
-    ExpressionPrimaryParser(ParserContext parserContext, ParserDelegates delegates, ExpressionParser expressions) {
-        this.parserContext = parserContext;
-        this.delegates = delegates;
-        this.expressions = expressions;
+    ExpressionPrimaryParser(ParserContext parserContext) {
+        super(parserContext);
+    }
+
+    private boolean continuesOptionalChain(Expression base) {
+        return base.isPartOfOptionalChain() && !parserContext.isParenthesizedExpression(base);
     }
 
     private CallExpression createCallExpression(Expression callee, List<Expression> arguments, boolean optional,
             SourceLocation location) {
-        boolean partOfOptionalChain = optional
-                || (callee.isPartOfOptionalChain() && !parserContext.isParenthesizedExpression(callee));
+        boolean partOfOptionalChain = optional || continuesOptionalChain(callee);
         return new CallExpression(callee, arguments, optional, partOfOptionalChain, location);
     }
 
     private MemberExpression createMemberExpression(Expression object, Expression property, boolean computed,
             boolean optional, SourceLocation location) {
-        boolean partOfOptionalChain = optional
-                || (object.isPartOfOptionalChain() && !parserContext.isParenthesizedExpression(object));
+        boolean partOfOptionalChain = optional || continuesOptionalChain(object);
         return new MemberExpression(object, property, computed, optional, partOfOptionalChain, location);
     }
 
-    Expression parseCallExpression() {
-        Expression expr = expressions.parseMemberExpression();
+    private List<Expression> parseCallArguments() {
+        tokens.advance();
+        List<Expression> args = new ArrayList<>();
 
-        while (true) {
-            if (parserContext.match(TokenType.TEMPLATE)) {
-                // Parentheses end an optional chain, so `(a?.b)`x`` is an ordinary tagged template.
-                if (expr.isPartOfOptionalChain() && !parserContext.isParenthesizedExpression(expr)) {
-                    throw new JSSyntaxErrorException("Invalid tagged template on optional chain");
-                }
-                SourceLocation location = parserContext.getLocation();
-                TemplateLiteral template = delegates.literals.parseTemplateLiteral(true);
-                expr = new TaggedTemplateExpression(expr, template, location);
-            } else if (parserContext.match(TokenType.LPAREN)) {
-                if (expr instanceof Identifier identifier && JSKeyword.IMPORT.equals(identifier.getName())) {
-                    throw new JSSyntaxErrorException("Unexpected token '('");
-                }
-                SourceLocation location = parserContext.getLocation();
-                parserContext.advance();
-                List<Expression> args = new ArrayList<>();
-
-                if (!parserContext.match(TokenType.RPAREN)) {
-                    do {
-                        if (parserContext.match(TokenType.COMMA)) {
-                            parserContext.advance();
-                            if (parserContext.match(TokenType.RPAREN)) {
-                                break;
-                            }
-                        }
-                        if (parserContext.match(TokenType.ELLIPSIS)) {
-                            SourceLocation spreadLocation = parserContext.getLocation();
-                            parserContext.advance();
-                            Expression argument = expressions.parseAssignmentExpression();
-                            args.add(new SpreadElement(argument, spreadLocation));
-                        } else {
-                            args.add(expressions.parseAssignmentExpression());
-                        }
-                    } while (parserContext.match(TokenType.COMMA));
-                }
-
-                parserContext.expect(TokenType.RPAREN);
-                expr = createCallExpression(expr, args, false, location);
-            } else if (parserContext.match(TokenType.OPTIONAL_CHAINING)) {
-                SourceLocation location = parserContext.getLocation();
-                parserContext.advance();
-                if (parserContext.match(TokenType.LPAREN)) {
-                    // Optional call: expr?.(args)
-                    parserContext.advance();
-                    List<Expression> args = new ArrayList<>();
-                    if (!parserContext.match(TokenType.RPAREN)) {
-                        do {
-                            if (parserContext.match(TokenType.COMMA)) {
-                                parserContext.advance();
-                                if (parserContext.match(TokenType.RPAREN)) {
-                                    break;
-                                }
-                            }
-                            if (parserContext.match(TokenType.ELLIPSIS)) {
-                                SourceLocation spreadLocation = parserContext.getLocation();
-                                parserContext.advance();
-                                Expression argument = expressions.parseAssignmentExpression();
-                                args.add(new SpreadElement(argument, spreadLocation));
-                            } else {
-                                args.add(expressions.parseAssignmentExpression());
-                            }
-                        } while (parserContext.match(TokenType.COMMA));
+        if (!tokens.match(TokenType.RPAREN)) {
+            do {
+                if (tokens.consumeIf(TokenType.COMMA)) {
+                    if (tokens.match(TokenType.RPAREN)) {
+                        break;
                     }
-                    parserContext.expect(TokenType.RPAREN);
-                    expr = createCallExpression(expr, args, true, location);
-                } else if (parserContext.match(TokenType.LBRACKET)) {
-                    // Optional computed member: expr?.[prop]
-                    parserContext.advance();
-                    Expression property = expressions.parseExpression();
-                    parserContext.expect(TokenType.RBRACKET);
-                    expr = createMemberExpression(expr, property, true, true, location);
-                } else {
-                    // Optional member: expr?.prop
-                    Expression property = parseMemberPropertyName();
-                    expr = createMemberExpression(expr, property, false, true, location);
                 }
-            } else if (parserContext.match(TokenType.DOT)) {
-                validateNoCoverInitializedName(expr);
-                SourceLocation location = parserContext.getLocation();
-                parserContext.advance();
-                Expression property = parseMemberPropertyName();
-                expr = createMemberExpression(expr, property, false, false, location);
-            } else if (parserContext.match(TokenType.LBRACKET)) {
-                validateNoCoverInitializedName(expr);
-                SourceLocation location = parserContext.getLocation();
-                parserContext.advance();
-                Expression property = expressions.parseExpression();
-                parserContext.expect(TokenType.RBRACKET);
-                expr = createMemberExpression(expr, property, true, false, location);
-            } else {
-                break;
-            }
+                if (tokens.match(TokenType.ELLIPSIS)) {
+                    SourceLocation spreadLocation = tokens.consumeLocation();
+                    Expression argument = parserContext.expressions.parseAssignmentExpression();
+                    args.add(new SpreadElement(argument, spreadLocation));
+                } else {
+                    args.add(parserContext.expressions.parseAssignmentExpression());
+                }
+            } while (tokens.match(TokenType.COMMA));
         }
 
-        return expr;
+        tokens.expect(TokenType.RPAREN);
+        return args;
+    }
+
+    /** The cover grammar after an async function parses computed keys as assignment expressions. */
+    private Expression parseCallChain(Expression expr, boolean afterAsyncFunction) {
+        while (true) {
+            switch (tokens.current().type()) {
+                case TEMPLATE -> {
+                    if (expr.isPartOfOptionalChain()
+                            && (afterAsyncFunction || !parserContext.isParenthesizedExpression(expr))) {
+                        throw new JSSyntaxErrorException("Invalid tagged template on optional chain");
+                    }
+                    expr = parseTaggedTemplate(expr);
+                }
+                case LPAREN -> {
+                    if (!afterAsyncFunction && expr instanceof Identifier identifier
+                            && JSKeyword.IMPORT.equals(identifier.getName())) {
+                        throw new JSSyntaxErrorException("Unexpected token '('");
+                    }
+                    expr = parseCallSuffix(expr);
+                }
+                case OPTIONAL_CHAINING -> expr = parseOptionalLink(expr);
+                case DOT, LBRACKET -> {
+                    if (!afterAsyncFunction) {
+                        validateNoCoverInitializedName(expr);
+                    }
+                    expr = tokens.match(TokenType.DOT)
+                            ? parseNamedMember(expr, tokens.consumeLocation())
+                            : parseComputedMember(expr, afterAsyncFunction);
+                }
+                default -> {
+                    return expr;
+                }
+            }
+        }
+    }
+
+    Expression parseCallExpression() {
+        return parseCallChain(parseMemberExpression(), false);
+    }
+
+    private Expression parseCallSuffix(Expression callee) {
+        SourceLocation location = tokens.getLocation();
+        return createCallExpression(callee, parseCallArguments(), false, location);
+    }
+
+    private Expression parseComputedMember(Expression object, boolean assignmentOnly) {
+        SourceLocation location = tokens.consumeLocation();
+        Expression property = assignmentOnly
+                ? parserContext.expressions.parseAssignmentExpression()
+                : parserContext.expressions.parseExpression();
+        tokens.expect(TokenType.RBRACKET);
+        return createMemberExpression(object, property, true, false, location);
+    }
+
+    private SpreadElement parseCoverRestElement() {
+        SourceLocation location = tokens.consumeLocation();
+        Expression argument = switch (tokens.current().type()) {
+            case LBRACKET -> parserContext.literals.parseArrayExpression();
+            case LBRACE -> parserContext.literals.parseObjectExpression();
+            default -> parserContext.parseIdentifier();
+        };
+        return new SpreadElement(argument, location);
     }
 
     Expression parseMemberExpression() {
-        if (parserContext.match(TokenType.NEW)) {
-            SourceLocation location = parserContext.getLocation();
-            if (parserContext.currentToken.escaped()) {
-                throw new JSSyntaxErrorException("Unexpected token NEW");
-            }
-            parserContext.advance();
+        if (tokens.match(TokenType.NEW)) {
+            SourceLocation location = tokens.getLocation();
+            tokens.requireUnescapedToken("Unexpected token NEW");
+            tokens.advance();
 
             // Handle new.target meta-property
-            if (parserContext.match(TokenType.DOT) && parserContext.nextToken.type() == TokenType.IDENTIFIER
-                    && JSKeyword.TARGET.equals(parserContext.nextToken.value())) {
-                if (parserContext.nextToken.escaped()) {
+            if (tokens.match(TokenType.DOT) && tokens.nextIs(TokenType.IDENTIFIER)
+                    && JSKeyword.TARGET.equals(tokens.next().value())) {
+                if (tokens.next().escaped()) {
                     throw new JSSyntaxErrorException("Unexpected token IDENTIFIER");
                 }
                 if (parserContext.newTargetNesting == 0 && !parserContext.inClassFieldInitializer
@@ -177,13 +159,13 @@ final class ExpressionPrimaryParser {
                         throw new JSSyntaxErrorException("new.target expression is not allowed here");
                     }
                 }
-                parserContext.advance(); // consume '.'
-                parserContext.advance(); // consume 'target'
+                tokens.advance(); // consume '.'
+                tokens.advance(); // consume 'target'
                 return new Identifier("new.target", location);
             }
 
-            boolean startsWithImport = parserContext.match(TokenType.IMPORT);
-            if (startsWithImport && parserContext.nextToken.type() == TokenType.LPAREN) {
+            boolean startsWithImport = tokens.match(TokenType.IMPORT);
+            if (startsWithImport && tokens.nextIs(TokenType.LPAREN)) {
                 throw new JSSyntaxErrorException("Unexpected import call in constructor position");
             }
 
@@ -193,75 +175,37 @@ final class ExpressionPrimaryParser {
             }
 
             while (true) {
-                if (parserContext.match(TokenType.DOT)) {
-                    parserContext.advance();
-                    SourceLocation memberLocation = parserContext.getLocation();
-                    Expression property = parseMemberPropertyName();
-                    callee = createMemberExpression(callee, property, false, false, memberLocation);
-                } else if (parserContext.match(TokenType.LBRACKET)) {
+                if (tokens.consumeIf(TokenType.DOT)) {
+                    callee = parseNamedMember(callee, tokens.getLocation());
+                } else if (tokens.match(TokenType.LBRACKET)) {
                     // A computed member is located at its `[`, as in the call loop and as V8 reports it.
-                    SourceLocation memberLocation = parserContext.getLocation();
-                    parserContext.advance();
-                    Expression property = expressions.parseExpression();
-                    parserContext.expect(TokenType.RBRACKET);
-                    callee = createMemberExpression(callee, property, true, false, memberLocation);
-                } else if (parserContext.match(TokenType.TEMPLATE)) {
+                    callee = parseComputedMember(callee, false);
+                } else if (tokens.match(TokenType.TEMPLATE)) {
                     // No optional chain can reach here: `new a?.b` is rejected, and a parenthesized
                     // chain such as `new (a?.b)`x`` is an ordinary tag.
-                    SourceLocation templateLocation = parserContext.getLocation();
-                    TemplateLiteral template = delegates.literals.parseTemplateLiteral(true);
-                    callee = new TaggedTemplateExpression(callee, template, templateLocation);
+                    callee = parseTaggedTemplate(callee);
                 } else {
                     break;
                 }
             }
-            if (parserContext.match(TokenType.OPTIONAL_CHAINING)) {
+            if (tokens.match(TokenType.OPTIONAL_CHAINING)) {
                 throw new JSSyntaxErrorException("Invalid optional chain from new expression");
             }
 
-            List<Expression> args = new ArrayList<>();
-            if (parserContext.match(TokenType.LPAREN)) {
-                parserContext.advance();
-                if (!parserContext.match(TokenType.RPAREN)) {
-                    do {
-                        if (parserContext.match(TokenType.COMMA)) {
-                            parserContext.advance();
-                            if (parserContext.match(TokenType.RPAREN)) {
-                                break;
-                            }
-                        }
-                        if (parserContext.match(TokenType.ELLIPSIS)) {
-                            SourceLocation spreadLocation = parserContext.getLocation();
-                            parserContext.advance();
-                            Expression argument = expressions.parseAssignmentExpression();
-                            args.add(new SpreadElement(argument, spreadLocation));
-                        } else {
-                            args.add(expressions.parseAssignmentExpression());
-                        }
-                    } while (parserContext.match(TokenType.COMMA));
-                }
-                parserContext.expect(TokenType.RPAREN);
-            }
-
+            List<Expression> args = tokens.match(TokenType.LPAREN) ? parseCallArguments() : new ArrayList<>();
             return new NewExpression(callee, args, location);
         }
 
-        Expression expr = expressions.parsePrimaryExpression();
+        Expression expr = parsePrimaryExpression();
         while (true) {
-            if (parserContext.match(TokenType.DOT)) {
+            if (tokens.match(TokenType.DOT)) {
                 validateNoCoverInitializedName(expr);
-                parserContext.advance();
-                SourceLocation memberLocation = parserContext.getLocation();
-                Expression property = parseMemberPropertyName();
-                expr = createMemberExpression(expr, property, false, false, memberLocation);
-            } else if (parserContext.match(TokenType.LBRACKET)) {
+                tokens.advance();
+                expr = parseNamedMember(expr, tokens.getLocation());
+            } else if (tokens.match(TokenType.LBRACKET)) {
                 validateNoCoverInitializedName(expr);
                 // A computed member is located at its `[`, as in the call loop and as V8 reports it.
-                SourceLocation memberLocation = parserContext.getLocation();
-                parserContext.advance();
-                Expression property = expressions.parseExpression();
-                parserContext.expect(TokenType.RBRACKET);
-                expr = createMemberExpression(expr, property, true, false, memberLocation);
+                expr = parseComputedMember(expr, false);
             } else {
                 break;
             }
@@ -270,40 +214,40 @@ final class ExpressionPrimaryParser {
     }
 
     Expression parseMemberPropertyName() {
-        SourceLocation location = parserContext.getLocation();
-        return switch (parserContext.currentToken.type()) {
-            case IDENTIFIER -> {
-                String name = parserContext.currentToken.value();
-                parserContext.advance();
-                yield new Identifier(name, location);
-            }
-            case PRIVATE_NAME -> {
-                String privateName = parserContext.currentToken.value().substring(1);
-                if (!parserContext.isPrivateNameAccessible(privateName)) {
-                    throw new JSSyntaxErrorException("undefined private field '#" + privateName + "'");
-                }
-                String name = parserContext.currentToken.value();
-                parserContext.advance();
-                yield new PrivateIdentifier(name.substring(1), location);
-            }
-            case AS, ASYNC, AWAIT, BREAK, CASE, CATCH, CLASS, CONST, CONTINUE, DEFAULT, DELETE, DO, ELSE, EXPORT,
-                    EXTENDS, FALSE, FINALLY, FOR, FROM, FUNCTION, IF, IMPORT, IN, INSTANCEOF, LET, NEW, NULL, OF,
-                    RETURN, SUPER, SWITCH, THIS, THROW, TRUE, TRY, TYPEOF, VAR, VOID, WHILE, YIELD -> {
-                String name = parserContext.currentToken.value();
-                parserContext.advance();
-                yield new Identifier(name, location);
-            }
-            case EOF -> throw new JSSyntaxErrorException("Unexpected end of input");
-            default ->
-                throw new JSSyntaxErrorException("Unexpected token '" + parserContext.currentToken.value() + "'");
-        };
+        TokenType type = tokens.current().type();
+        if (type.isIdentifierName()) {
+            return tokens.consumeIdentifierName();
+        }
+        if (type == TokenType.PRIVATE_NAME) {
+            return parserContext.consumePrivateName();
+        }
+        if (type == TokenType.EOF) {
+            throw new JSSyntaxErrorException("Unexpected end of input");
+        }
+        throw tokens.unexpectedToken();
+    }
+
+    private Expression parseNamedMember(Expression base, SourceLocation location) {
+        return createMemberExpression(base, parseMemberPropertyName(), false, false, location);
+    }
+
+    private Expression parseOptionalLink(Expression base) {
+        SourceLocation location = tokens.consumeLocation();
+        if (tokens.match(TokenType.LPAREN)) {
+            return createCallExpression(base, parseCallArguments(), true, location);
+        }
+        if (tokens.consumeIf(TokenType.LBRACKET)) {
+            Expression property = parserContext.expressions.parseExpression();
+            tokens.expect(TokenType.RBRACKET);
+            return createMemberExpression(base, property, true, true, location);
+        }
+        return createMemberExpression(base, parseMemberPropertyName(), false, true, location);
     }
 
     Expression parsePostfixExpression() {
-        Expression expr = expressions.parseCallExpression();
+        Expression expr = parseCallExpression();
 
-        if (!parserContext.hasNewlineBefore()
-                && (parserContext.match(TokenType.INC) || parserContext.match(TokenType.DEC))) {
+        if (!tokens.hasNewlineBefore() && (tokens.match(TokenType.INC) || tokens.match(TokenType.DEC))) {
             if (expr instanceof Identifier identifier) {
                 String identifierName = identifier.getName();
                 if ("import.meta".equals(identifierName) || "new.target".equals(identifierName)
@@ -322,134 +266,33 @@ final class ExpressionPrimaryParser {
             if (expr.containsOptionalChain()) {
                 throw new JSSyntaxErrorException("Invalid left-hand side expression in postfix operation");
             }
-            UnaryOperator op = parserContext.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
-            SourceLocation location = parserContext.getLocation();
-            parserContext.advance();
+            UnaryOperator op = tokens.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
+            SourceLocation location = tokens.consumeLocation();
             return new UnaryExpression(op, expr, false, location);
         }
 
         return expr;
     }
 
-    Expression parsePostPrimaryExpression(Expression expr, SourceLocation location) {
-        while (true) {
-            if (parserContext.match(TokenType.TEMPLATE)) {
-                if (expr.isPartOfOptionalChain()) {
-                    throw new JSSyntaxErrorException("Invalid tagged template on optional chain");
-                }
-                SourceLocation loc = parserContext.getLocation();
-                TemplateLiteral template = delegates.literals.parseTemplateLiteral(true);
-                expr = new TaggedTemplateExpression(expr, template, loc);
-            } else if (parserContext.match(TokenType.LPAREN)) {
-                SourceLocation loc = parserContext.getLocation();
-                parserContext.advance();
-                List<Expression> args = new ArrayList<>();
-                if (!parserContext.match(TokenType.RPAREN)) {
-                    do {
-                        if (parserContext.match(TokenType.COMMA)) {
-                            parserContext.advance();
-                            if (parserContext.match(TokenType.RPAREN)) {
-                                break;
-                            }
-                        }
-                        if (parserContext.match(TokenType.ELLIPSIS)) {
-                            SourceLocation spreadLoc = parserContext.getLocation();
-                            parserContext.advance();
-                            Expression argument = expressions.parseAssignmentExpression();
-                            args.add(new SpreadElement(argument, spreadLoc));
-                        } else {
-                            args.add(expressions.parseAssignmentExpression());
-                        }
-                    } while (parserContext.match(TokenType.COMMA));
-                }
-                parserContext.expect(TokenType.RPAREN);
-                expr = createCallExpression(expr, args, false, loc);
-            } else if (parserContext.match(TokenType.OPTIONAL_CHAINING)) {
-                SourceLocation loc = parserContext.getLocation();
-                parserContext.advance();
-                if (parserContext.match(TokenType.LPAREN)) {
-                    parserContext.advance();
-                    List<Expression> args = new ArrayList<>();
-                    if (!parserContext.match(TokenType.RPAREN)) {
-                        do {
-                            if (parserContext.match(TokenType.COMMA)) {
-                                parserContext.advance();
-                                if (parserContext.match(TokenType.RPAREN)) {
-                                    break;
-                                }
-                            }
-                            if (parserContext.match(TokenType.ELLIPSIS)) {
-                                SourceLocation spreadLoc = parserContext.getLocation();
-                                parserContext.advance();
-                                Expression argument = expressions.parseAssignmentExpression();
-                                args.add(new SpreadElement(argument, spreadLoc));
-                            } else {
-                                args.add(expressions.parseAssignmentExpression());
-                            }
-                        } while (parserContext.match(TokenType.COMMA));
-                    }
-                    parserContext.expect(TokenType.RPAREN);
-                    expr = createCallExpression(expr, args, true, loc);
-                } else if (parserContext.match(TokenType.LBRACKET)) {
-                    parserContext.advance();
-                    Expression property = expressions.parseExpression();
-                    parserContext.expect(TokenType.RBRACKET);
-                    expr = createMemberExpression(expr, property, true, true, loc);
-                } else {
-                    Expression property = parseMemberPropertyName();
-                    expr = createMemberExpression(expr, property, false, true, loc);
-                }
-            } else if (parserContext.match(TokenType.DOT)) {
-                SourceLocation loc = parserContext.getLocation();
-                parserContext.advance();
-                Expression property = parseMemberPropertyName();
-                expr = createMemberExpression(expr, property, false, false, loc);
-            } else if (parserContext.match(TokenType.LBRACKET)) {
-                SourceLocation loc = parserContext.getLocation();
-                parserContext.advance();
-                Expression property = expressions.parseAssignmentExpression();
-                parserContext.expect(TokenType.RBRACKET);
-                expr = createMemberExpression(expr, property, true, false, loc);
-            } else {
-                break;
-            }
-        }
+    Expression parsePostPrimaryExpression(Expression expr) {
+        expr = parseCallChain(expr, true);
 
-        if (parserContext.isAssignmentOperator(parserContext.currentToken.type())) {
+        AssignmentOperator operator = AssignmentOperator.fromToken(tokens.current().type());
+        if (operator != null) {
             // Validate that expr is a valid assignment target
             if (!(expr instanceof Identifier) && !(expr instanceof MemberExpression)
                     && !(expr instanceof CallExpression)) {
                 throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
             }
-            TokenType op = parserContext.currentToken.type();
-            SourceLocation loc = parserContext.getLocation();
+            SourceLocation loc = tokens.getLocation();
             if (parserContext.strictMode && expr instanceof Identifier identifier) {
                 String identifierName = identifier.getName();
                 if (JSKeyword.EVAL.equals(identifierName) || JSKeyword.ARGUMENTS.equals(identifierName)) {
                     throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
                 }
             }
-            parserContext.advance();
-            Expression right = expressions.parseAssignmentExpression();
-            AssignmentOperator operator = switch (op) {
-                case ASSIGN -> AssignmentOperator.ASSIGN;
-                case AND_ASSIGN -> AssignmentOperator.AND_ASSIGN;
-                case DIV_ASSIGN -> AssignmentOperator.DIV_ASSIGN;
-                case EXP_ASSIGN -> AssignmentOperator.EXP_ASSIGN;
-                case LOGICAL_AND_ASSIGN -> AssignmentOperator.LOGICAL_AND_ASSIGN;
-                case LOGICAL_OR_ASSIGN -> AssignmentOperator.LOGICAL_OR_ASSIGN;
-                case LSHIFT_ASSIGN -> AssignmentOperator.LSHIFT_ASSIGN;
-                case MINUS_ASSIGN -> AssignmentOperator.MINUS_ASSIGN;
-                case MOD_ASSIGN -> AssignmentOperator.MOD_ASSIGN;
-                case MUL_ASSIGN -> AssignmentOperator.MUL_ASSIGN;
-                case NULLISH_ASSIGN -> AssignmentOperator.NULLISH_ASSIGN;
-                case OR_ASSIGN -> AssignmentOperator.OR_ASSIGN;
-                case PLUS_ASSIGN -> AssignmentOperator.PLUS_ASSIGN;
-                case RSHIFT_ASSIGN -> AssignmentOperator.RSHIFT_ASSIGN;
-                case URSHIFT_ASSIGN -> AssignmentOperator.URSHIFT_ASSIGN;
-                case XOR_ASSIGN -> AssignmentOperator.XOR_ASSIGN;
-                default -> AssignmentOperator.ASSIGN;
-            };
+            tokens.advance();
+            Expression right = parserContext.expressions.parseAssignmentExpression();
             return new AssignmentExpression(expr, operator, right, loc);
         }
 
@@ -457,11 +300,11 @@ final class ExpressionPrimaryParser {
     }
 
     Expression parsePrimaryExpression() {
-        SourceLocation location = parserContext.getLocation();
+        SourceLocation location = tokens.getLocation();
 
-        return switch (parserContext.currentToken.type()) {
+        return switch (tokens.current().type()) {
             case NUMBER -> {
-                String value = parserContext.currentToken.value();
+                String value = tokens.current().value();
                 // In strict mode, legacy octal (010, 07) and non-octal decimal (08, 09)
                 // literals are forbidden. These start with '0' followed by a digit.
                 if (parserContext.strictMode && value.length() > 1 && value.charAt(0) == '0') {
@@ -470,80 +313,34 @@ final class ExpressionPrimaryParser {
                         throw new JSSyntaxErrorException("Octal literals are not allowed in strict mode.");
                     }
                 }
-                parserContext.advance();
-                String normalizedValue = value.replace("_", "");
-                Object numValue;
-                if (normalizedValue.startsWith("0x") || normalizedValue.startsWith("0X")) {
-                    long longVal = Long.parseLong(normalizedValue.substring(2), 16);
-                    numValue = (longVal >= Integer.MIN_VALUE && longVal <= Integer.MAX_VALUE)
-                            ? (int) longVal
-                            : (double) longVal;
-                } else if (normalizedValue.startsWith("0b") || normalizedValue.startsWith("0B")) {
-                    long longVal = Long.parseLong(normalizedValue.substring(2), 2);
-                    numValue = (longVal >= Integer.MIN_VALUE && longVal <= Integer.MAX_VALUE)
-                            ? (int) longVal
-                            : (double) longVal;
-                } else if (normalizedValue.startsWith("0o") || normalizedValue.startsWith("0O")) {
-                    long longVal = Long.parseLong(normalizedValue.substring(2), 8);
-                    numValue = (longVal >= Integer.MIN_VALUE && longVal <= Integer.MAX_VALUE)
-                            ? (int) longVal
-                            : (double) longVal;
-                } else {
-                    numValue = parseDecimalOrLegacyOctal(normalizedValue);
-                }
-                yield new Literal(numValue, location);
+                tokens.advance();
+                yield parseNumericLiteral(value, location, false);
             }
-            case BIGINT -> {
-                String value = parserContext.currentToken.value();
-                parserContext.advance();
-                String normalizedValue = value.replace("_", "");
-                BigInteger bigIntValue;
-                if (normalizedValue.startsWith("0x") || normalizedValue.startsWith("0X")) {
-                    bigIntValue = new BigInteger(normalizedValue.substring(2), 16);
-                } else if (normalizedValue.startsWith("0b") || normalizedValue.startsWith("0B")) {
-                    bigIntValue = new BigInteger(normalizedValue.substring(2), 2);
-                } else if (normalizedValue.startsWith("0o") || normalizedValue.startsWith("0O")) {
-                    bigIntValue = new BigInteger(normalizedValue.substring(2), 8);
-                } else {
-                    bigIntValue = new BigInteger(normalizedValue);
-                }
-                yield new Literal(bigIntValue, location);
-            }
-            case STRING -> {
-                String value = parserContext.currentToken.value();
-                parserContext.advance();
-                yield new Literal(value, location);
-            }
+            case BIGINT -> parseNumericLiteral(tokens.consumeValue(), location, true);
+            case STRING -> new Literal(tokens.consumeValue(), location);
             case REGEX -> {
-                String value = parserContext.currentToken.value();
-                parserContext.advance();
+                String value = tokens.consumeValue();
                 yield new Literal(new RegExpLiteralValue(value), location);
             }
-            case TEMPLATE -> delegates.literals.parseTemplateLiteral(false);
+            case TEMPLATE -> parserContext.literals.parseTemplateLiteral(false);
             case TRUE -> {
-                if (parserContext.currentToken.escaped()) {
-                    throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
-                }
-                parserContext.advance();
+                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
+                tokens.advance();
                 yield new Literal(true, location);
             }
             case FALSE -> {
-                if (parserContext.currentToken.escaped()) {
-                    throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
-                }
-                parserContext.advance();
+                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
+                tokens.advance();
                 yield new Literal(false, location);
             }
             case NULL -> {
-                if (parserContext.currentToken.escaped()) {
-                    throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
-                }
-                parserContext.advance();
+                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
+                tokens.advance();
                 yield new Literal(null, location);
             }
             case IDENTIFIER, AS, ASYNC, AWAIT, YIELD, FROM, OF, LET -> parserContext.parseIdentifier();
             case PRIVATE_NAME -> {
-                String name = parserContext.currentToken.value();
+                String name = tokens.current().value();
                 String fieldName = name.substring(1);
                 if (!parserContext.isPrivateNameAccessible(fieldName)) {
                     throw new JSSyntaxErrorException("undefined private field '#" + fieldName + "'");
@@ -553,46 +350,36 @@ final class ExpressionPrimaryParser {
                 throw new JSSyntaxErrorException("Unexpected identifier '" + name + "'");
             }
             case THIS -> {
-                parserContext.advance();
+                tokens.advance();
                 yield new Identifier(JSKeyword.THIS, location);
             }
             case LPAREN -> {
-                parserContext.advance();
+                tokens.advance();
 
-                if (parserContext.match(TokenType.RPAREN)) {
-                    parserContext.advance();
+                if (tokens.consumeIf(TokenType.RPAREN)) {
                     // `()` is only an arrow function's empty parameter list; as an expression it is an error. It
                     // used to evaluate to an empty array.
                     requireArrowAfterCoverParameters("Unexpected token ')'");
                     yield new ArrayExpression(new ArrayList<>(), location);
                 }
 
-                if (parserContext.match(TokenType.IDENTIFIER) || parserContext.match(TokenType.ELLIPSIS)) {
-                    if (parserContext.match(TokenType.ELLIPSIS)) {
-                        SourceLocation restLocation = parserContext.getLocation();
-                        parserContext.advance();
-                        Expression restArg;
-                        if (parserContext.match(TokenType.LBRACKET)) {
-                            restArg = delegates.literals.parseArrayExpression();
-                        } else if (parserContext.match(TokenType.LBRACE)) {
-                            restArg = delegates.literals.parseObjectExpression();
-                        } else {
-                            restArg = parserContext.parseIdentifier();
-                        }
-                        parserContext.expect(TokenType.RPAREN);
+                if (tokens.match(TokenType.IDENTIFIER) || tokens.match(TokenType.ELLIPSIS)) {
+                    if (tokens.match(TokenType.ELLIPSIS)) {
+                        SpreadElement rest = parseCoverRestElement();
+                        tokens.expect(TokenType.RPAREN);
                         requireArrowAfterCoverParameters("Unexpected token '...'");
-                        yield new ArrayExpression(List.of(new SpreadElement(restArg, restLocation)), location);
+                        yield new ArrayExpression(List.of(rest), location);
                     }
 
                     {
                         boolean savedIn = parserContext.inOperatorAllowed;
                         parserContext.inOperatorAllowed = true;
-                        Expression firstExpr = expressions.parseAssignmentExpression();
+                        Expression firstExpr = parserContext.expressions.parseAssignmentExpression();
 
-                        if (!parserContext.match(TokenType.COMMA)) {
+                        if (!tokens.match(TokenType.COMMA)) {
                             // Single expression in parens
                             parserContext.inOperatorAllowed = savedIn;
-                            parserContext.expect(TokenType.RPAREN);
+                            tokens.expect(TokenType.RPAREN);
                             // An expression that starts with an identifier is never itself parenthesized, so
                             // ((a)) => 1 is caught below, where the inner parentheses are parsed.
                             parserContext.markParenthesizedExpression(firstExpr);
@@ -604,36 +391,26 @@ final class ExpressionPrimaryParser {
                         elements.add(firstExpr);
                         boolean trailingComma = false;
 
-                        while (parserContext.match(TokenType.COMMA)) {
-                            parserContext.advance();
+                        while (tokens.consumeIf(TokenType.COMMA)) {
 
-                            if (parserContext.match(TokenType.RPAREN)) {
+                            if (tokens.match(TokenType.RPAREN)) {
                                 // Trailing comma
                                 trailingComma = true;
                                 break;
                             }
 
-                            if (parserContext.match(TokenType.ELLIPSIS)) {
+                            if (tokens.match(TokenType.ELLIPSIS)) {
                                 // Rest/spread: (expr, ...rest) for arrow params
-                                SourceLocation restLoc = parserContext.getLocation();
-                                parserContext.advance();
-                                Expression restArg;
-                                if (parserContext.match(TokenType.LBRACKET)) {
-                                    restArg = delegates.literals.parseArrayExpression();
-                                } else if (parserContext.match(TokenType.LBRACE)) {
-                                    restArg = delegates.literals.parseObjectExpression();
-                                } else {
-                                    restArg = parserContext.parseIdentifier();
-                                }
-                                elements.add(new SpreadElement(restArg, restLoc));
+                                SpreadElement rest = parseCoverRestElement();
+                                elements.add(rest);
                                 break;
                             }
 
-                            elements.add(expressions.parseAssignmentExpression());
+                            elements.add(parserContext.expressions.parseAssignmentExpression());
                         }
 
                         parserContext.inOperatorAllowed = savedIn;
-                        parserContext.expect(TokenType.RPAREN);
+                        tokens.expect(TokenType.RPAREN);
 
                         // A rest element or a trailing comma makes this an arrow parameter list and nothing else.
                         boolean hasSpread = elements.get(elements.size() - 1) instanceof SpreadElement;
@@ -657,10 +434,10 @@ final class ExpressionPrimaryParser {
                 } else {
                     boolean savedIn = parserContext.inOperatorAllowed;
                     parserContext.inOperatorAllowed = true;
-                    Expression expr = expressions.parseExpression();
+                    Expression expr = parserContext.expressions.parseExpression();
                     parserContext.inOperatorAllowed = savedIn;
-                    parserContext.expect(TokenType.RPAREN);
-                    if (parserContext.isParenthesizedExpression(expr) && parserContext.match(TokenType.ARROW)) {
+                    tokens.expect(TokenType.RPAREN);
+                    if (parserContext.isParenthesizedExpression(expr) && tokens.match(TokenType.ARROW)) {
                         // ((a)) => 1: a parameter cannot be parenthesized.
                         throw new JSSyntaxErrorException("Invalid destructuring assignment target");
                     }
@@ -672,236 +449,132 @@ final class ExpressionPrimaryParser {
                 // When '/' or '/=' appears in expression position (e.g. after a block's '}'),
                 // the lexer may have incorrectly tokenized it as division. Re-scan as regex.
                 // This mirrors QuickJS's js_parse_unary() TOK_DIV_ASSIGN / '/' handling.
-                Token regexToken = parserContext.lexer.rescanAsRegex(parserContext.currentToken);
-                parserContext.currentToken = regexToken;
-                parserContext.nextToken = parserContext.lexer.nextToken();
+                Token regexToken = tokens.rescanAsRegex();
                 String value = regexToken.value();
-                parserContext.advance();
+                tokens.advance();
                 yield new Literal(new RegExpLiteralValue(value), location);
             }
-            case LBRACKET -> delegates.literals.parseArrayExpression();
-            case LBRACE -> delegates.literals.parseObjectExpression();
-            case FUNCTION -> delegates.functions.parseFunctionExpression();
-            case CLASS -> delegates.functions.parseClassExpression();
+            case LBRACKET -> parserContext.literals.parseArrayExpression();
+            case LBRACE -> parserContext.literals.parseObjectExpression();
+            case FUNCTION -> parserContext.functions.parseFunctionExpression();
+            case CLASS -> parserContext.classes().parseClassExpression();
             case AT -> {
-                // Parse decorator list before class expression
-                // Decorator: @ DecoratorMemberExpression | @ DecoratorCallExpression | @
-                // DecoratorParenthesizedExpression
-                while (parserContext.match(TokenType.AT)) {
-                    parserContext.advance(); // consume @
-                    if (parserContext.match(TokenType.LPAREN)) {
-                        // DecoratorParenthesizedExpression: @(expression)
-                        parserContext.advance(); // consume (
-                        boolean savedIn = parserContext.inOperatorAllowed;
-                        parserContext.inOperatorAllowed = true;
-                        expressions.parseExpression();
-                        parserContext.inOperatorAllowed = savedIn;
-                        parserContext.expect(TokenType.RPAREN);
-                    } else {
-                        // DecoratorMemberExpression: identifier (.propertyName)*
-                        parserContext.parseIdentifier();
-                        while (parserContext.match(TokenType.DOT)) {
-                            parserContext.advance(); // consume .
-                            if (parserContext.match(TokenType.PRIVATE_NAME)) {
-                                parserContext.advance();
-                            } else {
-                                expressions.parsePropertyName();
-                            }
-                        }
-                        // Optional DecoratorCallExpression: DecoratorMemberExpression Arguments
-                        if (parserContext.match(TokenType.LPAREN)) {
-                            parserContext.advance(); // consume (
-                            if (!parserContext.match(TokenType.RPAREN)) {
-                                expressions.parseAssignmentExpression();
-                                while (parserContext.match(TokenType.COMMA)) {
-                                    parserContext.advance();
-                                    expressions.parseAssignmentExpression();
-                                }
-                            }
-                            parserContext.expect(TokenType.RPAREN);
-                        }
-                    }
-                }
+                parserContext.classes().parseDecoratorList();
                 // After decorators, must be a class expression
-                if (!parserContext.match(TokenType.CLASS)) {
+                if (!tokens.match(TokenType.CLASS)) {
                     throw new JSSyntaxErrorException("Decorators are not valid here");
                 }
-                yield delegates.functions.parseClassExpression();
+                yield parserContext.classes().parseClassExpression();
             }
             case IMPORT -> {
-                if (parserContext.currentToken.escaped()) {
-                    throw new JSSyntaxErrorException("Unexpected token IMPORT");
-                }
-                parserContext.advance(); // consume 'import'
-                if (parserContext.match(TokenType.DOT)) {
-                    if (parserContext.nextToken.type() == TokenType.IDENTIFIER
-                            && "meta".equals(parserContext.nextToken.value()) && !parserContext.nextToken.escaped()) {
+                tokens.requireUnescapedToken("Unexpected token IMPORT");
+                tokens.advance(); // consume 'import'
+                if (tokens.match(TokenType.DOT)) {
+                    if (tokens.nextIs(TokenType.IDENTIFIER) && "meta".equals(tokens.next().value())
+                            && !tokens.next().escaped()) {
                         if (!parserContext.moduleMode) {
                             throw new JSSyntaxErrorException("Cannot use 'import.meta' outside a module");
                         }
                         // import.meta
-                        parserContext.advance(); // consume '.'
-                        parserContext.advance(); // consume 'meta'
+                        tokens.advance(); // consume '.'
+                        tokens.advance(); // consume 'meta'
                         yield new Identifier("import.meta", location);
-                    } else if (parserContext.nextToken.type() == TokenType.IDENTIFIER
-                            && "defer".equals(parserContext.nextToken.value()) && !parserContext.nextToken.escaped()) {
+                    } else if (tokens.nextIs(TokenType.IDENTIFIER) && "defer".equals(tokens.next().value())
+                            && !tokens.next().escaped()) {
                         // import.defer(specifier)
-                        parserContext.advance(); // consume '.'
-                        parserContext.advance(); // consume 'defer'
-                        parserContext.expect(TokenType.LPAREN);
-                        Expression source = expressions.parseAssignmentExpression();
-                        parserContext.expect(TokenType.RPAREN);
+                        tokens.advance(); // consume '.'
+                        tokens.advance(); // consume 'defer'
+                        tokens.expect(TokenType.LPAREN);
+                        Expression source = parserContext.expressions.parseAssignmentExpression();
+                        tokens.expect(TokenType.RPAREN);
                         yield new ImportExpression(source, null, true, location);
                     } else {
                         throw new JSSyntaxErrorException("The only valid meta property for import is 'import.meta'");
                     }
-                } else if (parserContext.match(TokenType.LPAREN)) {
-                    parserContext.advance(); // consume '('
+                } else if (tokens.consumeIf(TokenType.LPAREN)) {
                     boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
                     parserContext.inOperatorAllowed = true;
                     try {
-                        Expression source = expressions.parseAssignmentExpression();
+                        Expression source = parserContext.expressions.parseAssignmentExpression();
                         Expression options = null;
-                        if (parserContext.match(TokenType.COMMA)) {
-                            parserContext.advance(); // consume ','
-                            if (!parserContext.match(TokenType.RPAREN)) {
-                                options = expressions.parseAssignmentExpression();
-                                if (parserContext.match(TokenType.COMMA)) {
-                                    parserContext.advance(); // consume trailing comma
+                        if (tokens.consumeIf(TokenType.COMMA)) {
+                            if (!tokens.match(TokenType.RPAREN)) {
+                                options = parserContext.expressions.parseAssignmentExpression();
+                                if (tokens.consumeIf(TokenType.COMMA)) {
                                 }
                             }
                         }
-                        parserContext.expect(TokenType.RPAREN);
+                        tokens.expect(TokenType.RPAREN);
                         yield new ImportExpression(source, options, location);
                     } finally {
                         parserContext.inOperatorAllowed = savedInOperatorAllowed;
                     }
                 } else {
-                    throw new JSSyntaxErrorException("Unexpected token " + parserContext.currentToken.type());
+                    throw new JSSyntaxErrorException("Unexpected token " + tokens.current().type());
                 }
             }
             case SUPER -> {
-                parserContext.advance();
-                if (parserContext.match(TokenType.LPAREN)) {
+                tokens.advance();
+                if (tokens.match(TokenType.LPAREN)) {
                     if (parserContext.inDerivedConstructor) {
                         yield new Identifier(JSKeyword.SUPER, location);
                     }
                     throw new JSSyntaxErrorException("'super' keyword unexpected here");
                 }
                 if (parserContext.superPropertyAllowed
-                        && (parserContext.match(TokenType.DOT) || parserContext.match(TokenType.LBRACKET))) {
+                        && (tokens.match(TokenType.DOT) || tokens.match(TokenType.LBRACKET))) {
                     yield new Identifier(JSKeyword.SUPER, location);
                 }
                 throw new JSSyntaxErrorException("'super' keyword unexpected here");
             }
-            default ->
-                throw new JSSyntaxErrorException("Unexpected token '" + parserContext.currentToken.value() + "'");
+            default -> throw tokens.unexpectedToken();
         };
     }
 
     Expression parsePropertyName() {
-        SourceLocation location = parserContext.getLocation();
-        return switch (parserContext.currentToken.type()) {
-            case IDENTIFIER -> {
-                String name = parserContext.currentToken.value();
-                parserContext.advance();
-                yield new Identifier(name, location);
-            }
-            case PRIVATE_NAME -> {
-                String name = parserContext.currentToken.value();
-                String fieldName = name.substring(1);
-                if (!parserContext.isPrivateNameAccessible(fieldName)) {
-                    throw new JSSyntaxErrorException("undefined private field '#" + fieldName + "'");
-                }
-                parserContext.advance();
-                yield new PrivateIdentifier(fieldName, location);
-            }
-            case STRING -> {
-                String value = parserContext.currentToken.value();
-                parserContext.advance();
-                yield new Literal(value, location);
-            }
-            case NUMBER -> {
-                String value = parserContext.currentToken.value();
-                parserContext.advance();
-                // Parse numeric property names to canonical form (e.g., 0b10 -> 2)
-                String normalizedValue = value.replace("_", "");
-                Object numValue;
-                if (normalizedValue.startsWith("0x") || normalizedValue.startsWith("0X")) {
-                    long longVal = Long.parseLong(normalizedValue.substring(2), 16);
-                    numValue = (longVal >= Integer.MIN_VALUE && longVal <= Integer.MAX_VALUE)
-                            ? (int) longVal
-                            : (double) longVal;
-                } else if (normalizedValue.startsWith("0b") || normalizedValue.startsWith("0B")) {
-                    long longVal = Long.parseLong(normalizedValue.substring(2), 2);
-                    numValue = (longVal >= Integer.MIN_VALUE && longVal <= Integer.MAX_VALUE)
-                            ? (int) longVal
-                            : (double) longVal;
-                } else if (normalizedValue.startsWith("0o") || normalizedValue.startsWith("0O")) {
-                    long longVal = Long.parseLong(normalizedValue.substring(2), 8);
-                    numValue = (longVal >= Integer.MIN_VALUE && longVal <= Integer.MAX_VALUE)
-                            ? (int) longVal
-                            : (double) longVal;
-                } else {
-                    numValue = parseDecimalOrLegacyOctal(normalizedValue);
-                }
-                yield new Literal(numValue, location);
-            }
-            case BIGINT -> {
-                String value = parserContext.currentToken.value();
-                parserContext.advance();
-                String normalizedValue = value.replace("_", "");
-                BigInteger bigIntValue;
-                if (normalizedValue.startsWith("0x") || normalizedValue.startsWith("0X")) {
-                    bigIntValue = new BigInteger(normalizedValue.substring(2), 16);
-                } else if (normalizedValue.startsWith("0b") || normalizedValue.startsWith("0B")) {
-                    bigIntValue = new BigInteger(normalizedValue.substring(2), 2);
-                } else if (normalizedValue.startsWith("0o") || normalizedValue.startsWith("0O")) {
-                    bigIntValue = new BigInteger(normalizedValue.substring(2), 8);
-                } else {
-                    bigIntValue = new BigInteger(normalizedValue);
-                }
-                yield new Literal(bigIntValue, location);
-            }
+        TokenType type = tokens.current().type();
+        if (type != TokenType.NULL && type.isIdentifierName()) {
+            return tokens.consumeIdentifierName();
+        }
+        SourceLocation location = tokens.getLocation();
+        return switch (type) {
+            case PRIVATE_NAME -> parserContext.consumePrivateName();
+            case STRING -> new Literal(tokens.consumeValue(), location);
+            case NUMBER -> parseNumericLiteral(tokens.consumeValue(), location, false);
+            case BIGINT -> parseNumericLiteral(tokens.consumeValue(), location, true);
             case LBRACKET -> {
-                parserContext.advance();
+                tokens.advance();
                 // Allow 'in' operator inside computed property names
                 boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
                 parserContext.inOperatorAllowed = true;
-                Expression expr = expressions.parseAssignmentExpression();
+                Expression expr = parserContext.expressions.parseAssignmentExpression();
                 parserContext.inOperatorAllowed = savedInOperatorAllowed;
-                parserContext.expect(TokenType.RBRACKET);
+                tokens.expect(TokenType.RBRACKET);
                 yield expr;
             }
             case NULL -> {
-                parserContext.advance();
+                tokens.advance();
                 yield new Literal(null, location);
-            }
-            case AS, ASYNC, AWAIT, BREAK, CASE, CATCH, CLASS, CONST, CONTINUE, DEFAULT, DELETE, DO, ELSE, EXPORT,
-                    EXTENDS, FALSE, FINALLY, FOR, FROM, FUNCTION, IF, IMPORT, IN, INSTANCEOF, LET, NEW, OF, RETURN,
-                    SUPER, SWITCH, THIS, THROW, TRUE, TRY, TYPEOF, VAR, VOID, WHILE, YIELD -> {
-                String name = parserContext.currentToken.value();
-                parserContext.advance();
-                yield new Identifier(name, location);
             }
             default -> throw new JSSyntaxErrorException("Unexpected end of input");
         };
     }
 
+    private Expression parseTaggedTemplate(Expression tag) {
+        SourceLocation location = tokens.getLocation();
+        return new TaggedTemplateExpression(tag, parserContext.literals.parseTemplateLiteral(true), location);
+    }
+
     Expression parseUnaryExpression() {
-        if (parserContext.match(TokenType.ASYNC) && parserContext.nextToken.type() == TokenType.FUNCTION
-                && parserContext.nextToken.line() == parserContext.currentToken.line()) {
-            if (parserContext.currentToken.escaped()) {
-                throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
-            }
-            SourceLocation asyncLocation = parserContext.getLocation();
-            parserContext.advance();
-            Expression asyncFunctionExpression = delegates.functions.parseFunctionExpression(true, asyncLocation);
-            return expressions.parsePostPrimaryExpression(asyncFunctionExpression, asyncLocation);
+        if (tokens.match(TokenType.ASYNC) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
+            tokens.requireUnescapedToken("Keyword must not contain escaped characters");
+            SourceLocation asyncLocation = tokens.consumeLocation();
+            Expression asyncFunctionExpression = parserContext.functions.parseFunctionExpression(true, asyncLocation);
+            return parsePostPrimaryExpression(asyncFunctionExpression);
         }
 
-        if (parserContext.match(TokenType.AWAIT)) {
-            if (parserContext.currentToken.escaped() && parserContext.isAwaitExpressionAllowed()) {
+        if (tokens.match(TokenType.AWAIT)) {
+            if (tokens.current().escaped() && parserContext.isAwaitExpressionAllowed()) {
                 throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
             }
             if (!parserContext.inFunctionBody && parserContext.isAwaitExpressionAllowed()) {
@@ -913,13 +586,12 @@ final class ExpressionPrimaryParser {
                 }
                 throw new JSSyntaxErrorException("Unexpected 'await' keyword");
             }
-            SourceLocation location = parserContext.getLocation();
-            parserContext.advance();
+            SourceLocation location = tokens.consumeLocation();
             Expression argument = parseUnaryExpression();
             return new AwaitExpression(argument, location);
         }
 
-        if (parserContext.match(TokenType.YIELD)) {
+        if (tokens.match(TokenType.YIELD)) {
             // In non-strict, non-generator contexts, yield is a valid identifier
             if (parserContext.isYieldIdentifierAllowed()) {
                 return parsePostfixExpression();
@@ -933,10 +605,9 @@ final class ExpressionPrimaryParser {
             throw new JSSyntaxErrorException("Unexpected token 'yield'");
         }
 
-        if (parserContext.match(TokenType.INC) || parserContext.match(TokenType.DEC)) {
-            UnaryOperator op = parserContext.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
-            SourceLocation location = parserContext.getLocation();
-            parserContext.advance();
+        if (tokens.match(TokenType.INC) || tokens.match(TokenType.DEC)) {
+            UnaryOperator op = tokens.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
+            SourceLocation location = tokens.consumeLocation();
             Expression operand = parseUnaryExpression();
             if (operand instanceof Identifier identifier) {
                 String identifierName = identifier.getName();
@@ -959,22 +630,9 @@ final class ExpressionPrimaryParser {
             return new UnaryExpression(op, operand, true, location);
         }
 
-        if (parserContext.match(TokenType.PLUS) || parserContext.match(TokenType.MINUS)
-                || parserContext.match(TokenType.NOT) || parserContext.match(TokenType.BIT_NOT)
-                || parserContext.match(TokenType.TYPEOF) || parserContext.match(TokenType.VOID)
-                || parserContext.match(TokenType.DELETE)) {
-            UnaryOperator op = switch (parserContext.currentToken.type()) {
-                case PLUS -> UnaryOperator.PLUS;
-                case MINUS -> UnaryOperator.MINUS;
-                case NOT -> UnaryOperator.NOT;
-                case BIT_NOT -> UnaryOperator.BIT_NOT;
-                case TYPEOF -> UnaryOperator.TYPEOF;
-                case VOID -> UnaryOperator.VOID;
-                case DELETE -> UnaryOperator.DELETE;
-                default -> null;
-            };
-            SourceLocation location = parserContext.getLocation();
-            parserContext.advance();
+        UnaryOperator op = UnaryOperator.prefixOperator(tokens.current().type());
+        if (op != null) {
+            SourceLocation location = tokens.consumeLocation();
             Expression operand = parseUnaryExpression();
             if (op == UnaryOperator.DELETE) {
                 // The early error is stated over IdentifierReference. `this` and `new.target` are
@@ -1002,10 +660,10 @@ final class ExpressionPrimaryParser {
      *            V8's message for the token that makes it a parameter list
      */
     private void requireArrowAfterCoverParameters(String message) {
-        if (!parserContext.match(TokenType.ARROW)) {
+        if (!tokens.match(TokenType.ARROW)) {
             throw new JSSyntaxErrorException(message);
         }
-        if (parserContext.hasNewlineBefore()) {
+        if (tokens.hasNewlineBefore()) {
             throw new JSSyntaxErrorException("Unexpected token '=>'");
         }
     }
@@ -1042,6 +700,29 @@ final class ExpressionPrimaryParser {
             return (int) doubleVal;
         }
         return doubleVal;
+    }
+
+    private static Literal parseNumericLiteral(String token, SourceLocation location, boolean bigInt) {
+        String digits = token.replace("_", "");
+        int radix = 10;
+        if (digits.length() > 1 && digits.charAt(0) == '0') {
+            radix = switch (digits.charAt(1)) {
+                case 'x', 'X' -> 16;
+                case 'o', 'O' -> 8;
+                case 'b', 'B' -> 2;
+                default -> 10;
+            };
+        }
+        if (radix != 10) {
+            digits = digits.substring(2);
+        }
+        if (bigInt) {
+            return new Literal(new BigInteger(digits, radix), location);
+        }
+        if (radix == 10) {
+            return new Literal(parseDecimalOrLegacyOctal(digits), location);
+        }
+        return new Literal((double) Long.parseLong(digits, radix), location);
     }
 
     /**

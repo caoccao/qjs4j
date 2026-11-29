@@ -16,6 +16,11 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.buffer.JSArrayBuffer;
+import com.caoccao.qjs4j.core.module.IJSModuleLoader;
+import com.caoccao.qjs4j.core.module.ModuleSourceScan;
+import com.caoccao.qjs4j.core.module.ModuleSourceText;
+import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
@@ -36,13 +41,13 @@ import java.util.regex.Matcher;
  * <p>
  * The harder half is ordering. A module whose body contains a top-level {@code await} finishes asynchronously, and
  * everything that imports it has to wait — so a dependent registers itself on the modules it is waiting for, an
- * {@code asyncEvaluationOrder} is stamped on each one as it is deferred, and {@link #triggerPendingDependents} runs the
- * ones that become ready in that order. This is ES2024 16.2.1.5.2's AsyncModuleExecutionFulfilled /
- * GatherAvailableAncestors, and {@code import defer} adds ReadyForSyncExecution on top of it.
+ * {@code asyncEvaluationOrder} is stamped on each one as it is deferred, and
+ * {@link AsyncModuleEvaluation#triggerPendingDependents} runs the ones that become ready in that order. This is ES2024
+ * 16.2.1.5.2's AsyncModuleExecutionFulfilled / GatherAvailableAncestors, and {@code import defer} adds
+ * ReadyForSyncExecution on top of it.
  */
 final class ModuleLoader {
-    // Counter for tracking the order modules have their async evaluation set
-    private int asyncEvaluationOrderCounter;
+    final AsyncModuleEvaluation asyncEvaluation;
     private final JSContext context;
     private final Map<String, JSDynamicImportModule> dynamicImportModuleCache = new HashMap<>();
     private final Map<String, JSObject> importMetaCache = new HashMap<>();
@@ -53,7 +58,7 @@ final class ModuleLoader {
         this.context = context;
         this.transformer = transformer;
         this.linker = linker;
-        this.asyncEvaluationOrderCounter = 0;
+        this.asyncEvaluation = new AsyncModuleEvaluation(context, this);
     }
 
     /**
@@ -82,57 +87,6 @@ final class ModuleLoader {
      */
     void cacheModule(String moduleCacheKey, JSDynamicImportModule moduleRecord) {
         dynamicImportModuleCache.put(moduleCacheKey, moduleRecord);
-    }
-
-    void chainImportPromiseOntoAsyncDependencies(List<JSPromise> dependencyPromises, JSObject namespace,
-            JSPromise importPromise, JSPromise.ResolveState resolveState) {
-        int[] remaining = new int[]{dependencyPromises.size()};
-        for (JSPromise dependencyPromise : dependencyPromises) {
-            JSNativeFunction onFulfill = new JSNativeFunction(context, "", 0, (ctx, thisArg, args) -> {
-                remaining[0]--;
-                if (remaining[0] == 0 && !resolveState.alreadyResolved) {
-                    resolveState.alreadyResolved = true;
-                    importPromise.resolve(ctx, namespace);
-                }
-                return JSUndefined.INSTANCE;
-            });
-            onFulfill.initializePrototypeChain(context);
-            JSNativeFunction onReject = new JSNativeFunction(context, "", 1, (ctx, thisArg, args) -> {
-                if (!resolveState.alreadyResolved) {
-                    resolveState.alreadyResolved = true;
-                    JSValue reason = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-                    importPromise.reject(reason);
-                }
-                return JSUndefined.INSTANCE;
-            });
-            onReject.initializePrototypeChain(context);
-            dependencyPromise.addReactions(new JSPromise.ReactionRecord(onFulfill, context, null, null),
-                    new JSPromise.ReactionRecord(onReject, context, null, null));
-        }
-    }
-
-    void chainImportPromiseOntoAsyncModule(JSDynamicImportModule moduleRecord, JSPromise importPromise,
-            JSPromise.ResolveState resolveState) {
-        JSObject namespace = moduleRecord.namespace();
-        JSNativeFunction onFulfill = new JSNativeFunction(context, "", 0, (ctx, thisArg, args) -> {
-            if (!resolveState.alreadyResolved) {
-                resolveState.alreadyResolved = true;
-                importPromise.resolve(ctx, namespace);
-            }
-            return JSUndefined.INSTANCE;
-        });
-        onFulfill.initializePrototypeChain(context);
-        JSNativeFunction onReject = new JSNativeFunction(context, "", 1, (ctx, thisArg, args) -> {
-            if (!resolveState.alreadyResolved) {
-                resolveState.alreadyResolved = true;
-                JSValue reason = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-                importPromise.reject(reason);
-            }
-            return JSUndefined.INSTANCE;
-        });
-        onReject.initializePrototypeChain(context);
-        moduleRecord.asyncEvaluationPromise().addReactions(new JSPromise.ReactionRecord(onFulfill, context, null, null),
-                new JSPromise.ReactionRecord(onReject, context, null, null));
     }
 
     /**
@@ -164,32 +118,14 @@ final class ModuleLoader {
     JSValue evaluateDynamicImportModule(JSDynamicImportModule moduleRecord) {
         if (!moduleRecord.hasExportSyntax()) {
             linker.validateModuleScriptEarlyErrors(moduleRecord.rawSource());
-            return context.eval(moduleRecord.transformedSource(), moduleRecord.resolvedSpecifier(), true);
         }
         return context.eval(moduleRecord.transformedSource(), moduleRecord.resolvedSpecifier(), true);
     }
 
-    /**
-     * ES2024 16.2.1.5.2.4 GatherAvailableAncestors. Collects all ancestor modules whose pending async dependencies have
-     * all resolved.
-     */
-    void gatherAvailableAncestors(JSDynamicImportModule module, List<JSDynamicImportModule> execList) {
-        List<JSDynamicImportModule> dependents = new ArrayList<>(module.pendingDependents());
-        module.pendingDependents().clear();
-        for (JSDynamicImportModule dependent : dependents) {
-            if (execList.contains(dependent)) {
-                continue;
-            }
-            dependent.decrementPendingAsyncDependencyCount();
-            if (dependent.pendingAsyncDependencyCount() <= 0) {
-                execList.add(dependent);
-                if (!dependent.hasTLA()) {
-                    // Non-TLA modules will execute synchronously, so their ancestors
-                    // might also become available immediately.
-                    gatherAvailableAncestors(dependent, execList);
-                }
-            }
-        }
+    void finishLinkedModule(JSDynamicImportModule module) {
+        linker.resolveDynamicImportReExports(module, new HashSet<>());
+        module.namespace().finalizeNamespace();
+        module.setStatus(JSDynamicImportModule.Status.EVALUATED);
     }
 
     void gatherDeferredAsyncDependencySpecifiers(String resolvedSpecifier, String sourceCode,
@@ -197,14 +133,14 @@ final class ModuleLoader {
         if (!visitedSpecifiers.add(resolvedSpecifier)) {
             return;
         }
-        String scanSourceCode = transformer.maskModuleComments(sourceCode);
+        String scanSourceCode = ModuleSourceScan.maskModuleComments(sourceCode);
         if (ModuleSourceTransformer.MODULE_TOP_LEVEL_AWAIT_PATTERN.matcher(scanSourceCode).find()) {
             asyncDependencySpecifiers.add(resolvedSpecifier);
             return;
         }
         Matcher matcher = ModuleSourceTransformer.MODULE_STATIC_IMPORT_PATTERN.matcher(scanSourceCode);
         while (matcher.find()) {
-            String childSpecifier = transformer.decodeModuleStringLiteralValue(matcher.group(1));
+            String childSpecifier = ModuleSourceText.decodeModuleStringLiteralValue(matcher.group(1));
             String resolvedChildSpecifier = resolveDynamicImportSpecifier(childSpecifier, resolvedSpecifier,
                     childSpecifier);
             String childSourceCode;
@@ -241,64 +177,6 @@ final class ModuleLoader {
             return resolvedSpecifier + "\u0000type=" + importType;
         }
         return resolvedSpecifier;
-    }
-
-    List<JSPromise> getEvaluatingAsyncDependencyPromises(JSDynamicImportModule moduleRecord) {
-        String scanSource = transformer.maskModuleComments(moduleRecord.rawSource());
-        Matcher matcher = ModuleSourceTransformer.MODULE_STATIC_IMPORT_PATTERN.matcher(scanSource);
-        List<JSPromise> dependencyPromises = new ArrayList<>();
-        Set<String> seenSpecifiers = new HashSet<>();
-        JSDynamicImportModule moduleCycleRoot = moduleRecord.cycleRoot() != null
-                ? moduleRecord.cycleRoot()
-                : moduleRecord;
-        while (matcher.find()) {
-            String specifier = transformer.decodeModuleStringLiteralValue(matcher.group(1));
-            try {
-                String resolved = resolveDynamicImportSpecifier(specifier, moduleRecord.resolvedSpecifier(), specifier);
-                JSDynamicImportModule depRecord = dynamicImportModuleCache.get(resolved);
-                if (depRecord == null) {
-                    continue;
-                }
-                JSDynamicImportModule effectiveDep = depRecord;
-                if (depRecord.cycleRoot() != null) {
-                    JSDynamicImportModule depCycleRoot = depRecord.cycleRoot();
-                    if (depCycleRoot != moduleCycleRoot) {
-                        effectiveDep = depCycleRoot;
-                    }
-                }
-                if (effectiveDep.status() == JSDynamicImportModule.Status.EVALUATING_ASYNC
-                        && effectiveDep.asyncEvaluationPromise() != null
-                        && seenSpecifiers.add(effectiveDep.resolvedSpecifier())) {
-                    dependencyPromises.add(effectiveDep.asyncEvaluationPromise());
-                }
-            } catch (JSException ignored) {
-                // Skip unresolvable specifiers. Discarding the Java exception is not enough: the
-                // matching throwTypeError also left a pending exception on the context, and a
-                // later activation would otherwise pick up that stale error.
-                context.clearPendingException();
-            }
-        }
-        return dependencyPromises;
-    }
-
-    boolean hasEvaluatingAsyncDependency(JSDynamicImportModule moduleRecord) {
-        String scanSource = transformer.maskModuleComments(moduleRecord.rawSource());
-        Matcher matcher = ModuleSourceTransformer.MODULE_STATIC_IMPORT_PATTERN.matcher(scanSource);
-        while (matcher.find()) {
-            String specifier = transformer.decodeModuleStringLiteralValue(matcher.group(1));
-            try {
-                String resolved = resolveDynamicImportSpecifier(specifier, moduleRecord.resolvedSpecifier(), specifier);
-                JSDynamicImportModule depRecord = dynamicImportModuleCache.get(resolved);
-                if (depRecord != null && depRecord.status() == JSDynamicImportModule.Status.EVALUATING_ASYNC) {
-                    return true;
-                }
-            } catch (JSException ignored) {
-                // Skip unresolvable specifiers. Clear the pending exception the matching
-                // throwTypeError left behind, so the context does not stay in an exception state.
-                context.clearPendingException();
-            }
-        }
-        return false;
     }
 
     /**
@@ -392,52 +270,8 @@ final class ModuleLoader {
             moduleRecord.setDeferredPreload(true);
             dynamicImportModuleCache.put(moduleCacheKey, moduleRecord);
             try {
-                String importType = importAttributes != null ? importAttributes.get("type") : null;
-                // Handle type: 'text' import attribute
-                if ("text".equals(importType)) {
-                    // The payload is data, not source. Putting it through the module normaliser
-                    // meant a text file whose bytes happened to look like a declaration was
-                    // tokenised and compiled as JavaScript, so `export {}; this is arbitrary text`
-                    // was a SyntaxError instead of a string.
-                    String sourceCode = readModuleText(resolvedSpecifier);
-                    moduleRecord.setRawSource(sourceCode);
-                    context.importBindingInstaller().defineDynamicImportNamespaceValue(moduleRecord, "default",
-                            new JSString(sourceCode));
-                    moduleRecord.explicitExportNames().add("default");
-                    moduleRecord.exportOrigins().put("default", resolvedSpecifier);
-                    moduleRecord.namespace().finalizeNamespace();
-                    moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
-                    return moduleRecord.namespace();
-                }
-                // Handle type: 'bytes' import attribute
-                if ("bytes".equals(importType)) {
-                    byte[] fileBytes = readModuleBytes(resolvedSpecifier);
-                    moduleRecord.setRawSource("");
-                    JSArrayBuffer arrayBuffer = new JSArrayBuffer(context, fileBytes);
-                    context.transferPrototype(arrayBuffer, JSArrayBuffer.NAME);
-                    arrayBuffer.setImmutable(true);
-                    JSUint8Array uint8Array = context.createJSUint8Array(arrayBuffer, 0, fileBytes.length);
-                    context.importBindingInstaller().defineDynamicImportNamespaceValue(moduleRecord, "default",
-                            uint8Array);
-                    moduleRecord.explicitExportNames().add("default");
-                    moduleRecord.exportOrigins().put("default", resolvedSpecifier);
-                    moduleRecord.namespace().finalizeNamespace();
-                    moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
-                    return moduleRecord.namespace();
-                }
-                String sourceCode = readModuleText(resolvedSpecifier);
-                moduleRecord.setRawSource(transformer.normalizeModuleDeclarationLines(sourceCode));
-                if (resolvedSpecifier.endsWith(".json")) {
-                    if (!"json".equals(importType)) {
-                        throw new JSException(context.throwTypeError("Import attribute type must be 'json'"));
-                    }
-                    JSValue jsonDefaultValue = parseJsonModuleSource(sourceCode);
-                    context.importBindingInstaller().defineDynamicImportNamespaceValue(moduleRecord, "default",
-                            jsonDefaultValue);
-                    moduleRecord.explicitExportNames().add("default");
-                    moduleRecord.exportOrigins().put("default", resolvedSpecifier);
-                    moduleRecord.namespace().finalizeNamespace();
-                    moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
+                String sourceCode = loadModuleSource(moduleRecord, resolvedSpecifier, importAttributes);
+                if (sourceCode == null) {
                     return moduleRecord.namespace();
                 }
                 transformer.parseDynamicImportModuleSource(moduleRecord);
@@ -479,14 +313,10 @@ final class ModuleLoader {
                     moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATING);
                     JSValue evalResult = evaluateDynamicImportModule(moduleRecord);
                     if (moduleRecord.hasTLA() && evalResult instanceof JSPromise asyncPromise) {
-                        moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATING_ASYNC);
-                        moduleRecord.setAsyncEvaluationPromise(asyncPromise);
-                        registerAsyncModuleCompletion(moduleRecord, asyncPromise, new HashSet<>());
+                        asyncEvaluation.awaitCompletion(moduleRecord, asyncPromise);
                         tlaEvaluationPromises.add(asyncPromise);
                     } else {
-                        linker.resolveDynamicImportReExports(moduleRecord, new HashSet<>());
-                        moduleRecord.namespace().finalizeNamespace();
-                        moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
+                        finishLinkedModule(moduleRecord);
                     }
                 } else {
                     JSDynamicImportModule depRecord = loadJSDynamicImportModule(asyncDependencySpecifier,
@@ -510,30 +340,8 @@ final class ModuleLoader {
         // using a Promise.all-like counter. This avoids relying on context.processMicrotasks()
         // which is a no-op when called re-entrantly from within a microtask.
         if (importPromise != null && !tlaEvaluationPromises.isEmpty()) {
-            JSObject deferredNs = moduleRecord.deferredNamespace();
-            int[] remaining = {tlaEvaluationPromises.size()};
-            for (JSPromise tlaPromise : tlaEvaluationPromises) {
-                JSNativeFunction onFulfill = new JSNativeFunction(context, "", 0, (ctx, thisArg, args) -> {
-                    remaining[0]--;
-                    if (remaining[0] == 0 && !resolveState.alreadyResolved) {
-                        resolveState.alreadyResolved = true;
-                        importPromise.resolve(ctx, deferredNs);
-                    }
-                    return JSUndefined.INSTANCE;
-                });
-                onFulfill.initializePrototypeChain(context);
-                JSNativeFunction onReject = new JSNativeFunction(context, "", 1, (ctx, thisArg, args) -> {
-                    if (!resolveState.alreadyResolved) {
-                        resolveState.alreadyResolved = true;
-                        JSValue reason = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-                        importPromise.reject(reason);
-                    }
-                    return JSUndefined.INSTANCE;
-                });
-                onReject.initializePrototypeChain(context);
-                tlaPromise.addReactions(new JSPromise.ReactionRecord(onFulfill, context, null, null),
-                        new JSPromise.ReactionRecord(onReject, context, null, null));
-            }
+            asyncEvaluation.chainImportPromiseOntoAsyncDependencies(tlaEvaluationPromises,
+                    moduleRecord.deferredNamespace(), importPromise, resolveState);
             return null; // Import promise will be resolved via TLA promise chain
         }
 
@@ -557,12 +365,9 @@ final class ModuleLoader {
                 && preloaded.deferredPreload()) {
             try {
                 evaluateDynamicImportModule(preloaded);
-                linker.resolveDynamicImportReExports(preloaded, new HashSet<>());
-                preloaded.namespace().finalizeNamespace();
-                preloaded.setStatus(JSDynamicImportModule.Status.EVALUATED);
+                finishLinkedModule(preloaded);
             } catch (JSException jsException) {
-                preloaded.setEvaluationError(jsException.getErrorValue());
-                preloaded.setStatus(JSDynamicImportModule.Status.EVALUATED_ERROR);
+                preloaded.failEvaluation(jsException.getErrorValue());
                 throw jsException;
             }
             return preloaded.namespace();
@@ -574,15 +379,16 @@ final class ModuleLoader {
         if (importPromise != null && resolveState != null
                 && moduleRecord.status() == JSDynamicImportModule.Status.EVALUATING_ASYNC
                 && moduleRecord.asyncEvaluationPromise() != null) {
-            chainImportPromiseOntoAsyncModule(moduleRecord, importPromise, resolveState);
+            asyncEvaluation.chainImportPromiseOntoAsyncModule(moduleRecord, importPromise, resolveState);
             return null;
         }
         if (importPromise != null && resolveState != null
                 && moduleRecord.status() != JSDynamicImportModule.Status.EVALUATED_ERROR) {
-            List<JSPromise> asyncDependencyPromises = getEvaluatingAsyncDependencyPromises(moduleRecord);
+            List<JSPromise> asyncDependencyPromises = asyncEvaluation
+                    .getEvaluatingAsyncDependencyPromises(moduleRecord);
             if (!asyncDependencyPromises.isEmpty()) {
-                chainImportPromiseOntoAsyncDependencies(asyncDependencyPromises, moduleRecord.namespace(),
-                        importPromise, resolveState);
+                asyncEvaluation.chainImportPromiseOntoAsyncDependencies(asyncDependencyPromises,
+                        moduleRecord.namespace(), importPromise, resolveState);
                 return null;
             }
         }
@@ -617,48 +423,8 @@ final class ModuleLoader {
         dynamicImportModuleCache.put(moduleCacheKey, moduleRecord);
 
         try {
-            String importType = importAttributes != null ? importAttributes.get("type") : null;
-            // Handle type: 'text' import attribute
-            if ("text".equals(importType)) {
-                // Data, not source — see the deferred path above.
-                String sourceCode = readModuleText(resolvedSpecifier);
-                moduleRecord.setRawSource(sourceCode);
-                context.importBindingInstaller().defineDynamicImportNamespaceValue(moduleRecord, "default",
-                        new JSString(sourceCode));
-                moduleRecord.explicitExportNames().add("default");
-                moduleRecord.exportOrigins().put("default", resolvedSpecifier);
-                moduleRecord.namespace().finalizeNamespace();
-                moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
-                return moduleRecord;
-            }
-            // Handle type: 'bytes' import attribute
-            if ("bytes".equals(importType)) {
-                byte[] fileBytes = readModuleBytes(resolvedSpecifier);
-                moduleRecord.setRawSource("");
-                JSArrayBuffer arrayBuffer = new JSArrayBuffer(context, fileBytes);
-                context.transferPrototype(arrayBuffer, JSArrayBuffer.NAME);
-                arrayBuffer.setImmutable(true);
-                JSUint8Array uint8Array = context.createJSUint8Array(arrayBuffer, 0, fileBytes.length);
-                context.importBindingInstaller().defineDynamicImportNamespaceValue(moduleRecord, "default", uint8Array);
-                moduleRecord.explicitExportNames().add("default");
-                moduleRecord.exportOrigins().put("default", resolvedSpecifier);
-                moduleRecord.namespace().finalizeNamespace();
-                moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
-                return moduleRecord;
-            }
-            String sourceCode = readModuleText(resolvedSpecifier);
-            moduleRecord.setRawSource(transformer.normalizeModuleDeclarationLines(sourceCode));
-            if (resolvedSpecifier.endsWith(".json")) {
-                if (!"json".equals(importType)) {
-                    throw new JSException(context.throwTypeError("Import attribute type must be 'json'"));
-                }
-                JSValue jsonDefaultValue = parseJsonModuleSource(sourceCode);
-                context.importBindingInstaller().defineDynamicImportNamespaceValue(moduleRecord, "default",
-                        jsonDefaultValue);
-                moduleRecord.explicitExportNames().add("default");
-                moduleRecord.exportOrigins().put("default", resolvedSpecifier);
-                moduleRecord.namespace().finalizeNamespace();
-                moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
+            String sourceCode = loadModuleSource(moduleRecord, resolvedSpecifier, importAttributes);
+            if (sourceCode == null) {
                 return moduleRecord;
             }
             // The dependency's own early errors, raised against the dependency's own text. Without
@@ -673,13 +439,13 @@ final class ModuleLoader {
             if (context.isSuppressingEvalMicrotasks()) {
                 preloadStaticImports(moduleRecord, importResolutionStack, importAttributes);
             }
-            if (context.isSuppressingEvalMicrotasks() && hasEvaluatingAsyncDependency(moduleRecord)) {
+            if (context.isSuppressingEvalMicrotasks() && asyncEvaluation.hasEvaluatingAsyncDependency(moduleRecord)) {
                 // ES2024 16.2.1.5.2.1: Module depends on an EVALUATING_ASYNC module.
                 // Don't evaluate yet; register as a pending dependent.
                 // Set EVALUATING_ASYNC so transitive dependents also defer.
-                moduleRecord.setAsyncEvaluationOrder(asyncEvaluationOrderCounter++);
+                moduleRecord.setAsyncEvaluationOrder(asyncEvaluation.nextAsyncEvaluationOrder());
                 moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATING_ASYNC);
-                registerPendingDependent(moduleRecord);
+                asyncEvaluation.registerPendingDependent(moduleRecord);
                 return moduleRecord;
             }
             if (moduleRecord.hasTLA()) {
@@ -696,10 +462,8 @@ final class ModuleLoader {
                     context.setSuppressingEvalMicrotasks(prevSuppress);
                 }
                 if (evalResult instanceof JSPromise asyncPromise) {
-                    moduleRecord.setAsyncEvaluationOrder(asyncEvaluationOrderCounter++);
-                    moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATING_ASYNC);
-                    moduleRecord.setAsyncEvaluationPromise(asyncPromise);
-                    registerAsyncModuleCompletion(moduleRecord, asyncPromise, importResolutionStack);
+                    moduleRecord.setAsyncEvaluationOrder(asyncEvaluation.nextAsyncEvaluationOrder());
+                    asyncEvaluation.awaitCompletion(moduleRecord, asyncPromise);
                     if (!context.isSuppressingEvalMicrotasks()) {
                         // Not in a suppressed context — drain microtasks now to
                         // let the async module complete before returning.
@@ -727,26 +491,61 @@ final class ModuleLoader {
         } catch (JSSyntaxErrorException syntaxErrorException) {
             JSValue error = context.throwSyntaxError(syntaxErrorException.getMessage(),
                     syntaxErrorException.getSourceLocation());
-            moduleRecord.setEvaluationError(error);
-            moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED_ERROR);
+            moduleRecord.failEvaluation(error);
             throw new JSException(error);
         } catch (JSCompilerException compilerException) {
             JSValue error = context.throwSyntaxError(compilerException.getMessage(),
                     compilerException.getSourceLocation());
-            moduleRecord.setEvaluationError(error);
-            moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED_ERROR);
+            moduleRecord.failEvaluation(error);
             throw new JSException(error);
         } catch (JSException jsException) {
             // Keep the module in cache with EVALUATED_ERROR status so that subsequent
             // deferred imports can rethrow the same error object (per spec).
-            moduleRecord.setEvaluationError(jsException.getErrorValue());
-            moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED_ERROR);
+            moduleRecord.failEvaluation(jsException.getErrorValue());
             throw jsException;
         } catch (Exception exception) {
             dynamicImportModuleCache.remove(moduleCacheKey);
             throw new JSException(
                     context.throwError(exception.getMessage() != null ? exception.getMessage() : "Module load error"));
         }
+    }
+
+    /** Load source text for the parser, or complete a data module and return null. */
+    private String loadModuleSource(JSDynamicImportModule moduleRecord, String resolvedSpecifier,
+            Map<String, String> importAttributes) throws IOException {
+        String type = importAttributes == null ? null : importAttributes.get("type");
+        JSValue defaultExport;
+        if ("bytes".equals(type)) {
+            byte[] bytes = readModuleBytes(resolvedSpecifier);
+            moduleRecord.setRawSource("");
+            JSArrayBuffer buffer = new JSArrayBuffer(context, bytes);
+            context.transferPrototype(buffer, JSArrayBuffer.NAME);
+            buffer.setImmutable(true);
+            defaultExport = context.createJSUint8Array(buffer, 0, bytes.length);
+        } else {
+            String source = readModuleText(resolvedSpecifier);
+            if ("text".equals(type)) {
+                // Text modules export the original content without parsing declaration-like text.
+                moduleRecord.setRawSource(source);
+                defaultExport = new JSString(source);
+            } else {
+                moduleRecord.setRawSource(transformer.normalizeModuleDeclarationLines(source));
+                if (!resolvedSpecifier.endsWith(".json")) {
+                    return source;
+                }
+                if (!"json".equals(type)) {
+                    throw new JSException(context.throwTypeError("Import attribute type must be 'json'"));
+                }
+                defaultExport = parseJsonModuleSource(source);
+            }
+        }
+
+        context.importBindingInstaller().defineDynamicImportNamespaceValue(moduleRecord, "default", defaultExport);
+        moduleRecord.explicitExportNames().add("default");
+        moduleRecord.exportOrigins().put("default", resolvedSpecifier);
+        moduleRecord.namespace().finalizeNamespace();
+        moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
+        return null;
     }
 
     /**
@@ -759,19 +558,6 @@ final class ModuleLoader {
      */
     int moduleCacheSize() {
         return dynamicImportModuleCache.size();
-    }
-
-    /**
-     * The order stamp for the next module to be deferred by an asynchronous dependency.
-     * <p>
-     * ES2024 16.2.1.5.2 gives every module deferred during the depth-first evaluation an
-     * {@code [[AsyncEvaluationOrder]]}, and {@link #triggerPendingDependents} runs the ones that become ready in that
-     * order.
-     *
-     * @return the next order stamp
-     */
-    int nextAsyncEvaluationOrder() {
-        return asyncEvaluationOrderCounter++;
     }
 
     String normalizeModuleSpecifier(String specifier) {
@@ -788,8 +574,7 @@ final class ModuleLoader {
     JSValue parseJsonModuleSource(String sourceCode) {
         JSValue jsonValue = context.getGlobalObject().get(PropertyKey.fromString("JSON"));
         if (context.hasPendingException()) {
-            JSValue error = context.getPendingException();
-            context.clearPendingException();
+            JSValue error = context.takePendingException();
             throw new JSException(error);
         }
         if (!(jsonValue instanceof JSObject jsonObject)) {
@@ -798,8 +583,7 @@ final class ModuleLoader {
 
         JSValue parseValue = jsonObject.get(PropertyKey.fromString("parse"));
         if (context.hasPendingException()) {
-            JSValue error = context.getPendingException();
-            context.clearPendingException();
+            JSValue error = context.takePendingException();
             throw new JSException(error);
         }
 
@@ -813,8 +597,7 @@ final class ModuleLoader {
             throw new JSException(context.throwTypeError("JSON.parse is not a function"));
         }
         if (context.hasPendingException()) {
-            JSValue error = context.getPendingException();
-            context.clearPendingException();
+            JSValue error = context.takePendingException();
             throw new JSException(error);
         }
         return parsedValue;
@@ -827,7 +610,7 @@ final class ModuleLoader {
 
     void preloadStaticImports(JSDynamicImportModule moduleRecord, Set<String> importResolutionStack,
             Map<String, String> importAttributes) {
-        String scanSource = transformer.maskModuleComments(moduleRecord.rawSource());
+        String scanSource = ModuleSourceScan.maskModuleComments(moduleRecord.rawSource());
         Matcher matcher = ModuleSourceTransformer.MODULE_STATIC_IMPORT_PATTERN.matcher(scanSource);
         while (matcher.find()) {
             // Skip import defer statements — deferred modules must not be eagerly evaluated
@@ -838,7 +621,7 @@ final class ModuleLoader {
                     continue;
                 }
             }
-            String specifier = transformer.decodeModuleStringLiteralValue(matcher.group(1));
+            String specifier = ModuleSourceText.decodeModuleStringLiteralValue(matcher.group(1));
             try {
                 String resolved = resolveDynamicImportSpecifier(specifier, moduleRecord.resolvedSpecifier(), specifier);
                 JSDynamicImportModule depRecord = dynamicImportModuleCache.get(resolved);
@@ -919,13 +702,13 @@ final class ModuleLoader {
                 return true;
             }
         }
-        String scanSourceCode = transformer.maskModuleComments(sourceCode);
+        String scanSourceCode = ModuleSourceScan.maskModuleComments(sourceCode);
         if (ModuleSourceTransformer.MODULE_TOP_LEVEL_AWAIT_PATTERN.matcher(scanSourceCode).find()) {
             return false;
         }
         Matcher matcher = ModuleSourceTransformer.MODULE_STATIC_IMPORT_PATTERN.matcher(scanSourceCode);
         while (matcher.find()) {
-            String childSpecifier = transformer.decodeModuleStringLiteralValue(matcher.group(1));
+            String childSpecifier = ModuleSourceText.decodeModuleStringLiteralValue(matcher.group(1));
             String resolvedChildSpecifier;
             try {
                 resolvedChildSpecifier = resolveDynamicImportSpecifier(childSpecifier, resolvedSpecifier,
@@ -938,75 +721,6 @@ final class ModuleLoader {
             }
         }
         return true;
-    }
-
-    void registerAsyncModuleCompletion(JSDynamicImportModule moduleRecord, JSPromise asyncPromise,
-            Set<String> importResolutionStack) {
-        JSNativeFunction onFulfill = new JSNativeFunction(context, "onFulfill", 0, (ctx, thisArg, args) -> {
-            linker.resolveDynamicImportReExports(moduleRecord, new HashSet<>());
-            moduleRecord.namespace().finalizeNamespace();
-            moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
-            triggerPendingDependents(moduleRecord);
-            return JSUndefined.INSTANCE;
-        });
-        onFulfill.initializePrototypeChain(context);
-        JSNativeFunction onReject = new JSNativeFunction(context, "onReject", 1, (ctx, thisArg, args) -> {
-            JSValue error = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-            // A top-level-await body that finished and then rejected still failed while
-            // the graph was being evaluated. Counting it is what lets a host tell that
-            // apart from a graph that never got past linking — see
-            // hasModuleBodyEvaluationFailed().
-            context.recordFailedModuleBodyEvaluation();
-            moduleRecord.setEvaluationError(error);
-            moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED_ERROR);
-            triggerPendingDependents(moduleRecord);
-            return JSUndefined.INSTANCE;
-        });
-        onReject.initializePrototypeChain(context);
-        asyncPromise.addReactions(new JSPromise.ReactionRecord(onFulfill, context, null, null),
-                new JSPromise.ReactionRecord(onReject, context, null, null));
-    }
-
-    void registerPendingDependent(JSDynamicImportModule moduleRecord) {
-        String scanSource = transformer.maskModuleComments(moduleRecord.rawSource());
-        Matcher matcher = ModuleSourceTransformer.MODULE_STATIC_IMPORT_PATTERN.matcher(scanSource);
-        int asyncDepCount = 0;
-        Set<String> registeredOnSpecifiers = new HashSet<>();
-        // Determine this module's effective cycle root for same-cycle detection.
-        JSDynamicImportModule moduleCycleRoot = moduleRecord.cycleRoot() != null
-                ? moduleRecord.cycleRoot()
-                : moduleRecord;
-        while (matcher.find()) {
-            String specifier = transformer.decodeModuleStringLiteralValue(matcher.group(1));
-            try {
-                String resolved = resolveDynamicImportSpecifier(specifier, moduleRecord.resolvedSpecifier(), specifier);
-                JSDynamicImportModule depRecord = dynamicImportModuleCache.get(resolved);
-                if (depRecord == null) {
-                    continue;
-                }
-                // ES2024 16.2.1.5.2.1 step 11.c.iv.1: Follow CycleRoot pointer only
-                // for dependencies NOT in the same cycle. Modules in the same cycle
-                // (sharing a cycle root) register directly on each other.
-                JSDynamicImportModule effectiveDep = depRecord;
-                if (depRecord.cycleRoot() != null) {
-                    JSDynamicImportModule depCycleRoot = depRecord.cycleRoot();
-                    // Only follow CycleRoot if the dependency is in a DIFFERENT cycle.
-                    if (depCycleRoot != moduleCycleRoot) {
-                        effectiveDep = depCycleRoot;
-                    }
-                }
-                if (effectiveDep.status() == JSDynamicImportModule.Status.EVALUATING_ASYNC
-                        && registeredOnSpecifiers.add(effectiveDep.resolvedSpecifier())) {
-                    effectiveDep.pendingDependents().add(moduleRecord);
-                    asyncDepCount++;
-                }
-            } catch (JSException ignored) {
-                // Skip unresolvable specifiers. Clear the pending exception the matching
-                // throwTypeError left behind, so the context does not stay in an exception state.
-                context.clearPendingException();
-            }
-        }
-        moduleRecord.setPendingAsyncDependencyCount(asyncDepCount);
     }
 
     /**
@@ -1056,43 +770,4 @@ final class ModuleLoader {
         return resolvedSpecifier;
     }
 
-    void triggerPendingDependents(JSDynamicImportModule moduleRecord) {
-        // ES2024 16.2.1.5.2.4 AsyncModuleExecutionFulfilled / 16.2.1.5.2.5 AsyncModuleExecutionRejected
-        // Step 1: Gather all ancestors that are now ready (all async deps resolved)
-        List<JSDynamicImportModule> readyModules = new ArrayList<>();
-        gatherAvailableAncestors(moduleRecord, readyModules);
-
-        // Step 2: Sort by async evaluation order (the order they were deferred during DFS)
-        readyModules.sort(Comparator.comparingInt(JSDynamicImportModule::asyncEvaluationOrder));
-
-        // Step 3: Execute each ready module in order
-        for (JSDynamicImportModule ready : readyModules) {
-            if (moduleRecord.status() == JSDynamicImportModule.Status.EVALUATED_ERROR) {
-                // Propagate error to dependents
-                ready.setEvaluationError(moduleRecord.evaluationError());
-                ready.setStatus(JSDynamicImportModule.Status.EVALUATED_ERROR);
-                triggerPendingDependents(ready);
-                continue;
-            }
-            try {
-                ready.setStatus(JSDynamicImportModule.Status.EVALUATING);
-                JSValue evalResult = evaluateDynamicImportModule(ready);
-                if (ready.hasTLA() && evalResult instanceof JSPromise asyncPromise) {
-                    ready.setAsyncEvaluationOrder(asyncEvaluationOrderCounter++);
-                    ready.setStatus(JSDynamicImportModule.Status.EVALUATING_ASYNC);
-                    ready.setAsyncEvaluationPromise(asyncPromise);
-                    registerAsyncModuleCompletion(ready, asyncPromise, new HashSet<>());
-                } else {
-                    linker.resolveDynamicImportReExports(ready, new HashSet<>());
-                    ready.namespace().finalizeNamespace();
-                    ready.setStatus(JSDynamicImportModule.Status.EVALUATED);
-                    triggerPendingDependents(ready);
-                }
-            } catch (JSException jsException) {
-                ready.setEvaluationError(jsException.getErrorValue());
-                ready.setStatus(JSDynamicImportModule.Status.EVALUATED_ERROR);
-                triggerPendingDependents(ready);
-            }
-        }
-    }
 }

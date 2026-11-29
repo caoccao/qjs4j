@@ -16,8 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 
 public final class JSTemporalDuration extends JSObject {
     private final TemporalDuration duration;
@@ -37,10 +37,6 @@ public final class JSTemporalDuration extends JSObject {
     }
 
     public static JSTemporalDuration create(JSContext context, TemporalDuration duration, JSObject prototype) {
-        JSTemporalDuration temporalDuration = new JSTemporalDuration(context, duration);
-        if (prototype != null) {
-            temporalDuration.setPrototype(prototype);
-        }
-        return temporalDuration;
+        return TemporalUtils.withPrototype(new JSTemporalDuration(context, duration), prototype);
     }
 }

@@ -19,60 +19,134 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.Identifier;
 import com.caoccao.qjs4j.compilation.ast.MemberExpression;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
-import com.caoccao.qjs4j.core.JSSymbol;
+import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.Opcode;
 
-final class MemberExpressionCompiler extends AstNodeCompiler<MemberExpression> {
-    MemberExpressionCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class MemberExpressionCompiler {
+    private MemberExpressionCompiler() {
     }
 
-    @Override
-    void compile(MemberExpression memberExpr) {
-        boolean joinsOptionalChain = compilerContext.emitHelpers.consumeOptionalChainLink(memberExpr);
+    static void compile(CompilerContext compilerContext, MemberExpression memberExpr) {
+        boolean joinsOptionalChain = OptionalChainCompiler.consumeOptionalChainLink(compilerContext, memberExpr);
         if (memberExpr.getObject().isSuperIdentifier()) {
-            compilerContext.emitHelpers.emitGetSuperValue(memberExpr, false);
+            emitGetSuperValue(compilerContext, memberExpr, false);
             return;
         }
         if (!joinsOptionalChain && memberExpr.isPartOfOptionalChain()) {
             // The last link of an optional chain: every `?.` in it exits here.
-            compilerContext.emitHelpers.compileOptionalChain(() -> compileLink(memberExpr), null);
+            OptionalChainCompiler.compileOptionalChain(compilerContext,
+                    () -> compileLink(compilerContext, memberExpr, false), null);
         } else {
-            compileLink(memberExpr);
+            compileLink(compilerContext, memberExpr, false);
         }
     }
 
-    private void compileLink(MemberExpression memberExpr) {
+    static void compileLink(CompilerContext compilerContext, MemberExpression memberExpr, boolean keepReceiver) {
         // Stack: -> value
-        compilerContext.emitHelpers.compileOptionalChainLinkTarget(memberExpr, memberExpr.getObject());
+        OptionalChainCompiler.compileOptionalChainLinkTarget(compilerContext, memberExpr, memberExpr.getObject());
         if (memberExpr.isOptional()) {
-            compilerContext.emitHelpers.emitOptionalChainTest(1);
+            OptionalChainCompiler.emitOptionalChainTest(compilerContext, 1);
         }
-        emitPropertyAccess(memberExpr);
+        emitPropertyAccess(compilerContext, memberExpr, keepReceiver);
     }
 
-    private void emitPropertyAccess(MemberExpression memberExpr) {
-        if (memberExpr.isComputed()) {
-            compilerContext.expressionCompiler.compile(memberExpr.getProperty());
-            compilerContext.emitHelpers.emitMemberSourcePosition(memberExpr);
-            compilerContext.emitter.emitOpcode(Opcode.GET_ARRAY_EL);
-        } else if (memberExpr.getProperty() instanceof PrivateIdentifier privateId) {
-            String fieldName = privateId.getName();
-            JSSymbol symbol = compilerContext.privateSymbols != null
-                    ? compilerContext.privateSymbols.get(fieldName)
-                    : null;
-            if (symbol != null) {
-                compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, symbol);
-                compilerContext.emitHelpers.emitMemberSourcePosition(memberExpr);
-                compilerContext.emitter.emitOpcode(Opcode.GET_PRIVATE_FIELD);
-            } else {
-                throw new JSSyntaxErrorException("Unexpected private field", privateId.getLocation());
+    static void emitGetSuperValue(CompilerContext compilerContext, MemberExpression member,
+            boolean keepReceiverForCall) {
+        emitSuperPropertyReference(compilerContext, member, keepReceiverForCall);
+        compilerContext.emitter.emitOpcode(Opcode.GET_SUPER_VALUE);
+    }
+
+    /**
+     * Record the position a failing access of this member reports in a stack trace, as V8 does: the property name of a
+     * {@code .name} access, the {@code [} of a computed one.
+     *
+     * @param memberExpr
+     *            the member expression
+     */
+    static void emitMemberSourcePosition(CompilerContext compilerContext, MemberExpression memberExpr) {
+        compilerContext.emitter.emitSourcePosition(
+                memberExpr.isComputed() ? memberExpr.getLocation() : memberExpr.getProperty().getLocation());
+    }
+
+    static void emitPrivateSymbol(CompilerContext compilerContext, PrivateIdentifier privateIdentifier) {
+        JSSymbol symbol = compilerContext.privateSymbol(privateIdentifier);
+        if (symbol == null) {
+            throw new JSCompilerException("undefined private field '#" + privateIdentifier.getName() + "'",
+                    privateIdentifier);
+        }
+
+        compilerContext.emitter.emitPushConstant(symbol);
+    }
+
+    /** A method call keeps the receiver below its function on the operand stack. */
+    static void emitPropertyAccess(CompilerContext compilerContext, MemberExpression memberExpr, boolean keepReceiver) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        if (keepReceiver) {
+            emitMemberSourcePosition(compilerContext, memberExpr);
+        }
+        if (memberExpr.isComputed() || memberExpr.getProperty() instanceof PrivateIdentifier) {
+            if (keepReceiver) {
+                emitter.emitOpcode(Opcode.DUP);
             }
+            Opcode read;
+            if (memberExpr.isComputed()) {
+                compilerContext.compileExpression(memberExpr.getProperty());
+                read = Opcode.GET_ARRAY_EL;
+            } else {
+                PrivateIdentifier id = (PrivateIdentifier) memberExpr.getProperty();
+                JSSymbol symbol = compilerContext.privateSymbol(id);
+                if (symbol == null) {
+                    throw new JSSyntaxErrorException("Unexpected private field", id.getLocation());
+                }
+                emitter.emitPushConstant(symbol);
+                read = Opcode.GET_PRIVATE_FIELD;
+            }
+            if (!keepReceiver) {
+                emitMemberSourcePosition(compilerContext, memberExpr);
+            }
+            emitter.emitOpcode(read);
+        } else if (memberExpr.getProperty() instanceof Identifier id) {
+            if (!keepReceiver) {
+                emitMemberSourcePosition(compilerContext, memberExpr);
+            }
+            emitter.emitOpcodeAtom(keepReceiver ? Opcode.GET_FIELD2 : Opcode.GET_FIELD, id.getName());
+        }
+    }
+
+    static void emitSuperPropertyKey(CompilerContext compilerContext, MemberExpression memberExpr) {
+        if (memberExpr.isComputed()) {
+            compilerContext.compileExpression(memberExpr.getProperty());
         } else if (memberExpr.getProperty() instanceof Identifier propId) {
-            // A failing property read reports the position of the property name, as V8 does.
-            compilerContext.emitHelpers.emitMemberSourcePosition(memberExpr);
-            compilerContext.emitter.emitOpcodeAtom(Opcode.GET_FIELD, propId.getName());
+            compilerContext.emitter.emitPushConstant(new JSString(propId.getName()));
+        } else if (memberExpr.getProperty() instanceof PrivateIdentifier privateIdentifier) {
+            throw new JSCompilerException("super private fields are not supported", privateIdentifier);
+        } else {
+            compilerContext.compileExpression(memberExpr.getProperty());
+        }
+    }
+
+    /** Stack: ... -> ... this superBase propertyKey. Computed keys are evaluated before GetSuperBase. */
+    static void emitSuperPropertyReference(CompilerContext compilerContext, MemberExpression member) {
+        emitSuperPropertyReference(compilerContext, member, false);
+    }
+
+    private static void emitSuperPropertyReference(CompilerContext compilerContext, MemberExpression member,
+            boolean keepReceiverForCall) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        emitter.emitOpcode(Opcode.PUSH_THIS);
+        if (keepReceiverForCall) {
+            emitter.emitOpcode(Opcode.DUP);
+        }
+        if (member.isComputed()) {
+            emitSuperPropertyKey(compilerContext, member);
+        }
+        emitter.emitSuperBase();
+        if (member.isComputed()) {
+            emitter.emitOpcode(Opcode.SWAP);
+        } else {
+            emitSuperPropertyKey(compilerContext, member);
         }
     }
 }

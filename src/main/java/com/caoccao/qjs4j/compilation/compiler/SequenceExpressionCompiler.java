@@ -22,23 +22,21 @@ import com.caoccao.qjs4j.vm.Opcode;
 
 import java.util.List;
 
-final class SequenceExpressionCompiler extends AstNodeCompiler<SequenceExpression> {
-    SequenceExpressionCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class SequenceExpressionCompiler {
+    private SequenceExpressionCompiler() {
     }
 
-    @Override
-    void compile(SequenceExpression seqExpr) {
+    static void compile(CompilerContext compilerContext, SequenceExpression seqExpr) {
         List<Expression> expressions = seqExpr.getExpressions();
         for (int i = 0; i < expressions.size(); i++) {
             if (i < expressions.size() - 1) {
                 compilerContext.pushState();
                 compilerContext.emitTailCalls = false;
-                compilerContext.expressionCompiler.compile(expressions.get(i));
+                compilerContext.compileExpression(expressions.get(i));
                 compilerContext.popState();
                 compilerContext.emitter.emitOpcode(Opcode.DROP);
             } else {
-                compilerContext.expressionCompiler.compile(expressions.get(i));
+                compilerContext.compileExpression(expressions.get(i));
             }
         }
     }

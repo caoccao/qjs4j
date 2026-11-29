@@ -30,25 +30,8 @@ public final class TaggedTemplateExpression extends Expression {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = tag != null && tag.containsAwait();
-            if (!awaitInside && quasi != null && quasi.containsAwait()) {
-                awaitInside = true;
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = tag != null && tag.containsYield();
-            if (!yieldInside && quasi != null && quasi.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(tag) || kind.in(quasi);
     }
 
     public TemplateLiteral getQuasi() {

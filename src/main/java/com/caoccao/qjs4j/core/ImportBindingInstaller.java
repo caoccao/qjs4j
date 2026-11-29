@@ -16,12 +16,11 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.module.ModuleSourceText;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 /** Installs live, immutable imports in a persistent module environment and exports in its namespace. */
 final class ImportBindingInstaller {
@@ -36,35 +35,10 @@ final class ImportBindingInstaller {
     }
 
     void applyImportClauseBindings(JSObject globalObject, JSObject namespaceObject, String importClause) {
-        String clause = importClause.trim();
-        if (clause.isEmpty()) {
-            return;
-        }
-        if (clause.startsWith("{")) {
-            bindNamedImports(globalObject, namespaceObject, clause);
-            return;
-        }
-
-        int commaIndex = clause.indexOf(',');
-        if (commaIndex < 0) {
-            bindImportLiveBinding(globalObject, clause, namespaceObject, "default");
-            return;
-        }
-
-        String defaultBinding = clause.substring(0, commaIndex).trim();
-        if (!defaultBinding.isEmpty()) {
-            bindImportLiveBinding(globalObject, defaultBinding, namespaceObject, "default");
-        }
-
-        String remainder = clause.substring(commaIndex + 1).trim();
-        if (remainder.startsWith("*")) {
-            String namespaceBinding = remainder.replaceFirst("^\\*\\s*as\\s+", "").trim();
-            if (!namespaceBinding.isEmpty()) {
-                bindImportValue(globalObject, namespaceBinding, namespaceObject);
-            }
-        } else if (remainder.startsWith("{")) {
-            bindNamedImports(globalObject, namespaceObject, remainder);
-        }
+        ModuleImportDeclaration.visitBindings(importClause,
+                name -> bindImportLiveBinding(globalObject, name, namespaceObject, "default"),
+                named -> bindNamedImports(globalObject, namespaceObject, named),
+                name -> bindImportValue(globalObject, name, namespaceObject));
     }
 
     /**
@@ -75,7 +49,7 @@ final class ImportBindingInstaller {
         // The environment key is the decoded name, because that is what module code writes to reach
         // this binding: `import { x as \\u0079 }` binds `y`, and a key spelled `\\u0079` is a
         // property nothing in the module can name.
-        String bindingName = transformer.decodeIdentifierEscapes(localName.trim());
+        String bindingName = ModuleSourceText.decodeIdentifierEscapes(localName.trim());
         if (bindingName.isEmpty()) {
             return;
         }
@@ -84,8 +58,7 @@ final class ImportBindingInstaller {
         JSNativeFunction getter = new JSNativeFunction(context, "get " + bindingName, 0, (context, thisArg, args) -> {
             JSValue val = namespaceObject.get(importKey);
             if (context != null && context.hasPendingException()) {
-                JSValue exception = context.getPendingException();
-                context.clearPendingException();
+                JSValue exception = context.takePendingException();
                 throw new JSException(exception);
             }
             if (val == JSUndefined.INSTANCE && namespaceObject instanceof JSImportNamespaceObject namespace) {
@@ -112,7 +85,7 @@ final class ImportBindingInstaller {
         // The environment key is the decoded name, because that is what module code writes to reach
         // this binding: `import { x as \\u0079 }` binds `y`, and a key spelled `\\u0079` is a
         // property nothing in the module can name.
-        String bindingName = transformer.decodeIdentifierEscapes(localName.trim());
+        String bindingName = ModuleSourceText.decodeIdentifierEscapes(localName.trim());
         if (bindingName.isEmpty()) {
             return;
         }
@@ -126,29 +99,7 @@ final class ImportBindingInstaller {
     }
 
     void bindNamedImports(JSObject globalObject, JSObject namespaceObject, String namedClause) {
-        String clause = namedClause.trim();
-        if (!clause.startsWith("{") || !clause.endsWith("}")) {
-            return;
-        }
-        String specifiersText = clause.substring(1, clause.length() - 1).trim();
-        if (specifiersText.isEmpty()) {
-            return;
-        }
-        for (String rawSpecifier : transformer.splitOnTopLevelCommas(specifiersText)) {
-            String specifier = rawSpecifier.trim();
-            if (specifier.isEmpty()) {
-                continue;
-            }
-            String importedName;
-            String localName;
-            int asIndex = transformer.findTopLevelAs(specifier);
-            if (asIndex >= 0) {
-                importedName = transformer.parseModuleExportNameValue(specifier.substring(0, asIndex).trim());
-                localName = specifier.substring(asIndex + 2).trim();
-            } else {
-                importedName = transformer.parseModuleExportNameValue(specifier);
-                localName = importedName;
-            }
+        transformer.forEachNamedImport(namedClause, (importedName, localName) -> {
             // ES2024 16.2.1.6.3: If the imported binding doesn't exist in a
             // finalized module namespace, it is a SyntaxError (linking error).
             if (namespaceObject instanceof JSImportNamespaceObject nsObj && nsObj.isFinalized()) {
@@ -159,7 +110,7 @@ final class ImportBindingInstaller {
                 }
             }
             bindImportLiveBinding(globalObject, localName, namespaceObject, importedName);
-        }
+        });
     }
 
     void defineDynamicImportNamespaceForwardingBinding(JSDynamicImportModule moduleRecord, String exportName,
@@ -217,7 +168,7 @@ final class ImportBindingInstaller {
             if (bindingIndex > 0) {
                 sourceBuilder.append(", ");
             }
-            sourceBuilder.append("\"").append(transformer.escapeJavaScriptString(hoistedBinding.localName()))
+            sourceBuilder.append("\"").append(ModuleSourceText.escapeJavaScriptString(hoistedBinding.localName()))
                     .append("\": ")
                     .append(transformer.requireGeneratedIdentifier(hoistedBinding.localName(),
                             "hoisted function export '" + hoistedBinding.localName() + "'",
@@ -236,8 +187,7 @@ final class ImportBindingInstaller {
             PropertyKey localKey = PropertyKey.fromString(hoistedBinding.localName());
             JSValue functionValue = functionBindingsObject.get(localKey);
             if (context.hasPendingException()) {
-                JSValue pendingError = context.getPendingException();
-                context.clearPendingException();
+                JSValue pendingError = context.takePendingException();
                 throw new JSException(pendingError);
             }
             if (!(functionValue instanceof JSFunction)) {

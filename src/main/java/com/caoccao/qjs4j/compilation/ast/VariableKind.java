@@ -20,12 +20,24 @@ package com.caoccao.qjs4j.compilation.ast;
  * The kind of a variable declaration.
  */
 public enum VariableKind {
-    AWAIT_USING("await using"), CONST("const"), LET("let"), USING("using"), VAR("var");
+    AWAIT_USING("await using"),
+    CONST("const"),
+    LET("let"),
+    USING("using"),
+    VAR("var");
 
     private final String keyword;
 
     VariableKind(String keyword) {
         this.keyword = keyword;
+    }
+
+    public boolean isImmutable() {
+        return this == CONST || isUsing();
+    }
+
+    public boolean isUsing() {
+        return this == USING || this == AWAIT_USING;
     }
 
     @Override

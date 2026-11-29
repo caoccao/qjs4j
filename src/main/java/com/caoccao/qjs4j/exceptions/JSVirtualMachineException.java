@@ -16,10 +16,10 @@
 
 package com.caoccao.qjs4j.exceptions;
 
-import com.caoccao.qjs4j.core.JSError;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.PropertyKey;
+import com.caoccao.qjs4j.core.error.JSError;
 
 /**
  * VM exception for runtime errors.
@@ -84,6 +84,12 @@ public class JSVirtualMachineException extends RuntimeException {
 
     public JSValue getJsValue() {
         return jsValue;
+    }
+
+    /** Return the original thrown value when this exception carries one. */
+    public JSValue getThrownValue() {
+        JSValue value = getJsValue();
+        return value != null ? value : getJsError();
     }
 
     /**

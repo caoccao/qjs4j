@@ -27,26 +27,6 @@ public final class PrivateIdentifier extends Expression {
         this.name = name;
     }
 
-    @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            if (awaitInside == null) {
-                awaitInside = false;
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            if (yieldInside == null) {
-                yieldInside = false;
-            }
-        }
-        return yieldInside;
-    }
-
     public String getName() {
         return name;
     }

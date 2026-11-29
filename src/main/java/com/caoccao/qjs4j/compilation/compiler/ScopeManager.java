@@ -76,19 +76,25 @@ final class ScopeManager implements Iterable<CompilerScope> {
         scopeDepth--;
     }
 
-    CaptureResolver.BindingInfo findBindingInScopes(String name) {
-        return scopes.stream().map(scope -> {
-            Integer localIndex = scope.getLocal(name);
-            return localIndex == null
-                    ? null
-                    : new CaptureResolver.BindingInfo(localIndex, scope.isConstLocal(name),
-                            scope.isFunctionNameLocal(name));
-        }).filter(Objects::nonNull).findFirst().orElse(null);
+    CaptureResolver.CaptureSource findBindingInScopes(String name) {
+        for (CompilerScope scope : scopes) {
+            Integer index = scope.getLocal(name);
+            if (index != null) {
+                return new CaptureResolver.CaptureSource(CaptureResolver.CaptureSourceType.LOCAL, index,
+                        scope.isConstLocal(name), scope.isFunctionNameLocal(name));
+            }
+        }
+        return null;
     }
 
     Integer findLocalInScopes(String name) {
-        return scopes.stream().map(scope -> scope.getLocal(name)).filter(java.util.Objects::nonNull).findFirst()
-                .orElse(null);
+        for (CompilerScope scope : scopes) {
+            Integer index = scope.getLocal(name);
+            if (index != null) {
+                return index;
+            }
+        }
+        return null;
     }
 
     String findLocalNameByIndex(int index) {
@@ -126,11 +132,6 @@ final class ScopeManager implements Iterable<CompilerScope> {
 
     boolean isEmpty() {
         return scopes.isEmpty();
-    }
-
-    boolean isLocalBindingConst(String name) {
-        return scopes.stream().filter(scope -> scope.getLocal(name) != null).map(scope -> scope.isConstLocal(name))
-                .findFirst().orElse(false);
     }
 
     boolean isLocalBindingFunctionName(String name) {

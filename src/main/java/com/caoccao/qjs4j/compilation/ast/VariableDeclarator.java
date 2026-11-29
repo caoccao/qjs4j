@@ -16,36 +16,29 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
+import java.util.Collection;
+
 public final class VariableDeclarator extends ASTNode {
     private final Pattern id;
     private final Expression init;
 
     public VariableDeclarator(Pattern id, Expression init) {
-        super(id != null ? id.getLocation() : (init != null ? init.getLocation() : new SourceLocation(0, 0, 0, 0)));
+        super(SourceLocation.firstOf(id, init));
         this.id = id;
         this.init = init;
     }
 
-    @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = id != null && id.containsAwait();
-            if (!awaitInside && init != null && init.containsAwait()) {
-                awaitInside = true;
-            }
+    public void collectBoundNames(Collection<String> names) {
+        if (id instanceof Identifier identifier) {
+            names.add(identifier.getName());
+        } else if (id != null) {
+            names.addAll(id.getBoundNames());
         }
-        return awaitInside;
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = id != null && id.containsYield();
-            if (!yieldInside && init != null && init.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(id) || kind.in(init);
     }
 
     public Pattern getId() {

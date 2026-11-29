@@ -70,7 +70,7 @@ public final class JSClass extends JSFunction {
         this.prototype.defineProperty(PropertyKey.CONSTRUCTOR, this, DataState.ConfigurableWritable);
 
         // Set prototype property on class
-        this.defineProperty(PropertyKey.fromString("prototype"), prototype, DataState.None);
+        this.defineProperty(PropertyKey.PROTOTYPE, prototype, DataState.None);
     }
 
     public JSClass(String name, JSFunction constructor, JSClass superClass) {
@@ -132,7 +132,7 @@ public final class JSClass extends JSFunction {
      * Call the class as a function (throws error - classes must be called with 'new').
      */
     @Override
-    public JSValue call(JSContext context, JSValue thisArg, JSValue[] args) {
+    public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
         JSContext executionContext = getHomeContext() != null ? getHomeContext() : context;
         return executionContext.throwTypeError("Class constructor " + name + " cannot be invoked without 'new'");
     }

@@ -33,35 +33,23 @@ public final class SwitchStatement extends Statement {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = discriminant != null && discriminant.containsAwait();
-            if (!awaitInside && cases != null) {
-                for (SwitchCase switchCase : cases) {
-                    if (switchCase != null && switchCase.containsAwait()) {
-                        awaitInside = true;
-                        break;
+    protected List<VariableDeclarator> computeVarDeclarators() {
+        List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
+        if (cases != null) {
+            for (SwitchCase switchCase : cases) {
+                if (switchCase != null && switchCase.getConsequent() != null) {
+                    for (Statement statement : switchCase.getConsequent()) {
+                        appendVarDeclarators(collectedVarDeclarators, statement);
                     }
                 }
             }
         }
-        return awaitInside;
+        return collectedVarDeclarators;
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = discriminant != null && discriminant.containsYield();
-            if (!yieldInside && cases != null) {
-                for (SwitchCase switchCase : cases) {
-                    if (switchCase != null && switchCase.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(discriminant) || kind.in(cases);
     }
 
     public List<SwitchCase> getCases() {
@@ -70,26 +58,6 @@ public final class SwitchStatement extends Statement {
 
     public Expression getDiscriminant() {
         return discriminant;
-    }
-
-    @Override
-    public List<VariableDeclarator> getVarDeclarators() {
-        if (varDeclarators == null) {
-            List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
-            if (cases != null) {
-                for (SwitchCase switchCase : cases) {
-                    if (switchCase != null && switchCase.getConsequent() != null) {
-                        for (Statement statement : switchCase.getConsequent()) {
-                            if (statement != null) {
-                                collectedVarDeclarators.addAll(statement.getVarDeclarators());
-                            }
-                        }
-                    }
-                }
-            }
-            varDeclarators = collectedVarDeclarators;
-        }
-        return varDeclarators;
     }
 
     public static final class SwitchCase extends ASTNode {
@@ -103,35 +71,8 @@ public final class SwitchStatement extends Statement {
         }
 
         @Override
-        public boolean containsAwait() {
-            if (awaitInside == null) {
-                awaitInside = test != null && test.containsAwait();
-                if (!awaitInside && consequent != null) {
-                    for (Statement statement : consequent) {
-                        if (statement != null && statement.containsAwait()) {
-                            awaitInside = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            return awaitInside;
-        }
-
-        @Override
-        public boolean containsYield() {
-            if (yieldInside == null) {
-                yieldInside = test != null && test.containsYield();
-                if (!yieldInside && consequent != null) {
-                    for (Statement statement : consequent) {
-                        if (statement != null && statement.containsYield()) {
-                            yieldInside = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            return yieldInside;
+        boolean containsSuspension(SyntaxQuery kind) {
+            return kind.in(test) || kind.in(consequent);
         }
 
         public List<Statement> getConsequent() {
@@ -153,7 +94,7 @@ public final class SwitchStatement extends Statement {
                     }
                 }
             }
-            return new SourceLocation(0, 0, 0, 0);
+            return SourceLocation.UNKNOWN;
         }
     }
 

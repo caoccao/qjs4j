@@ -35,31 +35,16 @@ public final class IfStatement extends Statement {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = test != null && test.containsAwait();
-            if (!awaitInside && consequent != null && consequent.containsAwait()) {
-                awaitInside = true;
-            }
-            if (!awaitInside && alternate != null && alternate.containsAwait()) {
-                awaitInside = true;
-            }
-        }
-        return awaitInside;
+    protected List<VariableDeclarator> computeVarDeclarators() {
+        List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
+        appendVarDeclarators(collectedVarDeclarators, consequent);
+        appendVarDeclarators(collectedVarDeclarators, alternate);
+        return collectedVarDeclarators;
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = test != null && test.containsYield();
-            if (!yieldInside && consequent != null && consequent.containsYield()) {
-                yieldInside = true;
-            }
-            if (!yieldInside && alternate != null && alternate.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(test) || kind.in(consequent) || kind.in(alternate);
     }
 
     public Statement getAlternate() {
@@ -72,21 +57,6 @@ public final class IfStatement extends Statement {
 
     public Expression getTest() {
         return test;
-    }
-
-    @Override
-    public List<VariableDeclarator> getVarDeclarators() {
-        if (varDeclarators == null) {
-            List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
-            if (consequent != null) {
-                collectedVarDeclarators.addAll(consequent.getVarDeclarators());
-            }
-            if (alternate != null) {
-                collectedVarDeclarators.addAll(alternate.getVarDeclarators());
-            }
-            varDeclarators = collectedVarDeclarators;
-        }
-        return varDeclarators;
     }
 
 }

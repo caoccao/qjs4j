@@ -16,49 +16,49 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.compilation.ast.WhileStatement;
+import com.caoccao.qjs4j.compilation.ast.WhileLoop;
+import com.caoccao.qjs4j.compilation.ast.DoWhileStatement;
 import com.caoccao.qjs4j.vm.Opcode;
 
 /**
  * Compiles while-statement AST nodes into bytecode.
  */
-final class WhileStatementCompiler extends AstNodeCompiler<WhileStatement> {
-    WhileStatementCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class WhileStatementCompiler {
+    private WhileStatementCompiler() {
     }
 
-    @Override
-    void compile(WhileStatement whileStmt) {
-        compilerContext.statementCompiler.emitEvalReturnUndefinedIfNeeded();
+    static void compile(CompilerContext compilerContext, WhileLoop statement) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
 
-        int loopStart = compilerContext.emitter.currentOffset();
-        LoopContext loop = compilerContext.loopManager.createLoopContext(loopStart,
+        int loopStart = emitter.currentOffset();
+        LoopContext loop = compilerContext.loopManager.enterLoop(loopStart,
                 compilerContext.scopeManager.getScopeDepth(), compilerContext.scopeManager.getScopeDepth());
-        compilerContext.loopManager.pushLoop(loop);
 
-        compilerContext.expressionCompiler.compile(whileStmt.getTest());
-        int jumpToEnd = compilerContext.emitter.emitJump(Opcode.IF_FALSE);
-        compilerContext.statementCompiler.emitEvalReturnUndefinedIfNeeded();
-
-        boolean savedIsLastInProgram = compilerContext.isLastInProgram;
-        compilerContext.isLastInProgram = false;
-        compilerContext.statementCompiler.compile(whileStmt.getBody());
-        compilerContext.isLastInProgram = savedIsLastInProgram;
-
-        compilerContext.emitter.emitOpcode(Opcode.GOTO);
-        int backJumpPos = compilerContext.emitter.currentOffset();
-        compilerContext.emitter.emitU32(loopStart - (backJumpPos + 4));
-
-        int loopEnd = compilerContext.emitter.currentOffset();
-        compilerContext.emitter.patchJump(jumpToEnd, loopEnd);
-
-        for (int breakPos : loop.breakPositions) {
-            compilerContext.emitter.patchJump(breakPos, loopEnd);
+        boolean testAfterBody = statement instanceof DoWhileStatement;
+        if (testAfterBody) {
+            compileBody(compilerContext, statement);
         }
-        for (int continuePos : loop.continuePositions) {
-            compilerContext.emitter.patchJump(continuePos, loopStart);
+        int testStart = emitter.currentOffset();
+        compilerContext.compileExpression(statement.getTest());
+        int jumpToEnd = emitter.emitJump(Opcode.IF_FALSE);
+        if (!testAfterBody) {
+            compileBody(compilerContext, statement);
         }
+
+        emitter.emitGoto(loopStart);
+
+        int loopEnd = emitter.currentOffset();
+        emitter.patchJump(jumpToEnd, loopEnd);
+
+        emitter.patchJumps(loop.breakPositions, loopEnd);
+        emitter.patchJumps(loop.continuePositions, testStart);
 
         compilerContext.loopManager.popLoop();
+    }
+
+    private static void compileBody(CompilerContext compilerContext, WhileLoop statement) {
+        StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
+        StatementCompiler.compileNestedStatement(compilerContext, statement.getBody());
     }
 }

@@ -21,33 +21,14 @@ public final class ImportSpecifier extends ASTNode {
     private final Identifier local;
 
     public ImportSpecifier(Identifier imported, Identifier local) {
-        super(imported != null
-                ? imported.getLocation()
-                : (local != null ? local.getLocation() : new SourceLocation(0, 0, 0, 0)));
+        super(SourceLocation.firstOf(imported, local));
         this.imported = imported;
         this.local = local;
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = imported != null && imported.containsAwait();
-            if (!awaitInside && local != null && local.containsAwait()) {
-                awaitInside = true;
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = imported != null && imported.containsYield();
-            if (!yieldInside && local != null && local.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(imported) || kind.in(local);
     }
 
     public Identifier getImported() {

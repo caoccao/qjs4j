@@ -3,31 +3,106 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
 class DirectEvalScopeTest extends BaseJavetTest {
     @Test
     void displacedBindingsKeepTheirWriteRestrictions() {
-        for (String assignment : new String[]{"x = 7", "x += 7", "x++", "[x] = [7]", "({x} = {x: 7})"}) {
-            assertStringWithJavet("""
-                    (() => {
-                        function outer() {
-                            const x = 1;
-                            return eval(`
-                                const write = () => {
-                                    try { %s; return 'accepted'; }
-                                    catch (error) { return error.name; }
-                                };
-                                const during = (function () {
-                                    let x = 2;
-                                    return eval('JSON.stringify([write(), x])');
-                                })();
-                                JSON.stringify([during, write(), x]);
-                            `);
-                        }
-                        return outer();
-                    })()
-                    """.formatted(assignment));
-        }
         assertStringWithJavet("""
+                (() => {
+                    function outer() {
+                        const x = 1;
+                        return eval(`
+                            const write = () => {
+                                try { x = 7; return 'accepted'; }
+                                catch (error) { return error.name; }
+                            };
+                            const during = (function () {
+                                let x = 2;
+                                return eval('JSON.stringify([write(), x])');
+                            })();
+                            JSON.stringify([during, write(), x]);
+                        `);
+                    }
+                    return outer();
+                })()
+                """, """
+                (() => {
+                    function outer() {
+                        const x = 1;
+                        return eval(`
+                            const write = () => {
+                                try { x += 7; return 'accepted'; }
+                                catch (error) { return error.name; }
+                            };
+                            const during = (function () {
+                                let x = 2;
+                                return eval('JSON.stringify([write(), x])');
+                            })();
+                            JSON.stringify([during, write(), x]);
+                        `);
+                    }
+                    return outer();
+                })()
+                """, """
+                (() => {
+                    function outer() {
+                        const x = 1;
+                        return eval(`
+                            const write = () => {
+                                try { x++; return 'accepted'; }
+                                catch (error) { return error.name; }
+                            };
+                            const during = (function () {
+                                let x = 2;
+                                return eval('JSON.stringify([write(), x])');
+                            })();
+                            JSON.stringify([during, write(), x]);
+                        `);
+                    }
+                    return outer();
+                })()
+                """, """
+                (() => {
+                    function outer() {
+                        const x = 1;
+                        return eval(`
+                            const write = () => {
+                                try { [x] = [7]; return 'accepted'; }
+                                catch (error) { return error.name; }
+                            };
+                            const during = (function () {
+                                let x = 2;
+                                return eval('JSON.stringify([write(), x])');
+                            })();
+                            JSON.stringify([during, write(), x]);
+                        `);
+                    }
+                    return outer();
+                })()
+                """, """
+                (() => {
+                    function outer() {
+                        const x = 1;
+                        return eval(`
+                            const write = () => {
+                                try { ({x} = {x: 7}); return 'accepted'; }
+                                catch (error) { return error.name; }
+                            };
+                            const during = (function () {
+                                let x = 2;
+                                return eval('JSON.stringify([write(), x])');
+                            })();
+                            JSON.stringify([during, write(), x]);
+                        `);
+                    }
+                    return outer();
+                })()
+                """, """
                 (() => {
                     function outer() {
                         let x = 1;
@@ -55,6 +130,45 @@ class DirectEvalScopeTest extends BaseJavetTest {
                         })();
                         JSON.stringify([during, write(), typeof named]);
                     `);
+                })()
+                """);
+    }
+
+    @Test
+    void evalResolvesRemappedAndTemplatePrivateSymbols() {
+        JSBytecodeFunction caller = (JSBytecodeFunction) context.eval("(function caller() {})");
+        EvalRunner runner = new EvalRunner(context, new ModuleSourceTransformer(context));
+        JSSymbol template = new JSSymbol("#field");
+        JSSymbol active = new JSSymbol("#field");
+        JSSymbol inherited = new JSSymbol("#outer");
+        caller.setClassPrivateSymbols(List.of(template, inherited, new JSSymbol("ordinary"), new JSSymbol("#")));
+        assertThat(runner.collectEvalPrivateSymbols(caller)).isEqualTo(Map.of("field", template, "outer", inherited));
+
+        IdentityHashMap<JSSymbol, JSSymbol> remap = new IdentityHashMap<>();
+        remap.put(template, active);
+        remap.put(inherited, null);
+        caller.setClassPrivateSymbolRemap(remap);
+        assertThat(runner.collectEvalPrivateSymbols(caller)).isEqualTo(Map.of("field", active, "outer", inherited));
+
+        remap.clear();
+        remap.put(new JSSymbol("ordinary"), active);
+        assertThat(runner.collectEvalPrivateSymbols(caller)).isEqualTo(Map.of("field", template, "outer", inherited));
+    }
+
+    @Test
+    void evalUsesThePrivateNamesOfItsClassEvaluation() {
+        assertStringWithJavet("""
+                (() => {
+                  function make(value) {
+                    return new class {
+                      #value = value;
+                      read(other) { return eval('other.#value'); }
+                    };
+                  }
+                  const first = make(1), second = make(2);
+                  try { first.read(second); }
+                  catch (error) { return [first.read(first), second.read(second), error.name].join('|'); }
+                  return 'accepted a different class';
                 })()
                 """);
     }
@@ -113,6 +227,22 @@ class DirectEvalScopeTest extends BaseJavetTest {
                     }
                     return outer();
                 })()
+                """);
+    }
+
+    @Test
+    void nestedEvalRestoresShadowedGlobalVar() {
+        assertStringWithJavet("""
+                var shadowed = 'global';
+                function readNestedScope() {
+                    'use strict';
+                    var shadowed = 'function';
+                    const inner = eval("var shadowed = 'eval'; eval('shadowed')");
+                    return [inner, shadowed];
+                }
+                const readings = readNestedScope();
+                const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'shadowed');
+                JSON.stringify([readings, descriptor.value, descriptor.configurable, descriptor.writable]);
                 """);
     }
 }

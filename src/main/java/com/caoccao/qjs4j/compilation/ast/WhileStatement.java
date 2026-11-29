@@ -16,57 +16,18 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import java.util.List;
-
 /**
  * Represents a while statement.
  */
-public final class WhileStatement extends Statement {
-    private final Statement body;
-    private final Expression test;
+public final class WhileStatement extends WhileLoop {
 
     public WhileStatement(Expression test, Statement body, SourceLocation location) {
-        super(location);
-        this.test = test;
-        this.body = body;
+        super(test, body, location);
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = test != null && test.containsAwait();
-            if (!awaitInside && body != null && body.containsAwait()) {
-                awaitInside = true;
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = test != null && test.containsYield();
-            if (!yieldInside && body != null && body.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
-    }
-
-    public Statement getBody() {
-        return body;
-    }
-
-    public Expression getTest() {
-        return test;
-    }
-
-    @Override
-    public List<VariableDeclarator> getVarDeclarators() {
-        if (varDeclarators == null) {
-            varDeclarators = body != null ? body.getVarDeclarators() : List.of();
-        }
-        return varDeclarators;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(getTest()) || kind.in(getBody());
     }
 
 }

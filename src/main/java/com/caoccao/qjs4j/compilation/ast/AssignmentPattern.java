@@ -32,33 +32,13 @@ public final class AssignmentPattern extends Pattern {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = left != null && left.containsAwait();
-            if (!awaitInside && right != null && right.containsAwait()) {
-                awaitInside = true;
-            }
-        }
-        return awaitInside;
+    protected List<String> computeBoundNames() {
+        return left == null ? List.of() : left.getBoundNames();
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = left != null && left.containsYield();
-            if (!yieldInside && right != null && right.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
-    }
-
-    @Override
-    public List<String> getBoundNames() {
-        if (boundNames == null) {
-            boundNames = left == null ? List.of() : left.getBoundNames();
-        }
-        return boundNames;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(left) || kind.in(right);
     }
 
     public Pattern getLeft() {

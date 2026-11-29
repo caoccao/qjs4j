@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSSymbol;
-import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.Opcode;
 
@@ -26,97 +24,63 @@ import com.caoccao.qjs4j.vm.Opcode;
  * Compiles assignment targets (destructuring assignment LHS) into bytecode. Dispatches to dedicated compilers for
  * Identifier, MemberExpression, ArrayExpression, and ObjectExpression targets.
  */
-final class ExpressionDestructuringAssignmentCompiler extends AstNodeCompiler<Expression> {
+final class ExpressionDestructuringAssignmentCompiler {
 
-    ExpressionDestructuringAssignmentCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+    private ExpressionDestructuringAssignmentCompiler() {
     }
 
-    @Override
-    void compile(Expression target) {
+    static void compile(CompilerContext compilerContext, Expression target) {
         // Stack: [value]
         // Assign value to target and pop value from stack
         if (target instanceof Identifier id) {
-            compilerContext.identifierDestructuringAssignmentCompiler.compile(id);
+            IdentifierDestructuringAssignmentCompiler.compile(compilerContext, id);
         } else if (target instanceof MemberExpression memberExpr) {
-            compilerContext.memberExpressionDestructuringAssignmentCompiler.compile(memberExpr);
+            MemberReferenceCompiler.assignDestructured(compilerContext, memberExpr);
         } else if (target instanceof ArrayExpression nestedArray) {
-            compilerContext.arrayExpressionDestructuringAssignmentCompiler.compile(nestedArray);
+            ArrayDestructuringCompiler.compile(compilerContext, nestedArray);
         } else if (target instanceof ObjectExpression nestedObj) {
-            compilerContext.objectExpressionDestructuringAssignmentCompiler.compile(nestedObj);
+            ObjectExpressionDestructuringAssignmentCompiler.compile(compilerContext, nestedObj);
         } else {
             throw new JSSyntaxErrorException("Invalid destructuring assignment target", target.getLocation());
         }
     }
 
-    void compileFromPreEvaluated(Expression element, int depth) {
+    static void compileFromPreEvaluated(CompilerContext compilerContext, Expression element, int depth) {
+        Expression target = element;
+        if (element instanceof AssignmentExpression assignment
+                && assignment.getOperator() == AssignmentOperator.ASSIGN) {
+            target = assignment.getLeft();
+            PatternCompiler.emitDefaultValue(compilerContext, target instanceof Identifier id ? id.getName() : null,
+                    assignment.getRight());
+        }
         if (depth == 0) {
-            compileWithDefaultValue(element);
-            return;
-        }
-        // Handle default values first
-        Expression target;
-        if (element instanceof AssignmentExpression assignExpr
-                && assignExpr.getOperator() == AssignmentOperator.ASSIGN) {
-            compilerContext.emitter.emitOpcode(Opcode.DUP);
-            compilerContext.emitter.emitOpcode(Opcode.IS_UNDEFINED);
-            int jumpNotUndefined = compilerContext.emitter.emitJump(Opcode.IF_FALSE);
-            compilerContext.emitter.emitOpcode(Opcode.DROP);
-            compilerContext.expressionCompiler.compile(assignExpr.getRight());
-            if (assignExpr.getLeft() instanceof Identifier targetId && assignExpr.getRight().isAnonymousFunction()) {
-                compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, targetId.getName());
-            }
-            compilerContext.emitter.patchJump(jumpNotUndefined, compilerContext.emitter.currentOffset());
-            target = assignExpr.getLeft();
-        } else {
-            target = element;
-        }
-        // Now assign using the pre-evaluated references
-        // Stack: [pre-eval-values...] value
-        if (target instanceof MemberExpression memberExpr) {
-            if (memberExpr.getObject().isSuperIdentifier()) {
-                compilerContext.emitter.emitOpcode(Opcode.PUT_SUPER_VALUE);
-                compilerContext.emitter.emitOpcode(Opcode.DROP);
-            } else if (memberExpr.isComputed()) {
-                compilerContext.emitter.emitOpcode(Opcode.PUT_ARRAY_EL);
-                compilerContext.emitter.emitOpcode(Opcode.DROP);
-            } else if (memberExpr.getProperty() instanceof PrivateIdentifier privateIdentifier) {
-                String fieldName = privateIdentifier.getName();
-                JSSymbol privateSymbol = compilerContext.privateSymbols != null
-                        ? compilerContext.privateSymbols.get(fieldName)
-                        : null;
-                if (privateSymbol == null) {
-                    throw new JSCompilerException("undefined private field '#" + fieldName + "'", privateIdentifier);
-                }
-                compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, privateSymbol);
-                compilerContext.emitter.emitOpcode(Opcode.PUT_PRIVATE_FIELD);
-                compilerContext.emitter.emitOpcode(Opcode.DROP);
-            } else if (memberExpr.getProperty() instanceof Identifier propId) {
-                compilerContext.emitter.emitOpcode(Opcode.SWAP);
-                compilerContext.emitter.emitOpcodeAtom(Opcode.PUT_FIELD, propId.getName());
-                compilerContext.emitter.emitOpcode(Opcode.DROP);
-            }
+            compile(compilerContext, target);
+        } else if (target instanceof MemberExpression member) {
+            MemberReferenceCompiler.store(compilerContext, member, true);
         }
     }
 
-    private void compileWithDefaultValue(Expression element) {
-        // Stack: [value]
-        if (element instanceof AssignmentExpression assignExpr
-                && assignExpr.getOperator() == AssignmentOperator.ASSIGN) {
-            // Default value: check if value is undefined
-            compilerContext.emitter.emitOpcode(Opcode.DUP);
-            compilerContext.emitter.emitOpcode(Opcode.IS_UNDEFINED);
-            int jumpNotUndefined = compilerContext.emitter.emitJump(Opcode.IF_FALSE);
-            compilerContext.emitter.emitOpcode(Opcode.DROP);
-            compilerContext.expressionCompiler.compile(assignExpr.getRight());
-            // Set function name for anonymous function definitions
-            if (assignExpr.getLeft() instanceof Identifier targetId && assignExpr.getRight().isAnonymousFunction()) {
-                compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, targetId.getName());
-            }
-            compilerContext.emitter.patchJump(jumpNotUndefined, compilerContext.emitter.currentOffset());
-            compile(assignExpr.getLeft());
-        } else {
-            compile(element);
+    static void compileIterationTarget(CompilerContext compilerContext, Expression leftExpression) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        if (leftExpression instanceof CallExpression) {
+            emitter.emitOpcode(Opcode.DROP);
+            compilerContext.compileExpression(leftExpression);
+            emitter.emitOpcode(Opcode.DROP);
+            emitter.emitThrowError("invalid assignment left-hand side", 5);
+            return;
         }
+        compile(compilerContext, leftExpression);
+    }
+
+    /** Return the reference depth below a destructured value before stepping its iterator or reading its property. */
+    static int prepare(CompilerContext ctx, Expression element) {
+        Expression target = element;
+        if (element instanceof AssignmentExpression assignment
+                && assignment.getOperator() == AssignmentOperator.ASSIGN) {
+            target = assignment.getLeft();
+        }
+        return target instanceof MemberExpression member && !member.isOptional()
+                ? MemberReferenceCompiler.prepare(ctx, member)
+                : 0;
     }
 }

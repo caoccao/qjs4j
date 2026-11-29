@@ -23,21 +23,20 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-final class ProgramCompiler extends AstNodeCompiler<Program> {
-    ProgramCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class ProgramCompiler {
+    private ProgramCompiler() {
     }
 
-    @Override
-    void compile(Program program) {
+    static void compile(CompilerContext compilerContext, Program program) {
         if (program.isModule()) {
-            compileModule(program);
+            compileModule(compilerContext, program);
         } else {
-            compileScript(program);
+            compileScript(compilerContext, program);
         }
     }
 
-    private void compileModule(Program program) {
+    private static void compileModule(CompilerContext compilerContext, Program program) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         compilerContext.inGlobalScope = false;
         compilerContext.isGlobalProgram = false;
         compilerContext.strictMode = true;
@@ -52,7 +51,7 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
                 String className = classDeclaration.getId().getName();
                 if (compilerContext.scopeManager.currentScope().getLocal(className) == null) {
                     int localIndex = compilerContext.scopeManager.currentScope().declareLocal(className);
-                    compilerContext.emitter.emitOpcodeU16(Opcode.SET_LOC_UNINITIALIZED, localIndex);
+                    emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
                 }
                 // ES2024: Class declarations in modules create let-like bindings (mutable),
                 // not const-like. Do NOT call markConstLocal here.
@@ -61,37 +60,19 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
             }
             if (statement instanceof VariableDeclaration variableDeclaration) {
                 if (variableDeclaration.getKind() == VariableKind.VAR) {
-                    for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-                        compilerContext.compilerAnalysis.collectPatternBindingNames(declarator.getId(),
-                                hoistedVarNames);
-                    }
+                    variableDeclaration.collectBoundNames(hoistedVarNames);
                 } else {
-                    Set<String> lexicalNames = new HashSet<>();
-                    for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-                        compilerContext.compilerAnalysis.collectPatternBindingNames(declarator.getId(), lexicalNames);
-                    }
-                    for (String lexicalName : lexicalNames) {
-                        if (compilerContext.scopeManager.currentScope().getLocal(lexicalName) == null) {
-                            int localIndex = compilerContext.scopeManager.currentScope().declareLocal(lexicalName);
-                            compilerContext.emitter.emitOpcodeU16(Opcode.SET_LOC_UNINITIALIZED, localIndex);
-                        }
-                        if (variableDeclaration.getKind() == VariableKind.CONST
-                                || variableDeclaration.getKind() == VariableKind.USING
-                                || variableDeclaration.getKind() == VariableKind.AWAIT_USING) {
-                            compilerContext.scopeManager.currentScope().markConstLocal(lexicalName);
-                        }
-                        compilerContext.tdzLocals.add(lexicalName);
-                    }
+                    declareLexicals(compilerContext, variableDeclaration, true);
                 }
                 continue;
             }
             FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
             if (functionDeclaration != null && functionDeclaration.getId() != null) {
                 hoistedFunctionNames.add(functionDeclaration.getId().getName());
-                compilerContext.functionDeclarationCompiler.compile(functionDeclaration);
+                FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
                 continue;
             }
-            compilerContext.compilerAnalysis.collectVarNamesFromStatement(statement, hoistedVarNames);
+            CompilerAnalysis.collectVarNamesFromStatement(statement, hoistedVarNames);
         }
 
         for (String variableName : hoistedVarNames) {
@@ -100,8 +81,7 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
             }
             if (compilerContext.scopeManager.currentScope().getLocal(variableName) == null) {
                 int localIndex = compilerContext.scopeManager.currentScope().declareLocal(variableName);
-                compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-                compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, localIndex);
+                emitter.emitUndefinedLocal(localIndex);
             }
         }
 
@@ -125,26 +105,18 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
                 lastProducesValue = true;
             }
             compilerContext.isLastInProgram = isLast;
-            compilerContext.statementCompiler.compile(statement);
+            compilerContext.compileStatement(statement);
         }
 
         if (!lastProducesValue) {
-            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
+            emitter.emitOpcode(Opcode.UNDEFINED);
         }
 
-        int programResultLocalIndex = compilerContext.scopeManager.currentScope()
-                .declareLocal("#program_result_" + compilerContext.emitter.currentOffset());
-        compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, programResultLocalIndex);
-        compilerContext.emitHelpers.emitCurrentScopeUsingDisposal();
-        compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, programResultLocalIndex);
-        compilerContext.emitter.emitOpcode(Opcode.RETURN);
-
-        int localCount = compilerContext.scopeManager.currentScope().getLocalCount();
-        compilerContext.scopeManager.updateMaxLocalCount(localCount);
-        compilerContext.inGlobalScope = false;
+        finishProgram(compilerContext);
     }
 
-    private void compileScript(Program program) {
+    private static void compileScript(CompilerContext compilerContext, Program program) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         compilerContext.strictMode = program.isStrict(); // Set strict mode from program directive
         boolean useLocalProgramScope = compilerContext.predeclareProgramLexicalsAsLocals && compilerContext.strictMode;
         compilerContext.inGlobalScope = !useLocalProgramScope;
@@ -162,38 +134,22 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
             if (stmt instanceof ClassDeclaration classDecl && classDecl.getId() != null) {
                 String className = classDecl.getId().getName();
                 int localIndex = compilerContext.scopeManager.currentScope().declareLocal(className);
-                compilerContext.emitter.emitOpcodeU16(Opcode.SET_LOC_UNINITIALIZED, localIndex);
+                emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
                 compilerContext.tdzLocals.add(className);
                 compilerContext.nonDeletableGlobalBindings.add(className);
             } else if (stmt instanceof VariableDeclaration variableDeclaration) {
                 if (compilerContext.predeclareProgramLexicalsAsLocals
                         && variableDeclaration.getKind() != VariableKind.VAR) {
-                    Set<String> lexicalNames = new HashSet<>();
-                    for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-                        compilerContext.compilerAnalysis.collectPatternBindingNames(declarator.getId(), lexicalNames);
-                    }
-                    for (String lexicalName : lexicalNames) {
-                        int localIndex = compilerContext.scopeManager.currentScope().declareLocal(lexicalName);
-                        if (variableDeclaration.getKind() == VariableKind.CONST
-                                || variableDeclaration.getKind() == VariableKind.USING
-                                || variableDeclaration.getKind() == VariableKind.AWAIT_USING) {
-                            compilerContext.scopeManager.currentScope().markConstLocal(lexicalName);
-                        }
-                        compilerContext.emitter.emitOpcodeU16(Opcode.SET_LOC_UNINITIALIZED, localIndex);
-                        compilerContext.tdzLocals.add(lexicalName);
-                    }
+                    declareLexicals(compilerContext, variableDeclaration, false);
                 }
                 // Script/global var bindings are non-deletable. Direct eval var/function
                 // bindings are handled dynamically in JSGlobalObject.eval().
                 if (!compilerContext.evalMode) {
-                    for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-                        compilerContext.compilerAnalysis.collectPatternBindingNames(declarator.getId(),
-                                compilerContext.nonDeletableGlobalBindings);
-                    }
+                    variableDeclaration.collectBoundNames(compilerContext.nonDeletableGlobalBindings);
                 }
                 // Collect var names for hoisting
                 if (variableDeclaration.getKind() == VariableKind.VAR) {
-                    compilerContext.compilerAnalysis.collectVarNamesFromStatement(stmt, varNames);
+                    CompilerAnalysis.collectVarNamesFromStatement(stmt, varNames);
                 }
             } else {
                 FunctionDeclaration funcDecl = stmt.unwrapLabeledFunctionDeclaration();
@@ -205,11 +161,11 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
                         }
                     }
                     if (!deferFunctionHoistingUntilAfterVarLocals) {
-                        compilerContext.functionDeclarationCompiler.compile(funcDecl);
+                        FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
                     }
                 } else {
                     // Collect var names from other statements (for, try, if, etc.)
-                    compilerContext.compilerAnalysis.collectVarNamesFromStatement(stmt, varNames);
+                    CompilerAnalysis.collectVarNamesFromStatement(stmt, varNames);
                 }
             }
         }
@@ -224,10 +180,9 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
                     if (localIndex == null) {
                         localIndex = compilerContext.scopeManager.currentScope().declareLocal(varName);
                     }
-                    compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-                    compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, localIndex);
+                    emitter.emitUndefinedLocal(localIndex);
                 } else {
-                    compilerContext.emitHelpers.emitConditionalVarInit(varName);
+                    compilerContext.emitter.emitConditionalVarInit(varName);
                 }
             }
         }
@@ -236,7 +191,7 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
             for (Statement statement : body) {
                 FunctionDeclaration deferredFuncDecl = statement.unwrapLabeledFunctionDeclaration();
                 if (deferredFuncDecl != null) {
-                    compilerContext.functionDeclarationCompiler.compile(deferredFuncDecl);
+                    FunctionDeclarationCompiler.compile(compilerContext, deferredFuncDecl);
                 }
             }
         }
@@ -247,18 +202,17 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
 
         // Phase 1.5: Annex B.3.3.3 - create var bindings for function declarations
         // nested inside blocks, if-statements, catch clauses, etc.
-        compilerContext.compilerAnalysis.scanAnnexBFunctions(body, declaredFuncVarNames);
+        CompilerAnalysis.scanAnnexBFunctions(compilerContext, body, declaredFuncVarNames);
 
         {
             // Scripts and eval share ECMAScript statement completion semantics.
             if (!body.isEmpty()) {
-                compilerContext.emitter.emitSourcePosition(body.get(0).getLocation());
+                emitter.emitSourcePosition(body.get(0).getLocation());
             }
             // Every expression statement stores its result here (like QuickJS's eval_ret_idx).
             int evalRetLocalIndex = compilerContext.scopeManager.currentScope().declareLocal("#eval_ret");
             compilerContext.evalReturnLocalIndex = evalRetLocalIndex;
-            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, evalRetLocalIndex);
+            emitter.emitUndefinedLocal(evalRetLocalIndex);
 
             // Phase 2: Compile all non-FunctionDeclaration statements in source order.
             for (int i = 0; i < body.size(); i++) {
@@ -266,21 +220,38 @@ final class ProgramCompiler extends AstNodeCompiler<Program> {
                 if (stmt.unwrapLabeledFunctionDeclaration() != null) {
                     continue; // Already hoisted in Phase 1
                 }
-                compilerContext.statementCompiler.compile(stmt);
+                compilerContext.compileStatement(stmt);
             }
 
             compilerContext.evalReturnLocalIndex = -1;
 
-            compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, evalRetLocalIndex);
-            int programResultLocalIndex = compilerContext.scopeManager.currentScope()
-                    .declareLocal("#program_result_" + compilerContext.emitter.currentOffset());
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, programResultLocalIndex);
-            compilerContext.emitHelpers.emitCurrentScopeUsingDisposal();
-            compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, programResultLocalIndex);
+            emitter.emitGetLocal(evalRetLocalIndex);
         }
+        finishProgram(compilerContext);
+    }
 
-        // Return the value on top of stack
-        compilerContext.emitter.emitOpcode(Opcode.RETURN);
+    private static void declareLexicals(CompilerContext compilerContext, VariableDeclaration declaration,
+            boolean onlyInitializeNew) {
+        CompilerScope scope = compilerContext.scopeManager.currentScope();
+        Set<String> names = new HashSet<>();
+        declaration.collectBoundNames(names);
+        for (String name : names) {
+            if (!onlyInitializeNew || scope.getLocal(name) == null) {
+                compilerContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, scope.declareLocal(name));
+            }
+            if (declaration.getKind().isImmutable()) {
+                scope.markConstLocal(name);
+            }
+            compilerContext.tdzLocals.add(name);
+        }
+    }
+
+    private static void finishProgram(CompilerContext compilerContext) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        int programResultLocalIndex = compilerContext.storeTemporary("#program_result_");
+        UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
+        emitter.emitGetLocal(programResultLocalIndex);
+        emitter.emitOpcode(Opcode.RETURN);
 
         int localCount = compilerContext.scopeManager.currentScope().getLocalCount();
         compilerContext.scopeManager.updateMaxLocalCount(localCount);

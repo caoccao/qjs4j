@@ -27,6 +27,12 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
+    void testArrowDefaultArgument() {
+        assertIntegerWithJavet("var f = (x = 42) => x; f(10);", "var f = (x = 42) => x; f();",
+                "var f = (x = 42) => x; f(undefined);");
+    }
+
+    @Test
     public void testArrowDefaultExpression() {
         assertIntegerWithJavet("var f = (x = 2 * 3 + 1) => x; f();");
     }
@@ -66,28 +72,27 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
-    public void testArrowMultipleParamsDefaultNotUsed() {
-        assertIntegerWithJavet("var f = (x, y = 100) => x + y; f(1, 200);");
+    void testArrowSecondDefaultArgument() {
+        assertIntegerWithJavet("var f = (x, y = 100) => x + y; f(1, 200);", "var f = (x, y = 100) => x + y; f(1);");
     }
 
     @Test
-    public void testArrowMultipleParamsWithDefault() {
-        assertIntegerWithJavet("var f = (x, y = 100) => x + y; f(1);");
+    void testDeclarationDefaultArgument() {
+        assertIntegerWithJavet("function f(x = 42) { return x; } f(0);", "function f(x = 42) { return x; } f(10);",
+                "function f(x = 42) { return x; } f();", "function f(x = 42) { return x; } f(undefined);");
     }
 
     @Test
-    public void testArrowSingleParamDefaultNotUsed() {
-        assertIntegerWithJavet("var f = (x = 42) => x; f(10);");
+    void testDeclarationMultipleDefaults() {
+        assertIntegerWithJavet("function f(x = 10, y = 20) { return x + y; } f();",
+                "function f(x = 10, y = 20) { return x + y; } f(5, 15);",
+                "function f(x = 10, y = 20) { return x + y; } f(5);");
     }
 
     @Test
-    public void testArrowSingleParamDefaultUsed() {
-        assertIntegerWithJavet("var f = (x = 42) => x; f();");
-    }
-
-    @Test
-    public void testArrowSingleParamDefaultWithUndefined() {
-        assertIntegerWithJavet("var f = (x = 42) => x; f(undefined);");
+    void testDeclarationSecondDefaultArgument() {
+        assertIntegerWithJavet("function f(x, y = 100) { return y; } f(1);",
+                "function f(x, y = 100) { return y; } f(1, 200);");
     }
 
     @Test
@@ -110,13 +115,14 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
-    public void testDefaultWithTrailingComma() {
-        assertIntegerWithJavet("function f(x = 42,) { return x; } f();");
+    void testDefaultWithTrailingComma() {
+        assertIntegerWithJavet("function f(x = 42,) { return x; } f();", "function f(x = 42,) { return x; } f(10);");
     }
 
     @Test
-    public void testDefaultWithTrailingCommaNotUsed() {
-        assertIntegerWithJavet("function f(x = 42,) { return x; } f(10);");
+    void testExpressionDefaultArgument() {
+        assertIntegerWithJavet("var f = function(x = 42) { return x; }; f(10);",
+                "var f = function(x = 42) { return x; }; f();");
     }
 
     @Test
@@ -179,16 +185,6 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
-    public void testFunctionDeclarationDefaultNotTriggeredByZero() {
-        assertIntegerWithJavet("function f(x = 42) { return x; } f(0);");
-    }
-
-    @Test
-    public void testFunctionDeclarationDefaultNotUsed() {
-        assertIntegerWithJavet("function f(x = 42) { return x; } f(10);");
-    }
-
-    @Test
     public void testFunctionDeclarationDefaultReferencesEarlierParam() {
         assertIntegerWithJavet("function f(x, y = x * 2) { return y; } f(5);");
     }
@@ -196,11 +192,6 @@ public class DefaultParameterTest extends BaseJavetTest {
     @Test
     public void testFunctionDeclarationDefaultString() {
         assertStringWithJavet("function f(x = 'hello') { return x; } f();");
-    }
-
-    @Test
-    public void testFunctionDeclarationDefaultUsed() {
-        assertIntegerWithJavet("function f(x = 42) { return x; } f();");
     }
 
     @Test
@@ -242,56 +233,6 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
-    public void testFunctionDeclarationDefaultWithUndefined() {
-        assertIntegerWithJavet("function f(x = 42) { return x; } f(undefined);");
-    }
-
-    @Test
-    public void testFunctionDeclarationMixedDefaultAndNonDefault() {
-        assertIntegerWithJavet("function f(a, b = 10, c = 20) { return a + b + c; } f(1);");
-    }
-
-    @Test
-    public void testFunctionDeclarationMixedDefaultPartial() {
-        assertIntegerWithJavet("function f(a, b = 10, c = 20) { return a + b + c; } f(1, 2);");
-    }
-
-    @Test
-    public void testFunctionDeclarationMultipleDefaults() {
-        assertIntegerWithJavet("function f(x = 10, y = 20) { return x + y; } f();");
-    }
-
-    @Test
-    public void testFunctionDeclarationMultipleDefaultsNoneUsed() {
-        assertIntegerWithJavet("function f(x = 10, y = 20) { return x + y; } f(5, 15);");
-    }
-
-    @Test
-    public void testFunctionDeclarationMultipleDefaultsPartial() {
-        assertIntegerWithJavet("function f(x = 10, y = 20) { return x + y; } f(5);");
-    }
-
-    @Test
-    public void testFunctionDeclarationSecondParamDefault() {
-        assertIntegerWithJavet("function f(x, y = 100) { return y; } f(1);");
-    }
-
-    @Test
-    public void testFunctionDeclarationSecondParamDefaultNotUsed() {
-        assertIntegerWithJavet("function f(x, y = 100) { return y; } f(1, 200);");
-    }
-
-    @Test
-    public void testFunctionExpressionDefaultNotUsed() {
-        assertIntegerWithJavet("var f = function(x = 42) { return x; }; f(10);");
-    }
-
-    @Test
-    public void testFunctionExpressionDefaultUsed() {
-        assertIntegerWithJavet("var f = function(x = 42) { return x; }; f();");
-    }
-
-    @Test
     public void testFunctionExpressionLength() {
         assertIntegerWithJavet("var f = function(x = 1, y = 2, z) { return z; }; f.length;");
     }
@@ -307,28 +248,10 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
-    public void testFunctionLengthAllDefaults() {
-        assertIntegerWithJavet("function f(x = 1, y = 2) {} f.length;");
-    }
-
-    @Test
-    public void testFunctionLengthMixedDefaultsMiddle() {
-        assertIntegerWithJavet("function f(a, b = 10, c) {} f.length;");
-    }
-
-    @Test
-    public void testFunctionLengthNoDefaults() {
-        assertIntegerWithJavet("function f(x, y) {} f.length;");
-    }
-
-    @Test
-    public void testFunctionLengthWithOneDefault() {
-        assertIntegerWithJavet("function f(x = 42) {} f.length;");
-    }
-
-    @Test
-    public void testFunctionLengthWithSecondDefault() {
-        assertIntegerWithJavet("function f(x, y = 10) {} f.length;");
+    void testFunctionLength() {
+        assertIntegerWithJavet("function f(x = 1, y = 2) {} f.length;", "function f(a, b = 10, c) {} f.length;",
+                "function f(x, y) {} f.length;", "function f(x = 42) {} f.length;",
+                "function f(x, y = 10) {} f.length;");
     }
 
     @Test
@@ -347,6 +270,12 @@ public class DefaultParameterTest extends BaseJavetTest {
                     add(x, y = 10) { return x + y; }
                 };
                 obj.add(5, 20);""");
+    }
+
+    @Test
+    void testMixedDefaultArguments() {
+        assertIntegerWithJavet("function f(a, b = 10, c = 20) { return a + b + c; } f(1);",
+                "function f(a, b = 10, c = 20) { return a + b + c; } f(1, 2);");
     }
 
     @Test

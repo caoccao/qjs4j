@@ -17,17 +17,25 @@
 package com.caoccao.qjs4j.core.temporal;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalEra;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalMonths;
+import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
+import com.caoccao.qjs4j.core.temporal.format.TemporalDisplayCalendar;
+import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.math.BigInteger;
-import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.chrono.HijrahChronology;
+import java.time.temporal.ChronoField;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
  * Shared utilities for Temporal types.
@@ -40,6 +48,8 @@ public final class TemporalUtils {
     private static final LocalDateTime MINIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(-271821, 4, 20, 0, 0, 0, 0);
     private static final BigInteger NS_MAX_INSTANT = new BigInteger("8640000000000000000000");
     private static final BigInteger NS_MIN_INSTANT = new BigInteger("-8640000000000000000000");
+
+    private static final PropertyKey TEMPORAL = PropertyKey.fromString("Temporal");
 
     private TemporalUtils() {
     }
@@ -55,6 +65,13 @@ public final class TemporalUtils {
         return 365L * (yearValue - 1L) + Math.floorDiv(yearValue, 4L) + 30L * (monthValue - 1L) + (dayValue - 1L);
     }
 
+    public static TemporalCalendarId calendarArgument(JSContext context, JSValue[] args, int index) {
+        JSValue value = JSValue.argumentOrUndefined(args, index);
+        return value instanceof JSUndefined
+                ? TemporalCalendarId.ISO8601
+                : TemporalCalendarId.createFromCalendarString(context, value);
+    }
+
     /**
      * Generic receiver type check for Temporal prototype methods. Returns the cast value, or null after throwing
      * TypeError.
@@ -63,11 +80,21 @@ public final class TemporalUtils {
     public static <T> T checkReceiver(JSContext context, JSValue thisArg, Class<T> expectedType, String typeName,
             String methodName) {
         if (!expectedType.isInstance(thisArg)) {
-            context.throwTypeError(
+            return context.rejectTypeError(
                     "Method " + typeName + ".prototype." + methodName + " called on incompatible receiver");
-            return null;
         }
         return (T) thisArg;
+    }
+
+    public static long epochMilliseconds(BigInteger epochNanoseconds) {
+        BigInteger[] parts = epochNanoseconds.divideAndRemainder(TemporalConstants.BI_MILLISECOND_NANOSECONDS);
+        long milliseconds = parts[0].longValue();
+        return parts[1].signum() < 0 ? milliseconds - 1 : milliseconds;
+    }
+
+    /** String conversions parse the input before consulting the overflow option. */
+    public static JSValue finishStringConversion(JSContext context, JSValue parsed, JSValue options) {
+        return !context.hasPendingException() && validateOverflow(context, options) ? parsed : JSUndefined.INSTANCE;
     }
 
     public static String firstCalendarAnnotation(String text) {
@@ -105,22 +132,7 @@ public final class TemporalUtils {
      * Gets a calendar name display option from options. Returns "auto", "always", "never", or "critical".
      */
     public static String getCalendarNameOption(JSContext context, JSValue options) {
-        if (options instanceof JSUndefined || options == null) {
-            return "auto";
-        }
-        if (!(options instanceof JSObject optionsObj)) {
-            context.throwTypeError("Temporal error: Option must be object: options.");
-            return null;
-        }
-        String calendarNameOption = getStringOption(context, optionsObj, "calendarName", "auto");
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (TemporalDisplayCalendar.fromString(calendarNameOption) == null) {
-            context.throwRangeError("Temporal error: Invalid calendarName option: " + calendarNameOption);
-            return null;
-        }
-        return calendarNameOption;
+        return getEnumOption(context, options, "calendarName", "auto", TemporalDisplayCalendar::fromString, true);
     }
 
     public static long getCalendarYearCacheKey(TemporalCalendarId calendarId, int calendarYear) {
@@ -147,6 +159,31 @@ public final class TemporalUtils {
         return ((long) calendarKey << 32) | (normalizedYear & 0xFFFF_FFFFL);
     }
 
+    /** Read an optional string-valued Temporal option and validate its canonical spelling. */
+    public static String getEnumOption(JSContext context, JSValue options, String name, String fallback,
+            Function<String, ?> parse) {
+        return getEnumOption(context, options, name, fallback, parse, false);
+    }
+
+    private static String getEnumOption(JSContext context, JSValue options, String name, String fallback,
+            Function<String, ?> parse, boolean includeInvalidValue) {
+        if (JSTypeChecking.isUndefinedOrMissing(options)) {
+            return fallback;
+        }
+        if (!(options instanceof JSObject object)) {
+            return TemporalError.INVALID_OPTIONS.reject(context);
+        }
+        String value = getStringOption(context, object, name, fallback);
+        if (context.hasPendingException() || (value == null && !includeInvalidValue)) {
+            return null;
+        }
+        if (parse.apply(value) == null) {
+            return context.rejectRangeError(
+                    "Temporal error: Invalid " + name + " option" + (includeInvalidValue ? ": " + value : "."));
+        }
+        return value;
+    }
+
     /**
      * Gets an integer field from a JSObject, returning the default if undefined.
      */
@@ -155,51 +192,59 @@ public final class TemporalUtils {
         if (context.hasPendingException()) {
             return Integer.MIN_VALUE;
         }
-        if (value instanceof JSUndefined || value == null) {
+        if (JSTypeChecking.isUndefinedOrMissing(value)) {
             return defaultValue;
         }
-        double numericValue = JSTypeConversions.toNumber(context, value).value();
-        if (context.hasPendingException()) {
-            return Integer.MIN_VALUE;
+        return toIntegerThrowOnInfinity(context, value);
+    }
+
+    public static Integer getOptionalIntegerField(JSContext context, JSObject fields, String name) {
+        return getOptionalIntegerFieldByKey(context, fields, PropertyKey.fromString(name));
+    }
+
+    public static Integer getOptionalIntegerFieldByKey(JSContext context, JSObject fields, PropertyKey name) {
+        JSValue value = fields.get(name);
+        if (context.hasPendingException() || JSTypeChecking.isUndefinedOrMissing(value)) {
+            return null;
         }
-        if (!Double.isFinite(numericValue)) {
-            context.throwRangeError("Temporal error: Expected finite integer.");
-            return Integer.MIN_VALUE;
-        }
-        return (int) numericValue;
+        int integer = toIntegerThrowOnInfinity(context, value);
+        return context.hasPendingException() ? null : integer;
     }
 
     /**
      * Gets the overflow option from an options object. Returns "constrain" or "reject".
      */
     public static String getOverflowOption(JSContext context, JSValue options) {
-        if (options instanceof JSUndefined || options == null) {
-            return "constrain";
-        }
-        if (!(options instanceof JSObject optionsObj)) {
-            context.throwTypeError("Temporal error: Option must be object: options.");
-            return null;
-        }
-        String overflow = getStringOption(context, optionsObj, "overflow", "constrain");
+        return getEnumOption(context, options, "overflow", "constrain", TemporalOverflow::fromString, true);
+    }
+
+    public static long getRoundingIncrementOption(JSContext context, JSObject optionsObject,
+            String invalidOptionMessage) {
+        long integerOptionValue = readRoundingIncrement(context, optionsObject, invalidOptionMessage);
         if (context.hasPendingException()) {
-            return null;
+            return Long.MIN_VALUE;
         }
-        if (TemporalOverflow.fromString(overflow) == null) {
-            context.throwRangeError("Temporal error: Invalid overflow option: " + overflow);
-            return null;
+        if (integerOptionValue < 1L || integerOptionValue > TemporalConstants.MAX_ROUNDING_INCREMENT) {
+            context.throwRangeError(invalidOptionMessage);
+            return Long.MIN_VALUE;
         }
-        return overflow;
+        return integerOptionValue;
     }
 
     /**
      * Gets a string option from an options object.
      */
     public static String getStringOption(JSContext context, JSObject options, String optionKey, String defaultValue) {
-        JSValue value = options.get(PropertyKey.fromString(optionKey));
+        return getStringOptionByKey(context, options, PropertyKey.fromString(optionKey), defaultValue);
+    }
+
+    public static String getStringOptionByKey(JSContext context, JSObject options, PropertyKey optionKey,
+            String defaultValue) {
+        JSValue value = options.get(optionKey);
         if (context.hasPendingException()) {
             return null;
         }
-        if (value instanceof JSUndefined || value == null) {
+        if (JSTypeChecking.isUndefinedOrMissing(value)) {
             return defaultValue;
         }
         JSString stringValue = JSTypeConversions.toString(context, value);
@@ -210,9 +255,14 @@ public final class TemporalUtils {
     }
 
     public static JSObject getTemporalPrototype(JSContext context, String typeName) {
-        JSValue temporal = context.getGlobalObject().get(PropertyKey.fromString("Temporal"));
+        return getTemporalPrototypeByKey(context, PropertyKey.fromString(typeName));
+    }
+
+    /** Look up the constructor and prototype in the active realm, including any accessor calls. */
+    public static JSObject getTemporalPrototypeByKey(JSContext context, PropertyKey type) {
+        JSValue temporal = context.getGlobalObject().get(TEMPORAL);
         if (temporal instanceof JSObject temporalObject) {
-            JSValue constructor = temporalObject.get(PropertyKey.fromString(typeName));
+            JSValue constructor = temporalObject.get(type);
             if (constructor instanceof JSObject constructorObject) {
                 JSValue prototype = constructorObject.get(PropertyKey.PROTOTYPE);
                 if (prototype instanceof JSObject prototypeObject) {
@@ -302,13 +352,8 @@ public final class TemporalUtils {
         return signCharacter == '+' || signCharacter == '-' || signCharacter == '\u2212';
     }
 
-    static boolean isUnsupportedUmalquraYear(int islamicYear) {
-        try {
-            HijrahChronology.INSTANCE.date(islamicYear, 1, 1);
-            return false;
-        } catch (DateTimeException dateTimeException) {
-            return true;
-        }
+    public static boolean isUnsupportedUmalquraYear(int islamicYear) {
+        return !HijrahChronology.INSTANCE.range(ChronoField.YEAR).isValidValue(islamicYear);
     }
 
     public static boolean isValidEpochNanoseconds(BigInteger epochNanoseconds) {
@@ -341,6 +386,20 @@ public final class TemporalUtils {
         return TemporalMonths.get(calendarId, calendarDateFields.year()).size();
     }
 
+    public static BigInteger nanosecondsBetween(JSContext context, LocalDateTime startDateTime,
+            BigInteger knownStartEpochNanoseconds, LocalDateTime endDateTime, BigInteger knownEndEpochNanoseconds,
+            TemporalRelativeToOption relativeToOption) {
+        if (relativeToOption == null || !relativeToOption.zoned()) {
+            return nanosecondsBetween(startDateTime, endDateTime);
+        }
+        BigInteger start = relativeToOption.epochNanosecondsAt(context, startDateTime, knownStartEpochNanoseconds);
+        if (context.hasPendingException() || start == null) {
+            return BigInteger.ZERO;
+        }
+        BigInteger end = relativeToOption.epochNanosecondsAt(context, endDateTime, knownEndEpochNanoseconds);
+        return context.hasPendingException() || end == null ? BigInteger.ZERO : end.subtract(start);
+    }
+
     public static BigInteger nanosecondsBetween(LocalDateTime startDateTime, LocalDateTime endDateTime) {
         BigInteger startSeconds = BigInteger.valueOf(startDateTime.toEpochSecond(ZoneOffset.UTC));
         BigInteger endSeconds = BigInteger.valueOf(endDateTime.toEpochSecond(ZoneOffset.UTC));
@@ -348,6 +407,20 @@ public final class TemporalUtils {
                 .multiply(TemporalConstants.BI_SECOND_NANOSECONDS);
         long nanosecondDifference = endDateTime.getNano() - startDateTime.getNano();
         return secondDifference.add(BigInteger.valueOf(nanosecondDifference));
+    }
+
+    /** Read an optional integer component of an ISO reference date. */
+    public static int optionalIntegerArgument(JSContext context, JSValue[] args, int index, int defaultValue) {
+        return index >= args.length || args[index] instanceof JSUndefined
+                ? defaultValue
+                : toIntegerThrowOnInfinity(context, args[index]);
+    }
+
+    /** An options bag whose overflow value has already been validated. */
+    public static JSObject overflowOptions(JSContext context, String overflow) {
+        JSObject options = new JSObject(context);
+        options.set(PropertyKey.fromString("overflow"), new JSString(overflow));
+        return options;
     }
 
     public static int parseOffsetSecondsFromTimeZoneId(String timeZoneId) {
@@ -395,6 +468,124 @@ public final class TemporalUtils {
             }
             cache.remove(oldestValue);
         }
+    }
+
+    /** Coerce roundingIncrement, leaving the unit-specific bounds check to the caller. */
+    public static long readRoundingIncrement(JSContext context, JSObject optionsObject, String invalidOptionMessage) {
+        JSValue optionValue = optionsObject.get(PropertyKey.ROUNDING_INCREMENT);
+        if (context.hasPendingException()) {
+            return Long.MIN_VALUE;
+        }
+        if (JSTypeChecking.isUndefinedOrMissing(optionValue)) {
+            return 1L;
+        }
+
+        JSNumber optionNumber = JSTypeConversions.toNumber(context, optionValue);
+        if (context.hasPendingException() || optionNumber == null) {
+            return Long.MIN_VALUE;
+        }
+
+        double numericOptionValue = optionNumber.value();
+        if (!Double.isFinite(numericOptionValue)) {
+            context.throwRangeError(invalidOptionMessage);
+            return Long.MIN_VALUE;
+        }
+
+        return (long) numericOptionValue;
+    }
+
+    public static TemporalCalendarId requireCalendarArgument(JSContext context, JSValue[] args) {
+        JSValue calendar = JSValue.argumentOrUndefined(args, 0);
+        if (JSTypeChecking.isUndefinedOrMissing(calendar)) {
+            return context.rejectTypeError("Temporal error: Calendar is required.");
+        }
+        return TemporalCalendarId.createFromCalendarValue(context, calendar);
+    }
+
+    public static boolean requireNewTarget(JSContext context, String type) {
+        if (context.getConstructorNewTarget() != null) {
+            return true;
+        }
+        context.throwTypeError("Method invoked on an object that is not Temporal." + type + ".");
+        return false;
+    }
+
+    private static JSObject requirePartialTemporalObject(JSContext context, JSObject fields, String errorMessage) {
+        if (fields instanceof JSTemporalPlainDate || fields instanceof JSTemporalPlainDateTime
+                || fields instanceof JSTemporalPlainMonthDay || fields instanceof JSTemporalPlainTime
+                || fields instanceof JSTemporalPlainYearMonth || fields instanceof JSTemporalZonedDateTime) {
+            return context.rejectTypeError(errorMessage);
+        }
+        JSValue calendar = fields.get(PropertyKey.CALENDAR);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (calendar != null && !(calendar instanceof JSUndefined)) {
+            return context.rejectTypeError(errorMessage);
+        }
+        JSValue timeZone = fields.get(PropertyKey.TIME_ZONE);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (timeZone != null && !(timeZone instanceof JSUndefined)) {
+            return context.rejectTypeError(errorMessage);
+        }
+        return fields;
+    }
+
+    /** Validate the partial object for a plain date or time's with() method, in observable property-read order. */
+    public static JSObject requirePartialTemporalObject(JSContext context, JSValue[] args, String errorMessage) {
+        if (args.length == 0 || !(args[0] instanceof JSObject fields)) {
+            return context.rejectTypeError(errorMessage);
+        }
+        return requirePartialTemporalObject(context, fields, errorMessage);
+    }
+
+    public static JSObject requirePartialZonedDateTime(JSContext context, JSValue[] args) {
+        if (args.length == 0 || !(args[0] instanceof JSObject fields)) {
+            return TemporalError.MISSING_PARTIAL_FIELDS.reject(context);
+        }
+        String invalid = "Temporal error: Invalid ZonedDateTime-like object.";
+        if (fields instanceof JSTemporalInstant || fields instanceof JSTemporalDuration) {
+            return context.rejectTypeError(invalid);
+        }
+        return requirePartialTemporalObject(context, fields, invalid);
+    }
+
+    /** Resolve the optional year and era fields after reading the calendar's other date fields. */
+    public static Integer resolveEraYear(JSContext context, JSObject fields, TemporalCalendarId calendar, Integer year,
+            String missingEraMessage) {
+        if (!calendar.hasEra()) {
+            return year;
+        }
+        String era = getStringOption(context, fields, "era", null);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        Integer eraYear = getOptionalIntegerField(context, fields, "eraYear");
+        if (context.hasPendingException()) {
+            return null;
+        }
+        return resolveEraYear(context, calendar, year, era, eraYear, missingEraMessage);
+    }
+
+    public static Integer resolveEraYear(JSContext context, TemporalCalendarId calendar, Integer year, String era,
+            Integer eraYear, String missingEraMessage) {
+        if ((era == null) != (eraYear == null)) {
+            return context.rejectTypeError(missingEraMessage);
+        }
+        if (era == null) {
+            return year;
+        }
+        TemporalEra canonicalEra = TemporalEra.createByCalendarId(context, calendar, era);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        int expectedYear = calendar.getEraYearFromEra(canonicalEra, eraYear);
+        if (year != null && year != expectedYear) {
+            return TemporalError.INVALID_ISO_DATE.reject(context);
+        }
+        return expectedYear;
     }
 
     public static JSObject resolveTemporalPrototype(JSContext context, String typeName) {
@@ -467,12 +658,12 @@ public final class TemporalUtils {
      * was set.
      */
     public static int toIntegerThrowOnInfinity(JSContext context, JSValue value) {
-        double numericValue = JSTypeConversions.toNumber(context, value).value();
+        double numericValue = JSTypeConversions.toDouble(context, value);
         if (context.hasPendingException()) {
             return Integer.MIN_VALUE;
         }
         if (!Double.isFinite(numericValue)) {
-            context.throwRangeError("Temporal error: Expected finite integer.");
+            TemporalError.EXPECTED_FINITE_INTEGER.raise(context);
             return Integer.MIN_VALUE;
         }
         return (int) numericValue;
@@ -483,31 +674,44 @@ public final class TemporalUtils {
      * rejects fractional values. Returns Long.MIN_VALUE if a pending exception was set.
      */
     public static long toLongIfIntegral(JSContext context, JSValue value) {
-        double numericValue = JSTypeConversions.toNumber(context, value).value();
+        double numericValue = JSTypeConversions.toDouble(context, value);
         if (context.hasPendingException()) {
             return Long.MIN_VALUE;
         }
         if (!Double.isFinite(numericValue)) {
-            context.throwRangeError("Temporal error: Expected finite integer.");
+            TemporalError.EXPECTED_FINITE_INTEGER.raise(context);
             return Long.MIN_VALUE;
         }
         if (numericValue != Math.floor(numericValue)) {
-            context.throwRangeError("Temporal error: Expected finite integer.");
+            TemporalError.EXPECTED_FINITE_INTEGER.raise(context);
             return Long.MIN_VALUE;
         }
         return (long) numericValue;
     }
 
     public static JSObject toOptionalOptionsObject(JSContext context, JSValue optionsValue, String invalidTypeMessage) {
-        if (optionsValue instanceof JSUndefined || optionsValue == null) {
+        if (JSTypeChecking.isUndefinedOrMissing(optionsValue)) {
             return null;
         }
         if (optionsValue instanceof JSObject optionsObject) {
             return optionsObject;
         } else {
-            context.throwTypeError(invalidTypeMessage);
-            return null;
+            return context.rejectTypeError(invalidTypeMessage);
         }
+    }
+
+    /** Reading overflow is observable even when there is nothing to constrain. */
+    public static boolean validateOverflow(JSContext context, JSValue options) {
+        getOverflowOption(context, options);
+        return !context.hasPendingException();
+    }
+
+    /** Finish creating an intrinsic with a prototype supplied by its constructor or conversion. */
+    public static <T extends JSObject> T withPrototype(T object, JSObject prototype) {
+        if (prototype != null) {
+            object.setPrototype(prototype);
+        }
+        return object;
     }
 
 }

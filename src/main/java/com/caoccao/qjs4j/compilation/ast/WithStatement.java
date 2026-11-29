@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
+import java.util.List;
+
 /**
  * Represents a with statement.
  */
@@ -30,25 +32,8 @@ public final class WithStatement extends Statement {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = object != null && object.containsAwait();
-            if (!awaitInside && body != null && body.containsAwait()) {
-                awaitInside = true;
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = object != null && object.containsYield();
-            if (!yieldInside && body != null && body.containsYield()) {
-                yieldInside = true;
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(object) || kind.in(body);
     }
 
     public Statement getBody() {
@@ -59,4 +44,8 @@ public final class WithStatement extends Statement {
         return object;
     }
 
+    @Override
+    public List<VariableDeclarator> getVarDeclarators() {
+        return body == null ? List.of() : body.getVarDeclarators();
+    }
 }

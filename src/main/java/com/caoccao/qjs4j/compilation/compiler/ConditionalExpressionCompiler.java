@@ -19,22 +19,20 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.ConditionalExpression;
 import com.caoccao.qjs4j.vm.Opcode;
 
-final class ConditionalExpressionCompiler extends AstNodeCompiler<ConditionalExpression> {
-    ConditionalExpressionCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class ConditionalExpressionCompiler {
+    private ConditionalExpressionCompiler() {
     }
 
-    @Override
-    void compile(ConditionalExpression condExpr) {
+    static void compile(CompilerContext compilerContext, ConditionalExpression condExpr) {
         compilerContext.pushState();
         compilerContext.emitTailCalls = false;
-        compilerContext.expressionCompiler.compile(condExpr.getTest());
+        compilerContext.compileExpression(condExpr.getTest());
         compilerContext.popState();
         int jumpToAlternate = compilerContext.emitter.emitJump(Opcode.IF_FALSE);
-        compilerContext.expressionCompiler.compile(condExpr.getConsequent());
+        compilerContext.compileExpression(condExpr.getConsequent());
         int jumpToEnd = compilerContext.emitter.emitJump(Opcode.GOTO);
-        compilerContext.emitter.patchJump(jumpToAlternate, compilerContext.emitter.currentOffset());
-        compilerContext.expressionCompiler.compile(condExpr.getAlternate());
-        compilerContext.emitter.patchJump(jumpToEnd, compilerContext.emitter.currentOffset());
+        compilerContext.emitter.patchJumpToHere(jumpToAlternate);
+        compilerContext.compileExpression(condExpr.getAlternate());
+        compilerContext.emitter.patchJumpToHere(jumpToEnd);
     }
 }

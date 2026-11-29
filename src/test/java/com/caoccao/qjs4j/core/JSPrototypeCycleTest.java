@@ -37,29 +37,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class JSPrototypeCycleTest extends BaseJavetTest {
 
-    /**
-     * Build source that proposes a prototype chain of {@code depth} links ending back at the target.
-     *
-     * @param depth
-     *            links between the target and the proposed prototype
-     * @return source evaluating to {@code 'ALLOWED'} or the error name
-     */
-    private String cycleAttempt(int depth) {
-        // An IIFE, so repeated calls in one test do not redeclare `a` in the same global scope.
-        return """
-                (function () {
-                  let a = {};
-                  let proposed = a;
-                  for (let i = 0; i < %d; i++) proposed = Object.create(proposed);
-                  try {
-                    Object.setPrototypeOf(a, proposed);
-                    return 'ALLOWED';
-                  } catch (e) {
-                    return e.name;
-                  }
-                })()""".formatted(depth);
-    }
-
     @Test
     @Timeout(60)
     public void testAPreExistingCycleContainingTheTargetIsRejected() {
@@ -84,40 +61,104 @@ public class JSPrototypeCycleTest extends BaseJavetTest {
         first.setPrototype(second);
         second.setPrototype(first);
 
-        JSObject target = context.createJSObject();
-        assertThat(target.setPrototypeChecked(first)).isEqualTo(JSObject.SetPrototypeResult.SUCCESS);
+        assertThat(context.createJSObject().setPrototypeChecked(first)).isEqualTo(JSObject.SetPrototypeResult.SUCCESS);
     }
 
     @Test
     @Timeout(60)
     public void testCycleRejectedAtDepthOne() {
-        assertStringWithJavet(cycleAttempt(1));
+        assertStringWithJavet("""
+                (function () {
+                  let a = {};
+                  let proposed = a;
+                  for (let i = 0; i < 1; i++) proposed = Object.create(proposed);
+                  try {
+                    Object.setPrototypeOf(a, proposed);
+                    return 'ALLOWED';
+                  } catch (e) {
+                    return e.name;
+                  }
+                })()""");
     }
 
     @Test
     @Timeout(60)
     public void testCycleRejectedAtTheOldCutoff() {
-        assertStringWithJavet(cycleAttempt(1000));
+        assertStringWithJavet("""
+                (function () {
+                  let a = {};
+                  let proposed = a;
+                  for (let i = 0; i < 1000; i++) proposed = Object.create(proposed);
+                  try {
+                    Object.setPrototypeOf(a, proposed);
+                    return 'ALLOWED';
+                  } catch (e) {
+                    return e.name;
+                  }
+                })()""");
     }
 
     @Test
     @Timeout(60)
     public void testCycleRejectedFarBeyondTheOldCutoff() {
-        assertStringWithJavet(cycleAttempt(5000));
+        assertStringWithJavet("""
+                (function () {
+                  let a = {};
+                  let proposed = a;
+                  for (let i = 0; i < 5000; i++) proposed = Object.create(proposed);
+                  try {
+                    Object.setPrototypeOf(a, proposed);
+                    return 'ALLOWED';
+                  } catch (e) {
+                    return e.name;
+                  }
+                })()""");
     }
 
     @Test
     @Timeout(60)
     public void testCycleRejectedJustBelowTheOldCutoff() {
-        assertStringWithJavet(cycleAttempt(999));
+        assertStringWithJavet("""
+                (function () {
+                  let a = {};
+                  let proposed = a;
+                  for (let i = 0; i < 999; i++) proposed = Object.create(proposed);
+                  try {
+                    Object.setPrototypeOf(a, proposed);
+                    return 'ALLOWED';
+                  } catch (e) {
+                    return e.name;
+                  }
+                })()""");
     }
 
     @Test
     @Timeout(60)
     public void testCycleRejectedJustBeyondTheOldCutoff() {
         // 1,001 and 1,002 are the depths the bounded walk reported as acyclic.
-        assertStringWithJavet(cycleAttempt(1001));
-        assertStringWithJavet(cycleAttempt(1002));
+        assertStringWithJavet("""
+                (function () {
+                  let a = {};
+                  let proposed = a;
+                  for (let i = 0; i < 1001; i++) proposed = Object.create(proposed);
+                  try {
+                    Object.setPrototypeOf(a, proposed);
+                    return 'ALLOWED';
+                  } catch (e) {
+                    return e.name;
+                  }
+                })()""", """
+                (function () {
+                  let a = {};
+                  let proposed = a;
+                  for (let i = 0; i < 1002; i++) proposed = Object.create(proposed);
+                  try {
+                    Object.setPrototypeOf(a, proposed);
+                    return 'ALLOWED';
+                  } catch (e) {
+                    return e.name;
+                  }
+                })()""");
     }
 
     @Test

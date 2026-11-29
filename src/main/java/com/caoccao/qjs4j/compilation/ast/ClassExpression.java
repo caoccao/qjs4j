@@ -35,35 +35,8 @@ public final class ClassExpression extends Expression {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = superClass != null && superClass.containsAwait();
-            if (!awaitInside && body != null) {
-                for (ClassElement classElement : body) {
-                    if (classElement != null && classElement.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = superClass != null && superClass.containsYield();
-            if (!yieldInside && body != null) {
-                for (ClassElement classElement : body) {
-                    if (classElement != null && classElement.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(superClass) || kind.in(body);
     }
 
     public List<ClassElement> getBody() {

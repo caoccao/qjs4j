@@ -25,13 +25,12 @@ import com.caoccao.qjs4j.vm.Opcode;
 /**
  * Compiles if-statement AST nodes into bytecode.
  */
-final class IfStatementCompiler extends AstNodeCompiler<IfStatement> {
-    IfStatementCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class IfStatementCompiler {
+    private IfStatementCompiler() {
     }
 
-    @Override
-    void compile(IfStatement ifStmt) {
+    static void compile(CompilerContext compilerContext, IfStatement ifStmt) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         // In strict mode, function declarations are not allowed as direct body of if/else
         // (they must be at top level or inside a block). Per ES2024 B.3.3 Note.
         if (compilerContext.strictMode) {
@@ -46,34 +45,33 @@ final class IfStatementCompiler extends AstNodeCompiler<IfStatement> {
         if (compilerContext.evalReturnLocalIndex >= 0) {
             // IfStatement completion defaults to undefined before branch evaluation.
             // Branch statements that produce a completion value overwrite this slot.
-            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, compilerContext.evalReturnLocalIndex);
+            emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
 
         // Compile condition
-        compilerContext.expressionCompiler.compile(ifStmt.getTest());
+        compilerContext.compileExpression(ifStmt.getTest());
 
         // Jump to else/end if condition is false
-        int jumpToElse = compilerContext.emitter.emitJump(Opcode.IF_FALSE);
+        int jumpToElse = emitter.emitJump(Opcode.IF_FALSE);
 
         // Compile consequent — wrap bare function declarations in implicit block scope
-        compileImplicitBlockStatement(ifStmt.getConsequent());
+        compileImplicitBlockStatement(compilerContext, ifStmt.getConsequent());
 
         if (ifStmt.getAlternate() != null) {
             // Jump over else block after consequent
-            int jumpToEnd = compilerContext.emitter.emitJump(Opcode.GOTO);
+            int jumpToEnd = emitter.emitJump(Opcode.GOTO);
 
             // Patch jump to else
-            compilerContext.emitter.patchJump(jumpToElse, compilerContext.emitter.currentOffset());
+            emitter.patchJumpToHere(jumpToElse);
 
             // Compile alternate — wrap bare function declarations in implicit block scope
-            compileImplicitBlockStatement(ifStmt.getAlternate());
+            compileImplicitBlockStatement(compilerContext, ifStmt.getAlternate());
 
             // Patch jump to end
-            compilerContext.emitter.patchJump(jumpToEnd, compilerContext.emitter.currentOffset());
+            emitter.patchJumpToHere(jumpToEnd);
         } else {
             // Patch jump to end
-            compilerContext.emitter.patchJump(jumpToElse, compilerContext.emitter.currentOffset());
+            emitter.patchJumpToHere(jumpToElse);
         }
     }
 
@@ -82,20 +80,17 @@ final class IfStatementCompiler extends AstNodeCompiler<IfStatement> {
      * declarations in if-statement positions are treated as if wrapped in a block. This ensures the function binding is
      * block-scoped and does not overwrite outer let/const bindings when Annex B is skipped.
      */
-    private void compileImplicitBlockStatement(Statement stmt) {
+    private static void compileImplicitBlockStatement(CompilerContext compilerContext, Statement stmt) {
         if (stmt instanceof FunctionDeclaration funcDecl && funcDecl.getId() != null) {
             // Per ES2024 B.3.3, function declarations in if-statement positions
             // are treated as if wrapped in a block scope.
             compilerContext.scopeManager.enterScope();
             compilerContext.scopeManager.currentScope().declareLocal(funcDecl.getId().getName());
-            compilerContext.functionDeclarationCompiler.compile(funcDecl);
-            compilerContext.emitHelpers.emitCurrentScopeUsingDisposal();
+            FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
+            UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
             compilerContext.scopeManager.exitScope();
         } else {
-            boolean savedIsLastInProgram = compilerContext.isLastInProgram;
-            compilerContext.isLastInProgram = false;
-            compilerContext.statementCompiler.compile(stmt);
-            compilerContext.isLastInProgram = savedIsLastInProgram;
+            StatementCompiler.compileNestedStatement(compilerContext, stmt);
         }
     }
 }

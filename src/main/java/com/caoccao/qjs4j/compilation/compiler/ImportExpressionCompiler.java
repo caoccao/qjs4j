@@ -17,21 +17,19 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.ImportExpression;
-import com.caoccao.qjs4j.core.JSImportDeferMarker;
+import com.caoccao.qjs4j.core.module.JSImportDeferMarker;
 import com.caoccao.qjs4j.vm.Opcode;
 
-final class ImportExpressionCompiler extends AstNodeCompiler<ImportExpression> {
-    ImportExpressionCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class ImportExpressionCompiler {
+    private ImportExpressionCompiler() {
     }
 
-    @Override
-    void compile(ImportExpression importExpr) {
-        compilerContext.expressionCompiler.compile(importExpr.getSource());
+    static void compile(CompilerContext compilerContext, ImportExpression importExpr) {
+        compilerContext.compileExpression(importExpr.getSource());
         if (importExpr.getOptions() != null) {
-            compilerContext.expressionCompiler.compile(importExpr.getOptions());
+            compilerContext.compileExpression(importExpr.getOptions());
         } else if (importExpr.isDefer()) {
-            compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, JSImportDeferMarker.VALUE);
+            compilerContext.emitter.emitPushConstant(JSImportDeferMarker.VALUE);
         } else {
             compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
         }

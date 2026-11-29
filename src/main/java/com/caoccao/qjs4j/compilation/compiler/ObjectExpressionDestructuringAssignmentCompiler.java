@@ -17,24 +17,20 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.vm.Opcode;
 
-import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Compiles ObjectExpression destructuring assignment into bytecode.
  */
-final class ObjectExpressionDestructuringAssignmentCompiler extends AstNodeCompiler<ObjectExpression> {
+final class ObjectExpressionDestructuringAssignmentCompiler {
 
-    ObjectExpressionDestructuringAssignmentCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+    private ObjectExpressionDestructuringAssignmentCompiler() {
     }
 
-    @Override
-    void compile(ObjectExpression objExpr) {
+    static void compile(CompilerContext compilerContext, ObjectExpression objExpr) {
         // Stack: [source]
         // Separate regular properties from spread (rest) property.
         // In ObjectExpression, spread is represented as kind="spread".
@@ -59,92 +55,52 @@ final class ObjectExpressionDestructuringAssignmentCompiler extends AstNodeCompi
                 return;
             }
             // {...rest} = val → explicit coercibility check
-            compilerContext.emitter.emitOpcode(Opcode.DUP);
-            compilerContext.emitter.emitOpcode(Opcode.TO_OBJECT);
-            compilerContext.emitter.emitOpcode(Opcode.DROP);
+            compilerContext.emitter.emitRequireObjectCoercible();
         }
 
-        int sourceLocalIndex = compilerContext.scopeManager.currentScope()
-                .declareLocal("#objectAssignSource" + compilerContext.emitter.currentOffset());
-        compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, sourceLocalIndex);
+        int sourceLocalIndex = compilerContext.storeTemporary("#objectAssignSource");
 
         // If there's a rest element with regular properties, create an exclude list
         int excludeListLocalIndex = -1;
         if (restTarget != null && !regularProperties.isEmpty()) {
             compilerContext.emitter.emitOpcode(Opcode.OBJECT);
-            excludeListLocalIndex = compilerContext.scopeManager.currentScope()
-                    .declareLocal("#excludeList" + compilerContext.emitter.currentOffset());
-            compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, excludeListLocalIndex);
+            excludeListLocalIndex = compilerContext.declareTemporary("#excludeList");
+            compilerContext.emitter.emitPutLocal(excludeListLocalIndex);
         }
 
         for (ObjectExpressionProperty property : regularProperties) {
             int propertyKeyLocalIndex = -1;
             if (property.isComputed()) {
-                compilerContext.expressionCompiler.compile(property.getKey());
-                compilerContext.emitter.emitOpcode(Opcode.TO_PROPKEY);
-                propertyKeyLocalIndex = compilerContext.scopeManager.currentScope()
-                        .declareLocal("#objectAssignKey" + compilerContext.emitter.currentOffset());
-                compilerContext.emitter.emitOpcodeU16(Opcode.PUT_LOC, propertyKeyLocalIndex);
+                ExpressionCompiler.compilePropertyKey(compilerContext, property.getKey());
+                propertyKeyLocalIndex = compilerContext.declareTemporary("#objectAssignKey");
+                compilerContext.emitter.emitPutLocal(propertyKeyLocalIndex);
             }
 
-            int targetDepth = compilerContext.expressionCompiler.preEvaluateAssignmentTarget(property.getValue());
+            int targetDepth = ExpressionDestructuringAssignmentCompiler.prepare(compilerContext, property.getValue());
 
-            compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, sourceLocalIndex);
-            if (property.isComputed()) {
-                compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, propertyKeyLocalIndex);
-                compilerContext.emitter.emitOpcode(Opcode.GET_ARRAY_EL);
-            } else if (property.getKey() instanceof Identifier identifier) {
-                compilerContext.emitter.emitOpcodeAtom(Opcode.GET_FIELD, identifier.getName());
-            } else if (property.getKey() instanceof Literal literal
-                    && literal.getValue() instanceof String propertyName) {
-                compilerContext.emitter.emitOpcodeAtom(Opcode.GET_FIELD, propertyName);
-            } else if (property.getKey() instanceof Literal literal
-                    && (literal.getValue() instanceof Integer || literal.getValue() instanceof Long)) {
-                long propertyIndex = ((Number) literal.getValue()).longValue();
-                if (propertyIndex >= Integer.MIN_VALUE && propertyIndex <= Integer.MAX_VALUE) {
-                    compilerContext.emitter.emitOpcode(Opcode.PUSH_I32);
-                    compilerContext.emitter.emitI32((int) propertyIndex);
-                } else {
-                    compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, JSNumber.of(propertyIndex));
-                }
-                compilerContext.emitter.emitOpcode(Opcode.GET_ARRAY_EL);
-            } else if (property.getKey() instanceof Literal literal
-                    && literal.getValue() instanceof BigInteger bigIntegerValue) {
-                compilerContext.emitter.emitOpcodeAtom(Opcode.GET_FIELD, bigIntegerValue.toString());
-            } else {
-                compilerContext.expressionCompiler.compile(property.getKey());
-                compilerContext.emitter.emitOpcode(Opcode.TO_PROPKEY);
-                compilerContext.emitter.emitOpcode(Opcode.GET_ARRAY_EL);
-            }
+            compilerContext.emitter.emitGetLocal(sourceLocalIndex);
+            String atom = ObjectDestructuringCompiler.prepareRead(compilerContext, property, propertyKeyLocalIndex);
+            ObjectDestructuringCompiler.read(compilerContext.emitter, atom);
 
-            compilerContext.expressionDestructuringAssignmentCompiler.compileFromPreEvaluated(property.getValue(),
+            ExpressionDestructuringAssignmentCompiler.compileFromPreEvaluated(compilerContext, property.getValue(),
                     targetDepth);
 
             // If rest, add property key to exclude list
             if (restTarget != null) {
                 if (property.isComputed()) {
                     // Computed property: use PUT_ARRAY_EL which works with objects.
-                    compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, excludeListLocalIndex);
-                    compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, propertyKeyLocalIndex);
+                    compilerContext.emitter.emitGetLocal(excludeListLocalIndex);
+                    compilerContext.emitter.emitGetLocal(propertyKeyLocalIndex);
                     compilerContext.emitter.emitOpcode(Opcode.NULL);
                     compilerContext.emitter.emitOpcode(Opcode.PUT_ARRAY_EL);
                     compilerContext.emitter.emitOpcode(Opcode.DROP); // drop null value
                 } else {
                     // Non-computed: use DEFINE_FIELD with atom name.
-                    compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, excludeListLocalIndex);
+                    compilerContext.emitter.emitGetLocal(excludeListLocalIndex);
                     compilerContext.emitter.emitOpcode(Opcode.NULL);
-                    if (property.getKey() instanceof Identifier identifier) {
-                        compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, identifier.getName());
-                    } else if (property.getKey() instanceof Literal literal
-                            && literal.getValue() instanceof String propertyName) {
-                        compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, propertyName);
-                    } else if (property.getKey() instanceof Literal literal
-                            && (literal.getValue() instanceof Integer || literal.getValue() instanceof Long)) {
-                        compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD,
-                                String.valueOf(((Number) literal.getValue()).longValue()));
-                    } else if (property.getKey() instanceof Literal literal
-                            && literal.getValue() instanceof BigInteger bigIntegerValue) {
-                        compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, bigIntegerValue.toString());
+                    String name = ObjectDestructuringCompiler.staticKey(property);
+                    if (name != null) {
+                        compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, name);
                     }
                     compilerContext.emitter.emitOpcode(Opcode.DROP); // drop excludeList
                 }
@@ -152,27 +108,14 @@ final class ObjectExpressionDestructuringAssignmentCompiler extends AstNodeCompi
         }
 
         if (restTarget != null) {
-            if (regularProperties.isEmpty()) {
-                // No exclude list — copy all properties from source to a new object.
-                compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, sourceLocalIndex);
-                compilerContext.emitter.emitOpcode(Opcode.OBJECT);
-                compilerContext.emitter.emitOpcode(Opcode.DUP);
-                compilerContext.emitter.emitOpcode(Opcode.ROT3L);
-                compilerContext.emitter.emitOpcode(Opcode.NULL);
-                compilerContext.emitter.emitOpcodeU8(Opcode.COPY_DATA_PROPERTIES, 7);
-                compilerContext.emitter.emitOpcode(Opcode.DROP); // null
-                compilerContext.emitter.emitOpcode(Opcode.DROP); // source
-                compilerContext.expressionDestructuringAssignmentCompiler.compile(restTarget);
-                compilerContext.emitter.emitOpcode(Opcode.DROP); // drop extra target
-            } else {
-                compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, excludeListLocalIndex);
-                compilerContext.emitter.emitOpcodeU16(Opcode.GET_LOC, sourceLocalIndex);
-                compilerContext.emitter.emitOpcode(Opcode.OBJECT);
-                compilerContext.emitter.emitOpcodeU8(Opcode.COPY_DATA_PROPERTIES, 68);
-                compilerContext.expressionDestructuringAssignmentCompiler.compile(restTarget);
-                compilerContext.emitter.emitOpcode(Opcode.DROP); // source
-                compilerContext.emitter.emitOpcode(Opcode.DROP); // excludeList
+            boolean hasExclusions = excludeListLocalIndex >= 0;
+            if (hasExclusions) {
+                compilerContext.emitter.emitGetLocal(excludeListLocalIndex);
             }
+            compilerContext.emitter.emitGetLocal(sourceLocalIndex);
+            ObjectDestructuringCompiler.copyRest(compilerContext.emitter, hasExclusions);
+            ExpressionDestructuringAssignmentCompiler.compile(compilerContext, restTarget);
+            ObjectDestructuringCompiler.finishRest(compilerContext.emitter, hasExclusions);
         }
     }
 }

@@ -42,9 +42,8 @@ package com.caoccao.qjs4j.core;
  * @see JSProxy
  * @see JSBoolean
  */
-public final class JSBooleanObject extends JSObject {
+public final class JSBooleanObject extends JSPrimitiveObject<JSBoolean> {
     public static final String NAME = "Boolean";
-    private final JSBoolean value;
 
     /**
      * Create a Boolean object wrapping the given boolean value.
@@ -63,9 +62,7 @@ public final class JSBooleanObject extends JSObject {
      *            the JSBoolean value to wrap
      */
     public JSBooleanObject(JSContext context, JSBoolean value) {
-        super(context);
-        this.value = value;
-        this.setPrimitiveValue(value);
+        super(context, value);
     }
 
     /**
@@ -78,17 +75,12 @@ public final class JSBooleanObject extends JSObject {
     }
 
     @Override
-    public Object toJavaObject() {
-        return value.value();
-    }
-
-    @Override
     public String toString() {
         return Boolean.toString(value.value());
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        JSValue value = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+        JSValue value = JSValue.argumentOrUndefined(args, 0);
         JSBoolean boolValue = JSTypeConversions.toBoolean(value);
         JSObject jsObject = new JSBooleanObject(context, boolValue);
         context.transferPrototype(jsObject, NAME);

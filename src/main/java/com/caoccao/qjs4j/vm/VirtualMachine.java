@@ -17,6 +17,12 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.buffer.JSDataView;
+import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.core.error.JSStackFrame;
+import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
+import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
@@ -32,6 +38,7 @@ public final class VirtualMachine {
     static final BigInteger BIGINT_NEGATIVE_ONE = BigInteger.valueOf(-1);
     static final BigInteger BIGINT_ONE = BigInteger.ONE;
     static final BigInteger BIGINT_ZERO = BigInteger.ZERO;
+    private static final JSStackValue[] EMPTY_SUSPENDED_STACK = new JSStackValue[0];
     /**
      * The exception value a generator's return completion travels through its {@code finally} blocks as.
      * <p>
@@ -170,34 +177,17 @@ public final class VirtualMachine {
         if (allowNullOrUndefined && argsArrayValue.isNullOrUndefined()) {
             return JSValue.NO_ARGS;
         }
-        if (!(argsArrayValue instanceof JSObject arrayLike)) {
-            context.throwTypeError("CreateListFromArrayLike called on non-object");
-            return null;
-        }
+        return JSCall.argumentsFromArrayLike(context, argsArrayValue);
+    }
 
-        JSValue lengthValue = arrayLike.get(PropertyKey.LENGTH);
-        if (context.hasPendingException()) {
-            return null;
+    private boolean captureConstructorException(JSContext realm) {
+        if (!realm.hasPendingException()) {
+            return false;
         }
-
-        long length = JSTypeConversions.toLength(context, lengthValue);
-        if (context.hasPendingException()) {
-            return null;
+        if (realm != context) {
+            context.setPendingException(realm.takePendingException());
         }
-        if (length > Integer.MAX_VALUE) {
-            context.throwRangeError("too many arguments in function call");
-            return null;
-        }
-
-        JSValue[] args = new JSValue[(int) length];
-        for (int i = 0; i < args.length; i++) {
-            JSValue argValue = arrayLike.get(PropertyKey.fromIndex(i));
-            if (context.hasPendingException()) {
-                return null;
-            }
-            args[i] = argValue;
-        }
-        return args;
+        return true;
     }
 
     /**
@@ -241,8 +231,7 @@ public final class VirtualMachine {
 
     void capturePendingExceptionFromContext(JSContext sourceContext) {
         if (sourceContext != null && sourceContext != context && sourceContext.hasPendingException()) {
-            JSValue sourceException = sourceContext.getPendingException();
-            sourceContext.clearPendingException();
+            JSValue sourceException = sourceContext.takePendingException();
             if (sourceException instanceof JSError sourceError) {
                 pendingException = context.throwError(sourceError.getErrorName(), sourceError.getMessage().value());
                 context.clearPendingException();
@@ -252,22 +241,8 @@ public final class VirtualMachine {
             return;
         }
         if (context.hasPendingException()) {
-            pendingException = context.getPendingException();
-            context.clearPendingException();
+            pendingException = context.takePendingException();
         }
-    }
-
-    void capturePendingExceptionFromVmOrContext(JSVirtualMachineException e) {
-        if (e.getJsValue() != null) {
-            pendingException = e.getJsValue();
-        } else if (e.getJsError() != null) {
-            pendingException = e.getJsError();
-        } else if (context.hasPendingException()) {
-            pendingException = context.getPendingException();
-        } else {
-            pendingException = context.throwError(e.getMessage() != null ? e.getMessage() : "Unhandled exception");
-        }
-        context.clearPendingException();
     }
 
     /**
@@ -275,14 +250,11 @@ public final class VirtualMachine {
      * handlers on the value stack) can process it.
      */
     void captureVMException(JSVirtualMachineException e) {
-        if (e.getJsValue() != null) {
-            pendingException = e.getJsValue();
-        } else if (e.getJsError() != null) {
-            pendingException = e.getJsError();
-        } else if (context.hasPendingException()) {
-            pendingException = context.getPendingException();
-        } else {
-            pendingException = context.throwError(e.getMessage() != null ? e.getMessage() : "Unhandled exception");
+        pendingException = e.getThrownValue();
+        if (pendingException == null) {
+            pendingException = context.hasPendingException()
+                    ? context.getPendingException()
+                    : context.throwError(e.getMessage() != null ? e.getMessage() : "Unhandled exception");
         }
         context.clearPendingException();
     }
@@ -349,120 +321,15 @@ public final class VirtualMachine {
 
         JSConstructorType constructorType = function.getConstructorType();
         if (constructorType == null) {
-            JSObject thisObject = new JSObject(context);
-            String intrinsicDefaultPrototypeName = context.getIntrinsicDefaultPrototypeName(function);
-            if (newTarget instanceof JSObject newTargetObject) {
-                JSObject resolvedPrototype = context.getPrototypeFromConstructor(newTargetObject,
-                        intrinsicDefaultPrototypeName);
-                if (context.hasPendingException()) {
-                    return null;
-                }
-                if (resolvedPrototype != null) {
-                    thisObject.setPrototype(resolvedPrototype);
-                }
-            } else {
-                JSObject resolvedPrototype = context.getPrototypeFromConstructor(function,
-                        intrinsicDefaultPrototypeName);
-                if (context.hasPendingException()) {
-                    return null;
-                }
-                if (resolvedPrototype != null) {
-                    thisObject.setPrototype(resolvedPrototype);
-                }
-            }
-
-            // Check if this is a derived constructor
-            boolean isDerived = function instanceof JSBytecodeFunction bcFunc && bcFunc.isDerivedConstructor();
-
-            // For derived constructors, use JSUndefined as initial this
-            // (this must be initialized by super() call)
-            JSValue constructThis = isDerived ? JSUndefined.INSTANCE : thisObject;
-
-            JSValue result;
-            JSContext constructorContext = function.getRealmContext() != null ? function.getRealmContext() : context;
-            JSValue savedNewTarget = context.getConstructorNewTarget();
-            JSValue savedConstructorContextNewTarget = null;
-            JSValue savedNativeConstructorContextNewTarget = null;
-            context.setConstructorNewTarget(newTarget);
-            if (constructorContext != context) {
-                savedConstructorContextNewTarget = constructorContext.getConstructorNewTarget();
-                constructorContext.setConstructorNewTarget(newTarget);
-            }
-            try {
-                if (function instanceof JSNativeFunction nativeFunc) {
-                    savedNativeConstructorContextNewTarget = constructorContext.getNativeConstructorNewTarget();
-                    constructorContext.setNativeConstructorNewTarget(newTarget);
-                    result = nativeFunc.call(context, constructThis, args);
-                    if (context.hasPendingException()) {
-                        return null;
-                    }
-                } else if (function instanceof JSBytecodeFunction bytecodeFunction) {
-                    result = constructorContext.getVirtualMachine().execute(bytecodeFunction, constructThis, args,
-                            newTarget);
-                    if (constructorContext != context && constructorContext.hasPendingException()) {
-                        context.setPendingException(constructorContext.getPendingException());
-                        constructorContext.clearPendingException();
-                    }
-                } else {
-                    result = function.call(constructorContext, constructThis, args);
-                    if (constructorContext != context && constructorContext.hasPendingException()) {
-                        context.setPendingException(constructorContext.getPendingException());
-                        constructorContext.clearPendingException();
-                    }
-                }
-            } finally {
-                context.setConstructorNewTarget(savedNewTarget);
-                if (function instanceof JSNativeFunction) {
-                    constructorContext.setNativeConstructorNewTarget(savedNativeConstructorContextNewTarget);
-                }
-                if (constructorContext != context) {
-                    constructorContext.setConstructorNewTarget(savedConstructorContextNewTarget);
-                }
-            }
-
-            // ES spec step 13: validate constructor return value
-            if (result instanceof JSObject) {
-                return result;
-            }
-            if (isDerived) {
-                // ES spec step 13c: If result is not undefined, throw TypeError
-                if (!(result instanceof JSUndefined)) {
-                    context.throwTypeError("Derived constructors may only return object or undefined");
-                    return null;
-                }
-                // ES spec step 15: Return GetThisBinding()
-                // If super() was never called, this is still uninitialized (JSUndefined)
-                // In that case throw ReferenceError
-                // Use lastConstructorThisArg saved by RETURN/RETURN_UNDEF before frame was popped
-                JSValue finalThis = constructorContext == context
-                        ? lastConstructorThisArg
-                        : constructorContext.getVirtualMachine().lastConstructorThisArg;
-                if (finalThis == null || finalThis instanceof JSUndefined) {
-                    context.throwReferenceError(
-                            "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
-                    return null;
-                }
-                if (finalThis instanceof JSObject finalThisObj) {
-                    return finalThisObj;
-                }
-                context.throwReferenceError(
-                        "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
-                return null;
-            }
-            return thisObject;
+            JSValue result = JSCall.constructOrdinary(context, function, args, newTarget);
+            return context.hasPendingException() ? null : result;
         }
 
         JSContext constructorContext = function.getRealmContext() != null ? function.getRealmContext() : context;
         JSObject preResolvedPrototype = null;
         if (isErrorConstructorType(constructorType) && newTarget instanceof JSObject newTargetObject) {
-            String intrinsicDefaultPrototypeName = constructorContext.getIntrinsicDefaultPrototypeName(function);
-            preResolvedPrototype = constructorContext.getPrototypeFromConstructor(newTargetObject,
-                    intrinsicDefaultPrototypeName);
-            if (constructorContext.hasPendingException()) {
-                if (constructorContext != context) {
-                    context.setPendingException(constructorContext.getPendingException());
-                    constructorContext.clearPendingException();
-                }
+            preResolvedPrototype = resolveConstructorPrototype(constructorContext, function, newTargetObject);
+            if (captureConstructorException(constructorContext)) {
                 return null;
             }
         }
@@ -503,14 +370,8 @@ public final class VirtualMachine {
         if (result instanceof JSObject jsObject && !jsObject.isProxy()) {
             JSObject resolvedPrototype = preResolvedPrototype;
             if (resolvedPrototype == null && newTarget instanceof JSObject newTargetObject) {
-                String intrinsicDefaultPrototypeName = constructorContext.getIntrinsicDefaultPrototypeName(function);
-                resolvedPrototype = constructorContext.getPrototypeFromConstructor(newTargetObject,
-                        intrinsicDefaultPrototypeName);
-                if (constructorContext.hasPendingException()) {
-                    if (constructorContext != context) {
-                        context.setPendingException(constructorContext.getPendingException());
-                        constructorContext.clearPendingException();
-                    }
+                resolvedPrototype = resolveConstructorPrototype(constructorContext, function, newTargetObject);
+                if (captureConstructorException(constructorContext)) {
                     return null;
                 }
             }
@@ -569,18 +430,16 @@ public final class VirtualMachine {
             }
             JSValue propertyValue = sourceObject.get(key);
             if (context.hasPendingException()) {
-                pendingException = context.getPendingException();
-                context.clearPendingException();
+                pendingException = context.takePendingException();
                 return;
             }
             // ES2024 7.3.25 CopyDataProperties step 4.c.ii is CreateDataPropertyOrThrow, an own
             // property definition. Using [[Set]] here would consult the target's prototype chain,
             // so an Object.prototype setter or non-writable data property would intercept the copy
             // and the property would never land on the result object.
-            boolean created = targetObject.defineProperty(key, propertyValue, PropertyDescriptor.DataState.All);
+            boolean created = targetObject.createDataProperty(key, propertyValue);
             if (context.hasPendingException()) {
-                pendingException = context.getPendingException();
-                context.clearPendingException();
+                pendingException = context.takePendingException();
                 return;
             }
             if (!created) {
@@ -673,7 +532,7 @@ public final class VirtualMachine {
         JSNativeFunction getter = new JSNativeFunction(context, "get " + atomName, 0,
                 (childContext, thisArg, args) -> readReferenceValue(capturedFrame, makeRefOpcode, refIndex), false);
         JSNativeFunction setter = new JSNativeFunction(context, "set " + atomName, 1, (childContext, thisArg, args) -> {
-            JSValue value = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+            JSValue value = JSValue.argumentOrUndefined(args, 0);
             writeReferenceValue(capturedFrame, makeRefOpcode, refIndex, value);
             return JSUndefined.INSTANCE;
         }, false);
@@ -767,6 +626,12 @@ public final class VirtualMachine {
             default :
                 throw new JSVirtualMachineException("Unknown special object type: " + objectType);
         }
+    }
+
+    JSGeneratorState.ResumeRecord currentGeneratorResumeRecord() {
+        return generatorResumeIndex < generatorResumeRecords.size()
+                ? generatorResumeRecords.get(generatorResumeIndex)
+                : null;
     }
 
     Opcode decodeOpcodeForExecute(ExecutionContext executionContext) {
@@ -928,8 +793,7 @@ public final class VirtualMachine {
 
                         // Inline pending exception check (hot path: null check only)
                         if (pendingException != null) {
-                            PendingExceptionAction pendingExceptionAction = handlePendingExceptionForExecute(
-                                    executionContext);
+                            PendingExceptionAction pendingExceptionAction = ExceptionUnwinder.unwind(executionContext);
                             if (pendingExceptionAction == PendingExceptionAction.RETURN) {
                                 return executionContext.returnValue;
                             }
@@ -984,11 +848,11 @@ public final class VirtualMachine {
                     }
                 } catch (JSVirtualMachineException e) {
                     // Restore stack and strict mode on exception
-                    restoreExecuteFailureState(restoreStackTop, previousFrame, savedStrictMode);
+                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     throw e;
                 } catch (JSException e) {
                     // Preserve thrown JS values so callers can keep the original error type and realm.
-                    restoreExecuteFailureState(restoreStackTop, previousFrame, savedStrictMode);
+                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     JSValue errorValue = e.getErrorValue();
                     if (errorValue instanceof JSError jsError) {
                         throw new JSVirtualMachineException(jsError);
@@ -996,14 +860,14 @@ public final class VirtualMachine {
                     throw new JSVirtualMachineException(e.getMessage(), errorValue);
                 } catch (StackOverflowError stackOverflow) {
                     // Convert JVM StackOverflowError to JS RangeError
-                    restoreExecuteFailureState(restoreStackTop, previousFrame, savedStrictMode);
+                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     JSValue rangeError = context.throwRangeError("Maximum call stack size exceeded");
                     context.clearPendingException();
                     throw new JSVirtualMachineException("Maximum call stack size exceeded", rangeError);
                 } catch (JSErrorException e) {
                     // A spec-defined error raised outside an opcode handler (for example while
                     // building the frame). Keep its type instead of flattening it to "VM error".
-                    restoreExecuteFailureState(restoreStackTop, previousFrame, savedStrictMode);
+                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     JSValue errorValue = context.throwError(e);
                     context.clearPendingException();
                     throw new JSVirtualMachineException(e.getDetailedMessage(), errorValue);
@@ -1015,7 +879,7 @@ public final class VirtualMachine {
                     // keep the cause. It is raised as a termination, not as a JSVirtualMachineException:
                     // the caller frame's opcode handler turned that into a pending exception, so the
                     // script could catch an engine bug and the Java cause was dropped.
-                    restoreExecuteFailureState(restoreStackTop, previousFrame, savedStrictMode);
+                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     throw new JSTerminationException(describeInternalFailure(function, executionContext, e), e);
                 }
             }
@@ -1142,26 +1006,11 @@ public final class VirtualMachine {
 
     JSString getComputedNameString(JSValue keyValue) {
         if (keyValue instanceof JSSymbol symbol) {
-            String description = symbol.getDescription();
-            if (description != null && description.startsWith("#")) {
-                return new JSString(description);
-            }
-            if (description == null) {
-                return new JSString("");
-            }
-            return new JSString("[" + description + "]");
+            return symbolName(symbol);
         }
         PropertyKey key = PropertyKey.fromValue(context, keyValue);
         if (key.isSymbol()) {
-            JSSymbol symbol = key.asSymbol();
-            String description = symbol != null ? symbol.getDescription() : null;
-            if (description != null && description.startsWith("#")) {
-                return new JSString(description);
-            }
-            if (description == null) {
-                return new JSString("");
-            }
-            return new JSString("[" + description + "]");
+            return symbolName(key.asSymbol());
         }
         return new JSString(key.toPropertyString());
     }
@@ -1190,12 +1039,15 @@ public final class VirtualMachine {
         return JSUndefined.INSTANCE;
     }
 
-    JSValue incrementValue(JSValue value, int delta) {
-        JSValue numeric = toNumericValue(value);
+    JSValue incrementNumericValue(JSValue numeric, int delta) {
         if (numeric instanceof JSBigInt bigInt) {
             return new JSBigInt(bigInt.value().add(delta >= 0 ? BIGINT_ONE : BIGINT_NEGATIVE_ONE));
         }
         return JSNumber.of(((JSNumber) numeric).value() + delta);
+    }
+
+    JSValue incrementValue(JSValue value, int delta) {
+        return incrementNumericValue(toNumericValue(value), delta);
     }
 
     void initializeConstantValueIfNeeded(JSValue constantValue) {
@@ -1204,17 +1056,6 @@ public final class VirtualMachine {
         } else if (constantValue instanceof JSObject objectValue) {
             ensureConstantObjectPrototype(objectValue);
         }
-    }
-
-    boolean isBranchTruthy(JSValue conditionValue) {
-        if (conditionValue instanceof JSBoolean booleanValue) {
-            return booleanValue.value();
-        }
-        if (conditionValue instanceof JSNumber numberValue) {
-            double d = numberValue.value();
-            return d != 0.0 && !Double.isNaN(d);
-        }
-        return JSTypeConversions.toBoolean(conditionValue) == JSBoolean.TRUE;
     }
 
     private boolean isErrorConstructorType(JSConstructorType constructorType) {
@@ -1240,7 +1081,7 @@ public final class VirtualMachine {
         if (excludedKeys.contains(PropertyKey.fromIndex((int) canonicalIndex))) {
             return true;
         }
-        return excludedKeys.contains(PropertyKey.fromString(Long.toString(canonicalIndex)));
+        return excludedKeys.contains(PropertyKey.fromIndexString(canonicalIndex));
     }
 
     boolean isForOfIteratorExhausted(JSObject iteratorObject) {
@@ -1333,7 +1174,7 @@ public final class VirtualMachine {
             applyTrap = JSUndefined.INSTANCE;
         }
 
-        if (applyTrap == JSUndefined.INSTANCE || applyTrap == null) {
+        if (JSTypeChecking.isUndefinedOrMissing(applyTrap)) {
             if (target instanceof JSProxy targetProxy) {
                 return proxyApply(targetProxy, thisArg, args);
             }
@@ -1353,10 +1194,7 @@ public final class VirtualMachine {
             throw new JSException(context.throwTypeError("apply trap is not a function"));
         }
 
-        JSArray argArray = context.createJSArray(0, args.length);
-        for (JSValue arg : args) {
-            argArray.push(arg);
-        }
+        JSArray argArray = context.createJSArray(args);
 
         JSValue[] trapArgs = new JSValue[]{proxy.getTarget(), thisArg, argArray};
         return applyFunc.call(context, proxy.getHandler(), trapArgs);
@@ -1388,7 +1226,7 @@ public final class VirtualMachine {
             constructTrap = JSUndefined.INSTANCE;
         }
 
-        if (constructTrap == JSUndefined.INSTANCE || constructTrap == null) {
+        if (JSTypeChecking.isUndefinedOrMissing(constructTrap)) {
             // ES2024 10.5.13 step 7: If trap is undefined, return ? Construct(target, args, newTarget)
             if (target instanceof JSProxy targetProxy) {
                 return proxyConstruct(targetProxy, args, newTarget);
@@ -1407,10 +1245,7 @@ public final class VirtualMachine {
             throw new JSException(context.throwTypeError("construct trap is not a function"));
         }
 
-        JSArray argArray = context.createJSArray(0, args.length);
-        for (JSValue arg : args) {
-            argArray.push(arg);
-        }
+        JSArray argArray = context.createJSArray(args);
 
         JSValue[] trapArgs = new JSValue[]{target, argArray, newTarget};
 
@@ -1498,16 +1333,6 @@ public final class VirtualMachine {
         }
     }
 
-    void restoreExecuteFailureState(int restoreStackTop, StackFrame previousFrame, boolean savedStrictMode) {
-        valueStack.setStackTop(restoreStackTop);
-        currentFrame = previousFrame;
-        if (savedStrictMode) {
-            context.enterStrictMode();
-        } else {
-            context.exitStrictMode();
-        }
-    }
-
     /**
      * Safely convert an exception object to a string without calling JavaScript methods. This is used when already in
      * an exception state to avoid cascading failures.
@@ -1552,8 +1377,9 @@ public final class VirtualMachine {
             return;
         }
         int stackLength = Math.max(0, stackTop - stackBase);
-        JSStackValue[] suspendedStackValues = new JSStackValue[stackLength];
+        JSStackValue[] suspendedStackValues = EMPTY_SUSPENDED_STACK;
         if (stackLength > 0) {
+            suspendedStackValues = new JSStackValue[stackLength];
             System.arraycopy(stack, stackBase, suspendedStackValues, 0, stackLength);
         }
         activeGeneratorState.saveSuspendedExecutionState(frame, programCounter, suspendedStackValues);
@@ -1592,7 +1418,7 @@ public final class VirtualMachine {
             return;
         }
         if (objectValue instanceof JSNativeFunction) {
-            object.defineProperty(PropertyKey.fromString("name"), nameValue, PropertyDescriptor.DataState.Configurable);
+            object.defineProperty(PropertyKey.NAME, nameValue, PropertyDescriptor.DataState.Configurable);
             return;
         }
         PropertyDescriptor existingNameDescriptor = object.getOwnPropertyDescriptor(PropertyKey.NAME);
@@ -1613,7 +1439,7 @@ public final class VirtualMachine {
                 return;
             }
         }
-        object.defineProperty(PropertyKey.fromString("name"), nameValue, PropertyDescriptor.DataState.Configurable);
+        object.defineProperty(PropertyKey.NAME, nameValue, PropertyDescriptor.DataState.Configurable);
     }
 
     JSValue shiftBigInt(JSBigInt value, JSBigInt shiftCount, boolean leftShiftOperator) {
@@ -1678,7 +1504,7 @@ public final class VirtualMachine {
         try {
             primitive = JSTypeConversions.toPrimitive(context, value, JSTypeConversions.PreferredType.NUMBER);
         } catch (JSVirtualMachineException e) {
-            capturePendingExceptionFromVmOrContext(e);
+            captureVMException(e);
             return JSNumber.of(Double.NaN);
         }
         capturePendingException();
@@ -1713,6 +1539,8 @@ public final class VirtualMachine {
         return new JSString(keyString != null ? keyString : key.toPropertyString());
     }
 
+    /** Return a promise whose rejection resumes unwinding after AsyncIteratorClose completes. */
+
     void writeReferenceValue(StackFrame frame, Opcode makeRefOpcode, int refIndex, JSValue value) {
         switch (makeRefOpcode) {
             case MAKE_LOC_REF -> {
@@ -1737,115 +1565,6 @@ public final class VirtualMachine {
             default -> {
             }
         }
-    }
-
-    /**
-     * Auto-close an iterator during exception unwinding. Following QuickJS JS_IteratorClose semantics: - If
-     * isThrowCompletion is true, close errors are suppressed (original error preserved). - If isThrowCompletion is
-     * false (a generator's return completion), a close error is left in {@code pendingException} for the unwinder,
-     * replacing the return completion.
-     */
-    private static void autoCloseIterator(ExecutionContext executionContext, JSObject iterator,
-            boolean isThrowCompletion) {
-        JSContext currentContext = executionContext.virtualMachine.context;
-        JSValue returnMethodValue;
-        try {
-            returnMethodValue = iterator.get(PropertyKey.RETURN);
-        } catch (JSVirtualMachineException e) {
-            if (!isThrowCompletion) {
-                executionContext.virtualMachine.capturePendingExceptionFromVmOrContext(e);
-            } else {
-                currentContext.clearPendingException();
-            }
-            return;
-        }
-        if (currentContext.hasPendingException()) {
-            if (!isThrowCompletion) {
-                executionContext.virtualMachine.pendingException = currentContext.getPendingException();
-            }
-            currentContext.clearPendingException();
-            return;
-        }
-        if (returnMethodValue instanceof JSFunction returnMethod) {
-            JSValue closeResult;
-            try {
-                closeResult = returnMethod.call(currentContext, iterator, JSValue.NO_ARGS);
-            } catch (JSVirtualMachineException e) {
-                if (!isThrowCompletion) {
-                    executionContext.virtualMachine.capturePendingExceptionFromVmOrContext(e);
-                } else {
-                    currentContext.clearPendingException();
-                }
-                return;
-            }
-            if (currentContext.hasPendingException()) {
-                if (!isThrowCompletion) {
-                    executionContext.virtualMachine.pendingException = currentContext.getPendingException();
-                }
-                currentContext.clearPendingException();
-            } else if (!(closeResult instanceof JSObject) && !isThrowCompletion) {
-                executionContext.virtualMachine.pendingException = currentContext
-                        .throwTypeError("iterator result is not an object");
-            }
-        } else if (!returnMethodValue.isNullOrUndefined() && !isThrowCompletion) {
-            // GetMethod: a return that is neither undefined nor callable is a TypeError.
-            executionContext.virtualMachine.pendingException = currentContext
-                    .throwTypeError("iterator return is not a function");
-        }
-    }
-
-    /** Return a promise whose rejection resumes unwinding after AsyncIteratorClose completes. */
-    private static JSPromise closeAsyncIterator(ExecutionContext execution, JSObject iterator, JSValue completion) {
-        VirtualMachine vm = execution.virtualMachine;
-        JSContext context = vm.context;
-        boolean throwing = completion != GENERATOR_RETURN_SIGNAL;
-        JSValue closeResult;
-        try {
-            JSValue method = iterator.get(PropertyKey.RETURN);
-            if (context.hasPendingException()) {
-                if (!throwing) {
-                    vm.pendingException = context.getPendingException();
-                }
-                context.clearPendingException();
-                return null;
-            }
-            if (method.isNullOrUndefined()) {
-                return null;
-            }
-            closeResult = JSCall.call(context, method, iterator, JSValue.NO_ARGS);
-        } catch (JSVirtualMachineException error) {
-            if (!throwing) {
-                vm.capturePendingExceptionFromVmOrContext(error);
-            }
-            context.clearPendingException();
-            return null;
-        }
-        if (context.hasPendingException()) {
-            if (!throwing) {
-                vm.pendingException = context.getPendingException();
-            }
-            context.clearPendingException();
-            return null;
-        }
-        JSPromise awaited = context.createJSPromise();
-        awaited.resolve(context, closeResult);
-        JSPromise continuation = context.createJSPromise();
-        JSNativeFunction fulfilled = new JSNativeFunction(context, "", 1, (ctx, receiver, args) -> {
-            JSValue nextCompletion = completion;
-            if (!throwing && !(args[0] instanceof JSObject)) {
-                nextCompletion = ctx.throwTypeError("iterator result is not an object");
-                ctx.clearPendingException();
-            }
-            continuation.reject(nextCompletion);
-            return JSUndefined.INSTANCE;
-        });
-        JSNativeFunction rejected = new JSNativeFunction(context, "", 1, (ctx, receiver, args) -> {
-            continuation.reject(throwing ? completion : args[0]);
-            return JSUndefined.INSTANCE;
-        });
-        awaited.addReactions(new JSPromise.ReactionRecord(fulfilled, null, context),
-                new JSPromise.ReactionRecord(rejected, null, context));
-        return continuation;
     }
 
     /**
@@ -1876,97 +1595,6 @@ public final class VirtualMachine {
             message.append(": ").append(failureMessage);
         }
         return message.toString();
-    }
-
-    static PendingExceptionAction handlePendingExceptionForExecute(ExecutionContext executionContext) {
-        if (executionContext.virtualMachine.pendingException == null) {
-            return PendingExceptionAction.NONE;
-        }
-
-        JSValue exception = executionContext.virtualMachine.pendingException;
-        executionContext.virtualMachine.pendingException = null;
-        executionContext.virtualMachine.context.clearPendingException();
-
-        boolean foundHandler = false;
-        while (executionContext.virtualMachine.valueStack.stackTop > executionContext.frameStackBase) {
-            JSStackValue stackValue = executionContext.virtualMachine.valueStack.stack[--executionContext.virtualMachine.valueStack.stackTop];
-            if (stackValue instanceof JSCatchOffset catchOffset) {
-                if (catchOffset.isIteratorCloseMarker()) {
-                    // Iterator enumerator marker (from FOR_OF_START). Following QuickJS:
-                    // auto-close the iterator. Stack below is: [iter, next].
-                    // Pop next method, then close iterator.
-                    executionContext.virtualMachine.valueStack.stackTop--; // pop next
-                    int iterIdx = executionContext.virtualMachine.valueStack.stackTop - 1;
-                    if (iterIdx >= executionContext.frameStackBase) {
-                        JSValue iteratorValue = (JSValue) executionContext.virtualMachine.valueStack.stack[iterIdx];
-                        executionContext.virtualMachine.valueStack.stackTop--; // pop iter
-                        if (iteratorValue instanceof JSObject iteratorObj && !iteratorValue.isUndefined()) {
-                            // A throw completion keeps its exception whatever the close does. A return
-                            // completion is replaced by a close that fails, and that failure is an
-                            // ordinary exception the catch handlers below may take.
-                            VirtualMachine vm = executionContext.virtualMachine;
-                            if (catchOffset.isAsyncIteratorCloseMarker() && vm.awaitSuspensionEnabled
-                                    && vm.activeGeneratorState != null) {
-                                JSPromise continuation = closeAsyncIterator(executionContext, iteratorObj, exception);
-                                if (continuation != null) {
-                                    vm.awaitSuspensionPromise = continuation;
-                                    executionContext.sp = vm.valueStack.stackTop;
-                                    vm.saveActiveGeneratorSuspendedExecutionState(executionContext.frame,
-                                            executionContext.pc, vm.valueStack.stack, executionContext.sp,
-                                            executionContext.frameStackBase);
-                                    vm.requestOpcodeReturnFromExecute(executionContext, JSUndefined.INSTANCE);
-                                    return PendingExceptionAction.RETURN;
-                                }
-                            } else {
-                                autoCloseIterator(executionContext, iteratorObj, exception != GENERATOR_RETURN_SIGNAL);
-                            }
-                            if (executionContext.virtualMachine.pendingException != null) {
-                                exception = executionContext.virtualMachine.pendingException;
-                                executionContext.virtualMachine.pendingException = null;
-                                executionContext.virtualMachine.context.clearPendingException();
-                            }
-                        }
-                    }
-                    continue;
-                }
-                // A return completion runs finally blocks only; an exception a finally block throws
-                // is not the return signal, so it replaces the return and every handler sees it.
-                if (exception == GENERATOR_RETURN_SIGNAL && !catchOffset.isFinally()) {
-                    continue;
-                }
-                executionContext.virtualMachine.valueStack.pushStackValue(exception);
-                executionContext.pc = catchOffset.offset();
-                foundHandler = true;
-                executionContext.virtualMachine.context.clearPendingException();
-                break;
-            }
-        }
-        executionContext.sp = executionContext.virtualMachine.valueStack.stackTop;
-
-        if (foundHandler) {
-            return PendingExceptionAction.CONTINUE;
-        }
-
-        if (exception == GENERATOR_RETURN_SIGNAL) {
-            executionContext.virtualMachine.restoreExecuteCallerState(executionContext.restoreStackTop,
-                    executionContext.previousFrame, executionContext.savedStrictMode);
-            executionContext.virtualMachine.context.clearPendingException();
-            executionContext.returnValue = executionContext.virtualMachine.generatorReturnValue;
-            return PendingExceptionAction.RETURN;
-        }
-
-        executionContext.virtualMachine.restoreExecuteCallerState(executionContext.restoreStackTop,
-                executionContext.previousFrame, executionContext.savedStrictMode);
-        if (exception instanceof JSError jsError) {
-            String vmMessage = jsError.getVmMessage();
-            if (vmMessage != null && !vmMessage.isEmpty()) {
-                throw new JSVirtualMachineException(vmMessage, jsError);
-            }
-            throw new JSVirtualMachineException(jsError);
-        }
-        String exceptionMessage = executionContext.virtualMachine
-                .safeExceptionToString(executionContext.virtualMachine.context, exception);
-        throw new JSVirtualMachineException("Unhandled exception: " + exceptionMessage, exception);
     }
 
     /**
@@ -2010,23 +1638,37 @@ public final class VirtualMachine {
         if (value instanceof JSString stringValue) {
             return stringValue.value();
         }
-        if (value == null || value instanceof JSUndefined) {
+        if (JSTypeChecking.isUndefinedOrMissing(value)) {
             return null;
         }
         return value.toString();
     }
 
+    private static JSObject resolveConstructorPrototype(JSContext realm, JSFunction function, JSObject newTarget) {
+        return realm.getPrototypeFromConstructor(newTarget, realm.getIntrinsicDefaultPrototypeName(function));
+    }
+
+    private static JSString symbolName(JSSymbol symbol) {
+        String description = symbol == null ? null : symbol.getDescription();
+        if (description != null && description.startsWith("#")) {
+            return new JSString(description);
+        }
+        if (description == null) {
+            return JSString.EMPTY;
+        }
+        return new JSString("[" + description + "]");
+    }
     record NumericPair(JSValue left, JSValue right, boolean bigInt) {
     }
 
     enum PendingExceptionAction {
-        CONTINUE, NONE, RETURN
+        CONTINUE,
+        NONE,
+        RETURN
     }
-
     /**
      * Tail call request used for trampoline-based tail call optimization.
      */
     record TailCallRequest(JSBytecodeFunction function, JSValue receiver, JSValue[] args, int argCount) {
     }
-
 }

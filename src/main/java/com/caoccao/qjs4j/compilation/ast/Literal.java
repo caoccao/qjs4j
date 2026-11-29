@@ -27,22 +27,6 @@ public final class Literal extends Expression {
         this.value = value;
     }
 
-    @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-        }
-        return yieldInside;
-    }
-
     public Object getValue() {
         return value;
     }

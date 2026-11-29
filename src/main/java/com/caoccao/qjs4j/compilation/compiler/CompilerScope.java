@@ -47,6 +47,13 @@ final class CompilerScope {
         this.usingStackLocalIndex = null;
     }
 
+    private int allocateLocal(String name) {
+        int index = nextLocalIndex++;
+        locals.put(name, index);
+        localNamesByIndex.put(index, name);
+        return index;
+    }
+
     int declareConstLocal(String name) {
         int index = declareLocal(name);
         constLocals.add(name);
@@ -54,13 +61,8 @@ final class CompilerScope {
     }
 
     int declareLocal(String name) {
-        if (locals.containsKey(name)) {
-            return locals.get(name);
-        }
-        int index = nextLocalIndex++;
-        locals.put(name, index);
-        localNamesByIndex.put(index, name);
-        return index;
+        Integer existing = locals.get(name);
+        return existing == null ? allocateLocal(name) : existing;
     }
 
     /**
@@ -69,10 +71,7 @@ final class CompilerScope {
      * formal parameter occupies its own slot.
      */
     int declareParameter(String name) {
-        int index = nextLocalIndex++;
-        locals.put(name, index);
-        localNamesByIndex.put(index, name);
-        return index;
+        return allocateLocal(name);
     }
 
     void fillLocalVarNames(String[] names) {

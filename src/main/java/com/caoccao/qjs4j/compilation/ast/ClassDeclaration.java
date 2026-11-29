@@ -22,59 +22,31 @@ import java.util.List;
  * Represents a class declaration.
  */
 public final class ClassDeclaration extends Declaration {
-    private final List<ClassElement> body;
-    private final Identifier id;
-    private final Expression superClass;
+    private final ClassExpression expression;
 
     public ClassDeclaration(Identifier id, Expression superClass, List<ClassElement> body, SourceLocation location) {
         super(location);
-        this.id = id;
-        this.superClass = superClass;
-        this.body = body;
+        expression = new ClassExpression(id, superClass, body, location);
+    }
+
+    public ClassExpression asExpression() {
+        return expression;
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = superClass != null && superClass.containsAwait();
-            if (!awaitInside && body != null) {
-                for (ClassElement classElement : body) {
-                    if (classElement != null && classElement.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = superClass != null && superClass.containsYield();
-            if (!yieldInside && body != null) {
-                for (ClassElement classElement : body) {
-                    if (classElement != null && classElement.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(expression);
     }
 
     public List<ClassElement> getBody() {
-        return body;
+        return expression.getBody();
     }
 
     public Identifier getId() {
-        return id;
+        return expression.getId();
     }
 
     public Expression getSuperClass() {
-        return superClass;
+        return expression.getSuperClass();
     }
-
 }

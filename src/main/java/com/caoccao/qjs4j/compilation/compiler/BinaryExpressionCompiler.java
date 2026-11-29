@@ -20,15 +20,12 @@ import com.caoccao.qjs4j.compilation.ast.BinaryExpression;
 import com.caoccao.qjs4j.compilation.ast.BinaryOperator;
 import com.caoccao.qjs4j.compilation.ast.Expression;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
-import com.caoccao.qjs4j.core.JSSymbol;
-import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Opcode;
 
 import java.util.ArrayList;
 
-final class BinaryExpressionCompiler extends AstNodeCompiler<BinaryExpression> {
-    BinaryExpressionCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class BinaryExpressionCompiler {
+    private BinaryExpressionCompiler() {
     }
 
     /**
@@ -40,8 +37,8 @@ final class BinaryExpressionCompiler extends AstNodeCompiler<BinaryExpression> {
      * the spine, a short-circuit node saves the compiler state and disables tail calls for its left operand; ascending
      * it, each node restores that state, then compiles its right operand and emits its operator.
      */
-    @Override
-    void compile(BinaryExpression binExpr) {
+    static void compile(CompilerContext compilerContext, BinaryExpression binExpr) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         ArrayList<BinaryExpression> spine = new ArrayList<>();
         Expression leftmost = binExpr;
         while (leftmost instanceof BinaryExpression binaryExpression && !isPrivateIn(binaryExpression)) {
@@ -53,58 +50,52 @@ final class BinaryExpressionCompiler extends AstNodeCompiler<BinaryExpression> {
             leftmost = binaryExpression.getLeft();
         }
         if (leftmost instanceof BinaryExpression privateInExpression) {
-            compilePrivateInExpression((PrivateIdentifier) privateInExpression.getLeft(),
+            compilePrivateInExpression(compilerContext, (PrivateIdentifier) privateInExpression.getLeft(),
                     privateInExpression.getRight());
         } else {
-            compilerContext.expressionCompiler.compile(leftmost);
+            compilerContext.compileExpression(leftmost);
         }
         for (int i = spine.size() - 1; i >= 0; i--) {
             BinaryExpression binaryExpression = spine.get(i);
             if (binaryExpression.getOperator().isEagerOperator()) {
-                compilerContext.expressionCompiler.compile(binaryExpression.getRight());
+                compilerContext.compileExpression(binaryExpression.getRight());
                 // An operator can call valueOf, toString or Symbol.hasInstance; a frame stopped there reports
                 // the operator's position, as V8 does.
-                compilerContext.emitter.emitSourcePosition(binaryExpression.getLocation());
-                compilerContext.emitter.emitOpcode(binaryExpression.getOperator().getOpcode());
+                emitter.emitSourcePosition(binaryExpression.getLocation());
+                emitter.emitOpcode(binaryExpression.getOperator().getOpcode());
             } else {
                 compilerContext.popState();
-                compileShortCircuitTail(binaryExpression);
+                compileShortCircuitTail(compilerContext, binaryExpression);
             }
         }
     }
 
-    private void compilePrivateInExpression(PrivateIdentifier privateIdentifier, Expression right) {
-        compilerContext.expressionCompiler.compile(right);
+    private static void compilePrivateInExpression(CompilerContext compilerContext, PrivateIdentifier privateIdentifier,
+            Expression right) {
+        compilerContext.compileExpression(right);
 
-        JSSymbol symbol = compilerContext.privateSymbols != null
-                ? compilerContext.privateSymbols.get(privateIdentifier.getName())
-                : null;
-        if (symbol == null) {
-            throw new JSCompilerException("undefined private field '#" + privateIdentifier.getName() + "'",
-                    privateIdentifier);
-        }
-
-        compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, symbol);
+        MemberExpressionCompiler.emitPrivateSymbol(compilerContext, privateIdentifier);
         compilerContext.emitter.emitOpcode(Opcode.PRIVATE_IN);
     }
 
-    private void compileShortCircuitTail(BinaryExpression binExpr) {
+    private static void compileShortCircuitTail(CompilerContext compilerContext, BinaryExpression binExpr) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         // Stack: left
-        compilerContext.emitter.emitOpcode(Opcode.DUP);
+        emitter.emitOpcode(Opcode.DUP);
         int jumpEnd = switch (binExpr.getOperator()) {
             // left && right: if left is falsy, return left; otherwise evaluate and return right
-            case LOGICAL_AND -> compilerContext.emitter.emitJump(Opcode.IF_FALSE);
+            case LOGICAL_AND -> emitter.emitJump(Opcode.IF_FALSE);
             // left || right: if left is truthy, return left; otherwise evaluate and return right
-            case LOGICAL_OR -> compilerContext.emitter.emitJump(Opcode.IF_TRUE);
+            case LOGICAL_OR -> emitter.emitJump(Opcode.IF_TRUE);
             // left ?? right: if left is not null/undefined, return left; otherwise evaluate and return right
             default -> {
-                compilerContext.emitter.emitOpcode(Opcode.IS_UNDEFINED_OR_NULL);
-                yield compilerContext.emitter.emitJump(Opcode.IF_FALSE);
+                emitter.emitOpcode(Opcode.IS_UNDEFINED_OR_NULL);
+                yield emitter.emitJump(Opcode.IF_FALSE);
             }
         };
-        compilerContext.emitter.emitOpcode(Opcode.DROP);
-        compilerContext.expressionCompiler.compile(binExpr.getRight());
-        compilerContext.emitter.patchJump(jumpEnd, compilerContext.emitter.currentOffset());
+        emitter.emitOpcode(Opcode.DROP);
+        compilerContext.compileExpression(binExpr.getRight());
+        emitter.patchJumpToHere(jumpEnd);
     }
 
     private static boolean isPrivateIn(BinaryExpression binExpr) {

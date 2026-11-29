@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
+import com.caoccao.qjs4j.core.error.*;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
@@ -37,11 +38,6 @@ import java.util.Set;
  * {@code context.throwTypeError(...)} call sites in builtins and the VM are untouched.
  */
 final class JSErrorReporter {
-    /**
-     * V8's default {@code Error.stackTraceLimit}.
-     */
-    static final int DEFAULT_STACK_TRACE_LIMIT = 10;
-    static final PropertyKey STACK_TRACE_LIMIT = PropertyKey.fromString("stackTraceLimit");
     private static final Set<String> STATIC_INITIALIZER_NAMES = Set.of("<static initializer>",
             "<static field initializer>");
     private final JSContext context;
@@ -198,7 +194,7 @@ final class JSErrorReporter {
                 if (thisArg instanceof JSObject owner) {
                     JSStackTrace stackTrace = getStackTrace(owner);
                     if (stackTrace != null) {
-                        stackTrace.setValue(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+                        stackTrace.setValue(JSValue.argumentOrUndefined(args, 0));
                     }
                 }
                 return JSUndefined.INSTANCE;
@@ -230,9 +226,9 @@ final class JSErrorReporter {
     private long getStackTraceLimit() {
         JSObject errorConstructor = context.getCachedErrorConstructor();
         if (errorConstructor == null) {
-            return DEFAULT_STACK_TRACE_LIMIT;
+            return JSError.DEFAULT_STACK_TRACE_LIMIT;
         }
-        if (!(errorConstructor.getOwnDataPropertyForDiagnostics(STACK_TRACE_LIMIT) instanceof JSNumber limit)) {
+        if (!(errorConstructor.getOwnDataPropertyForDiagnostics(JSError.STACK_TRACE_LIMIT) instanceof JSNumber limit)) {
             return -1;
         }
         double value = limit.value();
@@ -240,17 +236,6 @@ final class JSErrorReporter {
             return 0;
         }
         return value >= Long.MAX_VALUE ? Long.MAX_VALUE : (long) value;
-    }
-
-    /**
-     * Throw a AggregateError.
-     *
-     * @param message
-     *            Error message
-     * @return The error value
-     */
-    JSError throwAggregateError(String message) {
-        return throwError(JSAggregateError.NAME, message);
     }
 
     JSError throwError(JSError jsError) {
@@ -318,80 +303,6 @@ final class JSErrorReporter {
             default -> new JSError(context, message, sourceLocation);
         };
         return throwError(jsError);
-    }
-
-    /**
-     * Throw a EvalError.
-     *
-     * @param message
-     *            Error message
-     * @return The error value
-     */
-    JSError throwEvalError(String message) {
-        return throwError(JSEvalError.NAME, message);
-    }
-
-    /**
-     * Throw a RangeError.
-     *
-     * @param message
-     *            Error message
-     * @return The error value
-     */
-    JSError throwRangeError(String message) {
-        return throwError(JSRangeError.NAME, message);
-    }
-
-    /**
-     * Throw a ReferenceError.
-     *
-     * @param message
-     *            Error message
-     * @return The error value
-     */
-    JSError throwReferenceError(String message) {
-        return throwError(JSReferenceError.NAME, message);
-    }
-
-    /**
-     * Throw a SyntaxError.
-     *
-     * @param message
-     *            Error message
-     * @return The error value
-     */
-    JSError throwSyntaxError(String message) {
-        return throwError(JSSyntaxError.NAME, message);
-    }
-
-    JSError throwSyntaxError(String message, SourceLocation sourceLocation) {
-        return throwError(JSSyntaxError.NAME, message, sourceLocation);
-    }
-
-    /**
-     * Throw a TypeError.
-     *
-     * @param message
-     *            Error message
-     * @return The error value
-     */
-    JSError throwTypeError(String message) {
-        return throwError(JSTypeError.NAME, message);
-    }
-
-    JSError throwTypeError(String message, SourceLocation sourceLocation) {
-        return throwError(JSTypeError.NAME, message, sourceLocation);
-    }
-
-    /**
-     * Throw a URIError.
-     *
-     * @param message
-     *            Error message
-     * @return The error value
-     */
-    JSError throwURIError(String message) {
-        return throwError(JSURIError.NAME, message);
     }
 
     private static void appendStackFrame(StringBuilder stackTrace, StackFrame frame, JSObject globalObject) {

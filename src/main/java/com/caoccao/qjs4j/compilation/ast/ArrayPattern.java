@@ -31,51 +31,21 @@ public final class ArrayPattern extends Pattern {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-            if (elements != null) {
-                for (Pattern element : elements) {
-                    if (element != null && element.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
+    protected List<String> computeBoundNames() {
+        List<String> collectedBoundNames = new ArrayList<>();
+        if (elements != null) {
+            for (Pattern element : elements) {
+                if (element != null) {
+                    collectedBoundNames.addAll(element.getBoundNames());
                 }
             }
         }
-        return awaitInside;
+        return List.copyOf(collectedBoundNames);
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-            if (elements != null) {
-                for (Pattern element : elements) {
-                    if (element != null && element.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
-    }
-
-    @Override
-    public List<String> getBoundNames() {
-        if (boundNames == null) {
-            List<String> collectedBoundNames = new ArrayList<>();
-            if (elements != null) {
-                for (Pattern element : elements) {
-                    if (element != null) {
-                        collectedBoundNames.addAll(element.getBoundNames());
-                    }
-                }
-            }
-            boundNames = List.copyOf(collectedBoundNames);
-        }
-        return boundNames;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(elements);
     }
 
     public List<Pattern> getElements() {

@@ -16,26 +16,14 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.temporal.IsoDate;
-import com.caoccao.qjs4j.core.temporal.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 
-public final class JSTemporalPlainMonthDay extends JSObject {
-    private final TemporalCalendarId calendarId;
-    private final IsoDate isoDate;
+public final class JSTemporalPlainMonthDay extends JSTemporalCalendarDate {
 
     public JSTemporalPlainMonthDay(JSContext context, IsoDate isoDate, TemporalCalendarId calendarId) {
-        super(context);
-        this.isoDate = isoDate;
-        this.calendarId = calendarId;
-    }
-
-    public TemporalCalendarId getCalendarId() {
-        return calendarId;
-    }
-
-    public IsoDate getIsoDate() {
-        return isoDate;
+        super(context, isoDate, calendarId);
     }
 
     public static JSTemporalPlainMonthDay create(JSContext context, IsoDate isoDate, TemporalCalendarId calendarId) {
@@ -45,10 +33,6 @@ public final class JSTemporalPlainMonthDay extends JSObject {
 
     public static JSTemporalPlainMonthDay create(JSContext context, IsoDate isoDate, TemporalCalendarId calendarId,
             JSObject prototype) {
-        JSTemporalPlainMonthDay plainMonthDay = new JSTemporalPlainMonthDay(context, isoDate, calendarId);
-        if (prototype != null) {
-            plainMonthDay.setPrototype(prototype);
-        }
-        return plainMonthDay;
+        return TemporalUtils.withPrototype(new JSTemporalPlainMonthDay(context, isoDate, calendarId), prototype);
     }
 }

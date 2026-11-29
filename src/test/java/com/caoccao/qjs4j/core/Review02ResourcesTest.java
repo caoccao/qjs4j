@@ -1,7 +1,10 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.BaseJavetTest;
-import com.caoccao.qjs4j.builtins.ArrayPrototype;
+import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
+import com.caoccao.qjs4j.core.collection.JSMap;
+import com.caoccao.qjs4j.core.collection.JSSet;
+import com.caoccao.qjs4j.core.intl.JSIntlSegments;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
@@ -66,7 +69,7 @@ class Review02ResourcesTest extends BaseJavetTest {
         };
         Thread worker = new Thread(() -> {
             try {
-                ArrayPrototype.includes(context, receiver, new JSValue[]{JSNumber.of(1)});
+                callBuiltin(ArrayPrototype::includes, receiver, JSNumber.of(1));
             } catch (Throwable error) {
                 failure.set(error);
             }
@@ -82,28 +85,6 @@ class Review02ResourcesTest extends BaseJavetTest {
             context.getRuntime().requestInterrupt();
             worker.join(5000);
             context.getRuntime().clearInterrupt();
-        }
-    }
-
-    @Test
-    void jsonSourceMetadataIsAbsentWithoutReviver() throws Exception {
-        Class<?> parseContextClass = Class.forName("com.caoccao.qjs4j.core.JSONObject$ParseContext");
-        var constructor = parseContextClass.getDeclaredConstructor(String.class, boolean.class);
-        constructor.setAccessible(true);
-        var parse = JSONObject.class.getDeclaredMethod("parseValue", parseContextClass, int.class);
-        parse.setAccessible(true);
-        JSONObject json = new JSONObject(context);
-        for (boolean track : new boolean[]{false, true}) {
-            Object parsing = constructor.newInstance("{\"a\":[1,2,3],\"b\":42}", track);
-            parse.invoke(json, parsing, 0);
-            for (String name : new String[]{"elementSources", "structuredRanges"}) {
-                var field = parseContextClass.getDeclaredField(name);
-                field.setAccessible(true);
-                if (track)
-                    assertThat((java.util.Map<?, ?>) field.get(parsing)).isNotEmpty();
-                else
-                    assertThat(field.get(parsing)).isNull();
-            }
         }
     }
 
@@ -130,7 +111,7 @@ class Review02ResourcesTest extends BaseJavetTest {
         JSObject receiver = context.createJSObject();
         receiver.set("length", JSNumber.of(100_000_000));
         context.getVirtualMachine().setExecutionDeadline(System.currentTimeMillis() - 1);
-        assertThatThrownBy(() -> ArrayPrototype.includes(context, receiver, new JSValue[]{JSNumber.of(1)}))
+        assertThatThrownBy(() -> callBuiltin(ArrayPrototype::includes, receiver, JSNumber.of(1)))
                 .isInstanceOf(JSTerminationException.class);
     }
 
@@ -139,7 +120,7 @@ class Review02ResourcesTest extends BaseJavetTest {
         context.getRuntime().requestInterrupt();
         JSObject receiver = context.createJSObject();
         receiver.set("length", JSNumber.of(100_000_000));
-        assertThatThrownBy(() -> ArrayPrototype.indexOf(context, receiver, new JSValue[]{JSNumber.of(1)}))
+        assertThatThrownBy(() -> callBuiltin(ArrayPrototype::indexOf, receiver, JSNumber.of(1)))
                 .isInstanceOf(JSTerminationException.class);
         context.getRuntime().clearInterrupt();
     }

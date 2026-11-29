@@ -30,31 +30,8 @@ public final class Identifier extends Expression {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            if (awaitInside == null) {
-                awaitInside = false;
-            }
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            if (yieldInside == null) {
-                yieldInside = false;
-            }
-        }
-        return yieldInside;
-    }
-
-    @Override
-    public List<String> getBoundNames() {
-        if (boundNames == null) {
-            boundNames = List.of(name);
-        }
-        return boundNames;
+    protected List<String> computeBoundNames() {
+        return List.of(name);
     }
 
     public String getName() {

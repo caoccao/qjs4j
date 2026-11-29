@@ -658,4 +658,5 @@ public class JSNamedFunctionExpressionBindingTest extends BaseJavetTest {
                 f();
                 probe();""");
     }
+
 }

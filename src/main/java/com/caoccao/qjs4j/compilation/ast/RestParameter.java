@@ -29,19 +29,8 @@ public final class RestParameter extends ASTNode {
     }
 
     @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = argument != null && argument.containsAwait();
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = argument != null && argument.containsYield();
-        }
-        return yieldInside;
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(argument);
     }
 
     public Pattern getArgument() {

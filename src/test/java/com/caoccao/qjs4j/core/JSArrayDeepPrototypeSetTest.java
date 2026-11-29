@@ -34,30 +34,6 @@ import org.junit.jupiter.api.Timeout;
  */
 public class JSArrayDeepPrototypeSetTest extends BaseJavetTest {
 
-    /**
-     * Build source that puts a setter for index 0 at the far end of a prototype chain, assigns through it, and reports
-     * whether the setter ran and whether an own element appeared.
-     *
-     * @param depth
-     *            links between the array and the object holding the setter
-     * @return source evaluating to {@code "<setterCalls>,<hasOwnProperty>"}
-     */
-    private String assignThroughChain(int depth) {
-        // An IIFE, so repeated calls in one test do not redeclare bindings in the global scope.
-        return """
-                (function () {
-                  let setterCalls = 0;
-                  let terminal = {};
-                  Object.defineProperty(terminal, '0', { set(v) { setterCalls++ } });
-                  let head = terminal;
-                  for (let i = 0; i < %d; i++) head = Object.create(head);
-                  let array = [];
-                  Object.setPrototypeOf(array, head);
-                  array[0] = 1;
-                  return setterCalls + ',' + Object.prototype.hasOwnProperty.call(array, '0');
-                })()""".formatted(depth);
-    }
-
     @Test
     @Timeout(60)
     public void testDeepNonWritableInheritedPropertyBlocksTheWrite() {
@@ -78,26 +54,70 @@ public class JSArrayDeepPrototypeSetTest extends BaseJavetTest {
     @Test
     @Timeout(60)
     public void testInheritedSetterRunsAtShallowDepth() {
-        assertStringWithJavet(assignThroughChain(0));
+        assertStringWithJavet("""
+                (function () {
+                  let setterCalls = 0;
+                  let terminal = {};
+                  Object.defineProperty(terminal, '0', { set(v) { setterCalls++ } });
+                  let head = terminal;
+                  for (let i = 0; i < 0; i++) head = Object.create(head);
+                  let array = [];
+                  Object.setPrototypeOf(array, head);
+                  array[0] = 1;
+                  return setterCalls + ',' + Object.prototype.hasOwnProperty.call(array, '0');
+                })()""");
     }
 
     @Test
     @Timeout(60)
     public void testInheritedSetterRunsFarBeyondTheCutoff() {
-        assertStringWithJavet(assignThroughChain(3000));
+        assertStringWithJavet("""
+                (function () {
+                  let setterCalls = 0;
+                  let terminal = {};
+                  Object.defineProperty(terminal, '0', { set(v) { setterCalls++ } });
+                  let head = terminal;
+                  for (let i = 0; i < 3000; i++) head = Object.create(head);
+                  let array = [];
+                  Object.setPrototypeOf(array, head);
+                  array[0] = 1;
+                  return setterCalls + ',' + Object.prototype.hasOwnProperty.call(array, '0');
+                })()""");
     }
 
     @Test
     @Timeout(60)
     public void testInheritedSetterRunsJustBelowTheCutoff() {
-        assertStringWithJavet(assignThroughChain(998));
+        assertStringWithJavet("""
+                (function () {
+                  let setterCalls = 0;
+                  let terminal = {};
+                  Object.defineProperty(terminal, '0', { set(v) { setterCalls++ } });
+                  let head = terminal;
+                  for (let i = 0; i < 998; i++) head = Object.create(head);
+                  let array = [];
+                  Object.setPrototypeOf(array, head);
+                  array[0] = 1;
+                  return setterCalls + ',' + Object.prototype.hasOwnProperty.call(array, '0');
+                })()""");
     }
 
     @Test
     @Timeout(60)
     public void testInheritedSetterRunsJustBeyondTheCutoff() {
         // 1,001 links is the depth at which the bounded walk answered "no interference".
-        assertStringWithJavet(assignThroughChain(1001));
+        assertStringWithJavet("""
+                (function () {
+                  let setterCalls = 0;
+                  let terminal = {};
+                  Object.defineProperty(terminal, '0', { set(v) { setterCalls++ } });
+                  let head = terminal;
+                  for (let i = 0; i < 1001; i++) head = Object.create(head);
+                  let array = [];
+                  Object.setPrototypeOf(array, head);
+                  array[0] = 1;
+                  return setterCalls + ',' + Object.prototype.hasOwnProperty.call(array, '0');
+                })()""");
     }
 
     @Test

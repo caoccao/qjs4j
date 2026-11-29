@@ -24,13 +24,11 @@ import com.caoccao.qjs4j.vm.Opcode;
 
 import java.util.List;
 
-final class TemplateLiteralCompiler extends AstNodeCompiler<TemplateLiteral> {
-    TemplateLiteralCompiler(CompilerContext compilerContext) {
-        super(compilerContext);
+final class TemplateLiteralCompiler {
+    private TemplateLiteralCompiler() {
     }
 
-    @Override
-    void compile(TemplateLiteral templateLiteral) {
+    static void compile(CompilerContext compilerContext, TemplateLiteral templateLiteral) {
         // Follow QuickJS strategy for untagged templates:
         // emit first cooked quasi, then call String.prototype.concat with
         // interleaved substitutions and following quasis.
@@ -42,7 +40,7 @@ final class TemplateLiteralCompiler extends AstNodeCompiler<TemplateLiteral> {
 
         if (quasis.isEmpty()) {
             // Empty template literal
-            compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, new JSString(""));
+            compilerContext.emitter.emitPushConstant(JSString.EMPTY);
             return;
         }
 
@@ -51,7 +49,7 @@ final class TemplateLiteralCompiler extends AstNodeCompiler<TemplateLiteral> {
         if (firstQuasi == null) {
             throw new JSCompilerException("Invalid escape sequence in untagged template literal", templateLiteral);
         }
-        compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, new JSString(firstQuasi));
+        compilerContext.emitter.emitPushConstant(new JSString(firstQuasi));
 
         if (expressions.isEmpty()) {
             return;
@@ -62,7 +60,7 @@ final class TemplateLiteralCompiler extends AstNodeCompiler<TemplateLiteral> {
 
         int argumentCount = 0;
         for (int index = 0; index < expressions.size(); index++) {
-            compilerContext.expressionCompiler.compile(expressions.get(index));
+            compilerContext.compileExpression(expressions.get(index));
             argumentCount++;
 
             if (index + 1 < quasis.size()) {
@@ -72,12 +70,12 @@ final class TemplateLiteralCompiler extends AstNodeCompiler<TemplateLiteral> {
                             templateLiteral);
                 }
                 if (!quasi.isEmpty()) {
-                    compilerContext.emitter.emitOpcodeConstant(Opcode.PUSH_CONST, new JSString(quasi));
+                    compilerContext.emitter.emitPushConstant(new JSString(quasi));
                     argumentCount++;
                 }
             }
         }
 
-        compilerContext.emitter.emitOpcodeU16(Opcode.CALL_METHOD, argumentCount);
+        compilerContext.emitter.emitIntOperand(Opcode.CALL_METHOD, argumentCount);
     }
 }

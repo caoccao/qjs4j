@@ -19,32 +19,9 @@ package com.caoccao.qjs4j.compilation.ast;
 /**
  * Represents an expression statement.
  */
-public final class ExpressionStatement extends Statement {
-    private final Expression expression;
-
+public final class ExpressionStatement extends SingleExpressionStatement {
     public ExpressionStatement(Expression expression, SourceLocation location) {
-        super(location);
-        this.expression = expression;
-    }
-
-    @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = (expression != null && expression.containsAwait());
-        }
-        return awaitInside;
-    }
-
-    @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = (expression != null && expression.containsYield());
-        }
-        return yieldInside;
-    }
-
-    public Expression getExpression() {
-        return expression;
+        super(expression, location);
     }
 
 }

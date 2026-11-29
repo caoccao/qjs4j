@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
+import java.util.Collection;
+
 import java.util.List;
 
 /**
@@ -31,36 +33,21 @@ public final class VariableDeclaration extends Statement {
         this.kind = kind;
     }
 
-    @Override
-    public boolean containsAwait() {
-        if (awaitInside == null) {
-            awaitInside = false;
-            if (declarations != null) {
-                for (VariableDeclarator declarator : declarations) {
-                    if (declarator != null && declarator.containsAwait()) {
-                        awaitInside = true;
-                        break;
-                    }
-                }
-            }
+    /** Append the BoundNames of this declaration in source order. */
+    public void collectBoundNames(Collection<String> names) {
+        for (VariableDeclarator declarator : declarations) {
+            declarator.collectBoundNames(names);
         }
-        return awaitInside;
     }
 
     @Override
-    public boolean containsYield() {
-        if (yieldInside == null) {
-            yieldInside = false;
-            if (declarations != null) {
-                for (VariableDeclarator declarator : declarations) {
-                    if (declarator != null && declarator.containsYield()) {
-                        yieldInside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        return yieldInside;
+    protected List<VariableDeclarator> computeVarDeclarators() {
+        return kind == VariableKind.VAR && declarations != null ? declarations : List.of();
+    }
+
+    @Override
+    boolean containsSuspension(SyntaxQuery kind) {
+        return kind.in(declarations);
     }
 
     public List<VariableDeclarator> getDeclarations() {
@@ -70,13 +57,4 @@ public final class VariableDeclaration extends Statement {
     public VariableKind getKind() {
         return kind;
     }
-
-    @Override
-    public List<VariableDeclarator> getVarDeclarators() {
-        if (varDeclarators == null) {
-            varDeclarators = kind == VariableKind.VAR && declarations != null ? declarations : List.of();
-        }
-        return varDeclarators;
-    }
-
 }
