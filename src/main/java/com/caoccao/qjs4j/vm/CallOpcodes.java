@@ -163,21 +163,21 @@ final class CallOpcodes {
         JSValue argsArrayValue = (JSValue) stack[--sp];
         JSValue callee = (JSValue) stack[--sp];
 
+        // Building the arguments can run getters, which can replace the backing array: push through the checked path.
         JSValue[] applyArgs = executionContext.virtualMachine.buildApplyArguments(argsArrayValue, true);
+        executionContext.sp = sp;
         if (applyArgs == null) {
             executionContext.virtualMachine.pendingException = executionContext.virtualMachine.context
                     .getPendingException();
-            stack[sp++] = JSUndefined.INSTANCE;
+            executionContext.push(JSUndefined.INSTANCE);
         } else {
-            stack[sp++] = callee;
+            executionContext.push(callee);
             for (JSValue applyArg : applyArgs) {
-                stack[sp++] = applyArg;
+                executionContext.push(applyArg);
             }
-            executionContext.sp = sp;
             call(executionContext, applyArgs.length, true);
-            sp = executionContext.sp;
         }
-        executionContext.finishOpcode(op, sp);
+        executionContext.advance(op);
     }
 
     static void handleCall(Opcode op, ExecutionContext executionContext) {
@@ -187,7 +187,6 @@ final class CallOpcodes {
     }
 
     static void handleCallConstructor(Opcode op, ExecutionContext executionContext) {
-        int pc = executionContext.pc;
         int argumentCount = executionContext.operandU16();
         VirtualMachine virtualMachine = executionContext.virtualMachine;
         JSContext context = virtualMachine.context;
@@ -202,17 +201,19 @@ final class CallOpcodes {
         JSValue constructor = (JSValue) stack[--sp];
         virtualMachine.valueStack.stackTop = sp;
 
+        // The constructor runs JavaScript, which can replace the backing array, so the result is published to the
+        // current one.
+        JSValue constructed = JSUndefined.INSTANCE;
         // Handle proxy construct trap (QuickJS: js_proxy_call_constructor)
         if (constructor instanceof JSProxy jsProxy) {
             // Following QuickJS JS_CallConstructorInternal:
             // Check if target is a constructor BEFORE checking for construct trap
             JSValue target = jsProxy.getTarget();
             if (JSTypeChecking.isConstructor(target)) {
-                stack[sp++] = virtualMachine.proxyConstruct(jsProxy, args, jsProxy);
+                constructed = virtualMachine.proxyConstruct(jsProxy, args, jsProxy);
             } else {
                 context.throwTypeError("proxy is not a constructor");
                 virtualMachine.pendingException = context.getPendingException();
-                stack[sp++] = JSUndefined.INSTANCE;
             }
         } else if (constructor instanceof JSFunction jsFunction) {
             // Check if the function is constructable
@@ -221,7 +222,6 @@ final class CallOpcodes {
                 context.throwTypeError(
                         (description != null ? description : jsFunction.getName()) + " is not a constructor");
                 virtualMachine.pendingException = context.getPendingException();
-                stack[sp++] = JSUndefined.INSTANCE;
             } else {
                 JSValue result;
                 try {
@@ -234,19 +234,15 @@ final class CallOpcodes {
                     if (virtualMachine.pendingException == null) {
                         virtualMachine.pendingException = context.takePendingException();
                     }
-                    stack[sp++] = JSUndefined.INSTANCE;
                 } else {
-                    stack[sp++] = result;
+                    constructed = result;
                 }
             }
         } else {
             context.throwTypeError(describeCallee(executionContext, constructor) + " is not a constructor");
             virtualMachine.pendingException = context.getPendingException();
-            stack[sp++] = JSUndefined.INSTANCE;
         }
-        executionContext.sp = sp;
-        virtualMachine.valueStack.stackTop = sp;
-        executionContext.pc = pc + op.getSize();
+        executionContext.finishWithResult(op, sp, constructed);
     }
 
     static void handleEval(Opcode op, ExecutionContext executionContext) {

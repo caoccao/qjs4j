@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.collection.*;
 import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
 import com.caoccao.qjs4j.core.error.*;
+import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.promise.IJSPromiseRejectCallback;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
@@ -58,12 +59,6 @@ public final class JSContext implements AutoCloseable {
     // so native constructors can check if called directly vs from subclass
     private JSValue constructorNewTarget;
     private JSValue currentThis;
-    /**
-     * The collator {@code localeCompare} uses when called without locales and options, and the default locale it was
-     * made for: resolving a collator's options on every call made a {@code localeCompare} comparator sort about 15
-     * times slower than QuickJS.
-     */
-    private Object[] defaultLocaleCompareCollator;
     // Builds error values and their stack traces; see JSErrorReporter
     private final JSErrorReporter errorReporter;
     // The temporary global-object overlays a module's imports are installed as
@@ -965,8 +960,7 @@ public final class JSContext implements AutoCloseable {
      * @return the cached collator, or null when none was made for this locale
      */
     public JSValue getDefaultLocaleCompareCollator(Locale locale) {
-        Object[] cached = defaultLocaleCompareCollator;
-        return cached != null && cached[0].equals(locale) ? (JSValue) cached[1] : null;
+        return realmIntrinsics.getDefaultLocaleCompareCollator(locale);
     }
 
     public List<StackTraceElement> getErrorStackTrace() {
@@ -1330,15 +1324,17 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
-     * Whether a function is the intrinsic {@code next} of the Array, Map, Set or String iterator prototypes, which only
-     * steps a {@link com.caoccao.qjs4j.core.iterator.JSIterator}.
+     * Whether a function is the intrinsic {@code next} of the Array, Map, Set or String iterator prototype that steps
+     * this iterator: the one for its own kind, so a {@code next} borrowed from another kind is not.
      *
      * @param function
      *            a value read as an iterator's next method
-     * @return true for one of the four intrinsics
+     * @param iterator
+     *            the iterator it would step
+     * @return true when the function is the intrinsic for the iterator's kind
      */
-    public boolean isIteratorNextIntrinsic(JSValue function) {
-        return realmIntrinsics.isIteratorNextIntrinsic(function);
+    public boolean isIteratorNextIntrinsicFor(JSValue function, JSIterator iterator) {
+        return realmIntrinsics.isIteratorNextIntrinsicFor(function, iterator.getToStringTag());
     }
 
     public boolean isStrictMode() {
@@ -1563,8 +1559,8 @@ public final class JSContext implements AutoCloseable {
         finalizationRegistries.add(registry);
     }
 
-    void registerIteratorNextIntrinsic(JSValue nextFunction) {
-        realmIntrinsics.registerIteratorNextIntrinsic(nextFunction);
+    void registerIteratorNextIntrinsic(String toStringTag, JSValue nextFunction) {
+        realmIntrinsics.registerIteratorNextIntrinsic(toStringTag, nextFunction);
     }
 
     public void registerIteratorPrototype(String tag, JSObject prototype) {
@@ -1680,7 +1676,7 @@ public final class JSContext implements AutoCloseable {
      *            the collator
      */
     public void setDefaultLocaleCompareCollator(Locale locale, JSValue collator) {
-        defaultLocaleCompareCollator = new Object[]{locale, collator};
+        realmIntrinsics.setDefaultLocaleCompareCollator(locale, collator);
     }
 
     void setEvaluatingImportedModule(boolean value) {

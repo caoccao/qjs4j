@@ -29,6 +29,18 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class PropertyAccessFastPathTest extends BaseJavetTest {
     @Test
+    public void testACompoundAssignmentWhoseGetterFails() {
+        // The element read of `o[k] += 1` reports a getter's failure, a native one included, and writes nothing.
+        assertStringWithJavet(
+                """
+                        var o = Object.defineProperty({}, 'p', { get: Symbol.prototype.valueOf, set(v) { this.written = v; }, configurable: true });
+                        var k = 'p';
+                        var outcome;
+                        try { o[k] += 1; outcome = 'no error'; } catch (e) { outcome = e.name; }
+                        [outcome, String(o.written)].join()""");
+    }
+
+    @Test
     public void testAppendsThatCannotUseTheDenseStorage() {
         assertStringWithJavet(
                 """

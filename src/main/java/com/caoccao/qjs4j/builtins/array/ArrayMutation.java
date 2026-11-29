@@ -107,22 +107,6 @@ final class ArrayMutation {
         return obj;
     }
 
-    /**
-     * The new length after inserting {@code args}, or -1 with a pending TypeError when it exceeds 2^53 - 1 (push and
-     * unshift step 4).
-     *
-     * @param tooLongMessage
-     *            the TypeError message, in V8's wording for the calling builtin
-     */
-    private static long lengthAfterInsert(JSContext context, long length, JSValue[] args, String tooLongMessage) {
-        long newLen = length + args.length;
-        if (newLen > NumberPrototype.MAX_SAFE_INTEGER) {
-            context.throwTypeError(tooLongMessage);
-            return -1;
-        }
-        return newLen;
-    }
-
     private static boolean moveElements(JSContext context, JSObject object, long from, long to, long count,
             boolean backwards) {
         long step = backwards ? -1 : 1;
@@ -174,10 +158,11 @@ final class ArrayMutation {
         if (obj instanceof JSArray array && array.pushDense(args)) {
             return JSNumber.of(array.getLength());
         }
-        long newLen = lengthAfterInsert(context, length, args, "Pushing " + args.length
-                + " elements on an array-like of length " + length + " is disallowed, as the total surpasses 2**53-1");
-        if (newLen < 0) {
-            return context.getPendingException();
+        // Step 4: a length past 2^53 - 1 is a TypeError, in V8's wording. The message is built only then.
+        long newLen = length + args.length;
+        if (newLen > NumberPrototype.MAX_SAFE_INTEGER) {
+            return context.throwTypeError("Pushing " + args.length + " elements on an array-like of length " + length
+                    + " is disallowed, as the total surpasses 2**53-1");
         }
         return writeInsertedValues(context, obj, length, args, newLen);
     }
@@ -338,9 +323,10 @@ final class ArrayMutation {
         if (obj instanceof JSArray array && array.unshiftDense(args)) {
             return JSNumber.of(array.getLength());
         }
-        long newLen = lengthAfterInsert(context, length, args, "Invalid array length");
-        if (newLen < 0) {
-            return context.getPendingException();
+        // Step 4: a length past 2^53 - 1 is a TypeError, in V8's wording.
+        long newLen = length + args.length;
+        if (newLen > NumberPrototype.MAX_SAFE_INTEGER) {
+            return context.throwTypeError("Invalid array length");
         }
         if (args.length > 0 && !moveElements(context, obj, 0, args.length, length, true)) {
             return context.getPendingException();

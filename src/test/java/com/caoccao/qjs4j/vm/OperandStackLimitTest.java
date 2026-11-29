@@ -1,0 +1,93 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.vm;
+
+import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * A nonrecursive function run under every operand-stack ceiling from one slot up: below the depth it needs it raises
+ * {@code RangeError}, from that depth on it returns its value. Each script exercises opcodes that grow the stack: local
+ * loads, closures, empty array literals, the DUP and INSERT families, and reference reads.
+ */
+public class OperandStackLimitTest {
+    private static final String RANGE_ERROR = "RangeError: Maximum call stack size exceeded";
+
+    @Test
+    public void testEveryCeilingGivesTheValueOrARangeError() {
+        String[][] cases = {{"(function (a) { var x = a, y = a, z = a; return x + (y + z); })", "3"},
+                {"(function (a) { let x = a; function g() { return x; } return x + g() + (() => x)(); })", "3"},
+                {"(function (a) { return [a, [], [[]]].length + [a, , ].length; })", "5"},
+                {"(function (a) { var o = { b: { c: a } }; return o?.b?.c; })", "1"},
+                {"(function (a) { return a?.b; })", "undefined"},
+                {"(function (a) { var o = {}, k = 'x'; o[k] ||= a; o[k] += a; o[k]++; return o[k]; })", "3"},
+                {"(function (a) { var o = { x: a }; with (o) { x++; ++x; } return o.x; })", "3"},
+                {"(function (a) { var o = { __proto__: { v: a }, m() { super.v += a; return this.v; } }; return o.m(); })",
+                        "2"}};
+        for (String[] testCase : cases) {
+            List<String> outcomes = outcomesByCeiling(testCase[0]);
+            int firstValue = outcomes.indexOf(testCase[1]);
+            assertThat(firstValue).as("%s: %s", testCase[0], outcomes).isPositive();
+            assertThat(outcomes.subList(0, firstValue)).as(testCase[0]).containsOnly(RANGE_ERROR);
+            assertThat(outcomes.subList(firstValue, outcomes.size())).as(testCase[0]).containsOnly(testCase[1]);
+        }
+    }
+
+    @Test
+    public void testLocalLoadsAtTheirOwnDepth() {
+        // x + (y + z) holds three locals at once.
+        assertThat(outcomesByCeiling("(function (a) { var x = a, y = a, z = a; return x + (y + z); })"))
+                .containsExactly(RANGE_ERROR, RANGE_ERROR, "3", "3", "3");
+    }
+
+    /**
+     * Call the function the script evaluates to with the argument 1, under each ceiling from one slot up, until it has
+     * returned under three consecutive ceilings.
+     */
+    private static List<String> outcomesByCeiling(String functionSource) {
+        List<String> outcomes = new ArrayList<>();
+        int successes = 0;
+        for (int maxOperandStackSize = 1; successes < 3; maxOperandStackSize++) {
+            assertThat(maxOperandStackSize).as("ceiling for %s", functionSource).isLessThan(64);
+            JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(maxOperandStackSize));
+            try (JSContext context = runtime.createContext()) {
+                JSFunction function = (JSFunction) context.eval(functionSource);
+                String outcome;
+                try {
+                    outcome = function.call(context, JSUndefined.INSTANCE, new JSValue[]{JSNumber.of(1)}).toString();
+                    successes++;
+                } catch (JSVirtualMachineException e) {
+                    JSError error = e.getJsError();
+                    outcome = error == null
+                            ? e.toString()
+                            : error.getName().value() + ": " + error.getMessage().value();
+                }
+                outcomes.add(outcome);
+            } finally {
+                runtime.close();
+            }
+        }
+        return outcomes;
+    }
+}

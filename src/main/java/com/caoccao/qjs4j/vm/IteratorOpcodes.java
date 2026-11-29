@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -122,14 +123,16 @@ final class IteratorOpcodes {
         JSValue arrayValue = (JSValue) stack[--sp];
 
         if (!(arrayValue instanceof JSArray array)) {
-            throw new JSVirtualMachineException("APPEND: first argument must be an array");
+            throw new JSEngineInvariantException("APPEND: first argument must be an array");
         }
 
         if (!(positionValue instanceof JSNumber positionNumber)) {
-            throw new JSVirtualMachineException("APPEND: second argument must be a number");
+            throw new JSEngineInvariantException("APPEND: second argument must be a number");
         }
 
         JSNumber nextPosition = appendIterable(executionContext, array, (int) positionNumber.value(), enumerableObject);
+        // Iterating runs JavaScript, which can replace the backing array.
+        stack = executionContext.stack();
         stack[sp++] = nextPosition == null ? JSUndefined.INSTANCE : array;
         stack[sp++] = nextPosition == null ? JSUndefined.INSTANCE : nextPosition;
         executionContext.finishOpcode(op, sp);
@@ -154,7 +157,7 @@ final class IteratorOpcodes {
         JSStackValue stackValue = operandStack.popStackValue();
         if (!(stackValue instanceof JSInternalValue internal)
                 || !(internal.value() instanceof JSForInEnumerator enumerator)) {
-            throw new JSVirtualMachineException("Invalid for-in enumerator");
+            throw new JSEngineInvariantException("Invalid for-in enumerator");
         }
         JSValue nextKey = enumerator.next();
         operandStack.pushStackValue(new JSInternalValue(enumerator));
@@ -226,9 +229,9 @@ final class IteratorOpcodes {
         boolean iteratorAlreadyDone = nextMethodStackValue == ITERATOR_DONE;
 
         if (!iteratorAlreadyDone && iterator instanceof JSIterator engineIterator
-                && vm.context.isIteratorNextIntrinsic(nextMethod)) {
-            // The engine's own Array, Map, Set or String iterator with its intrinsic next: step it in Java, without
-            // building the {value, done} object that next() would return and reading both properties back.
+                && vm.context.isIteratorNextIntrinsicFor(nextMethod, engineIterator)) {
+            // The engine's own Array, Map, Set or String iterator with the intrinsic next of its own kind: step it in
+            // Java, without building the {value, done} object that next() would return and reading both back.
             JSIterator.IteratorResult step = engineIterator.step();
             if (captureForOfStepException(executionContext, preservedMarkers, preservedMarkerCount, depth, nextPc)) {
                 return;
@@ -359,10 +362,11 @@ final class IteratorOpcodes {
                     ? JSCall.call(executionContext.virtualMachine.context, methodValue, iteratorObject)
                     : JSCall.call(executionContext.virtualMachine.context, methodValue, iteratorObject,
                             executionContext.virtualMachine.singleArg(argumentValue));
-            stack[sp - 1] = callResult;
+            executionContext.set(0, callResult);
         }
-        stack[sp++] = JSBoolean.valueOf(noMethod);
-        executionContext.finishOpcode(op, sp);
+        // The getter and the call run JavaScript, which can replace the backing array.
+        executionContext.push(JSBoolean.valueOf(noMethod));
+        executionContext.advance(op);
     }
 
     static void handleIteratorCheckObject(Opcode op, ExecutionContext executionContext) {
@@ -455,10 +459,11 @@ final class IteratorOpcodes {
         }
         boolean done = JSTypeConversions.toBoolean(doneValue).isBooleanTrue();
 
-        stack[sp - 1] = value;
-        stack[sp - 2] = JSNumber.of(0);
-        stack[sp++] = JSBoolean.valueOf(done);
-        executionContext.finishOpcode(op, sp);
+        // The getters run JavaScript, which can replace the backing array.
+        executionContext.set(0, value);
+        executionContext.set(1, JSNumber.of(0));
+        executionContext.push(JSBoolean.valueOf(done));
+        executionContext.advance(op);
     }
 
     static void handleIteratorNext(Opcode op, ExecutionContext executionContext) {
@@ -474,8 +479,9 @@ final class IteratorOpcodes {
         }
         JSValue nextResult = JSCall.call(executionContext.virtualMachine.context, nextMethodValue, iteratorValue,
                 executionContext.virtualMachine.singleArg(argumentValue));
-        stack[sp - 1] = nextResult;
-        stack[sp - 2] = catchOffsetValue;
+        // The call runs JavaScript, which can replace the backing array.
+        executionContext.set(0, nextResult);
+        executionContext.set(1, catchOffsetValue);
         executionContext.advance(op);
     }
 

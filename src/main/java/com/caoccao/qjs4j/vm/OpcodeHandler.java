@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.JSStackFrame;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -78,18 +79,22 @@ public final class OpcodeHandler {
      * The private-name remap of the class being defined in this frame, found on the frame's own operand stack, or the
      * remap the running function was created with.
      * <p>
-     * The scan stops at the frame's stack base: below it are the callers' operand stacks, and walking them would make
-     * creating a closure cost time in proportion to the call depth and could pick up a remap from an unrelated class
-     * definition further up the stack.
+     * Only a frame that has started defining a class with private names searches its operand stack: in any other frame
+     * no remap there belongs to a class being defined, and searching made creating each of n callbacks in one argument
+     * list visit the n - 1 created before it. The search stops at the frame's stack base: below it are the callers'
+     * operand stacks, and walking them would make creating a closure cost time in proportion to the call depth and
+     * could pick up a remap from an unrelated class definition further up the stack.
      */
     private static IdentityHashMap<JSSymbol, JSSymbol> getActivePrivateSymbolRemap(ExecutionContext executionContext,
             int sp) {
-        JSStackValue[] stack = executionContext.stack();
-        for (int i = sp - 1; i >= executionContext.frameStackBase; i--) {
-            if (stack[i] instanceof JSBytecodeFunction stackFunction) {
-                IdentityHashMap<JSSymbol, JSSymbol> stackRemap = stackFunction.getClassPrivateSymbolRemap();
-                if (stackRemap != null && !stackRemap.isEmpty()) {
-                    return stackRemap;
+        if (executionContext.frame.isDefiningPrivateNameClass()) {
+            JSStackValue[] stack = executionContext.stack();
+            for (int i = sp - 1; i >= executionContext.frameStackBase; i--) {
+                if (stack[i] instanceof JSBytecodeFunction stackFunction) {
+                    IdentityHashMap<JSSymbol, JSSymbol> stackRemap = stackFunction.getClassPrivateSymbolRemap();
+                    if (stackRemap != null && !stackRemap.isEmpty()) {
+                        return stackRemap;
+                    }
                 }
             }
         }
@@ -111,9 +116,11 @@ public final class OpcodeHandler {
         for (int i = count - 1; i >= 0; i--) {
             elements[i] = (JSValue) stack[--sp];
         }
-        // The array takes the operand copy as its dense storage instead of appending each element.
-        stack[sp++] = executionContext.virtualMachine.context.createJSArray(elements, true);
-        executionContext.finishOpcode(op, sp);
+        // The array takes the operand copy as its dense storage instead of appending each element. With no elements
+        // the opcode grows the stack, so the array goes through the checked push.
+        executionContext.sp = sp;
+        executionContext.push(executionContext.virtualMachine.context.createJSArray(elements, true));
+        executionContext.advance(op);
     }
 
     static void handleCatch(Opcode op, ExecutionContext executionContext) {
@@ -393,7 +400,7 @@ public final class OpcodeHandler {
                     templateRegExp.getFlags());
             executionContext.push(newRegExp);
         } else {
-            throw new JSVirtualMachineException("REGEXP constant is not a JSRegExp");
+            throw new JSEngineInvariantException("REGEXP constant is not a JSRegExp");
         }
         executionContext.pc = pc + op.getSize();
     }
@@ -419,7 +426,7 @@ public final class OpcodeHandler {
                 && internalValue.value() instanceof Integer returnAddress) {
             executionContext.pc = returnAddress;
         } else {
-            throw new JSVirtualMachineException("Invalid ret value");
+            throw new JSEngineInvariantException("Invalid ret value");
         }
     }
 
@@ -479,7 +486,7 @@ public final class OpcodeHandler {
                     .throwTypeError("The iterator does not provide a 'throw' method.");
             case BytecodeOperands.THROW_ERROR_REFERENCE ->
                 executionContext.virtualMachine.context.throwReferenceError(throwName);
-            default -> throw new JSVirtualMachineException("invalid throw_error type: " + throwType);
+            default -> throw new JSEngineInvariantException("invalid throw_error type: " + throwType);
         }
         executionContext.virtualMachine.pendingException = executionContext.virtualMachine.context
                 .getPendingException();
@@ -509,15 +516,17 @@ public final class OpcodeHandler {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSValue rawKey = (JSValue) stack[--sp];
+        JSValue key;
         try {
-            stack[sp++] = executionContext.virtualMachine.toPropertyKeyValue(rawKey);
+            key = executionContext.virtualMachine.toPropertyKeyValue(rawKey);
         } catch (JSVirtualMachineException e) {
             executionContext.virtualMachine.captureVMException(e);
             executionContext.sp = sp;
             executionContext.pc = pc;
             return;
         }
-        executionContext.finishOpcode(pc + op.getSize(), sp);
+        // The conversion can call toString or valueOf, which can replace the backing array.
+        executionContext.finishWithResult(op, sp, key);
     }
 
     static void handleTypeof(Opcode op, ExecutionContext executionContext) {
@@ -678,14 +687,16 @@ public final class OpcodeHandler {
                 }
             }
             initializeClosure(executionContext, closureTemplate, closureFunction, symbolRemap);
-            stack[sp++] = closureFunction;
+            functionValue = closureFunction;
         } else {
             if (functionValue instanceof JSFunction function) {
                 function.initializePrototypeChain(executionContext.virtualMachine.context);
             }
-            stack[sp++] = functionValue;
         }
-        executionContext.finishOpcode(op, sp);
+        // A closure with no closure variables on the stack grows it by one.
+        executionContext.sp = sp;
+        executionContext.push(functionValue);
+        executionContext.pc = pc + op.getSize();
     }
 
     static void pushCompactInteger(Opcode op, ExecutionContext ctx) {
@@ -730,6 +741,7 @@ public final class OpcodeHandler {
         if (startsClassDefinition(executionContext, pc, op)) {
             Set<JSSymbol> classPrivateSymbols = templateFunction.getClassPrivateSymbols();
             if (classPrivateSymbols != null && !classPrivateSymbols.isEmpty()) {
+                executionContext.frame.markDefiningPrivateNameClass();
                 IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = new IdentityHashMap<>();
                 if (activeRemap != null && !activeRemap.isEmpty()) {
                     symbolRemap.putAll(activeRemap);

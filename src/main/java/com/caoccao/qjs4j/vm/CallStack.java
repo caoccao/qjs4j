@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSCatchOffset;
 import com.caoccao.qjs4j.core.JSStackValue;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -75,7 +76,7 @@ public final class CallStack {
         if (stackValue instanceof JSValue value) {
             return value;
         }
-        throw new JSVirtualMachineException("Internal engine error: " + operation + " found "
+        throw new JSEngineInvariantException("Internal engine error: " + operation + " found "
                 + (stackValue == null ? "an empty slot" : stackValue.getClass().getSimpleName())
                 + " where a value was expected, at stackTop=" + stackTop);
     }
@@ -94,10 +95,25 @@ public final class CallStack {
      */
     public void drop(int count) {
         if (count < 0 || count > stackTop) {
-            throw new JSVirtualMachineException("Stack underflow in drop: stackTop=" + stackTop + ", count=" + count);
+            throw new JSEngineInvariantException("Stack underflow in drop: stackTop=" + stackTop + ", count=" + count);
         }
         Arrays.fill(stack, stackTop - count, stackTop, null);
         stackTop -= count;
+    }
+
+    /**
+     * Grow the backing array until it holds at least {@code required} slots. The slots below {@link #stackTop} are
+     * kept, so callers that write their operands directly must publish their stack top first.
+     *
+     * @param required
+     *            the number of slots needed
+     * @throws JSRangeErrorException
+     *             when {@code required} exceeds the ceiling
+     */
+    void ensureCapacity(int required) {
+        while (stack.length < required) {
+            grow();
+        }
     }
 
     public int getStackTop() {
@@ -124,7 +140,8 @@ public final class CallStack {
     public JSValue peek(int offset) {
         int index = stackTop - 1 - offset;
         if (index < 0) {
-            throw new JSVirtualMachineException("Stack underflow in peek: stackTop=" + stackTop + ", offset=" + offset);
+            throw new JSEngineInvariantException(
+                    "Stack underflow in peek: stackTop=" + stackTop + ", offset=" + offset);
         }
         return asJSValue(stack[index], "peek");
     }
@@ -134,7 +151,7 @@ public final class CallStack {
      */
     public JSValue pop() {
         if (stackTop <= 0) {
-            throw new JSVirtualMachineException("Stack underflow in pop: stackTop=" + stackTop);
+            throw new JSEngineInvariantException("Stack underflow in pop: stackTop=" + stackTop);
         }
         return asJSValue(stack[--stackTop], "pop");
     }
@@ -144,7 +161,7 @@ public final class CallStack {
      */
     public JSStackValue popStackValue() {
         if (stackTop <= 0) {
-            throw new JSVirtualMachineException("Stack underflow in popStackValue: stackTop=" + stackTop);
+            throw new JSEngineInvariantException("Stack underflow in popStackValue: stackTop=" + stackTop);
         }
         return stack[--stackTop];
     }
@@ -173,7 +190,7 @@ public final class CallStack {
     public void set(int offset, JSValue value) {
         int index = stackTop - 1 - offset;
         if (index < 0) {
-            throw new JSVirtualMachineException("Stack underflow in set: stackTop=" + stackTop + ", offset=" + offset);
+            throw new JSEngineInvariantException("Stack underflow in set: stackTop=" + stackTop + ", offset=" + offset);
         }
         stack[index] = value;
     }
@@ -191,7 +208,7 @@ public final class CallStack {
      */
     public void setStackTop(int top) {
         if (top < 0 || top > stack.length) {
-            throw new JSVirtualMachineException("Invalid stack top: " + top + " (capacity " + stack.length + ")");
+            throw new JSEngineInvariantException("Invalid stack top: " + top + " (capacity " + stack.length + ")");
         }
         if (top < stackTop) {
             Arrays.fill(stack, top, stackTop, null);

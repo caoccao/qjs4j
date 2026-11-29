@@ -31,6 +31,12 @@ public final class JSIterator extends JSObject {
     private final JSContext context;
     private boolean exhausted;
     private final IteratorFunction iteratorFunction;
+    /**
+     * The iterator's kind, the {@code Symbol.toStringTag} it was created with ("Array Iterator", "Map Iterator", …), or
+     * null for a generic one. Its prototype's {@code next} steps only an iterator of the same kind, whatever the
+     * JavaScript properties of either say.
+     */
+    private final String toStringTag;
 
     /**
      * Create an iterator with the given iteration logic.
@@ -53,6 +59,7 @@ public final class JSIterator extends JSObject {
         super(context);
         this.context = context;
         this.iteratorFunction = iteratorFunction;
+        this.toStringTag = toStringTag;
         this.exhausted = false;
 
         // Use shared iterator-type-specific prototype if available
@@ -81,6 +88,15 @@ public final class JSIterator extends JSObject {
             defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG, PropertyDescriptor
                     .dataDescriptor(new JSString(toStringTag), PropertyDescriptor.DataState.Configurable));
         }
+    }
+
+    /**
+     * The kind this iterator was created with: its {@code Symbol.toStringTag}, or null for a generic iterator.
+     *
+     * @return the tag, such as "Set Iterator"
+     */
+    public String getToStringTag() {
+        return toStringTag;
     }
 
     /**

@@ -90,6 +90,72 @@ public class ArrayConstructorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testFromAsyncRejectsAfterTheIteratorIsClosed() {
+        // The iterator's return() is awaited before the rejection, whatever it gives: a promise settled later, a
+        // thenable, or an error thrown while calling it. The mapper's errors close it the same way.
+        assertStringWithJavet("""
+                var log = [];
+                var finish;
+                var source = {
+                  [Symbol.asyncIterator]() { return this; },
+                  async next() { return { value: 1, done: false }; },
+                  return() { log.push('return'); return new Promise(resolve => { finish = resolve; }); }
+                };
+                function Result() { return new Proxy({}, { defineProperty() { throw Error('define'); } }); }
+                var defined = Array.fromAsync.call(Result, source).catch(e => log.push(e.message));
+                (async () => {
+                  for (var i = 0; i < 20; i++) await null;
+                  log.push('finish');
+                  finish({ done: true });
+                  await defined;
+                  return log.join();
+                })()""", """
+                var log = [];
+                var source = () => ({
+                  [Symbol.asyncIterator]() { return this; },
+                  next() { return Promise.resolve({ value: 1, done: false }); },
+                  return() { log.push('return'); return { then(r) { log.push('then'); r({ done: true }); } }; }
+                });
+                Promise.allSettled([
+                  Array.fromAsync(source(), () => { throw Error('sync map'); }).catch(e => log.push(e.message)),
+                  Array.fromAsync(source(), () => Promise.reject(Error('async map'))).catch(e => log.push(e.message))
+                ]).then(() => log.join())""",
+                """
+                        var log = [];
+                        var it = { [Symbol.asyncIterator]() { return this; }, next() { return Promise.resolve({ value: 0.5, done: false }); } };
+                        it.return = function () { log.push('return'); return {}; };
+                        // A native mapper's error closes the iterator too.
+                        Array.fromAsync(it, BigInt).catch(e => log.join() + ' ' + e.name)""");
+        // When return() itself throws, AsyncIteratorClose returns the original throw completion. V8 leaves this
+        // promise pending, so it is not compared with V8.
+        JSPromise closedWithAThrow = (JSPromise) context
+                .eval("""
+                        var log = [];
+                        var throwingReturn = {
+                          [Symbol.asyncIterator]() { return this; },
+                          next() { return Promise.resolve({ value: 1, done: false }); },
+                          return() { log.push('return throws'); throw Error('from return'); }
+                        };
+                        Array.fromAsync(throwingReturn, () => { throw Error('kept'); }).catch(e => log.push(e.message) && log.join())""");
+        awaitPromise(closedWithAThrow);
+        assertThat(closedWithAThrow.getResult().toString()).isEqualTo("return throws,kept");
+        // So does a native return() or return getter that fails, without an unhandled rejection of its own.
+        JSPromise nativeCloseFailures = (JSPromise) context
+                .eval("""
+                        var source = (returnDescriptor) => {
+                          var it = { [Symbol.asyncIterator]() { return this; }, next() { return Promise.resolve({ value: 0.5, done: false }); } };
+                          Object.defineProperty(it, 'return', returnDescriptor);
+                          return it;
+                        };
+                        Promise.allSettled([
+                          Array.fromAsync(source({ get: Symbol.prototype.valueOf }), BigInt),
+                          Array.fromAsync(source({ value: Symbol.prototype.valueOf }), BigInt)
+                        ]).then(results => results.map(r => r.status + ' ' + r.reason.name).join())""");
+        awaitPromise(nativeCloseFailures);
+        assertThat(nativeCloseFailures.getResult().toString()).isEqualTo("rejected RangeError,rejected RangeError");
+    }
+
+    @Test
     public void testFromAsyncRejectsFailedMappedPropertyDefinition() {
         JSPromise promise = context.eval("""
                 Array.fromAsync.call(function () { return Object.freeze({}); },
@@ -149,6 +215,30 @@ public class ArrayConstructorTest extends BaseJavetTest {
                   return JSON.stringify(await Array.fromAsync(new Set([1, 2, 3])));
                 }
                 test()""");
+    }
+
+    @Test
+    public void testFromAsyncWritesEachResultAtItsIndex() {
+        // A constructor may return an array that already holds elements, has a read-only length or cannot grow; the
+        // result is written index by index and its length is set, as for any other object.
+        assertStringWithJavet(
+                """
+                        var prefilled = [99];
+                        var longer = [99, 98, 97];
+                        var readOnlyLength = Object.defineProperty([], 'length', { writable: false, value: 0 });
+                        var fixed = Object.preventExtensions([]);
+                        var frozen = Object.freeze([1]);
+                        function returning(value) { return function Result() { return value; }; }
+                        Promise.allSettled([
+                          Array.fromAsync.call(returning(prefilled), [42]),
+                          Array.fromAsync.call(returning(longer), { length: 1, 0: 42 }),
+                          Array.fromAsync.call(returning(longer.slice()), [41, 42]),
+                          Array.fromAsync.call(returning(readOnlyLength), [42]),
+                          Array.fromAsync.call(returning(fixed), [42]),
+                          Array.fromAsync.call(returning(frozen), { length: 1, 0: 2 }),
+                          Array.fromAsync.call(returning(Object.defineProperty({}, 'length', { value: 0, writable: false })), [])
+                        ]).then(results => JSON.stringify([results.map(r => r.status === 'fulfilled'
+                          ? JSON.stringify(r.value) : r.reason.name), prefilled === results[0].value]))""");
     }
 
     @Test

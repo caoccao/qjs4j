@@ -151,7 +151,7 @@ final class BindingOpcodes {
      * own handler, so none decodes an operand width at run time. Stack: -> value
      */
     static void getLocal(ExecutionContext executionContext, int localIndex) {
-        executionContext.stack()[executionContext.sp++] = executionContext.locals[localIndex];
+        executionContext.push(executionContext.locals[localIndex]);
         executionContext.pc++;
     }
 
@@ -192,13 +192,13 @@ final class BindingOpcodes {
 
     /** {@code GET_LOC} with a 16-bit index. Stack: -> value */
     static void handleGetLoc(Opcode op, ExecutionContext executionContext) {
-        executionContext.stack()[executionContext.sp++] = executionContext.locals[executionContext.operandU16()];
+        executionContext.push(executionContext.locals[executionContext.operandU16()]);
         executionContext.pc += 3;
     }
 
     /** {@code GET_LOC8} with an 8-bit index. Stack: -> value */
     static void handleGetLoc8(Opcode op, ExecutionContext executionContext) {
-        executionContext.stack()[executionContext.sp++] = executionContext.locals[executionContext.operandU8()];
+        executionContext.push(executionContext.locals[executionContext.operandU8()]);
         executionContext.pc += 2;
     }
 
@@ -209,20 +209,16 @@ final class BindingOpcodes {
             executionContext.virtualMachine.throwVariableUninitializedReferenceError(
                     VirtualMachine.localVariableName(executionContext.frame, localIndex));
         }
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
-        stack[sp++] = localValue;
-        executionContext.finishOpcode(op, sp);
+        executionContext.push(localValue);
+        executionContext.advance(op);
     }
 
+    /** Stack: receiver property -> receiver property value. A getter can run, so the value is pushed after it. */
     static void handleGetRefValue(Opcode op, ExecutionContext executionContext) {
-        int sp = executionContext.sp;
-        JSStackValue[] stack = executionContext.stack();
-        JSValue property = (JSValue) stack[sp - 1];
-        JSValue receiver = (JSValue) stack[sp - 2];
-        int nextPc = executionContext.pc + op.getSize();
-        stack[sp] = readReference(executionContext, receiver, property);
-        executionContext.finishOpcode(nextPc, sp + 1);
+        JSValue property = executionContext.peek(0);
+        JSValue receiver = executionContext.peek(1);
+        executionContext.push(readReference(executionContext, receiver, property));
+        executionContext.advance(op);
     }
 
     static void handleGetVar(Opcode op, ExecutionContext executionContext) {

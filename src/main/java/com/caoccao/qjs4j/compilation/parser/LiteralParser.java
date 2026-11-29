@@ -245,11 +245,12 @@ final class LiteralParser extends GrammarProduction {
                 parserContext.generatorFunctionNesting, parserContext.newTargetNesting,
                 parserContext.superPropertyAllowed, parserContext.allowNewTargetInEval,
                 parserContext.inDerivedConstructor, parserContext.evalPrivateNames);
+        expressionParser.copyClassElementStateFrom(parserContext);
         Expression expression = expressionParser.parseExpression();
         if (expressionParser.currentToken().type() != TokenType.EOF) {
             throw new JSSyntaxErrorException("Invalid template expression");
         }
-        expressionParser.copyDirectEvalCallsTo(parserContext);
+        expressionParser.copyFunctionUsesTo(parserContext);
         return expression;
     }
 

@@ -45,6 +45,9 @@ class SortOperationsTest extends BaseJavetTest {
             assertThat(context.getDefaultLocaleCompareCollator(other)).isNull();
             assertThat(context.eval("'a'.localeCompare('b')").toString()).isEqualTo("-1");
             assertThat(context.getDefaultLocaleCompareCollator(other)).isNotNull().isNotSameAs(first);
+            // Closing the context releases the cached collator with the realm's other objects.
+            context.close();
+            assertThat(context.getDefaultLocaleCompareCollator(other)).isNull();
         } finally {
             java.util.Locale.setDefault(original);
         }

@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 /** Generator suspension, await and yield* bytecodes. */
@@ -148,7 +149,7 @@ final class GeneratorOpcodes {
                 vm.context.setPendingException(result);
             } else {
                 // Promise is still pending - this shouldn't happen
-                throw new JSVirtualMachineException("Promise did not settle after processing microtasks");
+                throw new JSEngineInvariantException("Promise did not settle after processing microtasks");
             }
         }
         executionContext.finishStackOpcode(op);

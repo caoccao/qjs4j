@@ -30,6 +30,28 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class TemplateSubstitutionPositionTest extends BaseJavetTest {
     @Test
+    public void testArrowBodiesEndAtTheirLastToken() {
+        // A concise body that ends in a string, a template, an escape sequence, a BigInt or a regular expression ends
+        // at its closing delimiter, inside a template substitution and outside one.
+        assertStringWithJavet("""
+                var abc = 1;
+                JSON.stringify([
+                  `${(() => 'xyz').toString()}`,
+                  (() => 'xyz').toString(),
+                  (() => 'a\\x41B').toString(),
+                  (() => "q").toString(),
+                  (() => `t${1}u`).toString(),
+                  `${(() => `in`).toString()}`,
+                  (() => /re\\/[/]/g).toString(),
+                  (() => \\u0061bc).toString(),
+                  (() => 1_000n).toString(),
+                  (() => '').toString(),
+                  (async () => 'aA').toString(),
+                  `${(a = 'p') => a}`
+                ])""");
+    }
+
+    @Test
     public void testErrorPositionsAroundTemplates() {
         assertStringWithJavet("""
                 function where(error) {

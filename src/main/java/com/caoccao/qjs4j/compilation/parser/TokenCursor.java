@@ -41,7 +41,7 @@ final class TokenCursor {
 
     void advance() {
         previousTokenLine = currentToken.line();
-        previousTokenEndOffset = currentToken.offset() + currentToken.value().length();
+        previousTokenEndOffset = currentToken.endOffset();
         currentToken = nextToken;
         nextToken = lexer.nextToken();
     }

@@ -37,6 +37,11 @@ public final class JSArray extends JSObject {
      */
     private static final long HOLE_BITS = 0x7FFC_0DEA_DBEE_F001L;
     public static final int INITIAL_CAPACITY = 8;
+    /**
+     * Elements a dense loop handles between two polls for a host interrupt or an expired execution deadline. It is the
+     * interpreter's opcode poll interval, so a long bulk operation is cancelled about as promptly as a script loop.
+     */
+    private static final int INTERRUPT_POLL_ELEMENTS = 1 << 16;
     private static final long MAX_ARRAY_LENGTH = 0xFFFF_FFFFL; // 2^32 - 1
     /**
      * Largest dense storage a JVM array can hold.
@@ -240,10 +245,14 @@ public final class JSArray extends JSObject {
         int sourceStart = (int) start;
         int elementCount = (int) count;
         ensureDenseCapacity(elementCount);
-        for (int i = 0; i < elementCount; i++) {
-            JSValue value = source.denseValue(sourceStart + i);
-            if (value != null) {
-                setDenseValue(i, value);
+        for (int chunkStart = 0; chunkStart < elementCount; chunkStart += INTERRUPT_POLL_ELEMENTS) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            int chunkEnd = Math.min(elementCount, chunkStart + INTERRUPT_POLL_ELEMENTS);
+            for (int i = chunkStart; i < chunkEnd; i++) {
+                JSValue value = source.denseValue(sourceStart + i);
+                if (value != null) {
+                    setDenseValue(i, value);
+                }
             }
         }
         if (elementCount > length) {
@@ -512,6 +521,13 @@ public final class JSArray extends JSObject {
             return false;
         }
         if (start < end) {
+            // Grow the storage only where a write at the first index would be dense, or where the fill writes at
+            // least half of the slots it adds: a short fill far past the capacity is left to the generic algorithm,
+            // which stores it sparsely, rather than allocating every hole before it.
+            int capacity = denseCapacity();
+            if (end > capacity && !isDenseIndex((int) start) && (end - start) * 2 < end - capacity) {
+                return false;
+            }
             ensureDenseCapacity((int) end);
             if (doubleArray != null && value instanceof JSNumber number) {
                 Arrays.fill(doubleArray, (int) start, (int) end, toStoredDouble(number.value()));
@@ -1043,18 +1059,23 @@ public final class JSArray extends JSObject {
         if (!hasFastElements()) {
             return false;
         }
+        int lower = 0;
         int upper = (int) length - 1;
-        if (doubleArray != null) {
-            for (int lower = 0; lower < upper; lower++, upper--) {
-                double value = doubleArray[lower];
-                doubleArray[lower] = doubleArray[upper];
-                doubleArray[upper] = value;
-            }
-        } else {
-            for (int lower = 0; lower < upper; lower++, upper--) {
-                JSValue value = denseArray[lower];
-                denseArray[lower] = denseArray[upper];
-                denseArray[upper] = value;
+        while (lower < upper) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            int stop = lower + Math.min(INTERRUPT_POLL_ELEMENTS, (upper - lower + 1) / 2);
+            if (doubleArray != null) {
+                for (; lower < stop; lower++, upper--) {
+                    double value = doubleArray[lower];
+                    doubleArray[lower] = doubleArray[upper];
+                    doubleArray[upper] = value;
+                }
+            } else {
+                for (; lower < stop; lower++, upper--) {
+                    JSValue value = denseArray[lower];
+                    denseArray[lower] = denseArray[upper];
+                    denseArray[upper] = value;
+                }
             }
         }
         return true;
@@ -1539,10 +1560,14 @@ public final class JSArray extends JSObject {
         if (length != expectedLength || !hasFastElements()) {
             return false;
         }
-        int index = 0;
-        for (JSValue value : sorted) {
-            setDenseValue(index++, value);
+        for (int chunkStart = 0; chunkStart < sorted.length; chunkStart += INTERRUPT_POLL_ELEMENTS) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            int chunkEnd = Math.min(sorted.length, chunkStart + INTERRUPT_POLL_ELEMENTS);
+            for (int i = chunkStart; i < chunkEnd; i++) {
+                setDenseValue(i, sorted[i]);
+            }
         }
+        int index = sorted.length;
         for (int i = 0; i < undefinedCount; i++) {
             setDenseValue(index++, JSUndefined.INSTANCE);
         }

@@ -85,8 +85,9 @@ final class FunctionExpressionCompiler {
         String[] localVarNames = wrapperContext.scopeManager.getLocalVarNames();
         Bytecode bytecode = wrapperContext.emitter.build(localCount, localVarNames);
 
-        JSBytecodeFunction wrapperFunction = new JSBytecodeFunction(compilerContext.context, bytecode, "", 0,
-                JSValue.NO_ARGS, null, false, false, false, false, true, null);
+        JSBytecodeFunction wrapperFunction = new JSBytecodeFunction(
+                compilerContext.requireRealm("A function", expression), bytecode, "", 0, JSValue.NO_ARGS, null, false,
+                false, false, false, true, null);
         wrapperContext.captureResolver.initializeTemplate(wrapperFunction);
 
         emitter.emitOpcodeConstant(Opcode.FCLOSURE, wrapperFunction);

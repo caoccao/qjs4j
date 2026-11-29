@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 /** Bytecode operations on indexed and named properties. */
@@ -122,11 +123,8 @@ final class PropertyOpcodes {
                 vm.captureVMException(e);
             }
         }
-        stack[resultIndex] = result;
-        if (!preserveReceiver) {
-            vm.valueStack.stackTop = resultIndex + 1;
-        }
-        executionContext.finishOpcode(op, resultIndex + 1);
+        // A getter can replace the backing array.
+        executionContext.finishWithResult(op, resultIndex, result);
     }
 
     private static JSValue getNamedProperty(ExecutionContext execution, JSValue value, PropertyKey key, String name,
@@ -169,10 +167,10 @@ final class PropertyOpcodes {
         JSValue arrayValue = (JSValue) stack[sp - 2];
 
         if (!(arrayValue instanceof JSArray array)) {
-            throw new JSVirtualMachineException("DEFINE_ARRAY_EL: first argument must be an array");
+            throw new JSEngineInvariantException("DEFINE_ARRAY_EL: first argument must be an array");
         }
         if (!(indexValue instanceof JSNumber indexNumber)) {
-            throw new JSVirtualMachineException("DEFINE_ARRAY_EL: second argument must be a number");
+            throw new JSEngineInvariantException("DEFINE_ARRAY_EL: second argument must be a number");
         }
 
         int index = (int) indexNumber.value();
@@ -200,8 +198,8 @@ final class PropertyOpcodes {
             }
         }
 
-        stack[sp++] = objectValue;
-        executionContext.finishOpcode(op, sp);
+        // A proxy's defineProperty trap can replace the backing array.
+        executionContext.finishWithResult(op, sp, objectValue);
     }
 
     static void handleDelete(Opcode op, ExecutionContext executionContext) {
@@ -251,7 +249,8 @@ final class PropertyOpcodes {
             }
             try {
                 JSValue convertedIndex = executionContext.virtualMachine.toPropertyKeyValue(indexValue);
-                stack[sp - 1] = convertedIndex;
+                // The conversion can call toString or valueOf, which can replace the backing array.
+                executionContext.set(0, convertedIndex);
                 indexValue = convertedIndex;
             } catch (JSVirtualMachineException e) {
                 executionContext.virtualMachine.captureVMException(e);
@@ -272,8 +271,9 @@ final class PropertyOpcodes {
 
         PropertyKey key = PropertyKey.fromValue(executionContext.virtualMachine.context, indexValue);
         JSValue result = targetObject.get(key, arrayObjectValue);
-        executionContext.finishWithResult(op, sp,
-                executionContext.capturePendingException() ? JSUndefined.INSTANCE : result);
+        // Stack: object key -> object key value. The getter can replace the backing array, and the opcode grows it.
+        executionContext.push(executionContext.capturePendingException() ? JSUndefined.INSTANCE : result);
+        executionContext.advance(op);
     }
 
     static void handleGetField(Opcode op, ExecutionContext executionContext) {
@@ -323,8 +323,8 @@ final class PropertyOpcodes {
             }
         }
         putProperty(executionContext, objectValue, null, null, indexValue, assignedValue);
-        stack[sp++] = assignedValue;
-        executionContext.finishOpcode(op, sp);
+        // A setter can replace the backing array.
+        executionContext.finishWithResult(op, sp, assignedValue);
     }
 
     static void handlePutField(Opcode op, ExecutionContext executionContext) {

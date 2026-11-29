@@ -26,6 +26,8 @@ import com.caoccao.qjs4j.core.iterator.JSAsyncGenerator.AsyncGeneratorRequestKin
 public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGeneratorFunction {
     private final JSContext context;
     private JSObject delegate;
+    /** Whether {@link #delegate} is an async iterator rather than a sync iterator yield* adapts. */
+    private boolean delegateAsync;
     private final JSGenerator driver;
     private final JSAsyncGenerator generator;
     private JSFunction nextMethod;
@@ -72,9 +74,11 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
             if (delegate != null) {
                 return switch (kind) {
                     case NEXT -> handleDelegatedIteratorResult(
-                            AsyncGeneratorDelegate.next(context, delegate, value, nextMethod), delegate, false);
+                            AsyncGeneratorDelegate.next(context, delegate, value, nextMethod, delegateAsync), delegate,
+                            false);
                     case THROW -> handleDelegatedIteratorResult(
-                            AsyncGeneratorDelegate.throwMethod(context, delegate, value), delegate, false);
+                            AsyncGeneratorDelegate.throwMethod(context, delegate, value, delegateAsync), delegate,
+                            false);
                     case RETURN -> returnToDelegate(value, delegate, request);
                 };
             }
@@ -196,7 +200,7 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
             awaited.observe(context,
                     new JSNativeFunction(context, "onUnwrapReturnResolve", 1, (ctx, receiver, args) -> {
                         JSPromise result = AsyncGeneratorDelegate.returnMethod(context, iterator,
-                                JSValue.argumentOrUndefined(args, 0));
+                                JSValue.argumentOrUndefined(args, 0), delegateAsync);
                         handleDelegatedIteratorResult(result, iterator, true).forwardTo(context, request,
                                 "onDelegateReturnResolve", "onDelegateReturnReject");
                         return JSUndefined.INSTANCE;
@@ -207,6 +211,7 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
 
     private void startDelegation(JSPromise request, JSObject result, YieldResult lastYield) {
         delegate = lastYield.delegateIterator();
+        delegateAsync = lastYield.nativeAsyncIterator();
         nextMethod = lastYield.cachedNextMethod() instanceof JSFunction cached ? cached : null;
         JSPromise yielded = context.createJSPromise();
         AsyncGeneratorDelegate.fulfillResult(context, yielded, result, delegate, lastYield.nativeAsyncIterator());

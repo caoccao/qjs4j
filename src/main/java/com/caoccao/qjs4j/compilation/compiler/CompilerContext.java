@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.compilation.ast.ASTNode;
 import com.caoccao.qjs4j.compilation.ast.Expression;
 import com.caoccao.qjs4j.compilation.ast.Statement;
 import com.caoccao.qjs4j.compilation.ast.Pattern;
@@ -23,6 +24,7 @@ import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSSymbol;
+import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Bytecode;
 
 import java.util.*;
@@ -207,11 +209,12 @@ final class CompilerContext {
 
     /**
      * Whether calls in tail position may be compiled as tail calls: the runtime's
-     * {@link com.caoccao.qjs4j.core.JSRuntimeOptions#isProperTailCalls()}. A tail call is in a function, and a function
-     * is compiled only with a realm.
+     * {@link com.caoccao.qjs4j.core.JSRuntimeOptions#isProperTailCalls()}. Without a context there are no runtime
+     * options, and the default applies: no proper tail calls. (Such a compilation then fails at the function itself;
+     * see {@link #requireRealm(String, ASTNode)}.)
      */
     boolean isProperTailCallsEnabled() {
-        return context.getRuntime().getOptions().isProperTailCalls();
+        return context != null && context.getRuntime().getOptions().isProperTailCalls();
     }
 
     /**
@@ -270,6 +273,26 @@ final class CompilerContext {
     void pushState() {
         stateStack.push(new CompilerStateFrame(strictMode, inGlobalScope, inClassBody, inClassFieldInitializer,
                 emitTailCalls, varInGlobalProgram, privateSymbols, inferredClassName));
+    }
+
+    /**
+     * The realm the compiled program's functions, classes, regular expressions and template objects are created in. A
+     * program compiles without a context only while it creates none of them.
+     *
+     * @param construct
+     *            what is being created, for the error message, such as "A function"
+     * @param node
+     *            the node that creates it
+     * @return the context
+     * @throws JSCompilerException
+     *             when the compiler was given no context
+     */
+    JSContext requireRealm(String construct, ASTNode node) {
+        if (context == null) {
+            throw new JSCompilerException(
+                    construct + " is created in a realm: give the compiler a JSContext before compiling it", node);
+        }
+        return context;
     }
 
     /** Save the operand at the top of the stack and return the local that holds it. */

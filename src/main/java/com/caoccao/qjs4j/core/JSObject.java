@@ -709,11 +709,10 @@ public non-sealed class JSObject implements JSValue {
                     return prefix + "#<" + nameStr.value() + ">" + suffix;
                 }
             }
-
-            // Default to Object
-            return prefix + "#<Object>" + suffix;
         }
 
+        // Without a named constructor V8 also takes the tag: an iterator, whose prototype chain has no constructor
+        // data property, is "[object Set Iterator]".
         return prefix + "[object " + getBuiltinTagForDiagnostics() + "]" + suffix;
     }
 

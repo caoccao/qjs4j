@@ -132,8 +132,9 @@ final class ArrowFunctionExpressionCompiler {
         // Create JSBytecodeFunction
         // Arrow functions cannot be constructors
         int definedArgCount = arrowExpr.getFunctionParams().computeDefinedArgCount();
-        JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.context, functionBytecode, functionName,
-                definedArgCount, JSValue.NO_ARGS, null, // prototype - arrow functions don't have prototype
+        JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.requireRealm("A function", arrowExpr),
+                functionBytecode, functionName, definedArgCount, JSValue.NO_ARGS, null, // prototype - arrow functions
+                                                                                        // don't have prototype
                 false, // isConstructor - arrow functions cannot be constructors
                 arrowExpr.isAsync(), false, // Arrow functions cannot be generators
                 true, // isArrow - this is an arrow function

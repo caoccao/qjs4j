@@ -215,9 +215,13 @@ record RegExpQuantifier(int min, int max) {
                 context.buffer.appendU32(offset);
             }
         } else {
-            // Copy the atom for the mandatory repetitions while the copies stay small; count them otherwise.
+            // Copy the atom for the mandatory repetitions while the copies stay small; count them otherwise. An atom
+            // that emits no instructions, such as (?:), matches the empty string and sets no capture, so its
+            // mandatory repetitions emit nothing, however many there are.
             long unrolledSize = (long) min * atomSize;
-            if (unrolledSize > MAX_UNROLLED_QUANTIFIER_BYTES
+            if (atomSize == 0) {
+                // Nothing to repeat.
+            } else if (unrolledSize > MAX_UNROLLED_QUANTIFIER_BYTES
                     || context.unrolledBytes + unrolledSize > MAX_UNROLLED_PATTERN_BYTES) {
                 int register = allocateRegister(context);
                 emitCounter(context, register, min);

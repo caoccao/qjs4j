@@ -31,6 +31,13 @@ public final class StackFrame {
     private final StackFrame caller;
     private VarRef[] closedVarRefs;
     private final JSValue[] closureVars;
+    /**
+     * Whether this frame has started defining a class with private names. Only then can its operand stack hold the
+     * constructor whose private-name remap the class body's closures and private names take, so a frame that has not
+     * creates closures without searching its operand stack. It lives on the frame rather than the activation because a
+     * class body can await, and a resumed frame is still defining its class.
+     */
+    private boolean definingPrivateNameClass;
     private VarRef derivedThisRef;
     private Map<String, Integer> dynamicVarBindingLocalIndexes;
     private Map<String, JSValue> dynamicVarBindings;
@@ -373,6 +380,14 @@ public final class StackFrame {
 
     public boolean hasDynamicVarBindingAlias(String name) {
         return dynamicVarBindingLocalIndexes != null && dynamicVarBindingLocalIndexes.containsKey(name);
+    }
+
+    boolean isDefiningPrivateNameClass() {
+        return definingPrivateNameClass;
+    }
+
+    void markDefiningPrivateNameClass() {
+        definingPrivateNameClass = true;
     }
 
     public boolean removeDynamicVarBinding(String name) {

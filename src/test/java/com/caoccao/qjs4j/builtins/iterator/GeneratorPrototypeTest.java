@@ -37,6 +37,41 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAsyncDelegationAwaitsAThenableInALaterJob() {
+        // An async iterator's thenable result is awaited as Await does: its then runs after the current job, a callable
+        // proxy counts as a then, and a throw after the first resolution is ignored. A later next() awaits a thenable
+        // result the same way.
+        assertStringWithJavet(
+                """
+                        var log = [];
+                        var it = {
+                          [Symbol.asyncIterator]() { return this; },
+                          next() { return { then(resolve) { log.push('then'); resolve({ done: false, value: 17 }); throw Error('late'); } }; }
+                        };
+                        var proxied = {
+                          [Symbol.asyncIterator]() { return this; },
+                          next() { return { then: new Proxy(function (resolve) { log.push('proxy then'); resolve({ done: false, value: 18 }); }, {}) }; }
+                        };
+                        var calls = 0;
+                        var secondIsThenable = {
+                          [Symbol.asyncIterator]() { return this; },
+                          next() {
+                            return ++calls === 1
+                              ? { done: false, value: 'plain' }
+                              : { then(resolve) { log.push('second then'); resolve({ done: true, value: 'end' }); } };
+                          }
+                        };
+                        var first = (async function* () { yield* it; })().next().then(r => log.push(r.value), e => log.push(e.message));
+                        var second = (async function* () { yield* proxied; })().next().then(r => log.push(r.value), e => log.push(e.message));
+                        log.push('sync');
+                        Promise.all([first, second]).then(() => {
+                          var delegating = (async function* () { return yield* secondIsThenable; })();
+                          return delegating.next().then(r => log.push(r.value)).then(() => delegating.next())
+                            .then(r => log.push(r.value + ' ' + r.done));
+                        }).then(() => log.join())""");
+    }
+
+    @Test
     public void testAsyncDelegationAwaitsOnlyAnAsyncIteratorsResult() {
         // yield* over a sync iterator awaits the result's value only; over an async iterator it awaits the result.
         assertStringWithJavet(
@@ -54,6 +89,70 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
                           (async function* () { yield* { [Symbol.asyncIterator]() { return { next() { return asyncThenable; } }; } }; })()
                             .next().then(v => log.push('async ' + JSON.stringify(v)))
                         ]).then(() => log.sort().join('\\n'));""");
+    }
+
+    @Test
+    public void testAsyncDelegationPassesAnAsyncIteratorsValuesThrough() {
+        // yield* over an async iterator awaits each result object but not the value in it, on every step, whether the
+        // result is a promise or a plain object. A later result that is not an object, or whose done or value getter
+        // throws, rejects the step.
+        assertStringWithJavet(
+                """
+                            function delegateTo(results) {
+                              var i = 0;
+                              var it = { [Symbol.asyncIterator]() { return this; }, next() { return results[i++](); } };
+                              return (async function* () { yield* it; })();
+                            }
+                            (async () => {
+                              var out = [];
+                              var promised = delegateTo([1, 2, 3].map(n => () => Promise.resolve({ done: false, value: Promise.resolve('v' + n) })));
+                              var plain = delegateTo([1, 2, 3].map(n => () => ({ done: false, value: Promise.resolve('p' + n) })));
+                              for (var k = 0; k < 3; k++) {
+                                out.push(typeof (await promised.next()).value.then, typeof (await plain.next()).value.then);
+                              }
+                              var first = () => ({ done: false, value: 1 });
+                              for (var second of [() => Promise.resolve(5), () => ({ get done() { throw Error('done getter'); } }),
+                                () => ({ done: false, get value() { throw Error('value getter'); } }),
+                        () => ({ get then() { throw Error('then getter'); } })]) {
+                                var g = delegateTo([first, second]);
+                                await g.next();
+                                try { await g.next(); out.push('fulfilled'); } catch (e) { out.push(e.name + (e.name === 'TypeError' ? '' : ' ' + e.message)); }
+                              }
+                              return out.join();
+                            })()""");
+    }
+
+    @Test
+    public void testAsyncDelegationReadsASyncIteratorsReturnAndThrowResults() {
+        // A sync delegate's return() and throw() results are read like next()'s: done and value, and the value is
+        // awaited, but a then on the result object is never read.
+        assertStringWithJavet(
+                """
+                        var end = { done: true, value: 'ok', get then() { throw Error('observed then'); } };
+                        var sync = () => ({
+                          [Symbol.iterator]() { return this; },
+                          next() { return { done: false, value: 1 }; },
+                          return() { return end; },
+                          throw() { return end; }
+                        });
+                        (async () => {
+                          var out = [];
+                          for (var kind of ['return', 'throw']) {
+                            var g = (async function* () { return yield* sync(); })();
+                            await g.next();
+                            try { out.push(kind + ' ' + JSON.stringify(await g[kind]('x'))); } catch (e) { out.push(kind + ' ' + e.message); }
+                          }
+                          var awaited = (async function* () {
+                            return yield* {
+                              [Symbol.iterator]() { return this; },
+                              next() { return { done: false, value: 1 }; },
+                              return(x) { return { done: true, value: Promise.resolve('awaited ' + x) }; }
+                            };
+                          })();
+                          await awaited.next();
+                          out.push('value ' + JSON.stringify(await awaited.return('r')));
+                          return out.join(' | ');
+                        })()""");
     }
 
     @Test

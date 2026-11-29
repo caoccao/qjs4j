@@ -105,7 +105,7 @@ public class JSRuntimeOptions {
         maxDataBlockBytes = DEFAULT_MAX_DATA_BLOCK_BYTES;
         maxOperandStackSize = DEFAULT_MAX_OPERAND_STACK_SIZE;
         moduleLoader = null;
-        properTailCalls = true;
+        properTailCalls = false;
         regExpBacktrackLimit = DEFAULT_REGEXP_BACKTRACK_LIMIT;
         shadowRealmEnabled = false;
         temporalEnabled = false;
@@ -216,7 +216,7 @@ public class JSRuntimeOptions {
     /**
      * Whether strict-mode calls in tail position replace the caller's frame.
      *
-     * @return true when proper tail calls are compiled (the default)
+     * @return true when proper tail calls are compiled; false (the default) when every call keeps its caller's frame
      */
     public boolean isProperTailCalls() {
         return properTailCalls;
@@ -367,15 +367,17 @@ public class JSRuntimeOptions {
     /**
      * Choose whether a strict-mode call in tail position replaces the caller's frame.
      * <p>
+     * They are off by default, as in V8, which does not implement them: every call keeps its caller's frame, so a stack
+     * trace lists each frame and deep strict recursion reaches {@code RangeError: Maximum call stack size exceeded}.
      * ES2015 specifies proper tail calls, QuickJS implements them and the Test262 {@code tail-call-optimization} tests
-     * require them, so they are on by default: strict recursion in tail position runs in constant stack. V8 does not
-     * implement them. With them off, every call keeps its caller's frame as in V8: a stack trace lists each frame (with
-     * them on, {@code return this.load(id)} in a class method drops the method from {@code e.stack}), and deep strict
-     * recursion reaches {@code RangeError: Maximum call stack size exceeded}. The setting applies to code compiled
-     * after it is changed.
+     * require them; with them on, strict recursion in tail position runs in constant stack, and a frame that returns
+     * the result of a call is gone from {@code e.stack} ({@code return this.load(id)} in a class method drops the
+     * method). Either way a call is not a tail call while a {@code finally} block, a {@code catch} handler, an iterator
+     * close or a resource disposal is still to run. The setting applies to code compiled after it is changed.
      *
      * @param properTailCalls
-     *            false to compile every call as an ordinary call, as V8 does
+     *            true to compile strict calls in tail position as proper tail calls; false to compile every call as an
+     *            ordinary call, as V8 does
      * @return this
      */
     public JSRuntimeOptions setProperTailCalls(boolean properTailCalls) {

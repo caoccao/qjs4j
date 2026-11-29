@@ -32,6 +32,20 @@ class RegExpQuantifierBoundsTest extends BaseJavetTest {
     }
 
     @Test
+    void mandatoryRepetitionsOfAnEmptyAtomEmitNothing() {
+        // (?:) emits no instructions, so its repetitions are not copied one by one: the pattern compiles to the same
+        // bytecode whatever the count, and matches as V8 does.
+        RegExpCompiler compiler = new RegExpCompiler(new com.caoccao.qjs4j.unicode.UnicodePropertyResolver());
+        byte[] once = compiler.compile("x(?:)y", "").instructions();
+        assertThat(compiler.compile("x(?:){2000000000}y", "").instructions()).isEqualTo(once);
+        assertThat(compiler.compile("x(?:){2000000000}?y", "").instructions()).isEqualTo(once);
+        assertStringWithJavet("""
+                JSON.stringify([/^x(?:){2000000000}y$/.test('xy'), /^(?:){2000000000}$/.test(''),
+                  /^x(?:){2000000000,}y$/.test('xy'), /^x(?:){5,2000000000}y$/.test('xy'), /^x(?:){3}y$/.test('xzy'),
+                  'xy'.replace(/(?:){1000}/g, '-')])""");
+    }
+
+    @Test
     void nestedCountedQuantifiersLoopInsteadOfMultiplying() {
         // The inner a{4096} is copied; the two outer levels loop over it. Unrolled, this was 2^36 copies.
         assertStringWithJavet("""

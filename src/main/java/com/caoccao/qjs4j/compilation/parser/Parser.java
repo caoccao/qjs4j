@@ -93,10 +93,26 @@ public final class Parser {
         }
     }
 
-    // Package-private: used by LiteralParser for nested template expression parsing
-    void copyDirectEvalCallsTo(ParserContext enclosingContext) {
+    /**
+     * Package-private: used by LiteralParser for a template substitution, which is parsed on its own but belongs to the
+     * enclosing function. Start this parser in the enclosing context's class-element state.
+     */
+    void copyClassElementStateFrom(ParserContext enclosingContext) {
+        parserContext.inClassFieldInitializer = enclosingContext.inClassFieldInitializer;
+        parserContext.inClassStaticInit = enclosingContext.inClassStaticInit;
+    }
+
+    /**
+     * Package-private: used by LiteralParser for a template substitution. What the substitution uses at its own
+     * function level, including inside its arrow functions, the enclosing function uses: its direct eval calls and its
+     * {@code arguments} binding.
+     */
+    void copyFunctionUsesTo(ParserContext enclosingContext) {
         for (int offset : parserContext.getDirectEvalCallOffsets()) {
             enclosingContext.recordDirectEvalCall(offset);
+        }
+        if (parserContext.needsArguments) {
+            enclosingContext.needsArguments = true;
         }
     }
 

@@ -52,6 +52,32 @@ public class JSArrayStorageTest extends BaseJavetTest {
     }
 
     @Test
+    public void testFillGrowsDenseStorageOnlyForTheSlotsItWrites() throws ReflectiveOperationException {
+        // One element at the end of a long hole stays sparse rather than allocating the hole densely.
+        JSValue last = context.eval("var a = new Array(50000); a.fill(7, 49999); a");
+        assertThat(storageOf(last, "doubleArray")).isInstanceOfSatisfying(double[].class,
+                doubles -> assertThat(doubles.length).isLessThan(50000));
+        assertThat(sparseOf(last)).isInstanceOfSatisfying(java.util.Map.class,
+                map -> assertThat(map.size()).isEqualTo(1));
+        // A fill from the start, one whose first index is next to the capacity, and one that writes most of the
+        // slots it adds are dense.
+        for (String script : new String[]{"new Array(50000).fill(7)", "new Array(50000).fill(7, 12000)",
+                "new Array(1000000).fill(1.5, 30000)"}) {
+            JSValue filled = context.eval(script);
+            assertThat(sparseOf(filled)).as(script).isNull();
+            assertThat(storageOf(filled, "doubleArray")).as(script).isInstanceOfSatisfying(double[].class,
+                    doubles -> assertThat(doubles.length).isGreaterThanOrEqualTo((int) ((JSArray) filled).getLength()));
+        }
+        assertStringWithJavet("""
+                var a = new Array(50000).fill(7, 49999);
+                var b = new Array(50000).fill(7, 12000);
+                var c = new Array(1000000).fill(1.5, 30000);
+                var d = new Array(50000).fill('s', 40000, 40002);
+                JSON.stringify([a.length, Object.keys(a), a[49998], a[49999], b[11999], b[12000], b[49999],
+                  c[29999], c[30000], c[999999], Object.keys(d), d[40001], d[40002]])""");
+    }
+
+    @Test
     public void testShiftAndPopFromJava() {
         JSArray doubles = (JSArray) context.eval("[1.5, 2.5, 3.5]");
         assertThat(doubles.shift().toJavaObject()).isEqualTo(1.5);

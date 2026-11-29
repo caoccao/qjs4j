@@ -179,7 +179,25 @@ final class ExecutionContext {
         return op.getSize() == 2 ? instructions[pc + 1] : (short) operandU16();
     }
 
+    /**
+     * The backing array. JavaScript run by a handler (a getter, a call, a coercion) can replace it when the stack
+     * grows, so a handler that has run JavaScript reads it again before writing a result.
+     */
     JSStackValue[] stack() {
         return virtualMachine.valueStack.stack;
+    }
+
+    /**
+     * The backing array, grown first if it cannot hold {@code count} more operands above {@link #sp}. A handler that
+     * writes past {@link #sp} directly takes its array from here; past the ceiling this raises the same
+     * {@code RangeError} as {@link #push(JSValue)}.
+     */
+    JSStackValue[] stackWithRoom(int count) {
+        CallStack valueStack = virtualMachine.valueStack;
+        if (sp + count > valueStack.stack.length) {
+            valueStack.stackTop = sp;
+            valueStack.ensureCapacity(sp + count);
+        }
+        return valueStack.stack;
     }
 }

@@ -32,6 +32,35 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class ForOfIterationTest extends BaseJavetTest {
     @Test
+    public void testABorrowedNextStepsOnlyItsOwnKindOfIterator() {
+        // Each built-in iterator's next reads the internal state of its own kind, so a next borrowed from another kind
+        // throws, both when for-of calls it and when it is called directly. A typed array iterator is an Array
+        // Iterator.
+        assertStringWithJavet(
+                """
+                        var make = {
+                          array: () => [17].values(),
+                          set: () => new Set([17]).values(),
+                          map: () => new Map([[1, 17]]).values(),
+                          string: () => 'x'[Symbol.iterator](),
+                          typed: () => new Uint8Array([17]).values()
+                        };
+                        var out = [];
+                        for (var from in make) {
+                          for (var to in make) {
+                            var it = make[to]();
+                            it.next = make[from]().next;
+                            try { var seen = []; for (var v of it) seen.push(v); out.push(from + '>' + to + ':' + seen.join()); }
+                            catch (e) { out.push(from + '>' + to + ':' + e.name + ': ' + e.message); }
+                          }
+                        }
+                        for (var receiver of [1, 'abc', undefined, Symbol('s'), Symbol(), {}, [], new Map(), Object.create(null), new (class Widget {})()]) {
+                          try { [].values().next.call(receiver); } catch (e) { out.push(e.message); }
+                        }
+                        out.join('\\n')""");
+    }
+
+    @Test
     public void testANativeReturnMethodThatThrows() {
         // IteratorClose: a throw completion keeps its exception whatever return() does; a break takes return()'s.
         // The same with a script return() is V8's "body,RangeError".

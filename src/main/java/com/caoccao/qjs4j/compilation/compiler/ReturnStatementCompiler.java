@@ -28,17 +28,18 @@ final class ReturnStatementCompiler {
     }
 
     static void compile(CompilerContext compilerContext, ReturnStatement retStmt) {
-        // Tail call optimization: when the return argument has a call in tail position
-        // in strict mode, with no active finally blocks, iterators, or async context,
-        // emit TAIL_CALL instead of CALL + RETURN (ES2015 14.6.1 HasCallInTailPosition).
+        // Tail call optimization: when the return argument has a call in tail position in strict mode, emit TAIL_CALL
+        // instead of CALL + RETURN (ES2015 14.6.1 HasCallInTailPosition). Nothing may be left to run after the call:
+        // no finally block, try handler, iterator to close, resource to dispose, or async completion.
+        boolean tailCallsAllowed = compilerContext.strictMode && compilerContext.isProperTailCallsEnabled()
+                && !compilerContext.isInAsyncFunction && compilerContext.activeFinallyHandlers.isEmpty()
+                && compilerContext.tryBlockDepth == 0 && !compilerContext.loopManager.hasActiveIteratorLoops()
+                && !UsingScopeCompiler.hasActiveUsingScope(compilerContext);
         // Exclude spread calls (which use APPLY, not CALL) and super calls from TCO.
         // A call in an optional chain is not excluded, but cannot take this path: when the chain
         // short-circuits, the call never runs, and the RETURN emitted below is what returns.
-        if (retStmt.getArgument() instanceof CallExpression callExpression && !callExpression.isPartOfOptionalChain()
-                && callExpression.hasTailCallInTailPosition() && compilerContext.strictMode
-                && compilerContext.isProperTailCallsEnabled() && !compilerContext.isInAsyncFunction
-                && compilerContext.activeFinallyHandlers.isEmpty() && compilerContext.tryBlockDepth == 0
-                && !compilerContext.loopManager.hasActiveIteratorLoops()) {
+        if (tailCallsAllowed && retStmt.getArgument() instanceof CallExpression callExpression
+                && !callExpression.isPartOfOptionalChain() && callExpression.hasTailCallInTailPosition()) {
             // Direct call in tail position: TAIL_CALL handles the return entirely
             compilerContext.emitTailCalls = true;
             compilerContext.compileExpression(retStmt.getArgument());
@@ -49,10 +50,8 @@ final class ReturnStatementCompiler {
         // For non-direct-call expressions with tail calls in sub-positions
         // (e.g., return a ?? f(), return 0, f(), return a ? f() : g()),
         // set emitTailCalls and fall through to emit RETURN for non-tail paths.
-        boolean enableTco = retStmt.getArgument() != null && retStmt.getArgument().hasTailCallInTailPosition()
-                && compilerContext.strictMode && compilerContext.isProperTailCallsEnabled()
-                && !compilerContext.isInAsyncFunction && compilerContext.activeFinallyHandlers.isEmpty()
-                && compilerContext.tryBlockDepth == 0 && !compilerContext.loopManager.hasActiveIteratorLoops();
+        boolean enableTco = tailCallsAllowed && retStmt.getArgument() != null
+                && retStmt.getArgument().hasTailCallInTailPosition();
 
         if (retStmt.getArgument() != null) {
             if (enableTco) {

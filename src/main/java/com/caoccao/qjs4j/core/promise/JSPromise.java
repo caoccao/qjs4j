@@ -223,7 +223,22 @@ public final class JSPromise extends JSObject {
             fulfill(resolution);
             return;
         }
+        resolveThenable(context, resolutionObject, thenValue);
+    }
 
+    /**
+     * The thenable half of the Promise Resolution Procedure, for a caller that has already read a callable
+     * {@code then}: NewPromiseResolveThenableJob calls it in a later job with this promise's resolving functions, so
+     * the first settlement wins and a throw after it is ignored.
+     *
+     * @param context
+     *            the context
+     * @param resolutionObject
+     *            the object whose {@code then} was read
+     * @param thenValue
+     *            the callable {@code then}, a function or a callable proxy
+     */
+    public void resolveThenable(JSContext context, JSObject resolutionObject, JSValue thenValue) {
         ResolveState resolveState = new ResolveState();
         context.enqueueMicrotask(() -> {
             JSValue[] resolvingFunctions = resolvingFunctions(context, resolveState, false);

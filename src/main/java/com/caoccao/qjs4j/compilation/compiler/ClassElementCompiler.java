@@ -145,7 +145,8 @@ final class ClassElementCompiler {
         String methodSource = compilerContext.extractSourceCode(functionExpression.getLocation());
 
         String functionName = isConstructor ? methodName : "";
-        JSBytecodeFunction methodFunc = new JSBytecodeFunction(compilerContext.context, methodBytecode, functionName,
+        JSBytecodeFunction methodFunc = new JSBytecodeFunction(
+                compilerContext.requireRealm("A method", functionExpression), methodBytecode, functionName,
                 definedArgCount, JSValue.NO_ARGS, // closureVars empty; private symbols use PUSH_CONST, captures use
                                                   // VarRefs
                 null, // prototype
@@ -277,8 +278,9 @@ final class ClassElementCompiler {
 
         Bytecode constructorBytecode = ctorCtx.finishInitializerScope();
 
-        JSBytecodeFunction ctorFunc = new JSBytecodeFunction(compilerContext.context, constructorBytecode, className, 0, // no
-                                                                                                                         // parameters
+        JSBytecodeFunction ctorFunc = new JSBytecodeFunction(compilerContext.requireRealm("A class", null),
+                constructorBytecode, className, 0, // no
+                // parameters
                 JSValue.NO_ARGS, // no closure vars
                 null, // prototype will be set by VM
                 true, // isConstructor
@@ -472,8 +474,8 @@ final class ClassElementCompiler {
             String name, String source) {
         Bytecode bytecode = ctx.finishInitializerScope();
         bytecode.markStaticInitializer();
-        JSBytecodeFunction initializer = new JSBytecodeFunction(compilerContext.context, bytecode, name, 0,
-                JSValue.NO_ARGS, null, false, false, false, false, true, source);
+        JSBytecodeFunction initializer = new JSBytecodeFunction(compilerContext.requireRealm("A class", null), bytecode,
+                name, 0, JSValue.NO_ARGS, null, false, false, false, false, true, source);
         ctx.captureResolver.initializeTemplate(initializer);
         return initializer;
     }

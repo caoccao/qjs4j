@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.error.JSStackFrame;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
@@ -457,6 +458,8 @@ public final class VirtualMachine {
             valueStack.stackTop = frameStackBase;
             JSStackValue[] suspendedStackValues = generatorStateForExecution.getSuspendedStackValues();
             if (suspendedStackValues != null && suspendedStackValues.length > 0) {
+                // The generator can resume above the depth it was suspended at.
+                valueStack.ensureCapacity(frameStackBase + suspendedStackValues.length);
                 System.arraycopy(suspendedStackValues, 0, valueStack.stack, frameStackBase,
                         suspendedStackValues.length);
             }
@@ -594,7 +597,7 @@ public final class VirtualMachine {
                 return context.createImportMetaObject(filename);
 
             default :
-                throw new JSVirtualMachineException("Unknown special object type: " + objectType);
+                throw new JSEngineInvariantException("Unknown special object type: " + objectType);
         }
     }
 

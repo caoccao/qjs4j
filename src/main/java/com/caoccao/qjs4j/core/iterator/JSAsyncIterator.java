@@ -62,31 +62,43 @@ public class JSAsyncIterator extends JSObject {
     }
 
     /**
-     * Close this async iterator by calling return() on the underlying iterator object. Per ES spec AsyncIteratorClose.
+     * AsyncIteratorClose for a throw completion: call return() on the underlying iterator object and give what must be
+     * awaited before the original error is rethrown. The original error wins whatever the close does, so an error
+     * getting or calling return() is discarded and leaves nothing to await, as does a missing return(). What return()
+     * gives is awaited as {@code Await} would: a promise directly, a thenable through its {@code then}.
      *
-     * @return A promise that resolves when the iterator is closed, or null if no return method
+     * @return the promise to await before rejecting with the original error, or null when there is nothing to await
      */
     public JSPromise close() {
         JSObject iter = underlyingIterator;
         if (iter == null) {
             return null;
         }
-        JSValue returnMethod = iter.get(PropertyKey.RETURN);
-        if (context.hasPendingException()) {
-            return rejectPendingException(context);
-        }
-        if (!(returnMethod instanceof JSFunction returnFunc)) {
+        JSValue result;
+        try {
+            JSValue returnMethod = iter.get(PropertyKey.RETURN);
+            if (context.hasPendingException()) {
+                context.clearAllPendingExceptions();
+                return null;
+            }
+            if (!(returnMethod instanceof JSFunction returnFunc)) {
+                return null;
+            }
+            result = returnFunc.call(context, iter);
+        } catch (RuntimeException e) {
+            // A script error raised as a Java exception is discarded like a pending one; an engine failure is not.
+            context.takeRejectionReason(e);
             return null;
         }
-        JSValue result = returnFunc.call(context, iter);
         if (context.hasPendingException()) {
-            return rejectPendingException(context);
+            context.clearAllPendingExceptions();
+            return null;
         }
         if (result instanceof JSPromise promise) {
             return promise;
         }
         JSPromise promise = context.createJSPromise();
-        promise.fulfill(result != null ? result : JSUndefined.INSTANCE);
+        promise.resolve(context, result);
         return promise;
     }
 

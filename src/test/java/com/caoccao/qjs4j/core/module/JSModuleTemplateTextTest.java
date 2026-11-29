@@ -19,19 +19,84 @@ package com.caoccao.qjs4j.core.module;
 import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Template literal text that reads like an import or export declaration is text, not a declaration: the module scanner
- * masks it as it masks comments, and scans a template's substitutions as code. Compared with V8.
+ * masks it as it masks comments, and scans a template's substitutions as code. A backtick or quote inside a regular
+ * expression literal opens neither. Compared with V8.
  */
 public class JSModuleTemplateTextTest extends BaseJavetTest {
+    @TempDir
+    Path moduleDirectory;
+
+    /** Run main.mjs, which imports dep.mjs from the same directory, and compare the probe's result with V8. */
+    private void assertModuleWithJavet(String source, String probe) throws IOException {
+        Path entry = moduleDirectory.resolve("main.mjs");
+        Files.writeString(entry, source);
+        assertWithJavet(() -> {
+            v8Runtime.resetContext();
+            v8Runtime.setV8ModuleResolver((runtime, name, referrer) -> {
+                Path path = moduleDirectory.resolve(name).normalize();
+                try {
+                    return runtime.getExecutor(Files.readString(path)).setResourceName(path.toString())
+                            .compileV8Module();
+                } catch (IOException error) {
+                    throw new UncheckedIOException(error);
+                }
+            });
+            v8Runtime.getExecutor(source).setResourceName(entry.toString()).setModule(true).executeVoid();
+            v8Runtime.await();
+            try {
+                return v8Runtime.getExecutor(probe).executeString();
+            } finally {
+                v8Runtime.removeV8Modules(true);
+            }
+        }, () -> {
+            resetContext().eval(source, entry.toString(), true);
+            context.processMicrotasks();
+            return context.eval(probe).toString();
+        });
+    }
+
     @BeforeEach
     @Override
     public void setUp() throws Exception {
         super.setUp();
         moduleMode = true;
+    }
+
+    @Test
+    public void testABacktickInARegularExpressionDoesNotHideAnImport() throws IOException {
+        Files.writeString(moduleDirectory.resolve("dep.mjs"), "export const n = 42;");
+        assertModuleWithJavet("""
+                const marker = /`/;
+                import { n } from './dep.mjs';
+                globalThis.read = () => String(n);
+                """, "read()");
+        assertModuleWithJavet("""
+                const marker = (/`/), quoted = /['"]/g, classed = /[/`]/;
+                const text = `
+                import { nope } from './missing.mjs';
+                `;
+                import { n } from './dep.mjs';
+                globalThis.read = () => [n, text.trim().length, marker.source, quoted.flags, classed.source].join();
+                """, "read()");
+        assertModuleWithJavet("""
+                const x = 10, y = 2, z = 5, o = { default: 4 };
+                const divided = x / y / z, grouped = (x) / y, indexed = [x][0] / y, property = o.default / 2;
+                function source() { return /`/.source; }
+                const kind = typeof /`/, nested = `a${ /`/.source }b`;
+                import { n } from './dep.mjs';
+                globalThis.read = () => [n, divided, grouped, indexed, property, source(), kind, nested].join();
+                """, "read()");
     }
 
     @Test
@@ -58,6 +123,22 @@ public class JSModuleTemplateTextTest extends BaseJavetTest {
         assertThat(ModuleSourceScan.maskModuleComments("x // tail")).isEqualTo("x        ");
         assertThat(ModuleSourceScan.maskModuleComments("`a$b`")).isEqualTo("`   `");
         assertThat(ModuleSourceScan.maskModuleComments("`$")).isEqualTo("` ");
+        // A regular expression keeps its text; a slash after a value is division; a slash with no closing slash on its
+        // line is not a regular expression.
+        assertThat(ModuleSourceScan.maskModuleComments("r = /`[/`]\\/`/g; `t`")).isEqualTo("r = /`[/`]\\/`/g; ` `");
+        assertThat(ModuleSourceScan.maskModuleComments("a / b / `t`")).isEqualTo("a / b / ` `");
+        assertThat(ModuleSourceScan.maskModuleComments("return /`/; x.return / `t`"))
+                .isEqualTo("return /`/; x.return / ` `");
+        assertThat(ModuleSourceScan.maskModuleComments("x = (/ `t`\n)")).isEqualTo("x = (/ ` `\n)");
+        // Any line terminator ends a would-be regular expression, as does the end of the source; a slash or a
+        // regular expression's flags can end the source.
+        for (String terminator : new String[]{"\r", "\u2028", "\u2029"}) {
+            assertThat(ModuleSourceScan.maskModuleComments("x = (/a" + terminator + "`t`)"))
+                    .isEqualTo("x = (/a" + terminator + "` `)");
+        }
+        assertThat(ModuleSourceScan.maskModuleComments("x = /abc")).isEqualTo("x = /abc");
+        assertThat(ModuleSourceScan.maskModuleComments("x = /a`/g")).isEqualTo("x = /a`/g");
+        assertThat(ModuleSourceScan.maskModuleComments("a /")).isEqualTo("a /");
     }
 
     @Test

@@ -165,6 +165,19 @@ final class UsingScopeCompiler {
         emitter.patchJumpToHere(end);
     }
 
+    /**
+     * Whether a scope of the current function holds a resource stack or the handler that disposes it, so leaving the
+     * function still has disposal to run.
+     */
+    static boolean hasActiveUsingScope(CompilerContext compilerContext) {
+        for (CompilerScope scope : compilerContext.scopeManager) {
+            if (scope.getUsingStackLocalIndex() != null || scope.getUsingCatchJumpPosition() >= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean hasUsingDeclarations(java.util.List<Statement> statements) {
         for (Statement stmt : statements) {
             if (stmt instanceof VariableDeclaration vd && vd.getKind().isUsing()) {

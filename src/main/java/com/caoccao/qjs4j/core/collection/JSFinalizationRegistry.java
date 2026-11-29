@@ -61,6 +61,17 @@ public final class JSFinalizationRegistry extends JSObject {
     }
 
     /**
+     * Enqueue every current registration as though its target had been collected, so that the next
+     * {@link #pollCleanups()} runs its cleanup. Tests drive the cleanup path through this rather than waiting on the
+     * collector, which {@code System.gc()} does not oblige to enqueue anything.
+     */
+    void enqueueAllRegistrations() {
+        for (PhantomReference<Object> reference : registrations.keySet()) {
+            reference.enqueue();
+        }
+    }
+
+    /**
      * Get the number of active registrations. For debugging/testing purposes.
      *
      * @return The number of registered objects

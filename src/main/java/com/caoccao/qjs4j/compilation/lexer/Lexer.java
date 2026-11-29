@@ -121,7 +121,8 @@ public final class Lexer {
                 throw new JSSyntaxErrorException("Invalid or unexpected token");
             }
             String value = source.substring(startPos, position - 1); // exclude 'n' from value
-            return new Token(TokenType.BIGINT, value, startLine, startColumn, startPos + sourceOffset);
+            return new Token(TokenType.BIGINT, value, startLine, startColumn, startPos + sourceOffset,
+                    position + sourceOffset);
         }
         String value = source.substring(startPos, position);
         return new Token(TokenType.NUMBER, value, startLine, startColumn, startPos + sourceOffset);
@@ -388,11 +389,13 @@ public final class Lexer {
                 ? source.substring(startPos, position)
                 : decoded.append(source, segmentStart, position).toString();
         if (privateName) {
-            return new Token(TokenType.PRIVATE_NAME, value, startLine, startColumn, startPos + sourceOffset);
+            return new Token(TokenType.PRIVATE_NAME, value, startLine, startColumn, startPos + sourceOffset,
+                    position + sourceOffset);
         }
         // Escaped reserved words stay identifiers until the parser checks their context.
         TokenType type = hasEscape ? TokenType.IDENTIFIER : TokenType.keywordOrIdentifier(value);
-        return new Token(type, value, startLine, startColumn, startPos + sourceOffset, hasEscape);
+        return new Token(type, value, startLine, startColumn, startPos + sourceOffset, position + sourceOffset,
+                hasEscape, false);
     }
 
     private Token scanNumber(int startPos, int startLine, int startColumn) {
@@ -566,7 +569,8 @@ public final class Lexer {
 
         // Combine pattern and flags in the value
         String value = "/" + pattern + "/" + flags;
-        return new Token(TokenType.REGEX, value, startLine, startColumn, startPos + sourceOffset);
+        return new Token(TokenType.REGEX, value, startLine, startColumn, startPos + sourceOffset,
+                position + sourceOffset);
     }
 
     private Token scanString(char quote, int startPos, int startLine, int startColumn) {
@@ -676,8 +680,8 @@ public final class Lexer {
         }
         advance(); // consume closing quote
 
-        return new Token(TokenType.STRING, value.toString(), startLine, startColumn, startPos + sourceOffset, false,
-                hasOctalEscape);
+        return new Token(TokenType.STRING, value.toString(), startLine, startColumn, startPos + sourceOffset,
+                position + sourceOffset, false, hasOctalEscape);
     }
 
     private Token scanTemplate(int startPos, int startLine, int startColumn) {
@@ -687,7 +691,8 @@ public final class Lexer {
         line = after.line();
         column = after.column();
         position = end + 1;
-        return new Token(TokenType.TEMPLATE, value, startLine, startColumn, startPos + sourceOffset);
+        return new Token(TokenType.TEMPLATE, value, startLine, startColumn, startPos + sourceOffset,
+                position + sourceOffset);
     }
 
     private Token scanToken() {

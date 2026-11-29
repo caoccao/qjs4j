@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -72,6 +73,13 @@ final class RealmIntrinsics {
     private JSObject cachedRegExpConstructor;
     private JSObject cachedRegExpPrototype;
     private final JSContext context;
+    /**
+     * The collator {@code localeCompare} uses when called without locales and options, and the default locale it was
+     * made for: resolving a collator's options on every call made a {@code localeCompare} comparator sort about 15
+     * times slower than QuickJS. Released with the other realm objects when the context closes.
+     */
+    private JSValue defaultLocaleCompareCollator;
+    private Locale defaultLocaleCompareCollatorLocale;
     // Generator prototype chain (not exposed in global scope)
     private JSObject generatorFunctionPrototype;
     /**
@@ -88,11 +96,13 @@ final class RealmIntrinsics {
      * The {@code prototype} of each constructor in {@link #intrinsicGlobals}: {@code %Array.prototype%} and so on.
      */
     private final Map<String, JSObject> intrinsicPrototypes = new HashMap<>();
-    // Shared iterator prototypes by toStringTag (e.g., "Array Iterator" → %ArrayIteratorPrototype%)
     /**
      * The {@code next} functions of the Array, Map, Set and String iterator prototypes.
      */
     private final List<JSValue> iteratorNextIntrinsics = new ArrayList<>(4);
+    /** The kind of iterator each of {@link #iteratorNextIntrinsics} steps, at the same index. */
+    private final List<String> iteratorNextIntrinsicTags = new ArrayList<>(4);
+    /** Shared iterator prototypes by toStringTag (e.g., "Array Iterator" → %ArrayIteratorPrototype%). */
     private final Map<String, JSObject> iteratorPrototypes = new HashMap<>();
     private JSObject numberPrototype;
     private JSObject stringPrototype;
@@ -201,6 +211,14 @@ final class RealmIntrinsics {
 
     JSObject getCachedRegExpPrototype() {
         return cachedRegExpPrototype;
+    }
+
+    /**
+     * Get the %ThrowTypeError% intrinsic function. This is the single shared function used for Function.prototype
+     * caller/arguments and strict mode arguments.callee per ES spec.
+     */
+    JSValue getDefaultLocaleCompareCollator(Locale locale) {
+        return locale.equals(defaultLocaleCompareCollatorLocale) ? defaultLocaleCompareCollator : null;
     }
 
     JSContext getFunctionRealm(JSObject constructor) {
@@ -379,28 +397,25 @@ final class RealmIntrinsics {
         return getIntrinsicPrototype(functionRealm, intrinsicDefaultPrototypeName);
     }
 
-    /**
-     * Get the %ThrowTypeError% intrinsic function. This is the single shared function used for Function.prototype
-     * caller/arguments and strict mode arguments.callee per ES spec.
-     */
     JSNativeFunction getThrowTypeErrorIntrinsic() {
         return throwTypeErrorIntrinsic;
     }
 
     /**
-     * Register a module in the cache.
+     * Whether a function is the intrinsic {@code next} for iterators of the given kind.
      */
-    boolean isIteratorNextIntrinsic(JSValue function) {
-        for (JSValue next : iteratorNextIntrinsics) {
-            if (next == function) {
-                return true;
+    boolean isIteratorNextIntrinsicFor(JSValue function, String toStringTag) {
+        for (int index = 0; index < iteratorNextIntrinsics.size(); index++) {
+            if (iteratorNextIntrinsics.get(index) == function) {
+                return iteratorNextIntrinsicTags.get(index).equals(toStringTag);
             }
         }
         return false;
     }
 
-    void registerIteratorNextIntrinsic(JSValue nextFunction) {
+    void registerIteratorNextIntrinsic(String toStringTag, JSValue nextFunction) {
         iteratorNextIntrinsics.add(nextFunction);
+        iteratorNextIntrinsicTags.add(toStringTag);
     }
 
     void registerIteratorPrototype(String tag, JSObject prototype) {
@@ -415,11 +430,14 @@ final class RealmIntrinsics {
     void release() {
         arrayPrototypeValues = null;
         bigIntPrototype = null;
+        defaultLocaleCompareCollator = null;
+        defaultLocaleCompareCollatorLocale = null;
         booleanPrototype = null;
         numberPrototype = null;
         stringPrototype = null;
         symbolPrototype = null;
         iteratorNextIntrinsics.clear();
+        iteratorNextIntrinsicTags.clear();
         iteratorPrototypes.clear();
         intrinsicGlobals.clear();
         intrinsicPrototypes.clear();
@@ -449,6 +467,11 @@ final class RealmIntrinsics {
 
     void setAsyncGeneratorPrototype(JSObject asyncGeneratorPrototype) {
         this.asyncGeneratorPrototype = asyncGeneratorPrototype;
+    }
+
+    void setDefaultLocaleCompareCollator(Locale locale, JSValue collator) {
+        defaultLocaleCompareCollatorLocale = locale;
+        defaultLocaleCompareCollator = collator;
     }
 
     /**

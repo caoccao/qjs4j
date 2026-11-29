@@ -45,6 +45,33 @@
 - `JSArrayBuffer.resize()`/`transfer()` raise `TypeError` for a detached or non-resizable buffer and `RangeError` for an invalid length, and their `@throws` declarations now match.
 - Exotic `JSObject` subclasses override `getOwnPropertyDescriptorRaw` and `has(key, depth)`; the public views over them are `final`, so an out-of-date override is a compile error rather than a silent behaviour change.
 - `JSRuntime` documents its threading contract: one context per thread.
+- Proper tail calls are off by default, as in V8: every call keeps its caller's frame, so a strict function that returns a call still appears in `e.stack`, and deep strict recursion raises `RangeError`. `JSRuntimeOptions.setProperTailCalls(true)` restores ES2015 proper tail calls, which the Test262 `tail-call-optimization` tests require.
+- An internal engine invariant failure — an operand-stack underflow, an internal marker where a value belongs, malformed bytecode — is raised as the new `JSEngineInvariantException`, which is not a JavaScript completion: no promise or `catch` turns it into a script value, and the interpreter reports it as `JSTerminationException` with it as the cause.
+
+### Removed and Changed Public APIs
+
+0.2.0 is a breaking release for embedders that used the internally unused subsystems below; they were removed rather than deprecated. Code written against the replacements compiles against 0.1.1 as well, so it can be migrated before upgrading.
+
+| Removed in 0.2.0 | Use instead |
+|---|---|
+| `JSClass`, `JSClassBuilder` (and `JSClassBuilder.BuilderWithClass`, `JSClass.PropertyDescriptor`), `JSValue.isClass()`, `JSValue.asClass()` | A native constructor with a prototype object: `new JSNativeFunction(context, "Widget", 1, callback, true, true)`, define `prototype` on it and `constructor` on the prototype, put instance methods on the prototype and static methods on the function. `examples/HostClassMigrationTest` shows the whole pattern. A class written in JavaScript and evaluated is the other option. |
+| `AtomTable`, `JSRuntime.getAtoms()` | Nothing: strings are not interned. |
+| `new JSString(String, int)`, `JSString.atomIndex()` | `new JSString(String)`. Two strings are equal when their values are. |
+| `PropertyKey.fromAtom(String, int)`, `PropertyKey.getAtomIndex()`, `PropertyKey.isInterned()` | `PropertyKey.fromString(String)`. |
+| `JSShape.copy()`, `JSShape.getDescriptors()` | `JSObject.getOwnPropertyDescriptor(PropertyKey)` for one property's attributes. |
+| `JSTypeChecking.isFalsy`, `isSameType`, `requireNotNullish`, `requireNumber`, `requireString`; `JSTypeConversions.lessThan`, `toInt8`, `toUint8` | `!JSTypeChecking.isTruthy(value)`, `JSTypeChecking.typeof(value)`, `JSTypeConversions.lessThanResult`, `JSTypeConversions.toInt32` with a cast. |
+| `DtoaConverter.convertInt`, `convertIntRadix`, `convertLong`, `convertLongRadix`; `CharacterClass.notDigit`, `notWhitespace`, `notWord`, `matchesIgnoreCase` | `JSTypeConversions.toString` on a `JSNumber`; the RegExp compiler builds its own classes. |
+| `Bytecode.getDecodedOpcodes()`, `Bytecode.getOpcodeRebaseOffsets()`, `JSGeneratorState.getYieldCount()`, `incrementYieldCount()`, `WeakRefConstructor.construct` | Nothing: the interpreter decodes `Bytecode.getInstructions()` directly, and generators resume from their saved frame. |
+| The `public static final` table arrays of `UnicodePropertyTables`, `JSIntlDurationFormat` and `TemporalConstants` (`LUNISOLAR_MONTH_LENGTHS_YEAR_1899`), and `TemporalConstants.BI_BILLION`, `SOLAR_DAY_NANOSECONDS` | The arrays are package-private: a public array could be modified by any caller. Use `TemporalConstants.BI_SECOND_NANOSECONDS` and `DAY_NANOSECONDS`. |
+| `com.caoccao.qjs4j.cli.BytecodeCompilerTool` | Nothing yet. It could not write any script: `Bytecode` is not serializable, so every run failed after opening the output, which truncated an existing file. Nothing read its output either. A persisted bytecode format is future work. |
+
+`BytecodeCompiler` states its contract: functions, classes, regular expressions and tagged-template strings arrays are created in the realm of the context given with `setContext(JSContext)`, and its runtime's options apply. Without a context, a program that creates none of them compiles, and the first one that would is a `JSCompilerException` naming it — previously a `NullPointerException`, or for a regular expression a misleading `SyntaxError`.
+
+Changed signatures:
+
+- `JSContext.takeRejectionReason` takes a `RuntimeException` instead of an `Exception`, and rethrows one that is not a JavaScript completion.
+- `VirtualMachine.executeGenerator` and `executeAsyncFunction` take only the `JSGeneratorState`.
+- `JSIterator` is `final`: the `for...of` loop steps an engine iterator in Java without calling its `next`, which a subclass could not have overridden safely.
 
 ### Performance
 

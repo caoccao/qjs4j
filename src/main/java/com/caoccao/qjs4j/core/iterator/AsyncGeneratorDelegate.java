@@ -24,36 +24,45 @@ final class AsyncGeneratorDelegate {
     private AsyncGeneratorDelegate() {
     }
 
-    private static JSPromise awaitAndProcessIteratorResult(JSContext context, JSObject rawResult,
-            JSObject delegateIterator) {
+    /**
+     * Await an async iterator's result object (yield* step 7: "If generatorKind is async, set innerResult to ?
+     * Await(innerResult)"), then read its {@code done} and {@code value}. The value is passed on as it is: yield* over
+     * an async iterator yields IteratorValue(innerResult) without awaiting it.
+     */
+    private static JSPromise awaitAndProcessIteratorResult(JSContext context, JSObject rawResult) {
+        JSPromise awaited;
         if (rawResult instanceof JSPromise promiseResult) {
-            JSPromise resultPromise = context.createJSPromise();
-            promiseResult.observe(context,
-                    delegatedResultHandler(context, "onAwaitResult", delegateIterator, resultPromise),
-                    resultPromise.rejectHandler(context, "onAwaitReject"));
-            return resultPromise;
-        }
-        JSValue thenMethod = rawResult.get(PropertyKey.THEN);
-        if (context.hasPendingException()) {
-            return JSAsyncIterator.rejectPendingException(context);
-        }
-        if (thenMethod instanceof JSFunction thenFunc) {
-            JSPromise resultPromise = context.createJSPromise();
-            try {
-                thenFunc.call(context, rawResult, delegatedResultHandler(context, "", delegateIterator, resultPromise),
-                        resultPromise.rejectHandler(context, ""));
-            } catch (RuntimeException e) {
-                JSValue error = context.takeRejectionReason(e);
-                return JSAsyncIterator.createRejectedPromise(context, error);
-            }
+            awaited = promiseResult;
+        } else {
+            JSValue thenMethod = rawResult.get(PropertyKey.THEN);
             if (context.hasPendingException()) {
                 return JSAsyncIterator.rejectPendingException(context);
             }
-            return resultPromise;
+            awaited = context.createJSPromise();
+            if (JSTypeChecking.isCallable(thenMethod)) {
+                awaited.resolveThenable(context, rawResult, thenMethod);
+            } else {
+                awaited.fulfill(rawResult);
+            }
         }
-
-        // Non-thenable, non-promise: read done/value directly
-        return readDoneValueAndCreatePromise(context, rawResult, delegateIterator);
+        JSPromise resultPromise = context.createJSPromise();
+        awaited.observe(context, new JSNativeFunction(context, "onAwaitResult", 1, (childContext, thisArg, args) -> {
+            if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject result)) {
+                rejectInvalidResult(childContext, resultPromise);
+                return JSUndefined.INSTANCE;
+            }
+            JSValue doneValue = result.get(PropertyKey.DONE);
+            if (resultPromise.rejectPendingException(childContext)) {
+                return JSUndefined.INSTANCE;
+            }
+            boolean done = JSTypeConversions.toBoolean(doneValue).isBooleanTrue();
+            JSValue value = result.get(PropertyKey.VALUE);
+            if (!resultPromise.rejectPendingException(childContext)) {
+                resultPromise.fulfill(JSIteratorHelper.createResult(childContext, value, done));
+            }
+            return JSUndefined.INSTANCE;
+        }), resultPromise.rejectHandler(context, "onAwaitReject"));
+        return resultPromise;
     }
 
     private static void awaitYieldStar(JSContext context, JSPromise source, JSPromise promise,
@@ -69,8 +78,14 @@ final class AsyncGeneratorDelegate {
         }), promise.rejectHandler(context, onReject));
     }
 
+    /**
+     * Call the delegate's next, throw or return. An async iterator's result is awaited (yield* step 7: "If
+     * generatorKind is async, set innerResult to ? Await(innerResult)"). A sync iterator's result goes through
+     * AsyncFromSyncIteratorContinuation, which reads {@code done} and {@code value} and awaits only the value, never
+     * the result object or a {@code then} on it. Only its next and throw close the iterator when the value rejects.
+     */
     private static JSPromise callDelegatedMethod(JSContext context, JSObject iterator, JSValue method, JSValue argument,
-            String name) {
+            String name, boolean asyncIterator) {
         if (!(method instanceof JSFunction function)) {
             return JSAsyncIterator.rejectTypeError(context, "iterator " + name + " is not a function");
         }
@@ -81,22 +96,10 @@ final class AsyncGeneratorDelegate {
         if (!(result instanceof JSObject object)) {
             return JSAsyncIterator.rejectTypeError(context, "iterator must return an object");
         }
-        return awaitAndProcessIteratorResult(context, object, iterator);
-    }
-
-    private static JSNativeFunction delegatedResultHandler(JSContext context, String name, JSObject delegateIterator,
-            JSPromise resultPromise) {
-        return new JSNativeFunction(context, name, 1, (childContext, thisArg, args) -> {
-            JSValue value = JSValue.argumentOrUndefined(args, 0);
-            if (!(value instanceof JSObject result)) {
-                rejectInvalidResult(childContext, resultPromise);
-            } else {
-                JSPromise inner = readDoneValueAndCreatePromise(childContext, result, delegateIterator);
-                inner.observe(childContext, resultPromise.fulfillHandler(context, "onInner"),
-                        resultPromise.rejectHandler(context, "onInnerErr"));
-            }
-            return JSUndefined.INSTANCE;
-        });
+        if (asyncIterator) {
+            return awaitAndProcessIteratorResult(context, object);
+        }
+        return readDoneValueAndCreatePromise(context, object, "return".equals(name) ? null : iterator);
     }
 
     static void fulfillResult(JSContext context, JSPromise promise, JSObject iteratorResultObject,
@@ -111,25 +114,15 @@ final class AsyncGeneratorDelegate {
                 return;
             }
 
-            // Check for callable `then` (thenable iterator result) — per Await spec PromiseResolve
+            // A thenable result is awaited as Await does: its `then` runs in a later job, with resolving functions
+            // that honour only the first settlement.
             JSValue thenMethod = iteratorResultObject.get(PropertyKey.THEN);
             if (promise.rejectPendingException(context)) {
                 return;
             }
-            if (thenMethod instanceof JSFunction thenFunc) {
-                // Thenable: call then() and wait for resolution, per Await spec step 2
+            if (JSTypeChecking.isCallable(thenMethod)) {
                 JSPromise thenablePromise = context.createJSPromise();
-                try {
-                    thenFunc.call(context, iteratorResultObject, thenablePromise.fulfillHandler(context, ""),
-                            thenablePromise.rejectHandler(context, ""));
-                } catch (RuntimeException e) {
-                    JSValue error = context.takeRejectionReason(e);
-                    promise.reject(error);
-                    return;
-                }
-                if (promise.rejectPendingException(context)) {
-                    return;
-                }
+                thenablePromise.resolveThenable(context, iteratorResultObject, thenMethod);
                 awaitYieldStar(context, thenablePromise, promise, delegateIterator, nativeAsyncIterator,
                         "onThenableResolve", "onThenableReject");
                 return;
@@ -159,14 +152,14 @@ final class AsyncGeneratorDelegate {
         }
     }
 
-    static JSPromise next(JSContext context, JSObject delegateIterator, JSValue inputValue,
-            JSFunction cachedNextMethod) {
+    static JSPromise next(JSContext context, JSObject delegateIterator, JSValue inputValue, JSFunction cachedNextMethod,
+            boolean asyncIterator) {
         JSValue method = cachedNextMethod != null ? cachedNextMethod : delegateIterator.get(PropertyKey.NEXT);
         if (cachedNextMethod == null && context.hasPendingException()) {
             return JSAsyncIterator.rejectPendingException(context);
         }
         try {
-            return callDelegatedMethod(context, delegateIterator, method, inputValue, "next");
+            return callDelegatedMethod(context, delegateIterator, method, inputValue, "next", asyncIterator);
         } catch (RuntimeException e) {
             return JSAsyncIterator.createRejectedPromise(context, context.takeRejectionReason(e));
         }
@@ -196,7 +189,8 @@ final class AsyncGeneratorDelegate {
         promise.reject(error);
     }
 
-    static JSPromise returnMethod(JSContext context, JSObject delegateIterator, JSValue argumentValue) {
+    static JSPromise returnMethod(JSContext context, JSObject delegateIterator, JSValue argumentValue,
+            boolean asyncIterator) {
         try {
             JSValue returnMethodValue = delegateIterator.get(PropertyKey.RETURN);
             if (context.hasPendingException()) {
@@ -217,13 +211,15 @@ final class AsyncGeneratorDelegate {
                         returnResultPromise.rejectHandler(context, "onReturnUndefinedAwaitReject"));
                 return returnResultPromise;
             }
-            return callDelegatedMethod(context, delegateIterator, returnMethodValue, argumentValue, "return");
+            return callDelegatedMethod(context, delegateIterator, returnMethodValue, argumentValue, "return",
+                    asyncIterator);
         } catch (RuntimeException e) {
             return JSAsyncIterator.createRejectedPromise(context, context.takeRejectionReason(e));
         }
     }
 
-    static JSPromise throwMethod(JSContext context, JSObject delegateIterator, JSValue argumentValue) {
+    static JSPromise throwMethod(JSContext context, JSObject delegateIterator, JSValue argumentValue,
+            boolean asyncIterator) {
         JSValue throwMethodValue = delegateIterator.get(PropertyKey.THROW);
         if (context.hasPendingException()) {
             return JSAsyncIterator.rejectPendingException(context);
@@ -247,7 +243,7 @@ final class AsyncGeneratorDelegate {
             }
             return JSAsyncIterator.rejectTypeError(context, "The iterator does not provide a 'throw' method.");
         }
-        return callDelegatedMethod(context, delegateIterator, throwMethodValue, argumentValue, "throw");
+        return callDelegatedMethod(context, delegateIterator, throwMethodValue, argumentValue, "throw", asyncIterator);
     }
 
     private static JSPromise unwrapDelegatedValue(JSContext context, JSObject delegateIterator, JSValue value,

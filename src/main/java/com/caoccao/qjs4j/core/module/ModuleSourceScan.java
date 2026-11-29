@@ -29,6 +29,9 @@ import java.util.*;
  * string.
  */
 public final class ModuleSourceScan {
+    /** Keywords after which a slash starts a regular expression literal rather than a division. */
+    private static final Set<String> KEYWORDS_BEFORE_EXPRESSION = Set.of("await", "case", "default", "delete", "do",
+            "else", "in", "instanceof", "new", "of", "return", "throw", "typeof", "void", "yield");
     private final JSContext context;
     private ModuleDeclarationScan declarations;
     private final String sourceCode;
@@ -555,40 +558,67 @@ public final class ModuleSourceScan {
 
         /**
          * Scan code from {@code start}; inside a template substitution, stop at its closing brace.
+         * <p>
+         * A regular expression literal is skipped with its contents kept, so a quote or backtick inside one does not
+         * open a string or a template. Whether a slash starts one follows the code before it, as in the lexer: it does
+         * after an operator, an opening bracket or a keyword such as {@code return}, and is division after a value.
          *
          * @return the index of the closing brace, or the length when the code runs to the end
          */
         private int maskCode(int start, boolean substitution) {
             int depth = 0;
+            boolean regexAllowed = true;
+            char previous = 0;
             for (int i = start; i < length; i++) {
                 char ch = source.charAt(i);
                 if (ch == '\'' || ch == '"') {
                     i = ModuleSourceText.skipQuotedText(source, i);
+                    regexAllowed = false;
                 } else if (ch == '`') {
                     i = maskTemplate(i);
+                    regexAllowed = false;
                 } else if (ch == '{') {
                     depth++;
+                    regexAllowed = true;
                 } else if (ch == '}') {
                     if (depth == 0 && substitution) {
                         return i;
                     }
                     depth--;
-                } else if (ch == '/' && i + 1 < length) {
-                    char next = source.charAt(i + 1);
-                    if (next == '/') {
-                        int end = i + 2;
-                        while (end < length && source.charAt(end) != '\n' && source.charAt(end) != '\r') {
-                            end++;
-                        }
-                        mask(i, end);
-                        i = end - 1;
-                    } else if (next == '*') {
-                        int close = source.indexOf("*/", i + 2);
-                        int end = close < 0 ? length : close + 2;
-                        mask(i, end);
+                    regexAllowed = false;
+                } else if (ch == '/' && i + 1 < length && source.charAt(i + 1) == '/') {
+                    int end = i + 2;
+                    while (end < length && source.charAt(end) != '\n' && source.charAt(end) != '\r') {
+                        end++;
+                    }
+                    mask(i, end);
+                    i = end - 1;
+                    continue;
+                } else if (ch == '/' && i + 1 < length && source.charAt(i + 1) == '*') {
+                    int close = source.indexOf("*/", i + 2);
+                    int end = close < 0 ? length : close + 2;
+                    mask(i, end);
+                    i = end - 1;
+                    continue;
+                } else if (ch == '/') {
+                    int end = regexAllowed ? regexLiteralEnd(i) : -1;
+                    if (end > 0) {
                         i = end - 1;
                     }
+                    regexAllowed = end < 0;
+                } else if (Character.isWhitespace(ch)) {
+                    continue;
+                } else if (Character.isJavaIdentifierPart(ch)) {
+                    int end = i + 1;
+                    while (end < length && Character.isJavaIdentifierPart(source.charAt(end))) {
+                        end++;
+                    }
+                    regexAllowed = previous != '.' && KEYWORDS_BEFORE_EXPRESSION.contains(source.substring(i, end));
+                    i = end - 1;
+                } else {
+                    regexAllowed = ch != ')' && ch != ']';
                 }
+                previous = ch;
             }
             return length;
         }
@@ -616,6 +646,34 @@ public final class ModuleSourceScan {
                 }
             }
             return length;
+        }
+
+        /**
+         * The end of the regular expression literal whose opening slash is at {@code start}, past its flags; -1 when no
+         * closing slash follows on the same line, so the slash is not one.
+         */
+        private int regexLiteralEnd(int start) {
+            boolean inClass = false;
+            for (int i = start + 1; i < length; i++) {
+                char ch = source.charAt(i);
+                if (ch == '\n' || ch == '\r' || ch == '\u2028' || ch == '\u2029') {
+                    return -1;
+                }
+                if (ch == '\\') {
+                    i++;
+                } else if (ch == '[') {
+                    inClass = true;
+                } else if (ch == ']') {
+                    inClass = false;
+                } else if (ch == '/' && !inClass) {
+                    int end = i + 1;
+                    while (end < length && Character.isJavaIdentifierPart(source.charAt(end))) {
+                        end++;
+                    }
+                    return end;
+                }
+            }
+            return -1;
         }
     }
 

@@ -18,8 +18,8 @@ package com.caoccao.qjs4j.core.promise;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSFinalizationRegistry;
 import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
@@ -38,10 +38,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class PromiseEngineFailureTest extends BaseJavetTest {
     private void defineNative(String name, JSNativeCallback callback) {
         context.getGlobalObject().set(name, new JSNativeFunction(context, name, 1, callback));
-    }
-
-    private void registerUnreachableTarget(JSFinalizationRegistry registry) {
-        registry.register(context.createJSObject(), new JSString("one"), JSUndefined.INSTANCE);
     }
 
     @Test
@@ -68,6 +64,35 @@ public class PromiseEngineFailureTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAnEngineInvariantFailureIsNotARejection() {
+        // An internal consistency failure has its own exception type, which no promise boundary turns into a
+        // rejection: the host gets it, with its message. A deliberate RangeError and a script's own error still reject.
+        assertThat(JSContext.isJavaScriptCompletion(new JSEngineInvariantException("invariant"))).isFalse();
+        defineNative("invariant", (ctx, thisArg, args) -> {
+            throw new JSEngineInvariantException("Stack underflow in pop: stackTop=0");
+        });
+        defineNative("deliberateRange", (ctx, thisArg, args) -> {
+            throw new JSRangeErrorException("deliberate");
+        });
+        context.eval(
+                """
+                        var outcomes = [];
+                        Promise.resolve(1).then(invariant).then(() => outcomes.push('fulfilled'), e => outcomes.push('rejected ' + e));
+                        Promise.resolve(1).then(deliberateRange).then(() => outcomes.push('fulfilled'), e => outcomes.push(e.name + ': ' + e.message));
+                        Promise.resolve(1).then(() => { throw new TypeError('guest'); }).catch(e => outcomes.push(e.name + ': ' + e.message));""");
+        context.processMicrotasks();
+        assertThat(context.eval("outcomes.join()").toString()).isEqualTo("RangeError: deliberate,TypeError: guest");
+        assertThat(context.getMicrotaskFailures()).anySatisfy(failure -> assertThat(failure)
+                .isInstanceOf(JSEngineInvariantException.class).hasMessage("Stack underflow in pop: stackTop=0"));
+        context.clearMicrotaskFailures();
+        // Raised inside the interpreter, it ends the evaluation as a termination whose cause it is.
+        assertThatThrownBy(() -> context.eval("new Promise(invariant).catch(() => {})"))
+                .isInstanceOf(JSTerminationException.class).hasRootCauseInstanceOf(JSEngineInvariantException.class);
+        assertThatThrownBy(() -> context.takeRejectionReason(new JSEngineInvariantException("not a script error")))
+                .isInstanceOf(JSEngineInvariantException.class);
+    }
+
+    @Test
     public void testEachCarrierBecomesItsRejectionReason() {
         assertThat(JSContext.isJavaScriptCompletion(new JSException(new JSString("thrown")))).isTrue();
         assertThat(JSContext.isJavaScriptCompletion(new JSVirtualMachineException("vm"))).isTrue();
@@ -85,54 +110,6 @@ public class PromiseEngineFailureTest extends BaseJavetTest {
         JSValue rangeError = context.takeRejectionReason(new JSRangeErrorException("range"));
         assertThat(((JSObject) rangeError).get("name").toString()).isEqualTo("RangeError");
         assertThat(context.hasPendingException()).isFalse();
-    }
-
-    @Test
-    public void testFinalizationCleanupFailuresAreReported() throws InterruptedException {
-        JSFinalizationRegistry registry = (JSFinalizationRegistry) context
-                .eval("new FinalizationRegistry(held => { throw new TypeError('cleanup ' + held); })");
-        registerUnreachableTarget(registry);
-        for (int attempt = 0; attempt < 20 && context.getMicrotaskFailures().isEmpty(); attempt++) {
-            System.gc();
-            Thread.sleep(10);
-            registry.pollCleanups();
-        }
-        assertThat(context.getMicrotaskFailures()).anySatisfy(failure -> {
-            assertThat(JSContext.isJavaScriptCompletion(failure)).isTrue();
-            assertThat(failure).hasMessageContaining("cleanup one");
-        });
-        context.clearMicrotaskFailures();
-    }
-
-    @Test
-    public void testFinalizationCleanupRunsWithTheHeldValue() throws InterruptedException {
-        JSFinalizationRegistry registry = (JSFinalizationRegistry) context
-                .eval("var cleaned = []; new FinalizationRegistry(held => { cleaned.push(String(held)); })");
-        registerUnreachableTarget(registry);
-        for (int attempt = 0; attempt < 20 && context.eval("cleaned.length").toString().equals("0"); attempt++) {
-            System.gc();
-            Thread.sleep(10);
-            registry.pollCleanups();
-        }
-        assertThat(context.eval("cleaned.join()").toString()).isEqualTo("one");
-        assertThat(context.getMicrotaskFailures()).isEmpty();
-    }
-
-    @Test
-    public void testFinalizationCleanupThatLeavesAPendingExceptionIsReported() throws InterruptedException {
-        defineNative("pendingCleanup", (ctx, thisArg, args) -> ctx.throwTypeError("pending cleanup"));
-        JSFinalizationRegistry registry = (JSFinalizationRegistry) context
-                .eval("new FinalizationRegistry(pendingCleanup)");
-        registerUnreachableTarget(registry);
-        for (int attempt = 0; attempt < 20 && context.getMicrotaskFailures().isEmpty(); attempt++) {
-            System.gc();
-            Thread.sleep(10);
-            registry.pollCleanups();
-        }
-        assertThat(context.getMicrotaskFailures())
-                .anySatisfy(failure -> assertThat(failure).hasMessageContaining("pending cleanup"));
-        assertThat(context.hasPendingException()).isFalse();
-        context.clearMicrotaskFailures();
     }
 
     @Test

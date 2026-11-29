@@ -27,6 +27,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class LowPriorityOpcodeTest extends OpcodeTest {
 
     @Test
+    public void testApplyEvalWithANonObjectArgumentList() {
+        // The compiler always passes APPLY_EVAL an array; anything else is a TypeError from CreateListFromArrayLike.
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitPushConstant(context.getGlobalObject().get("eval"));
+        emitter.emitIntOperand(Opcode.PUSH_I32, 1);
+        emitter.emitIntOperand(Opcode.APPLY_EVAL, 0);
+        emitter.emitOpcode(Opcode.RETURN);
+        assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSVirtualMachineException.class)
+                .hasMessageContaining("CreateListFromArrayLike called on non-object");
+    }
+
+    @Test
     public void testClosureOpcodesCaptureArrowLexicalState() {
         JSBytecodeFunction template = (JSBytecodeFunction) context
                 .eval("(function () { return () => this.tag + arguments[0]; })()");
