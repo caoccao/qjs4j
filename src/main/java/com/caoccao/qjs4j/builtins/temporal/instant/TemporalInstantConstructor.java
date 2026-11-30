@@ -31,7 +31,6 @@ import java.math.BigInteger;
  * Implementation of Temporal.Instant constructor and static methods.
  */
 public final class TemporalInstantConstructor {
-    private static final BigInteger NS_PER_MS = TemporalConstants.BI_MILLISECOND_NANOSECONDS;
 
     private TemporalInstantConstructor() {
     }
@@ -82,7 +81,8 @@ public final class TemporalInstantConstructor {
         if (!Double.isFinite(epochMilliseconds) || epochMilliseconds != Math.floor(epochMilliseconds)) {
             return TemporalError.EXPECTED_FINITE_INTEGER.undefined(context);
         }
-        BigInteger epochNs = BigInteger.valueOf((long) epochMilliseconds).multiply(NS_PER_MS);
+        BigInteger epochNs = BigInteger.valueOf((long) epochMilliseconds)
+                .multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS);
         if (!TemporalUtils.isValidEpochNanoseconds(epochNs)) {
             return TemporalError.NANOSECONDS_OUT_OF_RANGE.undefined(context);
         }

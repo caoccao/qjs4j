@@ -36,22 +36,4 @@ public final class WeakRefConstructor {
         return JSWeakRef.create(context, args);
     }
 
-    /**
-     * WeakRef constructor function. Cannot be called without 'new'.
-     *
-     * @param context
-     *            The execution context
-     * @param thisArg
-     *            The this value
-     * @param args
-     *            Constructor arguments [target]
-     * @return TypeError (WeakRef must be called with 'new')
-     * @deprecated Use call() method instead, which properly handles both new and direct calls
-     */
-    @Deprecated
-    public static JSValue construct(JSContext context, JSValue thisArg, JSValue[] args) {
-        // This should be called via VM's handleCallConstructor
-        // If called directly, it's an error
-        return context.throwTypeError("WeakRef constructor must be called with 'new'");
-    }
 }

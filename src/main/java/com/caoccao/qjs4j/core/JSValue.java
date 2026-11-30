@@ -151,15 +151,6 @@ public sealed interface JSValue extends JSStackValue
     }
 
     /**
-     * Attempt to cast this value to JSClass.
-     *
-     * @return Optional containing the JSClass if this value is a class, empty otherwise
-     */
-    default Optional<JSClass> asClass() {
-        return as(JSClass.class);
-    }
-
-    /**
      * Attempt to cast this value to JSFinalizationRegistry.
      *
      * @return Optional containing the JSFinalizationRegistry if this value is a FinalizationRegistry, empty otherwise
@@ -598,15 +589,6 @@ public sealed interface JSValue extends JSStackValue
      */
     default boolean isBytecodeFunction() {
         return this instanceof JSBytecodeFunction;
-    }
-
-    /**
-     * Check if this value is a class.
-     *
-     * @return true if this value is a class, false otherwise
-     */
-    default boolean isClass() {
-        return this instanceof JSClass;
     }
 
     /**

@@ -119,10 +119,11 @@ final class AssignmentPatterns {
     private static boolean hasTrailingCommaAfterRestElement(ParserContext parserContext,
             ArrayExpression arrayExpression, int assignmentOperatorOffset) {
         String source = parserContext.tokens.source();
-        int startOffset = arrayExpression.getLocation().offset();
-        if (startOffset < 0 || startOffset >= source.length() || startOffset >= assignmentOperatorOffset) {
-            return false;
-        }
+        int sourceOffset = parserContext.tokens.sourceOffset();
+        int startOffset = arrayExpression.getLocation().offset() - sourceOffset;
+        // The array pattern starts before the assignment operator, and both lie in the parsed source. The scan stops
+        // at the operator: brackets inside a template literal are counted, so the closing one may not be found.
+        int operatorOffset = assignmentOperatorOffset - sourceOffset;
 
         int bracketDepth = 0;
         boolean inString = false;
@@ -130,7 +131,7 @@ final class AssignmentPatterns {
         boolean escaped = false;
         int closingBracketOffset = -1;
 
-        for (int index = startOffset; index < source.length() && index < assignmentOperatorOffset; index++) {
+        for (int index = startOffset; index < operatorOffset; index++) {
             char currentChar = source.charAt(index);
             if (inString) {
                 if (escaped) {

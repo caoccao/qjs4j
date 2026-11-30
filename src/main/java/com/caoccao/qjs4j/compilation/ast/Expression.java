@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.compilation.ast;
 
 import com.caoccao.qjs4j.core.JSKeyword;
 
-import java.util.List;
-
 /**
  * Base sealed class for all expression nodes.
  */

@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.compilation.parser;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.lexer.Lexer;
 import com.caoccao.qjs4j.compilation.lexer.LexerTemplateScanner;
+import com.caoccao.qjs4j.compilation.lexer.Token;
 import com.caoccao.qjs4j.compilation.lexer.TokenType;
 import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
@@ -105,8 +106,7 @@ final class LiteralParser extends GrammarProduction {
                     // { async: value }, { async, ... }, { async }, { async() {} }, { async = x }
                     // async is a property name, not a modifier
                 } else if (tokens.nextOnSameLine()) {
-                    tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
-                    // async is likely a modifier for method
+                    // async is likely a modifier for method (an escaped async is an IDENTIFIER token, a name)
                     isAsync = true;
                     tokens.advance();
                 }
@@ -120,14 +120,12 @@ final class LiteralParser extends GrammarProduction {
 
             // Check for getter/setter: get name() {} or set name(v) {}
             // Similar to parseClassElement logic
-            if (!isAsync && !isGenerator && tokens.match(TokenType.IDENTIFIER)) {
+            // An escaped get or set is only a property name.
+            if (!isAsync && !isGenerator && tokens.match(TokenType.IDENTIFIER) && !tokens.current().escaped()) {
                 String name = tokens.current().value();
                 if ((JSKeyword.GET.equals(name) || JSKeyword.SET.equals(name)) && !tokens.nextIs(TokenType.COLON)
                         && !tokens.nextIs(TokenType.COMMA) && !tokens.nextIs(TokenType.LPAREN)
                         && !tokens.nextIs(TokenType.RBRACE)) {
-                    if (tokens.current().escaped()) {
-                        throw new JSSyntaxErrorException("Unexpected token IDENTIFIER");
-                    }
                     String kind = name;
                     tokens.advance(); // consume 'get' or 'set'
 
@@ -159,6 +157,7 @@ final class LiteralParser extends GrammarProduction {
             }
 
             // Parse property name (can be identifier, string, number, or computed [expr])
+            Token keyToken = tokens.current();
             boolean computed = tokens.match(TokenType.LBRACKET);
             Expression key = parserContext.primary.parsePropertyName();
 
@@ -217,10 +216,13 @@ final class LiteralParser extends GrammarProduction {
                 }
                 properties.add(new ObjectExpressionProperty(key, value, "init", false, true, false));
             } else {
-                // Fallback: expect colon
-                tokens.expect(TokenType.COLON);
-                Expression value = parserContext.expressions.parseAssignmentExpression();
-                properties.add(new ObjectExpressionProperty(key, value, "init", computed, false, false));
+                // Nothing else can follow a property name. Where a shorthand would end (`{ [k] }`, `{ 'a', }`,
+                // `{ 1 = 2 }`) the key is what cannot be there, as V8 reports it; otherwise it is the next token
+                // (`{ a b }`, `{ \u0067et x() {} }`).
+                boolean shorthandPosition = tokens.match(TokenType.COMMA) || tokens.match(TokenType.RBRACE)
+                        || tokens.match(TokenType.ASSIGN);
+                throw new JSSyntaxErrorException(
+                        parserContext.describeUnexpectedToken(shorthandPosition ? keyToken : tokens.current()));
             }
 
             if (tokens.consumeIf(TokenType.COMMA)) {
@@ -233,23 +235,31 @@ final class LiteralParser extends GrammarProduction {
         return new ObjectExpression(properties, location);
     }
 
-    Expression parseTemplateExpression(String expressionSource) {
-        if (expressionSource.isBlank()) {
+    Expression parseTemplateExpression(String template, SourceLocation substitutionLocation, int start, int end) {
+        Lexer expressionLexer = Lexer.forTemplateSubstitution(template, substitutionLocation, start, end);
+        if (expressionLexer.getSource().isBlank()) {
             throw new JSSyntaxErrorException("Empty template expression");
         }
 
-        Lexer expressionLexer = new Lexer(expressionSource);
+        // The substitution is part of the enclosing code, parsed by the enclosing parse: it is strict where that is,
+        // even through a directive, and sees the private names of the classes around it. Only the grammar parameter
+        // of the context it sits in does not carry over: a substitution is Expression[+In], even in a for-in head.
+        expressionLexer.setModuleMode(parserContext.moduleMode);
         expressionLexer.setStrictMode(parserContext.strictMode);
-        Parser expressionParser = new Parser(expressionLexer, parserContext.moduleMode, parserContext.isEval,
-                parserContext.inheritedStrictMode, parserContext.functionNesting, parserContext.asyncFunctionNesting,
-                parserContext.generatorFunctionNesting, parserContext.newTargetNesting,
-                parserContext.superPropertyAllowed, parserContext.allowNewTargetInEval,
-                parserContext.inDerivedConstructor, parserContext.evalPrivateNames);
-        Expression expression = expressionParser.parseExpression();
-        if (expressionParser.currentToken().type() != TokenType.EOF) {
-            throw new JSSyntaxErrorException("Invalid template expression");
+        TokenCursor.TokenPosition enclosing = tokens.beginSubstitution(expressionLexer);
+        boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
+        try {
+            Expression expression = parserContext.expressions.parseExpression();
+            if (!tokens.match(TokenType.EOF)) {
+                // More code follows the substitution's expression: V8 expected its closing brace there.
+                throw new JSSyntaxErrorException("Missing } in template expression");
+            }
+            return expression;
+        } finally {
+            parserContext.inOperatorAllowed = savedInOperatorAllowed;
+            tokens.restoreTokenPosition(enclosing);
         }
-        return expression;
     }
 
     TemplateLiteral parseTemplateLiteral(boolean tagged) {
@@ -260,6 +270,9 @@ final class LiteralParser extends GrammarProduction {
         List<String> rawQuasis = new ArrayList<>();
         List<Expression> expressions = new ArrayList<>();
 
+        // The template's text starts after the opening backtick.
+        SourceLocation textLocation = new SourceLocation(location.line(), location.column() + 1, location.offset() + 1);
+        int textIndex = 0;
         int start = 0;
         while (true) {
             int delimiter = LexerTemplateScanner.nextDelimiter(templateStr, start);
@@ -271,7 +284,10 @@ final class LiteralParser extends GrammarProduction {
             }
             int expressionStart = delimiter + 2;
             int end = LexerTemplateScanner.expressionEnd(templateStr, expressionStart);
-            expressions.add(parseTemplateExpression(templateStr.substring(expressionStart, end)));
+            // Locations are found walking forward from the last substitution, so a template is scanned once.
+            textLocation = Lexer.locationAfter(templateStr, textIndex, expressionStart, textLocation);
+            textIndex = expressionStart;
+            expressions.add(parseTemplateExpression(templateStr, textLocation, expressionStart, end));
             start = end + 1;
         }
         return new TemplateLiteral(quasis, rawQuasis, expressions, location);

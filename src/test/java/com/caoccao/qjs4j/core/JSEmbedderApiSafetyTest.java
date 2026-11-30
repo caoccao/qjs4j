@@ -91,10 +91,13 @@ public class JSEmbedderApiSafetyTest extends BaseTest {
     @Test
     public void testFromAsyncOnHugeArrayLikeDoesNotCrash() {
         // ArrayConstructor.fromAsync passes a toLength() result straight to createJSArray(long),
-        // which is the JavaScript-reachable path to the negative-capacity crash.
-        JSValue result = context.eval("Array.fromAsync({ length: 4294967295 })");
+        // which is the JavaScript-reachable path to the negative-capacity crash. Reading index 0 stops it: V8 and
+        // qjs4j would otherwise visit all 4294967295 indices.
+        JSValue result = context.eval("""
+                Array.fromAsync({ length: 4294967295, get 0() { throw new RangeError('stop'); } })""");
         context.processMicrotasks();
         assertThat(result).isInstanceOf(JSPromise.class);
+        assertThat(((JSPromise) result).getState()).isEqualTo(JSPromise.PromiseState.REJECTED);
     }
 
     @Test

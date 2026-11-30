@@ -110,4 +110,12 @@ public class BigIntOperatorTest extends BaseJavetTest {
                 return true;
                 })()""");
     }
+
+    @Test
+    public void testShiftCountsBeyondThirtyOneBits() {
+        assertStringWithJavet("""
+                var r = [5n >> (2n ** 40n), -5n >> (2n ** 40n), 5n << -(2n ** 40n), -5n << -(2n ** 40n)];
+                try { 5n << (2n ** 40n); } catch (e) { r.push(e.name); }
+                r.join()""");
+    }
 }

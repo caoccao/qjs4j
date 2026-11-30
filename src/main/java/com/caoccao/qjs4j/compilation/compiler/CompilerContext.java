@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.compilation.ast.ASTNode;
 import com.caoccao.qjs4j.compilation.ast.Expression;
 import com.caoccao.qjs4j.compilation.ast.Statement;
 import com.caoccao.qjs4j.compilation.ast.Pattern;
@@ -23,7 +24,9 @@ import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSSymbol;
+import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.*;
 
@@ -32,23 +35,29 @@ import java.util.*;
  * loop, and with-object logic is delegated to dedicated managers.
  */
 final class CompilerContext {
-    // Finally management
     final Deque<TryStatementCompiler.FinallyHandler> activeFinallyHandlers;
-    // Annex B
     final Set<String> annexBFunctionNames;
     final Map<String, Integer> annexBFunctionScopeLocals;
-    // Services
     final CaptureResolver captureResolver;
-    // Other flags (not stack-managed)
     boolean classFieldEvalContext;
     String classInnerNameToCapture;
     JSContext context;
-    // Flags (managed by state stack)
+    /**
+     * Whether the code being compiled may contain a sloppy direct {@code eval}, which can declare a binding that
+     * shadows an assignment target while the right-hand side runs; such code keeps reference semantics for assignments.
+     * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
+     */
+    /** See {@link com.caoccao.qjs4j.compilation.ast.Program#getDirectEvalCallOffsets()}. */
+    int[] directEvalCallOffsets;
     boolean emitTailCalls;
     final BytecodeEmitter emitter;
     boolean evalMode;
     int evalReturnLocalIndex;
-    int finallySubroutineDepth;
+    /**
+     * The {@link UnwindOrder} ordinals of the {@code finally} bodies being compiled, innermost first; each runs as a
+     * subroutine above its completion value and return address.
+     */
+    final Deque<Integer> finallySubroutineOrdinals;
     boolean hasEnclosingArgumentsBinding;
     boolean inClassBody;
     boolean inClassFieldInitializer;
@@ -60,14 +69,13 @@ final class CompilerContext {
     boolean isInGeneratorFunction;
     boolean isLastInProgram;
     final LoopManager loopManager;
-    /**
-     * Whether the code being compiled may contain a sloppy direct {@code eval}, which can declare a binding that
-     * shadows an assignment target while the right-hand side runs; such code keeps reference semantics for assignments.
-     * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
-     */
     boolean mayContainDirectEval;
-    // TDZ and global bindings
-    final Set<String> nonDeletableGlobalBindings;
+    /**
+     * The script's top-level {@code var}, function and class names, which {@code delete} cannot remove. Only the
+     * program context adds to the set, before or between its nested functions are compiled, and nested contexts only
+     * read it, so every context of one compilation shares the program's set instead of copying it.
+     */
+    Set<String> nonDeletableGlobalBindings;
     /**
      * The jumps to the end of the optional chain being compiled, or null outside one: QuickJS's
      * {@code optional_chaining_label}. Every {@code ?.} that finds a nullish value jumps there with {@code undefined}
@@ -105,7 +113,6 @@ final class CompilerContext {
     Map<String, JSSymbol> privateSymbols;
     final ScopeManager scopeManager;
     String sourceCode;
-    // State stack
     private final Deque<CompilerStateFrame> stateStack;
     boolean strictMode;
     boolean suppressAnnexBVarStore;
@@ -115,13 +122,16 @@ final class CompilerContext {
      * 15.10.2 HasCallInTailPosition): its frame must survive for the catch handler to run.
      */
     int tryBlockDepth;
+    /** The order in which this function's unwind boundaries are entered. */
+    final UnwindOrder unwindOrder;
     boolean useExistingBindingInParentScopes;
     CompilerScope varDeclarationScopeOverride;
     boolean varInGlobalProgram;
     final WithObjectManager withObjectManager;
 
     CompilerContext(boolean inheritedStrictMode, CaptureResolver parentCaptureResolver, JSContext context) {
-        this.scopeManager = new ScopeManager();
+        this.unwindOrder = new UnwindOrder();
+        this.scopeManager = new ScopeManager(unwindOrder);
 
         this.activeFinallyHandlers = new ArrayDeque<>();
         this.annexBFunctionNames = new HashSet<>();
@@ -131,13 +141,13 @@ final class CompilerContext {
         this.emitter = new BytecodeEmitter();
         this.evalMode = false;
         this.evalReturnLocalIndex = -1;
-        this.finallySubroutineDepth = 0;
+        this.finallySubroutineOrdinals = new ArrayDeque<>();
         this.inGlobalScope = false;
         this.isGlobalProgram = false;
         this.isInArrowFunction = false;
         this.isInAsyncFunction = false;
         this.isLastInProgram = false;
-        this.loopManager = new LoopManager();
+        this.loopManager = new LoopManager(unwindOrder);
         this.nonDeletableGlobalBindings = new HashSet<>();
         this.optionalChainJumps = null;
         this.optionalChainLink = null;
@@ -205,9 +215,39 @@ final class CompilerContext {
         return emitter.build(localCount);
     }
 
+    /**
+     * Whether calls in tail position may be compiled as tail calls: the runtime's
+     * {@link com.caoccao.qjs4j.core.JSRuntimeOptions#isProperTailCalls()}. Without a context there are no runtime
+     * options, and the default applies: no proper tail calls. (Such a compilation then fails at the function itself;
+     * see {@link #requireRealm(String, ASTNode)}.)
+     */
+    boolean isProperTailCallsEnabled() {
+        return context != null && context.getRuntime().getOptions().isProperTailCalls();
+    }
+
+    /**
+     * Whether the source range of {@code location} may contain a direct {@code eval} call: one of the parser's
+     * {@link com.caoccao.qjs4j.compilation.ast.Program#getDirectEvalCallOffsets() direct eval call offsets} lies in it.
+     * An unknown range, or a program whose calls are unknown, may.
+     *
+     * @param location
+     *            the range, or null
+     * @return false only when the range certainly contains no direct eval call
+     */
+    boolean mayContainDirectEvalCall(SourceLocation location) {
+        if (directEvalCallOffsets == null || location == null) {
+            return true;
+        }
+        int index = Arrays.binarySearch(directEvalCallOffsets, location.offset());
+        if (index < 0) {
+            index = -index - 1;
+        }
+        return index < directEvalCallOffsets.length && directEvalCallOffsets[index] < location.endOffset();
+    }
+
     CompilerContext newFunctionContext(SourceLocation location) {
         CompilerContext child = newNestedContext(strictMode, privateSymbols);
-        child.mayContainDirectEval = mayContainDirectEval && sourceMayContainDirectEval(extractSourceCode(location));
+        child.mayContainDirectEval = mayContainDirectEval && mayContainDirectEvalCall(location);
         FunctionExpressionCompiler.inheritVisibleWithObjectBindings(this, child);
         return child;
     }
@@ -215,8 +255,9 @@ final class CompilerContext {
     CompilerContext newNestedContext(boolean strict, Map<String, JSSymbol> symbols) {
         CompilerContext child = new CompilerContext(strict, captureResolver, context);
         child.sourceCode = sourceCode;
+        child.directEvalCallOffsets = directEvalCallOffsets;
         child.mayContainDirectEval = mayContainDirectEval;
-        child.nonDeletableGlobalBindings.addAll(nonDeletableGlobalBindings);
+        child.nonDeletableGlobalBindings = nonDeletableGlobalBindings;
         child.privateSymbols = symbols;
         return child;
     }
@@ -233,8 +274,22 @@ final class CompilerContext {
         inferredClassName = frame.inferredClassName();
     }
 
+    /**
+     * The symbol of a private name some enclosing class declares.
+     *
+     * @throws JSSyntaxErrorException
+     *             V8's early error, when none does: the script does not run at all, whether the name is read, written,
+     *             updated or tested with {@code in}
+     */
     JSSymbol privateSymbol(PrivateIdentifier identifier) {
-        return privateSymbols == null ? null : privateSymbols.get(identifier.getName());
+        JSSymbol symbol = Objects.requireNonNullElse(privateSymbols, Map.<String, JSSymbol>of())
+                .get(identifier.getName());
+        if (symbol == null) {
+            throw new JSSyntaxErrorException(
+                    "Private field '#" + identifier.getName() + "' must be declared in an enclosing class",
+                    identifier.getLocation());
+        }
+        return symbol;
     }
 
     void pushState() {
@@ -242,22 +297,31 @@ final class CompilerContext {
                 emitTailCalls, varInGlobalProgram, privateSymbols, inferredClassName));
     }
 
+    /**
+     * The realm the compiled program's functions, classes, regular expressions and template objects are created in. A
+     * program compiles without a context only while it creates none of them.
+     *
+     * @param construct
+     *            what is being created, for the error message, such as "A function"
+     * @param node
+     *            the node that creates it
+     * @return the context
+     * @throws JSCompilerException
+     *             when the compiler was given no context
+     */
+    JSContext requireRealm(String construct, ASTNode node) {
+        if (context == null) {
+            throw new JSCompilerException(
+                    construct + " is created in a realm: give the compiler a JSContext before compiling it", node);
+        }
+        return context;
+    }
+
     /** Save the operand at the top of the stack and return the local that holds it. */
     int storeTemporary(String prefix) {
         int local = declareTemporary(prefix);
         emitter.emitPutLocal(local);
         return local;
-    }
-
-    /**
-     * Whether source text may contain a direct {@code eval}; null text, being unknown, may.
-     *
-     * @param text
-     *            the source text, or null
-     * @return false only when the text certainly contains no direct eval
-     */
-    static boolean sourceMayContainDirectEval(String text) {
-        return text == null || text.contains("eval") || text.contains("\\u");
     }
 
     record PreResolvedReference(int objectLocalIndex, int propertyLocalIndex) {

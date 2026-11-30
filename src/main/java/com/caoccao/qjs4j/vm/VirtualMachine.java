@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.error.JSStackFrame;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
@@ -36,8 +37,6 @@ import java.util.*;
  */
 public final class VirtualMachine {
     static final BigInteger BIGINT_NEGATIVE_ONE = BigInteger.valueOf(-1);
-    static final BigInteger BIGINT_ONE = BigInteger.ONE;
-    static final BigInteger BIGINT_ZERO = BigInteger.ZERO;
     private static final JSStackValue[] EMPTY_SUSPENDED_STACK = new JSStackValue[0];
     /**
      * The exception value a generator's return completion travels through its {@code finally} blocks as.
@@ -53,7 +52,7 @@ public final class VirtualMachine {
     static final JSValue GENERATOR_RETURN_SIGNAL = new JSSymbol("GeneratorReturnSignal");
     static final int INTERRUPT_CHECK_INTERVAL = 0xFFFF; // Check every ~65K opcodes
     /**
-     * A chain longer than this is restarted: it only names the expression in an error message.
+     * Calls with at most this many arguments borrow {@link #smallArgsBuffer} instead of allocating an argument array.
      */
     static final int SMALL_ARGS_BUFFER_SIZE = 8;
     static final JSValue UNINITIALIZED_MARKER = new JSSymbol("UninitializedMarker");
@@ -64,37 +63,25 @@ public final class VirtualMachine {
     StackFrame currentFrame;
     long executionDeadline; // 0 = no deadline
     long executionDeadlineNanos; // 0 = no deadline
-    final Set<JSObject> exhaustedForOfIterators;
     JSValue[] forOfTempValues;
     int generatorResumeIndex;
     List<JSGeneratorState.ResumeRecord> generatorResumeRecords;
     JSValue generatorReturnValue; // The value of the return completion GENERATOR_RETURN_SIGNAL stands for
     int interruptCounter;
     JSValue lastConstructorThisArg; // Saved from frame before return for derived constructor check
+    /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
+    StackFrame nativeCallFrame;
     JSValue pendingException;
     final JSValue[] singleArgBuffer = new JSValue[1]; // Reusable 1-element args buffer
     final JSValue[] smallArgsBuffer = new JSValue[SMALL_ARGS_BUFFER_SIZE]; // Reusable small args buffer
     TailCallRequest tailCallPending; // Set by TAIL_CALL handler for trampoline in execute()
     final CallStack valueStack;
     YieldResult yieldResult; // Set when generator yields
-    int yieldSkipCount; // How many yields to skip (for resuming generators)
 
     public VirtualMachine(JSContext context) {
-        this.valueStack = new CallStack();
+        this.valueStack = new CallStack(context.getRuntime().getOptions().getMaxOperandStackSize());
         this.context = context;
-        this.activeGeneratorState = null;
-        this.exhaustedForOfIterators = Collections.newSetFromMap(new WeakHashMap<>());
-        this.currentFrame = null;
         this.generatorResumeRecords = List.of();
-        this.generatorResumeIndex = 0;
-        this.pendingException = null;
-        this.awaitSuspensionEnabled = false;
-        this.awaitSuspensionPromise = null;
-        this.yieldResult = null;
-        this.yieldSkipCount = 0;
-        this.executionDeadline = 0;
-        this.executionDeadlineNanos = 0;
-        this.interruptCounter = 0;
         this.forOfTempValues = JSValue.NO_ARGS;
     }
 
@@ -288,16 +275,6 @@ public final class VirtualMachine {
         checkExecutionInterruptForExecute();
     }
 
-    void clearActiveGeneratorSuspendedExecutionState() {
-        if (activeGeneratorState != null) {
-            activeGeneratorState.clearSuspendedExecutionState();
-        }
-    }
-
-    void clearForOfIteratorExhausted(JSObject iteratorObject) {
-        exhaustedForOfIterators.remove(iteratorObject);
-    }
-
     /**
      * Clear the pending exception in the VM. This is needed when an async function catches an exception.
      */
@@ -315,10 +292,6 @@ public final class VirtualMachine {
             JSValue adjustedNewTarget = newTarget == function ? targetFunction : newTarget;
             return constructFunction(targetFunction, boundFunction.prependBoundArgs(args), adjustedNewTarget);
         }
-        if (function instanceof JSClass jsClass) {
-            return jsClass.construct(context, args);
-        }
-
         JSConstructorType constructorType = function.getConstructorType();
         if (constructorType == null) {
             JSValue result = JSCall.constructOrdinary(context, function, args, newTarget);
@@ -487,6 +460,8 @@ public final class VirtualMachine {
             valueStack.stackTop = frameStackBase;
             JSStackValue[] suspendedStackValues = generatorStateForExecution.getSuspendedStackValues();
             if (suspendedStackValues != null && suspendedStackValues.length > 0) {
+                // The generator can resume above the depth it was suspended at.
+                valueStack.ensureCapacity(frameStackBase + suspendedStackValues.length);
                 System.arraycopy(suspendedStackValues, 0, valueStack.stack, frameStackBase,
                         suspendedStackValues.length);
             }
@@ -494,8 +469,7 @@ public final class VirtualMachine {
             int suspendedProgramCounter = generatorStateForExecution.getSuspendedProgramCounter();
             executionContext.pc = suspendedProgramCounter;
             Opcode suspendedOpcode = Opcode.fromInt(executionContext.bytecode.readU8(suspendedProgramCounter));
-            boolean suspendedAtYieldStar = suspendedOpcode == Opcode.YIELD_STAR
-                    || suspendedOpcode == Opcode.ASYNC_YIELD_STAR;
+            boolean suspendedAtYieldStar = suspendedOpcode == Opcode.YIELD_STAR;
             YieldResult suspendedYieldResult = generatorStateForExecution.getLastYieldResult();
             boolean resumingActiveYieldStarDelegation = suspendedAtYieldStar && suspendedYieldResult != null
                     && suspendedYieldResult.isYieldStar()
@@ -506,6 +480,14 @@ public final class VirtualMachine {
                 if (resumingActiveYieldStarDelegation) {
                     generatorResumeRecords = List.of(pendingResumeRecord);
                     generatorResumeIndex = 0;
+                } else if (suspendedYieldResult != null && suspendedYieldResult.isAsyncYieldStar()) {
+                    // An async yield* step resumes with what it received and how; its loop delegates the request.
+                    executionContext.push(pendingResumeRecord.value());
+                    executionContext.push(JSNumber.of(switch (pendingResumeRecord.kind()) {
+                        case NEXT -> 0;
+                        case RETURN -> 1;
+                        case THROW -> 2;
+                    }));
                 } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.THROW) {
                     pendingException = pendingResumeRecord.value();
                     context.setPendingException(pendingResumeRecord.value());
@@ -546,14 +528,14 @@ public final class VirtualMachine {
      * Create special runtime objects based on object type. Based on QuickJS OP_SPECIAL_OBJECT opcode (quickjs.c).
      *
      * @param objectType
-     *            Type identifier (0=arguments, 1=mapped_arguments, 2=this_func, etc.)
+     *            the kind, one of the {@code BytecodeOperands.SPECIAL_OBJECT_*} values
      * @param currentFrame
      *            Current stack frame for context
      * @return The created special object
      */
     JSValue createSpecialObject(int objectType, StackFrame currentFrame) {
         switch (objectType) {
-            case 0 : // SPECIAL_OBJECT_ARGUMENTS
+            case BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS :
                 // For arrow functions, use lexically captured arguments from the defining scope
                 // Following QuickJS: arrow functions inherit arguments from enclosing scope
                 JSFunction currentFunc = currentFrame.getFunction();
@@ -566,14 +548,14 @@ public final class VirtualMachine {
                 }
                 return createArgumentsObject(currentFrame, currentFunc, shouldUseMappedArguments(currentFunc));
 
-            case 1 : // SPECIAL_OBJECT_MAPPED_ARGUMENTS
+            case BytecodeOperands.SPECIAL_OBJECT_MAPPED_ARGUMENTS :
                 // Legacy mapped arguments (shares with function parameters)
                 JSFunction mappedFunc = currentFrame.getFunction();
                 boolean canMap = mappedFunc != null
                         && !(mappedFunc instanceof JSBytecodeFunction bytecodeFunction && bytecodeFunction.isStrict());
                 return createArgumentsObject(currentFrame, mappedFunc, canMap);
 
-            case 2 : // SPECIAL_OBJECT_THIS_FUNC
+            case BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC :
                 // Return the currently executing function.
                 // For arrow functions and eval with super call, return the captured enclosing
                 // constructor function (e.g., for super() calls in derived constructors).
@@ -587,17 +569,17 @@ public final class VirtualMachine {
                 }
                 return thisFunc;
 
-            case 3 : // SPECIAL_OBJECT_NEW_TARGET
+            case BytecodeOperands.SPECIAL_OBJECT_NEW_TARGET :
                 // Return new.target.
                 // Propagated from constructor invocation paths (new / Reflect.construct).
                 return currentFrame.getNewTarget();
 
-            case 4 : // SPECIAL_OBJECT_HOME_OBJECT
+            case BytecodeOperands.SPECIAL_OBJECT_HOME_OBJECT :
                 // Return the home object for super property access
                 JSObject homeObject = currentFrame.getFunction().getHomeObject();
                 return homeObject != null ? homeObject : JSUndefined.INSTANCE;
 
-            case 5 : // SPECIAL_OBJECT_VAR_OBJECT
+            case BytecodeOperands.SPECIAL_OBJECT_VAR_OBJECT :
                 // Return an object that resolves direct-eval dynamic bindings first,
                 // then falls back to the global object through prototype lookup.
                 Map<String, JSValue> dynamicBindings = currentFrame.getDynamicVarBindings();
@@ -611,7 +593,7 @@ public final class VirtualMachine {
                 }
                 return variableObject;
 
-            case 6 : // SPECIAL_OBJECT_IMPORT_META
+            case BytecodeOperands.SPECIAL_OBJECT_IMPORT_META :
                 String filename = null;
                 JSFunction activeFunction = currentFrame.getFunction();
                 if (activeFunction != null) {
@@ -624,7 +606,7 @@ public final class VirtualMachine {
                 return context.createImportMetaObject(filename);
 
             default :
-                throw new JSVirtualMachineException("Unknown special object type: " + objectType);
+                throw new JSEngineInvariantException("Unknown special object type: " + objectType);
         }
     }
 
@@ -632,33 +614,6 @@ public final class VirtualMachine {
         return generatorResumeIndex < generatorResumeRecords.size()
                 ? generatorResumeRecords.get(generatorResumeIndex)
                 : null;
-    }
-
-    Opcode decodeOpcodeForExecute(ExecutionContext executionContext) {
-        int pc = executionContext.pc;
-        Opcode opcode = executionContext.decodedOpcodes[pc];
-        int rebase = executionContext.opcodeRebaseOffsets[pc];
-        if (opcode == null) {
-            int opcodeValue = executionContext.instructions[pc] & 0xFF;
-            opcode = Opcode.fromInt(opcodeValue);
-            if (opcode == Opcode.INVALID && pc + 1 < executionContext.instructions.length) {
-                int extendedOpcodeValue = 0x100 + (executionContext.instructions[pc + 1] & 0xFF);
-                Opcode extendedOpcode = Opcode.fromInt(extendedOpcodeValue);
-                if (extendedOpcode != Opcode.INVALID) {
-                    opcode = extendedOpcode;
-                    rebase = 1;
-                }
-            }
-            // Write the result back. Without these two stores the cache never filled in for a
-            // position the linear pre-decode pass did not reach, so the miss recurred on every
-            // pass through that instruction — on every iteration of a hot loop containing one.
-            executionContext.decodedOpcodes[pc] = opcode;
-            executionContext.opcodeRebaseOffsets[pc] = (byte) rebase;
-        }
-        if (rebase != 0) {
-            executionContext.pc = pc + rebase;
-        }
-        return opcode;
     }
 
     void ensureConstantObjectPrototype(JSObject object) {
@@ -749,6 +704,9 @@ public final class VirtualMachine {
                         ? generatorStateForExecution.getSuspendedFrame()
                         : new StackFrame(function, thisArg, args, argCount, currentFrame, newTarget, callerStackTop);
                 if (!resumeGeneratorExecution) {
+                    if (currentFrame != null && currentFrame == nativeCallFrame) {
+                        frame.markEnteredThroughNative();
+                    }
                     int currentFrameDepth;
                     if (currentFrame == null) {
                         currentFrameDepth = 0;
@@ -810,7 +768,7 @@ public final class VirtualMachine {
                         }
 
                         executionContext.opcodeRequestedReturn = false;
-                        Opcode op = decodeOpcodeForExecute(executionContext);
+                        Opcode op = Opcode.decode(executionContext.instructions[pc]);
                         try {
                             op.getHandler().call(op, executionContext);
                         } catch (RuntimeException e) {
@@ -848,10 +806,12 @@ public final class VirtualMachine {
                     }
                 } catch (JSVirtualMachineException e) {
                     // Restore stack and strict mode on exception
+                    frame.closeVarRefsOnExit();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     throw e;
                 } catch (JSException e) {
                     // Preserve thrown JS values so callers can keep the original error type and realm.
+                    frame.closeVarRefsOnExit();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     JSValue errorValue = e.getErrorValue();
                     if (errorValue instanceof JSError jsError) {
@@ -860,6 +820,7 @@ public final class VirtualMachine {
                     throw new JSVirtualMachineException(e.getMessage(), errorValue);
                 } catch (StackOverflowError stackOverflow) {
                     // Convert JVM StackOverflowError to JS RangeError
+                    frame.closeVarRefsOnExit();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     JSValue rangeError = context.throwRangeError("Maximum call stack size exceeded");
                     context.clearPendingException();
@@ -867,6 +828,7 @@ public final class VirtualMachine {
                 } catch (JSErrorException e) {
                     // A spec-defined error raised outside an opcode handler (for example while
                     // building the frame). Keep its type instead of flattening it to "VM error".
+                    frame.closeVarRefsOnExit();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     JSValue errorValue = context.throwError(e);
                     context.clearPendingException();
@@ -879,6 +841,7 @@ public final class VirtualMachine {
                     // keep the cause. It is raised as a termination, not as a JSVirtualMachineException:
                     // the caller frame's opcode handler turned that into a pending exception, so the
                     // script could catch an engine bug and the Java cause was dropped.
+                    frame.closeVarRefsOnExit();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     throw new JSTerminationException(describeInternalFailure(function, executionContext, e), e);
                 }
@@ -901,7 +864,7 @@ public final class VirtualMachine {
         return execute(function, thisArg, args, args.length, newTarget);
     }
 
-    public JSValue executeAsyncFunction(JSGeneratorState state, JSContext context) {
+    public JSValue executeAsyncFunction(JSGeneratorState state) {
         yieldResult = null;
         awaitSuspensionPromise = null;
         JSGeneratorState previousActiveGeneratorState = activeGeneratorState;
@@ -919,11 +882,10 @@ public final class VirtualMachine {
     /**
      * Execute a generator function with state management. Resumes from saved state if generator was previously yielded.
      */
-    public JSValue executeGenerator(JSGeneratorState state, JSContext context) {
+    public JSValue executeGenerator(JSGeneratorState state) {
         JSBytecodeFunction function = state.getFunction();
         JSValue thisArg = state.getThisArg();
         JSValue[] args = state.getArgs();
-        int previousYieldSkipCount = yieldSkipCount;
         List<JSGeneratorState.ResumeRecord> previousGeneratorResumeRecords = generatorResumeRecords;
         int previousGeneratorResumeIndex = generatorResumeIndex;
         YieldResult previousYieldResult = yieldResult;
@@ -932,20 +894,11 @@ public final class VirtualMachine {
         yieldResult = null;
         state.setAwaitSuspended(false);
 
+        // A generator that has started resumes from its suspended frame, which execute() restores; one that has not
+        // starts from the top with the resume records it was given.
         boolean useSuspendedExecutionState = state.hasSuspendedExecutionState() && state.hasPendingResumeRecord();
-        if (useSuspendedExecutionState) {
-            yieldSkipCount = 0;
-            generatorResumeRecords = List.of();
-            generatorResumeIndex = 0;
-        } else {
-            // Fallback resumption strategy: replay from the top of the generator body, skipping
-            // the yields already delivered. It applies only when no suspended execution state was
-            // captured — the PC/stack/locals-preserving path above is what normally runs, and no
-            // test in the suite reaches this branch with a non-zero count.
-            yieldSkipCount = state.getYieldCount();
-            generatorResumeRecords = state.getResumeRecords();
-            generatorResumeIndex = 0;
-        }
+        generatorResumeRecords = useSuspendedExecutionState ? List.of() : state.getResumeRecords();
+        generatorResumeIndex = 0;
 
         JSGeneratorState previousActiveGeneratorState = activeGeneratorState;
         activeGeneratorState = state;
@@ -969,7 +922,6 @@ public final class VirtualMachine {
             awaitSuspensionEnabled = previousAwaitSuspensionEnabled;
             activeGeneratorState = previousActiveGeneratorState;
             generatorReturnValue = previousGeneratorReturnValue;
-            yieldSkipCount = previousYieldSkipCount;
             generatorResumeRecords = previousGeneratorResumeRecords;
             generatorResumeIndex = previousGeneratorResumeIndex;
             yieldResult = previousYieldResult;
@@ -978,7 +930,6 @@ public final class VirtualMachine {
         // Check if generator yielded
         if (currentYieldResult != null) {
             // Generator yielded - increment count and update state
-            state.incrementYieldCount();
             state.setState(JSGeneratorState.State.SUSPENDED_YIELD);
             // Save yield result per-generator so each generator tracks its own yield* state
             state.setLastYieldResult(currentYieldResult);
@@ -986,6 +937,8 @@ public final class VirtualMachine {
         } else if (awaitSuspensionPromise != null) {
             state.setAwaitSuspended(true);
             state.setState(JSGeneratorState.State.SUSPENDED_YIELD);
+            // An await resumes with its value alone, whatever the last yield was.
+            state.setLastYieldResult(null);
             return JSUndefined.INSTANCE;
         } else {
             // Generator completed (returned)
@@ -995,7 +948,13 @@ public final class VirtualMachine {
         }
     }
 
+    /**
+     * Leave the frame of a bytecode activation for good, by a return, a tail call or an exception that no handler in it
+     * catches. A suspension (yield, await) is not an exit: it goes through {@link #requestOpcodeReturnFromExecute} and
+     * keeps the frame's VarRefs open for the resumption.
+     */
     void finalizeExecuteReturn(ExecutionContext executionContext) {
+        executionContext.frame.closeVarRefsOnExit();
         restoreExecuteCallerState(executionContext.restoreStackTop, executionContext.previousFrame,
                 executionContext.savedStrictMode);
     }
@@ -1030,18 +989,9 @@ public final class VirtualMachine {
         return yieldResult;
     }
 
-    JSValue getLocalValue(int index) {
-        JSValue[] locals = currentFrame.getLocals();
-        if (index >= 0 && index < locals.length) {
-            JSValue value = locals[index];
-            return value != null ? value : JSUndefined.INSTANCE;
-        }
-        return JSUndefined.INSTANCE;
-    }
-
     JSValue incrementNumericValue(JSValue numeric, int delta) {
         if (numeric instanceof JSBigInt bigInt) {
-            return new JSBigInt(bigInt.value().add(delta >= 0 ? BIGINT_ONE : BIGINT_NEGATIVE_ONE));
+            return new JSBigInt(bigInt.value().add(delta >= 0 ? BigInteger.ONE : BIGINT_NEGATIVE_ONE));
         }
         return JSNumber.of(((JSNumber) numeric).value() + delta);
     }
@@ -1084,16 +1034,8 @@ public final class VirtualMachine {
         return excludedKeys.contains(PropertyKey.fromIndexString(canonicalIndex));
     }
 
-    boolean isForOfIteratorExhausted(JSObject iteratorObject) {
-        return exhaustedForOfIterators.contains(iteratorObject);
-    }
-
     boolean isUninitialized(JSValue value) {
         return value == UNINITIALIZED_MARKER;
-    }
-
-    void markForOfIteratorExhausted(JSObject iteratorObject) {
-        exhaustedForOfIterators.add(iteratorObject);
     }
 
     NumericPair numericPair(JSValue left, JSValue right) {
@@ -1285,11 +1227,6 @@ public final class VirtualMachine {
         return referenceValue;
     }
 
-    JSVirtualMachineException referenceErrorNotDefined(PropertyKey key) {
-        String name = key != null ? key.toPropertyString() : "variable";
-        return new JSVirtualMachineException(context.throwReferenceError(name + " is not defined"));
-    }
-
     void requestOpcodeReturnFromExecute(ExecutionContext executionContext, JSValue returnValue) {
         restoreExecuteCallerState(executionContext.restoreStackTop, executionContext.previousFrame,
                 executionContext.savedStrictMode);
@@ -1316,7 +1253,6 @@ public final class VirtualMachine {
         lastConstructorThisArg = null;
         tailCallPending = null;
         generatorReturnValue = null;
-        exhaustedForOfIterators.clear();
         Arrays.fill(smallArgsBuffer, null);
         singleArgBuffer[0] = null;
     }
@@ -1342,13 +1278,11 @@ public final class VirtualMachine {
      * prevent — and the {@code catch (Exception e)} around it hid whatever that code did, including a second pending
      * exception overwriting the one being reported.
      *
-     * @param context
-     *            the context (unused; kept for call-site symmetry)
      * @param exception
      *            the thrown value
      * @return a description of the thrown value built without running any script
      */
-    String safeExceptionToString(JSContext context, JSValue exception) {
+    String safeExceptionToString(JSValue exception) {
         if (exception == null) {
             return "null";
         }
@@ -1406,13 +1340,6 @@ public final class VirtualMachine {
         this.interruptCounter = INTERRUPT_CHECK_INTERVAL;
     }
 
-    void setLocalValue(int index, JSValue value) {
-        JSValue[] locals = currentFrame.getLocals();
-        if (index >= 0 && index < locals.length) {
-            locals[index] = value;
-        }
-    }
-
     void setObjectName(JSValue objectValue, JSString nameValue) {
         if (!(objectValue instanceof JSObject object)) {
             return;
@@ -1452,7 +1379,7 @@ public final class VirtualMachine {
                 pendingException = context.throwRangeError("BigInt shift count is too large");
                 return JSUndefined.INSTANCE;
             }
-            return new JSBigInt(value.value().signum() < 0 ? BIGINT_NEGATIVE_ONE : BIGINT_ZERO);
+            return new JSBigInt(value.value().signum() < 0 ? BIGINT_NEGATIVE_ONE : BigInteger.ZERO);
         }
         int shift = magnitude.intValue();
         BigInteger result = performLeftShift ? value.value().shiftLeft(shift) : value.value().shiftRight(shift);
@@ -1539,8 +1466,6 @@ public final class VirtualMachine {
         return new JSString(keyString != null ? keyString : key.toPropertyString());
     }
 
-    /** Return a promise whose rejection resumes unwinding after AsyncIteratorClose completes. */
-
     void writeReferenceValue(StackFrame frame, Opcode makeRefOpcode, int refIndex, JSValue value) {
         switch (makeRefOpcode) {
             case MAKE_LOC_REF -> {
@@ -1595,6 +1520,18 @@ public final class VirtualMachine {
             message.append(": ").append(failureMessage);
         }
         return message.toString();
+    }
+
+    /**
+     * Whether a value is the marker a generator's {@code return()} unwinds the body with: a return completion that runs
+     * finally blocks and disposes resources on its way out, which is not an error.
+     *
+     * @param value
+     *            the value
+     * @return true for the marker
+     */
+    public static boolean isGeneratorReturnSignal(JSValue value) {
+        return value == GENERATOR_RETURN_SIGNAL;
     }
 
     /**
@@ -1658,14 +1595,15 @@ public final class VirtualMachine {
         }
         return new JSString("[" + description + "]");
     }
+
     record NumericPair(JSValue left, JSValue right, boolean bigInt) {
     }
-
     enum PendingExceptionAction {
         CONTINUE,
         NONE,
         RETURN
     }
+
     /**
      * Tail call request used for trampoline-based tail call optimization.
      */

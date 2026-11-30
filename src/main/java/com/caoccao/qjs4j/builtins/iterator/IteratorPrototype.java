@@ -224,6 +224,17 @@ public final class IteratorPrototype {
         return createIteratorObject(context, nextFunction, returnFunction, "Iterator Wrap");
     }
 
+    /** A receiver as V8 names it in an incompatible-receiver error, without running script. */
+    private static String describeReceiver(JSContext context, JSValue receiver) {
+        if (receiver instanceof JSObject object) {
+            return object.getObjectDescriptionForError(true);
+        }
+        if (receiver instanceof JSSymbol symbol) {
+            return "Symbol(" + (symbol.getDescription() == null ? "" : symbol.getDescription()) + ")";
+        }
+        return JSTypeConversions.toString(context, receiver).value();
+    }
+
     /**
      * Iterator.prototype.drop(limit) Returns an iterator that skips the first limit elements.
      */
@@ -330,15 +341,8 @@ public final class IteratorPrototype {
     }
 
     private static boolean isIteratorInstance(JSContext context, JSObject object) {
-        JSValue iteratorConstructorValue = context.getGlobalObject().get(PropertyKey.ITERATOR_CAP);
-        if (context.hasPendingException()
-                || !(iteratorConstructorValue instanceof JSObject iteratorConstructorObject)) {
-            return false;
-        }
-        JSValue iteratorPrototypeValue = iteratorConstructorObject.get(PropertyKey.PROTOTYPE);
-        if (context.hasPendingException() || !(iteratorPrototypeValue instanceof JSObject iteratorPrototypeObject)) {
-            return false;
-        }
+        // OrdinaryHasInstance(%Iterator%, O); %Iterator%.prototype is non-writable and non-configurable.
+        JSObject iteratorPrototypeObject = context.getIntrinsicPrototypeByName(JSIterator.NAME);
         JSObject current = object;
         while (current != null) {
             if (current == iteratorPrototypeObject) {
@@ -423,6 +427,25 @@ public final class IteratorPrototype {
         }
 
         return iterator.next();
+    }
+
+    /**
+     * The {@code next} of %ArrayIteratorPrototype%, %MapIteratorPrototype%, %SetIteratorPrototype% or
+     * %StringIteratorPrototype%: it steps only an iterator of its own kind, since each reads the internal slots of its
+     * kind, and otherwise throws V8's TypeError.
+     *
+     * @param toStringTag
+     *            the kind, such as "Set Iterator"
+     * @return the native callback
+     */
+    public static JSNativeCallback nextOfKind(String toStringTag) {
+        return (context, thisArg, args) -> {
+            if (thisArg instanceof JSIterator iterator && toStringTag.equals(iterator.getToStringTag())) {
+                return iterator.next();
+            }
+            return context.throwTypeError("Method " + toStringTag + ".prototype.next called on incompatible receiver "
+                    + describeReceiver(context, thisArg));
+        };
     }
 
     /**

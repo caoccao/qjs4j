@@ -27,18 +27,12 @@ final class JumpStatementCompiler {
 
     static void compile(CompilerContext compilerContext, JumpStatement statement) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        if (compilerContext.finallySubroutineDepth > 0) {
-            emitter.emitDrops(2);
-        }
         boolean continuing = statement instanceof ContinueStatement;
         String label = statement.getLabel() == null ? null : statement.getLabel().getName();
         LoopContext target = findTarget(compilerContext, statement, label, continuing);
-        if (label != null) {
-            IteratorCompiler.emitIteratorCloseForLoopsUntil(compilerContext, target);
-        }
-        int scopeDepth = continuing ? target.continueTargetScopeDepth : target.breakTargetScopeDepth;
-        UsingScopeCompiler.emitUsingDisposalsForScopeDepthGreaterThan(compilerContext, scopeDepth);
-        TryStatementCompiler.emitActiveFinallyGosubs(compilerContext);
+        // Only the boundaries inside the target are left: a finally block around the loop does not run on a break.
+        UnwindCompiler.emitUnwind(compilerContext,
+                continuing ? target.continueTargetScopeDepth : target.breakTargetScopeDepth, target);
         int jump = emitter.emitJump(Opcode.GOTO);
         if (continuing) {
             target.continuePositions.add(jump);

@@ -29,7 +29,7 @@ final class StackOpcodes {
     }
 
     static void duplicate(ExecutionContext ctx, int depth, int count) {
-        JSStackValue[] stack = ctx.stack();
+        JSStackValue[] stack = ctx.stackWithRoom(count);
         int sp = ctx.sp;
         int first = sp - depth;
         stack[sp] = stack[first];
@@ -44,7 +44,7 @@ final class StackOpcodes {
     }
 
     static void insertTop(ExecutionContext ctx, int depth) {
-        JSStackValue[] stack = ctx.stack();
+        JSStackValue[] stack = ctx.stackWithRoom(1);
         int first = ctx.sp - depth;
         JSStackValue top = stack[ctx.sp - 1];
         System.arraycopy(stack, first, stack, first + 1, depth);

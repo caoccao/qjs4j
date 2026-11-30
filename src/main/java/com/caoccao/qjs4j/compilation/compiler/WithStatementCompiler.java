@@ -40,7 +40,7 @@ final class WithStatementCompiler {
 
         compilerContext.scopeManager.enterScope();
         int withObjectLocalIndex = compilerContext.scopeManager.currentScope()
-                .declareLocal("#withObject" + compilerContext.scopeManager.getScopeDepth());
+                .declareLocal(compilerContext.withObjectManager.nextLocalName());
         compilerContext.compileExpression(withStmt.getObject());
         compilerContext.emitter.emitOpcode(Opcode.TO_OBJECT);
         compilerContext.emitter.emitPutLocal(withObjectLocalIndex);

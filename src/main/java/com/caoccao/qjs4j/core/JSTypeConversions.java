@@ -32,7 +32,11 @@ import java.math.BigInteger;
 public final class JSTypeConversions {
     private static final int MAX_CACHED_NUMBER_STRING_LENGTH = 256;
     private static final PropertyKey[] NUMBER_METHODS = {PropertyKey.VALUE_OF, PropertyKey.TO_STRING};
-    private static volatile NumberStringCacheEntry numberStringCacheEntry;
+    /**
+     * The last string converted to a number and its value. Not volatile: the entry is an immutable record, whose final
+     * fields every thread sees fully constructed, and a stale or missed entry only costs a reparse.
+     */
+    private static NumberStringCacheEntry numberStringCacheEntry;
 
     private static final PropertyKey[] STRING_METHODS = {PropertyKey.TO_STRING, PropertyKey.VALUE_OF};
 
@@ -232,13 +236,6 @@ public final class JSTypeConversions {
         }
 
         return hasDecimalDigits(str, index);
-    }
-
-    /**
-     * Less Than Comparison ({@code x < y}). ES2020 7.2.13
-     */
-    public static boolean lessThan(JSContext context, JSValue x, JSValue y) {
-        return lessThanResult(context, x, y) == RelationalComparisonResult.TRUE;
     }
 
     public static RelationalComparisonResult lessThanResult(JSContext context, JSValue x, JSValue y) {
@@ -723,13 +720,6 @@ public final class JSTypeConversions {
     }
 
     /**
-     * ToInt8(argument) ES2020 7.1.9
-     */
-    public static byte toInt8(JSContext context, JSValue value) {
-        return (byte) toInt32(context, value);
-    }
-
-    /**
      * ToInteger(argument) ES2020 7.1.20 (ToIntegerOrInfinity)
      */
     public static double toInteger(JSContext context, JSValue value) {
@@ -944,13 +934,6 @@ public final class JSTypeConversions {
      */
     public static long toUint32(JSContext context, JSValue value) {
         return Integer.toUnsignedLong(toInt32(context, value));
-    }
-
-    /**
-     * ToUint8(argument) ES2020 7.1.10
-     */
-    public static short toUint8(JSContext context, JSValue value) {
-        return (short) (toInt32(context, value) & 0xFF);
     }
 
     /**

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.promise;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -222,7 +223,22 @@ public final class JSPromise extends JSObject {
             fulfill(resolution);
             return;
         }
+        resolveThenable(context, resolutionObject, thenValue);
+    }
 
+    /**
+     * The thenable half of the Promise Resolution Procedure, for a caller that has already read a callable
+     * {@code then}: NewPromiseResolveThenableJob calls it in a later job with this promise's resolving functions, so
+     * the first settlement wins and a throw after it is ignored.
+     *
+     * @param context
+     *            the context
+     * @param resolutionObject
+     *            the object whose {@code then} was read
+     * @param thenValue
+     *            the callable {@code then}, a function or a callable proxy
+     */
+    public void resolveThenable(JSContext context, JSObject resolutionObject, JSValue thenValue) {
         ResolveState resolveState = new ResolveState();
         context.enqueueMicrotask(() -> {
             JSValue[] resolvingFunctions = resolvingFunctions(context, resolveState, false);
@@ -243,15 +259,11 @@ public final class JSPromise extends JSObject {
                 }
             } catch (JSVirtualMachineException e) {
                 rejectVmException(context, resolveState, e, "Error in promise resolution: ");
-            } catch (Exception e) {
+            } catch (JSErrorException e) {
+                JSValue error = context.takeRejectionReason(e);
                 if (!resolveState.alreadyResolved) {
                     resolveState.alreadyResolved = true;
-                    if (context.hasPendingException()) {
-                        JSValue error = context.takePendingException();
-                        reject(error);
-                    } else {
-                        reject(new JSString("Error in promise resolution: " + e.getMessage()));
-                    }
+                    reject(error);
                 }
             }
         });
@@ -344,19 +356,10 @@ public final class JSPromise extends JSObject {
                     if (reaction.context.hasPendingException()) {
                         reaction.context.clearPendingException();
                     }
-                } catch (Exception e) {
-                    // If handler throws, reject the chained promise with the JS error value
-                    JSValue errorValue = null;
-                    if (reaction.context.hasPendingException()) {
-                        errorValue = reaction.context.takePendingException();
-                    } else if (e instanceof JSVirtualMachineException vmException && vmException.getJsValue() != null) {
-                        errorValue = vmException.getJsValue();
-                    }
-                    if (errorValue != null) {
-                        rejectReactionTarget(reaction, errorValue);
-                    } else {
-                        rejectReactionTarget(reaction, new JSString("Error in promise handler: " + e.getMessage()));
-                    }
+                } catch (RuntimeException e) {
+                    // A handler that throws rejects the chained promise with the thrown value; an engine defect
+                    // propagates instead (JSContext.takeRejectionReason).
+                    rejectReactionTarget(reaction, reaction.context.takeRejectionReason(e));
                 }
             } else {
                 // No handler, just pass the value through
@@ -378,9 +381,10 @@ public final class JSPromise extends JSObject {
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        // Promise requires an executor function
+        // Promise requires an executor function, which V8 calls the resolver.
         if (args.length == 0 || !JSTypeChecking.isCallable(args[0])) {
-            return context.throwTypeError("Promise constructor requires an executor function");
+            return context.throwTypeError("Promise resolver "
+                    + JSCall.describeValue(JSValue.argumentOrUndefined(args, 0)) + " is not a function");
         }
         JSValue executor = args[0];
         // Create Promise object
@@ -406,18 +410,43 @@ public final class JSPromise extends JSObject {
             }
         } catch (JSVirtualMachineException e) {
             jsPromise.rejectVmException(context, resolveState, e, "");
-        } catch (Exception e) {
-            // If executor throws, reject the promise
+        } catch (JSErrorException e) {
+            // An executor that throws rejects the promise
+            JSValue error = context.takeRejectionReason(e);
             if (!resolveState.alreadyResolved) {
                 resolveState.alreadyResolved = true;
-                jsPromise.reject(new JSString("Error in Promise executor: " + e.getMessage()));
-            }
-            if (context.hasPendingException()) {
-                context.clearPendingException();
+                jsPromise.reject(error);
             }
         }
         context.transferPrototype(jsPromise, NAME);
         return jsPromise;
+    }
+
+    /**
+     * PromiseResolve(%Promise%, value), the step {@code await} and the async iteration operations take: the value
+     * itself when it is a promise whose {@code constructor} is the realm's intrinsic {@code %Promise%}, and otherwise a
+     * new promise resolved with it. A promise subclass, or a promise from another realm, is therefore adopted through
+     * its own observable {@code then}, in a later job.
+     *
+     * @param context
+     *            the context
+     * @param value
+     *            the value to await
+     * @return the promise to wait on, or null with the exception pending when reading {@code constructor} threw
+     */
+    public static JSPromise promiseResolve(JSContext context, JSValue value) {
+        if (value instanceof JSPromise promise) {
+            JSValue constructor = promise.get(PropertyKey.CONSTRUCTOR);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            if (constructor == context.getIntrinsicPromiseConstructor()) {
+                return promise;
+            }
+        }
+        JSPromise resolved = context.createJSPromise();
+        resolved.resolve(context, value);
+        return resolved;
     }
 
     private static void rejectReactionTarget(ReactionRecord reaction, JSValue reason) {

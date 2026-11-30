@@ -110,10 +110,6 @@ public final class JSReflectObject {
             return constructFunction(context, targetFunction, boundFunction.prependBoundArgs(args), adjustedNewTarget);
         }
 
-        if (function instanceof JSClass jsClass) {
-            return jsClass.construct(context, args);
-        }
-
         JSConstructorType constructorType = function.getConstructorType();
         if (constructorType == null) {
             if (function instanceof JSNativeFunction nativeFunction && isDynamicFunctionConstructor(nativeFunction)) {

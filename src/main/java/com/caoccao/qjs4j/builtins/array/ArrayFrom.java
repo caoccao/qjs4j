@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
 
 /** Constructing and populating arrays from iterables and array-like objects. */
 final class ArrayFrom {
@@ -39,7 +40,7 @@ final class ArrayFrom {
         return context.rejectTypeError(method + " constructor must return an object");
     }
 
-    static boolean copyMapped(JSContext context, JSObject source, JSObject target, long length, JSFunction mapper,
+    static boolean copyMapped(JSContext context, JSObject source, JSObject target, long length, JSValue mapper,
             JSValue thisArg, boolean typedTarget) {
         for (long i = 0; i < length; i++) {
             context.checkExecutionInterrupt();
@@ -65,8 +66,9 @@ final class ArrayFrom {
     }
 
     static boolean define(JSContext context, JSObject target, long index, JSValue value) {
-        if (!target.createDataProperty(PropertyKey.fromIndexString(index), value) && !context.hasPendingException()) {
-            context.throwTypeError("Cannot define property " + index + " on result object");
+        PropertyKey key = PropertyKey.fromIndexString(index);
+        if (!target.createDataProperty(key, value) && !context.hasPendingException()) {
+            target.throwDefinePropertyFailure(context, key);
         }
         return !context.hasPendingException();
     }
@@ -80,20 +82,22 @@ final class ArrayFrom {
 
     static JSValue from(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue items = JSValue.argumentOrUndefined(args, 0);
-        JSFunction mapFn = null;
+        JSValue mapFn = null;
         if (args.length > 1 && !(args[1] instanceof JSUndefined)) {
-            if (!(args[1] instanceof JSFunction)) {
-                return context.throwTypeError("Array.from: when provided, the second argument must be a function");
+            // A callable proxy is a mapper as much as a function is.
+            if (!JSTypeChecking.isCallable(args[1])) {
+                return context.throwTypeError(JSCall.describeNonCallable(args[1]) + " is not a function");
             }
-            mapFn = (JSFunction) args[1];
+            mapFn = args[1];
         }
         JSValue mapThisArg = JSValue.argumentOrUndefined(args, 2);
         JSObject itemsObject = ArrayPrototype.toObjectChecked(context, items);
         if (itemsObject == null || context.hasPendingException()) {
             return context.getPendingException();
         }
-        JSFunction iteratorFunction = iteratorMethod(context, itemsObject, PropertyKey.SYMBOL_ITERATOR, items,
-                "value is not iterable");
+        JSValue iteratorFunction = iteratorMethod(context, itemsObject, PropertyKey.SYMBOL_ITERATOR, items,
+                "%Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, "
+                        + "be a function");
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -102,30 +106,28 @@ final class ArrayFrom {
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            JSValue iteratorValue = iteratorFunction.call(context, items);
+            JSValue iteratorValue = JSCall.call(context, iteratorFunction, items);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
             if (!(iteratorValue instanceof JSObject iteratorObject)) {
-                return context.throwTypeError("iterator must be an object");
+                return context.throwTypeError("Result of the Symbol.iterator method is not an object");
             }
             JSValue nextMethodValue = iteratorObject.get(PropertyKey.NEXT);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            if (!(nextMethodValue instanceof JSFunction nextFunction)) {
-                return context.throwTypeError("iterator next is not a function");
-            }
 
             long k = 0;
             while (true) {
                 context.checkExecutionInterrupt();
-                JSValue nextResultValue = nextFunction.call(context, iteratorObject);
+                JSValue nextResultValue = JSCall.call(context, nextMethodValue, iteratorObject);
                 if (context.hasPendingException()) {
                     return context.getPendingException();
                 }
                 if (!(nextResultValue instanceof JSObject nextResultObject)) {
-                    return context.throwTypeError("iterator result is not an object");
+                    return context.throwTypeError("Iterator result "
+                            + JSAsyncIterator.describeIteratorResult(nextResultValue) + " is not an object");
                 }
                 JSValue doneValue = nextResultObject.get(PropertyKey.DONE);
                 if (context.hasPendingException()) {
@@ -143,7 +145,7 @@ final class ArrayFrom {
                     if (context.hasPendingException() || !define(context, targetArray, k, mappedValue)) {
                         return iteratorCloseAndRestoreException(context, iteratorObject, context.getPendingException());
                     }
-                } catch (Exception e) {
+                } catch (RuntimeException e) {
                     return iteratorCloseAndRestoreException(context, iteratorObject, context.takeRejectionReason(e));
                 }
                 k++;
@@ -174,20 +176,20 @@ final class ArrayFrom {
         return originalException;
     }
 
-    static JSFunction iteratorMethod(JSContext context, JSObject object, PropertyKey key, JSValue receiver,
-            String error) {
+    /** GetMethod(object, key): the callable, a callable proxy included, or null when absent or after an error. */
+    static JSValue iteratorMethod(JSContext context, JSObject object, PropertyKey key, JSValue receiver, String error) {
         JSValue method = object.get(key, receiver);
         if (context.hasPendingException() || method == null || method.isNullOrUndefined()) {
             return null;
         }
-        if (method instanceof JSFunction function) {
-            return function;
+        if (JSTypeChecking.isCallable(method)) {
+            return method;
         }
         return context.rejectTypeError(error);
     }
 
-    static JSValue map(JSContext context, JSFunction mapper, JSValue thisArg, JSValue value, long index) {
-        return mapper == null ? value : mapper.call(context, thisArg, value, JSNumber.of(index));
+    static JSValue map(JSContext context, JSValue mapper, JSValue thisArg, JSValue value, long index) {
+        return mapper == null ? value : JSCall.call(context, mapper, thisArg, value, JSNumber.of(index));
     }
 
     static JSValue of(JSContext context, JSValue thisArg, JSValue[] args) {

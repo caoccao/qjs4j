@@ -19,6 +19,8 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
 import com.caoccao.qjs4j.core.error.JSStackFrame;
+import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.vm.StackFrame;
 
@@ -197,7 +199,7 @@ final class GlobalEval {
                     evalFunctionDeclarations = globalDeclarations.functionDeclarations();
                     parsedEvalDeclarations = true;
                     evalCodeStrict = evalCodeStrict || evalAst.isStrict();
-                } catch (Exception ignored) {
+                } catch (JSCompilerException | JSErrorException ignored) {
                     // Parse error in eval code - let the normal eval path report it.
                 }
             }
@@ -431,7 +433,7 @@ final class GlobalEval {
                 return null;
             }
             return expressionStatement.getExpression();
-        } catch (Exception ignored) {
+        } catch (JSCompilerException | JSErrorException ignored) {
             return null;
         }
     }

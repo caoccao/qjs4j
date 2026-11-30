@@ -16,6 +16,9 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.JSCatchOffset;
+import com.caoccao.qjs4j.core.JSInternalValue;
+import com.caoccao.qjs4j.core.JSStackValue;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.PropertyKey;
 
@@ -25,20 +28,46 @@ import java.util.Map;
  * Represents compiled bytecode for a function.
  */
 public final class Bytecode {
+    private static final byte DIRECT_EVAL_ABSENT = 1;
+    private static final byte DIRECT_EVAL_PRESENT = 2;
+    private static final byte DIRECT_EVAL_UNKNOWN = 0;
     private static final int[] EMPTY_SOURCE_POSITIONS = new int[0];
+    /**
+     * Whether code in this function — its own body, its parameters or an arrow function nested in them — may refer to
+     * {@code arguments} or call {@code eval}, as the parser decides (ES2024 ContainsArguments). True unless the
+     * compiler says otherwise.
+     */
+    private boolean argumentsReferenced = true;
     private final String[] atomPool;
+    /**
+     * The string value of each atom, built on first use by {@code PUSH_ATOM_VALUE}: a JavaScript string is a value, so
+     * one instance per literal serves every evaluation of it.
+     */
     /**
      * How each call instruction names its callee, by program counter; null when the function makes no named call.
      */
     private Map<Integer, String> callDescriptions;
     private final JSValue[] constantPool;
-    private Opcode[] decodedOpcodes;
+    /**
+     * {@link #hasDirectEvalCall()}'s answer: {@link #DIRECT_EVAL_UNKNOWN} until it is first asked.
+     */
+    private byte directEvalCallState;
     private final byte[] instructions;
     private final int localCount;
     private final String[] localVarNames;
-    private byte[] opcodeRebaseOffsets;
     private PropertyKey[] propertyKeyCache;
+    /**
+     * The stack marker each {@code CATCH} or {@code GOSUB} instruction pushes, by program counter, built on first use.
+     * A marker depends only on its instruction and is immutable, so entering a {@code try} or a {@code finally} block
+     * allocates nothing after the first time.
+     */
+    private JSStackValue[] siteMarkers;
     private int[] sourcePositions;
+    /**
+     * Whether this is the code of a class's static block or static field initializer, which the VM gives the class as
+     * home object when it is first called with it as receiver.
+     */
+    private boolean staticInitializer;
 
     public Bytecode(byte[] instructions, JSValue[] constantPool, String[] atomPool, int localCount) {
         this(instructions, constantPool, atomPool, localCount, null);
@@ -52,33 +81,6 @@ public final class Bytecode {
         this.localCount = localCount;
         this.localVarNames = localVarNames;
         this.sourcePositions = EMPTY_SOURCE_POSITIONS;
-    }
-
-    private void ensureDecodedOpcodes() {
-        if (decodedOpcodes != null && opcodeRebaseOffsets != null) {
-            return;
-        }
-        Opcode[] decoded = new Opcode[instructions.length];
-        byte[] rebases = new byte[instructions.length];
-        int pc = 0;
-        while (pc < instructions.length) {
-            int opcode = instructions[pc] & 0xFF;
-            Opcode op = Opcode.fromInt(opcode);
-            int rebase = 0;
-            if (op == Opcode.INVALID && pc + 1 < instructions.length) {
-                int extendedOpcode = 0x100 + (instructions[pc + 1] & 0xFF);
-                Opcode extendedOp = Opcode.fromInt(extendedOpcode);
-                if (extendedOp != Opcode.INVALID) {
-                    op = extendedOp;
-                    rebase = 1;
-                }
-            }
-            decoded[pc] = op;
-            rebases[pc] = (byte) rebase;
-            pc += op.getSize() + rebase;
-        }
-        decodedOpcodes = decoded;
-        opcodeRebaseOffsets = rebases;
     }
 
     public String getAtom(int index) {
@@ -125,17 +127,33 @@ public final class Bytecode {
         return callDescriptions;
     }
 
+    /**
+     * The {@link JSCatchOffset} the {@code CATCH} instruction at {@code pc} pushes, created once per instruction.
+     *
+     * @param pc
+     *            the instruction's program counter
+     * @param handlerProgramCounter
+     *            where its handler starts
+     * @param isFinally
+     *            whether the handler is a finally block
+     * @return the shared marker
+     */
+    JSCatchOffset getCatchOffsetMarker(int pc, int handlerProgramCounter, boolean isFinally) {
+        JSStackValue[] markers = siteMarkers();
+        if (markers[pc] instanceof JSCatchOffset existing) {
+            return existing;
+        }
+        JSCatchOffset marker = new JSCatchOffset(handlerProgramCounter, isFinally);
+        markers[pc] = marker;
+        return marker;
+    }
+
     public JSValue getConstant(int index) {
         return constantPool[index];
     }
 
     public JSValue[] getConstants() {
         return constantPool;
-    }
-
-    public Opcode[] getDecodedOpcodes() {
-        ensureDecodedOpcodes();
-        return decodedOpcodes;
     }
 
     public byte[] getInstructions() {
@@ -154,9 +172,23 @@ public final class Bytecode {
         return localVarNames;
     }
 
-    public byte[] getOpcodeRebaseOffsets() {
-        ensureDecodedOpcodes();
-        return opcodeRebaseOffsets;
+    /**
+     * The return-address marker the {@code GOSUB} instruction at {@code pc} pushes, created once per instruction.
+     *
+     * @param pc
+     *            the instruction's program counter
+     * @param returnAddress
+     *            the program counter its {@code RET} returns to
+     * @return the shared marker
+     */
+    JSInternalValue getReturnAddressMarker(int pc, int returnAddress) {
+        JSStackValue[] markers = siteMarkers();
+        if (markers[pc] instanceof JSInternalValue existing) {
+            return existing;
+        }
+        JSInternalValue marker = new JSInternalValue(returnAddress);
+        markers[pc] = marker;
+        return marker;
     }
 
     /**
@@ -194,6 +226,57 @@ public final class Bytecode {
         return sourcePositions;
     }
 
+    /**
+     * Whether this function's own code contains a direct {@code eval} call ({@code EVAL} or {@code APPLY_EVAL}).
+     * Computed by one pass over the instructions on first use and then kept, because every closure created from the
+     * function asks: scanning the whole body per closure creation made creating a closure cost time in proportion to
+     * its body.
+     *
+     * @return true when the code calls eval directly
+     */
+    public boolean hasDirectEvalCall() {
+        byte state = directEvalCallState;
+        if (state == DIRECT_EVAL_UNKNOWN) {
+            state = DIRECT_EVAL_ABSENT;
+            for (int pc = 0; pc < instructions.length;) {
+                Opcode op = Opcode.decode(instructions[pc]);
+                if (op == Opcode.EVAL || op == Opcode.APPLY_EVAL) {
+                    state = DIRECT_EVAL_PRESENT;
+                    break;
+                }
+                pc += op.getSize();
+            }
+            directEvalCallState = state;
+        }
+        return state == DIRECT_EVAL_PRESENT;
+    }
+
+    /**
+     * Whether this function's code may observe its {@code arguments} object.
+     *
+     * @return false only when nothing in the function, nested arrow functions included, refers to {@code arguments} or
+     *         calls {@code eval}
+     */
+    public boolean isArgumentsReferenced() {
+        return argumentsReferenced;
+    }
+
+    /**
+     * Whether this is the code of a class's static block or static field initializer.
+     *
+     * @return true for a static initializer
+     */
+    public boolean isStaticInitializer() {
+        return staticInitializer;
+    }
+
+    /**
+     * Mark this as the code of a class's static block or static field initializer.
+     */
+    public void markStaticInitializer() {
+        staticInitializer = true;
+    }
+
     /** Decode a four-byte atom-pool index and resolve the name at that operand. */
     String readAtom(int offset) {
         return getAtom(readU32(offset));
@@ -220,11 +303,28 @@ public final class Bytecode {
         return instructions[offset] & 0xFF;
     }
 
+    /**
+     * Record whether this function's code may observe its {@code arguments} object.
+     *
+     * @param argumentsReferenced
+     *            false when the parser found no reference to {@code arguments} and no {@code eval} in the function
+     */
+    public void setArgumentsReferenced(boolean argumentsReferenced) {
+        this.argumentsReferenced = argumentsReferenced;
+    }
+
     public void setCallDescriptions(Map<Integer, String> callDescriptions) {
         this.callDescriptions = callDescriptions;
     }
 
     public void setSourcePositions(int[] sourcePositions) {
         this.sourcePositions = sourcePositions;
+    }
+
+    private JSStackValue[] siteMarkers() {
+        if (siteMarkers == null) {
+            siteMarkers = new JSStackValue[instructions.length];
+        }
+        return siteMarkers;
     }
 }

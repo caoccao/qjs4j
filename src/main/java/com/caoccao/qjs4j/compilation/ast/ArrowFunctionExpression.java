@@ -16,10 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-
 /**
  * Represents an arrow function expression.
  */

@@ -26,6 +26,8 @@ import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 public final class JSNativeFunction extends JSFunction {
     public static final String NAME = JSFunction.NAME;
     private final JSNativeCallback callback;
+    /** Whether the functions this one calls report its caller as theirs; see {@link #isCallerTransparent()}. */
+    private boolean callerTransparent;
     private final boolean isConstructor;
     private final int length;
     private final String name;
@@ -82,8 +84,24 @@ public final class JSNativeFunction extends JSFunction {
         return name;
     }
 
+    /**
+     * Whether a function this one calls sees its caller through it, for the legacy {@code caller} accessor: true for
+     * the built-ins that only forward a call, {@code Function.prototype.call} and {@code apply}, {@code Reflect.apply}
+     * and an indirect {@code eval}, as in V8. Any other native function is the caller's boundary, and the function it
+     * calls has no caller.
+     *
+     * @return true when transparent
+     */
+    public boolean isCallerTransparent() {
+        return callerTransparent;
+    }
+
     public boolean isConstructor() {
         return isConstructor;
+    }
+
+    void markCallerTransparent() {
+        callerTransparent = true;
     }
 
     public boolean requiresNew() {

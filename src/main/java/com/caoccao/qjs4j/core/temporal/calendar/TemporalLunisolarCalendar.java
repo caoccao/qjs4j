@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.core.temporal.calendar;
 
-import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalOverflow;
 import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 
@@ -25,8 +24,12 @@ import java.util.Arrays;
 /** Conversions for the Chinese and Dangi calendars using their tabulated year and month lengths. */
 final class TemporalLunisolarCalendar {
     private static final long[] CHINESE_YEARS;
-
     private static final long[] DANGI_YEARS;
+
+    /**
+     * The month lengths of lunisolar year 1899, the year before the Chinese and Dangi tables start.
+     */
+    private static final int[] LUNISOLAR_MONTH_LENGTHS_YEAR_1899 = {30, 29, 30, 30, 29, 30, 29, 30, 29, 30, 29, 30};
     private static final long START_OF_1899 = new IsoDate(1899, 2, 10).toEpochDay();
     private static final long START_OF_1900 = new IsoDate(1900, 1, 31).toEpochDay();
     static {
@@ -46,16 +49,14 @@ final class TemporalLunisolarCalendar {
             return IsoCalendarDate.regular(date.year() - 1, date.month(), date.day());
         }
         if (epochDay < START_OF_1900) {
+            // The twelve months span START_OF_1899 to START_OF_1900 exactly, so the walk ends inside the table.
             long remaining = epochDay - START_OF_1899;
-            int month = 1;
-            for (int days : TemporalConstants.LUNISOLAR_MONTH_LENGTHS_YEAR_1899) {
-                if (remaining < days) {
-                    return IsoCalendarDate.regular(1899, month, (int) remaining + 1);
-                }
-                remaining -= days;
+            int month = 0;
+            while (remaining >= LUNISOLAR_MONTH_LENGTHS_YEAR_1899[month]) {
+                remaining -= LUNISOLAR_MONTH_LENGTHS_YEAR_1899[month];
                 month++;
             }
-            return IsoCalendarDate.regular(1899, 12, date.day());
+            return IsoCalendarDate.regular(1899, month + 1, (int) remaining + 1);
         }
         long[] starts = years(calendar);
         if (epochDay >= starts[starts.length - 1]) {
@@ -73,7 +74,7 @@ final class TemporalLunisolarCalendar {
         long[] starts = years(calendar);
         int monthNumber = month.monthNumber();
         if (year == 1899) {
-            int[] lengths = TemporalConstants.LUNISOLAR_MONTH_LENGTHS_YEAR_1899;
+            int[] lengths = LUNISOLAR_MONTH_LENGTHS_YEAR_1899;
             if (month.leapMonth() || day > lengths[monthNumber - 1]) {
                 return null;
             }

@@ -301,11 +301,6 @@ public final class StringPrototype {
                 : (long) JSTypeConversions.toInteger(context, args[index]);
     }
 
-    /**
-     * ES2024 WhiteSpace + LineTerminator predicate. Matches: TAB, VT, FF, SP, NBSP, BOM/ZWNBSP, USP (Unicode
-     * Space_Separator), LF, CR, LS, PS.
-     */
-
     private static JSValue invokeRegExpMethod(JSContext context, JSValue thisArg, JSValue[] args,
             PropertyKey methodKey) {
         if (thisArg == null || thisArg.isNullOrUndefined()) {
@@ -419,10 +414,19 @@ public final class StringPrototype {
 
         JSValue localeValue = JSValue.argumentOrUndefined(args, 1);
         JSValue optionsValue = JSValue.argumentOrUndefined(args, 2);
-        JSValue collatorValue = JSIntlObject.createCollator(context, context.createJSObject(),
-                new JSValue[]{localeValue, optionsValue});
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
+        // Without locales and options every call resolves the same collator, so it is made once per default locale.
+        boolean defaults = localeValue instanceof JSUndefined && optionsValue instanceof JSUndefined;
+        Locale defaultLocale = defaults ? Locale.getDefault() : null;
+        JSValue collatorValue = defaults ? context.getDefaultLocaleCompareCollator(defaultLocale) : null;
+        if (collatorValue == null) {
+            collatorValue = JSIntlObject.createCollator(context, context.createJSObject(),
+                    new JSValue[]{localeValue, optionsValue});
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+            if (defaults) {
+                context.setDefaultLocaleCompareCollator(defaultLocale, collatorValue);
+            }
         }
         if (!(collatorValue instanceof JSIntlCollator collator)) {
             return context.throwTypeError("Intl.Collator constructor returned invalid object");

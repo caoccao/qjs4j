@@ -164,16 +164,7 @@ public final class TemporalPlainDateTimeConstructor {
     }
 
     private static boolean isTemporalPlainDateTimePrototype(JSContext context, JSObject candidate) {
-        JSValue temporal = context.getGlobalObject().get(PropertyKey.fromString("Temporal"));
-        if (!(temporal instanceof JSObject temporalObject)) {
-            return false;
-        }
-        JSValue constructor = temporalObject.get(PropertyKey.fromString("PlainDateTime"));
-        if (!(constructor instanceof JSObject constructorObject)) {
-            return false;
-        }
-        JSValue prototype = constructorObject.get(PropertyKey.PROTOTYPE);
-        return prototype == candidate;
+        return context.getIntrinsicPrototypeByName("Temporal.PlainDateTime") == candidate;
     }
 
     /**

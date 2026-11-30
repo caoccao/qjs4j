@@ -50,7 +50,7 @@ public class AtomicsWaitListTest extends BaseTest {
         }, "location-waiter");
         waiter.start();
         assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
-        Thread.sleep(200);
+        awaitWaiters(atomics, waited, 0, 1);
 
         assertThat(atomics
                 .notify(context, JSUndefined.INSTANCE, new JSValue[]{notified, JSNumber.of(index), JSNumber.of(1)})
@@ -242,8 +242,7 @@ public class AtomicsWaitListTest extends BaseTest {
         }, "first-waiter");
         firstWaiter.start();
         assertThat(firstWaiterStarted.await(10, TimeUnit.SECONDS)).isTrue();
-        // Let the waiter actually reach the queue.
-        Thread.sleep(200);
+        awaitWaiters(atomics, array, 0, 1);
 
         assertThat(atomics.notify(context, JSUndefined.INSTANCE, new JSValue[]{array, JSNumber.of(0), JSNumber.of(1)})
                 .toString()).isEqualTo("1");
@@ -421,6 +420,18 @@ public class AtomicsWaitListTest extends BaseTest {
         assertThat(first.waitList().registerIfLive()).isNotNull();
 
         assertThat(second.waitList().notifyWaiters(2)).isEqualTo(2);
+    }
+
+    /**
+     * Wait until {@code count} agents are registered to wait at an element. A registered waiter cannot miss a
+     * notification, so this replaces sleeping for "long enough" before notifying.
+     */
+    private static void awaitWaiters(AtomicsObject atomics, JSTypedArray array, long index, int count) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (atomics.getWaiterCount(array, index) < count) {
+            assertThat(System.nanoTime()).as("the waiters never registered").isLessThan(deadline);
+            Thread.onSpinWait();
+        }
     }
 
 }

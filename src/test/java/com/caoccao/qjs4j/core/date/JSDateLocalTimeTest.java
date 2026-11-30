@@ -94,6 +94,16 @@ public class JSDateLocalTimeTest extends BaseJavetTest {
         assertThat(JSDate.getLocalOffsetSeconds(berlin, Long.MIN_VALUE)).isEqualTo(3208);
     }
 
+    @Test
+    @SuppressWarnings("deprecation")
+    public void testTheWholeMinuteOffsetIsTheFractionalOneTruncated() {
+        // The int API compiled clients link to keeps its whole minutes; the double one has the fraction.
+        for (long epochMillis : new long[]{0L, -5_364_662_400_000L, 1_700_000_000_000L}) {
+            double minutes = JSDate.getTimezoneOffsetMinutes(epochMillis);
+            assertThat(JSDate.getTimezoneOffset(epochMillis)).isEqualTo((int) minutes);
+        }
+    }
+
     private static long localMillis(int year, int month, int day, int hour, int minute) {
         return LocalDateTime.of(year, month, day, hour, minute).toEpochSecond(ZoneOffset.UTC) * 1000L;
     }

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.Literal;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSBigInt;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSString;
@@ -65,8 +66,9 @@ final class LiteralCompiler {
             if (lastSlash > 0) {
                 String pattern = source.substring(1, lastSlash);
                 String flags = lastSlash < source.length() - 1 ? source.substring(lastSlash + 1) : "";
+                JSContext realm = compilerContext.requireRealm("A regular expression", literal);
                 try {
-                    JSRegExp regexp = new JSRegExp(compilerContext.context, pattern, flags);
+                    JSRegExp regexp = new JSRegExp(realm, pattern, flags);
                     compilerContext.emitter.emitOpcodeConstant(Opcode.REGEXP, regexp);
                     return;
                 } catch (Exception e) {

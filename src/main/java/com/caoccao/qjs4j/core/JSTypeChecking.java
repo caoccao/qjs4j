@@ -38,8 +38,6 @@ public final class JSTypeChecking {
         return typeName(value, false);
     }
 
-    // Primitive type checks
-
     /**
      * ES2024 7.2.2 IsArray(argument). Unwraps Proxy chains to check the target, following QuickJS JS_IsArray. Throws
      * TypeError on revoked proxies via context.
@@ -115,17 +113,7 @@ public final class JSTypeChecking {
             return nativeFunction.isConstructor();
         }
         // Other function types default to constructor-capable.
-        if (target instanceof JSClass) {
-            return true;
-        }
         return target instanceof JSFunction;
-    }
-
-    /**
-     * Check if value is falsy (converts to false in boolean context).
-     */
-    public static boolean isFalsy(JSValue value) {
-        return !isTruthy(value);
     }
 
     /**
@@ -170,8 +158,6 @@ public final class JSTypeChecking {
         return value instanceof JSNull;
     }
 
-    // Composite checks
-
     /**
      * Check if value is null or undefined (nullish).
      */
@@ -202,8 +188,6 @@ public final class JSTypeChecking {
                 || value instanceof JSBigInt;
     }
 
-    // Number-specific checks
-
     /** ECMAScript IsRegExp, returning -1 if reading Symbol.match throws. */
     public static int isRegExp(JSContext context, JSValue value) {
         if (!(value instanceof JSObject obj)) {
@@ -230,26 +214,12 @@ public final class JSTypeChecking {
         return Double.isFinite(d) && d == Math.floor(d) && Math.abs(d) <= NumberPrototype.MAX_SAFE_INTEGER;
     }
 
-    // Boolean value checks
-
-    /**
-     * Check if two values have the same type.
-     */
-    public static boolean isSameType(JSValue a, JSValue b) {
-        if (a == null || b == null) {
-            return a == b;
-        }
-        return a.type() == b.type();
-    }
-
     /**
      * Check if value is a string.
      */
     public static boolean isString(JSValue value) {
         return value instanceof JSString;
     }
-
-    // Type equality checks
 
     /**
      * Check if value is a symbol.
@@ -278,8 +248,6 @@ public final class JSTypeChecking {
         return !(value instanceof JSUndefined || value instanceof JSNull
                 || value instanceof JSObject object && object.isHTMLDDA());
     }
-
-    // Validation helpers
 
     /**
      * Check if value is undefined.
@@ -320,34 +288,10 @@ public final class JSTypeChecking {
     }
 
     /**
-     * Require that value is not null or undefined. Throws if value is nullish.
-     */
-    public static JSValue requireNotNullish(JSValue value, String message) {
-        if (isNullish(value)) {
-            throw new JSTypeErrorException(message != null ? message : "Value cannot be null or undefined");
-        }
-        return value;
-    }
-
-    /**
-     * Require that value is a number.
-     */
-    public static JSNumber requireNumber(JSValue value) {
-        return requireType(value, JSNumber.class, "Expected number");
-    }
-
-    /**
      * Require that value is an object.
      */
     public static JSObject requireObject(JSValue value) {
         return requireType(value, JSObject.class, "Expected object");
-    }
-
-    /**
-     * Require that value is a string.
-     */
-    public static JSString requireString(JSValue value) {
-        return requireType(value, JSString.class, "Expected string");
     }
 
     /**

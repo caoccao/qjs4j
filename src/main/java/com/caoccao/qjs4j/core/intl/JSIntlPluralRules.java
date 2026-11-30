@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.math.BigDecimal;

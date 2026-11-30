@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.vm.Bytecode;
 import com.caoccao.qjs4j.vm.Opcode;
 import org.junit.jupiter.api.Test;
@@ -87,10 +88,15 @@ public class DirectBindingAssignmentTest extends BaseJavetTest {
                 // code.
                 """
                         (function g() { try { g += 1; } catch (e) { return e.name; } return typeof g; })()""");
-        // Without the source, a function may contain a direct eval as far as the compiler can tell.
-        assertThat(CompilerContext.sourceMayContainDirectEval(null)).isTrue();
-        assertThat(CompilerContext.sourceMayContainDirectEval("x = 1")).isFalse();
-        assertThat(CompilerContext.sourceMayContainDirectEval("\\u0065val(s)")).isTrue();
+        // Without the parser's direct eval calls, a function may contain one as far as the compiler can tell.
+        CompilerContext compilerContext = new CompilerContext(false, null, null);
+        assertThat(compilerContext.mayContainDirectEvalCall(new SourceLocation(1, 1, 0, 20))).isTrue();
+        compilerContext.directEvalCallOffsets = new int[]{10};
+        assertThat(compilerContext.mayContainDirectEvalCall(new SourceLocation(1, 1, 0, 20))).isTrue();
+        assertThat(compilerContext.mayContainDirectEvalCall(new SourceLocation(1, 1, 10, 11))).isTrue();
+        assertThat(compilerContext.mayContainDirectEvalCall(new SourceLocation(1, 1, 11, 20))).isFalse();
+        assertThat(compilerContext.mayContainDirectEvalCall(new SourceLocation(1, 1, 0, 10))).isFalse();
+        assertThat(compilerContext.mayContainDirectEvalCall(null)).isTrue();
     }
 
     @Test
@@ -144,8 +150,9 @@ public class DirectBindingAssignmentTest extends BaseJavetTest {
                 return true;
             }
         }
-        for (Opcode decoded : bytecode.getDecodedOpcodes()) {
-            if (decoded == opcode) {
+        byte[] instructions = bytecode.getInstructions();
+        for (int pc = 0; pc < instructions.length; pc += Opcode.decode(instructions[pc]).getSize()) {
+            if (Opcode.decode(instructions[pc]) == opcode) {
                 return true;
             }
         }

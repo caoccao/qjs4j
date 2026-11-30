@@ -27,16 +27,14 @@ import java.util.*;
 /** Reads dependency requests and their original source positions before linking a module. */
 final class ModuleRequestReader {
     private int index;
-    private final String source;
     private final List<Token> tokens;
 
-    ModuleRequestReader(List<Token> tokens, String source) {
+    ModuleRequestReader(List<Token> tokens) {
         this.tokens = tokens;
-        this.source = source;
     }
 
     private void addName(List<LinkedExportNameRequest> names, String name) {
-        names.add(new LinkedExportNameRequest(name, ModuleSourceScan.moduleTokenLocation(tokens, index, source)));
+        names.add(new LinkedExportNameRequest(name, ModuleSourceScan.moduleTokenLocation(tokens, index)));
     }
 
     private boolean at(TokenType type) {
@@ -92,8 +90,8 @@ final class ModuleRequestReader {
                     case 1 -> List.of(names.get(0));
                     default -> List.copyOf(names);
                 };
-                requests.add(new LinkedModuleRequest(name,
-                        ModuleSourceScan.moduleTokenLocation(tokens, specifier, source), attributes, importedNames));
+                requests.add(new LinkedModuleRequest(name, ModuleSourceScan.moduleTokenLocation(tokens, specifier),
+                        attributes, importedNames));
             }
         }
         return requests;

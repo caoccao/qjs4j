@@ -22,6 +22,8 @@ import java.util.*;
 
 /** Local slots, captures and with environments exposed by one direct eval. */
 final class EvalCallerBindings {
+    /** The prefix of the local holding a with object, followed by its level in the function nesting. */
+    private static final String WITH_OBJECT_LOCAL_PREFIX = "#withObject";
     private final String activeOwnParameterScopeFunctionName;
     private final JSBytecodeFunction callerBytecodeFunction;
     private final StackFrame callerFrame;
@@ -45,6 +47,21 @@ final class EvalCallerBindings {
         activeOwnParameterScopeFunctionName = function.getActiveParameterScopeFunctionName(frame);
     }
 
+    /**
+     * Bind the properties of the with objects that enclosing functions hold and the caller captured, outermost first,
+     * except the caller's own locals. They are bound before the caller's other captures, which take precedence: a
+     * capture carries no record of whether its binding was declared inside or outside the with statement, and one
+     * declared inside, in a function between, must not be hidden.
+     */
+    private void bindCapturedWithObjects(int captureCount) {
+        List<WithObjectCandidate> withObjectCandidates = new ArrayList<>();
+        for (int captureSlot = 0; captureSlot < captureCount; captureSlot++) {
+            addWithObjectCandidate(withObjectCandidates, callerBytecodeFunction.getCapturedVarName(captureSlot),
+                    callerFrame.getVarRef(captureSlot));
+        }
+        bindWithObjectProperties(withObjectCandidates, localVarNameToIndex.keySet());
+    }
+
     void bindEnclosingScopes() {
         IdentityHashMap<StackFrame, Boolean> visitedLexicalFrames = new IdentityHashMap<>();
         if (callerBytecodeFunction.isEvalDynamicScopeLookupEnabled()
@@ -60,6 +77,7 @@ final class EvalCallerBindings {
         }
         VarRef[] callerVarRefs = callerBytecodeFunction.getVarRefs();
         if (callerVarRefs != null) {
+            bindCapturedWithObjects(callerVarRefs.length);
             int selfCaptureIndex = callerBytecodeFunction.getSelfCaptureIndex();
             for (int captureSlot = 0; captureSlot < callerVarRefs.length; captureSlot++) {
                 String capturedVarName = callerBytecodeFunction.getCapturedVarName(captureSlot);
@@ -120,20 +138,7 @@ final class EvalCallerBindings {
         });
     }
 
-    private void bindWithObjects() {
-        List<WithObjectCandidate> withObjectCandidates = new ArrayList<>();
-        JSValue[] callerLocals = callerFrame.getLocals();
-        for (int i = 0; i < localVarNames.length && i < callerLocals.length; i++) {
-            String name = localVarNames[i];
-            JSValue localValue = callerLocals[i];
-            if (name == null || JSTypeChecking.isUndefinedOrMissing(localValue)) {
-                continue;
-            }
-            if (!(localValue instanceof JSObject withObject) || !name.startsWith("#withObject")) {
-                continue;
-            }
-            withObjectCandidates.add(new WithObjectCandidate(parseWithDepth(name), withObject));
-        }
+    private void bindWithObjectProperties(List<WithObjectCandidate> withObjectCandidates, Set<String> excludedNames) {
         withObjectCandidates.sort(Comparator.comparingInt(WithObjectCandidate::depth));
         for (WithObjectCandidate withObjectCandidate : withObjectCandidates) {
             JSObject withObject = withObjectCandidate.object();
@@ -142,9 +147,20 @@ final class EvalCallerBindings {
                     continue;
                 }
                 String keyName = propertyKey.asString();
-                overlay.bind(keyName, withObject.get(propertyKey));
+                if (!excludedNames.contains(keyName)) {
+                    overlay.bind(keyName, withObject.get(propertyKey));
+                }
             }
         }
+    }
+
+    private void bindWithObjects() {
+        List<WithObjectCandidate> withObjectCandidates = new ArrayList<>();
+        JSValue[] callerLocals = callerFrame.getLocals();
+        for (int i = 0; i < localVarNames.length && i < callerLocals.length; i++) {
+            addWithObjectCandidate(withObjectCandidates, localVarNames[i], callerLocals[i]);
+        }
+        bindWithObjectProperties(withObjectCandidates, Set.of());
     }
 
     void declareVariables(Set<String> declarations, Set<String> environmentNames, boolean strict) {
@@ -162,6 +178,9 @@ final class EvalCallerBindings {
             overlay.bind(name, initial);
             if (!strict) {
                 callerFrame.setDynamicVarBinding(name, initial);
+                // The declaration is a new binding of the caller's variable environment, which the caller reads
+                // from now on; an enclosing binding of the same name, captured for the eval, keeps its value.
+                capturedVarOverlaySlots.remove(name);
             }
         }
     }
@@ -218,6 +237,14 @@ final class EvalCallerBindings {
         }
     }
 
+    /** Add a with object's binding: a slot of that name holding an object, which it does once the statement ran. */
+    private static void addWithObjectCandidate(List<WithObjectCandidate> withObjectCandidates, String name,
+            JSValue value) {
+        if (name != null && name.startsWith(WITH_OBJECT_LOCAL_PREFIX) && value instanceof JSObject withObject) {
+            withObjectCandidates.add(new WithObjectCandidate(parseWithDepth(name), withObject));
+        }
+    }
+
     private static boolean containsIdentifierReference(String sourceCode, String identifierName) {
         if (sourceCode == null || sourceCode.isEmpty() || identifierName == null || identifierName.isEmpty()) {
             return false;
@@ -256,7 +283,7 @@ final class EvalCallerBindings {
 
     private static int parseWithDepth(String localName) {
         int depth = 0;
-        int index = "#withObject".length();
+        int index = WITH_OBJECT_LOCAL_PREFIX.length();
         while (index < localName.length()) {
             char current = localName.charAt(index);
             if (current < '0' || current > '9') {

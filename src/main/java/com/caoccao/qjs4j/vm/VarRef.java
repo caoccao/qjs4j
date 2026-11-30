@@ -23,28 +23,37 @@ import com.caoccao.qjs4j.core.JSValue;
  * A mutable reference cell for closure variables. Following QuickJS JSVarRef pattern: enables shared mutable access to
  * variables captured by closures.
  * <p>
- * A VarRef points to a slot in a JSValue[] array (typically a parent function's locals array). Multiple closures
+ * An open VarRef points to a slot in a JSValue[] array (typically a parent function's locals array). Multiple closures
  * capturing the same variable share the same VarRef, so mutations through one closure are visible to all others and to
  * the parent function.
  * <p>
- * When {@link #close()} is called (via CLOSE_LOC opcode), the VarRef detaches from the shared storage by copying the
- * current value to its own standalone storage. This freezes the value for any closures that captured this VarRef,
- * enabling per-iteration binding in loops.
+ * {@link #close()} detaches the VarRef from the shared storage by moving the current value into the VarRef itself. It
+ * runs when a loop scope is re-entered or {@code CLOSE_LOC} executes, which gives each iteration its own binding, and
+ * when the frame that owns the storage exits, so that a closure keeps only the variables it captured alive rather than
+ * the whole frame (QuickJS {@code close_var_refs}).
  */
 public final class VarRef {
-    private int index;
+    private final int index;
+    /**
+     * The shared slot array while the VarRef is open; null once it is closed.
+     */
     private JSValue[] storage;
+    /**
+     * The variable's value once the VarRef is closed.
+     */
+    private JSValue value;
 
     /**
-     * Create a standalone VarRef wrapping a single value. Used for class method private symbols and other cases where
-     * no shared storage is needed.
+     * Create a standalone, already closed VarRef wrapping a single value. Used for class method private symbols and
+     * other cases where no shared storage is needed.
      *
      * @param value
      *            The initial value
      */
     public VarRef(JSValue value) {
-        this.storage = new JSValue[]{value};
+        this.storage = null;
         this.index = 0;
+        this.value = value;
     }
 
     /**
@@ -61,29 +70,46 @@ public final class VarRef {
     }
 
     /**
-     * Detach this VarRef from its shared storage array. Copies the current value to standalone storage so that the
-     * original storage slot can be reused (e.g., for the next loop iteration) without affecting closures that hold this
-     * VarRef. Following QuickJS close_var_refs pattern.
+     * Detach this VarRef from its shared storage array, keeping the current value. The original slot can then be reused
+     * (for the next loop iteration) or released (when its frame exits) without affecting the closures that hold this
+     * VarRef. Closing a closed VarRef does nothing.
      */
     public void close() {
-        JSValue currentValue = storage[index];
-        this.storage = new JSValue[]{currentValue};
-        this.index = 0;
+        JSValue[] slots = storage;
+        if (slots != null) {
+            value = slots[index];
+            storage = null;
+        }
     }
 
     /**
      * Get the current value.
      */
     public JSValue get() {
-        JSValue v = storage[index];
+        JSValue[] slots = storage;
+        JSValue v = slots != null ? slots[index] : value;
         return v != null ? v : JSUndefined.INSTANCE;
     }
 
     /**
-     * Set the value. This writes through to the backing storage, so all VarRef instances pointing to the same slot see
-     * the update.
+     * Whether this VarRef still points into shared storage.
+     *
+     * @return true until {@link #close()} runs
+     */
+    public boolean isOpen() {
+        return storage != null;
+    }
+
+    /**
+     * Set the value. While the VarRef is open this writes through to the backing storage, so the owning frame and every
+     * closure sharing the slot see the update.
      */
     public void set(JSValue value) {
-        storage[index] = value;
+        JSValue[] slots = storage;
+        if (slots != null) {
+            slots[index] = value;
+        } else {
+            this.value = value;
+        }
     }
 }

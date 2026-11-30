@@ -118,6 +118,33 @@ public class BaseJavetTest extends BaseTest {
                 JSValue::toJavaObject);
     }
 
+    /**
+     * Assert that each script evaluates to a promise that neither engine settles: V8 after its microtasks have run, and
+     * qjs4j after a bounded drain of its queue. For the cases where pending is the expected outcome.
+     *
+     * @param codeArray
+     *            the scripts, each also run with a {@code 'use strict'} directive
+     */
+    protected void assertPendingWithJavet(String... codeArray) {
+        for (String source : codeArray) {
+            for (String code : List.of(source, "'use strict';\n" + source)) {
+                printCode(code);
+                assertWithJavet(() -> {
+                    v8Runtime.resetContext();
+                    try (V8Value value = v8Runtime.getExecutor(code).setModule(moduleMode).execute()) {
+                        assertThat(value).as(code).isInstanceOf(V8ValuePromise.class);
+                        v8Runtime.await();
+                        return ((V8ValuePromise) value).getState() == V8ValuePromise.STATE_PENDING;
+                    }
+                }, () -> {
+                    JSValue value = resetContext().eval(code, FILE_NAME, moduleMode);
+                    assertThat(value).as(code).isInstanceOf(JSPromise.class);
+                    return !awaitPromise((JSPromise) value);
+                });
+            }
+        }
+    }
+
     private <V extends V8Value> void assertResultsWithJavet(String[] codeArray, Class<V> expectedType,
             IJavetUniFunction<V, Object, JavetException> readValue,
             IJavetUniFunction<V8ValuePromise, Object, JavetException> readPromise,
@@ -125,13 +152,19 @@ public class BaseJavetTest extends BaseTest {
         for (String source : codeArray) {
             for (String code : List.of(source, "'use strict';\n" + source)) {
                 printCode(code);
+                // A promise's settlement is part of its result: a fulfilment and a rejection with the same payload
+                // differ, and so does a promise that one engine leaves pending. A module's result is V8's evaluation
+                // promise, which qjs4j does not return, so there only the payload is compared.
                 assertWithJavet(() -> {
                     v8Runtime.resetContext();
                     try (V8Value value = v8Runtime.getExecutor(code).setModule(moduleMode).execute()) {
                         if (value instanceof V8ValuePromise promise) {
                             v8Runtime.await();
                             assertThat(promise.getState()).as(code).isNotEqualTo(V8ValuePromise.STATE_PENDING);
-                            return readPromise.apply(promise);
+                            return moduleMode
+                                    ? readPromise.apply(promise)
+                                    : new Settlement(promise.getState() == V8ValuePromise.STATE_FULFILLED,
+                                            readPromise.apply(promise));
                         }
                         assertThat(value).as(code).isInstanceOf(expectedType);
                         return readValue.apply(expectedType.cast(value));
@@ -139,8 +172,11 @@ public class BaseJavetTest extends BaseTest {
                 }, () -> {
                     JSValue value = resetContext().eval(code, FILE_NAME, moduleMode);
                     if (value instanceof JSPromise promise) {
-                        awaitPromise(promise);
-                        value = promise.getResult();
+                        assertThat(awaitPromise(promise)).as(code + " settles").isTrue();
+                        return moduleMode
+                                ? readJSValue.apply(promise.getResult())
+                                : new Settlement(promise.getState() == JSPromise.PromiseState.FULFILLED,
+                                        readJSValue.apply(promise.getResult()));
                     }
                     return readJSValue.apply(value);
                 });
@@ -193,7 +229,7 @@ public class BaseJavetTest extends BaseTest {
         super.setUp();
         debugMode = false;
         moduleMode = false;
-        V8RuntimeOptions.V8_FLAGS.setJsFloat16Array(true).setUseStrict(false);
+        V8RuntimeOptions.V8_FLAGS.setUseStrict(false);
         v8Runtime = V8Host.getV8I18nInstance().createV8Runtime();
     }
 
@@ -205,6 +241,10 @@ public class BaseJavetTest extends BaseTest {
         debugMode = false;
         moduleMode = false;
         super.tearDown();
+    }
+
+    /** How a promise settled, and with what, compared as one value. */
+    private record Settlement(boolean fulfilled, Object result) {
     }
 
 }

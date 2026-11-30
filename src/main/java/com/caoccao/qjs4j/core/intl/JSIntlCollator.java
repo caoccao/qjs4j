@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSFunction;
-import com.caoccao.qjs4j.core.JSObject;
 
 import java.text.Collator;
 import java.text.Normalizer;

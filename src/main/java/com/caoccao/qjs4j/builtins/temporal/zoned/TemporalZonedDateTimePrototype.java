@@ -49,7 +49,6 @@ import java.time.DateTimeException;
 public final class TemporalZonedDateTimePrototype {
     private static final TemporalDateArithmetic<JSTemporalZonedDateTime> ARITHMETIC = new TemporalDateArithmetic<>(
             TemporalReceiver.ZONED_DATE_TIME, TemporalDateAddition::apply, TemporalCalendarDifference::between);
-    private static final BigInteger NS_PER_HOUR = TemporalConstants.BI_HOUR_NANOSECONDS;
     private static final TemporalReceiver<JSTemporalZonedDateTime> RECEIVER = TemporalReceiver.ZONED_DATE_TIME;
 
     private TemporalZonedDateTimePrototype() {
@@ -245,7 +244,9 @@ public final class TemporalZonedDateTimePrototype {
         }
 
         TemporalZonedDay day = TemporalZonedDay.containing(context, zonedDateTime);
-        return day == null ? JSUndefined.INSTANCE : JSNumber.of(day.length().doubleValue() / NS_PER_HOUR.doubleValue());
+        return day == null
+                ? JSUndefined.INSTANCE
+                : JSNumber.of(day.length().doubleValue() / TemporalConstants.BI_HOUR_NANOSECONDS.doubleValue());
     }
 
     public static JSValue inLeapYear(JSContext context, JSValue thisArg, JSValue[] args) {

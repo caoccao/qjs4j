@@ -65,6 +65,9 @@ final class ArrowFunctionExpressionCompiler {
         }
 
         boolean hasNonSimpleParameters = arrowExpr.getFunctionParams().hasNonSimpleParameters();
+        // A direct eval in the body, a concise one included, can name any binding the arrow can see.
+        FunctionExpressionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
+                functionContext.mayContainDirectEval, arrowExpr.getFunctionParams());
         boolean hasArgumentsParameterBinding = arrowExpr.getFunctionParams().bindsName(JSArguments.NAME);
         boolean hasDirectEvalVarArgumentsInDefaults = arrowExpr.getDefaults() != null && arrowExpr.getDefaults()
                 .stream().filter(Objects::nonNull).anyMatch(Expression::containsDirectEvalVarArguments);
@@ -132,8 +135,9 @@ final class ArrowFunctionExpressionCompiler {
         // Create JSBytecodeFunction
         // Arrow functions cannot be constructors
         int definedArgCount = arrowExpr.getFunctionParams().computeDefinedArgCount();
-        JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.context, functionBytecode, functionName,
-                definedArgCount, JSValue.NO_ARGS, null, // prototype - arrow functions don't have prototype
+        JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.requireRealm("A function", arrowExpr),
+                functionBytecode, functionName, definedArgCount, JSValue.NO_ARGS, null, // prototype - arrow functions
+                                                                                        // don't have prototype
                 false, // isConstructor - arrow functions cannot be constructors
                 arrowExpr.isAsync(), false, // Arrow functions cannot be generators
                 true, // isArrow - this is an arrow function

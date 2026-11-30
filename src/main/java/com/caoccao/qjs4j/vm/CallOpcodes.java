@@ -163,21 +163,21 @@ final class CallOpcodes {
         JSValue argsArrayValue = (JSValue) stack[--sp];
         JSValue callee = (JSValue) stack[--sp];
 
+        // Building the arguments can run getters, which can replace the backing array: push through the checked path.
         JSValue[] applyArgs = executionContext.virtualMachine.buildApplyArguments(argsArrayValue, true);
+        executionContext.sp = sp;
         if (applyArgs == null) {
             executionContext.virtualMachine.pendingException = executionContext.virtualMachine.context
                     .getPendingException();
-            stack[sp++] = JSUndefined.INSTANCE;
+            executionContext.push(JSUndefined.INSTANCE);
         } else {
-            stack[sp++] = callee;
+            executionContext.push(callee);
             for (JSValue applyArg : applyArgs) {
-                stack[sp++] = applyArg;
+                executionContext.push(applyArg);
             }
-            executionContext.sp = sp;
             call(executionContext, applyArgs.length, true);
-            sp = executionContext.sp;
         }
-        executionContext.finishOpcode(op, sp);
+        executionContext.advance(op);
     }
 
     static void handleCall(Opcode op, ExecutionContext executionContext) {
@@ -187,7 +187,6 @@ final class CallOpcodes {
     }
 
     static void handleCallConstructor(Opcode op, ExecutionContext executionContext) {
-        int pc = executionContext.pc;
         int argumentCount = executionContext.operandU16();
         VirtualMachine virtualMachine = executionContext.virtualMachine;
         JSContext context = virtualMachine.context;
@@ -202,17 +201,19 @@ final class CallOpcodes {
         JSValue constructor = (JSValue) stack[--sp];
         virtualMachine.valueStack.stackTop = sp;
 
+        // The constructor runs JavaScript, which can replace the backing array, so the result is published to the
+        // current one.
+        JSValue constructed = JSUndefined.INSTANCE;
         // Handle proxy construct trap (QuickJS: js_proxy_call_constructor)
         if (constructor instanceof JSProxy jsProxy) {
             // Following QuickJS JS_CallConstructorInternal:
             // Check if target is a constructor BEFORE checking for construct trap
             JSValue target = jsProxy.getTarget();
             if (JSTypeChecking.isConstructor(target)) {
-                stack[sp++] = virtualMachine.proxyConstruct(jsProxy, args, jsProxy);
+                constructed = virtualMachine.proxyConstruct(jsProxy, args, jsProxy);
             } else {
                 context.throwTypeError("proxy is not a constructor");
                 virtualMachine.pendingException = context.getPendingException();
-                stack[sp++] = JSUndefined.INSTANCE;
             }
         } else if (constructor instanceof JSFunction jsFunction) {
             // Check if the function is constructable
@@ -221,7 +222,6 @@ final class CallOpcodes {
                 context.throwTypeError(
                         (description != null ? description : jsFunction.getName()) + " is not a constructor");
                 virtualMachine.pendingException = context.getPendingException();
-                stack[sp++] = JSUndefined.INSTANCE;
             } else {
                 JSValue result;
                 try {
@@ -234,27 +234,23 @@ final class CallOpcodes {
                     if (virtualMachine.pendingException == null) {
                         virtualMachine.pendingException = context.takePendingException();
                     }
-                    stack[sp++] = JSUndefined.INSTANCE;
                 } else {
-                    stack[sp++] = result;
+                    constructed = result;
                 }
             }
         } else {
             context.throwTypeError(describeCallee(executionContext, constructor) + " is not a constructor");
             virtualMachine.pendingException = context.getPendingException();
-            stack[sp++] = JSUndefined.INSTANCE;
         }
-        executionContext.sp = sp;
-        virtualMachine.valueStack.stackTop = sp;
-        executionContext.pc = pc + op.getSize();
+        executionContext.finishWithResult(op, sp, constructed);
     }
 
     static void handleEval(Opcode op, ExecutionContext executionContext) {
         int pc = executionContext.pc;
         int argumentCount = executionContext.operandU16();
         int evalFlags = executionContext.bytecode.readU16(pc + 3);
-        boolean inClassFieldInitializer = (evalFlags & 2) != 0;
-        int tailFlag = evalFlags & 1;
+        boolean inClassFieldInitializer = (evalFlags & BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER) != 0;
+        int tailFlag = evalFlags & BytecodeOperands.EVAL_FLAG_TAIL_CALL;
 
         // Schedule class field eval flag before the eval function is called
         if (inClassFieldInitializer) {
@@ -292,19 +288,13 @@ final class CallOpcodes {
     private static JSValue invokeFunction(VirtualMachine virtualMachine, JSFunction function, JSValue receiver,
             JSValue[] args, int argCount) {
         JSContext context = virtualMachine.context;
-        if (function.getHomeObject() == null && receiver instanceof JSObject receiverObject
-                && function instanceof JSBytecodeFunction bytecodeFunction) {
-            String functionName = bytecodeFunction.getName();
-            if ("<static initializer>".equals(functionName) || "<static field initializer>".equals(functionName)) {
-                bytecodeFunction.setHomeObject(receiverObject);
-            }
+        // A class's static initializer runs once, with the class as its receiver and its home object.
+        if (function instanceof JSBytecodeFunction bytecodeFunction && receiver instanceof JSObject receiverObject
+                && bytecodeFunction.getBytecode().isStaticInitializer()) {
+            bytecodeFunction.setHomeObject(receiverObject);
         }
 
-        boolean isClassCtor = function instanceof JSClass;
-        if (!isClassCtor && function instanceof JSBytecodeFunction bytecodeFunc) {
-            isClassCtor = bytecodeFunc.isClassConstructor();
-        }
-        if (isClassCtor) {
+        if (function instanceof JSBytecodeFunction bytecodeFunc && bytecodeFunc.isClassConstructor()) {
             JSContext errorContext = function.getRealmContext() != null ? function.getRealmContext() : context;
             virtualMachine.pendingException = errorContext
                     .throwTypeError("Class constructor " + function.getName() + " cannot be invoked without 'new'");
@@ -365,13 +355,22 @@ final class CallOpcodes {
         }
         try {
             JSValue result;
-            if (directEvalSyntax && JSKeyword.EVAL.equals(nativeFunc.getName())) {
-                JSContext evalRealmContext = nativeFunc.getRealmContext() != null
-                        ? nativeFunc.getRealmContext()
-                        : context;
-                result = JSGlobalObject.GlobalFunction.eval(evalRealmContext, context, args, true);
-            } else {
+            // Direct eval is a call spelled eval(...) whose callee is this realm's %eval% itself: another realm's
+            // eval, or an embedder's function named "eval", is an ordinary call.
+            if (directEvalSyntax && nativeFunc == context.getIntrinsicGlobal(JSKeyword.EVAL)) {
+                result = JSGlobalObject.GlobalFunction.eval(context, context, args, true);
+            } else if (nativeFunc.isCallerTransparent()) {
                 result = nativeFunc.call(context, receiver, args);
+            } else {
+                // Script a native function calls back into is entered through it: its frames record that, for the
+                // legacy `caller` accessor.
+                StackFrame savedNativeCallFrame = virtualMachine.nativeCallFrame;
+                virtualMachine.nativeCallFrame = virtualMachine.currentFrame;
+                try {
+                    result = nativeFunc.call(context, receiver, args);
+                } finally {
+                    virtualMachine.nativeCallFrame = savedNativeCallFrame;
+                }
             }
             return callResult(virtualMachine, result);
         } catch (JSException e) {
@@ -389,8 +388,8 @@ final class CallOpcodes {
     private static void tailCall(Opcode op, ExecutionContext ctx, int count, boolean directEval) {
         VirtualMachine vm = ctx.virtualMachine;
         JSValue callee = ctx.peek(count + (directEval ? 0 : 1));
-        if (callee instanceof JSBytecodeFunction function && !(callee instanceof JSClass)
-                && !function.isClassConstructor() && !function.isAsync() && !function.isGenerator()) {
+        if (callee instanceof JSBytecodeFunction function && !function.isClassConstructor() && !function.isAsync()
+                && !function.isGenerator()) {
             JSValue[] args = vm.borrowArgsBuffer(count);
             int firstArgument = ctx.sp - count;
             copyArguments(vm.valueStack.stack, firstArgument, args, count);

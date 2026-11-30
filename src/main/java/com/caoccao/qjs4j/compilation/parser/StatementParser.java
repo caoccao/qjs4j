@@ -43,11 +43,9 @@ final class StatementParser extends GrammarProduction {
     }
 
     private boolean isLabelStart() {
-        Token lookaheadToken = tokens.next();
-        if (lookaheadToken == null || lookaheadToken.type() != TokenType.COLON) {
-            return false;
-        }
-        return tokens.current().type().isIdentifierCandidate();
+        // The current token first: reading the next one is only safe once this one is known not to be a slash, whose
+        // lexical goal the expression parser has yet to settle.
+        return tokens.current().type().isIdentifierCandidate() && tokens.nextIs(TokenType.COLON);
     }
 
     private boolean isUsingDeclarationStartInForHead() {
@@ -66,7 +64,8 @@ final class StatementParser extends GrammarProduction {
     }
 
     private boolean isWithKeyword() {
-        return tokens.identifier(JSKeyword.WITH);
+        // An escaped `with` is no keyword; the expression parser rejects it as the reserved word it spells.
+        return tokens.identifier(JSKeyword.WITH) && !tokens.current().escaped();
     }
 
     Statement parseAsyncDeclaration() {
@@ -237,9 +236,16 @@ final class StatementParser extends GrammarProduction {
 
         // Check for 'await' keyword (for await...of)
         boolean isAwait = false;
+        if (tokens.identifier(JSKeyword.AWAIT)) {
+            // An IDENTIFIER `await` is an escaped one (the word itself is the AWAIT token); V8 reads it after `for` as
+            // the keyword it spells.
+            throw new JSSyntaxErrorException(parserContext.isAwaitExpressionAllowed()
+                    ? "Keyword must not contain escaped characters"
+                    : "Unexpected reserved word");
+        }
         if (tokens.match(TokenType.AWAIT)) {
             if (!parserContext.isAwaitExpressionAllowed()) {
-                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             isAwait = true;
             tokens.advance();

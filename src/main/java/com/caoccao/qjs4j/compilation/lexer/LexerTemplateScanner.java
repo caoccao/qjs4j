@@ -174,7 +174,10 @@ public final class LexerTemplateScanner {
             regexAllowed = false;
         }
 
-        throw new JSSyntaxErrorException("Unterminated template expression");
+        // The source ends inside a substitution: V8 names the missing brace once the substitution has code in it.
+        throw new JSSyntaxErrorException(templateStr.substring(expressionStart).isBlank()
+                ? "Unexpected end of input"
+                : "Missing } in template expression");
     }
 
     /** Returns the index of the next backtick or substitution, or the end of the input. */

@@ -166,9 +166,6 @@ public final class JSProxy extends JSObject {
     }
 
     /**
-     * Helper to create an arguments array from JSValue[].
-     */
-    /**
      * Private field operations must bypass proxy traps and operate on the proxy object itself.
      */
     public void definePrivatePropertyDirect(PropertyKey key, PropertyDescriptor descriptor) {
@@ -543,7 +540,6 @@ public final class JSProxy extends JSObject {
      * Helper to get a trap method from the handler. Returns null if handler is null/undefined. Following QuickJS
      * get_proxy_method().
      */
-
     private JSValue getTrapMethod(String trapName, JSContext executionContext) {
         if (rejectRevoked(executionContext, "getTrapMethod")) {
             return null;
@@ -796,8 +792,7 @@ public final class JSProxy extends JSObject {
             return;
         }
         if (!success) {
-            executionContext
-                    .throwTypeError("'setPrototypeOf' on proxy: trap returned falsish for property 'undefined'");
+            executionContext.throwTypeError("'setPrototypeOf' on proxy: trap returned falsish");
         }
     }
 

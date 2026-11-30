@@ -166,6 +166,10 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
         return toEpochNs(timeZoneId, disambiguation, null);
     }
 
+    /**
+     * The epoch nanoseconds of this wall-clock time in a time zone. In a repeated hour the preferred offset, when it is
+     * one of the two, picks the instant; otherwise the disambiguation does.
+     */
     public BigInteger toEpochNs(String timeZoneId, String disambiguation, Integer preferredOffsetSeconds) {
         Integer fixedOffsetSeconds = TemporalTimeZone.parseFixedOffsetSeconds(timeZoneId);
         if (fixedOffsetSeconds != null) {
@@ -186,11 +190,13 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
             if (preferredOffsetSeconds != null) {
                 if (firstOffset.getTotalSeconds() == preferredOffsetSeconds.intValue()) {
                     instant = localDateTime.atOffset(firstOffset).toInstant();
-                    return BigInteger.valueOf(instant.getEpochSecond()).multiply(TemporalConstants.BI_BILLION)
+                    return BigInteger.valueOf(instant.getEpochSecond())
+                            .multiply(TemporalConstants.BI_SECOND_NANOSECONDS)
                             .add(BigInteger.valueOf(instant.getNano()));
                 } else if (secondOffset.getTotalSeconds() == preferredOffsetSeconds.intValue()) {
                     instant = localDateTime.atOffset(secondOffset).toInstant();
-                    return BigInteger.valueOf(instant.getEpochSecond()).multiply(TemporalConstants.BI_BILLION)
+                    return BigInteger.valueOf(instant.getEpochSecond())
+                            .multiply(TemporalConstants.BI_SECOND_NANOSECONDS)
                             .add(BigInteger.valueOf(instant.getNano()));
                 }
             }
@@ -235,7 +241,7 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
             }
         }
 
-        return BigInteger.valueOf(instant.getEpochSecond()).multiply(TemporalConstants.BI_BILLION)
+        return BigInteger.valueOf(instant.getEpochSecond()).multiply(TemporalConstants.BI_SECOND_NANOSECONDS)
                 .add(BigInteger.valueOf(instant.getNano()));
     }
 
@@ -295,7 +301,8 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
         if (offsetSeconds == 0) {
             return createByEpochNs(epochNanoseconds);
         }
-        BigInteger offsetNanoseconds = BigInteger.valueOf(offsetSeconds).multiply(TemporalConstants.BI_BILLION);
+        BigInteger offsetNanoseconds = BigInteger.valueOf(offsetSeconds)
+                .multiply(TemporalConstants.BI_SECOND_NANOSECONDS);
         return createByEpochNs(epochNanoseconds.add(offsetNanoseconds));
     }
 }

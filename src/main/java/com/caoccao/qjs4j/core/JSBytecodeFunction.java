@@ -20,7 +20,6 @@ import com.caoccao.qjs4j.core.iterator.AsyncGeneratorExecution;
 import com.caoccao.qjs4j.core.iterator.JSGenerator;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.vm.Bytecode;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
@@ -60,6 +59,7 @@ public final class JSBytecodeFunction extends JSFunction {
     private Set<JSSymbol> classPrivateSymbols;
     private final JSValue[] closureVars;
     private boolean derivedConstructor;
+    private boolean directEvalCode;
     private boolean displaysAsArgumentsObjectInToString;
     private StackFrame evalDynamicScopeFrame;
     private boolean evalDynamicScopeLookupEnabled;
@@ -194,8 +194,7 @@ public final class JSBytecodeFunction extends JSFunction {
         // If this is an async function, wrap execution in a promise
         if (isAsync) {
             JSPromise promise = context.createJSPromise();
-            JSGeneratorState asyncFunctionState = new JSGeneratorState(this, thisArg, args);
-            resumeAsyncFunctionExecution(context, asyncFunctionState, promise);
+            new AsyncFunctionActivation(context, new JSGeneratorState(this, thisArg, args), promise).resume();
             return promise;
         }
 
@@ -546,6 +545,16 @@ public final class JSBytecodeFunction extends JSFunction {
         return derivedConstructor;
     }
 
+    /**
+     * Whether this is the code of a direct {@code eval}, whose frame's caller is the frame that called eval: its
+     * lexically enclosing scope.
+     *
+     * @return true for direct-eval code
+     */
+    public boolean isDirectEvalCode() {
+        return directEvalCode;
+    }
+
     public boolean isEvalDynamicScopeLookupEnabled() {
         return evalDynamicScopeLookupEnabled;
     }
@@ -591,6 +600,67 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public boolean isStrict() {
         return strict;
+    }
+
+    /**
+     * Own-property lookup with the legacy {@code function.caller} and {@code function.arguments} extension: a sloppy
+     * ordinary function with no own property of either name reports, while it runs, its caller and its arguments.
+     * {@code Function.prototype} itself exposes {@code %ThrowTypeError%} accessors for both. Kept here rather than in
+     * {@link JSObject}, whose lookup every object runs.
+     */
+    @Override
+    protected JSValue lookupOwnForGet(PropertyKey key, JSValue receiver) {
+        JSValue own = super.lookupOwnForGet(key, receiver);
+        if (own != null) {
+            return own;
+        }
+        if (key.isString() && isLegacyFunctionPropertyAccessible(this)) {
+            String propertyName = key.asString();
+            if (JSKeyword.ARGUMENTS.equals(propertyName)) {
+                JSContext propertyAccessContext = this.context;
+                StackFrame thisFrame = findInnermostFrameForFunction(propertyAccessContext, this);
+                if (thisFrame == null) {
+                    return JSNull.INSTANCE;
+                }
+                JSArguments argumentsObject = thisFrame.getArgumentsObject(false);
+                if (argumentsObject == null) {
+                    argumentsObject = new JSArguments(propertyAccessContext, thisFrame.getArguments(), true, null);
+                    propertyAccessContext.transferPrototype(argumentsObject, JSObject.NAME);
+                    thisFrame.setArgumentsObject(false, argumentsObject);
+                }
+                return argumentsObject;
+            }
+            if ("caller".equals(propertyName)) {
+                JSContext propertyAccessContext = this.context;
+                StackFrame thisFrame = findInnermostFrameForFunction(propertyAccessContext, this);
+                if (thisFrame == null) {
+                    return JSNull.INSTANCE;
+                }
+                // A function a native one called, [1].map(f) or Reflect.apply(f), has no caller, as in V8: the frame
+                // below it belongs to the code that called the native function.
+                boolean enteredThroughNative = thisFrame.isEnteredThroughNative();
+                StackFrame callerFrame = thisFrame.getCaller();
+                while (callerFrame != null && shouldSkipLegacyCallerFrame(callerFrame)) {
+                    enteredThroughNative |= callerFrame.isEnteredThroughNative();
+                    callerFrame = callerFrame.getCaller();
+                }
+                // Script and eval code were skipped above, so the frame left is a function's, one the host may have
+                // called itself: V8 reports it all the same.
+                if (enteredThroughNative || callerFrame == null) {
+                    return JSNull.INSTANCE;
+                }
+                // A sloppy function, arrow or method is reported, as in V8; a strict function never is, and neither is
+                // a generator or an async function: Test262's staging/sm/Function/function-caller-restrictions.js
+                // requires null there, where V8 reports the generator or the async function.
+                JSBytecodeFunction callerFunction = (JSBytecodeFunction) callerFrame.getFunction();
+                if (callerFunction.isStrict() || callerFunction.isGenerator() || callerFunction.isAsync()) {
+                    return JSNull.INSTANCE;
+                }
+                return callerFunction;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -667,6 +737,10 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public void setDerivedConstructor(boolean derivedConstructor) {
         this.derivedConstructor = derivedConstructor;
+    }
+
+    public void setDirectEvalCode(boolean directEvalCode) {
+        this.directEvalCode = directEvalCode;
     }
 
     public void setDisplaysAsArgumentsObjectInToString(boolean displaysAsArgumentsObjectInToString) {
@@ -746,7 +820,7 @@ public final class JSBytecodeFunction extends JSFunction {
     private JSObject startGenerator(JSContext executionContext, JSValue thisArg, JSValue[] args) {
         // Both kinds execute through INITIAL_YIELD so parameter errors surface at the call site.
         JSGeneratorState state = new JSGeneratorState(this, thisArg, args);
-        executionContext.getVirtualMachine().executeGenerator(state, executionContext);
+        executionContext.getVirtualMachine().executeGenerator(state);
         JSGenerator driver = new JSGenerator(executionContext, state);
         JSObject generator = isAsync ? AsyncGeneratorExecution.create(executionContext, state, driver) : driver;
         JSValue prototype = get(PropertyKey.PROTOTYPE);
@@ -798,48 +872,55 @@ public final class JSBytecodeFunction extends JSFunction {
         return JSValueType.FUNCTION;
     }
 
-    private static JSNativeFunction awaitContinuation(JSContext context, JSGeneratorState state, JSPromise outerPromise,
-            JSGeneratorState.ResumeKind kind) {
-        String name = kind == JSGeneratorState.ResumeKind.NEXT ? "onAwaitResolve" : "onAwaitReject";
-        return new JSNativeFunction(context, name, 1, (childContext, receiver, arguments) -> {
-            state.setPendingResumeRecord(kind, JSValue.argumentOrUndefined(arguments, 0));
-            resumeAsyncFunctionExecution(context, state, outerPromise);
-            return JSUndefined.INSTANCE;
-        });
-    }
+    /**
+     * One call of an async function: its suspended state, its promise, and the reactions that resume it after an await.
+     * The reactions capture only the call, so every await of the call shares the same two.
+     */
+    private static final class AsyncFunctionActivation {
+        private final JSContext context;
+        private JSPromise.ReactionRecord onAwaitFulfilled;
+        private JSPromise.ReactionRecord onAwaitRejected;
+        private final JSPromise outerPromise;
+        private final JSGeneratorState state;
 
-    private static void resumeAsyncFunctionExecution(JSContext context, JSGeneratorState asyncFunctionState,
-            JSPromise outerPromise) {
-        try {
-            JSValue result = context.getVirtualMachine().executeAsyncFunction(asyncFunctionState, context);
-            JSPromise awaitedPromise = context.getVirtualMachine().consumeAwaitSuspensionPromise();
-            if (awaitedPromise != null) {
-                awaitedPromise.observe(context,
-                        awaitContinuation(context, asyncFunctionState, outerPromise, JSGeneratorState.ResumeKind.NEXT),
-                        awaitContinuation(context, asyncFunctionState, outerPromise,
-                                JSGeneratorState.ResumeKind.THROW));
-                return;
-            }
-            asyncFunctionState.clearSuspendedExecutionState();
-            if (outerPromise.rejectPendingException(context)) {
-                return;
-            }
-            outerPromise.resolve(context, result);
-        } catch (Exception e) {
-            if (e instanceof JSVirtualMachineException vmException) {
+        private AsyncFunctionActivation(JSContext context, JSGeneratorState state, JSPromise outerPromise) {
+            this.context = context;
+            this.state = state;
+            this.outerPromise = outerPromise;
+        }
+
+        private JSPromise.ReactionRecord continuation(JSGeneratorState.ResumeKind kind) {
+            String name = kind == JSGeneratorState.ResumeKind.NEXT ? "onAwaitResolve" : "onAwaitReject";
+            JSNativeFunction callback = new JSNativeFunction(context, name, 1, (childContext, receiver, arguments) -> {
+                state.setPendingResumeRecord(kind, JSValue.argumentOrUndefined(arguments, 0));
+                resume();
+                return JSUndefined.INSTANCE;
+            });
+            return new JSPromise.ReactionRecord(callback, null, context);
+        }
+
+        private void resume() {
+            try {
+                JSValue result = context.getVirtualMachine().executeAsyncFunction(state);
+                JSPromise awaitedPromise = context.getVirtualMachine().consumeAwaitSuspensionPromise();
+                if (awaitedPromise != null) {
+                    if (onAwaitFulfilled == null) {
+                        onAwaitFulfilled = continuation(JSGeneratorState.ResumeKind.NEXT);
+                        onAwaitRejected = continuation(JSGeneratorState.ResumeKind.THROW);
+                    }
+                    awaitedPromise.addReactions(onAwaitFulfilled, onAwaitRejected);
+                    return;
+                }
+                state.clearSuspendedExecutionState();
                 if (outerPromise.rejectPendingException(context)) {
                     return;
                 }
-                JSValue reason = vmException.getThrownValue();
-                if (reason != null) {
-                    outerPromise.reject(reason);
-                    return;
-                }
+                outerPromise.resolve(context, result);
+            } catch (RuntimeException e) {
+                // Resolving the outer promise can run a native `then` getter after the body has returned. Only a
+                // JavaScript completion rejects it; an engine invariant failure or a host termination propagates.
+                outerPromise.reject(context.takeRejectionReason(e));
             }
-            String errorMessage = e.getMessage() != null ? e.getMessage() : e.toString();
-            JSObject errorObj = context.createJSObject();
-            errorObj.set(PropertyKey.MESSAGE, new JSString(errorMessage));
-            outerPromise.reject(errorObj);
         }
     }
 }

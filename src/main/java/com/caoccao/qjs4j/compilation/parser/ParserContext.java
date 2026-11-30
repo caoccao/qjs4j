@@ -43,6 +43,13 @@ final class ParserContext {
 
     private ClassParser classes;
     final DeclarationEarlyErrors declarations;
+    /** Whether the decorators proposal's syntax is accepted: {@code @decorator} and {@code accessor} fields. */
+    boolean decoratorsEnabled;
+    private int directEvalCallCount;
+    /**
+     * Offsets of the direct eval calls parsed so far, in parse order; see {@link Program#getDirectEvalCallOffsets()}.
+     */
+    private int[] directEvalCallOffsets = new int[0];
     final Set<String> evalPrivateNames;
     final ExpressionParser expressions;
     int functionNesting;
@@ -86,7 +93,7 @@ final class ParserContext {
         this.newTargetNesting = newTargetNesting;
         this.superPropertyAllowed = initialSuperPropertyAllowed;
         this.evalPrivateNames = evalPrivateNames != null ? Set.copyOf(evalPrivateNames) : Set.of();
-        tokens = new TokenCursor(lexer, moduleMode);
+        tokens = new TokenCursor(lexer, moduleMode, this::describeUnexpectedToken);
         declarations = new DeclarationEarlyErrors(this);
         statements = new StatementParser(this);
         patterns = new PatternParser(this);
@@ -107,7 +114,7 @@ final class ParserContext {
         SourceLocation location = tokens.getLocation();
         String fieldName = tokens.current().value().substring(1);
         if (!isPrivateNameAccessible(fieldName)) {
-            throw new JSSyntaxErrorException("undefined private field '#" + fieldName + "'");
+            throw undeclaredPrivateName(fieldName);
         }
         tokens.advance();
         return new PrivateIdentifier(fieldName, location);
@@ -135,8 +142,26 @@ final class ParserContext {
      * @return the diagnostic message
      */
     String describeUnexpectedToken() {
-        String value = tokens.current().value();
-        return switch (tokens.current().type()) {
+        return describeUnexpectedToken(tokens.current());
+    }
+
+    /**
+     * Name a token the way {@link #describeUnexpectedToken()} names the current one.
+     *
+     * @param token
+     *            the token that cannot be where it is
+     * @return the diagnostic message
+     */
+    String describeUnexpectedToken(Token token) {
+        String value = token.value();
+        // Only an identifier is ever escaped: the lexer keeps an escaped reserved word one.
+        if (token.escaped() && isAlwaysReservedIdentifierName(value)) {
+            // `0 \u0069n {}`: a keyword spelled with an escape is no word at all, so wherever it turns up — in an
+            // operator's place, a clause keyword's, a statement's — the escape is what is wrong. `enum` and the
+            // strict-mode reserved words keep their own messages, as in V8.
+            return "Keyword must not contain escaped characters";
+        }
+        return switch (token.type()) {
             case EOF -> "Unexpected end of input";
             case NUMBER, BIGINT -> "Unexpected number";
             case STRING -> "Unexpected string";
@@ -227,6 +252,13 @@ final class ParserContext {
         functionNesting--;
     }
 
+    /** The offsets recorded by {@link #recordDirectEvalCall(int)}, sorted. */
+    int[] getDirectEvalCallOffsets() {
+        int[] offsets = Arrays.copyOf(directEvalCallOffsets, directEvalCallCount);
+        Arrays.sort(offsets);
+        return offsets;
+    }
+
     boolean isAlwaysReservedIdentifier(String name) {
         return isAlwaysReservedIdentifierName(name);
     }
@@ -314,7 +346,7 @@ final class ParserContext {
             case YIELD -> {
                 if (!isYieldIdentifierAllowed()) {
                     throw new JSSyntaxErrorException(
-                            strictMode ? "Unexpected strict mode reserved word" : "Unexpected token 'yield'");
+                            strictMode ? "Unexpected strict mode reserved word" : "Unexpected identifier 'yield'");
                 }
             }
             case LET -> {
@@ -322,7 +354,7 @@ final class ParserContext {
                     throw new JSSyntaxErrorException("Unexpected strict mode reserved word");
                 }
             }
-            default -> throw new JSSyntaxErrorException("Unexpected token '" + name + "'");
+            default -> throw tokens.unexpectedToken();
         }
         tokens.advance();
         return name;
@@ -392,6 +424,17 @@ final class ParserContext {
     Identifier parseIdentifier() {
         SourceLocation location = tokens.getLocation();
         return new Identifier(parseBindingIdentifierName(), location);
+    }
+
+    /**
+     * Record the offset of a direct eval call: a call, not optional, whose callee is the identifier {@code eval}. The
+     * compiler asks whether a function's range contains one instead of searching the function's source text.
+     */
+    void recordDirectEvalCall(int offset) {
+        if (directEvalCallCount == directEvalCallOffsets.length) {
+            directEvalCallOffsets = Arrays.copyOf(directEvalCallOffsets, Math.max(4, directEvalCallCount * 2));
+        }
+        directEvalCallOffsets[directEvalCallCount++] = offset;
     }
 
     void setStrictMode(boolean strict) {
@@ -488,6 +531,11 @@ final class ParserContext {
                 true;
             default -> false;
         };
+    }
+
+    /** V8's early error for a private name that no enclosing class declares. */
+    static JSSyntaxErrorException undeclaredPrivateName(String fieldName) {
+        return new JSSyntaxErrorException("Private field '#" + fieldName + "' must be declared in an enclosing class");
     }
 
 }

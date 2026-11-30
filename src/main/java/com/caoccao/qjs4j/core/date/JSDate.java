@@ -46,6 +46,15 @@ public final class JSDate extends JSObject {
             .ofPattern("EEE MMM dd yyyy HH:mm:ss 'GMT'Z (zzzz)", Locale.ENGLISH);
     public static final DateTimeFormatter TO_STRING_FORMATTER_SHORT = DateTimeFormatter
             .ofPattern("EEE MMM dd yyyy HH:mm:ss 'GMT'Z (z)", Locale.ENGLISH);
+    /**
+     * The full, DST-aware zone name, such as "Central European Standard Time"; formatters are immutable and shared.
+     */
+    private static final DateTimeFormatter ZONE_NAME_LONG_FORMATTER = DateTimeFormatter.ofPattern("zzzz",
+            Locale.ENGLISH);
+    /**
+     * The short zone name, such as "CET".
+     */
+    private static final DateTimeFormatter ZONE_NAME_SHORT_FORMATTER = DateTimeFormatter.ofPattern("z", Locale.ENGLISH);
     private double timeValue;
 
     public JSDate(JSContext context) {
@@ -245,16 +254,35 @@ public final class JSDate extends JSObject {
         // Use DateTimeFormatter pattern to get DST-aware timezone name
         // "zzzz" gives full name like "Central European Standard Time"
         // "z" gives short name like "CET"
-        DateTimeFormatter formatter = longFormat
-                ? DateTimeFormatter.ofPattern("zzzz", Locale.ENGLISH)
-                : DateTimeFormatter.ofPattern("z", Locale.ENGLISH);
-        return zdt.format(formatter);
+        return zdt.format(longFormat ? ZONE_NAME_LONG_FORMATTER : ZONE_NAME_SHORT_FORMATTER);
     }
 
+    /**
+     * The local time zone's offset in whole minutes, the fraction of an offset with seconds dropped.
+     *
+     * @param epochMillis
+     *            the time value
+     * @return the offset in whole minutes
+     * @deprecated use {@link #getTimezoneOffsetMinutes(long)}, which keeps the fraction that
+     *             {@code Date.prototype.getTimezoneOffset} returns
+     */
+    @Deprecated
     public static int getTimezoneOffset(long epochMillis) {
+        return (int) getTimezoneOffsetMinutes(epochMillis);
+    }
+
+    /**
+     * Date.prototype.getTimezoneOffset: (t - LocalTime(t)) / msPerMinute, in minutes. An offset with seconds, such as a
+     * local mean time, gives a fraction (Berlin before 1893: -53.46666666666667), as in V8.
+     *
+     * @param epochMillis
+     *            the time value
+     * @return the offset in minutes
+     */
+    public static double getTimezoneOffsetMinutes(long epochMillis) {
         long epochSecond = Math.floorDiv(epochMillis, 1000L);
         ZoneOffset zoneOffset = SYSTEM_ZONE_RULES.getOffset(Instant.ofEpochSecond(epochSecond));
-        return -zoneOffset.getTotalSeconds() / 60;
+        return -zoneOffset.getTotalSeconds() / 60.0;
     }
 
     /**

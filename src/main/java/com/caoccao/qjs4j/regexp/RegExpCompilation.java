@@ -41,6 +41,8 @@ final class RegExpCompilation {
     int registerCount;
     /** The highest register reached while compiling the current term's atom. */
     int registerPeak;
+    /** Bytes of bytecode the pattern's quantifiers have produced by copying their atoms. */
+    long unrolledBytes;
 
     RegExpCompilation(String pattern, int flags, UnicodePropertyResolver properties) {
         this.properties = properties;
@@ -57,6 +59,7 @@ final class RegExpCompilation {
         this.nextRegister = 0;
         this.registerCount = 0;
         this.registerPeak = 0;
+        this.unrolledBytes = 0;
         this.pos = 0;
     }
 
@@ -580,11 +583,6 @@ final class RegExpCompilation {
             default -> 0;
         };
     }
-
-    /**
-     * Parse only a 4-digit \\uHHHH escape at the given position. Per QuickJS, surrogate pair combining only applies to
-     * 4-digit escapes.
-     */
 
     private InlineModifierGroupParseResult tryParseInlineModifierGroup() {
         if (!hasMore()) {

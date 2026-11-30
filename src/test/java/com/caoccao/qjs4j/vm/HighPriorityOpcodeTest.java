@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import org.junit.jupiter.api.Test;
 
@@ -166,6 +167,38 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
     }
 
     @Test
+    public void testThrowErrorKinds() {
+        // THROW_ERROR's second operand selects the error; the messages are V8's for the same conditions.
+        String[][] expected = {{"Assignment to constant variable.", "TypeError"},
+                {"Identifier 'x' has already been declared", "SyntaxError"},
+                {"Cannot access 'x' before initialization", "ReferenceError"},
+                {"Unsupported reference to 'super'", "ReferenceError"},
+                {"The iterator does not provide a 'throw' method.", "TypeError"}, {"x", "ReferenceError"}};
+        int[] kinds = {BytecodeOperands.THROW_ERROR_ASSIGN_TO_CONSTANT, BytecodeOperands.THROW_ERROR_REDECLARATION,
+                BytecodeOperands.THROW_ERROR_UNINITIALIZED, BytecodeOperands.THROW_ERROR_DELETE_SUPER,
+                BytecodeOperands.THROW_ERROR_ITERATOR_THROW, BytecodeOperands.THROW_ERROR_REFERENCE};
+        for (int i = 0; i < kinds.length; i++) {
+            BytecodeEmitter emitter = new BytecodeEmitter();
+            emitter.emitOpcodeAtom(Opcode.THROW_ERROR, "x");
+            emitter.emitU8(kinds[i]);
+            emitter.emitOpcode(Opcode.UNDEFINED);
+            emitter.emitOpcode(Opcode.RETURN);
+            String[] message = expected[i];
+            assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSVirtualMachineException.class)
+                    .hasMessage(message[0])
+                    .satisfies(thrown -> assertThat(
+                            ((JSVirtualMachineException) thrown).getJsError().get("name").toString())
+                            .isEqualTo(message[1]));
+            context.clearPendingException();
+        }
+        BytecodeEmitter invalidEmitter = new BytecodeEmitter();
+        invalidEmitter.emitOpcodeAtom(Opcode.THROW_ERROR, "x");
+        invalidEmitter.emitU8(99);
+        invalidEmitter.emitOpcode(Opcode.RETURN);
+        assertThatThrownBy(() -> execute(invalidEmitter, 0)).hasMessageContaining("invalid throw_error type: 99");
+    }
+
+    @Test
     public void testVarRefAndVarInitOpcodes() {
         BytecodeEmitter localRefEmitter = new BytecodeEmitter();
         localRefEmitter.emitIntOperand(Opcode.PUSH_I32, 41);
@@ -183,15 +216,30 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
         assertNumberValue(execute(localRefEmitter, 1, closureVars, JSUndefined.INSTANCE), 42);
 
         BytecodeEmitter varInitEmitter = new BytecodeEmitter();
-        varInitEmitter.emitIntOperand(Opcode.GET_VAR_UNDEF, 0);
+        varInitEmitter.emitIntOperand(Opcode.GET_VAR_REF, 0);
         varInitEmitter.emitOpcode(Opcode.DROP);
         varInitEmitter.emitIntOperand(Opcode.PUSH_I32, 7);
         varInitEmitter.emitIntOperand(Opcode.PUT_VAR_INIT, 0);
-        varInitEmitter.emitIntOperand(Opcode.GET_VAR_UNDEF, 0);
+        varInitEmitter.emitIntOperand(Opcode.GET_VAR_REF, 0);
         varInitEmitter.emitOpcode(Opcode.RETURN);
 
         JSValue[] initClosureVars = new JSValue[]{JSUndefined.INSTANCE};
         assertNumberValue(execute(varInitEmitter, 0, initClosureVars, JSUndefined.INSTANCE), 7);
         assertNumberValue(initClosureVars[0], 7);
+
+        // GET_VAR's operand is an atom. One outside the atom pool is a corrupted instruction, not a closure
+        // variable index.
+        for (Opcode variableOpcode : new Opcode[]{Opcode.GET_VAR, Opcode.GET_VAR_UNDEF, Opcode.PUT_VAR}) {
+            BytecodeEmitter corruptEmitter = new BytecodeEmitter();
+            if (variableOpcode == Opcode.PUT_VAR) {
+                corruptEmitter.emitIntOperand(Opcode.PUSH_I32, 1);
+            }
+            corruptEmitter.emitIntOperand(variableOpcode, 0);
+            corruptEmitter.emitOpcode(Opcode.UNDEFINED);
+            corruptEmitter.emitOpcode(Opcode.RETURN);
+            assertThatThrownBy(() -> execute(corruptEmitter, 0, new JSValue[]{new JSNumber(5)}, JSUndefined.INSTANCE))
+                    .isInstanceOf(JSTerminationException.class)
+                    .hasRootCauseInstanceOf(ArrayIndexOutOfBoundsException.class);
+        }
     }
 }

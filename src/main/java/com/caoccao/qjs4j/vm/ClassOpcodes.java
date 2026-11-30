@@ -17,7 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 
 /** Class heritage, method definition and derived-constructor initialization. */
 final class ClassOpcodes {
@@ -44,13 +44,17 @@ final class ClassOpcodes {
         JSValue computedClassNameValue = computed ? (JSValue) stack[sp - 1] : JSUndefined.INSTANCE;
 
         if (!(constructorValue instanceof JSFunction constructorFunction)) {
-            throw new JSVirtualMachineException(
+            throw new JSEngineInvariantException(
                     (computed ? "DEFINE_CLASS_COMPUTED" : "DEFINE_CLASS") + ": constructor must be a function");
         }
 
         JSObject prototypeObject = executionContext.virtualMachine.context.createJSObject();
         boolean hasHeritage = computed ? (classFlags & 1) != 0 : superClassValue != JSUndefined.INSTANCE;
-        if (hasHeritage && !setHeritage(executionContext, constructorFunction, prototypeObject, superClassValue)) {
+        boolean heritageSet = !hasHeritage
+                || setHeritage(executionContext, constructorFunction, prototypeObject, superClassValue);
+        // Reading the parent's prototype can run a getter, which can replace the backing array.
+        stack = executionContext.stack();
+        if (!heritageSet) {
             stack[sp++] = JSUndefined.INSTANCE;
             stack[sp++] = JSUndefined.INSTANCE;
             executionContext.finishOpcode(pc + op.getSize(), sp);
@@ -203,7 +207,7 @@ final class ClassOpcodes {
                                 ? PropertyDescriptor.AccessorState.All
                                 : PropertyDescriptor.AccessorState.Configurable);
             } else {
-                throw new JSVirtualMachineException("DEFINE_METHOD_COMPUTED: unsupported method flags " + methodFlags);
+                throw new JSEngineInvariantException("DEFINE_METHOD_COMPUTED: unsupported method flags " + methodFlags);
             }
             if (privateProxy != null) {
                 privateProxy.definePrivatePropertyDirect(key, descriptor);

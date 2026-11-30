@@ -175,6 +175,23 @@ public class JSModuleLinkOrderTest extends ModuleFileTest {
     }
 
     @Test
+    public void testALinkFailureLocationEndsAtItsTokenBeforeAComment() throws IOException {
+        // A token's span is its own text: a comment between it and the next token is not part of it.
+        writeModule("dep-commented.mjs", "export const other = 1;\n");
+        String entrySource = "import { missing /* name */ as here } from './dep-commented.mjs' /* note */;\n";
+        Path entry = writeModule("main-commented.mjs", entrySource);
+        SourceLocation location = moduleFailure(entry, entrySource).getSourceLocation();
+        assertThat(location).isNotNull();
+        assertThat(entrySource.substring(location.offset(), location.endOffset())).isEqualTo("missing");
+        writeModule("dep-escaped.mjs", "export const other = 1;\n");
+        String escapedSource = "import { \\u006dissing } from './dep-escaped.mjs';\n";
+        Path escapedEntry = writeModule("main-escaped.mjs", escapedSource);
+        location = moduleFailure(escapedEntry, escapedSource).getSourceLocation();
+        assertThat(location).isNotNull();
+        assertThat(escapedSource.substring(location.offset(), location.endOffset())).isEqualTo("\\u006dissing");
+    }
+
+    @Test
     public void testAMissingExportBehindAStarReExportRunsNothing() throws IOException {
         writeModule("star-leaf.mjs", "globalThis.dependencyBodyRan = true;\nexport const other = 1;\n");
         writeModule("star-middle.mjs", "globalThis.dependencyBodyRan = true;\nexport * from './star-leaf.mjs';\n");

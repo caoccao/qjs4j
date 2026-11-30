@@ -150,40 +150,6 @@ public final class DtoaConverter {
     }
 
     /**
-     * Convert integer to string (optimized path).
-     */
-    public static String convertInt(int value) {
-        return Integer.toString(value);
-    }
-
-    /**
-     * Convert integer to string with specified radix (2-36).
-     */
-    public static String convertIntRadix(int value, int radix) {
-        if (radix < 2 || radix > 36) {
-            throw new JSRangeErrorException("radix must be between 2 and 36");
-        }
-        return Integer.toString(value, radix);
-    }
-
-    /**
-     * Convert long to string (optimized path).
-     */
-    public static String convertLong(long value) {
-        return Long.toString(value);
-    }
-
-    /**
-     * Convert long to string with specified radix (2-36).
-     */
-    public static String convertLongRadix(long value, int radix) {
-        if (radix < 2 || radix > 36) {
-            throw new JSRangeErrorException("radix must be between 2 and 36");
-        }
-        return Long.toString(value, radix);
-    }
-
-    /**
      * Convert a double to string with specified radix (2-36). Uses QuickJS-compatible dtoa algorithm for exact
      * JavaScript compatibility.
      *

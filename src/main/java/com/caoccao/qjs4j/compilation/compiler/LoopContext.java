@@ -37,6 +37,8 @@ final class LoopContext {
     boolean isSwitchStatement;
     final String label;
     final int startOffset;
+    /** When the loop was entered among the function's unwind boundaries; see {@link UnwindOrder}. */
+    int unwindOrdinal;
 
     LoopContext(int startOffset, int breakTargetScopeDepth, int continueTargetScopeDepth) {
         this(startOffset, breakTargetScopeDepth, continueTargetScopeDepth, null);

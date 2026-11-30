@@ -182,6 +182,40 @@ public class RegExpLegacyStaticsTest extends BaseJavetTest {
     }
 
     @Test
+    public void testTheContextsAreBuiltOnReadAndFollowTheLatestMatch() {
+        // The contexts are computed on first read from the last match's subject and offsets. A
+        // later match replaces them; reading them twice answers the same strings.
+        assertStringWithJavet("""
+                'xaxbxc'.replace(/x/g, '-');
+                [RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext, RegExp.leftContext, RegExp.rightContext]
+                    .join('|')""", """
+                /b/.exec('abc');
+                const first = RegExp.leftContext + RegExp.rightContext;
+                /y/.exec('xyz');
+                [first, RegExp.leftContext, RegExp.rightContext].join('|')""", """
+                const parts = 'a1b2c3'.split(/\\d/);
+                [parts.join(','), RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext].join('|')""");
+
+        RegExpLegacyStatics statics = new RegExpLegacyStatics();
+        statics.update("abc", new String[]{"b"}, new int[][]{{1, 2}}, 0);
+        assertThat(statics.getLeftContext()).isEqualTo("a");
+        assertThat(statics.getRightContext()).isEqualTo("c");
+        statics.update("wxyz", new String[]{"x"}, new int[][]{{1, 2}}, 0);
+        assertThat(statics.getRightContext()).isEqualTo("yz");
+        assertThat(statics.getLeftContext()).isEqualTo("w");
+        assertThat(statics.getLeftContext()).isSameAs(statics.getLeftContext());
+    }
+
+    @Test
+    public void testTheContextsDoNotFollowAnAssignedInput() {
+        // RegExp.input is its own value: assigning it leaves the contexts of the last match alone.
+        assertStringWithJavet("""
+                /b/.exec('abc');
+                RegExp.input = 'zzzzzz';
+                [RegExp.input, RegExp.leftContext, RegExp.rightContext, RegExp.lastMatch].join('|')""");
+    }
+
+    @Test
     public void testTheSubjectIsRecordedAndCanBeSetOnItsOwn() {
         assertStringWithJavet("""
                 /b/.exec('abc');

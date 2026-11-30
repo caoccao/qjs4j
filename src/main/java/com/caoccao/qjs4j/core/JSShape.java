@@ -43,6 +43,11 @@ public final class JSShape {
     private static final int INITIAL_CAPACITY = 4;
     private int deletedPropCount;
     private PropertyDescriptor[] descriptors;
+    /**
+     * How many live properties have an array-index key. The array fast paths ask whether an object has any indexed
+     * property at all, and this answers it without a scan.
+     */
+    private int indexPropertyCount;
     // Single-entry lookup memo. Deliberately unsynchronised: a JSContext is confined to one thread
     // (see JSRuntime's threading contract), and concurrent readers of the same object would observe
     // a torn key/offset/version triple. Do not "fix" this with volatile — fix the caller.
@@ -69,23 +74,6 @@ public final class JSShape {
     }
 
     /**
-     * Create a shape by copying from another shape.
-     */
-    private JSShape(JSShape other) {
-        this.propertyKeys = other.propertyKeys.clone();
-        this.descriptors = other.descriptors.clone();
-        this.propertyCount = other.propertyCount;
-        this.deletedPropCount = other.deletedPropCount;
-        this.shapeVersion = other.shapeVersion;
-        this.lastLookupShapeVersion = -1;
-        this.lastLookupOffset = -1;
-        this.lastLookupIndexKey = null;
-        if (other.propertyIndex != null) {
-            this.propertyIndex = new HashMap<>(other.propertyIndex);
-        }
-    }
-
-    /**
      * Create a shape with pre-defined properties in bulk. Avoids the O(N²) cost of calling addProperty repeatedly on a
      * fresh shape.
      */
@@ -98,6 +86,11 @@ public final class JSShape {
         this.lastLookupShapeVersion = -1;
         this.lastLookupOffset = -1;
         this.lastLookupIndexKey = null;
+        for (PropertyKey key : keys) {
+            if (key.toArrayIndex() >= 0) {
+                indexPropertyCount++;
+            }
+        }
         if (propertyCount > INDEX_THRESHOLD) {
             buildIndex();
         }
@@ -119,6 +112,9 @@ public final class JSShape {
         ensureCapacity(newPropertyCount);
         propertyKeys[propertyCount] = key;
         descriptors[propertyCount] = descriptor;
+        if (key.toArrayIndex() >= 0) {
+            indexPropertyCount++;
+        }
         if (propertyIndex != null) {
             propertyIndex.put(key.getValue(), propertyCount);
         }
@@ -130,6 +126,7 @@ public final class JSShape {
     }
 
     private void buildIndex() {
+        // Sized so the default load factor of 0.75 never makes the map rehash while it is being filled.
         propertyIndex = new HashMap<>(propertyCount * 4 / 3 + 1);
         for (int i = 0; i < propertyCount; i++) {
             if (propertyKeys[i] != null) {
@@ -171,13 +168,6 @@ public final class JSShape {
         } else {
             propertyIndex = null;
         }
-    }
-
-    /**
-     * Create a copy of this shape.
-     */
-    public JSShape copy() {
-        return new JSShape(this);
     }
 
     private void ensureCapacity(int requiredCapacity) {
@@ -234,19 +224,6 @@ public final class JSShape {
             return null;
         }
         return descriptors[offset];
-    }
-
-    /**
-     * Get all property descriptors in this shape (excluding deleted).
-     */
-    public PropertyDescriptor[] getDescriptors() {
-        List<PropertyDescriptor> result = new ArrayList<>(propertyCount - deletedPropCount);
-        for (int i = 0; i < propertyCount; i++) {
-            if (propertyKeys[i] != null) {
-                result.add(descriptors[i]);
-            }
-        }
-        return result.toArray(new PropertyDescriptor[0]);
     }
 
     /**
@@ -326,6 +303,15 @@ public final class JSShape {
     }
 
     /**
+     * Whether any live property of this shape has an array-index key.
+     *
+     * @return true when at least one property key is an array index
+     */
+    public boolean hasIndexProperties() {
+        return indexPropertyCount > 0;
+    }
+
+    /**
      * Check if this shape has a property (not deleted).
      */
     public boolean hasProperty(PropertyKey key) {
@@ -358,6 +344,9 @@ public final class JSShape {
         }
 
         // Mark as deleted (QuickJS sets atom to JS_ATOM_NULL)
+        if (propertyKeys[offset].toArrayIndex() >= 0) {
+            indexPropertyCount--;
+        }
         propertyKeys[offset] = null;
         descriptors[offset] = null;
         deletedPropCount++;

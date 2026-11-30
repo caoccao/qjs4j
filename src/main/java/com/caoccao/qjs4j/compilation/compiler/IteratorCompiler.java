@@ -53,17 +53,6 @@ final class IteratorCompiler {
      * when labeled break/continue crosses for-of loop boundaries, to properly close inner iterators whose cleanup code
      * would otherwise be skipped. Following QuickJS close_scopes pattern for iterator cleanup.
      */
-    static void emitIteratorCloseForLoopsUntil(CompilerContext compilerContext, LoopContext target) {
-        for (LoopContext loopCtx : compilerContext.loopManager) {
-            if (loopCtx == target) {
-                break;
-            }
-            if (loopCtx.hasIterator) {
-                emitLoopIteratorClose(compilerContext, loopCtx);
-            }
-        }
-    }
-
     static void emitIteratorCloseUnlessDone(CompilerContext compilerContext, int doneLocal) {
         BytecodeEmitter emitter = compilerContext.emitter;
         emitter.emitGetLocal(doneLocal);

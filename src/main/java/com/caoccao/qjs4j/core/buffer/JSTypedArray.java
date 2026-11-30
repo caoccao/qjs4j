@@ -146,9 +146,6 @@ public sealed abstract class JSTypedArray extends JSObject
         }
     }
 
-    /**
-     * Create a raw view of this array's concrete type on the same buffer.
-     */
     /** Snapshot raw data for overlapping set operations without invoking guest constructors. */
     public final JSTypedArray copyStorage() {
         JSArrayBuffer copy = context.createJSArrayBuffer(getByteLength());

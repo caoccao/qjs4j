@@ -16,12 +16,13 @@
 
 package com.caoccao.qjs4j.vm;
 
-import java.util.stream.Stream;
+import java.util.Arrays;
 
 /**
- * Enumeration of all JavaScript bytecode opcodes. Total: 244 opcodes (0-177 main, 178-243 SHORT_OPCODES).
+ * Enumeration of all JavaScript bytecode opcodes: the main set followed by the SHORT_OPCODES forms. Each code is one
+ * byte of bytecode.
  * <p>
- * Opcode numbering matches QuickJS (quickjs-opcode.h). Right-side comments show the QuickJS definition summary.
+ * Opcode numbering matches QuickJS (quickjs-opcode.h). Each constant's Javadoc shows its QuickJS stack effect.
  */
 public enum Opcode {
     /** a b -> a+b */
@@ -127,13 +128,13 @@ public enum Opcode {
     /** -> val (get argument by u16 index) */
     GET_ARG(88, 3, 0, 1, BindingOpcodes::handleGetArg),
     /** -> val (get argument 0) */
-    GET_ARG0(207, 1, 0, 1, BindingOpcodes::handleGetArg),
+    GET_ARG0(207, 1, 0, 1, (op, ctx) -> BindingOpcodes.getArgument(ctx, 0, 1)),
     /** -> val (get argument 1) */
-    GET_ARG1(208, 1, 0, 1, BindingOpcodes::handleGetArg),
+    GET_ARG1(208, 1, 0, 1, (op, ctx) -> BindingOpcodes.getArgument(ctx, 1, 1)),
     /** -> val (get argument 2) */
-    GET_ARG2(209, 1, 0, 1, BindingOpcodes::handleGetArg),
+    GET_ARG2(209, 1, 0, 1, (op, ctx) -> BindingOpcodes.getArgument(ctx, 2, 1)),
     /** -> val (get argument 3) */
-    GET_ARG3(210, 1, 0, 1, BindingOpcodes::handleGetArg),
+    GET_ARG3(210, 1, 0, 1, (op, ctx) -> BindingOpcodes.getArgument(ctx, 3, 1)),
     /** obj prop -> val (get computed property) */
     GET_ARRAY_EL(67, 1, 2, 1, PropertyOpcodes::handleGetArrayEl),
     /** obj prop -> obj val (get computed, keep object) */
@@ -153,15 +154,15 @@ public enum Opcode {
     /** -> val (get local this, throw if uninitialized) */
     GET_LOC_CHECKTHIS(99, 3, 0, 1, BindingOpcodes::handleGetLocCheck),
     /** -> val (get local 0) */
-    GET_LOC0(195, 1, 0, 1, BindingOpcodes::handleGetLoc),
+    GET_LOC0(195, 1, 0, 1, (op, ctx) -> BindingOpcodes.getLocal(ctx, 0)),
     /** -> val (get local 1) */
-    GET_LOC1(196, 1, 0, 1, BindingOpcodes::handleGetLoc),
+    GET_LOC1(196, 1, 0, 1, (op, ctx) -> BindingOpcodes.getLocal(ctx, 1)),
     /** -> val (get local 2) */
-    GET_LOC2(197, 1, 0, 1, BindingOpcodes::handleGetLoc),
+    GET_LOC2(197, 1, 0, 1, (op, ctx) -> BindingOpcodes.getLocal(ctx, 2)),
     /** -> val (get local 3) */
-    GET_LOC3(198, 1, 0, 1, BindingOpcodes::handleGetLoc),
+    GET_LOC3(198, 1, 0, 1, (op, ctx) -> BindingOpcodes.getLocal(ctx, 3)),
     /** -> val (get local, u8 index) */
-    GET_LOC8(192, 2, 0, 1, BindingOpcodes::handleGetLoc),
+    GET_LOC8(192, 2, 0, 1, BindingOpcodes::handleGetLoc8),
     /** obj prop -> value */
     GET_PRIVATE_FIELD(64, 1, 2, 1, ClassPropertyOpcodes::handlePrivateField),
     /** obj prop -> obj prop val (get reference value) */
@@ -301,21 +302,21 @@ public enum Opcode {
     /** push private symbol from atom -> sym */
     PRIVATE_SYMBOL(5, 5, 0, 1, ClassPropertyOpcodes::handlePrivateSymbol),
     /** -> 0 (push integer 0) */
-    PUSH_0(179, 1, 0, 1, OpcodeHandler::pushSmallInteger),
+    PUSH_0(179, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, 0)),
     /** -> 1 (push integer 1) */
-    PUSH_1(180, 1, 0, 1, OpcodeHandler::pushSmallInteger),
+    PUSH_1(180, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, 1)),
     /** -> 2 (push integer 2) */
-    PUSH_2(181, 1, 0, 1, OpcodeHandler::pushSmallInteger),
+    PUSH_2(181, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, 2)),
     /** -> 3 (push integer 3) */
-    PUSH_3(182, 1, 0, 1, OpcodeHandler::pushSmallInteger),
+    PUSH_3(182, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, 3)),
     /** -> 4 (push integer 4) */
-    PUSH_4(183, 1, 0, 1, OpcodeHandler::pushSmallInteger),
+    PUSH_4(183, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, 4)),
     /** -> 5 (push integer 5) */
-    PUSH_5(184, 1, 0, 1, OpcodeHandler::pushSmallInteger),
+    PUSH_5(184, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, 5)),
     /** -> 6 (push integer 6) */
-    PUSH_6(185, 1, 0, 1, OpcodeHandler::pushSmallInteger),
+    PUSH_6(185, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, 6)),
     /** -> 7 (push integer 7) */
-    PUSH_7(186, 1, 0, 1, OpcodeHandler::pushSmallInteger),
+    PUSH_7(186, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, 7)),
     /** push atom as string value -> val */
     PUSH_ATOM_VALUE(4, 5, 0, 1, OpcodeHandler::handlePushAtomValue),
     /** push BigInt from i32 immediate -> bigint */
@@ -336,7 +337,7 @@ public enum Opcode {
     PUSH_I8(187, 2, 0, 1, OpcodeHandler::pushCompactInteger),
     // SHORT_OPCODES — compact 1-2 byte variants of common operations
     /** -> -1 (push integer -1) */
-    PUSH_MINUS1(178, 1, 0, 1, OpcodeHandler::pushSmallInteger),
+    PUSH_MINUS1(178, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, -1)),
     /** push this value -> this (only at function start) */
     PUSH_THIS(8, 1, 0, 1, OpcodeHandler::handlePushThis),
     /** push true -> true */
@@ -362,15 +363,15 @@ public enum Opcode {
     /** val -> (put local, initialize if needed) */
     PUT_LOC_CHECK_INIT(98, 3, 1, 0, BindingOpcodes::handlePutLocCheckInit),
     /** val -> (put local 0) */
-    PUT_LOC0(199, 1, 1, 0, BindingOpcodes::handlePutLoc),
+    PUT_LOC0(199, 1, 1, 0, (op, ctx) -> BindingOpcodes.putLocal(ctx, 0)),
     /** val -> (put local 1) */
-    PUT_LOC1(200, 1, 1, 0, BindingOpcodes::handlePutLoc),
+    PUT_LOC1(200, 1, 1, 0, (op, ctx) -> BindingOpcodes.putLocal(ctx, 1)),
     /** val -> (put local 2) */
-    PUT_LOC2(201, 1, 1, 0, BindingOpcodes::handlePutLoc),
+    PUT_LOC2(201, 1, 1, 0, (op, ctx) -> BindingOpcodes.putLocal(ctx, 2)),
     /** val -> (put local 3) */
-    PUT_LOC3(202, 1, 1, 0, BindingOpcodes::handlePutLoc),
+    PUT_LOC3(202, 1, 1, 0, (op, ctx) -> BindingOpcodes.putLocal(ctx, 3)),
     /** val -> (put local, u8 index) */
-    PUT_LOC8(193, 2, 1, 0, BindingOpcodes::handlePutLoc),
+    PUT_LOC8(193, 2, 1, 0, BindingOpcodes::handlePutLoc8),
     /** obj value prop -> */
     PUT_PRIVATE_FIELD(65, 1, 3, 0, ClassPropertyOpcodes::handlePrivateField),
     /** obj prop val -> (put reference value) */
@@ -437,15 +438,15 @@ public enum Opcode {
     /** mark local as uninitialized (TDZ) */
     SET_LOC_UNINITIALIZED(94, 3, 0, 0, BindingOpcodes::handleSetLocUninitialized),
     /** val -> val (set local 0) */
-    SET_LOC0(203, 1, 1, 1, BindingOpcodes::handleSetLoc),
+    SET_LOC0(203, 1, 1, 1, (op, ctx) -> BindingOpcodes.setLocal(ctx, 0)),
     /** val -> val (set local 1) */
-    SET_LOC1(204, 1, 1, 1, BindingOpcodes::handleSetLoc),
+    SET_LOC1(204, 1, 1, 1, (op, ctx) -> BindingOpcodes.setLocal(ctx, 1)),
     /** val -> val (set local 2) */
-    SET_LOC2(205, 1, 1, 1, BindingOpcodes::handleSetLoc),
+    SET_LOC2(205, 1, 1, 1, (op, ctx) -> BindingOpcodes.setLocal(ctx, 2)),
     /** val -> val (set local 3) */
-    SET_LOC3(206, 1, 1, 1, BindingOpcodes::handleSetLoc),
+    SET_LOC3(206, 1, 1, 1, (op, ctx) -> BindingOpcodes.setLocal(ctx, 3)),
     /** val -> val (set local, u8 index) */
-    SET_LOC8(194, 2, 1, 1, BindingOpcodes::handleSetLoc),
+    SET_LOC8(194, 2, 1, 1, BindingOpcodes::handleSetLoc8),
     /** func -> func (set function name by atom) */
     SET_NAME(74, 5, 1, 1, ClassOpcodes::handleSetName),
     /** name func -> name func (set computed function name) */
@@ -515,12 +516,17 @@ public enum Opcode {
     /** val -> sent_val resume_kind (delegate to iterable) */
     YIELD_STAR(135, 1, 1, 2, GeneratorOpcodes::handleYieldStar);
 
-    // Total: 244 opcodes
-
-    private static final Opcode[] opcodes = new Opcode[244]; // Use fixed size to accommodate all opcode numbers
+    /**
+     * The opcode of every byte value, {@link #INVALID} where no opcode has that code. 256 entries, so that indexing it
+     * with an unsigned byte needs no bounds check.
+     */
+    private static final Opcode[] OPCODES = new Opcode[256];
 
     static {
-        Stream.of(values()).forEach(opcode -> opcodes[opcode.code] = opcode);
+        Arrays.fill(OPCODES, INVALID);
+        for (Opcode opcode : values()) {
+            OPCODES[opcode.code] = opcode;
+        }
     }
 
     private final int code;
@@ -557,9 +563,20 @@ public enum Opcode {
         return size;
     }
 
+    /**
+     * The opcode an instruction byte encodes.
+     *
+     * @param instruction
+     *            the instruction's first byte
+     * @return the opcode, or {@link #INVALID}
+     */
+    public static Opcode decode(byte instruction) {
+        return OPCODES[instruction & 0xFF];
+    }
+
     public static Opcode fromInt(int code) {
-        if (code >= 0 && code < opcodes.length) {
-            return opcodes[code];
+        if (code >= 0 && code < OPCODES.length) {
+            return OPCODES[code];
         }
         return INVALID;
     }

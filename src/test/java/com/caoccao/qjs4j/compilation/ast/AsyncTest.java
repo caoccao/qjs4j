@@ -104,6 +104,22 @@ public class AsyncTest extends BaseJavetTest {
     }
 
     @Test
+    void testAsyncDisposeAwaitsTheReturnResult() {
+        // %AsyncIteratorPrototype%[@@asyncDispose] resolves what return() gives; a PromiseResolve that throws rejects.
+        assertStringWithJavet(
+                """
+                        (async () => {
+                          const proto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {}).prototype));
+                          const p = Promise.resolve(1);
+                          Object.defineProperty(p, 'constructor', { get() { throw new Error('constructor'); } });
+                          const out = [];
+                          try { await proto[Symbol.asyncDispose].call({ return() { return p; } }); } catch (e) { out.push(e.message); }
+                          out.push(String(await proto[Symbol.asyncDispose].call({ return() { return { then(r) { r(5); } }; } })));
+                          return out.join();
+                        })()""");
+    }
+
+    @Test
     void testAsyncEscapedNotKeyword() {
         // ES2024 12.7.1: `async` with Unicode escapes is an identifier, not a keyword.
         assertErrorWithJavet("\\u0061sync function f(){}");
@@ -209,6 +225,67 @@ public class AsyncTest extends BaseJavetTest {
     @Test
     void testAsyncUnicodeEscapeIdentifierUsage() {
         assertStringWithJavet("var async = 42; \\u0061sync.toString()");
+    }
+
+    @Test
+    void testAwaitAdoptsAPromiseSubclassThroughItsThen() {
+        // PromiseResolve uses a promise as it is only when its constructor is the intrinsic Promise; a subclass's own
+        // `then` decides what await, return() and the async iteration of a sync iterable see.
+        assertStringWithJavet("""
+                class P extends Promise { then(resolve) { resolve(12); } }
+                (async () => {
+                  const p = P.resolve(1);
+                  const g = (async function* () {})();
+                  const r0 = (await g.return(p)).value;
+                  const g2 = (async function* () { yield 1; })();
+                  await g2.next();
+                  const r1 = (await g2.return(p)).value;
+                  const g3 = (async function* () { try { yield 1; } finally { } })();
+                  await g3.next();
+                  const r3 = (await g3.return(p)).value;
+                  const out = [];
+                  for await (const x of [p]) out.push(x);
+                  const g4 = (async function* () { yield* [p]; })();
+                  const r4 = (await g4.next()).value;
+                  return [await p, r0, r1, r3, out, r4].join();
+                })()""", """
+                (async () => {
+                  let reads = 0;
+                  const p = Promise.resolve(7);
+                  Object.defineProperty(p, 'constructor', { get() { reads++; return Promise; } });
+                  const q = Promise.resolve(8);
+                  Object.defineProperty(q, 'constructor', { get() { throw new Error('ctor'); } });
+                  let thrown;
+                  try { await q; } catch (e) { thrown = e.message; }
+                  return [await p, reads, thrown].join();
+                })()""");
+        // An intrinsic promise is still waited on as it is, in the same number of jobs.
+        assertStringWithJavet("""
+                (async () => {
+                  let tick = 0; const log = [];
+                  function clock() { if (++tick < 30) Promise.resolve().then(clock); }
+                  Promise.resolve().then(clock);
+                  await Promise.resolve(1); log.push('a' + tick);
+                  await 2; log.push('b' + tick);
+                  const g = (async function* () { yield 1; })();
+                  await g.next(); log.push('c' + tick);
+                  await g.return(Promise.resolve(3)); log.push('d' + tick);
+                  for await (const x of [Promise.resolve(4)]) log.push('e' + tick);
+                  const proto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {}).prototype));
+                  await proto[Symbol.asyncDispose].call({ return() { return Promise.resolve(1); } });
+                  log.push('f' + tick);
+                  return log.join();
+                })()""");
+    }
+
+    @Test
+    void testAwaitAfterFor() {
+        // An escaped await after `for` is read as the keyword it spells; outside an async function the keyword is
+        // reserved.
+        assertErrorWithJavet("async function f(){ for \\u0061wait (x of []) {} }", "for \\u0061wait (x of []) {}",
+                "function f(){ for \\u0061wait (x of []) {} }", "for await (x of []) {}",
+                "function f(){ for await (x of []) {} }");
+        assertBooleanWithJavet("async function f(){ for await (x of []) {} } typeof f === 'function'");
     }
 
     @Test
@@ -342,6 +419,40 @@ public class AsyncTest extends BaseJavetTest {
                 const p1 = task1();
                 const p2 = task2();
                 Promise.all([p1, p2, results]);""");
+    }
+
+    @Test
+    void testForAwaitOfASyncIterableRunsNoInheritedSetter() {
+        // The wrapper a loop puts around a sync iterator is internal: starting the loop or a yield* over one runs no
+        // setter script installed for `return` or `throw`, and one that would throw changes nothing.
+        assertStringWithJavet("""
+                (async () => {
+                  const events = [];
+                  for (const name of ['return', 'throw']) {
+                    Object.defineProperty(Object.prototype, name, { configurable: true,
+                      set(fn) { events.push('setter ' + name + ' ' + typeof fn); } });
+                  }
+                  try {
+                    for await (const x of [1]) events.push('got ' + x);
+                    for await (const x of [2]) { events.push('got ' + x); break; }
+                    const g = (async function* () { yield* [3]; })();
+                    events.push('delegated ' + (await g.next()).value);
+                    events.push('returned ' + (await g.return(4)).value);
+                  } finally {
+                    delete Object.prototype.return;
+                    delete Object.prototype.throw;
+                  }
+                  return events.join();
+                })()""", """
+                (async () => {
+                  const events = [];
+                  Object.defineProperty(Object.prototype, 'throw', { configurable: true,
+                    set(fn) { throw new Error('setter ran'); } });
+                  try { for await (const x of [1]) events.push('got ' + x); }
+                  catch (e) { events.push(e.message); }
+                  finally { delete Object.prototype.throw; }
+                  return events.join();
+                })()""");
     }
 
     @Test

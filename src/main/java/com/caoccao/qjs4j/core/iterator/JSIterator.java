@@ -26,11 +26,17 @@ import com.caoccao.qjs4j.core.collection.JSSet;
  * An iterator is an object that implements the iterator protocol by having a next() method that returns an object with
  * two properties: value and done.
  */
-public class JSIterator extends JSObject {
+public final class JSIterator extends JSObject {
     public static final String NAME = "Iterator";
     private final JSContext context;
     private boolean exhausted;
     private final IteratorFunction iteratorFunction;
+    /**
+     * The iterator's kind, the {@code Symbol.toStringTag} it was created with ("Array Iterator", "Map Iterator", …), or
+     * null for a generic one. Its prototype's {@code next} steps only an iterator of the same kind, whatever the
+     * JavaScript properties of either say.
+     */
+    private final String toStringTag;
 
     /**
      * Create an iterator with the given iteration logic.
@@ -53,6 +59,7 @@ public class JSIterator extends JSObject {
         super(context);
         this.context = context;
         this.iteratorFunction = iteratorFunction;
+        this.toStringTag = toStringTag;
         this.exhausted = false;
 
         // Use shared iterator-type-specific prototype if available
@@ -84,18 +91,37 @@ public class JSIterator extends JSObject {
     }
 
     /**
+     * The kind this iterator was created with: its {@code Symbol.toStringTag}, or null for a generic iterator.
+     *
+     * @return the tag, such as "Set Iterator"
+     */
+    public String getToStringTag() {
+        return toStringTag;
+    }
+
+    /**
      * Get the next value in the iteration. Returns an object with 'value' and 'done' properties.
      */
     public JSObject next() {
-        if (exhausted) {
-            return IteratorResult.done(context).toObject();
-        }
+        return step().toObject();
+    }
 
+    /**
+     * Advance the iteration without building the {@code {value, done}} result object: what {@link #next()} does before
+     * wrapping the answer. A {@code for...of} over an engine iterator whose {@code next} is the intrinsic one steps
+     * through here.
+     *
+     * @return the step's value and done flag
+     */
+    public IteratorResult step() {
+        if (exhausted) {
+            return IteratorResult.done(context);
+        }
         IteratorResult result = iteratorFunction.next();
         if (result.done) {
             exhausted = true;
         }
-        return result.toObject();
+        return result;
     }
 
     @Override

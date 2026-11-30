@@ -58,26 +58,6 @@ final class IntlNumberFormatBuiltins {
         }
     }
 
-    private static String commonLeadingNonNumericPrefix(String start, String end) {
-        int limit = Math.min(start.length(), end.length());
-        int i = 0;
-        while (i < limit) {
-            char a = start.charAt(i);
-            char b = end.charAt(i);
-            if (a != b) {
-                break;
-            }
-            if (Character.isDigit(a) || a == '.' || a == ',' || a == '-') {
-                break;
-            }
-            i++;
-        }
-        if (i <= 0) {
-            return "";
-        }
-        return start.substring(0, i);
-    }
-
     static JSValue createNumberFormat(JSContext context, JSObject prototype, JSValue[] args) {
         try {
             IntlFormatOptions.ConstructorLocale constructor = IntlFormatOptions.ConstructorLocale.resolve(context,

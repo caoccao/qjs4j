@@ -45,7 +45,7 @@ final class TaggedTemplateExpressionCompiler {
             // We need to preserve obj as the 'this' value: Stack: -> receiver function
             CallExpressionCompiler.emitMemberCalleeWithReceiver(compilerContext, memberExpr, false);
 
-            // SWAP converts obj/func to func/obj for internalHandleCall and locks property chain
+            // SWAP converts obj/func to func/obj for CallOpcodes.call and locks property chain
             emitter.emitOpcode(Opcode.SWAP);
         } else {
             // Regular function call: func`template`
@@ -82,8 +82,9 @@ final class TaggedTemplateExpressionCompiler {
         List<String> rawQuasis = template.getRawQuasis();
         int segmentCount = rawQuasis.size();
 
-        JSArray templateObject = new JSArray(compilerContext.context);
-        JSArray rawArray = new JSArray(compilerContext.context);
+        JSContext realm = compilerContext.requireRealm("A tagged template's strings array", template);
+        JSArray templateObject = new JSArray(realm);
+        JSArray rawArray = new JSArray(realm);
 
         for (int i = 0; i < segmentCount; i++) {
             JSString rawValue = new JSString(rawQuasis.get(i));

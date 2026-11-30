@@ -28,6 +28,9 @@ final class SortOperations {
     private SortOperations() {
     }
 
+    /**
+     * SortCompare with a comparator: undefined last, everything else by the comparator.
+     */
     static int compareArrayElements(JSContext context, JSValue comparator, JSValue left, JSValue right) {
         if (left instanceof JSUndefined) {
             return right instanceof JSUndefined ? 0 : 1;
@@ -35,15 +38,7 @@ final class SortOperations {
         if (right instanceof JSUndefined) {
             return -1;
         }
-        if (!(comparator instanceof JSUndefined)) {
-            return compareWithCallback(context, comparator, left, right);
-        }
-        String leftString = JSTypeConversions.toJavaString(context, left);
-        if (context.hasPendingException()) {
-            return 0;
-        }
-        String rightString = JSTypeConversions.toJavaString(context, right);
-        return leftString.compareTo(rightString);
+        return compareWithCallback(context, comparator, left, right);
     }
 
     /**
@@ -173,7 +168,10 @@ final class SortOperations {
 
         // Phase 2: Sort only the defined, present elements.
         JSValue[] sorted = sortableElements.toArray(JSValue[]::new);
-        if (!stableSort(context, sorted, (a, b) -> compareArrayElements(context, compareFunction, a, b))) {
+        boolean completed = compareFunction instanceof JSUndefined
+                ? sortInDefaultOrder(context, sorted)
+                : stableSort(context, sorted, (a, b) -> compareArrayElements(context, compareFunction, a, b));
+        if (!completed) {
             return context.getPendingException();
         }
         if (copy) {
@@ -189,6 +187,9 @@ final class SortOperations {
         }
 
         // Phase 3: Write back sorted elements, then undefined values, then delete holes.
+        if (obj instanceof JSArray array && array.writeSortedDense(length, sorted, undefinedCount)) {
+            return obj;
+        }
         long writeIndex = 0;
 
         // Write sorted elements
@@ -251,6 +252,31 @@ final class SortOperations {
         return target;
     }
 
+    /**
+     * Sort in the default order, SortCompare without a comparator: undefined last, everything else by {@code ToString}.
+     * <p>
+     * A primitive other than a symbol is converted once, before sorting, rather than twice per comparison: its
+     * {@code ToString} runs no script and cannot fail, so doing it early is unobservable. Converting per comparison ran
+     * the number-to-string conversion 2.6 million times to sort 80,000 numbers. An object is still converted at every
+     * comparison, as V8 does, because its {@code toString} can be observed; so is a symbol, whose conversion throws.
+     */
+    private static boolean sortInDefaultOrder(JSContext context, JSValue[] values) {
+        SortEntry[] entries = new SortEntry[values.length];
+        for (int i = 0; i < values.length; i++) {
+            JSValue value = values[i];
+            boolean convertEachTime = value instanceof JSObject || value instanceof JSSymbol
+                    || value instanceof JSUndefined;
+            entries[i] = new SortEntry(value, convertEachTime ? null : JSTypeConversions.toJavaString(context, value));
+        }
+        if (!stableSort(context, entries, (left, right) -> left.compareTo(context, right))) {
+            return false;
+        }
+        for (int i = 0; i < values.length; i++) {
+            values[i] = entries[i].value();
+        }
+        return true;
+    }
+
     static JSValue sortTypedArray(JSContext context, JSTypedArray typedArray, JSTypedArray target, long length,
             JSValue compareArg) {
         // The default numeric ordering is exactly Java's primitive double ordering: NaN values
@@ -277,13 +303,13 @@ final class SortOperations {
     }
 
     /** Bottom-up merge sort: bounded progress even when the comparison relation is inconsistent. */
-    static boolean stableSort(JSContext context, JSValue[] values, Comparator<JSValue> comparator) {
+    static <T> boolean stableSort(JSContext context, T[] values, Comparator<T> comparator) {
         int length = values.length;
         if (length < 2) {
             return true;
         }
-        JSValue[] source = values;
-        JSValue[] destination = new JSValue[length];
+        T[] source = values;
+        T[] destination = values.clone();
         for (long width = 1; width < length; width *= 2) {
             for (long start = 0; start < length; start += width * 2) {
                 int left = (int) start;
@@ -302,7 +328,7 @@ final class SortOperations {
                     destination[output] = takeLeft ? source[left++] : source[right++];
                 }
             }
-            JSValue[] temporary = source;
+            T[] temporary = source;
             source = destination;
             destination = temporary;
         }
@@ -310,5 +336,32 @@ final class SortOperations {
             System.arraycopy(source, 0, values, 0, length);
         }
         return true;
+    }
+
+    /**
+     * An element being sorted in the default order, with its string form when that was computed up front.
+     *
+     * @param value
+     *            the element
+     * @param string
+     *            its {@code ToString}, or null when it has to be converted at each comparison
+     */
+    private record SortEntry(JSValue value, String string) {
+        int compareTo(JSContext context, SortEntry other) {
+            if (value instanceof JSUndefined) {
+                return other.value instanceof JSUndefined ? 0 : 1;
+            }
+            if (other.value instanceof JSUndefined) {
+                return -1;
+            }
+            String leftString = string != null ? string : JSTypeConversions.toJavaString(context, value);
+            if (context.hasPendingException()) {
+                return 0;
+            }
+            String rightString = other.string != null
+                    ? other.string
+                    : JSTypeConversions.toJavaString(context, other.value);
+            return leftString.compareTo(rightString);
+        }
     }
 }

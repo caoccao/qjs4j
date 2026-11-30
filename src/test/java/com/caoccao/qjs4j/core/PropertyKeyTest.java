@@ -68,22 +68,6 @@ public class PropertyKeyTest {
     }
 
     @Test
-    public void testInternedAndNonInternedKeysAgree() {
-        // fromAtom is the only producer of a non-negative atom index. Deriving hashCode from it
-        // would break the equals/hashCode contract, because an interned key can equal a plain one.
-        PropertyKey interned = PropertyKey.fromAtom("length", 17);
-        PropertyKey plain = PropertyKey.fromString("length");
-        assertThat(interned).isEqualTo(plain);
-        assertThat(plain).isEqualTo(interned);
-        assertThat(interned.hashCode()).isEqualTo(plain.hashCode());
-
-        Set<PropertyKey> keys = new HashSet<>();
-        keys.add(interned);
-        keys.add(plain);
-        assertThat(keys).hasSize(1);
-    }
-
-    @Test
     public void testNonCanonicalNumericStringsAreNotIndexKeys() {
         // "00", "01" and "+1" are not canonical array indices, so they stay distinct properties.
         assertThat(PropertyKey.fromString("00")).isNotEqualTo(PropertyKey.fromIndex(0));
@@ -135,5 +119,11 @@ public class PropertyKeyTest {
         keys.add(PropertyKey.fromSymbol(first));
         keys.add(PropertyKey.fromSymbol(second));
         assertThat(keys).hasSize(2);
+    }
+
+    @Test
+    public void testToStringShowsThePropertyName() {
+        assertThat(PropertyKey.fromString("name")).hasToString("PropertyKey{name}");
+        assertThat(PropertyKey.fromIndex(7)).hasToString("PropertyKey{7}");
     }
 }

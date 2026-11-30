@@ -68,6 +68,8 @@ enum FunctionBodyCompiler {
         if (usingCatch >= 0) {
             int end = context.emitter.emitJump(Opcode.GOTO);
             context.emitter.patchJumpToHere(usingCatch);
+            // A generator's return() disposes the body's resources as it runs finally blocks.
+            context.emitter.markCatchAsFinally(usingCatch);
             UsingScopeCompiler.emitScopeUsingDisposalWithException(context, context.scopeManager.currentScope());
             context.emitter.patchJumpToHere(end);
         }

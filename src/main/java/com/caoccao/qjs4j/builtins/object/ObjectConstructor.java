@@ -95,7 +95,8 @@ public final class ObjectConstructor {
     public static JSValue call(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue newTarget = context.getConstructorNewTarget();
         if (newTarget != null) {
-            JSValue objectConstructor = context.getGlobalObject().get(PropertyKey.fromString(JSObject.NAME));
+            // The active function is the realm's %Object%, not whatever the global binding holds now.
+            JSValue objectConstructor = context.getIntrinsicGlobal(JSObject.NAME);
             if (newTarget != objectConstructor) {
                 JSObject newObject = new JSObject(context);
                 if (newTarget instanceof JSObject newTargetObject) {

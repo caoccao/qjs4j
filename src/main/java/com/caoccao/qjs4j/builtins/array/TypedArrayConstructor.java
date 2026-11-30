@@ -38,13 +38,13 @@ public final class TypedArrayConstructor {
         JSValue mapFnValue = JSValue.argumentOrUndefined(args, 1);
         JSValue thisArgValue = JSValue.argumentOrUndefined(args, 2);
 
-        // Validate mapfn
-        JSFunction mapFn = null;
+        // A callable proxy is a mapper too; anything else is named as V8 names a value it cannot call.
+        JSValue mapFn = null;
         if (!(mapFnValue instanceof JSUndefined)) {
-            if (!(mapFnValue instanceof JSFunction mapFnFunc)) {
-                return context.throwTypeError("TypedArray.from mapFn must be a function");
+            if (!JSTypeChecking.isCallable(mapFnValue)) {
+                return context.throwTypeError(JSCall.describeNonCallable(mapFnValue) + " is not a function");
             }
-            mapFn = mapFnFunc;
+            mapFn = mapFnValue;
         }
 
         JSObject source;
@@ -54,13 +54,13 @@ public final class TypedArrayConstructor {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
 
-        JSFunction iteratorFunction = ArrayFrom.iteratorMethod(context, itemsObject, PropertyKey.SYMBOL_ITERATOR,
+        JSValue iteratorFunction = ArrayFrom.iteratorMethod(context, itemsObject, PropertyKey.SYMBOL_ITERATOR,
                 itemsObject, "value is not iterable");
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
         if (iteratorFunction != null) {
-            JSValue iterator = iteratorFunction.call(context, items);
+            JSValue iterator = JSCall.call(context, iteratorFunction, items);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -111,17 +111,6 @@ public final class TypedArrayConstructor {
 
     public static JSValue getSpecies(JSContext context, JSValue thisArg, JSValue[] args) {
         return thisArg;
-    }
-
-    private static JSConstructorType getTypedArrayConstructorType(JSContext context, JSValue thisArg,
-            String methodName) {
-        if (thisArg instanceof JSObject jsObject) {
-            JSConstructorType constructorType = jsObject.getConstructorType();
-            if (constructorType != null && constructorType.name().startsWith("TYPED_ARRAY_")) {
-                return constructorType;
-            }
-        }
-        return context.rejectTypeError(methodName + " called on non-TypedArray constructor");
     }
 
     public static JSValue of(JSContext context, JSValue thisArg, JSValue[] args) {

@@ -246,6 +246,20 @@ public final class AtomicsObject implements AutoCloseable {
     }
 
     /**
+     * How many agents wait at an element now.
+     *
+     * @param typedArray
+     *            the shared Int32Array or BigInt64Array
+     * @param index
+     *            the element index
+     * @return the number of registered waiters
+     */
+    int getWaiterCount(JSTypedArray typedArray, long index) {
+        WaitList waitList = findWaitList(typedArray, index);
+        return waitList == null ? 0 : waitList.size();
+    }
+
+    /**
      * Atomics.isLockFree(size) ES2017 24.4.2 Returns whether operations on a given size are lock-free.
      * <p>
      * This is a capability query, so it has to report the path the engine actually took. {@link ByteArrayAtomics}
@@ -531,23 +545,12 @@ public final class AtomicsObject implements AutoCloseable {
     }
 
     /**
-     * The byte offset of an element within its stable storage page.
-     *
-     * @param typedArray
-     *            the view
-     * @param index
-     *            the element index
-     * @return the byte offset within the page
-     */
-
-    /**
      * An {@code Atomics.waitAsync} in flight, owned by the runtime whose script started it.
      * <p>
      * Registration is what lets {@link #cancelAsyncWaits(JSRuntime)} end an unbounded wait when its runtime closes.
      * Without it, {@code Atomics.waitAsync(i, 0, 0)} with no timeout held a daemon thread, a promise and that promise's
      * context for the life of the JVM, and closing the runtime changed nothing.
      */
-
     private static final class AsyncWaitRegistration {
         private final AtomicBoolean cancelled = new AtomicBoolean();
         private final WaitList.Waiter waiter;
@@ -637,20 +640,6 @@ public final class AtomicsObject implements AutoCloseable {
         }
 
         /**
-         * Whether nobody is waiting here any more.
-         *
-         * @return true when the queue is empty
-         */
-        boolean isEmpty() {
-            lock.lock();
-            try {
-                return waiters.isEmpty();
-            } finally {
-                lock.unlock();
-            }
-        }
-
-        /**
          * Wake the given number of waiters, oldest first.
          *
          * @param count
@@ -715,6 +704,21 @@ public final class AtomicsObject implements AutoCloseable {
                 }
                 retired = true;
                 removeFromLookup.run();
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        /**
+         * How many agents are registered to wait here. A registered waiter cannot miss a notification, so once this
+         * counts it, a notify reaches it.
+         *
+         * @return the number of waiters
+         */
+        int size() {
+            lock.lock();
+            try {
+                return waiters.size();
             } finally {
                 lock.unlock();
             }

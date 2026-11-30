@@ -41,7 +41,11 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     private CallExpression createCallExpression(Expression callee, List<Expression> arguments, boolean optional,
             SourceLocation location) {
         boolean partOfOptionalChain = optional || continuesOptionalChain(callee);
-        return new CallExpression(callee, arguments, optional, partOfOptionalChain, location);
+        CallExpression callExpression = new CallExpression(callee, arguments, optional, partOfOptionalChain, location);
+        if (callExpression.isDirectEvalCall()) {
+            parserContext.recordDirectEvalCall(location.offset());
+        }
+        return callExpression;
     }
 
     private MemberExpression createMemberExpression(Expression object, Expression property, boolean computed,
@@ -147,7 +151,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             if (tokens.match(TokenType.DOT) && tokens.nextIs(TokenType.IDENTIFIER)
                     && JSKeyword.TARGET.equals(tokens.next().value())) {
                 if (tokens.next().escaped()) {
-                    throw new JSSyntaxErrorException("Unexpected token IDENTIFIER");
+                    throw new JSSyntaxErrorException("'new.target' must not contain escaped characters");
                 }
                 if (parserContext.newTargetNesting == 0 && !parserContext.inClassFieldInitializer
                         && !parserContext.inClassStaticInit) {
@@ -343,7 +347,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 String name = tokens.current().value();
                 String fieldName = name.substring(1);
                 if (!parserContext.isPrivateNameAccessible(fieldName)) {
-                    throw new JSSyntaxErrorException("undefined private field '#" + fieldName + "'");
+                    throw ParserContext.undeclaredPrivateName(fieldName);
                 }
                 // A private name begins an expression only as the left operand of `in`, which the relational parser
                 // takes before it gets here: `(#x in o)` is a brand check, `(#x) in o` and `#x + 1` are errors.

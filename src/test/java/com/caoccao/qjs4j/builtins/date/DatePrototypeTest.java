@@ -198,6 +198,15 @@ public class DatePrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDateToTimeStringNamesTheZone() {
+        // The zone's name follows the offset, as in toString(), for a modern instant and one in the zone's local mean
+        // time; compared with V8 in the machine's time zone.
+        assertStringWithJavet("new Date(1800, 0, 1).toTimeString()", "new Date(2024, 6, 1, 12).toTimeString()",
+                "String(new Date(2024, 0, 1).toTimeString() === new Date(2024, 0, 1).toString().slice(16))",
+                "new Date(NaN).toTimeString()");
+    }
+
+    @Test
     public void testExtendedYearAndMillisecondPadding() {
         assertStringWithJavet("new Date('-000001-01-02T03:04:05.006Z').toISOString()",
                 "new Date('+010000-01-02T03:04:05.060Z').toUTCString()",

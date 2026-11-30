@@ -29,6 +29,12 @@ final class ArrayCopy {
         if (result == null) {
             return null;
         }
+        if (result instanceof JSArray resultArray && object instanceof JSArray sourceArray
+                && resultArray.defineDenseElementsFrom(sourceArray, start, count)) {
+            // Cannot fail: the fast path requires a writable length and no non-configurable element.
+            resultArray.setLength(count);
+            return result;
+        }
         for (long i = 0; i < count; i++) {
             context.checkExecutionInterrupt();
             JSValue element = ArrayLikeElements.getPresent(context, object, start + i);

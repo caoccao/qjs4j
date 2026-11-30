@@ -43,7 +43,7 @@ final class OrdinaryFunctionCompiler {
         Set<String> enclosingParameterScopeFunctionNames = FunctionExpressionCompiler
                 .inheritParameterScopeFunctionNameCapture(compilerContext, functionContext);
         FunctionExpressionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
-                node.getBody(), node.getFunctionParams().hasNonSimpleParameters());
+                functionContext.mayContainDirectEval, node.getFunctionParams());
 
         // Check for "use strict" directive early and update strict mode
         // This ensures nested functions inherit the correct strict mode
@@ -135,10 +135,13 @@ final class OrdinaryFunctionCompiler {
             }
         }
         boolean constructable = !forceNonConstructor && !node.isAsync() && !node.isGenerator();
-        JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.context, functionBytecode, functionName,
-                node.getFunctionParams().computeDefinedArgCount(), JSValue.NO_ARGS, null, constructable, node.isAsync(),
-                node.isGenerator(), false, functionContext.strictMode, functionSource, selfCaptureIndex);
+        JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.requireRealm("A function", node),
+                functionBytecode, functionName, node.getFunctionParams().computeDefinedArgCount(), JSValue.NO_ARGS,
+                null, constructable, node.isAsync(), node.isGenerator(), false, functionContext.strictMode,
+                functionSource, selfCaptureIndex);
         function.setHasParameterExpressions(node.getFunctionParams().hasNonSimpleParameters());
+        // Arrow functions created by this function capture its arguments object only when something can read it.
+        functionBytecode.setArgumentsReferenced(node.needsArguments());
         if (selfNameLocalIndex != null) {
             function.setSelfLocalIndex(selfNameLocalIndex);
         }

@@ -42,7 +42,10 @@ final class AsyncIteratorLoop {
     private JSValue accept(JSContext child, JSValue receiver, JSValue[] args) {
         JSValue result = JSValue.argumentOrUndefined(args, 0);
         if (!(result instanceof JSObject object)) {
-            completion.reject(new JSString("Iterator result is not an object"));
+            JSValue error = context.throwTypeError(
+                    "Iterator result " + JSAsyncIterator.describeIteratorResult(result) + " is not an object");
+            context.clearPendingException();
+            completion.reject(error);
         } else if (JSTypeChecking.isTruthy(object.get("done"))) {
             completion.fulfill(JSUndefined.INSTANCE);
         } else {

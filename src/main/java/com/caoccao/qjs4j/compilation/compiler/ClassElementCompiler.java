@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
@@ -103,6 +104,11 @@ final class ClassElementCompiler {
 
         // Enter function scope and add parameters as locals
         functionContext.enterFunctionScope(functionExpression.isAsync(), functionExpression.isGenerator());
+        // A method, as a function does, captures what a direct eval in it can name.
+        FunctionExpressionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
+                compilerContext.mayContainDirectEval
+                        && compilerContext.mayContainDirectEvalCall(functionExpression.getLocation()),
+                functionExpression.getFunctionParams());
 
         // Force-capture the class inner name binding so eval() inside
         // constructor/method body can resolve it at runtime.
@@ -134,6 +140,7 @@ final class ClassElementCompiler {
                 functionExpression.isAsync());
 
         Bytecode methodBytecode = functionContext.finishFunctionScope();
+        methodBytecode.setArgumentsReferenced(method.getValue().needsArguments());
 
         // Create JSBytecodeFunction for the method
         // Private symbols are accessed via PUSH_CONST (bytecode constants), not closureVars
@@ -143,7 +150,8 @@ final class ClassElementCompiler {
         String methodSource = compilerContext.extractSourceCode(functionExpression.getLocation());
 
         String functionName = isConstructor ? methodName : "";
-        JSBytecodeFunction methodFunc = new JSBytecodeFunction(compilerContext.context, methodBytecode, functionName,
+        JSBytecodeFunction methodFunc = new JSBytecodeFunction(
+                compilerContext.requireRealm("A method", functionExpression), methodBytecode, functionName,
                 definedArgCount, JSValue.NO_ARGS, // closureVars empty; private symbols use PUSH_CONST, captures use
                                                   // VarRefs
                 null, // prototype
@@ -275,8 +283,9 @@ final class ClassElementCompiler {
 
         Bytecode constructorBytecode = ctorCtx.finishInitializerScope();
 
-        JSBytecodeFunction ctorFunc = new JSBytecodeFunction(compilerContext.context, constructorBytecode, className, 0, // no
-                                                                                                                         // parameters
+        JSBytecodeFunction ctorFunc = new JSBytecodeFunction(compilerContext.requireRealm("A class", null),
+                constructorBytecode, className, 0, // no
+                // parameters
                 JSValue.NO_ARGS, // no closure vars
                 null, // prototype will be set by VM
                 true, // isConstructor
@@ -377,7 +386,7 @@ final class ClassElementCompiler {
             if (field.isStatic()) {
                 ctx.emitter.emitOpcode(Opcode.PUSH_THIS);
             } else {
-                ctx.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 2);
+                ctx.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC);
             }
             ctx.emitter.emitPushConstant(symbol);
             ctx.emitter.emitOpcode(Opcode.GET_ARRAY_EL);
@@ -469,8 +478,9 @@ final class ClassElementCompiler {
     private static JSBytecodeFunction finishStaticInitializer(CompilerContext compilerContext, CompilerContext ctx,
             String name, String source) {
         Bytecode bytecode = ctx.finishInitializerScope();
-        JSBytecodeFunction initializer = new JSBytecodeFunction(compilerContext.context, bytecode, name, 0,
-                JSValue.NO_ARGS, null, false, false, false, false, true, source);
+        bytecode.markStaticInitializer();
+        JSBytecodeFunction initializer = new JSBytecodeFunction(compilerContext.requireRealm("A class", null), bytecode,
+                name, 0, JSValue.NO_ARGS, null, false, false, false, false, true, source);
         ctx.captureResolver.initializeTemplate(initializer);
         return initializer;
     }
