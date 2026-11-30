@@ -24,27 +24,13 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Delegate compiler for static analysis and hoisting operations. Handles variable collection, pattern binding name
- * extraction, Annex B function hoisting, and global program binding registration.
+ * Delegate compiler for hoisting: declaring a function body's {@code var}, lexical and Annex B bindings before its
+ * statements are compiled. The declarations come from the {@link HoistedDeclarations} the parser recorded; nothing here
+ * walks into nested statements.
  */
 final class CompilerAnalysis {
 
     private CompilerAnalysis() {
-    }
-
-    private static Set<String> annexBCandidates(List<Statement> body) {
-        // Single pass: collect top-level lexical bindings and scan for Annex B candidates.
-        // Per B.3.3.3 step ii, if replacing the function declaration with "var F"
-        // would produce an early error (conflict with let/const), the extension is skipped.
-        Set<String> topLevelLexicals = new HashSet<>();
-        Set<String> candidates = new HashSet<>();
-        for (Statement stmt : body) {
-            if (stmt instanceof VariableDeclaration vd && vd.getKind() != VariableKind.VAR) {
-                vd.collectBoundNames(topLevelLexicals);
-            }
-            AnnexBFunctions.HOISTING.scan(stmt, topLevelLexicals, candidates);
-        }
-        return candidates;
     }
 
     /**
@@ -56,41 +42,45 @@ final class CompilerAnalysis {
      * <em>different</em> binding that hides it.
      *
      * @param body
-     *            the function body statements
+     *            the function body
      * @param name
      *            the name to look for
+     * @param strict
+     *            whether the function is strict mode code, where block-level functions declare nothing in the body
      * @return true when the body declares that name
      */
-    static boolean bodyDeclaresBinding(List<Statement> body, String name) {
+    static boolean bodyDeclaresBinding(BlockStatement body, String name, boolean strict) {
         Set<String> declaredNames = new HashSet<>();
-        for (Statement statement : body) {
-            if (statement instanceof FunctionDeclaration functionDeclaration) {
+        for (Statement statement : body.getBody()) {
+            FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
+            if (functionDeclaration != null) {
                 if (functionDeclaration.getId() != null) {
                     declaredNames.add(functionDeclaration.getId().getName());
                 }
-                continue;
-            }
-            collectVarNamesFromStatement(statement, declaredNames);
-            if (statement instanceof VariableDeclaration variableDeclaration
+            } else if (statement instanceof VariableDeclaration variableDeclaration
                     && variableDeclaration.getKind() != VariableKind.VAR) {
                 variableDeclaration.collectBoundNames(declaredNames);
             } else if (statement instanceof ClassDeclaration classDeclaration && classDeclaration.getId() != null) {
                 declaredNames.add(classDeclaration.getId().getName());
             }
         }
+        collectVarNames(body.getHoistedDeclarations(), declaredNames);
+        if (!strict) {
+            declaredNames.addAll(body.getHoistedDeclarations().annexBFunctionNames());
+        }
         return declaredNames.contains(name);
     }
 
     /**
-     * Recursively collect all var-declared names from a statement tree. var declarations are function/global-scoped, so
-     * they must be hoisted out of any block nesting (for, try, if, switch, etc.). Does NOT recurse into function
-     * declarations/expressions (they have their own scope).
+     * Collect the names of a variable scope's {@code var} declarations, in source order.
+     *
+     * @param declarations
+     *            the scope's hoisted declarations
+     * @param varNames
+     *            receives the names
      */
-    static void collectVarNamesFromStatement(Statement stmt, Set<String> varNames) {
-        if (stmt == null) {
-            return;
-        }
-        for (VariableDeclarator declarator : stmt.getVarDeclarators()) {
+    static void collectVarNames(HoistedDeclarations declarations, Set<String> varNames) {
+        for (VariableDeclarator declarator : declarations.varDeclarators()) {
             declarator.collectBoundNames(varNames);
         }
     }
@@ -101,13 +91,21 @@ final class CompilerAnalysis {
      * <p>
      * This ensures sibling function declarations are visible to closure capture resolution while compiling earlier
      * hoisted functions (e.g. function A capturing function B declared later in the same function body).
+     *
+     * @param statements
+     *            the top-level statements of a function body or class static block
+     * @param declarations
+     *            the declarations they hoist
      */
-    static void hoistAllDeclarationsAsLocals(CompilerContext compilerContext, List<Statement> body) {
+    static void hoistAllDeclarationsAsLocals(CompilerContext compilerContext, List<Statement> statements,
+            HoistedDeclarations declarations) {
         Set<String> varNames = new HashSet<>();
         Set<String> lexicalNames = new HashSet<>();
         Set<String> constLexicalNames = new HashSet<>();
-        for (Statement stmt : body) {
-            if (stmt instanceof FunctionDeclaration functionDeclaration) {
+        for (Statement stmt : statements) {
+            // A top-level function, labelled or not.
+            FunctionDeclaration functionDeclaration = stmt.unwrapLabeledFunctionDeclaration();
+            if (functionDeclaration != null) {
                 if (functionDeclaration.getId() != null) {
                     String functionName = functionDeclaration.getId().getName();
                     if (compilerContext.scopeManager.currentScope().getLocal(functionName) == null) {
@@ -116,8 +114,6 @@ final class CompilerAnalysis {
                 }
                 continue;
             }
-            // Collect var names (recurses into blocks since var is function-scoped)
-            collectVarNamesFromStatement(stmt, varNames);
             // Collect top-level let/const names (don't recurse — they're block-scoped)
             if (stmt instanceof VariableDeclaration vd && vd.getKind() != VariableKind.VAR) {
                 Set<String> declarationNames = new HashSet<>();
@@ -130,6 +126,8 @@ final class CompilerAnalysis {
                 lexicalNames.add(classDeclaration.getId().getName());
             }
         }
+        // var is function-scoped: these include the declarations nested in blocks.
+        collectVarNames(declarations, varNames);
         for (String varName : varNames) {
             if (compilerContext.scopeManager.currentScope().getLocal(varName) == null) {
                 compilerContext.scopeManager.currentScope().declareLocal(varName);
@@ -143,6 +141,7 @@ final class CompilerAnalysis {
             if (constLexicalNames.contains(lexicalName)) {
                 compilerContext.scopeManager.currentScope().markConstLocal(lexicalName);
             }
+            compilerContext.scopeManager.currentScope().markLexicalLocal(lexicalName);
             compilerContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
             compilerContext.tdzLocals.add(lexicalName);
         }
@@ -153,29 +152,29 @@ final class CompilerAnalysis {
      * bindings (initialized to undefined).
      *
      * @param body
-     *            the function body statements
+     *            the function body
      * @param parameterNames
      *            the set of parameter names (BoundNames of argumentsList), including "arguments" when the function has
      *            an implicit arguments binding
      */
-    static void hoistFunctionBodyAnnexBDeclarations(CompilerContext compilerContext, List<Statement> body,
+    static void hoistFunctionBodyAnnexBDeclarations(CompilerContext compilerContext, BlockStatement body,
             Set<String> parameterNames) {
         if (compilerContext.strictMode) {
             return; // Annex B does not apply in strict mode
         }
 
-        Set<String> candidates = annexBCandidates(body);
+        Set<String> candidates = body.getHoistedDeclarations().annexBFunctionNames();
         if (candidates.isEmpty()) {
             return;
         }
         Set<String> alreadyDeclared = new HashSet<>();
-        for (Statement stmt : body) {
-            if (stmt instanceof FunctionDeclaration fd && fd.getId() != null) {
+        for (Statement stmt : body.getBody()) {
+            FunctionDeclaration fd = stmt.unwrapLabeledFunctionDeclaration();
+            if (fd != null) {
                 alreadyDeclared.add(fd.getId().getName());
-            } else {
-                collectVarNamesFromStatement(stmt, alreadyDeclared);
             }
         }
+        collectVarNames(body.getHoistedDeclarations(), alreadyDeclared);
 
         for (String name : candidates) {
             // Per B.3.3.1 step ii: skip if F is an element of BoundNames of argumentsList
@@ -199,12 +198,15 @@ final class CompilerAnalysis {
         }
     }
 
-    static void scanAnnexBFunctions(CompilerContext compilerContext, List<Statement> programBody,
+    static void scanAnnexBFunctions(CompilerContext compilerContext, Program program,
             Set<String> declaredFuncVarNames) {
         if (compilerContext.strictMode) {
             return; // Annex B does not apply in strict mode
         }
-        for (String name : annexBCandidates(programBody)) {
+        for (String name : program.getHoistedDeclarations().annexBFunctionNames()) {
+            if (compilerContext.blockedAnnexBFunctionNames.contains(name)) {
+                continue;
+            }
             compilerContext.annexBFunctionNames.add(name);
             if (!declaredFuncVarNames.contains(name)) {
                 // Create initial var binding only if the property doesn't already exist

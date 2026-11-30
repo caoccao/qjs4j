@@ -16,10 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import com.caoccao.qjs4j.core.JSKeyword;
-
-import java.util.List;
-
 /**
  * Base sealed class for all statement nodes.
  */
@@ -27,31 +23,8 @@ public abstract sealed class Statement extends ASTNode
         permits SingleExpressionStatement, BlockStatement, IfStatement, WhileLoop, ForLoop, JumpStatement, TryStatement,
         SwitchStatement, WithStatement, DebuggerStatement, VariableDeclaration, LabeledStatement, Declaration {
 
-    private List<VariableDeclarator> varDeclarators;
-
     protected Statement(SourceLocation location) {
         super(location);
-    }
-
-    protected List<VariableDeclarator> computeVarDeclarators() {
-        return List.of();
-    }
-
-    public boolean containsVarArguments() {
-        for (VariableDeclarator declarator : getVarDeclarators()) {
-            if (declarator != null && declarator.getId() instanceof Identifier identifier
-                    && JSKeyword.ARGUMENTS.equals(identifier.getName())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public List<VariableDeclarator> getVarDeclarators() {
-        if (varDeclarators == null) {
-            varDeclarators = computeVarDeclarators();
-        }
-        return varDeclarators;
     }
 
     /**
@@ -67,11 +40,5 @@ public abstract sealed class Statement extends ASTNode
             return labeledStatement.getBody().unwrapLabeledFunctionDeclaration();
         }
         return null;
-    }
-
-    protected static void appendVarDeclarators(List<VariableDeclarator> declarations, Statement statement) {
-        if (statement != null) {
-            declarations.addAll(statement.getVarDeclarators());
-        }
     }
 }

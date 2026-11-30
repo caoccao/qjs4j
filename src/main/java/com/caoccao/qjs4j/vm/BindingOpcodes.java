@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
 
-import java.util.IdentityHashMap;
-
 /** Bytecode access to frame locals, arguments, captured variables, and named bindings. */
 final class BindingOpcodes {
     private BindingOpcodes() {
@@ -40,22 +38,17 @@ final class BindingOpcodes {
         if (currentFrame.hasDynamicVarBinding(variableName)) {
             return currentFrame;
         }
-        StackFrame evalDynamicScopeFrame = resolveEvalDynamicScopeFrameForCurrentFunction(executionContext);
-        if (evalDynamicScopeFrame != null && evalDynamicScopeFrame != currentFrame
-                && evalDynamicScopeFrame.hasDynamicVarBinding(variableName)) {
-            return evalDynamicScopeFrame;
-        }
-        JSContext context = executionContext.virtualMachine.context;
-        if (!context.hasEvalOverlayFrames() && evalDynamicScopeFrame == null) {
-            return null;
-        }
-        IdentityHashMap<StackFrame, Boolean> visitedFrames = new IdentityHashMap<>();
-        StackFrame callerFrame = currentFrame.getCaller();
-        while (callerFrame != null && visitedFrames.put(callerFrame, Boolean.TRUE) == null) {
-            if (callerFrame.hasDynamicVarBinding(variableName)) {
-                return callerFrame;
+        // A frame's dynamic var bindings are the vars eval code declared in its function, which only code inside the
+        // function sees: the frames enclosing the running code lexically are searched, not its callers. A function
+        // created in a parameter list does not see those of the body whose parameters they are.
+        StackFrame frame = currentFrame.getLexicalParentFrame();
+        DirectEvalScope scope = currentFrame.getLexicalParentScope();
+        while (frame != null) {
+            if ((scope == null || !scope.isInParameterList()) && frame.hasDynamicVarBinding(variableName)) {
+                return frame;
             }
-            callerFrame = callerFrame.getCaller();
+            scope = frame.getLexicalParentScope();
+            frame = frame.getLexicalParentFrame();
         }
         return null;
     }
@@ -69,37 +62,38 @@ final class BindingOpcodes {
                 || !function.isEvalDynamicScopeLookupEnabled()) {
             return null;
         }
-        StackFrame caller = executionContext.frame.getCaller();
-        if (caller == null || !(caller.getFunction() instanceof JSBytecodeFunction callerFunction)) {
-            return null;
-        }
-        EvalScopedLocalBinding local = findFrameLocal(caller, callerFunction, variableName);
-        if (local != null || !callerFunction.isEvalDynamicScopeLookupEnabled()) {
-            return local;
-        }
-        StackFrame frame = callerFunction.getEvalDynamicScopeFrame();
-        if (frame == null) {
-            return null;
-        }
-        IdentityHashMap<StackFrame, Boolean> visited = new IdentityHashMap<>();
-        visited.put(caller, Boolean.TRUE);
-        while (frame != null && visited.put(frame, Boolean.TRUE) == null) {
-            if (frame.getFunction() instanceof JSBytecodeFunction outer) {
-                local = findFrameLocal(frame, outer, variableName);
-                if (local != null && local.value() != VirtualMachine.UNINITIALIZED_MARKER) {
-                    return local;
-                }
+        // The frames enclosing the running function lexically, not its callers, which would be dynamic scoping. The
+        // nearest binding counts even before it is initialized, for the ReferenceError. The chain only goes to older
+        // frames, so it ends.
+        StackFrame frame = function.getEvalDynamicScopeFrame();
+        DirectEvalScope scope = function.getEvalDynamicScope();
+        while (frame != null) {
+            EvalScopedLocalBinding local = findFrameLocal(frame, (JSBytecodeFunction) frame.getFunction(), variableName,
+                    scope);
+            if (local != null) {
+                return local;
             }
-            frame = frame.getCaller();
+            scope = frame.getLexicalParentScope();
+            frame = frame.getLexicalParentFrame();
         }
         return null;
     }
 
-    private static EvalScopedLocalBinding findFrameLocal(StackFrame frame, JSBytecodeFunction function, String name) {
+    /**
+     * The local of a name in a frame, among those in scope.
+     *
+     * @param scope
+     *            the frame's locals in scope, or null for those in scope where the frame is now
+     */
+    private static EvalScopedLocalBinding findFrameLocal(StackFrame frame, JSBytecodeFunction function, String name,
+            DirectEvalScope scope) {
         String[] names = function.getBytecode().getLocalVarNames();
         JSValue[] locals = frame.getLocals();
         if (names != null && locals != null) {
-            for (int i = 0; i < names.length && i < locals.length; i++) {
+            if (scope == null) {
+                scope = function.getBytecode().getDirectEvalScope(frame.getProgramCounter());
+            }
+            for (int i : scope.getLocalIndexes()) {
                 if (name.equals(names[i])) {
                     return new EvalScopedLocalBinding(frame, i, locals[i]);
                 }
@@ -286,6 +280,9 @@ final class BindingOpcodes {
             baseObject = overlayBinding.referenceBase();
         } else if (moduleEnvironment != null && moduleEnvironment.has(atomName)) {
             baseObject = moduleEnvironment.imports();
+        } else if (context.hasEvalOverlayBinding(atomName) && !context.hasGlobalLexicalBinding(atomName)) {
+            // An active eval overlays the name for code other than this, which refers to the global property beneath.
+            baseObject = context.getGlobalHiddenByEvalOverlayReferenceBase(atomName);
         } else if (context.hasGlobalLexicalBinding(atomName) || context.getGlobalObject().has(key)) {
             baseObject = context.getGlobalObject();
         } else {
@@ -477,6 +474,14 @@ final class BindingOpcodes {
             executionContext.pc = pc + op.getSize();
             return;
         }
+        if (overlayBinding == null && context.hasEvalOverlayBinding(variableName)) {
+            // An active eval overlays the name for code other than this: the var or function declaration of a script
+            // run meanwhile initializes the global property beneath. A binding the code sees, even one eval code has
+            // deleted, is not beneath: an Annex B function of the eval code makes it again.
+            context.setGlobalHiddenByEvalOverlay(variableName, value);
+            executionContext.pc = pc + op.getSize();
+            return;
+        }
         if (context.isStrictMode() && !globalObject.has(variableKey)) {
             executionContext.virtualMachine.pendingException = context
                     .throwReferenceError(variableName + " is not defined");
@@ -649,7 +654,7 @@ final class BindingOpcodes {
         if (overlayBinding != null) {
             JSValue overlayValue = overlayBinding.get();
             if (overlayValue != null) {
-                return overlayValue;
+                return readNamedBindingValue(executionContext, variableName, overlayValue);
             }
         }
         EvalScopedLocalBinding localBinding = findEvalScopedLocalBinding(executionContext, variableName);
@@ -667,8 +672,19 @@ final class BindingOpcodes {
                     ? uninitializedReference(executionContext.virtualMachine, variableName)
                     : lexicalValue;
         }
-        JSValue variableValue = globalObject.get(propertyKey);
-        boolean hasProperty = !(variableValue instanceof JSUndefined) || globalObject.has(propertyKey);
+        JSValue variableValue;
+        boolean hasProperty;
+        if (context.hasEvalOverlayBinding(variableName)) {
+            // An active eval overlays the name for code other than this, which reads the global property beneath.
+            variableValue = context.getGlobalHiddenByEvalOverlay(variableName);
+            hasProperty = variableValue != null;
+            if (!hasProperty) {
+                variableValue = JSUndefined.INSTANCE;
+            }
+        } else {
+            variableValue = globalObject.get(propertyKey);
+            hasProperty = !(variableValue instanceof JSUndefined) || globalObject.has(propertyKey);
+        }
         if (!hasProperty && !shouldScanClosureVarRefsForGetVar(executionContext)) {
             VarRef closureVarRef = findLexicalClosureVarRef(executionContext, variableName);
             if (closureVarRef != null) {

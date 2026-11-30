@@ -31,83 +31,6 @@ final class GlobalEval {
     private GlobalEval() {
     }
 
-    /**
-     * Analyze caller function var-environment names in one parse. bodyVarNames excludes parameter names.
-     * functionVarEnvironmentNames includes parameter names and body var declarations.
-     */
-    private static CallerVarEnvironmentAnalysis analyzeCallerVarEnvironment(JSBytecodeFunction callerBytecodeFunction) {
-        String source = callerBytecodeFunction.getSourceCode();
-        if (source == null || source.isBlank()) {
-            return null;
-        }
-        Expression functionLikeExpression = extractFunctionLikeExpression(source);
-        if (!(functionLikeExpression instanceof FunctionNode function)) {
-            return null;
-        }
-        Set<String> bodyVars = new HashSet<>();
-        Set<String> constants = new HashSet<>();
-        Set<String> names = function.getParameterNames();
-        if (function.getRestParameter() != null) {
-            names.addAll(function.getRestParameter().getArgument().getBoundNames());
-        }
-        ASTNode body = function instanceof FunctionExpression ordinary
-                ? ordinary.getBody()
-                : ((ArrowFunctionExpression) function).getBody();
-        if (body instanceof BlockStatement block) {
-            collectCallerBindings(block, bodyVars, constants);
-        }
-        names.addAll(bodyVars);
-        return new CallerVarEnvironmentAnalysis(bodyVars, names, constants);
-    }
-
-    private static void collectCallerBindings(ASTNode node, Set<String> vars, Set<String> constants) {
-        if (node instanceof FunctionDeclaration function && function.getId() != null) {
-            vars.add(function.getId().getName());
-        } else if (node instanceof VariableDeclaration declaration) {
-            Set<String> target = switch (declaration.getKind()) {
-                case VAR -> vars;
-                case CONST -> constants;
-                default -> null;
-            };
-            if (target != null) {
-                for (VariableDeclarator binding : declaration.getDeclarations()) {
-                    target.addAll(binding.getId().getBoundNames());
-                }
-            }
-        } else if (node instanceof BlockStatement block) {
-            collectCallerBindings(block.getBody(), vars, constants);
-        } else if (node instanceof IfStatement branch) {
-            collectCallerBindings(branch.getConsequent(), vars, constants);
-            collectCallerBindings(branch.getAlternate(), vars, constants);
-        } else if (node instanceof ForLoop loop) {
-            collectCallerBindings(loop.getHead(), vars, constants);
-            collectCallerBindings(loop.getBody(), vars, constants);
-        } else if (node instanceof WhileLoop loop) {
-            collectCallerBindings(loop.getBody(), vars, constants);
-        } else if (node instanceof SwitchStatement selection) {
-            for (SwitchStatement.SwitchCase clause : selection.getCases()) {
-                collectCallerBindings(clause.getConsequent(), vars, constants);
-            }
-        } else if (node instanceof TryStatement attempt) {
-            collectCallerBindings(attempt.getBlock(), vars, constants);
-            if (attempt.getHandler() != null) {
-                if (attempt.getHandler().getParam() != null) {
-                    vars.addAll(attempt.getHandler().getParam().getBoundNames());
-                }
-                collectCallerBindings(attempt.getHandler().getBody(), vars, constants);
-            }
-            collectCallerBindings(attempt.getFinalizer(), vars, constants);
-        } else if (node instanceof LabeledStatement labeled) {
-            collectCallerBindings(labeled.getBody(), vars, constants);
-        }
-    }
-
-    private static void collectCallerBindings(List<Statement> statements, Set<String> vars, Set<String> constants) {
-        for (Statement statement : statements) {
-            collectCallerBindings(statement, vars, constants);
-        }
-    }
-
     static JSValue evaluate(JSContext realmContext, JSContext callerContext, JSValue[] args,
             boolean forceDirectEvalCall) {
         JSValue x = JSValue.argumentOrUndefined(args, 0);
@@ -139,9 +62,10 @@ final class GlobalEval {
         Set<String> evalVarDeclarations = null;
         Set<String> evalLexDeclarations = null;
         Set<String> evalFunctionDeclarations = null;
-        Set<String> functionVarEnvironmentNames = null;
-        Set<String> constLexicalNames = null;
-        CallerVarEnvironmentAnalysis callerVarEnvironmentAnalysis = null;
+        Set<String> evalAnnexBFunctionDeclarations = Set.of();
+        // Annex B, changes to EvalDeclarationInstantiation: a block-level function that a binding of the caller's
+        // stands in the way of gets no var binding, where an explicit var is a SyntaxError.
+        Set<String> blockedAnnexBFunctionNames = Set.of();
         boolean parsedEvalDeclarations = false;
         boolean evalCodeStrict = inheritedStrictMode;
         boolean overlayStatePushed = false;
@@ -159,22 +83,16 @@ final class GlobalEval {
                 }
             }
         }
-        if (callerBytecodeFunction != null && shouldOverlayLocals) {
-            callerVarEnvironmentAnalysis = analyzeCallerVarEnvironment(callerBytecodeFunction);
-            if (callerVarEnvironmentAnalysis != null) {
-                functionVarEnvironmentNames = callerVarEnvironmentAnalysis.functionVarEnvironmentNames();
-                constLexicalNames = callerVarEnvironmentAnalysis.constLexicalNames();
-            }
-        }
-
         if ((shouldOverlayLocals || shouldOverlayTopLevelLexicals) && callerBytecodeFunction != null
                 && callerBytecodeFunction.getBytecode().getLocalVarNames() != null) {
             bindings = new EvalCallerBindings(global, callerFrame, callerBytecodeFunction);
-            bindings.bindLocals(callerContext, code, shouldOverlayTopLevelLexicals, constLexicalNames);
+            bindings.bindLocals(callerContext, code, shouldOverlayTopLevelLexicals);
             if (shouldOverlayLocals) {
                 bindings.bindEnclosingScopes();
             }
         }
+        // A call in the parameter list of a function whose parameter list is not simple, whose vars are not the body's.
+        boolean evalInParameterList = bindings != null && bindings.isInParameterList();
 
         // This eval's lexical environment, nested in the caller's when the caller is itself eval code. The
         // compiled eval code and every function created inside it carry it; only they may consult the overlay.
@@ -197,6 +115,7 @@ final class GlobalEval {
                     evalVarDeclarations = globalDeclarations.varDeclarations();
                     evalLexDeclarations = globalDeclarations.lexicalDeclarations();
                     evalFunctionDeclarations = globalDeclarations.functionDeclarations();
+                    evalAnnexBFunctionDeclarations = globalDeclarations.annexBFunctionDeclarations();
                     parsedEvalDeclarations = true;
                     evalCodeStrict = evalCodeStrict || evalAst.isStrict();
                 } catch (JSCompilerException | JSErrorException ignored) {
@@ -204,38 +123,16 @@ final class GlobalEval {
                 }
             }
 
-            // EvalDeclarationInstantiation: check if eval code declares "var arguments"
-            // in a function with parameter expressions. Per QuickJS add_arguments_arg(),
-            // a lexical "arguments" binding exists in the argument scope when the function
-            // has parameter expressions (non-strict mode), preventing eval from redeclaring it.
-            if (isEvalInFunction && callerBytecodeFunction != null && callerBytecodeFunction.hasParameterExpressions()
-                    && !callerBytecodeFunction.isStrict() && !evalCodeStrict && parsedEvalDeclarations
-                    && evalVarDeclarations != null && evalVarDeclarations.contains("arguments")) {
+            // EvalDeclarationInstantiation: check if eval code in a parameter list declares "var arguments". Per
+            // QuickJS
+            // add_arguments_arg(), a lexical "arguments" binding exists in the argument scope when the parameter list
+            // is not simple (non-strict mode), preventing eval from redeclaring it. An eval in the body declares a var
+            // of the body that shadows it.
+            if (evalInParameterList && !evalCodeStrict && parsedEvalDeclarations
+                    && evalVarDeclarations.contains("arguments")) {
                 if (!callerBytecodeFunction.isArrow() || callerBytecodeFunction.hasArgumentsParameterBinding()) {
                     throw new JSException(
                             realmContext.throwError("SyntaxError", "Identifier 'arguments' has already been declared"));
-                }
-            }
-            // EvalDeclarationInstantiation: in functions with parameter expressions,
-            // eval cannot create a var with the same name as a parameter.
-            // Per spec, the parameter scope is separate from the var scope,
-            // so "var x" in eval conflicts with parameter "x".
-            if (isEvalInFunction && callerBytecodeFunction != null && callerBytecodeFunction.hasParameterExpressions()
-                    && !callerBytecodeFunction.isStrict() && !evalCodeStrict && parsedEvalDeclarations
-                    && evalVarDeclarations != null && bindings != null) {
-                Set<String> bodyVarNames = callerVarEnvironmentAnalysis != null
-                        ? callerVarEnvironmentAnalysis.bodyVarNames()
-                        : null;
-                if (bodyVarNames != null) {
-                    for (String evalVar : evalVarDeclarations) {
-                        if (JSKeyword.ARGUMENTS.equals(evalVar)) {
-                            continue;
-                        }
-                        if (bindings.hasLocal(evalVar) && !bodyVarNames.contains(evalVar)) {
-                            throw new JSException(realmContext.throwError("SyntaxError",
-                                    "Identifier '" + evalVar + "' has already been declared"));
-                        }
-                    }
                 }
             }
             // EvalDeclarationInstantiation step 5 is conditioned on the strictness of the
@@ -245,14 +142,6 @@ final class GlobalEval {
             // dropped the global-lexical collision check for `(0,eval)('var x')` written
             // inside a strict script.
             if (hasSameRealmCallerFrame && !evalCodeStrict && parsedEvalDeclarations && evalVarDeclarations != null) {
-                if (callerBytecodeFunction != null && callerFrame != null && callerFrame.getCaller() != null) {
-                    if (callerVarEnvironmentAnalysis == null) {
-                        callerVarEnvironmentAnalysis = analyzeCallerVarEnvironment(callerBytecodeFunction);
-                    }
-                    functionVarEnvironmentNames = callerVarEnvironmentAnalysis != null
-                            ? callerVarEnvironmentAnalysis.functionVarEnvironmentNames()
-                            : null;
-                }
                 for (String declarationName : evalVarDeclarations) {
                     if (isEvalInFunction && JSKeyword.ARGUMENTS.equals(declarationName)
                             && callerBytecodeFunction != null) {
@@ -272,8 +161,16 @@ final class GlobalEval {
                         throw new JSException(realmContext.throwError("SyntaxError",
                                 "Identifier '" + declarationName + "' has already been declared"));
                     }
-                    if (bindings != null && bindings.hasLocal(declarationName) && functionVarEnvironmentNames != null
-                            && !functionVarEnvironmentNames.contains(declarationName)) {
+                    // A lexical binding of the caller's between the call and the eval's variable environment: in a
+                    // parameter list that is not simple, the parameters themselves.
+                    if (bindings != null && bindings.conflictsWithVar(declarationName)) {
+                        if (evalAnnexBFunctionDeclarations.contains(declarationName)) {
+                            if (blockedAnnexBFunctionNames.isEmpty()) {
+                                blockedAnnexBFunctionNames = new HashSet<>();
+                            }
+                            blockedAnnexBFunctionNames.add(declarationName);
+                            continue;
+                        }
                         throw new JSException(realmContext.throwError("SyntaxError",
                                 "Identifier '" + declarationName + "' has already been declared"));
                     }
@@ -281,7 +178,12 @@ final class GlobalEval {
             }
 
             if (isEvalInFunction && parsedEvalDeclarations && evalVarDeclarations != null && bindings != null) {
-                bindings.declareVariables(evalVarDeclarations, functionVarEnvironmentNames, evalCodeStrict);
+                Set<String> declaredVarNames = evalVarDeclarations;
+                if (!blockedAnnexBFunctionNames.isEmpty()) {
+                    declaredVarNames = new LinkedHashSet<>(evalVarDeclarations);
+                    declaredVarNames.removeAll(blockedAnnexBFunctionNames);
+                }
+                bindings.declareVariables(declaredVarNames, evalCodeStrict);
             }
 
             if (!isDirectEvalCall && !evalCodeStrict && parsedEvalDeclarations) {
@@ -313,7 +215,8 @@ final class GlobalEval {
                 evalFilename = callerStackFrame.filename();
             }
             JSValue result = isDirectEvalCall
-                    ? realmContext.evalDirectInternal(code, evalFilename, inheritedStrictMode)
+                    ? realmContext.evalDirectInternal(code, evalFilename, inheritedStrictMode,
+                            blockedAnnexBFunctionNames)
                     : realmContext.evalIndirectInternal(code, evalFilename);
             if (!isDirectEvalCall) {
                 realmContext.popEvalOverlayLookupSuppression();
@@ -387,15 +290,13 @@ final class GlobalEval {
             if (overlayStatePushed) {
                 realmContext.popEvalOverlay();
             }
-            // For functions with parameter expressions, eval-created vars need to
-            // persist on the global object so closures created in parameter defaults
-            // can see them. Per spec, these vars go into the parameter scope's var
-            // environment, which closures in defaults close over.
-            if (isEvalInFunction && callerBytecodeFunction != null && callerBytecodeFunction.hasParameterExpressions()
-                    && !evalCodeStrict && parsedEvalDeclarations && evalVarDeclarations != null
-                    && callerFrame != null) {
+            // For an eval in a parameter list, eval-created vars need to persist on the global object so closures
+            // created in parameter defaults can see them. Per spec, these vars go into the parameter scope's var
+            // environment, which closures in defaults close over. An eval in the body declares vars of the body, which
+            // those closures do not see.
+            if (evalInParameterList && !evalCodeStrict && parsedEvalDeclarations) {
                 for (String declarationName : evalVarDeclarations) {
-                    if (bindings != null && bindings.hasLocal(declarationName)) {
+                    if (bindings.hasLocal(declarationName)) {
                         continue;
                     }
                     JSValue dynValue = callerFrame.getDynamicVarBinding(declarationName);
@@ -405,41 +306,6 @@ final class GlobalEval {
                 }
             }
         }
-    }
-
-    private static Expression extractFunctionLikeExpression(String source) {
-        Expression directExpression = parseTopLevelExpression("(" + source + ")");
-        if (directExpression instanceof FunctionExpression || directExpression instanceof ArrowFunctionExpression) {
-            return directExpression;
-        }
-
-        Expression objectLiteralExpression = parseTopLevelExpression("({" + source + "})");
-        if (!(objectLiteralExpression instanceof ObjectExpression objectExpression)
-                || objectExpression.getProperties().isEmpty()) {
-            return null;
-        }
-        ObjectExpressionProperty firstProperty = objectExpression.getProperties().get(0);
-        if (firstProperty.getValue() instanceof FunctionExpression functionExpression) {
-            return functionExpression;
-        }
-        return null;
-    }
-
-    private static Expression parseTopLevelExpression(String wrappedSource) {
-        try {
-            Program parsedProgram = new Compiler(wrappedSource, "<eval-caller>").parse(false);
-            if (parsedProgram.getBody().isEmpty()
-                    || !(parsedProgram.getBody().get(0) instanceof ExpressionStatement expressionStatement)) {
-                return null;
-            }
-            return expressionStatement.getExpression();
-        } catch (JSCompilerException | JSErrorException ignored) {
-            return null;
-        }
-    }
-
-    private record CallerVarEnvironmentAnalysis(Set<String> bodyVarNames, Set<String> functionVarEnvironmentNames,
-            Set<String> constLexicalNames) {
     }
 
 }

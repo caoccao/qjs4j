@@ -96,17 +96,24 @@ final class StatementParser extends GrammarProduction {
 
         if (tokens.match(TokenType.RBRACE)) {
             tokens.expect(TokenType.RBRACE);
-            return new BlockStatement(List.of(), location);
+            return new BlockStatement(List.of(), location, HoistedDeclarations.EMPTY);
         }
 
         List<Statement> body = new ArrayList<>();
-        parseBlockStatements(body);
-
+        HoistedDeclarationCollector hoisting = parserContext.hoisting;
         if (functionBody) {
+            hoisting.enterVarScope(parserContext.strictMode);
+            parseBlockStatements(body);
             parserContext.declarations.validateFunctionBodyEarlyErrors(body);
-        } else {
-            parserContext.declarations.validateBlockEarlyErrors(body);
+            HoistedDeclarations hoistedDeclarations = hoisting.exitVarScope(body);
+            tokens.expect(TokenType.RBRACE);
+            return new BlockStatement(body, location, hoistedDeclarations);
         }
+        int mark = hoisting.enterBlock();
+        int varStart = hoisting.varCount();
+        parseBlockStatements(body);
+        parserContext.declarations.validateBlockEarlyErrors(body, varStart);
+        hoisting.exitBlock(mark, body);
         tokens.expect(TokenType.RBRACE);
         return new BlockStatement(body, location);
     }
@@ -118,9 +125,17 @@ final class StatementParser extends GrammarProduction {
         List<Statement> body = new ArrayList<>();
         boolean hasUseStrict = parserContext.parseDirectives(body);
 
+        // A directive makes the body strict mode code, functions nested in it included.
+        boolean savedStrictMode = parserContext.strictMode;
+        if (hasUseStrict) {
+            parserContext.setStrictMode(true);
+        }
+        parserContext.hoisting.enterVarScope(parserContext.strictMode);
         parseFunctionStatements(body);
+        HoistedDeclarations hoistedDeclarations = parserContext.hoisting.exitVarScope(body);
+        parserContext.setStrictMode(savedStrictMode);
         tokens.expect(TokenType.RBRACE);
-        BlockStatement block = new BlockStatement(body, location);
+        BlockStatement block = new BlockStatement(body, location, hoistedDeclarations);
         block.setHasUseStrictDirective(hasUseStrict);
         return block;
     }
@@ -130,6 +145,7 @@ final class StatementParser extends GrammarProduction {
             Statement stmt = parseStatement();
             if (stmt != null) {
                 body.add(stmt);
+                parserContext.hoisting.declareListItem(stmt);
             }
         }
     }
@@ -155,7 +171,7 @@ final class StatementParser extends GrammarProduction {
     Statement parseDoWhileStatement() {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.DO);
-        Statement body = parseIterationBody("do-while");
+        Statement body = parseIterationBody("do-while", null);
         tokens.expect(TokenType.WHILE);
         Expression test = parseParenthesizedExpression();
         tokens.consumeIf(TokenType.SEMICOLON);
@@ -221,9 +237,10 @@ final class StatementParser extends GrammarProduction {
                 ? parserContext.expressions.parseAssignmentExpression()
                 : parserContext.expressions.parseExpression();
         tokens.expect(TokenType.RPAREN);
-        Statement body = parseIterationBody(kind);
+        int varStart = parserContext.hoisting.varCount();
+        Statement body = parseIterationBody(kind, left);
         if (left instanceof VariableDeclaration declaration) {
-            parserContext.declarations.validateForInOfDeclarationBodyEarlyErrors(declaration, body);
+            parserContext.declarations.validateForInOfDeclarationBodyEarlyErrors(declaration, varStart);
         }
         return of
                 ? new ForOfStatement(left, right, body, isAwait, location)
@@ -288,7 +305,8 @@ final class StatementParser extends GrammarProduction {
                 int offset = binary.getLocation() != null ? binary.getLocation().offset() : tokens.current().offset();
                 validateForTarget(binary.getLeft(), offset);
                 tokens.expect(TokenType.RPAREN);
-                return new ForInStatement(binary.getLeft(), binary.getRight(), parseIterationBody("for-in"), location);
+                return new ForInStatement(binary.getLeft(), binary.getRight(),
+                        parseIterationBody("for-in", binary.getLeft()), location);
             }
             if (tokens.match(TokenType.IN) || tokens.match(TokenType.OF)) {
                 if (!isAwait && tokens.match(TokenType.OF) && (first == TokenType.LET || (first == TokenType.ASYNC
@@ -320,9 +338,10 @@ final class StatementParser extends GrammarProduction {
         }
         tokens.expect(TokenType.RPAREN);
 
-        Statement body = parseIterationBody("for");
+        int varStart = parserContext.hoisting.varCount();
+        Statement body = parseIterationBody("for", init);
         if (init instanceof VariableDeclaration varDecl && varDecl.getKind() != VariableKind.VAR) {
-            parserContext.declarations.validateForInOfDeclarationBodyEarlyErrors(varDecl, body);
+            parserContext.declarations.validateForInOfDeclarationBodyEarlyErrors(varDecl, varStart);
         }
 
         return new ForStatement(init, test, update, body, location);
@@ -344,6 +363,7 @@ final class StatementParser extends GrammarProduction {
         validateNoUsingDeclarationWithInitializerInStatementPosition(branch);
         validateNoLabelledFunction(branch);
         validateFunctionInStatementPosition(branch, "if");
+        parserContext.hoisting.declareBranch(branch);
         return branch;
     }
 
@@ -357,12 +377,23 @@ final class StatementParser extends GrammarProduction {
         return new IfStatement(test, consequent, alternate, location);
     }
 
-    private Statement parseIterationBody(String kind) {
+    /**
+     * Parse a loop body.
+     *
+     * @param kind
+     *            the loop, for diagnostics
+     * @param head
+     *            the declaration or target before {@code in}, {@code of} or the first {@code ;}, or null
+     * @return the body
+     */
+    private Statement parseIterationBody(String kind, ASTNode head) {
+        int mark = parserContext.hoisting.mark();
         Statement body = parseStatement();
         validateNoLabelledFunction(body);
         validateNoFunctionDeclaration(body, kind);
         validateNoLexicalDeclarationInStatementPosition(body);
         validateNoUsingDeclarationWithInitializerInStatementPosition(body);
+        parserContext.hoisting.exitLoop(mark, head);
         return body;
     }
 
@@ -523,6 +554,9 @@ final class StatementParser extends GrammarProduction {
         Expression discriminant = parseParenthesizedExpression();
         tokens.expect(TokenType.LBRACE);
 
+        HoistedDeclarationCollector hoisting = parserContext.hoisting;
+        int mark = hoisting.enterSwitch();
+        int varStart = hoisting.varCount();
         List<SwitchStatement.SwitchCase> cases = new ArrayList<>();
         boolean defaultClauseFound = false;
 
@@ -545,13 +579,15 @@ final class StatementParser extends GrammarProduction {
                 Statement stmt = parseStatement();
                 if (stmt != null) {
                     consequent.add(stmt);
+                    hoisting.declareListItem(stmt);
                 }
             }
             cases.add(new SwitchStatement.SwitchCase(test, consequent));
         }
 
         tokens.expect(TokenType.RBRACE);
-        parserContext.declarations.validateSwitchCaseBlockEarlyErrors(cases);
+        parserContext.declarations.validateSwitchCaseBlockEarlyErrors(cases, varStart);
+        hoisting.exitSwitch(mark, cases);
         return new SwitchStatement(discriminant, cases, location);
     }
 
@@ -569,6 +605,7 @@ final class StatementParser extends GrammarProduction {
     Statement parseTryStatement() {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.TRY);
+        HoistedDeclarationCollector hoisting = parserContext.hoisting;
         BlockStatement block = parseBlockStatement();
 
         TryStatement.CatchClause handler = null;
@@ -587,8 +624,11 @@ final class StatementParser extends GrammarProduction {
                 }
                 tokens.expect(TokenType.RPAREN);
             }
+            int catchMark = hoisting.mark();
+            int varStart = hoisting.varCount();
             BlockStatement catchBody = parseBlockStatement();
-            parserContext.declarations.validateCatchClauseEarlyErrors(param, catchBody);
+            parserContext.declarations.validateCatchClauseEarlyErrors(param, catchBody, varStart);
+            hoisting.exitCatch(catchMark, param);
             handler = new TryStatement.CatchClause(param, catchBody);
         }
 
@@ -682,14 +722,16 @@ final class StatementParser extends GrammarProduction {
         if (consumeSemi) {
             parserContext.consumeSemicolon();
         }
-        return new VariableDeclaration(declarations, kind, location);
+        VariableDeclaration declaration = new VariableDeclaration(declarations, kind, location);
+        parserContext.hoisting.declareVariables(declaration);
+        return declaration;
     }
 
     Statement parseWhileStatement() {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.WHILE);
         Expression test = parseParenthesizedExpression();
-        Statement body = parseIterationBody("while");
+        Statement body = parseIterationBody("while", null);
 
         return new WhileStatement(test, body, location);
     }

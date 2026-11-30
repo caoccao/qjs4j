@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.vm.Opcode;
 
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -59,9 +60,7 @@ final class ProgramCompiler {
                 continue;
             }
             if (statement instanceof VariableDeclaration variableDeclaration) {
-                if (variableDeclaration.getKind() == VariableKind.VAR) {
-                    variableDeclaration.collectBoundNames(hoistedVarNames);
-                } else {
+                if (variableDeclaration.getKind() != VariableKind.VAR) {
                     declareLexicals(compilerContext, variableDeclaration, true);
                 }
                 continue;
@@ -70,10 +69,9 @@ final class ProgramCompiler {
             if (functionDeclaration != null && functionDeclaration.getId() != null) {
                 hoistedFunctionNames.add(functionDeclaration.getId().getName());
                 FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
-                continue;
             }
-            CompilerAnalysis.collectVarNamesFromStatement(statement, hoistedVarNames);
         }
+        CompilerAnalysis.collectVarNames(program.getHoistedDeclarations(), hoistedVarNames);
 
         for (String variableName : hoistedVarNames) {
             if (hoistedFunctionNames.contains(variableName)) {
@@ -127,7 +125,7 @@ final class ProgramCompiler {
         boolean deferFunctionHoistingUntilAfterVarLocals = useLocalProgramScope;
 
         // Single pass: pre-declare TDZ locals, register global bindings, and hoist functions
-        Set<String> hoistedFunctionNames = new HashSet<>();
+        Set<String> hoistedFunctionNames = new LinkedHashSet<>();
         Set<String> varNames = new HashSet<>();
         for (Statement stmt : body) {
             // Pre-declare class declarations as locals with TDZ (ES spec EvalDeclarationInstantiation step 14)
@@ -147,10 +145,6 @@ final class ProgramCompiler {
                 if (!compilerContext.evalMode) {
                     variableDeclaration.collectBoundNames(compilerContext.nonDeletableGlobalBindings);
                 }
-                // Collect var names for hoisting
-                if (variableDeclaration.getKind() == VariableKind.VAR) {
-                    CompilerAnalysis.collectVarNamesFromStatement(stmt, varNames);
-                }
             } else {
                 FunctionDeclaration funcDecl = stmt.unwrapLabeledFunctionDeclaration();
                 if (funcDecl != null) {
@@ -163,12 +157,11 @@ final class ProgramCompiler {
                     if (!deferFunctionHoistingUntilAfterVarLocals) {
                         FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
                     }
-                } else {
-                    // Collect var names from other statements (for, try, if, etc.)
-                    CompilerAnalysis.collectVarNamesFromStatement(stmt, varNames);
                 }
             }
         }
+        // The var names of the whole script, including those nested in blocks.
+        CompilerAnalysis.collectVarNames(program.getHoistedDeclarations(), varNames);
 
         // Phase 1.25: Var hoisting — create undefined bindings for var names not
         // already covered by hoisted function declarations.
@@ -188,6 +181,11 @@ final class ProgramCompiler {
         }
 
         if (deferFunctionHoistingUntilAfterVarLocals) {
+            // Every function is a binding of the eval code's own variable environment before the first is created, so
+            // a function can refer to one declared after it.
+            for (String functionName : hoistedFunctionNames) {
+                compilerContext.scopeManager.currentScope().declareLocal(functionName);
+            }
             for (Statement statement : body) {
                 FunctionDeclaration deferredFuncDecl = statement.unwrapLabeledFunctionDeclaration();
                 if (deferredFuncDecl != null) {
@@ -202,7 +200,7 @@ final class ProgramCompiler {
 
         // Phase 1.5: Annex B.3.3.3 - create var bindings for function declarations
         // nested inside blocks, if-statements, catch clauses, etc.
-        CompilerAnalysis.scanAnnexBFunctions(compilerContext, body, declaredFuncVarNames);
+        CompilerAnalysis.scanAnnexBFunctions(compilerContext, program, declaredFuncVarNames);
 
         {
             // Scripts and eval share ECMAScript statement completion semantics.

@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -23,13 +24,29 @@ import java.util.List;
  */
 public final class StaticBlock extends ClassElement {
     private final List<Statement> body;
+    private HoistedDeclarations hoistedDeclarations;
 
+    /**
+     * A static block whose hoisted declarations are derived from its statements on first use.
+     */
     public StaticBlock(List<Statement> body) {
+        this(body, null);
+    }
+
+    /**
+     * @param body
+     *            the statements, which the block keeps a read-only view of: build a new block to change them
+     * @param hoistedDeclarations
+     *            the declarations the block hoists to its own variable scope, or null to derive them from the
+     *            statements on first use
+     */
+    public StaticBlock(List<Statement> body, HoistedDeclarations hoistedDeclarations) {
         super(body != null
                 ? body.stream().filter(statement -> statement != null).map(Statement::getLocation).findFirst()
                         .orElse(SourceLocation.UNKNOWN)
                 : SourceLocation.UNKNOWN);
-        this.body = body;
+        this.body = body == null ? null : Collections.unmodifiableList(body);
+        this.hoistedDeclarations = hoistedDeclarations;
     }
 
     @Override
@@ -37,7 +54,22 @@ public final class StaticBlock extends ClassElement {
         return kind.in(body);
     }
 
+    /**
+     * The block's statements, read-only: to change them, build a new block from a changed list.
+     */
     public List<Statement> getBody() {
         return body;
+    }
+
+    /**
+     * The {@code var} declarations the block hoists to its own variable scope: as the parser recorded them, or derived
+     * from the statements on first use for a block built without them. Class code is strict, so there are no Annex B
+     * functions.
+     */
+    public HoistedDeclarations getHoistedDeclarations() {
+        if (hoistedDeclarations == null) {
+            hoistedDeclarations = HoistedDeclarationCollector.collect(body, true);
+        }
+        return hoistedDeclarations;
     }
 }

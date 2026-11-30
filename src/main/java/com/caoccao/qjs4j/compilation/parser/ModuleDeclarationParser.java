@@ -25,7 +25,11 @@ import java.util.*;
 
 /** Parses module declarations and records their imported bindings and exported names. */
 final class ModuleDeclarationParser extends GrammarProduction {
+    private String defaultExportClassName;
+    /** The statement {@code export default class X {}} became, and {@code X}; null without one. */
+    private Statement defaultExportClassStatement;
     private final List<ExportSpecifier> exportSpecifiers = new ArrayList<>();
+    private final Set<String> importedBindingNames = new HashSet<>();
 
     private final Set<String> moduleExportedNames = new HashSet<>();
     private final Set<String> moduleLexicalNames = new HashSet<>();
@@ -33,6 +37,12 @@ final class ModuleDeclarationParser extends GrammarProduction {
 
     ModuleDeclarationParser(ParserContext parserContext) {
         super(parserContext);
+    }
+
+    /** Import declarations only parse in a module. */
+    private void addImportedBindingName(String name) {
+        addModuleLexicalName(name);
+        importedBindingNames.add(name);
     }
 
     private void addModuleExportedName(String name) {
@@ -97,11 +107,14 @@ final class ModuleDeclarationParser extends GrammarProduction {
                     classExpr = new ClassExpression(new Identifier(JSKeyword.DEFAULT, classExpr.getLocation()),
                             classExpr.getSuperClass(), classExpr.getBody(), classExpr.getLocation());
                 }
+                ExpressionStatement statement = new ExpressionStatement(classExpr, location);
                 // Named class in export default creates a lexical binding
                 if (className != null) {
                     addModuleLexicalName(className);
+                    defaultExportClassStatement = statement;
+                    defaultExportClassName = className;
                 }
-                return new ExpressionStatement(classExpr, location);
+                return statement;
             } else if (tokens.match(TokenType.FUNCTION)) {
                 Statement funcDecl = parserContext.functions.parseExportDefaultFunctionDeclaration(false);
                 if (tokens.match(TokenType.LPAREN)) {
@@ -226,7 +239,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
         if (tokens.consumeIf(TokenType.MUL)) {
             expectContextualKeyword(TokenType.AS, "as");
             String name = parserContext.parseBindingIdentifierName();
-            addModuleLexicalName(name);
+            addImportedBindingName(name);
         } else if (tokens.match(TokenType.LBRACE)) {
             parseNamedImportSpecifiers();
         } else {
@@ -254,7 +267,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
         }
         if (tokens.match(TokenType.IDENTIFIER)) {
             String name = parserContext.parseBindingIdentifierName();
-            addModuleLexicalName(name);
+            addImportedBindingName(name);
             if (tokens.consumeIf(TokenType.COMMA)) {
                 parseImportBindings();
             }
@@ -304,7 +317,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
                         && (JSKeyword.EVAL.equals(localName) || JSKeyword.ARGUMENTS.equals(localName))) {
                     throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
                 }
-                addModuleLexicalName(localName);
+                addImportedBindingName(localName);
                 if (!tokens.match(TokenType.COMMA)) {
                     break;
                 }
@@ -357,22 +370,27 @@ final class ModuleDeclarationParser extends GrammarProduction {
 
     /**
      * Validate module-level early errors per ES2024 16.2.1.1. In modules, top-level function declarations are lexical
-     * (not var-hoisted), so duplicate function names are errors. Also checks for lex/var conflicts, duplicate lexical
-     * declarations, and unresolvable export bindings.
+     * (not var-hoisted), so duplicate function names are errors. Also checks for lex/var conflicts, including the
+     * {@code var} declarations nested in blocks and the imported bindings, duplicate lexical declarations, and
+     * unresolvable export bindings, which may name a nested {@code var}.
+     *
+     * @param body
+     *            the module's statements
+     * @param statementVarEnds
+     *            for each statement, the {@link HoistedDeclarationCollector#varCount()} once it was read, or null when
+     *            the module declares no {@code var}
      */
-    void validateModuleEarlyErrors(List<Statement> body) {
+    void validateModuleEarlyErrors(List<Statement> body, int[] statementVarEnds) {
         Set<String> lexicalNames = new HashSet<>();
         Set<String> varNames = new HashSet<>();
-        for (Statement stmt : body) {
+        HoistedDeclarationCollector hoisting = parserContext.hoisting;
+        int varIndex = 0;
+        for (int statementIndex = 0; statementIndex < body.size(); statementIndex++) {
+            Statement stmt = body.get(statementIndex);
             if (stmt instanceof VariableDeclaration declaration) {
-                for (VariableDeclarator declarator : declaration.getDeclarations()) {
-                    for (String name : declarator.getId().getBoundNames()) {
-                        if (declaration.getKind() == VariableKind.VAR) {
-                            if (lexicalNames.contains(name)) {
-                                throw DeclarationEarlyErrors.duplicate(name);
-                            }
-                            varNames.add(name);
-                        } else {
+                if (declaration.getKind() != VariableKind.VAR) {
+                    for (VariableDeclarator declarator : declaration.getDeclarations()) {
+                        for (String name : declarator.getId().getBoundNames()) {
                             DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, name);
                         }
                     }
@@ -381,10 +399,20 @@ final class ModuleDeclarationParser extends GrammarProduction {
                 DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, declaration.getId().getName());
             } else if (stmt instanceof ClassDeclaration declaration && declaration.getId() != null) {
                 DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, declaration.getId().getName());
-            } else if (stmt instanceof ExpressionStatement expression
-                    && expression.getExpression() instanceof ClassExpression cls && cls.getId() != null
-                    && !"default".equals(cls.getId().getName())) {
-                DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, cls.getId().getName());
+            } else if (stmt == defaultExportClassStatement) {
+                DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, defaultExportClassName);
+            }
+            // The var declarations of the statement, its own included.
+            if (statementVarEnds != null) {
+                for (int varEnd = statementVarEnds[statementIndex]; varIndex < varEnd; varIndex++) {
+                    for (String name : hoisting.varDeclarator(varIndex).getId().getBoundNames()) {
+                        // Imports are hoisted, so a var conflicts with one wherever the import is.
+                        if (lexicalNames.contains(name) || importedBindingNames.contains(name)) {
+                            throw DeclarationEarlyErrors.duplicate(name);
+                        }
+                        varNames.add(name);
+                    }
+                }
             }
         }
 

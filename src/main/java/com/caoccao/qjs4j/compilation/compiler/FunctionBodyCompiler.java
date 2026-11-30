@@ -19,7 +19,10 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.vm.Opcode;
 
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Bytecode for block-bodied functions, including hoisting and completion. */
 enum FunctionBodyCompiler {
@@ -35,15 +38,24 @@ enum FunctionBodyCompiler {
 
     void compile(CompilerContext context, FunctionNode function, BlockStatement block, boolean async) {
         List<Statement> statements = block.getBody();
-        // Declare all var slots before compiling the functions that may capture them.
-        CompilerAnalysis.hoistAllDeclarationsAsLocals(context, statements);
+        // V8 gives the body's vars a scope of their own for any non-simple parameter list, which only an eval in the
+        // body can tell from a single scope when the parameters contain no expression.
+        boolean ownVarScope = function.getFunctionParams().hasNonSimpleParameters();
+        CompilerScope savedVarDeclarationScopeOverride = context.varDeclarationScopeOverride;
+        if (ownVarScope) {
+            enterVarScope(context, statements, block.getHoistedDeclarations());
+        }
+        // Declare all var slots, the Annex B ones included, before compiling the functions that may capture them.
+        CompilerAnalysis.hoistAllDeclarationsAsLocals(context, statements, block.getHoistedDeclarations());
+        if (this != METHOD) {
+            CompilerAnalysis.hoistFunctionBodyAnnexBDeclarations(context, block, function.getParameterNames());
+        }
+        // The top-level functions, labelled or not, are bound before the first statement runs.
         for (Statement statement : statements) {
-            if (statement instanceof FunctionDeclaration declaration) {
+            FunctionDeclaration declaration = statement.unwrapLabeledFunctionDeclaration();
+            if (declaration != null) {
                 FunctionDeclarationCompiler.compile(context, declaration);
             }
-        }
-        if (this != METHOD) {
-            CompilerAnalysis.hoistFunctionBodyAnnexBDeclarations(context, statements, function.getParameterNames());
         }
 
         int usingCatch = -1;
@@ -52,7 +64,7 @@ enum FunctionBodyCompiler {
             context.scopeManager.currentScope().setUsingCatchJumpPosition(usingCatch);
         }
         for (Statement statement : statements) {
-            if (!(statement instanceof FunctionDeclaration)) {
+            if (statement.unwrapLabeledFunctionDeclaration() == null) {
                 context.compileStatement(statement);
             }
         }
@@ -73,6 +85,10 @@ enum FunctionBodyCompiler {
             UsingScopeCompiler.emitScopeUsingDisposalWithException(context, context.scopeManager.currentScope());
             context.emitter.patchJumpToHere(end);
         }
+        if (ownVarScope) {
+            context.varDeclarationScopeOverride = savedVarDeclarationScopeOverride;
+            context.scopeManager.exitScope();
+        }
     }
 
     void emitReturn(CompilerContext context, boolean async) {
@@ -82,5 +98,37 @@ enum FunctionBodyCompiler {
         UsingScopeCompiler.emitCurrentScopeUsingDisposal(context);
         context.emitter.emitGetLocal(result);
         context.emitter.emitOpcode(async ? Opcode.RETURN_ASYNC : Opcode.RETURN);
+    }
+
+    /**
+     * Enter the variable scope of a function whose parameter list is not simple (ES2024
+     * FunctionDeclarationInstantiation steps 27 and 28): the body's vars are bound in a scope of their own, which a
+     * closure created in the parameter list does not see, and a var named like a parameter starts with the parameter's
+     * value.
+     */
+    private static void enterVarScope(CompilerContext context, List<Statement> statements,
+            HoistedDeclarations declarations) {
+        CompilerScope parameterScope = context.scopeManager.currentScope();
+        parameterScope.markParameterScope();
+        context.scopeManager.enterScope();
+        CompilerScope varScope = context.scopeManager.currentScope();
+        varScope.markVarScope();
+        context.varDeclarationScopeOverride = varScope;
+        Set<String> functionNames = new HashSet<>();
+        for (Statement statement : statements) {
+            FunctionDeclaration declaration = statement.unwrapLabeledFunctionDeclaration();
+            if (declaration != null) {
+                functionNames.add(declaration.getId().getName());
+            }
+        }
+        Set<String> varNames = new LinkedHashSet<>();
+        CompilerAnalysis.collectVarNames(declarations, varNames);
+        for (String varName : varNames) {
+            Integer parameterIndex = parameterScope.getLocal(varName);
+            if (parameterIndex != null && !functionNames.contains(varName)) {
+                context.emitter.emitGetLocal(parameterIndex);
+                context.emitter.emitPutLocal(varScope.declareLocal(varName));
+            }
+        }
     }
 }

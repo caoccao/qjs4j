@@ -294,6 +294,32 @@ public final class StackFrame {
         return function;
     }
 
+    /**
+     * The frame of the code that lexically encloses this frame's function, where a name the function did not capture is
+     * looked up by name while eval code runs: the caller of direct-eval code, or the frame that created a function that
+     * looks names up by frame. Any other function's enclosing bindings are its captures, so it has none.
+     *
+     * @return the frame, or null
+     */
+    public StackFrame getLexicalParentFrame() {
+        JSBytecodeFunction bytecodeFunction = (JSBytecodeFunction) function;
+        if (bytecodeFunction.isDirectEvalCode()) {
+            return caller;
+        }
+        return bytecodeFunction.isEvalDynamicScopeLookupEnabled() ? bytecodeFunction.getEvalDynamicScopeFrame() : null;
+    }
+
+    /**
+     * What this frame's function sees of the locals of {@link #getLexicalParentFrame()}.
+     *
+     * @return the locals in scope where the function was created, or null for those in scope where that frame is now:
+     *         an eval's caller is at the eval call
+     */
+    public DirectEvalScope getLexicalParentScope() {
+        JSBytecodeFunction bytecodeFunction = (JSBytecodeFunction) function;
+        return bytecodeFunction.isDirectEvalCode() ? null : bytecodeFunction.getEvalDynamicScope();
+    }
+
     public JSValue[] getLocals() {
         return locals;
     }

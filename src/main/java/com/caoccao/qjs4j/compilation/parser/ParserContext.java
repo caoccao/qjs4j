@@ -55,6 +55,8 @@ final class ParserContext {
     int functionNesting;
     final FunctionParser functions;
     int generatorFunctionNesting;
+    /** The hoisted declarations of the variable scopes being read. */
+    final HoistedDeclarationCollector hoisting = new HoistedDeclarationCollector();
     boolean inClassFieldInitializer;
     boolean inClassStaticInit;
     boolean inDerivedConstructor;

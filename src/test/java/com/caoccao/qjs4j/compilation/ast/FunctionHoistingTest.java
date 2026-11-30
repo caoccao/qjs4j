@@ -46,6 +46,57 @@ public class FunctionHoistingTest extends BaseJavetTest {
     }
 
     @Test
+    public void testFunctionsOfABlockCanCallOnesDeclaredAfterThem() {
+        // Every function of a block, of a finally block and of strict eval code is bound before the first is created.
+        assertStringWithJavet("""
+                function test() {
+                  'use strict';
+                  { function f() { return g(); } function g() { return 'block'; } return f(); }
+                }
+                test()""", """
+                function test() {
+                  'use strict';
+                  try { function f() { return g(); } function g() { return 'try'; } return f(); } finally {}
+                }
+                test()""", """
+                function test() {
+                  'use strict';
+                  try {} finally { function f() { return g(); } function g() { return 'finally'; } return f(); }
+                }
+                test()""", """
+                function test() {
+                  try {} finally { return f(); function f() { return 'hoisted'; } }
+                }
+                test()""", """
+                function test() {
+                  let x = 'outer';
+                  try {} finally { function f() { return x; } let x = 'inner'; return f(); }
+                }
+                test()""", """
+                function test() {
+                  var r = [];
+                  { r.push(f()); function f() { return typeof g; } function g() {} }
+                  return r.join();
+                }
+                test()""",
+                """
+                        function test() {
+                          'use strict';
+                          return eval('function a() { return b(); } function b() { return c(); } function c() { return "eval"; } a()');
+                        }
+                        test()""",
+                """
+                        function test() {
+                          'use strict';
+                          let k = 'k';
+                          return eval('{ function f() { return g(); } function g() { return k; } f() }');
+                        }
+                        test()""", """
+                        'use strict';
+                        eval('function outer() { return inner(); } function inner() { return "global"; } outer()')""");
+    }
+
+    @Test
     public void testHoistingWithExpressionStatementsBefore() {
         // Expressions before function declarations should be able to call the functions
         assertBooleanWithJavet(

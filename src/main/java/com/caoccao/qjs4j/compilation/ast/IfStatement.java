@@ -16,9 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /**
  * Represents an if statement.
  */
@@ -32,14 +29,6 @@ public final class IfStatement extends Statement {
         this.test = test;
         this.consequent = consequent;
         this.alternate = alternate;
-    }
-
-    @Override
-    protected List<VariableDeclarator> computeVarDeclarators() {
-        List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
-        appendVarDeclarators(collectedVarDeclarators, consequent);
-        appendVarDeclarators(collectedVarDeclarators, alternate);
-        return collectedVarDeclarators;
     }
 
     @Override

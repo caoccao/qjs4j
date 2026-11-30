@@ -57,6 +57,20 @@ public class EvalOverlayManagerTest extends BaseTest {
     }
 
     @Test
+    public void testAScriptRunDuringAnEvalDeclaresTheGlobalBeneathItsOverlay() {
+        // A host function runs a script while a direct eval overlays the caller's bindings: the script's var is the
+        // global property beneath the overlay, not the caller's local, and is on the global object once the eval ends.
+        JSNativeFunction run = new JSNativeFunction(context, "run", 1,
+                (ctx, thisArg, args) -> ctx.eval(args[0].toString()));
+        run.initializePrototypeChain(context);
+        context.getGlobalObject().set(PropertyKey.fromString("run"), run);
+        JSValue result = context.eval("""
+                function outer() { let q = 1; return eval('run("var q = 5"); q'); }
+                [outer(), q].join()""");
+        assertThat(result.toString()).isEqualTo("1,5");
+    }
+
+    @Test
     public void testClearDropsEveryFrameWithoutTouchingTheRealm() {
         // Closing a context clears the stack; it must not also try to put the realm back, because
         // by then there may be no realm left to put anything back into.

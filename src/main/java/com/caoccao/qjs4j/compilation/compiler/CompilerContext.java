@@ -22,10 +22,12 @@ import com.caoccao.qjs4j.compilation.ast.Statement;
 import com.caoccao.qjs4j.compilation.ast.Pattern;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.vm.Opcode;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.*;
@@ -38,6 +40,8 @@ final class CompilerContext {
     final Deque<TryStatementCompiler.FinallyHandler> activeFinallyHandlers;
     final Set<String> annexBFunctionNames;
     final Map<String, Integer> annexBFunctionScopeLocals;
+    /** See {@link BytecodeCompiler#setBlockedAnnexBFunctionNames(Set)}; only the program's context reads it. */
+    Set<String> blockedAnnexBFunctionNames = Set.of();
     final CaptureResolver captureResolver;
     boolean classFieldEvalContext;
     String classInnerNameToCapture;
@@ -63,6 +67,11 @@ final class CompilerContext {
     boolean inClassFieldInitializer;
     String inferredClassName;
     boolean inGlobalScope;
+    /**
+     * Whether a function's parameter list is being compiled. A closure created there in code that may call eval records
+     * that, because the vars an eval in the body declares are not its to see.
+     */
+    boolean inParameterList;
     boolean isGlobalProgram;
     boolean isInArrowFunction;
     boolean isInAsyncFunction;
@@ -180,8 +189,26 @@ final class CompilerContext {
         return scopeManager.currentScope().declareLocal(prefix + emitter.currentOffset());
     }
 
+    /**
+     * Emit the instruction that creates a closure of {@code function}. For a function that calls eval directly, and in
+     * eval code, the scopes open here are recorded with the function: the closure looks names up in this code's frame
+     * at run time, for its eval or while an eval is running, and sees the bindings in scope where it is created, and no
+     * others.
+     *
+     * @param function
+     *            the function template
+     */
+    void emitClosure(JSBytecodeFunction function) {
+        if (evalMode || function.getBytecode().getDirectEvalScopes() != null
+                || inParameterList && mayContainDirectEval) {
+            emitter.emitClosureScope(scopeManager, function);
+        }
+        emitter.emitOpcodeConstant(Opcode.FCLOSURE, function);
+    }
+
     void enterFunctionScope(boolean async, boolean generator) {
         scopeManager.enterScope();
+        scopeManager.currentScope().markFunctionScope();
         inGlobalScope = false;
         isInAsyncFunction = async;
         isInGeneratorFunction = generator;

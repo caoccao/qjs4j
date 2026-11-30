@@ -32,6 +32,8 @@ public final class Bytecode {
     private static final byte DIRECT_EVAL_PRESENT = 2;
     private static final byte DIRECT_EVAL_UNKNOWN = 0;
     private static final int[] EMPTY_SOURCE_POSITIONS = new int[0];
+    /** {@link #getDirectEvalScope(int)}'s answer where nothing was recorded, built on first use. */
+    private DirectEvalScope allLocalsScope;
     /**
      * Whether code in this function — its own body, its parameters or an arrow function nested in them — may refer to
      * {@code arguments} or call {@code eval}, as the parser decides (ES2024 ContainsArguments). True unless the
@@ -49,9 +51,19 @@ public final class Bytecode {
     private Map<Integer, String> callDescriptions;
     private final JSValue[] constantPool;
     /**
+     * What a closure of this code sees of the locals of the frame that creates it: those in scope where it is created.
+     * Null unless the code calls eval directly or is created by eval code.
+     */
+    private DirectEvalScope creationScope;
+    /**
      * {@link #hasDirectEvalCall()}'s answer: {@link #DIRECT_EVAL_UNKNOWN} until it is first asked.
      */
     private byte directEvalCallState;
+    /**
+     * What each direct eval call can see of the function's locals, by the program counter of its {@code EVAL} or
+     * {@code APPLY_EVAL} instruction; null when the function makes no such call.
+     */
+    private Map<Integer, DirectEvalScope> directEvalScopes;
     private final byte[] instructions;
     private final int localCount;
     private final String[] localVarNames;
@@ -154,6 +166,43 @@ public final class Bytecode {
 
     public JSValue[] getConstants() {
         return constantPool;
+    }
+
+    /**
+     * What a closure of this code sees of the locals of the frame that creates it.
+     *
+     * @return the bindings in scope where it is created, or null unless the code calls eval directly or is created by
+     *         eval code
+     */
+    public DirectEvalScope getCreationScope() {
+        return creationScope;
+    }
+
+    /**
+     * What a direct eval can see of this function's locals from a program counter.
+     *
+     * @param pc
+     *            the program counter of an {@code EVAL} or {@code APPLY_EVAL} instruction
+     * @return the scope recorded there; for any other instruction, every local, none of them constant
+     */
+    public DirectEvalScope getDirectEvalScope(int pc) {
+        DirectEvalScope scope = directEvalScopes == null ? null : directEvalScopes.get(pc);
+        if (scope == null) {
+            if (allLocalsScope == null) {
+                allLocalsScope = DirectEvalScope.allLocals(localCount);
+            }
+            scope = allLocalsScope;
+        }
+        return scope;
+    }
+
+    /**
+     * The table behind {@link #getDirectEvalScope(int)}, shared by copies of this bytecode.
+     *
+     * @return the table, or null
+     */
+    public Map<Integer, DirectEvalScope> getDirectEvalScopes() {
+        return directEvalScopes;
     }
 
     public byte[] getInstructions() {
@@ -315,6 +364,14 @@ public final class Bytecode {
 
     public void setCallDescriptions(Map<Integer, String> callDescriptions) {
         this.callDescriptions = callDescriptions;
+    }
+
+    public void setCreationScope(DirectEvalScope creationScope) {
+        this.creationScope = creationScope;
+    }
+
+    public void setDirectEvalScopes(Map<Integer, DirectEvalScope> directEvalScopes) {
+        this.directEvalScopes = directEvalScopes;
     }
 
     public void setSourcePositions(int[] sourcePositions) {

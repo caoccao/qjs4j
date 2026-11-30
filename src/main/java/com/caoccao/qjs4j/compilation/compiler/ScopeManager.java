@@ -17,10 +17,9 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import com.caoccao.qjs4j.vm.DirectEvalScope;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.Iterator;
+import java.util.*;
 
 /**
  * Manages lexical scopes during compilation. Tracks scope depth, local variables, and provides scope traversal
@@ -126,9 +125,10 @@ final class ScopeManager implements Iterable<CompilerScope> {
     boolean hasEnclosingBlockScopeLocal(String name) {
         // Per B.3.5, simple catch parameters do not block Annex B hoisting.
         // Only lexical bindings (let/const/block-scoped functions) are blockers.
-        // Ignore current (innermost) and function-body (outermost) scopes.
+        // Ignore current (innermost) and function-body (outermost) scopes, and the variable scope of a function whose
+        // parameter list is not simple, which is no block either.
         return scopes.stream().skip(1).limit(Math.max(0L, scopes.size() - 2L))
-                .anyMatch(scope -> scope.hasLexicalLocal(name));
+                .anyMatch(scope -> !scope.isVarScope() && scope.hasLexicalLocal(name));
     }
 
     boolean isEmpty() {
@@ -145,9 +145,95 @@ final class ScopeManager implements Iterable<CompilerScope> {
         return scopes.iterator();
     }
 
+    /**
+     * The scopes open now, innermost first.
+     *
+     * @return a copy of the scope chain
+     */
+    List<CompilerScope> openScopes() {
+        return new ArrayList<>(scopes);
+    }
+
     void updateMaxLocalCount(int localCount) {
         if (localCount > maxLocalCount) {
             maxLocalCount = localCount;
         }
+    }
+
+    /** Whether one of the first {@code count} scopes, the innermost ones, declares the name. */
+    private static boolean isDeclaredInAny(List<CompilerScope> scopes, int count, String name) {
+        for (int i = 0; i < count; i++) {
+            if (scopes.get(i).getLocal(name) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The bindings a direct eval call sees: the nearest binding of each name in the scopes open at the call. The scopes
+     * are read once they are complete, so a declaration compiled after the call in one of them counts too, as it does
+     * in QuickJS, whose eval sees every variable of the scopes enclosing the call.
+     * <p>
+     * The eval's variable environment is a function's: its body's variable scope when its parameter list is not simple,
+     * or else its outermost scope, unless the call is in that function's parameter list. Code that is no function's, a
+     * script or eval code, has its variable environment outside its frame.
+     *
+     * @param openScopes
+     *            the scopes open at the call, innermost first
+     * @return the slots of those bindings, which of them are constant, and where each is relative to the variable
+     *         environment
+     */
+    static DirectEvalScope resolveDirectEvalScope(List<CompilerScope> openScopes) {
+        int localCount = 0;
+        int varDepth = -1;
+        for (int depth = 0; depth < openScopes.size(); depth++) {
+            CompilerScope scope = openScopes.get(depth);
+            localCount += scope.getLocals().size();
+            if (varDepth < 0 && (scope.isVarScope() || scope.isFunctionScope() && !scope.isParameterScope())) {
+                varDepth = depth;
+            }
+        }
+        int[] localIndexes = new int[localCount];
+        int visibleCount = 0;
+        BitSet constantLocalIndexes = null;
+        BitSet lexicalLocalIndexes = null;
+        BitSet outerLocalIndexes = null;
+        for (int depth = 0; depth < openScopes.size(); depth++) {
+            CompilerScope scope = openScopes.get(depth);
+            for (var local : scope.getLocals().entrySet()) {
+                String name = local.getKey();
+                if (isDeclaredInAny(openScopes, depth, name)) {
+                    continue;
+                }
+                int localIndex = local.getValue();
+                localIndexes[visibleCount++] = localIndex;
+                if (scope.isConstLocal(name)) {
+                    if (constantLocalIndexes == null) {
+                        constantLocalIndexes = new BitSet();
+                    }
+                    constantLocalIndexes.set(localIndex);
+                }
+                if (varDepth < 0 || depth < varDepth
+                        ? !scope.isSimpleCatchParam(name)
+                        : depth == varDepth && scope.isLexicalLocal(name)) {
+                    if (lexicalLocalIndexes == null) {
+                        lexicalLocalIndexes = new BitSet();
+                    }
+                    lexicalLocalIndexes.set(localIndex);
+                } else if (varDepth >= 0 && depth > varDepth) {
+                    if (outerLocalIndexes == null) {
+                        outerLocalIndexes = new BitSet();
+                    }
+                    outerLocalIndexes.set(localIndex);
+                }
+            }
+        }
+        Arrays.sort(localIndexes, 0, visibleCount);
+        CompilerScope outermost = openScopes.get(openScopes.size() - 1);
+        return new DirectEvalScope(
+                visibleCount == localCount ? localIndexes : Arrays.copyOf(localIndexes, visibleCount),
+                constantLocalIndexes, lexicalLocalIndexes, outerLocalIndexes,
+                varDepth < 0 && outermost.isParameterScope());
     }
 }

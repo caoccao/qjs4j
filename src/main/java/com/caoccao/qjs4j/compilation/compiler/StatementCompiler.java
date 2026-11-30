@@ -110,6 +110,20 @@ final class StatementCompiler {
         }
     }
 
+    /**
+     * Bind, in the current block scope, every function the statements declare, before the first of them is created: a
+     * function can refer to one declared after it in the same block.
+     */
+    static void declareBlockFunctionNames(CompilerContext compilerContext, List<Statement> statements) {
+        CompilerScope scope = compilerContext.scopeManager.currentScope();
+        for (Statement statement : statements) {
+            FunctionDeclaration function = statement.unwrapLabeledFunctionDeclaration();
+            if (function != null && scope.getLocal(function.getId().getName()) == null) {
+                scope.declareLocal(function.getId().getName());
+            }
+        }
+    }
+
     static void emitEvalReturnUndefinedIfNeeded(CompilerContext compilerContext) {
         if (compilerContext.evalReturnLocalIndex >= 0) {
             compilerContext.emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
@@ -117,9 +131,14 @@ final class StatementCompiler {
     }
 
     static void hoistBlockFunctions(CompilerContext compilerContext, List<Statement> statements) {
-        for (Statement stmt : statements) {
-            FunctionDeclaration funcDecl = stmt.unwrapLabeledFunctionDeclaration();
+        boolean namesDeclared = false;
+        for (int index = 0; index < statements.size(); index++) {
+            FunctionDeclaration funcDecl = statements.get(index).unwrapLabeledFunctionDeclaration();
             if (funcDecl != null) {
+                if (!namesDeclared) {
+                    declareBlockFunctionNames(compilerContext, statements.subList(index, statements.size()));
+                    namesDeclared = true;
+                }
                 FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
             }
         }

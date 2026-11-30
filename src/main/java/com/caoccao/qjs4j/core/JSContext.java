@@ -827,8 +827,17 @@ public final class JSContext implements AutoCloseable {
                 .evalOrThrow(evalRunner.eval(code, filename, false, true, false, false, inheritedStrictMode, true));
     }
 
-    JSValue evalDirectInternal(String code, String filename, boolean inheritedStrictMode) {
-        return evalRunner.eval(code, filename, false, true, false, false, inheritedStrictMode, true);
+    /**
+     * Run a direct eval for {@link GlobalEval}.
+     *
+     * @param blockedAnnexBFunctionNames
+     *            the names of the eval code's block-level functions that a binding of the caller's stops from getting a
+     *            {@code var} binding
+     */
+    JSValue evalDirectInternal(String code, String filename, boolean inheritedStrictMode,
+            Set<String> blockedAnnexBFunctionNames) {
+        return evalRunner.eval(code, filename, false, true, false, false, inheritedStrictMode, true,
+                blockedAnnexBFunctionNames);
     }
 
     public JSValue evalIndirect(String code, String filename) {
@@ -973,6 +982,51 @@ public final class JSContext implements AutoCloseable {
 
     public JSObject getGeneratorFunctionPrototype() {
         return realmIntrinsics.getGeneratorFunctionPrototype();
+    }
+
+    /**
+     * The value the global object has for {@code name} under the active eval overlays of it, for code that none of them
+     * is visible to. The name must be overlaid: {@link #hasEvalOverlayBinding(String)}.
+     *
+     * @param name
+     *            the name
+     * @return the value, or null when the global object has no such property
+     */
+    public JSValue getGlobalHiddenByEvalOverlay(String name) {
+        return evalOverlayManager.getHiddenGlobal(name);
+    }
+
+    /**
+     * The base of a reference to the global property the active eval overlays of {@code name} hide, for code that none
+     * of them is visible to. The name must be overlaid: {@link #hasEvalOverlayBinding(String)}.
+     *
+     * @param name
+     *            the name
+     * @return an object whose property {@code name} reads and writes that global property; while there is none, it
+     *         behaves as an unresolvable reference, which a read and a strict-mode write reject
+     */
+    public JSObject getGlobalHiddenByEvalOverlayReferenceBase(String name) {
+        JSNativeFunction getter = new JSNativeFunction(this, "get " + name, 0, (context, thisArg, args) -> {
+            JSValue value = evalOverlayManager.getHiddenGlobal(name);
+            return value != null ? value : throwReferenceError(name + " is not defined");
+        });
+        getter.initializePrototypeChain(this);
+        JSNativeFunction setter = new JSNativeFunction(this, "set " + name, 1, (context, thisArg, args) -> {
+            if (isStrictMode() && evalOverlayManager.getHiddenGlobal(name) == null) {
+                return throwReferenceError(name + " is not defined");
+            }
+            evalOverlayManager.setHiddenGlobal(name, JSValue.argumentOrUndefined(args, 0));
+            return JSUndefined.INSTANCE;
+        });
+        setter.initializePrototypeChain(this);
+        PropertyDescriptor descriptor = new PropertyDescriptor();
+        descriptor.setGetter(getter);
+        descriptor.setSetter(setter);
+        descriptor.setEnumerable(true);
+        descriptor.setConfigurable(true);
+        JSObject holder = createJSObject();
+        holder.defineProperty(PropertyKey.fromString(name), descriptor);
+        return holder;
     }
 
     /**
@@ -1699,6 +1753,19 @@ public final class JSContext implements AutoCloseable {
 
     public void setGlobalFunctionBindingInitializations(Set<String> functionNames, boolean configurable) {
         globalLexicalScope.setFunctionBindingInitializations(functionNames, configurable);
+    }
+
+    /**
+     * Assign the value the global object has for {@code name} under the active eval overlays of it, from code that none
+     * of them is visible to. The name must be overlaid: {@link #hasEvalOverlayBinding(String)}.
+     *
+     * @param name
+     *            the name
+     * @param value
+     *            the value
+     */
+    public void setGlobalHiddenByEvalOverlay(String name, JSValue value) {
+        evalOverlayManager.setHiddenGlobal(name, value);
     }
 
     public void setInBareVariableAssignment(boolean value) {

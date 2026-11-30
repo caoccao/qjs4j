@@ -11,6 +11,209 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class DirectEvalScopeTest extends BaseJavetTest {
     @Test
+    void aBlockBindingIsInScopeForAnEvalOnlyInsideItsBlock() {
+        // A block's binding keeps its slot after the block ends, and two blocks may each declare the same name: the
+        // eval sees the nearest binding of each name in the blocks around the call, and nothing of the others.
+        assertStringWithJavet("""
+                function test() {
+                  { let f = 1; }
+                  eval('{ function f() {} }');
+                  return typeof f;
+                }
+                test()""", """
+                function test() {
+                  { let f = 1; }
+                  eval('var f = 2');
+                  return typeof f;
+                }
+                test()""", """
+                function test() {
+                  { let x = 1; }
+                  { const y = 2; }
+                  { class C {} }
+                  for (let i = 0; i < 1; i++) {}
+                  try { throw 1; } catch (e) {}
+                  switch (1) { case 1: let s = 3; }
+                  return eval('[typeof x, typeof y, typeof C, typeof i, typeof e, typeof s].join()');
+                }
+                test()""", """
+                function test() {
+                  const values = [];
+                  let x = 0;
+                  { let x = 1; { let x = 2; } values.push(eval('x')); }
+                  { let x = 3; }
+                  values.push(eval('x'), eval(...['x']));
+                  return values.join();
+                }
+                test()""", """
+                function test() {
+                  let x = 1;
+                  { let x = 2; eval('x = 3'); }
+                  { let x = 4; }
+                  eval('x += 10');
+                  return x;
+                }
+                String(test())""", """
+                function test() {
+                  { let x = 1; }
+                  eval('x = 5');
+                  return typeof globalThis.x;
+                }
+                test()""", """
+                function test() {
+                  { let x = 1; }
+                  return [eval('typeof x'), eval(...['typeof x'])].join();
+                }
+                test()""", """
+                { let x = 1; }
+                eval('typeof x')""", """
+                { let x = 1; }
+                eval('var x = 2');
+                String(x)""", """
+                { let x = 1; eval('typeof x') }""");
+    }
+
+    @Test
+    void aCatchParameterOrBlockBindingOfTheCallerRejectsAnEvalVar() {
+        // An eval var may not redeclare a binding between the call and the eval's variable environment, at the top of
+        // a script too; a simple catch parameter may be redeclared (Annex B.3.4), a destructured one may not, and a
+        // block-level function of the same name is skipped instead.
+        assertStringWithJavet("""
+                function test() {
+                  try { throw {e: 1}; } catch ({e}) {
+                    try { eval('var e = 2'); return 'no error'; } catch (err) { return err.name + ': ' + err.message; }
+                  }
+                }
+                test()""", """
+                function test() {
+                  try { throw [1]; } catch ([e]) {
+                    try { eval('function e() {}'); return 'no error'; } catch (err) { return err.name; }
+                  }
+                }
+                test()""", """
+                function test() {
+                  try { throw {e: 1}; } catch ({e}) { eval('{ function e() {} }'); return typeof e; }
+                }
+                test()""", """
+                function test() {
+                  try { throw {e: 1}; } catch ({e}) {
+                    try { eval('for (var e of [5]);'); return 'no error'; } catch (err) { return err.name; }
+                  }
+                }
+                test()""", """
+                function test() {
+                  try { throw 1; } catch (e) { eval('var e = 2'); return String(e); }
+                }
+                test()""", """
+                function test() {
+                  try { throw {e: 1}; } catch ({e}) {
+                    return (() => { try { eval('var e = 2'); return 'no error'; } catch (err) { return err.name; } })();
+                  }
+                }
+                test()""", """
+                function test() {
+                  var x;
+                  { let x = 1; try { eval('var x = 2'); return 'no error'; } catch (e) { return e.name; } }
+                }
+                test()""", """
+                function test(x) {
+                  try {} catch (x) {}
+                  { let x = 1; try { eval('var x = 2'); return 'no error'; } catch (e) { return e.name; } }
+                }
+                test()""",
+                """
+                        var r = [];
+                        { let x = 1; try { eval('var x = 2'); r.push('no error'); } catch (e) { r.push(e.name); } }
+                        { class y {} try { eval('function y() {}'); r.push('no error'); } catch (e) { r.push(e.name); } }
+                        for (let z of [1]) { try { eval('var z = 2'); r.push('no error'); } catch (e) { r.push(e.name); } }
+                        try { throw {e: 1}; } catch ({e}) { try { eval('var e = 2'); r.push('no error'); } catch (err) { r.push(err.name); } }
+                        { let w = 1; eval('{ function w() {} }'); r.push(typeof w); }
+                        try { throw 1; } catch (v) { eval('var v = 2'); r.push(v); }
+                        r.join()""");
+    }
+
+    @Test
+    void aClosureCallingEvalSeesTheBlocksInScopeWhereItWasCreated() {
+        // A function that calls eval looks the bindings of the code that created it up by name: it sees those in scope
+        // where it was created, not a binding of a block that had ended, nor one it was created before.
+        assertStringWithJavet("""
+                function test() {
+                  { let x = 1; }
+                  return (() => eval('typeof x'))();
+                }
+                test()""", """
+                function test() {
+                  { let x = 1; }
+                  function inner() { return eval('typeof x'); }
+                  return inner();
+                }
+                test()""", """
+                function test() {
+                  { let x = 1; }
+                  return (function (a = 0) { return eval('typeof x'); })();
+                }
+                test()""", """
+                function test() {
+                  { let x = 1; }
+                  return (function (a = eval('typeof x')) { return a; })();
+                }
+                test()""", """
+                function test() {
+                  { let x = 1; }
+                  class K { m() { return eval('typeof x'); } }
+                  return new K().m();
+                }
+                test()""", """
+                function test() {
+                  { let x = 1; }
+                  let r;
+                  class K { static { r = eval('typeof x'); } }
+                  return r;
+                }
+                test()""", """
+                function test() {
+                  { let x = 1; }
+                  return { m() { return eval('typeof x'); } }.m();
+                }
+                test()""", """
+                function test() {
+                  let r;
+                  { let x = 'block'; r = (a = 0) => eval('x'); }
+                  return r();
+                }
+                test()""", """
+                function test() {
+                  let x = 'function';
+                  { let x = 'block'; }
+                  return eval('(() => eval("x"))()');
+                }
+                test()""");
+    }
+
+    @Test
+    void aClosureCreatedByACallbackSeesTheBlocksInScopeWhereItWasCreated() {
+        // A callback created by eval code and run as a job creates the closure: the closure sees what the callback
+        // sees, not a block of the eval code that had ended.
+        assertStringWithJavet("""
+                function test() {
+                  let outer = 'outer';
+                  return eval(`
+                    { let hidden = 1; }
+                    let seen = 'seen';
+                    Promise.resolve().then(function () {
+                      return (() => eval('[typeof hidden, seen, outer].join()'))();
+                    })`);
+                }
+                test()""", """
+                function test() {
+                  return eval(`
+                    { let hidden = 1; }
+                    Promise.resolve().then(function () { return (function () { return typeof hidden; })(); })`);
+                }
+                test()""");
+    }
+
+    @Test
     void aFunctionContainingDirectEvalCapturesWhatTheEvalCanName() {
         // The eval writes the enclosing binding itself, after the function that defined it returned, from an arrow
         // with a concise or a block body, an ordinary function, a method, or a function nested more than one level in.
@@ -30,6 +233,67 @@ class DirectEvalScopeTest extends BaseJavetTest {
     }
 
     @Test
+    void aFunctionCreatedByEvalCodeFindsACallerBindingTheEvalDidNotBind() {
+        // The eval code names the caller's binding only through an escape, so the eval does not bind it; a function
+        // the eval code creates still finds it in the frames that enclose it.
+        assertStringWithJavet("""
+                { let u = 5; eval('(function () { return typeof \\\\u0075; })()') }""");
+    }
+
+    @Test
+    void aFunctionCreatedByEvalCodeSeesTheEvalBlocksInScope() {
+        assertStringWithJavet("""
+                function test() {
+                  return eval('{ let y = 1; } (function () { return typeof y; })()');
+                }
+                test()""", """
+                function test() {
+                  return eval('{ let y = 1; } (() => typeof y)()');
+                }
+                test()""", """
+                eval('{ let y = 1; } (function () { return typeof y; })()')""", """
+                eval('{ let y = "block"; (() => y)() }')""", """
+                function test() {
+                  { let hidden = 1; }
+                  return eval(`
+                    { let inEval = 1; }
+                    function inner() { return [typeof hidden, typeof inEval].join(); }
+                    function outer() { return inner(); }
+                    outer()`);
+                }
+                test()""", """
+                function test() {
+                  return eval(`
+                    let seen = 'eval';
+                    Promise.resolve().then(function () { return (() => eval('seen'))(); })`);
+                }
+                test()""");
+    }
+
+    @Test
+    void aFunctionCreatedWhileAnEvalRunsSeesNoEndedBlockOfItsCreator() {
+        // A function created while an eval runs looks up a name it could not resolve in the frames of the eval; of the
+        // frame that created it, it sees no binding it did not capture.
+        assertStringWithJavet("""
+                function test() {
+                  let x = 1;
+                  function maker() { const read = function () { return typeof nothing; }; return read(); }
+                  return eval('maker()');
+                }
+                test()""", """
+                function test() {
+                  let x = 1;
+                  function maker() {
+                    { let hidden = 1; }
+                    const read = function () { return typeof hidden; };
+                    return read();
+                  }
+                  return eval('maker()');
+                }
+                test()""");
+    }
+
+    @Test
     void aMethodWithoutEvalNextToOneWithItCapturesNothingExtra() {
         assertStringWithJavet("""
                 function f() {
@@ -39,6 +303,88 @@ class DirectEvalScopeTest extends BaseJavetTest {
                   return [a.m(), a.n(), x].join();
                 }
                 f()""");
+    }
+
+    @Test
+    void anEvalAssignmentToABindingBeforeItsDeclarationThrows() {
+        assertStringWithJavet("""
+                function test() {
+                  try { eval('x = 2'); return 'no error'; } catch (e) { return e.name + ': ' + e.message; }
+                  let x = 1;
+                }
+                test()""", """
+                function test() {
+                  try { eval('x += 2'); return 'no error'; } catch (e) { return e.name + ': ' + e.message; }
+                  let x = 1;
+                }
+                test()""", """
+                function test() {
+                  try { eval('x++'); return 'no error'; } catch (e) { return e.name + ': ' + e.message; }
+                  let x = 1;
+                }
+                test()""", """
+                function test() {
+                  try { eval('[x] = [2]'); return 'no error'; } catch (e) { return e.name + ': ' + e.message; }
+                  let x = 1;
+                }
+                test()""", """
+                function test() {
+                  try { eval('for (x of [1]);'); return 'no error'; } catch (e) { return e.name + ': ' + e.message; }
+                  let x = 1;
+                }
+                test()""", """
+                function test() {
+                  try { eval('x = 2'); return 'no error'; } catch (e) { return e.name + ': ' + e.message; }
+                  const x = 1;
+                }
+                test()""",
+                """
+                        function test() {
+                          try { eval('(() => { x = 2; })()'); return 'no error'; } catch (e) { return e.name + ': ' + e.message; }
+                          class x {}
+                        }
+                        test()""",
+                """
+                        var r;
+                        { try { eval('x = 2'); r = 'no error'; } catch (e) { r = e.name + ': ' + e.message; } let x = 1; }
+                        r""",
+                """
+                        function test() { let x = 1; eval('x = 2'); return String(x); }
+                        test()""");
+    }
+
+    @Test
+    void anEvalAssignmentToAConstantInScopeThrows() {
+        // Whether a binding is constant is a property of the binding in scope, not of every binding of its name.
+        assertStringWithJavet("""
+                function test() {
+                  { const x = 1; }
+                  let x = 2;
+                  eval('x = 3');
+                  return String(x);
+                }
+                test()""", """
+                function test() {
+                  { const x = 1; }
+                  var x = 2;
+                  eval('x = 3');
+                  return String(x);
+                }
+                test()""", """
+                function test() {
+                  const x = 1;
+                  { let x = 2; eval('x = 3'); return String(x); }
+                }
+                test()""", """
+                function test() {
+                  for (const k of [1]) {
+                    try { eval('k = 2'); return 'assigned'; } catch (e) { return e.name; }
+                  }
+                }
+                test()""", """
+                var r;
+                { const x = 1; try { eval('x = 2'); r = 'assigned'; } catch (e) { r = e.name; } }
+                r""");
     }
 
     @Test
@@ -88,6 +434,114 @@ class DirectEvalScopeTest extends BaseJavetTest {
     }
 
     @Test
+    void anEvalReadOfABindingBeforeItsDeclarationThrows() {
+        assertStringWithJavet("""
+                function test() {
+                  try { return eval('x'); } catch (e) { return e.name + ': ' + e.message; }
+                  let x = 1;
+                }
+                test()""", """
+                function test() {
+                  try { return eval('typeof x'); } catch (e) { return e.name + ': ' + e.message; }
+                  let x = 1;
+                }
+                test()""", """
+                function test() {
+                  try { return eval('c'); } catch (e) { return e.name + ': ' + e.message; }
+                  const c = 1;
+                }
+                test()""", """
+                function test() {
+                  try { return eval('C'); } catch (e) { return e.name + ': ' + e.message; }
+                  class C {}
+                }
+                test()""", """
+                function test() {
+                  try { return eval('(() => x)()'); } catch (e) { return e.name + ': ' + e.message; }
+                  let x = 1;
+                }
+                test()""");
+    }
+
+    @Test
+    void anEvalSeesOnlyTheFunctionsThatEncloseItLexically() {
+        // A function's eval does not see the locals of the function that called the function that created it, nor
+        // does a function called while an eval runs see, or assign, the bindings the eval code sees.
+        assertStringWithJavet("""
+                function outer() { let q = 1; return inner(); }
+                function inner() { return (() => eval('typeof q'))(); }
+                outer()""", """
+                function outer() { let q = 1; return inner(); }
+                function inner() { return (function () { return eval('typeof q'); })(); }
+                outer()""", """
+                function outer() { let q = 1; return eval('inner()'); }
+                function inner() { return (() => eval('typeof q'))(); }
+                outer()""", """
+                function outer() { let q = 1; return eval('inner()'); }
+                function inner() { return eval('typeof q'); }
+                outer()""", """
+                function outer() { let q = 1; return eval('[q, inner()].join()'); }
+                function inner() { return typeof q; }
+                outer()""", """
+                var q = 'global';
+                function outer() { let q = 1; return eval('inner()'); }
+                function inner() { return q; }
+                outer()""", """
+                function outer() { let q = 1; eval('inner()'); return [q, typeof q].join(); }
+                function inner() { q = 5; }
+                [outer(), typeof q].join()""", """
+                var q = 'g';
+                function outer() { let q = 1; eval('inner()'); return q; }
+                function inner() { q = 5; }
+                [outer(), q].join()""", """
+                function outer() { let q = 1; return eval('q += 1; inner(); q'); }
+                function inner() { q = 9; }
+                [outer(), q].join()""", """
+                function outer() { let q = 1; return eval('inner()'); }
+                function inner() { try { return q; } catch (e) { return e.name; } }
+                outer()""", """
+                function outer() { let q = 1; return eval('inner()'); }
+                function inner() { try { q += 1; return 'no error'; } catch (e) { return e.name; } }
+                outer()""", """
+                function outer() { let q = 1; return eval('inner()'); }
+                function inner() { 'use strict'; try { q = 5; return 'no error'; } catch (e) { return e.name; } }
+                outer()""",
+                """
+                        function A() { let q = 1; return (function (y = 0) { return (function (x = 0) { return eval('q'); })(); })(); }
+                        String(A())""",
+                """
+                        function A() { let q = 1; return (function ({y}) { return (function ({x}) { return eval('q'); })({}); })({}); }
+                        String(A())""",
+                """
+                        function outer() { eval('var z = 2'); var f = eval('(function () { return () => z; })')(); return f(); }
+                        String(outer())""");
+    }
+
+    @Test
+    void anEvalVarRedeclaresAVarOfTheCallerWhereverItIsDeclared() {
+        assertStringWithJavet("""
+                function test() {
+                  if (true) { var a = 1; } else { var b = 2; }
+                  while (false) { var c = 3; }
+                  label: { var d = 4; }
+                  eval('var a = 10, b = 20, c = 30, d = 40');
+                  return [a, b, c, d].join();
+                }
+                test()""");
+    }
+
+    @Test
+    void anEvalVarShadowsTheNameOfTheFunctionExpressionCallingIt() {
+        // The function's own name is bound outside its variable environment, so the var is a new binding there, which
+        // a closure created in the parameter list does not see; strict eval code keeps its vars to itself.
+        assertStringWithJavet("""
+                (function f() { eval('var f = 1'); return typeof f; })()""", """
+                (function f(g = () => f) { eval('var f = 1'); return [typeof f, typeof g()].join(); })()""", """
+                (function f() { 'use strict'; eval('var f = 1'); return typeof f; })()""", """
+                (function (a) { 'use strict'; eval('var a = 2'); return String(a); })(1)""");
+    }
+
+    @Test
     void aSloppyEvalVarIsTheCallingFunctionsOwnBinding() {
         // `var x` in a direct eval declares x in the function that called eval, shadowing an enclosing x from then
         // on in that function only.
@@ -102,6 +556,39 @@ class DirectEvalScopeTest extends BaseJavetTest {
                   results.push(x, kind(), x);
                   return results.join();
                 }
+                outer()""");
+    }
+
+    @Test
+    void aVarTheEvalCodeDeletedIsMadeAgainByItsBlockFunction() {
+        assertStringWithJavet("""
+                function h() {
+                  var r = eval(`
+                    var log = String(delete q);
+                    { function q() { return 'q'; } log += String(delete q); }
+                    log`);
+                  return r + q();
+                }
+                h()""");
+    }
+
+    @Test
+    void codeOutsideAnEvalUsesTheGlobalsBeneathItsOverlay() {
+        // A function called while an eval runs, and that eval code cannot see, reads and assigns the global
+        // properties the eval's overlay hides, and a global lexical binding before them; an older overlay of another
+        // name does not hide a newer one.
+        assertStringWithJavet("""
+                var q = 'g';
+                function outer() { let q = 1; return eval('inner()'); }
+                function inner() { q += '!'; return q; }
+                [outer(), q].join()""", """
+                let q = 'g';
+                function outer() { let q = 1; return eval('inner()'); }
+                function inner() { q += '!'; return q; }
+                [outer(), q].join()""", """
+                function outer() { let a = 1; return eval('mid()'); }
+                function mid() { let q = 2; return eval('inner()'); }
+                function inner() { return typeof q; }
                 outer()""");
     }
 

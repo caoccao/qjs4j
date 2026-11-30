@@ -27,9 +27,18 @@ import java.util.Set;
 final class CompilerScope {
     private final Set<String> constLocals = new HashSet<>();
     private final Set<String> functionNameLocals = new HashSet<>();
+    /** Whether this is a function's outermost scope, which holds its parameters. */
+    private boolean functionScope;
+    /**
+     * The let, const and class names declared at the top level of a function body that is this scope; null until the
+     * first, as most scopes are blocks.
+     */
+    private Set<String> lexicalLocals;
     private final Map<Integer, String> localNamesByIndex = new HashMap<>();
     private final Map<String, Integer> locals = new HashMap<>();
     private int nextLocalIndex;
+    /** Whether this function scope holds only the parameters, its body's vars being in a scope of their own. */
+    private boolean parameterScope;
     private final int scopeDepth;
     private final Set<String> simpleCatchParams = new HashSet<>();
     /**
@@ -40,6 +49,11 @@ final class CompilerScope {
     private int usingCatchJumpPosition = -1;
     private boolean usingStackAsync;
     private Integer usingStackLocalIndex;
+    /**
+     * Whether this is the variable environment of a function whose parameter list is not simple: a scope of its own
+     * inside the parameters' (ES2024 FunctionDeclarationInstantiation step 28), not a block.
+     */
+    private boolean varScope;
 
     CompilerScope(int baseIndex, int scopeDepth, int unwindOrdinal) {
         this.nextLocalIndex = baseIndex;
@@ -133,8 +147,28 @@ final class CompilerScope {
         return functionNameLocals.contains(name);
     }
 
+    boolean isFunctionScope() {
+        return functionScope;
+    }
+
+    boolean isLexicalLocal(String name) {
+        return lexicalLocals != null && lexicalLocals.contains(name);
+    }
+
+    boolean isParameterScope() {
+        return parameterScope;
+    }
+
+    boolean isSimpleCatchParam(String name) {
+        return simpleCatchParams.contains(name);
+    }
+
     boolean isUsingStackAsync() {
         return usingStackAsync;
+    }
+
+    boolean isVarScope() {
+        return varScope;
     }
 
     void markConstLocal(String name) {
@@ -149,8 +183,27 @@ final class CompilerScope {
         }
     }
 
+    void markFunctionScope() {
+        functionScope = true;
+    }
+
+    void markLexicalLocal(String name) {
+        if (lexicalLocals == null) {
+            lexicalLocals = new HashSet<>();
+        }
+        lexicalLocals.add(name);
+    }
+
+    void markParameterScope() {
+        parameterScope = true;
+    }
+
     void markSimpleCatchParam(String name) {
         simpleCatchParams.add(name);
+    }
+
+    void markVarScope() {
+        varScope = true;
     }
 
     void registerLocalName(int index, String name) {

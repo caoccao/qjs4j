@@ -720,19 +720,12 @@ public final class OpcodeHandler {
                 || !(executionContext.frame.getFunction() instanceof JSBytecodeFunction currentBytecodeFunction)) {
             return null;
         }
+        // The creating frame owns eval-local let and const bindings, and the frames that enclose it lexically supply
+        // the outer scopes (StackFrame.getLexicalParentFrame), whether or not it has a caller.
         JSContext context = executionContext.virtualMachine.context;
-        if (context.hasEvalOverlayFrames()) {
-            // The creating frame owns eval-local let and const bindings. Its caller chain
-            // supplies the outer scopes when the closure itself performs a direct eval.
-            return executionContext.frame;
-        }
-        if (currentBytecodeFunction.isEvalDynamicScopeLookupEnabled()) {
-            if (executionContext.frame.getCaller() != null) {
-                return executionContext.frame;
-            }
-            return currentBytecodeFunction.getEvalDynamicScopeFrame();
-        }
-        return null;
+        return context.hasEvalOverlayFrames() || currentBytecodeFunction.isEvalDynamicScopeLookupEnabled()
+                ? executionContext.frame
+                : null;
     }
 
     private static IdentityHashMap<JSSymbol, JSSymbol> resolvePrivateSymbolRemap(ExecutionContext executionContext,

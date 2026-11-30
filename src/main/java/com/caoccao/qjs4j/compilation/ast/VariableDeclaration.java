@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.compilation.ast;
 
 import java.util.Collection;
+import java.util.Collections;
 
 import java.util.List;
 
@@ -29,7 +30,7 @@ public final class VariableDeclaration extends Statement {
 
     public VariableDeclaration(List<VariableDeclarator> declarations, VariableKind kind, SourceLocation location) {
         super(location);
-        this.declarations = declarations;
+        this.declarations = declarations == null ? null : Collections.unmodifiableList(declarations);
         this.kind = kind;
     }
 
@@ -41,15 +42,11 @@ public final class VariableDeclaration extends Statement {
     }
 
     @Override
-    protected List<VariableDeclarator> computeVarDeclarators() {
-        return kind == VariableKind.VAR && declarations != null ? declarations : List.of();
-    }
-
-    @Override
     boolean containsSuspension(SyntaxQuery kind) {
         return kind.in(declarations);
     }
 
+    /** The declarators, read-only: to change them, build a new declaration from a changed list. */
     public List<VariableDeclarator> getDeclarations() {
         return declarations;
     }

@@ -79,12 +79,14 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         return names;
     }
 
-    void collectVarDeclaredNames(Statement statement, Set<String> varNames) {
-        if (statement == null) {
-            return;
-        }
-        for (VariableDeclarator declarator : statement.getVarDeclarators()) {
-            collectPatternBoundNames(declarator.getId(), varNames);
+    /**
+     * Collect the names of the {@code var} declarations recorded since {@code varStart}: those of the statements read
+     * since then, nested blocks included and nested functions excluded.
+     */
+    private void collectVarDeclaredNames(int varStart, Set<String> varNames) {
+        HoistedDeclarationCollector hoisting = parserContext.hoisting;
+        for (int index = varStart, varEnd = hoisting.varCount(); index < varEnd; index++) {
+            collectPatternBoundNames(hoisting.varDeclarator(index).getId(), varNames);
         }
     }
 
@@ -98,7 +100,15 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         return false;
     }
 
-    void validateBlockEarlyErrors(List<Statement> statements) {
+    /**
+     * The early errors of a block (ES2024 14.2.1).
+     *
+     * @param statements
+     *            the block's statements
+     * @param varStart
+     *            the {@link HoistedDeclarationCollector#varCount()} before the block was read
+     */
+    void validateBlockEarlyErrors(List<Statement> statements, int varStart) {
         // Without a direct lexical declaration there can be no lexical/var conflict.
         // Static initializers still need to inspect var patterns for a forbidden "await".
         if (!parserContext.inClassStaticInit && !hasLexicalDeclaration(statements, true)) {
@@ -108,7 +118,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         for (Statement statement : statements) {
             bindings.collect(statement, false);
         }
-        bindings.checkVarConflicts();
+        bindings.checkVarConflicts(varStart);
     }
 
     /**
@@ -128,8 +138,8 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
             return lexicalNames;
         }
         Set<String> varNames = new HashSet<>();
+        collectVarDeclaredNames(0, varNames);
         for (Statement statement : statements) {
-            collectVarDeclaredNames(statement, varNames);
             FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
             if (functionDeclaration != null) {
                 varNames.add(functionDeclaration.getId().getName());
@@ -139,7 +149,17 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         return lexicalNames;
     }
 
-    void validateCatchClauseEarlyErrors(Pattern catchParameter, BlockStatement catchBody) {
+    /**
+     * The early errors of a {@code catch} clause (ES2024 14.15.1).
+     *
+     * @param catchParameter
+     *            the parameter, or null
+     * @param catchBody
+     *            the clause body
+     * @param varStart
+     *            the {@link HoistedDeclarationCollector#varCount()} before the body was read
+     */
+    void validateCatchClauseEarlyErrors(Pattern catchParameter, BlockStatement catchBody, int varStart) {
         if (catchParameter == null || catchBody == null) {
             return;
         }
@@ -167,18 +187,24 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         // parameter's names conflict with any var of the block: `catch ([e]) { var e }` is a SyntaxError.
         if (!(catchParameter instanceof Identifier)) {
             Set<String> varNames = new HashSet<>();
-            for (Statement statement : catchBody.getBody()) {
-                collectVarDeclaredNames(statement, varNames);
-            }
+            collectVarDeclaredNames(varStart, varNames);
             checkConflicts(catchParameterNames, varNames);
         }
     }
 
-    void validateForInOfDeclarationBodyEarlyErrors(VariableDeclaration declaration, Statement statement) {
+    /**
+     * The early error of a loop whose head declares lexically: no {@code var} in the body may redeclare a head name.
+     *
+     * @param declaration
+     *            the head declaration
+     * @param varStart
+     *            the {@link HoistedDeclarationCollector#varCount()} before the body was read
+     */
+    void validateForInOfDeclarationBodyEarlyErrors(VariableDeclaration declaration, int varStart) {
         if (declaration == null || declaration.getKind() == VariableKind.VAR) {
             return;
         }
-        if (!parserContext.inClassStaticInit && (statement == null || statement.getVarDeclarators().isEmpty())) {
+        if (!parserContext.inClassStaticInit && parserContext.hoisting.varCount() == varStart) {
             return;
         }
         Set<String> boundNames = new HashSet<>();
@@ -186,7 +212,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
             collectPatternBoundNames(declarator.getId(), boundNames);
         }
         Set<String> varNames = new HashSet<>();
-        collectVarDeclaredNames(statement, varNames);
+        collectVarDeclaredNames(varStart, varNames);
         checkConflicts(boundNames, varNames);
     }
 
@@ -200,7 +226,16 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         }
     }
 
-    void validateProgramEarlyErrors(List<Statement> statements) {
+    /**
+     * The early errors of a script (ES2024 16.1.1).
+     *
+     * @param statements
+     *            the script's statements
+     * @param statementVarEnds
+     *            for each statement, the {@link HoistedDeclarationCollector#varCount()} once it was read, or null when
+     *            the script declares no {@code var}
+     */
+    void validateProgramEarlyErrors(List<Statement> statements, int[] statementVarEnds) {
         // Script-level functions are var-scoped. Without lexicals there can be no redeclaration conflict.
         if (!parserContext.inClassStaticInit && !hasLexicalDeclaration(statements, false)) {
             return;
@@ -208,13 +243,12 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         Set<String> lexicalNames = new HashSet<>();
         Set<String> varNames = new HashSet<>();
 
-        for (Statement statement : statements) {
+        HoistedDeclarationCollector hoisting = parserContext.hoisting;
+        int varIndex = 0;
+        for (int statementIndex = 0; statementIndex < statements.size(); statementIndex++) {
+            Statement statement = statements.get(statementIndex);
             if (statement instanceof VariableDeclaration variableDeclaration) {
-                if (variableDeclaration.getKind() == VariableKind.VAR) {
-                    for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-                        collectPatternBoundNames(declarator.getId(), varNames);
-                    }
-                } else {
+                if (variableDeclaration.getKind() != VariableKind.VAR) {
                     for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
                         Set<String> names = new HashSet<>();
                         collectPatternBoundNames(declarator.getId(), names);
@@ -230,13 +264,26 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
                     && functionDeclaration.getId() != null) {
                 varNames.add(functionDeclaration.getId().getName());
             }
-            collectVarDeclaredNames(statement, varNames);
+            // The var declarations of the statement, its own included.
+            if (statementVarEnds != null) {
+                for (int varEnd = statementVarEnds[statementIndex]; varIndex < varEnd; varIndex++) {
+                    collectPatternBoundNames(hoisting.varDeclarator(varIndex).getId(), varNames);
+                }
+            }
         }
 
         checkConflicts(lexicalNames, varNames);
     }
 
-    void validateSwitchCaseBlockEarlyErrors(List<SwitchStatement.SwitchCase> cases) {
+    /**
+     * The early errors of a {@code switch} case block (ES2024 14.12.1).
+     *
+     * @param cases
+     *            the clauses
+     * @param varStart
+     *            the {@link HoistedDeclarationCollector#varCount()} before the clauses were read
+     */
+    void validateSwitchCaseBlockEarlyErrors(List<SwitchStatement.SwitchCase> cases, int varStart) {
         if (cases == null || cases.isEmpty()) {
             return;
         }
@@ -248,15 +295,15 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
                 }
             }
         }
-        bindings.checkVarConflicts();
+        bindings.checkVarConflicts(varStart);
     }
 
     private final class BlockBindings {
         private final Set<String> lexicalNames = new HashSet<>();
         private final Set<String> simpleFunctionLexicalNames = new HashSet<>();
-        private final Set<String> varNames = new HashSet<>();
-
-        void checkVarConflicts() {
+        void checkVarConflicts(int varStart) {
+            Set<String> varNames = new HashSet<>();
+            collectVarDeclaredNames(varStart, varNames);
             checkConflicts(lexicalNames, varNames);
         }
 
@@ -306,7 +353,6 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
                 }
                 lexicalNames.add(name);
             }
-            collectVarDeclaredNames(statement, varNames);
         }
     }
 
