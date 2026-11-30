@@ -57,6 +57,13 @@ public final class StackFrame {
     private VarRef[] localVarRefs;
     private JSArguments mappedArgumentsObject;
     private final JSValue newTarget;
+    /**
+     * The VarRefs through which the functions a parameter list creates capture this frame's locals, when the body might
+     * declare a var through eval that takes over a parameter or the function's own name; null otherwise. Each is open
+     * on the same slot as a VarRef of {@link #localVarRefs}, which the body's functions capture, so the two are one
+     * binding until such an eval parts them: {@link #detachParameterVarRef(int)}.
+     */
+    private VarRef[] parameterVarRefs;
     private int programCounter;
     private final int stackBase;
     private JSValue thisArg;
@@ -199,6 +206,19 @@ public final class StackFrame {
         if (refs == null || evalDynamicScopeRetained || dynamicVarBindingLocalIndexes != null) {
             return;
         }
+        VarRef[] parameterRefs = parameterVarRefs;
+        if (parameterRefs != null) {
+            // Each one and its twin are still one binding: an eval that parted them would have made the frame alias the
+            // name, which returned above, and no scope closed the twin, since a parameter list opens none.
+            for (int i = 0; i < parameterRefs.length; i++) {
+                VarRef parameterRef = parameterRefs[i];
+                if (parameterRef != null) {
+                    parameterRef.closeWith(refs[i]);
+                    refs[i] = null;
+                }
+            }
+            parameterVarRefs = null;
+        }
         for (VarRef ref : refs) {
             if (ref != null) {
                 ref.close();
@@ -226,6 +246,24 @@ public final class StackFrame {
             if (ref != null) {
                 ref.close();
                 localVarRefs[index] = null;
+            }
+        }
+    }
+
+    /**
+     * Part the parameter list's binding of a local from the body's, as eval code declares a var of the body that takes
+     * the local over: the functions the parameter list created keep the parameter, with its value, and the body's,
+     * those created before included, see the var in the local.
+     *
+     * @param index
+     *            the local slot index
+     */
+    public void detachParameterVarRef(int index) {
+        if (parameterVarRefs != null) {
+            VarRef ref = parameterVarRefs[index];
+            if (ref != null) {
+                ref.close();
+                parameterVarRefs[index] = null;
             }
         }
     }
@@ -340,6 +378,25 @@ public final class StackFrame {
             localVarRefs[localIndex] = new VarRef(locals, localIndex);
         }
         return localVarRefs[localIndex];
+    }
+
+    /**
+     * Get or create the VarRef through which a function created by the parameter list captures a local, when the body
+     * might take the local over with a var that eval code declares. The body's functions capture the local through
+     * another VarRef open on the same slot, created with this one, so that the two can be parted:
+     * {@link #detachParameterVarRef(int)}.
+     */
+    public VarRef getOrCreateParameterVarRef(int localIndex) {
+        if (parameterVarRefs == null) {
+            parameterVarRefs = new VarRef[locals.length];
+        }
+        VarRef ref = parameterVarRefs[localIndex];
+        if (ref == null) {
+            ref = new VarRef(locals, localIndex);
+            parameterVarRefs[localIndex] = ref;
+            getOrCreateLocalVarRef(localIndex);
+        }
+        return ref;
     }
 
     /**

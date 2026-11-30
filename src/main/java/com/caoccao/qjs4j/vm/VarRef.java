@@ -33,7 +33,11 @@ import com.caoccao.qjs4j.core.JSValue;
  * the whole frame (QuickJS {@code close_var_refs}).
  */
 public final class VarRef {
-    private final int index;
+    /**
+     * The slot index in {@link #storage}; 0 once {@link #closeWith(VarRef)} has moved the VarRef onto a cell of its
+     * own.
+     */
+    private int index;
     /**
      * The shared slot array while the VarRef is open; null once it is closed.
      */
@@ -80,6 +84,22 @@ public final class VarRef {
             value = slots[index];
             storage = null;
         }
+    }
+
+    /**
+     * Detach this VarRef and {@code twin}, both open on the same slot, from the shared storage as one binding: they
+     * move onto a cell of their own that keeps the slot's value, so a write through either is still seen through the
+     * other. Closing each one alone would give each its own copy.
+     *
+     * @param twin
+     *            another VarRef open on the same slot
+     */
+    void closeWith(VarRef twin) {
+        JSValue[] cell = {storage[index]};
+        storage = cell;
+        index = 0;
+        twin.storage = cell;
+        twin.index = 0;
     }
 
     /**

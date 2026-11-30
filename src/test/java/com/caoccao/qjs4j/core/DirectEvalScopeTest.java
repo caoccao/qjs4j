@@ -542,6 +542,103 @@ class DirectEvalScopeTest extends BaseJavetTest {
     }
 
     @Test
+    void anEvalVarThatShadowsAParameterIsSeenByTheBodysFunctionsCreatedBefore() {
+        // The body of a function whose parameter list is not simple has a variable environment of its own, so the var
+        // is a new binding there. The functions the body created before the eval see it, as the body does; those the
+        // parameter list created, and the functions they create, keep the parameter.
+        assertStringWithJavet("""
+                (function (a = 1) { var g = () => a; eval('var a = 2'); return '' + g() + a; })()""", """
+                (function (a = 1, h = () => a) { var g = () => a; eval('var a = 2'); return '' + h() + g() + a; })()""",
+                """
+                        (function (a = 1) { var set = v => a = v; eval('var a = 2'); set(9); return '' + a; })()""",
+                """
+                        (function (a = 1) { var g = () => () => a; var inner = g(); eval('var a = 2'); return '' + inner(); })()""",
+                """
+                        (function (a = 1, h = () => () => a) {
+                          var hh = h();
+                          var g = () => a;
+                          eval('var a = 2');
+                          return '' + hh() + h()() + g() + a;
+                        })()""",
+                """
+                        (function (a = 1, h = () => a) { { let q = 0; var g = () => a + q; } eval('var a = 2'); return '' + h() + g(); })()""",
+                """
+                        (function (a = 1, {b} = {b: () => a}) { var g = () => a; eval('var a = 2'); return '' + b() + g() + a; })()""",
+                """
+                        (function (a, b = () => a) { var g = () => a; eval('var a = 2'); return '' + b() + g() + a + arguments[0]; })(7)""",
+                """
+                        (function (a = 1, b = 2, h = () => b) { var g = () => a; eval('var a = 3'); return '' + g() + h() + a; })()""",
+                """
+                        (function (a = 1) { var g = () => a; eval('var a'); return '' + g(); })()""", """
+                        (function (a = 1) { var g = () => a; eval('function a() {}'); return typeof g(); })()""",
+                """
+                        (function () {
+                          var it = (function* (a = 1, h = () => a) { var g = () => a; yield 0; eval('var a = 2'); yield '' + h() + g() + a; })();
+                          it.next();
+                          return it.next().value;
+                        })()""");
+    }
+
+    @Test
+    void anEvalVarThatShadowsAParameterLeavesTheParameterListItsBinding() {
+        // The functions of the parameter list share the parameter, which the body's functions no longer see, also
+        // after the call returns; a second eval of the var redeclares the body's binding.
+        assertStringWithJavet("""
+                (function (a = 1, h = () => a, s = v => a = v) { eval('var a = 2'); s(7); return '' + h() + a; })()""",
+                """
+                        (function () {
+                          var o = (function (a = 1, h = () => a) { var s = v => a = v; eval('var a = 3'); return [h, s]; })();
+                          o[1](5);
+                          return '' + o[0]();
+                        })()""",
+                """
+                        (function (a = 1, h = () => a) { var g = () => a; eval('var a = 2'); a = 5; return '' + h() + g() + a; })()""",
+                """
+                        (function (a = 1, h = () => a) { var g = () => a; eval('var a = 2'); eval('var a = 3'); return '' + h() + g() + a; })()""",
+                """
+                        (function (a = 1) { eval('var a = 2'); eval('var a'); return '' + a; })()""",
+                """
+                        (function (a = 1, h = () => a) { eval('var a = 2'); eval('a = 3'); return '' + h() + a; })()""");
+    }
+
+    @Test
+    void anEvalVarThatShadowsTheFunctionsOwnNameIsSeenByTheBodysFunctionsCreatedBefore() {
+        assertStringWithJavet("""
+                (function () {
+                  var f = function g() { var h = () => typeof g; eval('var g = 2'); return h() + typeof g; };
+                  return f();
+                })()""",
+                """
+                        (function () {
+                          var f = function g() { var h = () => g; var r = h(); eval('var g = 2'); return (r === f) + '' + h(); };
+                          return f();
+                        })()""",
+                """
+                        (function () {
+                          var f = function g() { var h = () => g; eval('function g() { return 1; }'); return h() === f ? 'old' : h()(); };
+                          return '' + f();
+                        })()""",
+                """
+                        (function () {
+                          var f = function g(x = () => typeof g) { var h = () => typeof g; eval('var g = 2'); return x() + h() + typeof g; };
+                          return f();
+                        })()""",
+                """
+                        (function () {
+                          var hs = [];
+                          var f = function g(n) { hs.push(() => typeof g); if (n) { eval('var g = 1'); } };
+                          f(0);
+                          f(1);
+                          return hs[0]() + hs[1]();
+                        })()""",
+                """
+                        (function () {
+                          var f = function g() { var h = () => g; eval('var g = 2'); eval('var g'); eval('g = 3'); return '' + g + h(); };
+                          return f();
+                        })()""");
+    }
+
+    @Test
     void aSloppyEvalVarIsTheCallingFunctionsOwnBinding() {
         // `var x` in a direct eval declares x in the function that called eval, shadowing an enclosing x from then
         // on in that function only.
@@ -826,5 +923,29 @@ class DirectEvalScopeTest extends BaseJavetTest {
                 const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'shadowed');
                 JSON.stringify([readings, descriptor.value, descriptor.configurable, descriptor.writable]);
                 """);
+    }
+
+    @Test
+    void theParameterListAndTheBodyShareAParameterNoEvalShadows() {
+        // Until an eval of the body declares a var of its name, a parameter is one binding for the functions of the
+        // parameter list and those of the body, before and after the call returns. In the last function only a function
+        // the body never creates calls eval, so the call's locals are released as it returns.
+        assertStringWithJavet("""
+                (function (a = 1, h = () => a) { eval(''); var s = v => a = v; s(5); return '' + h() + a; })()""", """
+                (function () {
+                  var o = (function (a = 1, h = () => a) { eval(''); var s = v => a = v; return [h, s]; })();
+                  o[1](5);
+                  return '' + o[0]();
+                })()""", """
+                (function () {
+                  var o = (function (a = 1, h = () => a, k = () => a) {
+                    var s = v => a = v;
+                    if (false) { (() => eval(''))(); }
+                    return [h, s, k];
+                  })();
+                  var before = o[0]();
+                  o[1](5);
+                  return '' + before + o[0]() + o[2]();
+                })()""");
     }
 }

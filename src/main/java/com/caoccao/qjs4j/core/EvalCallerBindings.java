@@ -192,12 +192,14 @@ final class EvalCallerBindings {
             Integer slot = localVarNameToIndex.get(name);
             if (slot != null) {
                 if (!strict) {
-                    if (slot == functionNameLocalIndex || directEvalScope.isOuter(slot)) {
+                    if ((slot == functionNameLocalIndex || directEvalScope.isOuter(slot))
+                            && !callerFrame.hasDynamicVarBindingAlias(name)) {
                         // A binding beyond the variable environment, a named function expression's own name or a
                         // parameter seen from the body of a function whose parameter list is not simple: the var is a
-                        // new binding of the variable environment, which starts undefined and which the function reads
-                        // from now on; a closure created before keeps the binding it captured.
-                        callerFrame.detachLocalVarRef(slot);
+                        // new binding of the variable environment, which starts undefined. The body reads it from now
+                        // on, and so do the functions it created, which share the local; those the parameter list
+                        // created keep the binding they captured. An eval that declared it before made it the var.
+                        callerFrame.detachParameterVarRef(slot);
                         callerFrame.getLocals()[slot] = JSUndefined.INSTANCE;
                         overlay.bind(name, JSUndefined.INSTANCE);
                         selfNameShadowed |= slot == functionNameLocalIndex;

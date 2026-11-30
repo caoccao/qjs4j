@@ -171,8 +171,8 @@ public final class Bytecode {
     /**
      * What a closure of this code sees of the locals of the frame that creates it.
      *
-     * @return the bindings in scope where it is created, or null unless the code calls eval directly or is created by
-     *         eval code
+     * @return the bindings in scope where it is created, or null unless the code calls eval directly, is created by
+     *         eval code, or is created by the parameter list of a function that might call eval
      */
     public DirectEvalScope getCreationScope() {
         return creationScope;
@@ -308,6 +308,18 @@ public final class Bytecode {
      */
     public boolean isArgumentsReferenced() {
         return argumentsReferenced;
+    }
+
+    /**
+     * Whether a closure of this code is created by the parameter list of a function whose body has a variable
+     * environment of its own and might call eval, which can declare a var there that takes a parameter, or the
+     * function's own name, over from the body but not from this closure.
+     *
+     * @return true when the closure captures the creating frame's locals apart from the body's functions
+     */
+    public boolean isCreatedByParameterList() {
+        DirectEvalScope scope = creationScope;
+        return scope != null && scope.isInParameterList();
     }
 
     /**

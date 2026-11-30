@@ -51,15 +51,20 @@ public final class OpcodeHandler {
 
     /**
      * Create VarRef array from capture source info during FCLOSURE. For LOCAL sources, creates/reuses a VarRef pointing
-     * to the parent's local slot. For VAR_REF sources, shares the parent's existing VarRef.
+     * to the parent's local slot: for a function the parameter list creates, one of its own that an eval in the body
+     * can part from the body's (StackFrame.getOrCreateParameterVarRef). For VAR_REF sources, shares the parent's
+     * existing VarRef.
      */
-    private static VarRef[] createVarRefsFromCaptures(int[] captureInfos, StackFrame parentFrame) {
+    private static VarRef[] createVarRefsFromCaptures(int[] captureInfos, StackFrame parentFrame,
+            boolean createdByParameterList) {
         VarRef[] varRefs = new VarRef[captureInfos.length];
         for (int i = 0; i < captureInfos.length; i++) {
             int info = captureInfos[i];
             if (info >= 0) {
                 // LOCAL capture: create/reuse VarRef pointing to parent's local slot
-                varRefs[i] = parentFrame.getOrCreateLocalVarRef(info);
+                varRefs[i] = createdByParameterList
+                        ? parentFrame.getOrCreateParameterVarRef(info)
+                        : parentFrame.getOrCreateLocalVarRef(info);
             } else {
                 // VAR_REF capture: share parent's existing VarRef
                 int varRefIndex = -(info + 1);
@@ -668,7 +673,8 @@ public final class OpcodeHandler {
             int[] captureInfos = closureTemplate.getCaptureSourceInfos();
             JSBytecodeFunction closureFunction;
             if (captureInfos != null) {
-                VarRef[] capturedVarRefs = createVarRefsFromCaptures(captureInfos, executionContext.frame);
+                VarRef[] capturedVarRefs = createVarRefsFromCaptures(captureInfos, executionContext.frame,
+                        closureTemplate.getBytecode().isCreatedByParameterList());
                 closureFunction = closureTemplate.copyWithVarRefs(capturedVarRefs);
                 int selfIndex = bindSelf ? closureTemplate.getSelfCaptureIndex() : -1;
                 if (selfIndex >= 0 && selfIndex < capturedVarRefs.length) {
