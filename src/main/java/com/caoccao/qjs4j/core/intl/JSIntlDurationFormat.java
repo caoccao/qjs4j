@@ -22,8 +22,6 @@ import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.math.RoundingMode;
-import java.text.NumberFormat;
 import java.util.*;
 
 /**
@@ -33,7 +31,7 @@ public final class JSIntlDurationFormat extends IntlLocaleObject {
     /**
      * Valid styles per unit category.
      */
-    public static final String[] DATE_UNIT_STYLES = {"long", "short", "narrow"};
+    static final String[] DATE_UNIT_STYLES = {"long", "short", "narrow"};
     /**
      * The Digital Default column of the DurationFormat unit table.
      */
@@ -46,14 +44,14 @@ public final class JSIntlDurationFormat extends IntlLocaleObject {
     /**
      * Singular unit names (for NumberFormat unit option).
      */
-    public static final String[] SINGULAR_UNIT_NAMES = {"year", "month", "week", "day", "hour", "minute", "second",
+    static final String[] SINGULAR_UNIT_NAMES = {"year", "month", "week", "day", "hour", "minute", "second",
             "millisecond", "microsecond", "nanosecond"};
-    public static final String[] SUBSECOND_UNIT_STYLES = {"long", "short", "narrow", "numeric"};
-    public static final String[] TIME_UNIT_STYLES = {"long", "short", "narrow", "numeric", "2-digit"};
+    static final String[] SUBSECOND_UNIT_STYLES = {"long", "short", "narrow", "numeric"};
+    static final String[] TIME_UNIT_STYLES = {"long", "short", "narrow", "numeric", "2-digit"};
     /**
      * Units in table order.
      */
-    public static final String[] UNIT_NAMES = {"years", "months", "weeks", "days", "hours", "minutes", "seconds",
+    static final String[] UNIT_NAMES = {"years", "months", "weeks", "days", "hours", "minutes", "seconds",
             "milliseconds", "microseconds", "nanoseconds"};
 
     private final Integer fractionalDigits;

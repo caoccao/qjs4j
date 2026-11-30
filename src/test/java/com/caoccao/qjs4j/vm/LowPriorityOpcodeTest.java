@@ -27,6 +27,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class LowPriorityOpcodeTest extends OpcodeTest {
 
     @Test
+    public void testApplyEvalWithANonObjectArgumentList() {
+        // The compiler always passes APPLY_EVAL an array; anything else is a TypeError from CreateListFromArrayLike.
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitPushConstant(context.getGlobalObject().get("eval"));
+        emitter.emitIntOperand(Opcode.PUSH_I32, 1);
+        emitter.emitIntOperand(Opcode.APPLY_EVAL, 0);
+        emitter.emitOpcode(Opcode.RETURN);
+        assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSVirtualMachineException.class)
+                .hasMessageContaining("CreateListFromArrayLike called on non-object");
+    }
+
+    @Test
     public void testClosureOpcodesCaptureArrowLexicalState() {
         JSBytecodeFunction template = (JSBytecodeFunction) context
                 .eval("(function () { return () => this.tag + arguments[0]; })()");
@@ -97,6 +109,21 @@ public class LowPriorityOpcodeTest extends OpcodeTest {
 
         assertThatThrownBy(() -> execute(getArrayEl3ErrorEmitter, 0)).isInstanceOf(JSVirtualMachineException.class)
                 .hasMessageContaining("value has no property");
+    }
+
+    @Test
+    public void testOpcodeTableCoversEveryByte() {
+        for (Opcode opcode : Opcode.values()) {
+            if (opcode != Opcode.INVALID) {
+                assertThat(Opcode.fromInt(opcode.getCode())).isSameAs(opcode);
+                assertThat(Opcode.decode((byte) opcode.getCode())).isSameAs(opcode);
+            }
+        }
+        assertThat(Opcode.fromInt(-1)).isSameAs(Opcode.INVALID);
+        assertThat(Opcode.fromInt(256)).isSameAs(Opcode.INVALID);
+        for (int code = 0; code < 256; code++) {
+            assertThat(Opcode.decode((byte) code)).isSameAs(Opcode.fromInt(code)).isNotNull();
+        }
     }
 
     @Test
@@ -284,6 +311,19 @@ public class LowPriorityOpcodeTest extends OpcodeTest {
         emitOpcodes(shortPushEmitter, Opcode.ADD, Opcode.RETURN);
 
         assertNumberValue(execute(shortPushEmitter, 0), -999);
+
+        // PUSH_0 … PUSH_7 each push their own constant: 0 + 1 * 10 + … + 7 * 10^7, read back digit by digit.
+        BytecodeEmitter smallIntegerEmitter = new BytecodeEmitter();
+        Opcode[] smallIntegerOpcodes = {Opcode.PUSH_0, Opcode.PUSH_1, Opcode.PUSH_2, Opcode.PUSH_3, Opcode.PUSH_4,
+                Opcode.PUSH_5, Opcode.PUSH_6, Opcode.PUSH_7};
+        smallIntegerEmitter.emitOpcode(Opcode.PUSH_0);
+        for (Opcode smallIntegerOpcode : smallIntegerOpcodes) {
+            smallIntegerEmitter.emitIntOperand(Opcode.PUSH_I32, 10);
+            emitOpcodes(smallIntegerEmitter, Opcode.MUL, smallIntegerOpcode, Opcode.ADD);
+        }
+        smallIntegerEmitter.emitOpcode(Opcode.RETURN);
+
+        assertNumberValue(execute(smallIntegerEmitter, 0), 1234567);
 
         BytecodeEmitter const8Emitter = new BytecodeEmitter();
         const8Emitter.emitPushConstant(new JSNumber(42));

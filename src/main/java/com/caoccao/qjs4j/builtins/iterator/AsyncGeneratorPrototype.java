@@ -38,9 +38,9 @@ public final class AsyncGeneratorPrototype {
      * @return An async generator that yields values "asynchronously"
      */
     public static JSAsyncGenerator createDelayedGenerator(JSContext context, JSValue[] values) {
+        // The position is shared by every step, so it lives outside the step function.
+        final int[] index = {0};
         return JSAsyncGenerator.create(inputValue -> {
-            final int[] index = {0};
-
             int currentIndex = index[0]++;
 
             if (currentIndex >= values.length) {
@@ -72,10 +72,9 @@ public final class AsyncGeneratorPrototype {
      * @return An async generator
      */
     public static JSAsyncGenerator createFromPromises(JSContext context, JSPromise[] promises) {
+        // The position is shared by every step, so it lives outside the step function.
+        final int[] index = {0};
         return JSAsyncGenerator.create(inputValue -> {
-            // Use a holder to track the current index
-            final int[] index = {0};
-
             int currentIndex = index[0]++;
 
             if (currentIndex >= promises.length) {

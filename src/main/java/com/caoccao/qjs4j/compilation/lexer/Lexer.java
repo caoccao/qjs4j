@@ -40,13 +40,23 @@ public final class Lexer {
     private boolean moduleMode;
     int position;
     final String source;
+    /**
+     * Where {@link #source} starts in the script it was cut from, added to every token offset so that locations are
+     * offsets into that script; 0 for a whole script.
+     */
+    private final int sourceOffset;
     private boolean strictMode;
 
     public Lexer(String source) {
+        this(source, 0, 1, 1);
+    }
+
+    private Lexer(String source, int sourceOffset, int line, int column) {
         this.source = source;
+        this.sourceOffset = sourceOffset;
         this.position = 0;
-        this.line = 1;
-        this.column = 1;
+        this.line = line;
+        this.column = column;
         this.lookahead = null;
         this.lastTokenType = null;
         this.defaultFollowsPropertyAccess = false;
@@ -111,14 +121,23 @@ public final class Lexer {
                 throw new JSSyntaxErrorException("Invalid or unexpected token");
             }
             String value = source.substring(startPos, position - 1); // exclude 'n' from value
-            return new Token(TokenType.BIGINT, value, startLine, startColumn, startPos);
+            return new Token(TokenType.BIGINT, value, startLine, startColumn, startPos + sourceOffset,
+                    position + sourceOffset);
         }
         String value = source.substring(startPos, position);
-        return new Token(TokenType.NUMBER, value, startLine, startColumn, startPos);
+        return new Token(TokenType.NUMBER, value, startLine, startColumn, startPos + sourceOffset);
     }
 
     public String getSource() {
         return source;
+    }
+
+    /**
+     * Where {@link #getSource()} starts in the script it was cut from; token offsets are {@code getSourceOffset()} plus
+     * an index into {@link #getSource()}.
+     */
+    public int getSourceOffset() {
+        return sourceOffset;
     }
 
     boolean isAtEnd() {
@@ -129,10 +148,8 @@ public final class Lexer {
         return Character.digit(c, radix) >= 0;
     }
 
-    // Core scanning logic
-
     private Token makeToken(TokenType type, String value) {
-        return new Token(type, value, line, column, position);
+        return new Token(type, value, line, column, position + sourceOffset);
     }
 
     private boolean match(char expected) {
@@ -240,13 +257,14 @@ public final class Lexer {
      * division. Mirrors QuickJS's js_parse_regexp() re-scan.
      */
     public Token rescanAsRegex(Token divToken) {
-        int startPos = divToken.offset();
+        int startPos = divToken.offset() - sourceOffset;
         int startLine = divToken.line();
         int startColumn = divToken.column();
         // Back up to the '/' character — for DIV_ASSIGN the token is '/=' (2 chars)
         position = startPos;
         line = startLine;
         column = startColumn;
+        lookahead = null;
         Token regexToken = scanRegex(startPos, startLine, startColumn);
         lastTokenType = regexToken.type();
         return regexToken;
@@ -263,8 +281,6 @@ public final class Lexer {
         lastTokenType = null;
         defaultFollowsPropertyAccess = false;
     }
-
-    // Character utilities
 
     public void restoreState(LexerState state) {
         this.position = state.position();
@@ -374,11 +390,13 @@ public final class Lexer {
                 ? source.substring(startPos, position)
                 : decoded.append(source, segmentStart, position).toString();
         if (privateName) {
-            return new Token(TokenType.PRIVATE_NAME, value, startLine, startColumn, startPos);
+            return new Token(TokenType.PRIVATE_NAME, value, startLine, startColumn, startPos + sourceOffset,
+                    position + sourceOffset);
         }
         // Escaped reserved words stay identifiers until the parser checks their context.
         TokenType type = hasEscape ? TokenType.IDENTIFIER : TokenType.keywordOrIdentifier(value);
-        return new Token(type, value, startLine, startColumn, startPos, hasEscape);
+        return new Token(type, value, startLine, startColumn, startPos + sourceOffset, position + sourceOffset,
+                hasEscape, false);
     }
 
     private Token scanNumber(int startPos, int startLine, int startColumn) {
@@ -460,7 +478,7 @@ public final class Lexer {
         }
 
         String value = source.substring(startPos, position);
-        return new Token(TokenType.NUMBER, value, startLine, startColumn, startPos);
+        return new Token(TokenType.NUMBER, value, startLine, startColumn, startPos + sourceOffset);
     }
 
     private Token scanOperatorOrPunctuation(char c, int startPos, int startLine, int startColumn) {
@@ -475,10 +493,13 @@ public final class Lexer {
             return scanNumberStartingWithDot(startPos, startLine, startColumn);
         }
 
-        if (c == '.' && match('.')) {
-            // Keep the two-dot token available to the parser for diagnostics.
-            TokenType type = match('.') ? TokenType.ELLIPSIS : TokenType.DOT;
-            return new Token(type, type == TokenType.DOT ? ".." : type.fixedText(), startLine, startColumn, startPos);
+        // Only three dots form one token; ".." is two DOT tokens, so a..b is a syntax error, not a.b.
+        if (c == '.' && position + 1 < source.length() && source.charAt(position) == '.'
+                && source.charAt(position + 1) == '.') {
+            advance();
+            advance();
+            return new Token(TokenType.ELLIPSIS, TokenType.ELLIPSIS.fixedText(), startLine, startColumn,
+                    startPos + sourceOffset);
         }
         TokenType type = TokenType.punctuator(source, startPos);
         if (type == null) {
@@ -487,7 +508,7 @@ public final class Lexer {
         int width = type.fixedText().length();
         position = startPos + width;
         column = startColumn + width;
-        return new Token(type, type.fixedText(), startLine, startColumn, startPos);
+        return new Token(type, type.fixedText(), startLine, startColumn, startPos + sourceOffset);
     }
 
     private Token scanRegex(int startPos, int startLine, int startColumn) {
@@ -549,7 +570,8 @@ public final class Lexer {
 
         // Combine pattern and flags in the value
         String value = "/" + pattern + "/" + flags;
-        return new Token(TokenType.REGEX, value, startLine, startColumn, startPos);
+        return new Token(TokenType.REGEX, value, startLine, startColumn, startPos + sourceOffset,
+                position + sourceOffset);
     }
 
     private Token scanString(char quote, int startPos, int startLine, int startColumn) {
@@ -659,15 +681,19 @@ public final class Lexer {
         }
         advance(); // consume closing quote
 
-        return new Token(TokenType.STRING, value.toString(), startLine, startColumn, startPos, false, hasOctalEscape);
+        return new Token(TokenType.STRING, value.toString(), startLine, startColumn, startPos + sourceOffset,
+                position + sourceOffset, false, hasOctalEscape);
     }
 
     private Token scanTemplate(int startPos, int startLine, int startColumn) {
         int end = LexerTemplateScanner.templateEnd(source, position);
         String value = source.substring(position, end);
-        column += end + 1 - position;
+        SourceLocation after = locationAfter(source, position, end + 1, new SourceLocation(line, column, position));
+        line = after.line();
+        column = after.column();
         position = end + 1;
-        return new Token(TokenType.TEMPLATE, value, startLine, startColumn, startPos);
+        return new Token(TokenType.TEMPLATE, value, startLine, startColumn, startPos + sourceOffset,
+                position + sourceOffset);
     }
 
     private Token scanToken() {
@@ -695,7 +721,7 @@ public final class Lexer {
                 token = switch (c) {
                     case '"', '\'' -> scanString(c, startPos, startLine, startColumn);
                     case '`' -> scanTemplate(startPos, startLine, startColumn);
-                    case '@' -> new Token(TokenType.AT, "@", startLine, startColumn, startPos);
+                    case '@' -> new Token(TokenType.AT, "@", startLine, startColumn, startPos + sourceOffset);
                     case '#' -> atIdentifierStart() || peek() == '\\'
                             ? scanIdentifier(startPos, startLine, startColumn, true)
                             : makeToken(TokenType.HASH, "#");
@@ -711,7 +737,7 @@ public final class Lexer {
         try {
             return scanToken();
         } catch (JSSyntaxErrorException e) {
-            throw e.withSourceLocation(new SourceLocation(line, column, position));
+            throw e.withSourceLocation(new SourceLocation(line, column, position + sourceOffset));
         }
     }
 
@@ -741,7 +767,7 @@ public final class Lexer {
             }
 
             // Annex B SingleLineHTMLCloseComment in first line before any token.
-            if (lastTokenType == null && line == 1 && c == '-' && position + 2 < source.length()
+            if (lastTokenType == null && line == 1 && sourceOffset == 0 && c == '-' && position + 2 < source.length()
                     && source.charAt(position + 1) == '-' && source.charAt(position + 2) == '>') {
                 skipLineComment();
                 continue;
@@ -842,6 +868,27 @@ public final class Lexer {
         }
     }
 
+    /**
+     * A lexer for the substitution {@code template[start, end)} of a template literal, whose tokens carry their line,
+     * column and offset in the enclosing script, so that functions defined there know their source text and errors
+     * thrown there report where they are.
+     *
+     * @param template
+     *            the template literal's raw text between the backticks
+     * @param substitutionLocation
+     *            the location in the script of {@code template[start]}
+     * @param start
+     *            the index in {@code template} of the substitution's first character
+     * @param end
+     *            the index in {@code template} of the substitution's closing brace
+     * @return the lexer
+     */
+    public static Lexer forTemplateSubstitution(String template, SourceLocation substitutionLocation, int start,
+            int end) {
+        return new Lexer(template.substring(start, end), substitutionLocation.offset(), substitutionLocation.line(),
+                substitutionLocation.column());
+    }
+
     static boolean isIdentifierPart(char c) {
         if (c < 128) {
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$';
@@ -858,5 +905,37 @@ public final class Lexer {
 
     private static boolean isLineTerminator(char c) {
         return c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029';
+    }
+
+    /**
+     * The location of {@code text[to]}, given the location of {@code text[from]}: a line terminator, or a CR LF pair,
+     * starts a new line, as whitespace skipping counts them.
+     *
+     * @param text
+     *            the text
+     * @param from
+     *            the index whose location is known
+     * @param to
+     *            the index whose location is wanted, not before {@code from}
+     * @param location
+     *            the location of {@code text[from]}
+     * @return the location of {@code text[to]}
+     */
+    public static SourceLocation locationAfter(String text, int from, int to, SourceLocation location) {
+        int line = location.line();
+        int column = location.column();
+        for (int index = from; index < to; index++) {
+            char c = text.charAt(index);
+            if (isLineTerminator(c)) {
+                if (c == '\r' && index + 1 < to && text.charAt(index + 1) == '\n') {
+                    index++;
+                }
+                line++;
+                column = 1;
+            } else {
+                column++;
+            }
+        }
+        return new SourceLocation(line, column, location.offset() + to - from);
     }
 }

@@ -22,6 +22,8 @@ import com.caoccao.qjs4j.core.promise.IJSPromiseRejectCallback;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSException;
 
+import java.util.concurrent.CountDownLatch;
+
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -87,15 +89,19 @@ public abstract class BaseTest {
     }
 
     protected void assertHostInterrupt(JSContext interruptedContext, String script) throws InterruptedException {
+        // The request stays set until cleared, so it stops the evaluation whether it lands just before the script
+        // starts or while it runs: the interrupter only has to know that evaluation is about to begin.
+        CountDownLatch evaluationStarting = new CountDownLatch(1);
         Thread interrupter = new Thread(() -> {
             try {
-                Thread.sleep(200);
+                evaluationStarting.await();
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
             interruptedContext.getRuntime().requestInterrupt();
         });
         interrupter.start();
+        evaluationStarting.countDown();
         try {
             assertThatThrownBy(() -> interruptedContext.eval(script)).isInstanceOf(JSTerminationException.class)
                     .hasMessage("execution interrupted");

@@ -53,6 +53,10 @@ final class ExceptionUnwinder {
             }
         } catch (JSVirtualMachineException error) {
             captureCloseException(vm, throwing, error);
+        } catch (JSException | JSErrorException error) {
+            // A native return() that throws: the same completion rules as a script one.
+            context.setPendingException(context.takeRejectionReason(error));
+            captureCloseError(vm, throwing);
         }
     }
 
@@ -91,6 +95,10 @@ final class ExceptionUnwinder {
             closeResult = JSCall.call(context, method, iterator);
         } catch (JSVirtualMachineException error) {
             captureCloseException(vm, throwing, error);
+            return null;
+        } catch (JSException | JSErrorException error) {
+            context.setPendingException(context.takeRejectionReason(error));
+            captureCloseError(vm, throwing);
             return null;
         }
         if (captureCloseError(vm, throwing)) {
@@ -132,14 +140,16 @@ final class ExceptionUnwinder {
             if (stackValue instanceof JSCatchOffset catchOffset) {
                 if (catchOffset.isIteratorCloseMarker()) {
                     // Iterator enumerator marker (from FOR_OF_START). Following QuickJS:
-                    // auto-close the iterator. Stack below is: [iter, next].
-                    // Pop next method, then close iterator.
-                    vm.valueStack.stackTop--; // pop next
+                    // auto-close the iterator unless it has already reported done. Stack below is:
+                    // [iter, next]. Pop next method, then close iterator.
+                    boolean iteratorDone = vm.valueStack.stack[--vm.valueStack.stackTop] == IteratorOpcodes.ITERATOR_DONE;
                     int iterIdx = vm.valueStack.stackTop - 1;
                     if (iterIdx >= executionContext.frameStackBase) {
                         JSValue iteratorValue = (JSValue) vm.valueStack.stack[iterIdx];
                         vm.valueStack.stackTop--; // pop iter
-                        if (iteratorValue instanceof JSObject iteratorObj && !iteratorValue.isUndefined()) {
+                        if (!iteratorDone) {
+                            // FOR_OF_START stores only an object here: GetIterator rejects anything else.
+                            JSObject iteratorObj = (JSObject) iteratorValue;
                             // A throw completion keeps its exception whatever the close does. A return
                             // completion is replaced by a close that fails, and that failure is an
                             // ordinary exception the catch handlers below may take.
@@ -200,7 +210,7 @@ final class ExceptionUnwinder {
             }
             throw new JSVirtualMachineException(jsError);
         }
-        String exceptionMessage = executionContext.virtualMachine.safeExceptionToString(vm.context, exception);
+        String exceptionMessage = executionContext.virtualMachine.safeExceptionToString(exception);
         throw new JSVirtualMachineException("Unhandled exception: " + exceptionMessage, exception);
     }
 }

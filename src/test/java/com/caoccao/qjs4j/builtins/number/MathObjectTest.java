@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.builtins.number;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.JSNativeCallback;
 import com.caoccao.qjs4j.core.JSNumber;
-import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import org.junit.jupiter.api.Test;
 

@@ -34,7 +34,26 @@ final class RegExpLegacyStatics {
     private String input;
     private String lastMatch;
     private String lastParen;
+    /**
+     * {@code RegExp.leftContext}, built from {@link #matchSubject} on first read; null until then.
+     */
     private String leftContext;
+    /**
+     * Where the last match ended in {@link #matchSubject}: the start of {@code RegExp.rightContext}.
+     */
+    private int matchEnd;
+    /**
+     * Where the last match started in {@link #matchSubject}: the end of {@code RegExp.leftContext}.
+     */
+    private int matchStart;
+    /**
+     * The subject of the last successful match. Kept apart from {@link #input}, which a script can reassign without
+     * changing {@code RegExp.leftContext} or {@code RegExp.rightContext}.
+     */
+    private String matchSubject;
+    /**
+     * {@code RegExp.rightContext}, built from {@link #matchSubject} on first read; null until then.
+     */
     private String rightContext;
 
     RegExpLegacyStatics() {
@@ -42,6 +61,9 @@ final class RegExpLegacyStatics {
         input = "";
         lastMatch = "";
         lastParen = "";
+        matchSubject = "";
+        matchStart = 0;
+        matchEnd = 0;
         leftContext = "";
         rightContext = "";
         Arrays.fill(captures, "");
@@ -78,11 +100,30 @@ final class RegExpLegacyStatics {
         return lastParen;
     }
 
+    /**
+     * The value of {@code RegExp.leftContext}: the last match's subject before the match.
+     * <p>
+     * Built on first read rather than on every match. Copying both contexts on each match copied the whole subject once
+     * per match, which made a global replace, split or exec loop quadratic in the subject length.
+     *
+     * @return the left context, or null after {@link #release()}
+     */
     String getLeftContext() {
+        if (leftContext == null && matchSubject != null) {
+            leftContext = matchSubject.substring(0, matchStart);
+        }
         return leftContext;
     }
 
+    /**
+     * The value of {@code RegExp.rightContext}: the last match's subject after the match, built on first read.
+     *
+     * @return the right context, or null after {@link #release()}
+     */
     String getRightContext() {
+        if (rightContext == null && matchSubject != null) {
+            rightContext = matchSubject.substring(matchEnd);
+        }
         return rightContext;
     }
 
@@ -97,6 +138,7 @@ final class RegExpLegacyStatics {
         input = null;
         lastMatch = null;
         lastParen = null;
+        matchSubject = null;
         leftContext = null;
         rightContext = null;
     }
@@ -153,8 +195,11 @@ final class RegExpLegacyStatics {
         }
 
         lastMatch = matchedText;
-        leftContext = normalizedInput.substring(0, matchStart);
-        rightContext = normalizedInput.substring(matchEnd);
+        matchSubject = normalizedInput;
+        this.matchStart = matchStart;
+        this.matchEnd = matchEnd;
+        leftContext = null;
+        rightContext = null;
 
         for (int captureIndex = 0; captureIndex < captures.length; captureIndex++) {
             String captureValue = "";
@@ -166,10 +211,9 @@ final class RegExpLegacyStatics {
             captures[captureIndex] = captureValue;
         }
 
-        // `RegExp.lastParen` is the last capture group by position, whether or not it participated
-        // — not the last one that did. This used to walk backwards for the last non-null, so
-        // `/(a)|(z)/.exec('a')` answered "a" where V8 answers "": the second group is the last one,
-        // and it matched nothing. QuickJS has no legacy statics at all, so V8 is the reference here.
+        // `RegExp.lastParen` is the last capture group by position, whether or not it participated,
+        // not the last one that did: `/(a)|(z)/.exec('a')` gives "", as in V8. QuickJS has no legacy
+        // statics, so V8 is the reference here.
         String lastParenValue = "";
         if (captureValues != null && captureValues.length > 1) {
             String lastCaptureValue = captureValues[captureValues.length - 1];

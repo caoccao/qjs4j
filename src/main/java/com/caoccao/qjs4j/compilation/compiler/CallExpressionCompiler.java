@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.vm.Opcode;
@@ -42,8 +43,8 @@ final class CallExpressionCompiler {
             if (hasSpread) {
                 compilerContext.emitTailCalls = false;
             }
-            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 3);
-            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, 2);
+            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_NEW_TARGET);
+            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC);
             emitter.emitOpcode(Opcode.GET_SUPER);
             ArrayExpressionCompiler.emitArray(compilerContext, callExpr.getArguments());
             emitter.emitIntOperand(Opcode.APPLY, 1);
@@ -62,9 +63,9 @@ final class CallExpressionCompiler {
                 emitCallSourcePosition(compilerContext, callExpr);
                 emitter.emitOpcode(Opcode.EVAL);
                 emitter.emitU16(callExpr.getArguments().size());
-                int flags = tail ? 1 : 0;
+                int flags = tail ? BytecodeOperands.EVAL_FLAG_TAIL_CALL : 0;
                 if (compilerContext.inClassFieldInitializer || compilerContext.classFieldEvalContext) {
-                    flags |= 2;
+                    flags |= BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER;
                 }
                 emitter.emitU16(flags);
             }

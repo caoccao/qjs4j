@@ -85,8 +85,9 @@ final class FunctionExpressionCompiler {
         String[] localVarNames = wrapperContext.scopeManager.getLocalVarNames();
         Bytecode bytecode = wrapperContext.emitter.build(localCount, localVarNames);
 
-        JSBytecodeFunction wrapperFunction = new JSBytecodeFunction(compilerContext.context, bytecode, "", 0,
-                JSValue.NO_ARGS, null, false, false, false, false, true, null);
+        JSBytecodeFunction wrapperFunction = new JSBytecodeFunction(
+                compilerContext.requireRealm("A function", expression), bytecode, "", 0, JSValue.NO_ARGS, null, false,
+                false, false, false, true, null);
         wrapperContext.captureResolver.initializeTemplate(wrapperFunction);
 
         emitter.emitOpcodeConstant(Opcode.FCLOSURE, wrapperFunction);
@@ -128,9 +129,18 @@ final class FunctionExpressionCompiler {
         return parameterScopeFunctionNames;
     }
 
+    /**
+     * Capture every binding the enclosing code can see, for a function that may contain a direct eval, in its own body
+     * or in a function nested in it: the eval can name any of them, read or write it, and only a captured binding is
+     * the enclosing one, live. The enclosing function's own captures are included, so a binding several functions out
+     * is captured through each one between.
+     * <p>
+     * Whether the function may contain an eval is decided from the function's whole extent, as
+     * {@link CompilerContext#newFunctionContext} decides it: a body's own location has no end.
+     */
     static void inheritVisibleLexicalCapturesForDirectEvalInBody(CompilerContext compilerContext,
-            CompilerContext targetContext, BlockStatement functionBody, boolean hasNonSimpleParameters) {
-        if (hasNonSimpleParameters || !mayContainDirectEvalInBody(compilerContext, functionBody)) {
+            CompilerContext targetContext, boolean mayContainDirectEval, FunctionParams parameters) {
+        if (parameters.hasNonSimpleParameters() || !mayContainDirectEval) {
             return;
         }
         Set<String> visibleOuterBindingNames = new LinkedHashSet<>();
@@ -142,35 +152,30 @@ final class FunctionExpressionCompiler {
                 visibleOuterBindingNames.add(localName);
             }
         }
-        for (String bindingName : visibleOuterBindingNames) {
-            if (targetContext.scopeManager.findLocalInScopes(bindingName) != null) {
-                continue;
+        String[] enclosingCaptures = compilerContext.captureResolver.getCapturedBindingNamesBySlot();
+        if (enclosingCaptures != null) {
+            for (String capturedName : enclosingCaptures) {
+                if (!capturedName.startsWith("#")) {
+                    visibleOuterBindingNames.add(capturedName);
+                }
             }
-            targetContext.captureResolver.resolveCapturedBindingIndex(bindingName);
+        }
+        for (String bindingName : visibleOuterBindingNames) {
+            // A parameter shadows the enclosing binding; it is declared after this runs, before any other local.
+            if (!parameters.bindsName(bindingName)) {
+                targetContext.captureResolver.resolveCapturedBindingIndex(bindingName);
+            }
+        }
+        // The with objects in scope too, which the eval resolves names on.
+        for (String withObjectName : compilerContext.withObjectManager
+                .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager)) {
+            targetContext.captureResolver.resolveCapturedBindingIndex(withObjectName);
         }
     }
 
     static void inheritVisibleWithObjectBindings(CompilerContext compilerContext, CompilerContext functionContext) {
         functionContext.withObjectManager.addInheritedBindingNames(compilerContext.withObjectManager
                 .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager));
-    }
-
-    private static boolean mayContainDirectEvalInBody(CompilerContext compilerContext, BlockStatement functionBody) {
-        if (compilerContext.sourceCode == null || functionBody == null || functionBody.getLocation() == null) {
-            return false;
-        }
-        int sourceLength = compilerContext.sourceCode.length();
-        int startOffset = Math.max(0, functionBody.getLocation().offset());
-        int endOffset = Math.min(sourceLength, Math.max(startOffset, functionBody.getLocation().endOffset()));
-        if (endOffset <= startOffset) {
-            return false;
-        }
-        String functionBodySourceSlice = compilerContext.sourceCode.substring(startOffset, endOffset);
-        if (functionBodySourceSlice.contains("eval(")) {
-            return true;
-        } else {
-            return functionBodySourceSlice.contains("eval (");
-        }
     }
 
 }

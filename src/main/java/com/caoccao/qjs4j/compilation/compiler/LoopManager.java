@@ -26,9 +26,11 @@ import java.util.Iterator;
 final class LoopManager implements Iterable<LoopContext> {
     private final Deque<LoopContext> loopStack;
     private String pendingLabel;
+    private final UnwindOrder unwindOrder;
 
-    LoopManager() {
+    LoopManager(UnwindOrder unwindOrder) {
         this.loopStack = new ArrayDeque<>();
+        this.unwindOrder = unwindOrder;
     }
 
     void clearPendingLabel() {
@@ -66,6 +68,7 @@ final class LoopManager implements Iterable<LoopContext> {
     }
 
     void pushLoop(LoopContext loopContext) {
+        loopContext.unwindOrdinal = unwindOrder.take();
         loopStack.push(loopContext);
     }
 

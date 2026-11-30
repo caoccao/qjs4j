@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.Opcode;
@@ -66,7 +67,7 @@ final class ExpressionDestructuringAssignmentCompiler {
             emitter.emitOpcode(Opcode.DROP);
             compilerContext.compileExpression(leftExpression);
             emitter.emitOpcode(Opcode.DROP);
-            emitter.emitThrowError("invalid assignment left-hand side", 5);
+            emitter.emitThrowError("invalid assignment left-hand side", BytecodeOperands.THROW_ERROR_REFERENCE);
             return;
         }
         compile(compilerContext, leftExpression);

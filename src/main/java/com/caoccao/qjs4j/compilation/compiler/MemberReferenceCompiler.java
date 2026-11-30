@@ -76,17 +76,11 @@ final class MemberReferenceCompiler {
         if (member.getProperty() instanceof PrivateIdentifier id) {
             JSSymbol symbol = compilerContext.privateSymbol(id);
             if (logical) {
-                if (symbol == null) {
-                    throw new JSCompilerException("undefined private field '#" + id.getName() + "'", id);
-                }
                 emitter.emitPushConstant(symbol);
                 emitter.emitOpcode(Opcode.DUP2);
-            } else if (symbol != null) {
+            } else {
                 emitter.emitOpcode(Opcode.DUP);
                 emitter.emitPushConstant(symbol);
-            } else {
-                emitter.emitOpcode(Opcode.UNDEFINED);
-                return 1;
             }
             emitter.emitOpcode(Opcode.GET_PRIVATE_FIELD);
             return logical ? 2 : 1;
@@ -148,10 +142,7 @@ final class MemberReferenceCompiler {
                 emitter.emitOpcode(Opcode.DROP);
             }
         } else if (member.getProperty() instanceof PrivateIdentifier property) {
-            JSSymbol symbol = ctx.privateSymbols.get(property.getName());
-            if (symbol == null) {
-                throw new JSCompilerException("Private field not found: #" + property.getName(), property);
-            }
+            JSSymbol symbol = ctx.privateSymbol(property);
             ctx.compileExpression(member.getObject());
             emitter.emitOpcode(Opcode.DUP);
             emitter.emitPushConstant(symbol);
@@ -166,6 +157,10 @@ final class MemberReferenceCompiler {
                 emitter.emitOpcode(Opcode.SWAP);
             }
             emitter.emitOpcode(Opcode.PUT_PRIVATE_FIELD);
+            // The write leaves the stored value; a postfix update evaluates to the old one beneath it.
+            if (!prefix) {
+                emitter.emitOpcode(Opcode.DROP);
+            }
         } else {
             throw new JSCompilerException("Invalid member expression property for increment/decrement", member);
         }

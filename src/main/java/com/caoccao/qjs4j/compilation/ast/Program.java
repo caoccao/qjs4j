@@ -23,16 +23,30 @@ import java.util.*;
  */
 public final class Program extends ASTNode {
     private final List<Statement> body;
+    private final int[] directEvalCallOffsets;
     private GlobalDeclarations globalDeclarations;
     private final boolean isModule;
     private final boolean strict;
 
+    /**
+     * A program whose direct eval calls are unknown: every function in it may contain one.
+     */
     public Program(List<Statement> body, boolean isModule, boolean strict, SourceLocation location) {
+        this(body, isModule, strict, location, null);
+    }
+
+    /**
+     * @param directEvalCallOffsets
+     *            the sorted offsets of the program's direct eval calls, or null when they are unknown
+     */
+    public Program(List<Statement> body, boolean isModule, boolean strict, SourceLocation location,
+            int[] directEvalCallOffsets) {
         super(location);
         this.body = body;
         this.isModule = isModule;
         this.strict = strict;
         this.globalDeclarations = null;
+        this.directEvalCallOffsets = directEvalCallOffsets;
     }
 
     @Override
@@ -42,6 +56,15 @@ public final class Program extends ASTNode {
 
     public List<Statement> getBody() {
         return body;
+    }
+
+    /**
+     * The sorted source offsets of the program's direct eval calls — calls, not optional, whose callee is the
+     * identifier {@code eval} — as the parser found them, including those inside template substitutions; null when the
+     * program was not built by the parser and they are unknown.
+     */
+    public int[] getDirectEvalCallOffsets() {
+        return directEvalCallOffsets;
     }
 
     public GlobalDeclarations getGlobalDeclarations() {

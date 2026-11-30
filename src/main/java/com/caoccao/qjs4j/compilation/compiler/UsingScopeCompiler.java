@@ -22,8 +22,6 @@ import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Opcode;
 
-import java.util.List;
-
 /** Emits resource registration and disposal on normal and abrupt scope exits. */
 final class UsingScopeCompiler {
     private UsingScopeCompiler() {
@@ -163,8 +161,24 @@ final class UsingScopeCompiler {
         emitCurrentScopeUsingDisposal(compilerContext);
         int end = emitter.emitJump(Opcode.GOTO);
         emitter.patchJumpToHere(handler);
+        // A generator's return() unwinds through this handler, as through a finally block, so the scope's resources
+        // are disposed on a return completion too. (Marked once patched: patching rewrites the operand.)
+        emitter.markCatchAsFinally(handler);
         emitScopeUsingDisposalWithException(compilerContext, compilerContext.scopeManager.currentScope());
         emitter.patchJumpToHere(end);
+    }
+
+    /**
+     * Whether a scope of the current function holds a resource stack or the handler that disposes it, so leaving the
+     * function still has disposal to run.
+     */
+    static boolean hasActiveUsingScope(CompilerContext compilerContext) {
+        for (CompilerScope scope : compilerContext.scopeManager) {
+            if (scope.getUsingStackLocalIndex() != null || scope.getUsingCatchJumpPosition() >= 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean hasUsingDeclarations(java.util.List<Statement> statements) {

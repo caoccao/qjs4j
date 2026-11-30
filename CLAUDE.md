@@ -120,7 +120,7 @@ com.caoccao.qjs4j/
 
 ### Core Architecture Principles
 
-1. **QuickJS Fidelity**: Follows QuickJS's design decisions closely — shape-based optimization, bytecode instruction set matching (with renumbering), stack-based VM, atom table for string interning, microtask queue for promises.
+1. **QuickJS Fidelity**: Follows QuickJS's design decisions closely — the bytecode instruction set with QuickJS's opcode numbers, a stack-based VM, mutable per-object shapes, and a microtask queue for promises. Unlike QuickJS, shapes are not shared between objects and property keys are not interned.
 
 2. **Pure Java**: Zero native dependencies. All JavaScript semantics implemented in Java: IEEE 754 arithmetic, BigInt, SameValueZero equality, complete iterator/async iterator protocols.
 
@@ -129,7 +129,7 @@ com.caoccao.qjs4j/
 ### Key Components
 
 #### JSContext & JSRuntime
-- **JSRuntime**: Shared runtime environment (atom table, module cache, job queue)
+- **JSRuntime**: Shared runtime environment (global symbol registry, module cache, job queue)
 - **JSContext**: Independent execution context with its own global object, call stack, and exception state
 - Multiple contexts can share a runtime (isolated globals, shared resources)
 - Implements AutoCloseable for proper resource cleanup
@@ -217,7 +217,7 @@ Methods: `assertStringWithJavet()`, `assertIntegerWithJavet()`, `assertBooleanWi
 
 **`BaseTest`** — for internal assertions not needing V8 parity:
 ```java
-try (JSContext context = new JSContext(new JSRuntime())) {
+try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
     JSValue result = context.eval("2 + 2");
     assertThat(result.toString()).isEqualTo("4");
 }
@@ -258,7 +258,7 @@ For async code, always call `context.processMicrotasks()` to settle promises.
 
 When porting QuickJS C code to Java:
 
-1. **Opcode Mapping**: QuickJS opcode numbers differ from qjs4j. Use semantic matching, not numeric matching.
+1. **Opcode Mapping**: qjs4j opcodes have QuickJS's numbers (`quickjs-opcode.h`); `Opcode.java` defines the same 244, ten of them reserved and never emitted (see `docs/migration/opcode.md`).
 2. **Stack Signatures**: Preserve the stack effect `(nargs, npop, npush)` from QuickJS.
 3. **Type Conversion**: `JSValue*` → `JSValue`, `JSAtom` (int) → `String` or `Atom`, C unions → sealed classes / `instanceof`.
 4. **Error Handling**: C return codes (`-1`) → throw `JSException` or `JSVirtualMachineException`. QuickJS `JS_ThrowXxx()` → set `pendingException` in context.
@@ -266,7 +266,7 @@ When porting QuickJS C code to Java:
 
 ## Important Implementation Details
 
-- **Primitive Auto-Boxing**: VM auto-boxes primitives (strings, numbers) when accessing properties or iterating via `toObject()`.
+- **Primitive receivers**: a named property read on a primitive starts at the realm's intrinsic prototype (`%String.prototype%`, …) with the primitive itself as the receiver, so no wrapper is allocated; other operations that need an object box the primitive through `toObject()`.
 - **Strict Mode Tracking**: Each function has a `strict` flag set by the compiler; the VM saves/restores it on function entry/exit.
 - **Exception Propagation**: Exceptions stored in `context.pendingException`, checked after each opcode. Catch handlers clear the exception and jump.
 - **Microtask Queue**: `processMicrotasks()` drains the queue until it is empty. A nested call returns immediately and drains nothing — the outer drain still owns the queue (`isProcessing()` distinguishes the two). The host interrupt and execution deadline are polled during the drain so a microtask that re-enqueues itself cannot loop forever. A failure escaping a microtask is recorded via `JSContext.recordMicrotaskFailure`.
@@ -278,10 +278,12 @@ When porting QuickJS C code to Java:
 - **4-space indentation**, no tabs. Prefer `final` classes where the project does.
 - **Spotless**: Always follow the required formatting and validation steps above after making changes. Eclipse JDT uses `config/eclipse-java-formatter.properties` and sorts members as `SF,SI,F,I,C,M,SM,T`, including fields. Eclipse requires the initializer category `I`; omitting it makes the formatter silently revert to its default order. Keep dependent field initialization in constructors or static initialization blocks so sorting declarations cannot change initialization behavior.
 - **Enum documentation**: Attach descriptions to constants with Javadoc rather than trailing line comments. JDT member sorting can leave trailing comments behind when it moves enum constants.
-- **AST nodes**: Records with `SourceLocation location` implementing sealed interfaces — see `Identifier.java`, `ForOfStatement.java`.
+- **AST nodes**: Final classes extending the sealed abstract bases (`Expression`, `Statement`, …), each with a `SourceLocation` — see `Identifier.java`, `ForOfStatement.java`.
 - **QuickJS alignment**: When in doubt, follow QuickJS's approach (check `quickjs.c`).
 - **Null safety**: Use explicit null checks, avoid returning null (return `JSUndefined.INSTANCE` or throw).
 - **Stack shapes**: Document `Stack: ...` in compiler/VM code.
+- **Comments describe the code as it is.** Say what the code guarantees and why the non-obvious alternative is wrong; put the account of how it used to be wrong in the commit message, where `git blame` finds it.
+- **Failure convention for native functions**: signal a script error by returning `context.throwXxx(...)` (it sets the pending exception and returns the error value); callers check `context.hasPendingException()`. Throw `JSException` only where the call stack has no other way out, and never turn a non-JavaScript exception into a script error (see `JSContext.takeRejectionReason`).
 
 ## Documentation References
 

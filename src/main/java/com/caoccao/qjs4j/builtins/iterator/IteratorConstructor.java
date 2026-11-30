@@ -19,7 +19,7 @@ package com.caoccao.qjs4j.builtins.iterator;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.PropertyKey;
+import com.caoccao.qjs4j.core.iterator.JSIterator;
 
 /**
  * Implementation of Iterator constructor. Based on ES2024 Iterator specification.
@@ -50,7 +50,7 @@ public final class IteratorConstructor {
         // itself, throw "abstract class not constructable". Otherwise allow subclass construction.
         JSValue newTarget = context.getConstructorNewTarget();
         if (newTarget != null) {
-            JSValue iteratorCtor = context.getGlobalObject().get(PropertyKey.ITERATOR_CAP);
+            JSValue iteratorCtor = context.getIntrinsicGlobal(JSIterator.NAME);
             if (newTarget == iteratorCtor) {
                 return context.throwTypeError("Abstract class Iterator not directly constructable");
             }

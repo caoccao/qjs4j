@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.collection.*;
 import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
 import com.caoccao.qjs4j.core.error.*;
+import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.promise.IJSPromiseRejectCallback;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
@@ -52,7 +53,6 @@ public final class JSContext implements AutoCloseable {
      * Arrays whose {@code join} or {@code toLocaleString} is running, by identity: V8's cycle detection.
      */
     private final Set<JSObject> arrayJoinStack;
-    // Call stack management
     private final Deque<JSStackFrame> callStack;
     private boolean closed;
     // Temporarily holds new.target during native constructor calls
@@ -113,9 +113,7 @@ public final class JSContext implements AutoCloseable {
     private final ModuleLoader moduleLoader;
     private JSValue nativeConstructorNewTarget;
     private JSEvalEnvironment pendingDirectEvalEnvironment;
-    // Exception state
     private JSValue pendingException;
-    // Promise rejection callback
     private IJSPromiseRejectCallback promiseRejectCallback;
     // The realm's intrinsic objects and prototype-resolution rules; see RealmIntrinsics
     private final RealmIntrinsics realmIntrinsics;
@@ -123,7 +121,6 @@ public final class JSContext implements AutoCloseable {
     private final RegExpLegacyStatics regExpLegacyStatics;
     private final JSRuntime runtime;
     private int stackDepth;
-    // Execution state
     private boolean strictMode;
     private boolean suppressEvalMicrotaskProcessing;
     private final UnicodePropertyResolver unicodePropertyResolver;
@@ -886,6 +883,15 @@ public final class JSContext implements AutoCloseable {
         return arrayJoinStack;
     }
 
+    /**
+     * {@code %Array.prototype.values%}, the {@code @@iterator} of every arguments object.
+     *
+     * @return the intrinsic, or null before the realm has finished initializing
+     */
+    public JSObject getArrayPrototypeValuesIntrinsic() {
+        return realmIntrinsics.getArrayPrototypeValues();
+    }
+
     public JSObject getAsyncFunctionConstructor() {
         return realmIntrinsics.getAsyncFunctionConstructor();
     }
@@ -946,6 +952,17 @@ public final class JSContext implements AutoCloseable {
         return currentThis;
     }
 
+    /**
+     * The collator {@code String.prototype.localeCompare} made for the given default locale, if it made one.
+     *
+     * @param locale
+     *            the JVM's current default locale
+     * @return the cached collator, or null when none was made for this locale
+     */
+    public JSValue getDefaultLocaleCompareCollator(Locale locale) {
+        return realmIntrinsics.getDefaultLocaleCompareCollator(locale);
+    }
+
     public List<StackTraceElement> getErrorStackTrace() {
         return errorReporter.getErrorStackTrace();
     }
@@ -991,6 +1008,40 @@ public final class JSContext implements AutoCloseable {
 
     public String getIntrinsicDefaultPrototypeName(JSFunction function) {
         return realmIntrinsics.getIntrinsicDefaultPrototypeName(function);
+    }
+
+    /**
+     * The realm's intrinsic global constructor or namespace object with this name ({@code %Array%}, {@code %JSON%}),
+     * unaffected by later assignments to the global binding.
+     *
+     * @param name
+     *            the global name, such as {@code "Array"}
+     * @return the intrinsic, or null when the realm has none by that name
+     */
+    public JSObject getIntrinsicGlobal(String name) {
+        return realmIntrinsics.getIntrinsicGlobal(name);
+    }
+
+    /**
+     * The realm's intrinsic {@code %Promise%}: the constructor PromiseResolve compares a promise's {@code constructor}
+     * with, to decide whether {@code await} can use the promise as it is.
+     *
+     * @return the constructor, or null before the global object is populated
+     */
+    public JSObject getIntrinsicPromiseConstructor() {
+        return realmIntrinsics.getCachedPromiseConstructor();
+    }
+
+    /**
+     * The {@code prototype} of the realm's intrinsic constructor with this name ({@code %Array.prototype%}), unaffected
+     * by later assignments to the global binding.
+     *
+     * @param constructorName
+     *            the constructor's global name, such as {@code "Array"}
+     * @return the prototype, or null when the realm has no such constructor
+     */
+    public JSObject getIntrinsicPrototypeByName(String constructorName) {
+        return realmIntrinsics.getIntrinsicPrototypeByName(constructorName);
     }
 
     public JSObject getIteratorPrototype(String tag) {
@@ -1081,6 +1132,18 @@ public final class JSContext implements AutoCloseable {
 
     public JSValue getPendingException() {
         return pendingException;
+    }
+
+    /**
+     * The intrinsic prototype a property read on a primitive starts at ({@code %String.prototype%} for a string, and so
+     * on): the prototype of the wrapper {@code ToObject} would make.
+     *
+     * @param value
+     *            the primitive
+     * @return the prototype, or null for an object, null or undefined, or before the realm is initialized
+     */
+    public JSObject getPrimitivePrototype(JSValue value) {
+        return realmIntrinsics.getPrimitivePrototype(value);
     }
 
     public IJSPromiseRejectCallback getPromiseRejectCallback() {
@@ -1270,13 +1333,24 @@ public final class JSContext implements AutoCloseable {
         return inBareVariableAssignment;
     }
 
+    /**
+     * Whether a function is the intrinsic {@code next} of the Array, Map, Set or String iterator prototype that steps
+     * this iterator: the one for its own kind, so a {@code next} borrowed from another kind is not.
+     *
+     * @param function
+     *            a value read as an iterator's next method
+     * @param iterator
+     *            the iterator it would step
+     * @return true when the function is the intrinsic for the iterator's kind
+     */
+    public boolean isIteratorNextIntrinsicFor(JSValue function, JSIterator iterator) {
+        return realmIntrinsics.isIteratorNextIntrinsicFor(function, iterator.getToStringTag());
+    }
+
     public boolean isStrictMode() {
         return strictMode;
     }
 
-    /**
-     * Check if in strict mode.
-     */
     /**
      * Whether an {@code eval} that finishes now should leave the microtask queue alone.
      * <p>
@@ -1318,6 +1392,20 @@ public final class JSContext implements AutoCloseable {
             Map<String, String> importAttributes, JSPromise importPromise, JSPromise.ResolveState resolveState) {
         return moduleLoader.loadDynamicImportModuleDeferred(specifier, referrerFilename, importAttributes,
                 importPromise, resolveState);
+    }
+
+    /**
+     * A global {@code let}, {@code const} or {@code class} binding in one lookup, where
+     * {@link #hasGlobalLexicalBinding}, {@link #isGlobalLexicalBindingInitialized} and
+     * {@link #readGlobalLexicalBinding} take three.
+     *
+     * @param name
+     *            the binding name
+     * @return null when there is no such binding; otherwise its value, which
+     *         {@link #isUninitializedGlobalLexicalBinding} recognizes while it is in its temporal dead zone
+     */
+    public JSValue lookupGlobalLexicalBinding(String name) {
+        return globalLexicalScope.readBinding(name);
     }
 
     /**
@@ -1481,6 +1569,10 @@ public final class JSContext implements AutoCloseable {
         finalizationRegistries.add(registry);
     }
 
+    void registerIteratorNextIntrinsic(String toStringTag, JSValue nextFunction) {
+        realmIntrinsics.registerIteratorNextIntrinsic(toStringTag, nextFunction);
+    }
+
     public void registerIteratorPrototype(String tag, JSObject prototype) {
         realmIntrinsics.registerIteratorPrototype(tag, prototype);
     }
@@ -1583,6 +1675,18 @@ public final class JSContext implements AutoCloseable {
      */
     public void setCurrentThis(JSValue thisValue) {
         this.currentThis = thisValue != null ? thisValue : jsGlobalObject.getGlobalObject();
+    }
+
+    /**
+     * Keep the collator {@code String.prototype.localeCompare} made without locales and options.
+     *
+     * @param locale
+     *            the default locale it was made for
+     * @param collator
+     *            the collator
+     */
+    public void setDefaultLocaleCompareCollator(Locale locale, JSValue collator) {
+        realmIntrinsics.setDefaultLocaleCompareCollator(locale, collator);
     }
 
     void setEvaluatingImportedModule(boolean value) {
@@ -1708,24 +1812,41 @@ public final class JSContext implements AutoCloseable {
         return exception;
     }
 
-    /** Recover the JavaScript rejection reason when asynchronous execution fails. */
-    public JSValue takeRejectionReason(Exception e) {
+    /**
+     * The value a promise is rejected with when JavaScript code it ran threw.
+     * <p>
+     * Only the three JavaScript error carriers are converted, as the interpreter converts them. Any other exception is
+     * an engine defect: it is rethrown, to be reported as an internal engine error with its Java stack trace, rather
+     * than becoming a rejection the script can catch with a reason such as {@code "null"}.
+     *
+     * @param exception
+     *            the exception the code threw
+     * @return the rejection reason
+     * @throws RuntimeException
+     *             the exception itself, when it is not a JavaScript completion
+     */
+    public JSValue takeRejectionReason(RuntimeException exception) {
+        if (!isJavaScriptCompletion(exception)) {
+            throw exception;
+        }
         if (hasPendingException()) {
             return takeExecutionException();
         }
-        if (e instanceof JSException jsException) {
+        if (exception instanceof JSException jsException) {
             return jsException.getErrorValue();
         }
-        if (e instanceof JSVirtualMachineException virtualMachineException) {
+        if (exception instanceof JSVirtualMachineException virtualMachineException) {
             if (virtualMachineException.getJsValue() != null) {
                 return virtualMachineException.getJsValue();
             }
             if (virtualMachineException.getJsError() != null) {
                 return virtualMachineException.getJsError();
             }
+            JSValue error = throwError(String.valueOf(virtualMachineException.getMessage()));
+            clearPendingException();
+            return error;
         }
-        String message = e.getMessage() != null ? e.getMessage() : e.toString();
-        JSValue error = throwError(message);
+        JSValue error = throwError((JSErrorException) exception);
         clearPendingException();
         return error;
     }
@@ -1805,5 +1926,31 @@ public final class JSContext implements AutoCloseable {
 
     public void writeGlobalLexicalBinding(String name, JSValue value) {
         globalLexicalScope.writeBinding(name, value);
+    }
+
+    /** Recover the JavaScript rejection reason when asynchronous execution fails. */
+    /**
+     * Whether a Java exception carries a JavaScript completion: a {@link JSException}, a
+     * {@link JSVirtualMachineException} or a {@link JSErrorException}. Anything else that escapes engine code — a
+     * {@link NullPointerException}, a {@link ClassCastException} — is an engine defect, not a script error.
+     *
+     * @param exception
+     *            the exception
+     * @return true for one of the three carriers
+     */
+    public static boolean isJavaScriptCompletion(Throwable exception) {
+        return exception instanceof JSException || exception instanceof JSVirtualMachineException
+                || exception instanceof JSErrorException;
+    }
+
+    /**
+     * Whether a value {@link #lookupGlobalLexicalBinding} returned marks a binding in its temporal dead zone.
+     *
+     * @param value
+     *            a value returned by {@link #lookupGlobalLexicalBinding}
+     * @return true while the binding is uninitialized
+     */
+    public static boolean isUninitializedGlobalLexicalBinding(JSValue value) {
+        return GlobalLexicalScope.isUninitialized(value);
     }
 }

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.YieldExpression;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
 
 final class YieldExpressionCompiler {
@@ -30,8 +31,11 @@ final class YieldExpressionCompiler {
             compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
         }
         if (yieldExpr.isDelegate()) {
-            compilerContext.emitter
-                    .emitOpcode(compilerContext.isInAsyncFunction ? Opcode.ASYNC_YIELD_STAR : Opcode.YIELD_STAR);
+            if (compilerContext.isInAsyncFunction) {
+                compileAsyncDelegation(compilerContext);
+            } else {
+                compilerContext.emitter.emitOpcode(Opcode.YIELD_STAR);
+            }
         } else {
             if (compilerContext.isInAsyncFunction) {
                 // Rejecting the yielded value throws at the yield expression, inside its catch/finally scope.
@@ -39,5 +43,97 @@ final class YieldExpressionCompiler {
             }
             compilerContext.emitter.emitOpcode(Opcode.YIELD);
         }
+    }
+
+    /**
+     * {@code yield*} in an async generator (ES2024 15.5.5, YieldExpression : yield * AssignmentExpression), as QuickJS
+     * compiles it: a loop that calls the delegate's next, throw or return, awaits each result object, and yields its
+     * value without awaiting it ({@code ASYNC_YIELD_STAR}, AsyncGeneratorYield). Each await is the interpreter's own,
+     * so the delegation takes the specification's microtasks. A sync iterable is wrapped by CreateAsyncFromSyncIterator
+     * ({@code FOR_AWAIT_OF_START}). {@code ASYNC_YIELD_STAR} resumes with the received value and its kind: 0 for next,
+     * 1 for return, 2 for throw.
+     * <p>
+     * Stack: iterable -> value of the yield* expression
+     */
+    private static void compileAsyncDelegation(CompilerContext compilerContext) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        // iter next marker -> iter next placeholder received; the slot ITERATOR_NEXT and ITERATOR_CALL skip is not a
+        // catch offset, since an error from the delegate does not close it.
+        emitter.emitOpcode(Opcode.FOR_AWAIT_OF_START);
+        emitter.emitOpcode(Opcode.DROP);
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        emitter.emitOpcode(Opcode.UNDEFINED);
+
+        // next: iter next placeholder received -> iter next placeholder result
+        int loop = emitter.currentOffset();
+        emitter.emitOpcode(Opcode.ITERATOR_NEXT);
+        emitter.emitOpcode(Opcode.AWAIT);
+        emitter.emitOpcode(Opcode.ITERATOR_CHECK_OBJECT);
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD2, "done");
+        int nextDone = emitter.emitJump(Opcode.IF_TRUE);
+
+        // yield: iter next placeholder result -> iter next placeholder received kind
+        int yieldValue = emitter.currentOffset();
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD, "value");
+        emitter.emitOpcode(Opcode.ASYNC_YIELD_STAR);
+        emitter.emitOpcode(Opcode.DUP);
+        int abrupt = emitter.emitJump(Opcode.IF_TRUE);
+        emitter.emitOpcode(Opcode.DROP);
+        emitter.emitGoto(loop);
+
+        // return or throw: iter next placeholder received kind
+        emitter.patchJumpToHere(abrupt);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 2);
+        emitter.emitOpcode(Opcode.STRICT_EQ);
+        int throwing = emitter.emitJump(Opcode.IF_TRUE);
+
+        // return: the received value arrives awaited (AsyncGeneratorUnwrapYieldResumption, in the resumption, which
+        // turns a rejection into a throw), and is passed to return(). With no return method it is awaited again and
+        // returned; a done result's value is returned as it is (ES2024 dropped the await there).
+        emitter.emitIntOperand(Opcode.ITERATOR_CALL, 0);
+        int noReturnMethod = emitter.emitJump(Opcode.IF_TRUE);
+        emitter.emitOpcode(Opcode.AWAIT);
+        emitter.emitOpcode(Opcode.ITERATOR_CHECK_OBJECT);
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD2, "done");
+        int returnNotDone = emitter.emitJump(Opcode.IF_FALSE);
+        emitter.patchJump(returnNotDone, yieldValue);
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD, "value");
+        emitter.emitOpcode(Opcode.NIP);
+        emitter.emitOpcode(Opcode.NIP);
+        emitter.emitOpcode(Opcode.NIP);
+        ReturnStatementCompiler.emitReturnOfValue(compilerContext, false);
+        emitter.patchJumpToHere(noReturnMethod);
+        emitter.emitOpcode(Opcode.NIP);
+        emitter.emitOpcode(Opcode.NIP);
+        emitter.emitOpcode(Opcode.NIP);
+        ReturnStatementCompiler.emitReturnOfValue(compilerContext, true);
+
+        // throw: a result that is not done is yielded; a done one is the value of the yield* expression.
+        emitter.patchJumpToHere(throwing);
+        emitter.emitIntOperand(Opcode.ITERATOR_CALL, 1);
+        int noThrowMethod = emitter.emitJump(Opcode.IF_TRUE);
+        emitter.emitOpcode(Opcode.AWAIT);
+        emitter.emitOpcode(Opcode.ITERATOR_CHECK_OBJECT);
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD2, "done");
+        int throwNotDone = emitter.emitJump(Opcode.IF_FALSE);
+        emitter.patchJump(throwNotDone, yieldValue);
+        int throwDone = emitter.emitJump(Opcode.GOTO);
+
+        // No throw method: close the delegate (AsyncIteratorClose, awaiting its return()) and throw a TypeError.
+        emitter.patchJumpToHere(noThrowMethod);
+        emitter.emitIntOperand(Opcode.ITERATOR_CALL, 2);
+        int noCloseMethod = emitter.emitJump(Opcode.IF_TRUE);
+        emitter.emitOpcode(Opcode.AWAIT);
+        emitter.emitOpcode(Opcode.ITERATOR_CHECK_OBJECT);
+        emitter.patchJumpToHere(noCloseMethod);
+        emitter.emitThrowError("", BytecodeOperands.THROW_ERROR_ITERATOR_THROW);
+
+        // done: iter next placeholder result -> value
+        emitter.patchJumpToHere(nextDone);
+        emitter.patchJumpToHere(throwDone);
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD, "value");
+        emitter.emitOpcode(Opcode.NIP);
+        emitter.emitOpcode(Opcode.NIP);
+        emitter.emitOpcode(Opcode.NIP);
     }
 }

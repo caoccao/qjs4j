@@ -4,25 +4,21 @@
 
 This document tracks the implementation status of all QuickJS opcodes in qjs4j. QuickJS has 245 main opcodes (including SHORT_OPCODES optimizations). This document lists all opcodes and their implementation status.
 
-**Total Opcodes**: 245 (all 245 are now DEFINED in Opcode.java enum)
-**Enum Definitions**: 262 total opcodes in qjs4j Opcode.java (includes 144 original + 118 newly added)
-**Fully Implemented**: 245 (100.0%) - each enum constant binds its handler in `OpcodeHandler.java`
-**Defined but Not Implemented**: 0 (0.0%) - added to Opcode.java, need VM implementation
+**Opcodes defined in `Opcode.java`**: 244, codes 0–243 (each code is one byte of bytecode).
+**With a handler**: 233.
+**Reserved**: 10 opcodes the compiler never emits — `ADD_BRAND`, `CHECK_BRAND`, `CHECK_CTOR`, `CHECK_CTOR_RETURN`,
+`NIP1`, `WITH_DELETE_VAR`, `WITH_GET_REF`, `WITH_GET_VAR`, `WITH_MAKE_REF`, `WITH_PUT_VAR`. They keep their QuickJS
+numbers and stack effects, and are bound to the same handler as `INVALID`, which raises an internal error. Private
+brands, constructor checks and `with` scopes are compiled to other instruction sequences.
 
-**Last Updated**: 2026-10-10 (reviewed: no opcode added or removed since 2026-02-10)
+**Last Updated**: 2026-11-29
 
 ## Important Notes
 
 ### Opcode Numbering
 
-qjs4j uses **custom opcode numbers** that differ from QuickJS:
-- QuickJS opcodes: 0-244 (sequential)
-- qjs4j opcodes: 0-261 (custom numbering to avoid breaking existing code)
-
-Each qjs4j opcode includes a comment indicating its corresponding QuickJS opcode number. For example:
-```java
-GET_VAR_UNDEF(141, 3, 0, 1),  // QuickJS opcode 55
-```
+qjs4j opcodes have the numbers QuickJS gives them in `quickjs-opcode.h`: the code of every constant in `Opcode.java`
+equals its position among QuickJS's `DEF` entries (0–243). The table below lists them by that number.
 
 ### Implementation Status
 
@@ -65,7 +61,7 @@ GET_VAR_UNDEF(141, 3, 0, 1),  // QuickJS opcode 55
 |---|--------|------|--------|----------|-------|
 | 14 | DROP | 1 | ✅ Implemented | - | Pop and discard |
 | 15 | NIP | 1 | ✅ Implemented | - | Remove second element |
-| 16 | NIP1 | 1 | ✅ Implemented | - | Remove third element |
+| 16 | NIP1 | 1 | ⛔ Reserved (not emitted) | - | Remove third element |
 | 17 | DUP | 1 | ✅ Implemented | - | Duplicate top |
 | 18 | DUP1 | 1 | ✅ Implemented | - | Duplicate second: a b -> a a b |
 | 19 | DUP2 | 1 | ✅ Implemented | - | Duplicate pair |
@@ -95,11 +91,11 @@ GET_VAR_UNDEF(141, 3, 0, 1),  // QuickJS opcode 55
 | 39 | APPLY | 3 | ✅ Implemented | - | Function.apply |
 | 40 | RETURN | 1 | ✅ Implemented | - | Return from function |
 | 41 | RETURN_UNDEF | 1 | ✅ Implemented | - | Return undefined |
-| 42 | CHECK_CTOR_RETURN | 1 | ✅ Implemented | - | Check constructor return |
-| 43 | CHECK_CTOR | 1 | ✅ Implemented | - | Check constructor |
+| 42 | CHECK_CTOR_RETURN | 1 | ⛔ Reserved (not emitted) | - | Check constructor return |
+| 43 | CHECK_CTOR | 1 | ⛔ Reserved (not emitted) | - | Check constructor |
 | 44 | INIT_CTOR | 1 | ✅ Implemented | - | Initialize constructor |
-| 45 | CHECK_BRAND | 1 | ✅ Implemented | - | Check private brand |
-| 46 | ADD_BRAND | 1 | ✅ Implemented | - | Add private brand |
+| 45 | CHECK_BRAND | 1 | ⛔ Reserved (not emitted) | - | Check private brand |
+| 46 | ADD_BRAND | 1 | ⛔ Reserved (not emitted) | - | Add private brand |
 | 47 | RETURN_ASYNC | 1 | ✅ Implemented | - | Return from async function |
 | 48 | THROW | 1 | ✅ Implemented | - | Throw exception |
 | 49 | THROW_ERROR | 6 | ✅ Implemented | - | Throw error with atom |
@@ -187,11 +183,11 @@ GET_VAR_UNDEF(141, 3, 0, 1),  // QuickJS opcode 55
 ### With/Scope Operations (114-122)
 | # | Opcode | Size | Status | Priority | Notes |
 |---|--------|------|--------|----------|-------|
-| 114 | WITH_GET_VAR | 10 | ✅ Implemented | - | Get var in with scope |
-| 115 | WITH_PUT_VAR | 10 | ✅ Implemented | - | Set var in with scope |
-| 116 | WITH_DELETE_VAR | 10 | ✅ Implemented | - | Delete var in with scope |
-| 117 | WITH_MAKE_REF | 10 | ✅ Implemented | - | Make ref in with scope |
-| 118 | WITH_GET_REF | 10 | ✅ Implemented | - | Get ref in with scope |
+| 114 | WITH_GET_VAR | 10 | ⛔ Reserved (not emitted) | - | Get var in with scope |
+| 115 | WITH_PUT_VAR | 10 | ⛔ Reserved (not emitted) | - | Set var in with scope |
+| 116 | WITH_DELETE_VAR | 10 | ⛔ Reserved (not emitted) | - | Delete var in with scope |
+| 117 | WITH_MAKE_REF | 10 | ⛔ Reserved (not emitted) | - | Make ref in with scope |
+| 118 | WITH_GET_REF | 10 | ⛔ Reserved (not emitted) | - | Get ref in with scope |
 | 119 | MAKE_LOC_REF | 7 | ✅ Implemented | MEDIUM | Make local reference |
 | 120 | MAKE_ARG_REF | 7 | ✅ Implemented | MEDIUM | Make argument reference |
 | 121 | MAKE_VAR_REF_REF | 7 | ✅ Implemented | MEDIUM | Make var ref reference |

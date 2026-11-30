@@ -37,6 +37,23 @@ class LexerTest {
     }
 
     @Test
+    void testATokenEndsAfterItsSourceText() {
+        // A token's value drops quotes, backticks and a BigInt's suffix and decodes escapes; its end offset is where
+        // its source text ends.
+        String source = "'a\\x41' `t` 1n (/r/g) \\u0061b #p x";
+        Lexer lexer = new Lexer(source);
+        List<String> spans = new ArrayList<>();
+        for (Token token = lexer.nextToken(); token.type() != TokenType.EOF; token = lexer.nextToken()) {
+            spans.add(source.substring(token.offset(), token.endOffset()));
+        }
+        assertThat(spans).containsExactly("'a\\x41'", "`t`", "1n", "(", "/r/g", ")", "\\u0061b", "#p", "x");
+        // The constructors without an end offset are for tokens whose source text is their value.
+        assertThat(new Token(TokenType.IDENTIFIER, "abc", 1, 1, 4).endOffset()).isEqualTo(7);
+        assertThat(new Token(TokenType.IDENTIFIER, "abc", 1, 1, 4, true).endOffset()).isEqualTo(7);
+        assertThat(new Token(TokenType.STRING, "abc", 1, 1, 4, false, true).hasOctalEscape()).isTrue();
+    }
+
+    @Test
     void testDefaultAsAPropertyNameIsFollowedByDivision() {
         // `default` is the one keyword that is also a legal property name, and there the '/' is
         // division. Reading it as a regular expression would swallow the rest of the line.
@@ -44,6 +61,16 @@ class LexerTest {
                 TokenType.DIV, TokenType.NUMBER);
         assertThat(tokenTypes("x?.default / 2")).containsExactly(TokenType.IDENTIFIER, TokenType.OPTIONAL_CHAINING,
                 TokenType.DEFAULT, TokenType.DIV, TokenType.NUMBER);
+    }
+
+    @Test
+    void testDotsAndAt() {
+        // Three dots are one token, two dots are two; '@' is its own token for the parser to reject.
+        assertThat(tokenTypes("a..b")).containsExactly(TokenType.IDENTIFIER, TokenType.DOT, TokenType.DOT,
+                TokenType.IDENTIFIER);
+        assertThat(tokenTypes("[...a]")).containsExactly(TokenType.LBRACKET, TokenType.ELLIPSIS, TokenType.IDENTIFIER,
+                TokenType.RBRACKET);
+        assertThat(tokenTypes("@dec")).containsExactly(TokenType.AT, TokenType.IDENTIFIER);
     }
 
     @Test

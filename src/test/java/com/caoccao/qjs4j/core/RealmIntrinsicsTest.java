@@ -93,8 +93,13 @@ class RealmIntrinsicsTest extends BaseTest {
         JSObject functionConstructor = (JSObject) context.getGlobalObject().get("Function");
         assertThat(intrinsics.getIntrinsicPrototype(context, "AsyncFunction"))
                 .isSameAs(functionConstructor.get(PropertyKey.PROTOTYPE));
+        // The fallback is the realm's intrinsic %Function.prototype%: replacing the global binding does not change it.
         context.getGlobalObject().set("Function", JSUndefined.INSTANCE);
-        assertThat(intrinsics.getIntrinsicPrototype(context, "AsyncFunction")).isSameAs(context.getObjectPrototype());
+        assertThat(intrinsics.getIntrinsicPrototype(context, "AsyncFunction"))
+                .isSameAs(functionConstructor.get(PropertyKey.PROTOTYPE));
+        // A name the realm has no intrinsic for falls back to %Object.prototype%.
+        assertThat(intrinsics.getIntrinsicPrototype(context, "NoSuchConstructor"))
+                .isSameAs(context.getObjectPrototype());
     }
 
     @Test

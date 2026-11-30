@@ -79,7 +79,14 @@ public final class PropertyKey {
     public static final PropertyKey LENGTH = fromString("length");
     public static final PropertyKey LOCALE = fromString("locale");
     public static final PropertyKey LOCALE_MATCHER = fromString("localeMatcher");
-    private static final long MAX_ARRAY_INDEX = 0xFFFF_FFFEL;
+    /**
+     * The largest array index, 2^32 - 2.
+     */
+    static final long MAX_ARRAY_INDEX = 0xFFFF_FFFEL;
+    /**
+     * Decimal digits in the largest array index, 4294967294: a longer canonical numeric string is not an index.
+     */
+    private static final int MAX_ARRAY_INDEX_DIGITS = 10;
     public static final PropertyKey MESSAGE = fromString("message");
     public static final PropertyKey MICROSECOND = fromString("microsecond");
     public static final PropertyKey MILLISECOND = fromString("millisecond");
@@ -154,19 +161,18 @@ public final class PropertyKey {
     public static final PropertyKey WRITABLE = fromString("writable");
     public static final PropertyKey YEAR = fromString("year");
     public static final PropertyKey ZERO = fromString("0");
-    private final int atomIndex; // -1 if not interned
     private long cachedArrayIndex;
     private int cachedIndex;
     private String cachedPropertyString;
     private final Object value; // String, Integer, or JSSymbol
 
-    private PropertyKey(Object value, int atomIndex) {
+    private PropertyKey(Object value) {
         this.value = value;
-        this.atomIndex = atomIndex;
         if (value instanceof Integer integerValue) {
             cachedIndex = integerValue;
             cachedArrayIndex = integerValue >= 0 ? Integer.toUnsignedLong(integerValue) : -1;
-            cachedPropertyString = Integer.toString(integerValue);
+            // Built by toPropertyString when first asked: most index keys are used for lookup only.
+            cachedPropertyString = null;
         } else if (value instanceof String) {
             cachedIndex = INDEX_NOT_COMPUTED;
             cachedArrayIndex = ARRAY_INDEX_NOT_COMPUTED;
@@ -228,25 +234,19 @@ public final class PropertyKey {
         return toPropertyString().equals(other.toPropertyString());
     }
 
-    public int getAtomIndex() {
-        return atomIndex;
-    }
-
     public Object getValue() {
         return value;
     }
 
     /**
-     * Hashes the canonical property string so index and string encodings of the same property agree. Deriving the hash
-     * from {@code atomIndex} would break the {@code equals}/{@code
-     * hashCode} contract, because an interned and a non-interned key can be equal.
+     * Hashes the canonical property string so index and string encodings of the same property agree.
      */
     @Override
     public int hashCode() {
         if (value instanceof JSSymbol) {
             return Objects.hashCode(value);
         }
-        // String.hashCode is cached by the JVM, and index keys precompute their property string,
+        // String.hashCode is cached by the JVM, and an index key builds its property string once,
         // so this stays a field read plus a cached hash on the hot paths.
         return toPropertyString().hashCode();
     }
@@ -256,13 +256,6 @@ public final class PropertyKey {
      */
     public boolean isIndex() {
         return value instanceof Integer;
-    }
-
-    /**
-     * Check if this key is interned.
-     */
-    public boolean isInterned() {
-        return atomIndex >= 0;
     }
 
     /**
@@ -301,7 +294,7 @@ public final class PropertyKey {
             cachedArrayIndex = -1;
             return -1;
         }
-        if (propertyName.length() > 10) {
+        if (propertyName.length() > MAX_ARRAY_INDEX_DIGITS) {
             cachedArrayIndex = -1;
             return -1;
         }
@@ -378,45 +371,24 @@ public final class PropertyKey {
 
     @Override
     public String toString() {
-        return "PropertyKey{" + toPropertyString() + (atomIndex >= 0 ? ", atom=" + atomIndex : "") + "}";
+        return "PropertyKey{" + toPropertyString() + "}";
     }
 
     private static PropertyKey[] createIndexPropertyKeys() {
         PropertyKey[] cachedPropertyKeys = new PropertyKey[INDEX_CACHE_SIZE];
         for (int index = 0; index < INDEX_CACHE_SIZE; index++) {
-            cachedPropertyKeys[index] = new PropertyKey(index, -1);
+            cachedPropertyKeys[index] = new PropertyKey(index);
         }
         return cachedPropertyKeys;
-    }
-
-    /**
-     * Create a property key from an interned string (atom).
-     * <p>
-     * The atom index is metadata only: {@link #equals(Object)} and {@link #hashCode()} derive from the canonical
-     * property string, never from the index. Deriving the hash from the index would break the
-     * {@code equals}/{@code hashCode} contract, because an interned key and a plain one naming the same property are
-     * equal. Nothing in the engine interns keys yet; this is the entry point for when it does.
-     *
-     * @param str
-     *            the property name
-     * @param atomIndex
-     *            the atom table index
-     * @return an interned property key
-     */
-    public static PropertyKey fromAtom(String str, int atomIndex) {
-        return new PropertyKey(str, atomIndex);
     }
 
     public static PropertyKey fromIndex(int index) {
         if (index >= 0 && index < INDEX_CACHE_SIZE) {
             return INDEX_PROPERTY_KEYS[index];
         }
-        return new PropertyKey(index, -1);
+        return new PropertyKey(index);
     }
 
-    /**
-     * Create a property key from an integer index.
-     */
     /** A canonical index without narrowing a large TypedArray index to int. */
     public static PropertyKey fromIndex(long index) {
         return index >= 0 && index <= Integer.MAX_VALUE ? fromIndex((int) index) : fromString(Long.toString(index));
@@ -434,14 +406,14 @@ public final class PropertyKey {
      * Create a property key from a string.
      */
     public static PropertyKey fromString(String str) {
-        return new PropertyKey(str, -1);
+        return new PropertyKey(str);
     }
 
     /**
      * Create a property key from a symbol.
      */
     public static PropertyKey fromSymbol(JSSymbol symbol) {
-        return new PropertyKey(symbol, -1);
+        return new PropertyKey(symbol);
     }
 
     /**

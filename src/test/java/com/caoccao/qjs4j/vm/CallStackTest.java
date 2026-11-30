@@ -17,23 +17,40 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.JSCatchOffset;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.*;
 
 /**
- * {@link CallStack} bounds and diagnostics.
- * <p>
- * {@code drop(int)} had no lower bound and could drive {@code stackTop} negative silently;
- * {@code peek}/{@code pop}/{@code set} raised raw {@code IllegalStateException}s that the engine's own error machinery
- * does not understand; {@code pop}/{@code peek} blind-cast the slot so an internal marker produced a bare
- * {@code ClassCastException}; and vacated slots were never cleared, so a 65,536-entry array could pin object graphs
- * long after the values were dead.
+ * {@link CallStack} bounds and diagnostics. An underflow, an out-of-range stack top or an internal marker where a value
+ * belongs is an engine invariant failure, reported as {@link JSEngineInvariantException} with the stack state; vacated
+ * slots are cleared so the values they held become collectable; and exhausting the ceiling is the script-visible
+ * {@code RangeError}.
  */
 public class CallStackTest {
+
+    @Test
+    public void testACeilingThatIsNotAPowerOfTwoStepIsReachedInFull() {
+        // Measured through recursion the depth also depends on the Java thread stack, which ends the recursion first on
+        // some hosts. The stack itself must hold exactly its ceiling, whatever the ceiling is.
+        for (int maxStackSize : new int[]{16_384, 20_000}) {
+            CallStack stack = new CallStack(maxStackSize);
+            for (int index = 0; index < maxStackSize; index++) {
+                stack.push(JSNumber.of(index));
+            }
+            assertThat(stack.getStackTop()).isEqualTo(maxStackSize);
+            assertThat(stack.peek(0)).isEqualTo(JSNumber.of(maxStackSize - 1));
+            assertThatThrownBy(() -> stack.push(JSNumber.of(0))).isInstanceOf(JSRangeErrorException.class)
+                    .hasMessage("Maximum call stack size exceeded");
+            assertThat(stack.getStackTop()).isEqualTo(maxStackSize);
+        }
+    }
 
     @Test
     public void testDropClearsVacatedSlots() {
@@ -63,11 +80,27 @@ public class CallStackTest {
     public void testDropRejectsCountBeyondTheStackDepth() {
         CallStack stack = new CallStack();
         stack.push(JSNumber.of(1));
-        assertThatThrownBy(() -> stack.drop(2)).isInstanceOf(JSVirtualMachineException.class)
+        assertThatThrownBy(() -> stack.drop(2)).isInstanceOf(JSEngineInvariantException.class)
                 .hasMessageContaining("Stack underflow in drop");
-        assertThatThrownBy(() -> stack.drop(-1)).isInstanceOf(JSVirtualMachineException.class)
+        assertThatThrownBy(() -> stack.drop(-1)).isInstanceOf(JSEngineInvariantException.class)
                 .hasMessageContaining("Stack underflow in drop");
         assertThat(stack.getStackTop()).as("a rejected drop must not move the stack top").isEqualTo(1);
+    }
+
+    @Test
+    public void testEnsureCapacityKeepsTheLiveSlotsAndStopsAtTheCeiling() {
+        CallStack stack = new CallStack(20_000);
+        stack.push(JSNumber.of(1));
+        stack.push(JSNumber.of(2));
+        stack.ensureCapacity(10_000);
+        assertThat(stack.stack.length).isGreaterThanOrEqualTo(10_000);
+        assertThat(stack.peek(0)).isEqualTo(JSNumber.of(2));
+        assertThat(stack.peek(1)).isEqualTo(JSNumber.of(1));
+        stack.ensureCapacity(20_000);
+        assertThat(stack.stack.length).isEqualTo(20_000);
+        assertThatThrownBy(() -> stack.ensureCapacity(20_001)).isInstanceOf(JSRangeErrorException.class)
+                .hasMessage("Maximum call stack size exceeded");
+        assertThat(stack.getStackTop()).isEqualTo(2);
     }
 
     @Test
@@ -85,15 +118,15 @@ public class CallStackTest {
     }
 
     @Test
-    public void testPeekAndPopUnderflowRaiseVirtualMachineExceptions() {
+    public void testPeekAndPopUnderflowRaiseEngineInvariantFailures() {
         CallStack stack = new CallStack();
-        assertThatThrownBy(stack::pop).isInstanceOf(JSVirtualMachineException.class)
+        assertThatThrownBy(stack::pop).isInstanceOf(JSEngineInvariantException.class)
                 .hasMessageContaining("Stack underflow in pop");
-        assertThatThrownBy(stack::popStackValue).isInstanceOf(JSVirtualMachineException.class)
+        assertThatThrownBy(stack::popStackValue).isInstanceOf(JSEngineInvariantException.class)
                 .hasMessageContaining("Stack underflow in popStackValue");
-        assertThatThrownBy(() -> stack.peek(0)).isInstanceOf(JSVirtualMachineException.class)
+        assertThatThrownBy(() -> stack.peek(0)).isInstanceOf(JSEngineInvariantException.class)
                 .hasMessageContaining("Stack underflow in peek");
-        assertThatThrownBy(() -> stack.set(0, JSNumber.of(1))).isInstanceOf(JSVirtualMachineException.class)
+        assertThatThrownBy(() -> stack.set(0, JSNumber.of(1))).isInstanceOf(JSEngineInvariantException.class)
                 .hasMessageContaining("Stack underflow in set");
     }
 
@@ -101,7 +134,7 @@ public class CallStackTest {
     public void testPopOfAnInternalMarkerIsDiagnosable() {
         CallStack stack = new CallStack();
         stack.pushStackValue(new JSCatchOffset(42, false));
-        assertThatThrownBy(stack::pop).isInstanceOf(JSVirtualMachineException.class)
+        assertThatThrownBy(stack::pop).isInstanceOf(JSEngineInvariantException.class)
                 .hasMessageContaining("Internal engine error").hasMessageContaining("JSCatchOffset");
     }
 
@@ -135,9 +168,36 @@ public class CallStackTest {
     @Test
     public void testSetStackTopRejectsAnOutOfRangeTop() {
         CallStack stack = new CallStack();
-        assertThatThrownBy(() -> stack.setStackTop(-1)).isInstanceOf(JSVirtualMachineException.class)
+        assertThatThrownBy(() -> stack.setStackTop(-1)).isInstanceOf(JSEngineInvariantException.class)
                 .hasMessageContaining("Invalid stack top");
-        assertThatThrownBy(() -> stack.setStackTop(Integer.MAX_VALUE)).isInstanceOf(JSVirtualMachineException.class)
+        assertThatThrownBy(() -> stack.setStackTop(Integer.MAX_VALUE)).isInstanceOf(JSEngineInvariantException.class)
                 .hasMessageContaining("Invalid stack top");
+    }
+
+    @Test
+    public void testTheOperandStackCeilingIsARuntimeOption() {
+        JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(512));
+        try (JSContext small = runtime.createContext()) {
+            assertThat(runtime.getOptions().getMaxOperandStackSize()).isEqualTo(512);
+            assertThat(small.eval("""
+                    function deep(n) { return n === 0 ? 0 : 1 + deep(n - 1); }
+                    var outcome;
+                    try { deep(2000); outcome = 'completed'; } catch (e) { outcome = e.name + ': ' + e.message; }
+                    outcome""").toString()).isEqualTo("RangeError: Maximum call stack size exceeded");
+        } finally {
+            runtime.close();
+        }
+        JSRuntime defaultRuntime = new JSRuntime(new JSRuntimeOptions());
+        try (JSContext roomy = defaultRuntime.createContext()) {
+            assertThat(roomy.eval("""
+                    function deep(n) { return n === 0 ? 0 : 1 + deep(n - 1); }
+                    deep(2000)""").toString()).isEqualTo("2000");
+        } finally {
+            defaultRuntime.close();
+        }
+        assertThat(new JSRuntimeOptions().getMaxOperandStackSize())
+                .isEqualTo(JSRuntimeOptions.DEFAULT_MAX_OPERAND_STACK_SIZE);
+        assertThatThrownBy(() -> new JSRuntimeOptions().setMaxOperandStackSize(0))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

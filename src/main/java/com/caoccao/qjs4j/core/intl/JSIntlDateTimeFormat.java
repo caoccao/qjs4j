@@ -18,22 +18,17 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSFunction;
-import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.time.*;
 import java.time.chrono.*;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /**
  * Intl.DateTimeFormat instance object. Stores all resolved options per ECMA-402.
@@ -190,6 +185,12 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
             int year = dateTime.getYear();
             return resolveEraValue(year);
         }
+        if (field == 'z' && dateTime.getOffset().getTotalSeconds() % 60 != 0
+                && !"longGeneric".equals(timeZoneNameOption) && !"shortGeneric".equals(timeZoneNameOption)) {
+            // An offset with seconds is a local mean time, which predates every name the zone has: the name is the
+            // localized GMT offset, seconds included, as ICU gives it (GMT+00:53:28, or GMT+0:53:28 when short).
+            return DateTimeFormatter.ofPattern(width >= 4 ? "OOOO" : "O", locale).format(dateTime);
+        }
         if (lunarDate != null) {
             if (field == 'y') {
                 return Integer.toString(lunarDate.relatedYear());
@@ -263,11 +264,6 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
     public String getDayOption() {
         return dateFields.day();
     }
-
-    /**
-     * Adjust hour-related fields and AM/PM markers in a pattern to match the requested hourCycle. h11=K(0-11),
-     * h12=h(1-12), h23=H(0-23), h24=k(1-24).
-     */
 
     public String getDayPeriodOption() {
         return timeFields.dayPeriod();

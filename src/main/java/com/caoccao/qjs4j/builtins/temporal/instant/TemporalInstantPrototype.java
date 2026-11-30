@@ -125,14 +125,6 @@ public final class TemporalInstantPrototype {
         return new JSString(dateTimeText + zoneSuffix);
     }
 
-    private static BigInteger getUnitNs(TemporalUnit unit) {
-        long nanosecondFactor = unit.getNanosecondFactor();
-        if (nanosecondFactor <= 0L) {
-            return null;
-        }
-        return BigInteger.valueOf(nanosecondFactor);
-    }
-
     private static JSValue instantDifference(JSContext context, JSTemporalInstant leftInstant,
             JSTemporalInstant rightInstant, JSValue optionsArg) {
         TemporalDifferenceSettings differenceOptions = TemporalDifferenceSettings.parse(context, false, optionsArg,

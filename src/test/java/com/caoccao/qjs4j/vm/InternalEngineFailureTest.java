@@ -92,6 +92,5 @@ public class InternalEngineFailureTest extends BaseTest {
     public void testAJavaScriptStringCannotBeNull() {
         assertThatThrownBy(() -> new JSString(null)).isInstanceOf(NullPointerException.class)
                 .hasMessage("A JavaScript string cannot be null");
-        assertThatThrownBy(() -> new JSString(null, 3)).isInstanceOf(NullPointerException.class);
     }
 }

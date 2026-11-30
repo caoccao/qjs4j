@@ -3,7 +3,7 @@ package com.caoccao.qjs4j.builtins;
 import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
-class Review02BuiltinsTest extends BaseJavetTest {
+class BuiltinCallbackSemanticsTest extends BaseJavetTest {
     @Test
     void callableProxyCallbacks() {
         assertStringWithJavet(

@@ -50,7 +50,10 @@ final class ModuleLinker {
      * Recognised by identity, never by value, so no module can produce a binding equal to it.
      */
     static final LinkedBinding AMBIGUOUS_LINKED_EXPORT = new LinkedBinding("", "ambiguous");
-
+    private static final Pattern BLOCK_COMMENT_PATTERN = Pattern.compile("(?s)/\\*.*?\\*/");
+    private static final Pattern FUNCTION_DECLARATION_PATTERN = Pattern
+            .compile("\\bfunction\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(");
+    private static final Pattern LINE_COMMENT_PATTERN = Pattern.compile("(?m)//.*$");
     /**
      * Sentinel for an export the link pass cannot decide about, because a module it would have to read is not one this
      * pass can read. Evaluation still decides those.
@@ -58,6 +61,8 @@ final class ModuleLinker {
      * Recognised by identity, never by value, so no module can produce a binding equal to it.
      */
     static final LinkedBinding UNKNOWN_LINKED_EXPORT = new LinkedBinding("", "unknown");
+
+    private static final Pattern VAR_DECLARATION_PATTERN = Pattern.compile("\\bvar\\s+([A-Za-z_$][A-Za-z0-9_$]*)");
     private final JSContext context;
     private final ModuleSourceTransformer transformer;
 
@@ -106,7 +111,7 @@ final class ModuleLinker {
         if (tokens == null) {
             return null;
         }
-        return new ModuleRequestReader(tokens, sourceCode).read();
+        return new ModuleRequestReader(tokens).read();
     }
 
     private JSDynamicImportModule loadReExportTarget(JSDynamicImportModule module,
@@ -420,14 +425,14 @@ final class ModuleLinker {
     }
 
     void validateModuleScriptEarlyErrors(String sourceCode) {
-        String sourceWithoutComments = sourceCode.replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("(?m)//.*$", "");
-        Matcher varMatcher = Pattern.compile("\\bvar\\s+([A-Za-z_$][A-Za-z0-9_$]*)").matcher(sourceWithoutComments);
+        String sourceWithoutComments = LINE_COMMENT_PATTERN
+                .matcher(BLOCK_COMMENT_PATTERN.matcher(sourceCode).replaceAll("")).replaceAll("");
+        Matcher varMatcher = VAR_DECLARATION_PATTERN.matcher(sourceWithoutComments);
         Set<String> varNames = new HashSet<>();
         while (varMatcher.find()) {
             varNames.add(varMatcher.group(1));
         }
-        Matcher functionMatcher = Pattern.compile("\\bfunction\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(")
-                .matcher(sourceWithoutComments);
+        Matcher functionMatcher = FUNCTION_DECLARATION_PATTERN.matcher(sourceWithoutComments);
         while (functionMatcher.find()) {
             String functionName = functionMatcher.group(1);
             if (varNames.contains(functionName)) {

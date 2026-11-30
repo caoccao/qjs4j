@@ -121,6 +121,10 @@ final class GlobalLexicalScope {
         return value != null && value != UNINITIALIZED;
     }
 
+    /**
+     * The binding's stored value in one lookup: null when there is no binding by this name, and a value
+     * {@link #isUninitialized} recognizes while it is in its temporal dead zone.
+     */
     JSValue readBinding(String name) {
         return lexicalBindings.get(name);
     }
@@ -132,5 +136,12 @@ final class GlobalLexicalScope {
 
     void writeBinding(String name, JSValue value) {
         lexicalBindings.put(name, value);
+    }
+
+    /**
+     * Whether a value {@link #readBinding} returned marks a binding still in its temporal dead zone.
+     */
+    static boolean isUninitialized(JSValue value) {
+        return value == UNINITIALIZED;
     }
 }

@@ -58,8 +58,8 @@ final class TryStatementCompiler {
         BytecodeEmitter emitter = compilerContext.emitter;
         boolean savedIsLastInProgram = compilerContext.isLastInProgram;
         compilerContext.isLastInProgram = false;
+        compilerContext.finallySubroutineOrdinals.push(compilerContext.unwindOrder.take());
         compilerContext.scopeManager.enterScope();
-        compilerContext.finallySubroutineDepth++;
         int savedEvalReturnLocalIndex = -1;
         if (compilerContext.evalReturnLocalIndex >= 0) {
             savedEvalReturnLocalIndex = compilerContext.declareTemporary("#finally_eval_ret_");
@@ -72,7 +72,7 @@ final class TryStatementCompiler {
                 compilerContext.compileStatement(stmt);
             }
         } finally {
-            compilerContext.finallySubroutineDepth--;
+            compilerContext.finallySubroutineOrdinals.pop();
         }
         if (savedEvalReturnLocalIndex >= 0) {
             emitter.emitGetLocal(savedEvalReturnLocalIndex);
@@ -215,7 +215,8 @@ final class TryStatementCompiler {
 
     private static void compileTryStatementWithFinally(CompilerContext compilerContext, TryStatement tryStmt) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        FinallyHandler finallyHandler = new FinallyHandler(tryStmt.getHandler() == null ? 1 : 2);
+        FinallyHandler finallyHandler = new FinallyHandler(tryStmt.getHandler() == null ? 1 : 2,
+                compilerContext.unwindOrder.take());
         compilerContext.activeFinallyHandlers.push(finallyHandler);
 
         int finallyCatchJump = tryStmt.getHandler() != null ? emitter.emitJump(Opcode.CATCH) : -1;
@@ -272,16 +273,15 @@ final class TryStatementCompiler {
         }
     }
 
-    static void emitActiveFinallyGosubs(CompilerContext compilerContext) {
+    /** Run a finally block on the way out of its try statement: remove its handlers, then call it as a subroutine. */
+    static void emitFinallyGosub(CompilerContext compilerContext, FinallyHandler handler) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        for (FinallyHandler handler : compilerContext.activeFinallyHandlers) {
-            emitter.emitOpcode(Opcode.UNDEFINED);
-            for (int i = 0; i < handler.catchMarkers; i++) {
-                emitter.emitOpcode(Opcode.NIP_CATCH);
-            }
-            handler.emitCall(emitter);
-            emitter.emitOpcode(Opcode.DROP);
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        for (int i = 0; i < handler.catchMarkers; i++) {
+            emitter.emitOpcode(Opcode.NIP_CATCH);
         }
+        handler.emitCall(emitter);
+        emitter.emitOpcode(Opcode.DROP);
     }
 
     /**
@@ -336,9 +336,12 @@ final class TryStatementCompiler {
     static final class FinallyHandler {
         private final List<Integer> calls = new ArrayList<>();
         private final int catchMarkers;
+        /** When the try statement was entered among the function's unwind boundaries; see {@link UnwindOrder}. */
+        final int unwindOrdinal;
 
-        FinallyHandler(int catchMarkers) {
+        FinallyHandler(int catchMarkers, int unwindOrdinal) {
             this.catchMarkers = catchMarkers;
+            this.unwindOrdinal = unwindOrdinal;
         }
 
         void emitCall(BytecodeEmitter emitter) {

@@ -572,30 +572,10 @@ final class ModuleLoader {
     }
 
     JSValue parseJsonModuleSource(String sourceCode) {
-        JSValue jsonValue = context.getGlobalObject().get(PropertyKey.fromString("JSON"));
-        if (context.hasPendingException()) {
-            JSValue error = context.takePendingException();
-            throw new JSException(error);
-        }
-        if (!(jsonValue instanceof JSObject jsonObject)) {
-            throw new JSException(context.throwTypeError("JSON is not an object"));
-        }
-
-        JSValue parseValue = jsonObject.get(PropertyKey.fromString("parse"));
-        if (context.hasPendingException()) {
-            JSValue error = context.takePendingException();
-            throw new JSException(error);
-        }
-
-        JSValue[] parseArguments = new JSValue[]{new JSString(sourceCode)};
-        JSValue parsedValue;
-        if (parseValue instanceof JSFunction parseFunction) {
-            parsedValue = parseFunction.call(context, jsonObject, parseArguments);
-        } else if (parseValue instanceof JSProxy parseProxy) {
-            parsedValue = parseProxy.apply(context, jsonObject, parseArguments);
-        } else {
-            throw new JSException(context.throwTypeError("JSON.parse is not a function"));
-        }
+        // A JSON module is parsed by the realm's own %JSON.parse%, not by whatever JSON.parse holds now.
+        JSFunction parseFunction = (JSFunction) context.getIntrinsicGlobal("JSON.parse");
+        JSValue parsedValue = parseFunction.call(context, context.getIntrinsicGlobal("JSON"),
+                new JSValue[]{new JSString(sourceCode)});
         if (context.hasPendingException()) {
             JSValue error = context.takePendingException();
             throw new JSException(error);
@@ -607,7 +587,6 @@ final class ModuleLoader {
      * Pre-load all static imports of a module so that EVALUATING_ASYNC dependencies are discovered before we decide
      * whether to defer or evaluate the module.
      */
-
     void preloadStaticImports(JSDynamicImportModule moduleRecord, Set<String> importResolutionStack,
             Map<String, String> importAttributes) {
         String scanSource = ModuleSourceScan.maskModuleComments(moduleRecord.rawSource());

@@ -157,28 +157,25 @@ public final class JSIteratorHelper {
             return null;
         }
 
-        if (!(iteratorMethod instanceof JSFunction iteratorFunc)) {
+        // A callable proxy is an iterator method, and a next method, as much as a function is.
+        if (!JSTypeChecking.isCallable(iteratorMethod)) {
             return null;
         }
 
         // Call the iterator method to get the iterator
-        JSValue iterator = iteratorFunc.call(context, iterable);
+        JSValue iterator = JSCall.call(context, iteratorMethod, iterable);
         if (context.hasPendingException()) {
             return null;
         }
-
-        // Verify it's an object with a next method
-        if (iterator instanceof JSObject iteratorObj) {
-            JSValue nextMethod = iteratorObj.get(PropertyKey.NEXT);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (nextMethod instanceof JSFunction nextFunction) {
-                return new IteratorRecord(iteratorObj, nextFunction);
-            }
+        if (!(iterator instanceof JSObject iteratorObj)) {
+            return context.rejectTypeError("Result of the Symbol.iterator method is not an object");
         }
 
-        return null;
+        JSValue nextMethod = iteratorObj.get(PropertyKey.NEXT);
+        if (context.hasPendingException() || !JSTypeChecking.isCallable(nextMethod)) {
+            return null;
+        }
+        return new IteratorRecord(iteratorObj, nextMethod);
     }
 
     /**
@@ -319,11 +316,11 @@ public final class JSIteratorHelper {
         if (context.hasPendingException()) {
             return null;
         }
-        if (!(nextMethod instanceof JSFunction nextFunc)) {
+        if (!JSTypeChecking.isCallable(nextMethod)) {
             return null;
         }
 
-        JSValue result = nextFunc.call(context, iterator);
+        JSValue result = JSCall.call(context, nextMethod, iterator);
         if (context.hasPendingException()) {
             return null;
         }
@@ -395,6 +392,6 @@ public final class JSIteratorHelper {
         boolean iterate(JSValue value);
     }
 
-    public record IteratorRecord(JSObject iterator, JSFunction nextMethod) {
+    public record IteratorRecord(JSObject iterator, JSValue nextMethod) {
     }
 }

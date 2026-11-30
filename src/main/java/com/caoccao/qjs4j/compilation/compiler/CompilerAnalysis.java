@@ -102,7 +102,6 @@ final class CompilerAnalysis {
      * This ensures sibling function declarations are visible to closure capture resolution while compiling earlier
      * hoisted functions (e.g. function A capturing function B declared later in the same function body).
      */
-
     static void hoistAllDeclarationsAsLocals(CompilerContext compilerContext, List<Statement> body) {
         Set<String> varNames = new HashSet<>();
         Set<String> lexicalNames = new HashSet<>();

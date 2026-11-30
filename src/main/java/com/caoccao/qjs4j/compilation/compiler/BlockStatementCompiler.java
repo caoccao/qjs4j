@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 
-import java.util.Set;
-
 final class BlockStatementCompiler {
     private BlockStatementCompiler() {
     }

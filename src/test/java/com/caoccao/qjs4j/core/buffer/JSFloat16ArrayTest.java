@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.core.buffer;
 
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.JSNumber;
-import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.utils.Float16;
 import org.junit.jupiter.api.Test;

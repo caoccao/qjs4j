@@ -90,8 +90,7 @@ public class JSStringRopeTest extends BaseJavetTest {
         assertThat(rope.toJavaObject()).isEqualTo(flat.value());
         assertThat(rope.type()).isEqualTo(JSValueType.STRING);
         assertThat(rope).isNotEqualTo(half).isNotEqualTo(flat.value()).isEqualTo(rope);
-        assertThat(new JSString("a", 1)).isNotEqualTo(new JSString("a", 2));
-        assertThat(new JSString("a", 3).atomIndex()).isEqualTo(3);
+        assertThat(new JSString("a")).isEqualTo(new JSString("a")).hasSameHashCodeAs(new JSString("a"));
     }
 
     @Test
@@ -99,7 +98,6 @@ public class JSStringRopeTest extends BaseJavetTest {
         for (char unit : new char[]{0, 127, 128, 'é', Character.MIN_HIGH_SURROGATE, Character.MAX_LOW_SURROGATE}) {
             JSString character = JSString.of(unit);
             assertThat(character.value()).isEqualTo(String.valueOf(unit));
-            assertThat(character.atomIndex()).isEqualTo(-1);
         }
         assertThat(JSString.of('a')).isSameAs(JSString.of('a'));
     }

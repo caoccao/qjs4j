@@ -52,8 +52,6 @@ public record CharacterClass(boolean inverted, int[] ranges) {
         return new CharacterClass(false, new int[]{'0', '9'});
     }
 
-    // Predefined character classes
-
     /**
      * . (dot) - Matches any character except line terminators
      */
@@ -63,27 +61,6 @@ public record CharacterClass(boolean inverted, int[] ranges) {
                 0x000D, 0x000D, // CR
                 0x2028, 0x2029 // Line separator, paragraph separator
         });
-    }
-
-    /**
-     * \D - Non-digit character class [^0-9]
-     */
-    public static CharacterClass notDigit() {
-        return new CharacterClass(true, new int[]{'0', '9'});
-    }
-
-    /**
-     * \S - Non-whitespace character class
-     */
-    public static CharacterClass notWhitespace() {
-        return RegExpCharacterClass.whitespace(true);
-    }
-
-    /**
-     * \W - Non-word character class [^a-zA-Z0-9_]
-     */
-    public static CharacterClass notWord() {
-        return new CharacterClass(true, new int[]{'a', 'z', 'A', 'Z', '0', '9', '_', '_'});
     }
 
     /**
@@ -153,26 +130,6 @@ public record CharacterClass(boolean inverted, int[] ranges) {
 
         // Apply inversion if needed
         return inverted != inRange;
-    }
-
-    /**
-     * Check if a code point matches this character class (case insensitive).
-     */
-    public boolean matchesIgnoreCase(int codePoint) {
-        // Try the original code point
-        if (matches(codePoint)) {
-            return true;
-        }
-
-        // Try uppercase variant
-        int upper = Character.toUpperCase(codePoint);
-        if (upper != codePoint && matches(upper)) {
-            return true;
-        }
-
-        // Try lowercase variant
-        int lower = Character.toLowerCase(codePoint);
-        return lower != codePoint && matches(lower);
     }
 
     @Override

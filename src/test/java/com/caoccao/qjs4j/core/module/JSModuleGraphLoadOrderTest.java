@@ -91,6 +91,15 @@ public class JSModuleGraphLoadOrderTest extends ModuleFileTest {
     }
 
     @Test
+    public void testAMissingDependencyLocationEndsAtTheSpecifierBeforeAComment() throws IOException {
+        String entrySource = "import './side-effect.mjs';\nimport './absent.mjs' /* note */;\n";
+        SourceLocation location = assertGraphFailsBeforeAnythingRuns("main-missing-commented.mjs", entrySource,
+                "Cannot find module").getSourceLocation();
+        assertThat(location).isNotNull();
+        assertThat(entrySource.substring(location.offset(), location.endOffset())).isEqualTo("'./absent.mjs'");
+    }
+
+    @Test
     public void testAMissingDirectDependencyIsReportedAtItsDeclaration() throws IOException {
         String entrySource = "import './side-effect.mjs';\n" + "import './absent.mjs';\n";
         JSException failure = assertGraphFailsBeforeAnythingRuns("main-missing-located.mjs", entrySource,

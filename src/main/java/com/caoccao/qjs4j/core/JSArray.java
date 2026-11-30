@@ -37,7 +37,11 @@ public final class JSArray extends JSObject {
      */
     private static final long HOLE_BITS = 0x7FFC_0DEA_DBEE_F001L;
     public static final int INITIAL_CAPACITY = 8;
-    private static final long MAX_ARRAY_INDEX = 0xFFFF_FFFEL; // 2^32 - 2
+    /**
+     * Elements a dense loop handles between two polls for a host interrupt or an expired execution deadline. It is the
+     * interpreter's opcode poll interval, so a long bulk operation is cancelled about as promptly as a script loop.
+     */
+    private static final int INTERRUPT_POLL_ELEMENTS = 1 << 16;
     private static final long MAX_ARRAY_LENGTH = 0xFFFF_FFFFL; // 2^32 - 1
     /**
      * Largest dense storage a JVM array can hold.
@@ -192,6 +196,70 @@ public final class JSArray extends JSObject {
         long blockedIndex = lengthTruncationBlockedIndex;
         lengthTruncationBlockedIndex = -1;
         return blockedIndex;
+    }
+
+    /**
+     * {@code Array.prototype.copyWithin} on dense storage, after its arguments have been converted.
+     *
+     * @param expectedLength
+     *            the length the builtin read on entry; argument conversion can run script that changes it
+     * @param target
+     *            the first index written
+     * @param start
+     *            the first index read
+     * @param count
+     *            how many elements are copied; all of them lie below the length
+     * @return true when the elements were copied, false when {@link #hasFastElements()} does not hold or the length
+     *         changed, and the caller must run the generic algorithm instead
+     */
+    public boolean copyWithinDense(long expectedLength, long target, long start, long count) {
+        if (length != expectedLength || !hasFastElements()) {
+            return false;
+        }
+        moveDense((int) start, (int) target, (int) count);
+        return true;
+    }
+
+    /**
+     * Define {@code count} elements of {@code source}, starting at {@code start}, as this array's elements from index
+     * 0, skipping holes: the element loop of {@code Array.prototype.slice} and {@code splice} when the source keeps its
+     * elements in dense storage and this array can take plain data elements directly.
+     * <p>
+     * Defining an element ({@code CreateDataPropertyOrThrow}) does not consult the prototype chain, so this array only
+     * has to be extensible (sealing and freezing make it non-extensible first), with a writable length and every
+     * existing element in dense storage. The caller still sets the final length.
+     *
+     * @param source
+     *            the array copied from; not this array
+     * @param start
+     *            the first source index copied
+     * @param count
+     *            how many source indices are copied; all of them lie below the source length
+     * @return true when the elements were copied, false when the fast path does not apply
+     */
+    public boolean defineDenseElementsFrom(JSArray source, long start, long count) {
+        if (source == this || !source.hasFastElements() || source.length < start + count || !extensible
+                || sparseProperties != null || shape.hasIndexProperties() || !isLengthWritable()) {
+            return false;
+        }
+        int sourceStart = (int) start;
+        int elementCount = (int) count;
+        ensureDenseCapacity(elementCount);
+        for (int chunkStart = 0, chunkEnd; chunkStart < elementCount; chunkStart = chunkEnd) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            chunkEnd = pollChunkEnd(chunkStart, elementCount);
+            for (int i = chunkStart; i < chunkEnd; i++) {
+                JSValue value = source.denseValue(sourceStart + i);
+                if (value != null) {
+                    setDenseValue(i, value);
+                }
+            }
+        }
+        if (elementCount > length) {
+            length = elementCount;
+            updateLengthProperty();
+        }
+        return true;
     }
 
     @Override
@@ -433,6 +501,46 @@ public final class JSArray extends JSObject {
         return getOwnPropertyKeysInternal(true).toArray(new PropertyKey[0]);
     }
 
+    /**
+     * {@code Array.prototype.fill} on dense storage, after its arguments have been converted.
+     *
+     * @param expectedLength
+     *            the length the builtin read on entry
+     * @param value
+     *            the value stored
+     * @param start
+     *            the first index filled
+     * @param end
+     *            the index after the last one filled; not above the length
+     * @return true when the range was filled, false when the caller must run the generic algorithm
+     */
+    public boolean fillDense(long expectedLength, JSValue value, long start, long end) {
+        // The filled range may extend past the dense capacity — `new Array(n).fill(x)` is the common case — since
+        // every index past it is a hole that the fill turns into an element.
+        if (length != expectedLength || end > MAX_DENSE_CAPACITY || !hasFastElementStorage()) {
+            return false;
+        }
+        if (start < end) {
+            // Grow the storage only where a write at the first index would be dense, or where the fill writes at
+            // least half of the slots it adds: a short fill far past the capacity is left to the generic algorithm,
+            // which stores it sparsely, rather than allocating every hole before it.
+            int capacity = denseCapacity();
+            if (end > capacity && !isDenseIndex((int) start) && (end - start) * 2 < end - capacity) {
+                return false;
+            }
+            ensureDenseCapacity((int) end);
+            if (doubleArray != null && value instanceof JSNumber number) {
+                Arrays.fill(doubleArray, (int) start, (int) end, toStoredDouble(number.value()));
+            } else {
+                if (doubleArray != null) {
+                    boxDenseStorage();
+                }
+                Arrays.fill(denseArray, (int) start, (int) end, value);
+            }
+        }
+        return true;
+    }
+
     @Override
     public JSValue get(int index) {
         return get((long) index);
@@ -468,6 +576,19 @@ public final class JSArray extends JSObject {
             }
         }
         return super.get(key);
+    }
+
+    /**
+     * {@code array[index]} when the element is a plain element in dense storage: what {@code GET_ARRAY_EL} reads before
+     * building a property key.
+     *
+     * @param index
+     *            a non-negative index
+     * @return the element, or null when the index is a hole, is out of range, or the array keeps some element in its
+     *         shape (an accessor or non-default attributes), and the caller must do an ordinary {@code [[Get]]}
+     */
+    public JSValue getDenseElement(int index) {
+        return index < length && !shape.hasIndexProperties() ? denseValue(index) : null;
     }
 
     /**
@@ -646,6 +767,33 @@ public final class JSArray extends JSObject {
         return super.hasOwnProperty(PropertyKey.fromIndexString(index));
     }
 
+    /**
+     * Whether the array builtins may operate on this array's dense storage directly instead of running
+     * {@code [[HasProperty]]}, {@code [[Get]]}, {@code [[Set]]} and {@code [[Delete]]} once per element. This is
+     * QuickJS's {@code js_get_fast_array} guard, widened to allow holes.
+     * <p>
+     * It holds when every own element is a plain data element in dense storage (none is in the sparse map, and none is
+     * a shape property, which is where accessors and non-default attributes live), the array is extensible (sealing and
+     * freezing make it non-extensible first), its {@code length} is writable, and nothing on its prototype chain has an
+     * indexed property or is an exotic object. Each per-element operation of the generic algorithms is then an own
+     * dense-storage access that runs no script and cannot fail, and a hole reads as {@code undefined} because no
+     * prototype can supply the index, so moving, writing and removing elements in bulk has the same result.
+     *
+     * @return true when the dense fast paths apply
+     */
+    public boolean hasFastElements() {
+        return length <= denseCapacity() && hasFastElementStorage();
+    }
+
+    /**
+     * {@link #hasFastElements()} without the requirement that the dense capacity cover the whole length: every element
+     * is still in dense storage, and every index at or past the capacity is a hole.
+     */
+    private boolean hasFastElementStorage() {
+        return extensible && sparseProperties == null && !shape.hasIndexProperties() && isLengthWritable()
+                && !prototypeChainMayHaveIndexedProperties();
+    }
+
     @Override
     public boolean hasOwnProperty(PropertyKey key) {
         if (super.hasOwnProperty(key)) {
@@ -760,6 +908,28 @@ public final class JSArray extends JSObject {
         return value != null ? value : super.lookupOwnForGet(key, receiver);
     }
 
+    /**
+     * An array's elements, wherever they are stored, all lie below its length.
+     */
+    @Override
+    boolean mayHaveIndexedProperties() {
+        return length > 0;
+    }
+
+    /**
+     * Copy {@code count} dense slots from {@code from} to {@code to}, holes included; the ranges may overlap.
+     */
+    private void moveDense(int from, int to, int count) {
+        if (count <= 0 || from == to) {
+            return;
+        }
+        if (doubleArray != null) {
+            System.arraycopy(doubleArray, from, doubleArray, to, count);
+        } else {
+            System.arraycopy(denseArray, from, denseArray, to, count);
+        }
+    }
+
     @Override
     public PropertyKey[] ownPropertyKeys() {
         return getOwnPropertyKeys().toArray(new PropertyKey[0]);
@@ -792,6 +962,35 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * {@code Array.prototype.pop} on dense storage.
+     *
+     * @return the removed element ({@code undefined} for a hole), or null when the array is empty or
+     *         {@link #hasFastElements()} does not hold, and the caller must run the generic algorithm
+     */
+    public JSValue popDense() {
+        if (length == 0 || !hasFastElements()) {
+            return null;
+        }
+        int lastIndex = (int) length - 1;
+        JSValue value = denseValue(lastIndex);
+        setDenseValue(lastIndex, null);
+        length = lastIndex;
+        updateLengthProperty();
+        return value != null ? value : JSUndefined.INSTANCE;
+    }
+
+    private boolean prototypeChainMayHaveIndexedProperties() {
+        JSObject prototypeObject = getPrototype();
+        for (int depth = 0; prototypeObject != null; depth++) {
+            if (depth >= MAX_PROTOTYPE_SET_DEPTH || prototypeObject.mayHaveIndexedProperties()) {
+                return true;
+            }
+            prototypeObject = prototypeObject.getPrototype();
+        }
+        return false;
+    }
+
+    /**
      * Add element to the end of the array.
      */
     public void push(JSValue value) {
@@ -807,6 +1006,30 @@ public final class JSArray extends JSObject {
                 this.context.throwTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
             }
         }
+    }
+
+    /**
+     * {@code Array.prototype.push} on dense storage.
+     *
+     * @param values
+     *            the values appended
+     * @return true when the values were appended, false when the caller must run the generic algorithm
+     */
+    public boolean pushDense(JSValue[] values) {
+        long newLength = length + values.length;
+        if (newLength > MAX_DENSE_CAPACITY || !hasFastElements()) {
+            return false;
+        }
+        if (values.length > 0) {
+            ensureDenseCapacity((int) newLength);
+            int index = (int) length;
+            for (JSValue value : values) {
+                setDenseValue(index++, value);
+            }
+            length = newLength;
+            updateLengthProperty();
+        }
+        return true;
     }
 
     /**
@@ -827,6 +1050,37 @@ public final class JSArray extends JSObject {
         }
     }
 
+    /**
+     * {@code Array.prototype.reverse} on dense storage; a hole moves like an element.
+     *
+     * @return true when the array was reversed, false when the caller must run the generic algorithm
+     */
+    public boolean reverseDense() {
+        if (!hasFastElements()) {
+            return false;
+        }
+        int lower = 0;
+        int upper = (int) length - 1;
+        while (lower < upper) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            int stop = lower + Math.min(INTERRUPT_POLL_ELEMENTS, (upper - lower + 1) / 2);
+            if (doubleArray != null) {
+                for (; lower < stop; lower++, upper--) {
+                    double value = doubleArray[lower];
+                    doubleArray[lower] = doubleArray[upper];
+                    doubleArray[upper] = value;
+                }
+            } else {
+                for (; lower < stop; lower++, upper--) {
+                    JSValue value = denseArray[lower];
+                    denseArray[lower] = denseArray[upper];
+                    denseArray[upper] = value;
+                }
+            }
+        }
+        return true;
+    }
+
     @Override
     public void set(int index, JSValue value) {
         set((long) index, value);
@@ -836,7 +1090,7 @@ public final class JSArray extends JSObject {
      * Set element at index.
      */
     public void set(long index, JSValue value) {
-        if (index < 0 || index > MAX_ARRAY_INDEX) {
+        if (index < 0 || index > PropertyKey.MAX_ARRAY_INDEX) {
             // Negative indices are treated as string properties
             super.set(PropertyKey.fromIndexString(index), value);
             return;
@@ -929,6 +1183,38 @@ public final class JSArray extends JSObject {
             // Otherwise, use the shape-based storage from JSObject
             super.set(key, value);
         }
+    }
+
+    /**
+     * {@code array[index] = value} when that can be a plain dense-storage write: an existing plain element of an
+     * unfrozen array, or an append to an array whose {@link #hasFastElements()} holds. What {@code PUT_ARRAY_EL} does
+     * before building a property key.
+     *
+     * @param index
+     *            a non-negative index
+     * @param value
+     *            the value stored
+     * @return true when the value was stored, false when the caller must do an ordinary {@code [[Set]]}
+     */
+    public boolean setDenseElement(int index, JSValue value) {
+        if (frozen || shape.hasIndexProperties()) {
+            return false;
+        }
+        if (index < length) {
+            if (!hasDenseValue(index)) {
+                return false;
+            }
+            setDenseValue(index, value);
+            return true;
+        }
+        if (index != length || index >= MAX_DENSE_CAPACITY || !hasFastElements()) {
+            return false;
+        }
+        ensureDenseCapacity(index + 1);
+        setDenseValue(index, value);
+        length = index + 1L;
+        updateLengthProperty();
+        return true;
     }
 
     /**
@@ -1031,6 +1317,26 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * {@code Array.prototype.shift} on dense storage: one block move instead of a {@code [[Get]]} and a {@code [[Set]]}
+     * per remaining element.
+     *
+     * @return the removed element ({@code undefined} for a hole), or null when the array is empty or
+     *         {@link #hasFastElements()} does not hold, and the caller must run the generic algorithm
+     */
+    public JSValue shiftDense() {
+        if (length == 0 || !hasFastElements()) {
+            return null;
+        }
+        int lastIndex = (int) length - 1;
+        JSValue first = denseValue(0);
+        moveDense(1, 0, lastIndex);
+        setDenseValue(lastIndex, null);
+        length = lastIndex;
+        updateLengthProperty();
+        return first != null ? first : JSUndefined.INSTANCE;
+    }
+
+    /**
      * Shift elements left (for shift/splice operations).
      */
     private void shiftElementsLeft(int start, int count) {
@@ -1064,6 +1370,42 @@ public final class JSArray extends JSObject {
             }
             sparseProperties = newSparse.isEmpty() ? null : newSparse;
         }
+    }
+
+    /**
+     * The element moves, deletions, insertions and length update of {@code Array.prototype.splice}, on dense storage.
+     * The deleted elements have already been copied out by the caller, which may have run script.
+     *
+     * @param expectedLength
+     *            the length the builtin read on entry
+     * @param start
+     *            the first index removed
+     * @param deleteCount
+     *            how many elements are removed
+     * @param args
+     *            the builtin's arguments; the items to insert start at index 2
+     * @return true when the array was updated, false when the caller must run the generic algorithm
+     */
+    public boolean spliceDense(long expectedLength, long start, long deleteCount, JSValue[] args) {
+        int insertCount = Math.max(0, args.length - 2);
+        long newLength = length - deleteCount + insertCount;
+        if (length != expectedLength || newLength > MAX_DENSE_CAPACITY || !hasFastElements()) {
+            return false;
+        }
+        int startIndex = (int) start;
+        int oldLength = (int) length;
+        int removedCount = (int) deleteCount;
+        if (newLength > denseCapacity()) {
+            ensureDenseCapacity((int) newLength);
+        }
+        moveDense(startIndex + removedCount, startIndex + insertCount, oldLength - startIndex - removedCount);
+        clearDense((int) newLength, oldLength);
+        for (int i = 0; i < insertCount; i++) {
+            setDenseValue(startIndex + i, args[i + 2]);
+        }
+        length = newLength;
+        updateLengthProperty();
+        return true;
     }
 
     private JSValue storedElement(long index) {
@@ -1169,13 +1511,70 @@ public final class JSArray extends JSObject {
     }
 
     /**
-     * Update the length property value.
+     * {@code Array.prototype.unshift} on dense storage.
+     *
+     * @param values
+     *            the values inserted at the front
+     * @return true when the values were inserted, false when the caller must run the generic algorithm
      */
+    public boolean unshiftDense(JSValue[] values) {
+        long newLength = length + values.length;
+        if (newLength > MAX_DENSE_CAPACITY || !hasFastElements()) {
+            return false;
+        }
+        if (values.length > 0) {
+            ensureDenseCapacity((int) newLength);
+            moveDense(0, values.length, (int) length);
+            for (int i = 0; i < values.length; i++) {
+                setDenseValue(i, values[i]);
+            }
+            length = newLength;
+            updateLengthProperty();
+        }
+        return true;
+    }
+
     private void updateLengthProperty() {
         int offset = shape.getPropertyOffset(PropertyKey.LENGTH);
         if (offset >= 0) {
             propertyValues[offset] = JSNumber.of(length);
         }
+    }
+
+    /**
+     * The write-back of {@code Array.prototype.sort} on dense storage: the sorted elements, then the undefined ones,
+     * then holes up to the length.
+     *
+     * @param expectedLength
+     *            the length the builtin read on entry; a comparator can change it
+     * @param sorted
+     *            the sorted elements
+     * @param undefinedCount
+     *            how many undefined elements follow them
+     * @return true when the array was written, false when the caller must run the generic algorithm
+     */
+    public boolean writeSortedDense(long expectedLength, JSValue[] sorted, int undefinedCount) {
+        if (length != expectedLength || !hasFastElements()) {
+            return false;
+        }
+        for (int chunkStart = 0, chunkEnd; chunkStart < sorted.length; chunkStart = chunkEnd) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            chunkEnd = pollChunkEnd(chunkStart, sorted.length);
+            for (int i = chunkStart; i < chunkEnd; i++) {
+                setDenseValue(i, sorted[i]);
+            }
+        }
+        // The undefined suffix is polled as well: it is the whole write-back when every element is undefined.
+        int undefinedEnd = sorted.length + undefinedCount;
+        for (int chunkStart = sorted.length, chunkEnd; chunkStart < undefinedEnd; chunkStart = chunkEnd) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            chunkEnd = pollChunkEnd(chunkStart, undefinedEnd);
+            for (int i = chunkStart; i < chunkEnd; i++) {
+                setDenseValue(i, JSUndefined.INSTANCE);
+            }
+        }
+        clearDense(undefinedEnd, (int) length);
+        return true;
     }
 
     /**
@@ -1205,6 +1604,25 @@ public final class JSArray extends JSObject {
         }
 
         return array;
+    }
+
+    /**
+     * Update the length property value.
+     */
+    /**
+     * The end of the chunk a dense loop handles from {@code start} before it polls again:
+     * {@link #INTERRUPT_POLL_ELEMENTS} on, but never past {@code end}. Computed as a distance, so a chunk that starts
+     * within one interval of {@link Integer#MAX_VALUE} does not wrap negative, as
+     * {@code start + INTERRUPT_POLL_ELEMENTS} would.
+     *
+     * @param start
+     *            the chunk's first index
+     * @param end
+     *            the loop's end, exclusive, not below {@code start}
+     * @return the chunk's end, exclusive
+     */
+    static int pollChunkEnd(int start, int end) {
+        return start + Math.min(INTERRUPT_POLL_ELEMENTS, end - start);
     }
 
     /**

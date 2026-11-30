@@ -111,9 +111,12 @@ final class PatternParser extends GrammarProduction {
                     Expression defaultValue = parserContext.expressions.parseAssignmentExpression();
                     value = new AssignmentPattern(value, defaultValue, assignLoc);
                 }
+            } else if (tokens.match(TokenType.RBRACE) || tokens.match(TokenType.COMMA)
+                    || tokens.match(TokenType.ASSIGN)) {
+                // A string, number or computed key where a shorthand would stand: V8 names the key, not what follows.
+                throw tokens.unexpectedToken(propertyNameToken);
             } else {
-                throw new JSSyntaxErrorException("Expected ':' in object binding pattern at line "
-                        + tokens.current().line() + ", column " + tokens.current().column());
+                throw tokens.unexpectedToken();
             }
             properties.add(new ObjectPatternProperty(key, value, computed, shorthand));
         }
@@ -165,7 +168,7 @@ final class PatternParser extends GrammarProduction {
             if (parserContext.strictMode) {
                 throw new JSSyntaxErrorException("Unexpected strict mode reserved word");
             }
-            throw new JSSyntaxErrorException("Unexpected token 'yield'");
+            throw new JSSyntaxErrorException("Unexpected identifier 'yield'");
         }
     }
 }

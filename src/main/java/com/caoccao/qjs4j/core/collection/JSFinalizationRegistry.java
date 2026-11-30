@@ -16,6 +16,9 @@
 
 package com.caoccao.qjs4j.core.collection;
 
+import com.caoccao.qjs4j.exceptions.JSErrorException;
+import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.core.*;
 
 import java.lang.ref.PhantomReference;
@@ -58,6 +61,17 @@ public final class JSFinalizationRegistry extends JSObject {
     }
 
     /**
+     * Enqueue every current registration as though its target had been collected, so that the next
+     * {@link #pollCleanups()} runs its cleanup. Tests drive the cleanup path through this rather than waiting on the
+     * collector, which {@code System.gc()} does not oblige to enqueue anything.
+     */
+    void enqueueAllRegistrations() {
+        for (PhantomReference<Object> reference : registrations.keySet()) {
+            reference.enqueue();
+        }
+    }
+
+    /**
      * Get the number of active registrations. For debugging/testing purposes.
      *
      * @return The number of registered objects
@@ -77,8 +91,13 @@ public final class JSFinalizationRegistry extends JSObject {
             if (record != null) {
                 try {
                     cleanupCallback.call(context, JSUndefined.INSTANCE, record.heldValue);
-                } catch (Exception e) {
-                    // Cleanup callback errors should not crash the program
+                    if (context.hasPendingException()) {
+                        context.recordMicrotaskFailure(new JSException(context.takePendingException()));
+                    }
+                } catch (JSException | JSVirtualMachineException | JSErrorException e) {
+                    // A cleanup callback that throws is reported like a failing microtask, and the remaining
+                    // cleanups still run. An engine defect propagates.
+                    context.recordMicrotaskFailure(e);
                 }
             }
             ref.clear();

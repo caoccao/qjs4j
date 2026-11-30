@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.builtins.buffer.AtomicsObject;
-import com.caoccao.qjs4j.utils.AtomTable;
 
 import java.lang.ref.ReferenceQueue;
 import java.util.*;
@@ -36,10 +35,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>
  * But contexts have separate: - Global objects - Module caches - Stack traces
  * <h2>Threading</h2> <strong>A {@link JSContext} is confined to one thread.</strong> {@code JSContext},
- * {@code JSObject}, {@code JSArray}, {@code VirtualMachine}, {@code JSShape} and {@code AtomTable} have no
- * synchronisation at all, and {@code JSShape} in particular carries a mutable single-entry lookup memo that concurrent
- * readers would tear. Evaluating on two threads against one context — or against two contexts that share values — is
- * undefined behaviour.
+ * {@code JSObject}, {@code JSArray}, {@code VirtualMachine} and {@code JSShape} have no synchronisation at all, and
+ * {@code JSShape} in particular carries a mutable single-entry lookup memo that concurrent readers would tear.
+ * Evaluating on two threads against one context — or against two contexts that share values — is undefined behaviour.
  * <p>
  * Only three things on a {@code JSRuntime} are safe to touch from another thread:
  * <ul>
@@ -63,7 +61,6 @@ public final class JSRuntime implements AutoCloseable {
      * two contexts of one runtime created either side of a mutation would have stopped coordinating with each other.
      */
     private final AtomicsObject atomicsObject;
-    private final AtomTable atoms;
     /**
      * Terminal: once set, the runtime refuses every operation that would create or accept new work.
      */
@@ -130,7 +127,6 @@ public final class JSRuntime implements AutoCloseable {
      */
     public JSRuntime(JSRuntimeOptions options) {
         this.contexts = Collections.synchronizedList(new ArrayList<>());
-        this.atoms = new AtomTable();
         this.jobQueue = new ConcurrentLinkedQueue<>();
         this.globalSymbolRegistry = new HashMap<>();
         this.globalSymbolReverseRegistry = new HashMap<>();
@@ -196,7 +192,6 @@ public final class JSRuntime implements AutoCloseable {
                 context.close();
             }
         }
-        atoms.clear();
         currentExecutingContext = null;
         gc();
     }
@@ -278,13 +273,6 @@ public final class JSRuntime implements AutoCloseable {
      */
     public AtomicsObject getAtomicsObject() {
         return atomicsObject;
-    }
-
-    /**
-     * Get the atom table for this runtime.
-     */
-    public AtomTable getAtoms() {
-        return atoms;
     }
 
     /**

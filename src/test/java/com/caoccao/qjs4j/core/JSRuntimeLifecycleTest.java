@@ -112,16 +112,12 @@ public class JSRuntimeLifecycleTest extends BaseTest {
         JSContext context = runtime.createContext();
         JSSymbol symbol = runtime.getOrCreateGlobalSymbol("shared");
         assertThat(runtime.getGlobalSymbolKey(symbol)).isEqualTo("shared");
-        runtime.getAtoms().intern("aDistinctiveInternedName");
-        assertThat(runtime.getAtoms().getAtom("aDistinctiveInternedName")).isNotEqualTo(-1);
         assertThat(context).isNotNull();
 
         runtime.close();
         assertThat(runtime.getGlobalSymbolKey(symbol)).isNull();
         assertThat(runtime.getContexts()).isEmpty();
         assertThat(runtime.getCurrentExecutingContext()).isNull();
-        // clear() restores the well-known atoms, so what must be gone is what a script interned.
-        assertThat(runtime.getAtoms().getAtom("aDistinctiveInternedName")).isEqualTo(-1);
     }
 
     @Test

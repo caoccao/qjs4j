@@ -158,6 +158,100 @@ public class FunctionPrototypeTest extends BaseJavetTest {
         // Strict function .caller and .arguments access should throw TypeError
         assertErrorWithJavet("(() => {}).caller", "(() => {}).arguments", "(function() { 'use strict'; }).caller",
                 "(function() { 'use strict'; }).arguments");
+
+        // A running sloppy function reports its caller, skipping eval code, and its arguments; a strict caller, the
+        // script itself and a function that is not running report null. The functions come from the Function
+        // constructor so that they are sloppy in the strict run too.
+        assertStringWithJavet(
+                """
+                        var lib = new Function(`
+                          function callee() {
+                            var c = callee.caller;
+                            return [c === null ? 'null' : c.name, callee.arguments.length, callee.arguments[0]].join(':');
+                          }
+                          function usesArguments(a) { var own = arguments; return [usesArguments.arguments[0], own.length].join(':'); }
+                          function caller() { return callee(1, 2); }
+                          function viaEval() { return eval('callee(3)'); }
+                          function strictCaller() { 'use strict'; return callee(4); }
+                          return { callee, usesArguments, caller, viaEval, strictCaller };
+                        `)();
+                        [lib.caller(), lib.viaEval(), lib.strictCaller(), lib.callee(5), lib.usesArguments(6, 7),
+                          String(lib.callee.caller), String(lib.callee.arguments)].join(' | ')""");
+    }
+
+    @Test
+    public void testCallerIsASloppyFunctionArrowOrMethod() {
+        // A sloppy function, arrow, method or accessor is reported as the caller, as in V8; a strict one is not.
+        assertStringWithJavet("""
+                new Function(`
+                  function callee() { var c = callee.caller; return c === null ? 'null' : (c.name || 'anon'); }
+                  var arrowCaller = () => { var r = callee(); return r; };
+                  function strictCaller() { 'use strict'; var r = callee(); return r; }
+                  class K { m() { var r = callee(); return r; } }
+                  var obj = { method() { var r = callee(); return r; }, get g() { var r = callee(); return r; } };
+                  return [arrowCaller(), strictCaller(), new K().m(), obj.method(), obj.g].join();
+                `)()""");
+        // A generator or async function is not reported (test262 staging/sm/Function/function-caller-restrictions.js),
+        // where V8 reports it.
+        context.eval("""
+                var results = [];
+                var lib = new Function(`
+                  function callee() { return String(callee.caller); }
+                  function* generatorCaller() { var r = callee(); yield r; }
+                  async function asyncCaller() { results.push(callee()); }
+                  results.push(generatorCaller().next().value);
+                  asyncCaller();
+                `);
+                lib();""");
+        context.processMicrotasks();
+        assertThat(context.eval("results.join()").toString()).isEqualTo("null,null");
+    }
+
+    @Test
+    public void testCallerIsTheFunctionTheHostCalled() throws Exception {
+        String code = """
+                function look() { return String(look.caller && look.caller.name); }
+                function outer() { return look(); }""";
+        v8Runtime.getExecutor(code).executeVoid();
+        String expected = v8Runtime.getGlobalObject().invokeString("outer");
+        context.eval(code);
+        JSFunction outer = (JSFunction) context.getGlobalObject().get("outer");
+        assertThat(outer.call(context, JSUndefined.INSTANCE).toString()).isEqualTo(expected).isEqualTo("outer");
+    }
+
+    @Test
+    public void testCallerOfAFunctionCalledByAJobIsNull() {
+        assertStringWithJavet("""
+                var callee = new Function('return String(arguments.callee.caller)');
+                Promise.resolve().then(callee)""");
+    }
+
+    @Test
+    public void testCallerOfAFunctionTheHostCallsIsNull() {
+        JSFunction look = (JSFunction) context.eval("(function look() { return String(look.caller); })");
+        assertThat(look.call(context, JSUndefined.INSTANCE).toString()).isEqualTo("null");
+    }
+
+    @Test
+    public void testCallerThroughANativeFunction() {
+        // A native function is the caller's boundary, [1].map(f) included, but the built-ins that only forward a call
+        // — call, apply, Reflect.apply, an indirect eval — are not; as in V8.
+        assertStringWithJavet("""
+                function look() { return look.caller ? look.caller.name : 'null'; }
+                function nativeCaller() { return [1].map(look)[0]; }
+                function direct() { return look(); }
+                function viaApply() { return Reflect.apply(look, undefined, []); }
+                function viaCall() { return look.call(); }
+                function viaFunctionApply() { return look.apply(); }
+                function viaBind() { return look.bind()(); }
+                function viaGetter() { const o = { get x() { return look(); } }; return o.x; }
+                function viaEval() { return eval('look()'); }
+                function viaIndirect() { return (0, eval)('look()'); }
+                function viaArrow() { return (() => look())(); }
+                function viaNested() { return [1].map(() => look())[0]; }
+                function viaSort() { let r; [2, 1].sort(() => { r = look(); return 0; }); return r; }
+                [nativeCaller(), direct(), viaApply(), viaCall(), viaFunctionApply(), viaBind(), viaGetter(), viaEval(),
+                  viaIndirect(), viaArrow(), viaNested(), viaSort(), [1].map(look)[0]].join()""");
     }
 
     @Test

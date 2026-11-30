@@ -16,9 +16,11 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSCatchOffset;
 import com.caoccao.qjs4j.core.JSStackValue;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -31,19 +33,30 @@ import java.util.Arrays;
 public final class CallStack {
     private static final int INITIAL_STACK_SIZE = 8192;
     /**
-     * Maximum number of operand slots across all active frames.
+     * Maximum number of operand slots across all active frames: the runtime's
+     * {@link com.caoccao.qjs4j.core.JSRuntimeOptions#getMaxOperandStackSize()}.
      * <p>
      * Exhausting it is what a script sees as call-stack exhaustion, so it is reported as
      * {@code RangeError: Maximum call stack size exceeded} — the same error V8 raises and the same error the VM's own
-     * frame-depth limit raises. It used to surface as an untyped {@code "Stack overflow"}, so the same condition
-     * reached scripts under two different names depending on which limit tripped first.
+     * frame-depth limit raises.
      */
-    private static final int MAX_STACK_SIZE = 65536;
+    private final int maxStackSize;
     JSStackValue[] stack; // package-private for direct access from VirtualMachine
     int stackTop; // package-private for direct access from VirtualMachine
 
     public CallStack() {
-        this.stack = new JSStackValue[INITIAL_STACK_SIZE];
+        this(JSRuntimeOptions.DEFAULT_MAX_OPERAND_STACK_SIZE);
+    }
+
+    /**
+     * Create an operand stack that holds at most {@code maxStackSize} slots.
+     *
+     * @param maxStackSize
+     *            the ceiling, at least 1
+     */
+    public CallStack(int maxStackSize) {
+        this.maxStackSize = maxStackSize;
+        this.stack = new JSStackValue[Math.min(INITIAL_STACK_SIZE, maxStackSize)];
         this.stackTop = 0;
     }
 
@@ -63,7 +76,7 @@ public final class CallStack {
         if (stackValue instanceof JSValue value) {
             return value;
         }
-        throw new JSVirtualMachineException("Internal engine error: " + operation + " found "
+        throw new JSEngineInvariantException("Internal engine error: " + operation + " found "
                 + (stackValue == null ? "an empty slot" : stackValue.getClass().getSimpleName())
                 + " where a value was expected, at stackTop=" + stackTop);
     }
@@ -82,28 +95,40 @@ public final class CallStack {
      */
     public void drop(int count) {
         if (count < 0 || count > stackTop) {
-            throw new JSVirtualMachineException("Stack underflow in drop: stackTop=" + stackTop + ", count=" + count);
+            throw new JSEngineInvariantException("Stack underflow in drop: stackTop=" + stackTop + ", count=" + count);
         }
         Arrays.fill(stack, stackTop - count, stackTop, null);
         stackTop -= count;
+    }
+
+    /**
+     * Grow the backing array until it holds at least {@code required} slots. The slots below {@link #stackTop} are
+     * kept, so callers that write their operands directly must publish their stack top first.
+     *
+     * @param required
+     *            the number of slots needed
+     * @throws JSRangeErrorException
+     *             when {@code required} exceeds the ceiling
+     */
+    void ensureCapacity(int required) {
+        while (stack.length < required) {
+            grow();
+        }
     }
 
     public int getStackTop() {
         return stackTop;
     }
 
+    /**
+     * Double the stack, but never past the ceiling: a stack is full only when it holds the ceiling's worth of values,
+     * whatever the ceiling is. The doubling is computed in {@code long} so that it cannot wrap negative.
+     */
     private void grow() {
-        growTo(stack.length * 2);
-    }
-
-    private void growTo(int minCapacity) {
-        // The capacity check comes first. Doubling until newCapacity >= minCapacity overflows to a
-        // negative int for minCapacity > 2^30, then to 0, and 0 < minCapacity stays true forever:
-        // the loop never terminates and never reaches the MAX_STACK_SIZE guard below it.
-        if (minCapacity < 0 || minCapacity > MAX_STACK_SIZE) {
+        if (stack.length >= maxStackSize) {
             throw new JSRangeErrorException("Maximum call stack size exceeded");
         }
-        int newCapacity = Math.min(MAX_STACK_SIZE, Math.max(stack.length * 2, minCapacity));
+        int newCapacity = (int) Math.min(maxStackSize, stack.length * 2L);
         JSStackValue[] newStack = new JSStackValue[newCapacity];
         System.arraycopy(stack, 0, newStack, 0, stackTop);
         stack = newStack;
@@ -115,7 +140,8 @@ public final class CallStack {
     public JSValue peek(int offset) {
         int index = stackTop - 1 - offset;
         if (index < 0) {
-            throw new JSVirtualMachineException("Stack underflow in peek: stackTop=" + stackTop + ", offset=" + offset);
+            throw new JSEngineInvariantException(
+                    "Stack underflow in peek: stackTop=" + stackTop + ", offset=" + offset);
         }
         return asJSValue(stack[index], "peek");
     }
@@ -125,7 +151,7 @@ public final class CallStack {
      */
     public JSValue pop() {
         if (stackTop <= 0) {
-            throw new JSVirtualMachineException("Stack underflow in pop: stackTop=" + stackTop);
+            throw new JSEngineInvariantException("Stack underflow in pop: stackTop=" + stackTop);
         }
         return asJSValue(stack[--stackTop], "pop");
     }
@@ -135,7 +161,7 @@ public final class CallStack {
      */
     public JSStackValue popStackValue() {
         if (stackTop <= 0) {
-            throw new JSVirtualMachineException("Stack underflow in popStackValue: stackTop=" + stackTop);
+            throw new JSEngineInvariantException("Stack underflow in popStackValue: stackTop=" + stackTop);
         }
         return stack[--stackTop];
     }
@@ -164,7 +190,7 @@ public final class CallStack {
     public void set(int offset, JSValue value) {
         int index = stackTop - 1 - offset;
         if (index < 0) {
-            throw new JSVirtualMachineException("Stack underflow in set: stackTop=" + stackTop + ", offset=" + offset);
+            throw new JSEngineInvariantException("Stack underflow in set: stackTop=" + stackTop + ", offset=" + offset);
         }
         stack[index] = value;
     }
@@ -173,7 +199,7 @@ public final class CallStack {
      * Set the stack top position. Used to restore stack state after function calls.
      * <p>
      * When the stack shrinks, the vacated slots are cleared. Leaving them populated pinned whatever object graph the
-     * dead values referenced for as long as the slot was not overwritten — up to {@code MAX_STACK_SIZE} entries' worth.
+     * dead values referenced for as long as the slot was not overwritten — up to {@code maxStackSize} entries' worth.
      * This is the once-per-return sweep, so the cost is one short {@code Arrays.fill} per call rather than a write
      * barrier on every {@code pop()}.
      *
@@ -182,7 +208,7 @@ public final class CallStack {
      */
     public void setStackTop(int top) {
         if (top < 0 || top > stack.length) {
-            throw new JSVirtualMachineException("Invalid stack top: " + top + " (capacity " + stack.length + ")");
+            throw new JSEngineInvariantException("Invalid stack top: " + top + " (capacity " + stack.length + ")");
         }
         if (top < stackTop) {
             Arrays.fill(stack, top, stackTop, null);

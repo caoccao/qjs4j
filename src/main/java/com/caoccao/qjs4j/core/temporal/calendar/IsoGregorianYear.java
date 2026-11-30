@@ -21,12 +21,19 @@ import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 public record IsoGregorianYear(int gregorianYear, int marchDay, boolean leapYear) {
     private static final int[] PERSIAN_BREAKS = {-61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060,
             2097, 2192, 2262, 2324, 2394, 2456, 3178};
-    public static final int MAX_SUPPORTED_PERSIAN_YEAR = PERSIAN_BREAKS[PERSIAN_BREAKS.length - 1] - 1;
-    public static final int MIN_SUPPORTED_PERSIAN_YEAR = PERSIAN_BREAKS[0] + 1;
+    public static final int MAX_SUPPORTED_PERSIAN_YEAR;
+    public static final int MIN_SUPPORTED_PERSIAN_YEAR;
     private static final int PERSIAN_FALLBACK_MAX_CORRECTION_DAYS = 62;
     private static final int PERSIAN_FALLBACK_MAX_YEAR = 275_139;
     private static final int PERSIAN_FALLBACK_MIN_CORRECTION_DAYS = -61;
     private static final int PERSIAN_FALLBACK_MIN_YEAR = -272_442;
+
+    static {
+        // Derived here rather than at their declarations, so that sorting the declarations cannot put them before
+        // the table they read.
+        MAX_SUPPORTED_PERSIAN_YEAR = PERSIAN_BREAKS[PERSIAN_BREAKS.length - 1] - 1;
+        MIN_SUPPORTED_PERSIAN_YEAR = PERSIAN_BREAKS[0] + 1;
+    }
 
     public static IsoGregorianYear createPersian(int persianYear) {
         if (persianYear <= PERSIAN_BREAKS[0] || persianYear >= PERSIAN_BREAKS[PERSIAN_BREAKS.length - 1]) {

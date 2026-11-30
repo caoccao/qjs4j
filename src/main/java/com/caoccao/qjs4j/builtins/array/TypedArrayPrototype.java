@@ -81,7 +81,7 @@ public final class TypedArrayPrototype {
     }
 
     static JSTypedArray createSameType(JSContext context, JSTypedArray typedArray, long length) {
-        JSValue constructor = context.getGlobalObject().get(PropertyKey.fromString(typedArray.getTypedArrayName()));
+        JSValue constructor = context.getIntrinsicGlobal(typedArray.getTypedArrayName());
         JSValue result = JSReflectObject.constructSimple(context, constructor, new JSValue[]{JSNumber.of(length)});
         if (context.hasPendingException()) {
             return null;
@@ -329,7 +329,8 @@ public final class TypedArrayPrototype {
     }
 
     static JSValue speciesConstructor(JSContext context, JSTypedArray exemplar, boolean requireFunction) {
-        JSValue fallback = context.getGlobalObject().get(PropertyKey.fromString(exemplar.getTypedArrayName()));
+        // TypedArraySpeciesCreate's default constructor is the intrinsic one for the exemplar's element type.
+        JSValue fallback = context.getIntrinsicGlobal(exemplar.getTypedArrayName());
         JSValue constructor = exemplar.get(PropertyKey.CONSTRUCTOR);
         if (context.hasPendingException()) {
             return context.getPendingException();

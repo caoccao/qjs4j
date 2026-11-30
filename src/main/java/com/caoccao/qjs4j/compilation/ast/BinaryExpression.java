@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.compilation.ast;
 
 import java.util.ArrayList;
-import java.util.function.BiConsumer;
-import java.util.function.Predicate;
 
 /**
  * Represents a binary expression.

@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 /**
  * Intl output matches V8 where the review found it did not.
  * <p>
@@ -123,6 +125,36 @@ public class IntlFormatParityTest extends BaseJavetTest {
                   format('en', { weekday: 'short' }),
                   format('de', { weekday: 'long' }),
                 ].join('\\n')""");
+    }
+
+    @Test
+    public void testDateTimeFormatGenericNamesDoNotTakeTheOffsetFallback() {
+        // A generic name is not the specific one the local-mean-time fallback replaces. (V8 gives a location name,
+        // "Germany Time", which Java's zone data does not have; only the absence of the GMT form is asserted.)
+        for (String option : new String[]{"longGeneric", "shortGeneric"}) {
+            String formatted = context
+                    .eval("new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Berlin', timeZoneName: '" + option
+                            + "', hour: 'numeric' }).format(Date.UTC(1800, 0, 1))")
+                    .toString();
+            assertThat(formatted).as(option).doesNotContain("GMT");
+        }
+    }
+
+    @Test
+    public void testDateTimeFormatNamesALocalMeanTimeByItsOffset() {
+        // Before a zone had a name, its local mean time is named by the GMT offset, seconds included; a modern instant
+        // keeps the zone's name.
+        assertStringWithJavet(
+                """
+                        const format = (timeZone, timeZoneName, time) => new Intl.DateTimeFormat('en-US',
+                          { timeZone, timeZoneName, hour: 'numeric', minute: 'numeric', second: 'numeric' }).format(time);
+                        const lmt = Date.UTC(1800, 0, 1), modern = Date.UTC(2024, 0, 1);
+                        [format('Europe/Berlin', 'long', lmt), format('Europe/Berlin', 'short', lmt),
+                          format('America/New_York', 'long', lmt), format('America/New_York', 'short', lmt),
+                          format('Asia/Kolkata', 'long', lmt), format('Europe/Berlin', 'longOffset', lmt),
+                          format('Europe/Berlin', 'long', modern),
+                          format('America/New_York', 'long', modern), format('America/New_York', 'short', modern),
+                          new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Berlin', timeStyle: 'full' }).format(lmt)].join(' | ')""");
     }
 
     @Test

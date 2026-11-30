@@ -21,14 +21,14 @@ package com.caoccao.qjs4j.core;
  * JSObject.
  */
 public abstract sealed class JSFunction extends JSObject implements JSNativeCallback
-        permits JSBytecodeFunction, JSNativeFunction, JSBoundFunction, JSClass {
+        permits JSBytecodeFunction, JSNativeFunction, JSBoundFunction {
     public static final String NAME = "Function";
+    /** The direct eval whose lexical environment this function belongs to; null outside eval code. */
+    private JSEvalEnvironment evalEnvironment;
     /**
      * For code that came from {@code eval}, where it was evaluated, in V8's stack-trace form:
      * {@code eval at outer (file.js:1:27)}. Null for code that did not come from eval.
      */
-    /** The direct eval whose lexical environment this function belongs to; null outside eval code. */
-    private JSEvalEnvironment evalEnvironment;
     private String evalOrigin;
     private JSContext homeContext;
     private JSObject homeObject;

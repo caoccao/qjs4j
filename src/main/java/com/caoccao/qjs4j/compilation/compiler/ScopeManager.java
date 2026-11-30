@@ -21,7 +21,6 @@ import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Iterator;
-import java.util.Objects;
 
 /**
  * Manages lexical scopes during compilation. Tracks scope depth, local variables, and provides scope traversal
@@ -31,8 +30,10 @@ final class ScopeManager implements Iterable<CompilerScope> {
     private int maxLocalCount;
     private int scopeDepth;
     private final Deque<CompilerScope> scopes;
+    private final UnwindOrder unwindOrder;
 
-    ScopeManager() {
+    ScopeManager(UnwindOrder unwindOrder) {
+        this.unwindOrder = unwindOrder;
         this.scopes = new ArrayDeque<>();
         this.scopeDepth = 0;
         this.maxLocalCount = 0;
@@ -48,7 +49,7 @@ final class ScopeManager implements Iterable<CompilerScope> {
     void enterScope() {
         scopeDepth++;
         int baseIndex = scopes.isEmpty() ? 0 : currentScope().getLocalCount();
-        scopes.push(new CompilerScope(baseIndex, scopeDepth));
+        scopes.push(new CompilerScope(baseIndex, scopeDepth, unwindOrder.take()));
     }
 
     void exitScope() {

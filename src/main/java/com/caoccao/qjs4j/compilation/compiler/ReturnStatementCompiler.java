@@ -28,16 +28,18 @@ final class ReturnStatementCompiler {
     }
 
     static void compile(CompilerContext compilerContext, ReturnStatement retStmt) {
-        // Tail call optimization: when the return argument has a call in tail position
-        // in strict mode, with no active finally blocks, iterators, or async context,
-        // emit TAIL_CALL instead of CALL + RETURN (ES2015 14.6.1 HasCallInTailPosition).
+        // Tail call optimization: when the return argument has a call in tail position in strict mode, emit TAIL_CALL
+        // instead of CALL + RETURN (ES2015 14.6.1 HasCallInTailPosition). Nothing may be left to run after the call:
+        // no finally block, try handler, iterator to close, resource to dispose, or async completion.
+        boolean tailCallsAllowed = compilerContext.strictMode && compilerContext.isProperTailCallsEnabled()
+                && !compilerContext.isInAsyncFunction && compilerContext.activeFinallyHandlers.isEmpty()
+                && compilerContext.tryBlockDepth == 0 && !compilerContext.loopManager.hasActiveIteratorLoops()
+                && !UsingScopeCompiler.hasActiveUsingScope(compilerContext);
         // Exclude spread calls (which use APPLY, not CALL) and super calls from TCO.
         // A call in an optional chain is not excluded, but cannot take this path: when the chain
         // short-circuits, the call never runs, and the RETURN emitted below is what returns.
-        if (retStmt.getArgument() instanceof CallExpression callExpression && !callExpression.isPartOfOptionalChain()
-                && callExpression.hasTailCallInTailPosition() && compilerContext.strictMode
-                && !compilerContext.isInAsyncFunction && compilerContext.activeFinallyHandlers.isEmpty()
-                && compilerContext.tryBlockDepth == 0 && !compilerContext.loopManager.hasActiveIteratorLoops()) {
+        if (tailCallsAllowed && retStmt.getArgument() instanceof CallExpression callExpression
+                && !callExpression.isPartOfOptionalChain() && callExpression.hasTailCallInTailPosition()) {
             // Direct call in tail position: TAIL_CALL handles the return entirely
             compilerContext.emitTailCalls = true;
             compilerContext.compileExpression(retStmt.getArgument());
@@ -48,10 +50,8 @@ final class ReturnStatementCompiler {
         // For non-direct-call expressions with tail calls in sub-positions
         // (e.g., return a ?? f(), return 0, f(), return a ? f() : g()),
         // set emitTailCalls and fall through to emit RETURN for non-tail paths.
-        boolean enableTco = retStmt.getArgument() != null && retStmt.getArgument().hasTailCallInTailPosition()
-                && compilerContext.strictMode && !compilerContext.isInAsyncFunction
-                && compilerContext.activeFinallyHandlers.isEmpty() && compilerContext.tryBlockDepth == 0
-                && !compilerContext.loopManager.hasActiveIteratorLoops();
+        boolean enableTco = tailCallsAllowed && retStmt.getArgument() != null
+                && retStmt.getArgument().hasTailCallInTailPosition();
 
         if (retStmt.getArgument() != null) {
             if (enableTco) {
@@ -62,32 +62,30 @@ final class ReturnStatementCompiler {
         } else {
             compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
         }
+        emitReturnOfValue(compilerContext, retStmt.getArgument() != null);
+    }
 
-        int returnValueIndex = compilerContext.storeTemporary("#return_value_");
-
-        UsingScopeCompiler.emitUsingDisposalsForScopeDepthGreaterThan(compilerContext, 0);
-
-        // Execute active finally blocks via GOSUB before returning.
-        // Walk from innermost to outermost finally context.
-        TryStatementCompiler.emitActiveFinallyGosubs(compilerContext);
-
-        if (compilerContext.finallySubroutineDepth > 0) {
-            // Return from a finally subroutine must discard the caller completion value
-            // and GOSUB return address after nested finally chains are processed.
-            compilerContext.emitter.emitDrops(2);
-        }
-
-        if (compilerContext.loopManager.hasActiveIteratorLoops()) {
-            IteratorCompiler.emitIteratorCloseForLoopsUntil(compilerContext, null);
-        }
-
-        compilerContext.emitter.emitGetLocal(returnValueIndex);
-        // ES2024 ReturnStatement step 3: If GetGeneratorKind() is async, set exprValue to Await(exprValue)
-        // This only applies to explicit return expressions in async generators, not implicit returns
-        if (compilerContext.isInAsyncFunction && compilerContext.isInGeneratorFunction
-                && retStmt.getArgument() != null) {
+    /**
+     * Return the value on top of the stack from the current function: dispose its resources, run the active finally
+     * blocks, close its iterator loops and return. Stack: value -> (returns)
+     *
+     * @param explicitValue
+     *            whether the value is a return expression's, which an async generator awaits; an implicit
+     *            {@code undefined} is not
+     */
+    static void emitReturnOfValue(CompilerContext compilerContext, boolean explicitValue) {
+        // ES2024 ReturnStatement step 3: in an async generator an explicit return value is awaited, before the
+        // completion leaves any block, so a rejection is thrown inside the enclosing try and finally blocks run after
+        // the await (QuickJS emit_return). An implicit return is not awaited.
+        if (compilerContext.isInAsyncFunction && compilerContext.isInGeneratorFunction && explicitValue) {
             compilerContext.emitter.emitOpcode(Opcode.AWAIT);
         }
+        int returnValueIndex = compilerContext.storeTemporary("#return_value_");
+
+        // Dispose resources, run finally blocks and close loop iterators, innermost first in the order they nest.
+        UnwindCompiler.emitUnwind(compilerContext, 0, null);
+
+        compilerContext.emitter.emitGetLocal(returnValueIndex);
         // Emit RETURN_ASYNC for async functions, RETURN for sync functions
         compilerContext.emitter.emitOpcode(compilerContext.isInAsyncFunction ? Opcode.RETURN_ASYNC : Opcode.RETURN);
     }

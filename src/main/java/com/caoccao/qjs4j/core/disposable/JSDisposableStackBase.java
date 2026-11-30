@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.JSSuppressedError;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.vm.VirtualMachine;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -100,7 +101,8 @@ public abstract sealed class JSDisposableStackBase extends JSObject permits JSDi
         if (currentError == null) {
             return accumulatedError;
         }
-        if (accumulatedError == null) {
+        // A generator's return completion is not an error: a disposer's error replaces it rather than suppressing it.
+        if (accumulatedError == null || VirtualMachine.isGeneratorReturnSignal(accumulatedError)) {
             return currentError;
         }
         return JSSuppressedError.create(context, currentError, accumulatedError,

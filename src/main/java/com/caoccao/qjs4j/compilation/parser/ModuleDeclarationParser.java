@@ -70,9 +70,12 @@ final class ModuleDeclarationParser extends GrammarProduction {
     }
 
     private void expectContextualKeyword(TokenType type, String keyword) {
-        if (!tokens.match(type) || tokens.current().escaped()) {
-            throw new JSSyntaxErrorException("Expected '" + keyword + "' but got '" + tokens.current().value()
-                    + "' at line " + tokens.current().line() + ", column " + tokens.current().column());
+        if (!tokens.match(type)) {
+            // An escaped spelling is read as a plain identifier, so it is the escape that V8 reports.
+            if (tokens.current().escaped() && keyword.equals(tokens.current().value())) {
+                throw new JSSyntaxErrorException("'" + keyword + "' must not contain escaped characters");
+            }
+            throw tokens.unexpectedToken();
         }
         tokens.advance();
     }
@@ -187,7 +190,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
             String localName = parseModuleExportName();
             String exportedName = localName;
             if (tokens.identifier(JSKeyword.AS)) {
-                throw new JSSyntaxErrorException("Unexpected token IDENTIFIER");
+                throw tokens.unexpectedToken();
             }
             if (tokens.match(TokenType.AS)) {
                 tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
