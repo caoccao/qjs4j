@@ -160,7 +160,7 @@ final class EvalCallerBindings {
         for (int i = 0; i < localVarNames.length && i < callerLocals.length; i++) {
             addWithObjectCandidate(withObjectCandidates, localVarNames[i], callerLocals[i]);
         }
-        bindWithObjectProperties(withObjectCandidates, Set.of());
+        bindWithObjectProperties(withObjectCandidates, Collections.emptySet());
     }
 
     void declareVariables(Set<String> declarations, Set<String> environmentNames, boolean strict) {
