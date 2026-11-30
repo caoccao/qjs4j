@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.compilation.parser;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.lexer.Lexer;
-import com.caoccao.qjs4j.compilation.lexer.Token;
 import com.caoccao.qjs4j.compilation.lexer.TokenType;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
@@ -71,16 +70,7 @@ public final class Parser {
                 allowNewTargetInEval, false, evalPrivateNames);
     }
 
-    // Package-private: used by LiteralParser for nested template expression parsing
-    Parser(Lexer lexer, boolean moduleMode, boolean isEval, boolean inheritedStrictMode, int functionNesting,
-            int asyncFunctionNesting, int generatorFunctionNesting, int newTargetNesting,
-            boolean initialSuperPropertyAllowed, boolean allowNewTargetInEval) {
-        this(lexer, moduleMode, isEval, inheritedStrictMode, functionNesting, asyncFunctionNesting,
-                generatorFunctionNesting, newTargetNesting, initialSuperPropertyAllowed, allowNewTargetInEval, false,
-                Set.of());
-    }
-
-    // Package-private: used by Compiler / LiteralParser when eval private names are in scope.
+    // Package-private: the constructor the public ones delegate to.
     Parser(Lexer lexer, boolean moduleMode, boolean isEval, boolean inheritedStrictMode, int functionNesting,
             int asyncFunctionNesting, int generatorFunctionNesting, int newTargetNesting,
             boolean initialSuperPropertyAllowed, boolean allowNewTargetInEval, boolean allowSuperCallInEval,
@@ -94,34 +84,6 @@ public final class Parser {
     }
 
     /**
-     * Package-private: used by LiteralParser for a template substitution, which is parsed on its own but belongs to the
-     * enclosing function. Start this parser in the enclosing context's class-element state.
-     */
-    void copyClassElementStateFrom(ParserContext enclosingContext) {
-        parserContext.inClassFieldInitializer = enclosingContext.inClassFieldInitializer;
-        parserContext.inClassStaticInit = enclosingContext.inClassStaticInit;
-    }
-
-    /**
-     * Package-private: used by LiteralParser for a template substitution. What the substitution uses at its own
-     * function level, including inside its arrow functions, the enclosing function uses: its direct eval calls and its
-     * {@code arguments} binding.
-     */
-    void copyFunctionUsesTo(ParserContext enclosingContext) {
-        for (int offset : parserContext.getDirectEvalCallOffsets()) {
-            enclosingContext.recordDirectEvalCall(offset);
-        }
-        if (parserContext.needsArguments) {
-            enclosingContext.needsArguments = true;
-        }
-    }
-
-    // Package-private: used by LiteralParser for nested template expression parsing
-    Token currentToken() {
-        return parserContext.tokens.current();
-    }
-
-    /**
      * Parse the entire program.
      */
     public Program parse() {
@@ -130,11 +92,6 @@ public final class Parser {
         } catch (JSSyntaxErrorException e) {
             throw e.withSourceLocation(parserContext.tokens.getLocation());
         }
-    }
-
-    // Package-private: used by LiteralParser for nested template expression parsing
-    Expression parseExpression() {
-        return parserContext.expressions.parseExpression();
     }
 
     private Program parseProgram() {
@@ -170,6 +127,16 @@ public final class Parser {
         if (classFieldEval) {
             parserContext.inClassFieldInitializer = true;
         }
+    }
+
+    /**
+     * Accept the decorators proposal's syntax, {@code @decorator} and {@code accessor} class fields, which V8 rejects.
+     *
+     * @param decoratorsEnabled
+     *            true to accept it
+     */
+    public void setDecoratorsEnabled(boolean decoratorsEnabled) {
+        parserContext.decoratorsEnabled = decoratorsEnabled;
     }
 
 }

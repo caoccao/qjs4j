@@ -188,6 +188,74 @@ public class WithIdentifierResolutionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAWithInANestedFunctionKeepsTheEnclosingWithObjects() {
+        // A nested function's own with object does not hide an enclosing function's: each is named for its level in
+        // the function nesting, and a call resolved on either has it as the receiver.
+        assertStringWithJavet("""
+                function g() { with ({ x: 'a' }) { return (function () { with ({ y: 'b' }) { return x + y; } })(); } }
+                g()""",
+                """
+                        function g() { with ({ x: 'a' }) { return (function () { with ({ y: 'b' }) { return (() => x + y)(); } })(); } }
+                        g()""",
+                """
+                        with ({ x: 'a' }) { var r = (function () { with ({ y: 'b' }) { return (() => x + y)(); } })(); }
+                        r""",
+                """
+                        function f() { with ({ x: 'outer' }) { return (function () { with ({ x: 'inner' }) { return x; } })(); } }
+                        f()""",
+                """
+                        function f() {
+                          with ({ a: 1 }) { with ({ b: 2 }) { return (function () { with ({ c: 3 }) { return [a, b, c].join(); } })(); } }
+                        }
+                        f()""",
+                """
+                        function f() { var o = { x: 1 }; with (o) { (function () { with ({}) { x = 5; } })(); } return String(o.x); }
+                        f()""",
+                """
+                        function f() {
+                          with ({ m() { return this.v; }, v: 7 }) { return (function () { with ({ w: 1 }) { return String(m() + w); } })(); }
+                        }
+                        f()""",
+                """
+                        function f() {
+                          with ({ m() { return this === undefined ? 'undefined' : this.v; }, v: 7 }) {
+                            return (function () {
+                              var m = function () { return this === undefined || this === globalThis ? 'plain' : 'with'; };
+                              with ({ w: 1 }) { return m() + w; }
+                            })();
+                          }
+                        }
+                        f()""",
+                """
+                        function f() { with ({ arguments: 'with' }) { return (function () { with ({ w: 1 }) { return typeof arguments + w; } })(); } }
+                        f()""",
+                """
+                        function g() { return this === globalThis ? 'global' : typeof this; }
+                        function f() { with ({ v: 1 }) { return (function () { with ({ w: 1 }) { return g() + w; } })(); } }
+                        f()""",
+                """
+                        function f() {
+                          with ({ arguments() { return 'with'; } }) {
+                            return (function () { with ({}) { try { return arguments(); } catch (e) { return e.constructor.name; } } })();
+                          }
+                        }
+                        f()""",
+                """
+                        function f() {
+                          with ({ arguments() { return 'with'; } }) {
+                            return (function () {
+                              return (() => { with ({}) { try { return arguments(); } catch (e) { return e.constructor.name; } } })();
+                            })();
+                          }
+                        }
+                        f()""",
+                """
+                        var r;
+                        with ({ arguments() { return this.v; }, v: 'with' }) { r = (() => { with ({}) { return arguments(); } })(); }
+                        r""");
+    }
+
+    @Test
     public void testBindingDeletedByUnscopablesGetter() {
         assertStringWithTest262Semantics("none|undefined|1;none|undefined|1",
                 """

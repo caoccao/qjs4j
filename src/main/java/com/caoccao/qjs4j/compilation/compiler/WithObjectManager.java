@@ -26,6 +26,8 @@ import java.util.List;
  * binding names.
  */
 final class WithObjectManager {
+    /** The prefix of a with object's local; {@code EvalCallerBindings} reads the level after it. */
+    static final String WITH_OBJECT_LOCAL_PREFIX = "#withObject";
     private final List<String> inheritedBindingNames;
     private final Deque<Integer> withObjectLocalStack;
 
@@ -70,6 +72,16 @@ final class WithObjectManager {
 
     boolean hasVisibleWithObject() {
         return hasActiveWithObject() || !getInheritedBindingNames().isEmpty();
+    }
+
+    /**
+     * The name of the local holding the next with object: {@code #withObject} and the number of with objects visible
+     * here, those of enclosing functions included, so the name is unique along the function nesting and orders the with
+     * objects from outermost to innermost. A nested function reaches an enclosing function's with object by name, which
+     * a name restarting in each function would hide.
+     */
+    String nextLocalName() {
+        return WITH_OBJECT_LOCAL_PREFIX + (inheritedBindingNames.size() + withObjectLocalStack.size());
     }
 
     void popLocal() {

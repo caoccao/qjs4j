@@ -61,7 +61,7 @@ public final class JSCall {
         if (callable instanceof JSFunction function) {
             return function.call(context, thisArg, args);
         }
-        return context.throwTypeError("Value is not callable");
+        return context.throwTypeError(describeNonCallable(callable) + " is not a function");
     }
 
     static JSValue callConstructor(JSContext context, JSContext constructorContext, JSFunction function,
@@ -142,5 +142,46 @@ public final class JSCall {
                     "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
         }
         return thisObject;
+    }
+
+    /**
+     * Name a value that is not callable the way V8 does when no call expression in the source names it, as when a
+     * built-in calls a method it read: the value's type, then the value itself for a primitive that has one —
+     * {@code number 1}, {@code string "x"}, {@code object null}, {@code undefined}, {@code object}. Nothing is called.
+     *
+     * @param value
+     *            the value
+     * @return its description
+     */
+    public static String describeNonCallable(JSValue value) {
+        String type = JSTypeChecking.typeof(value);
+        if (value instanceof JSString string) {
+            return type + " \"" + string.value() + "\"";
+        }
+        if (value instanceof JSNull) {
+            return type + " null";
+        }
+        if (value instanceof JSBoolean || value instanceof JSNumber) {
+            return type + " " + JSTypeConversions.toJavaString(null, value);
+        }
+        return type;
+    }
+
+    /**
+     * Name a value in an error message the way V8 does without running script: an object by its description,
+     * {@code #<Object>} or {@code [object Array]}, a primitive by its string, {@code Symbol(s)} for a symbol.
+     *
+     * @param value
+     *            the value
+     * @return its description
+     */
+    public static String describeValue(JSValue value) {
+        if (value instanceof JSObject object) {
+            return object.getObjectDescriptionForError(true);
+        }
+        if (value instanceof JSSymbol symbol) {
+            return symbol.toString();
+        }
+        return JSTypeConversions.toJavaString(null, value);
     }
 }

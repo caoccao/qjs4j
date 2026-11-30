@@ -206,23 +206,42 @@ final class ForEachStatementCompiler {
             StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
         }
 
+        int iterationCatch = -1;
+        CompilerScope loopScope = compilerContext.scopeManager.currentScope();
         if (isUsingForOf) {
             // Create a NEW DisposableStack for each iteration
             boolean useAsyncStack = isAwaitUsingForOf || compilerContext.isInAsyncFunction;
             UsingScopeCompiler.emitCreateStack(emitter, forOfUsingStackLocal, useAsyncStack);
 
-            // Call stack.use(value) - value is on the stack
-            UsingScopeCompiler.emitRegisterResource(compilerContext, forOfUsingStackLocal);
+            // The iteration's resource is disposed however the iteration ends: a throw, a generator's return() and
+            // a jump out reach this handler, which sits above the iterator's marker on the stack, so it unwinds before
+            // the loop's iterator is closed. It covers stack.use(value) too, whose error it rethrows after disposing
+            // the still empty stack.
+            // Stack: iter next marker value -> iter next marker catch value
+            int argument = compilerContext.storeTemporary("#using_arg_");
+            iterationCatch = emitter.emitJump(Opcode.CATCH);
+            loopScope.setUsingCatchJumpPosition(iterationCatch);
+            loopScope.setUnwindOrdinal(compilerContext.unwindOrder.take());
+            emitter.emitLocalMethodCall(forOfUsingStackLocal, "use", argument);
         }
 
         compileBody(compilerContext, forOfStmt, pattern, lexical);
 
-        // Per-iteration disposal for using/await-using
+        // A continue ends the iteration here, so its resource is disposed as at the end of the body.
+        int iterationEnd = emitter.currentOffset();
         if (isUsingForOf) {
-            UsingScopeCompiler.emitScopeUsingDisposal(compilerContext, compilerContext.scopeManager.currentScope());
+            emitter.emitOpcode(Opcode.UNDEFINED);
+            emitter.emitOpcode(Opcode.NIP_CATCH);
+            emitter.emitOpcode(Opcode.DROP);
+            UsingScopeCompiler.emitScopeUsingDisposal(compilerContext, loopScope);
         }
 
         emitter.emitGoto(loopStart);
+        if (isUsingForOf) {
+            emitter.patchJumpToHere(iterationCatch);
+            emitter.markCatchAsFinally(iterationCatch);
+            UsingScopeCompiler.emitScopeUsingDisposalWithException(compilerContext, loopScope);
+        }
 
         int loopEnd = emitter.currentOffset();
         emitter.patchJump(jumpToEnd, loopEnd);
@@ -243,7 +262,7 @@ final class ForEachStatementCompiler {
         }
 
         emitter.patchJumps(loop.breakPositions, breakTarget);
-        emitter.patchJumps(loop.continuePositions, loopStart);
+        emitter.patchJumps(loop.continuePositions, iterationEnd);
 
         compilerContext.loopManager.popLoop();
 

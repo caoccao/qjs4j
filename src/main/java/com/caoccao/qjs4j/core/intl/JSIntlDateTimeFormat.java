@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 
 import java.time.*;
 import java.time.chrono.*;
+import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.List;
@@ -183,6 +184,12 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
         if (field == 'G' && dateFields.era() != null) {
             int year = dateTime.getYear();
             return resolveEraValue(year);
+        }
+        if (field == 'z' && dateTime.getOffset().getTotalSeconds() % 60 != 0
+                && !"longGeneric".equals(timeZoneNameOption) && !"shortGeneric".equals(timeZoneNameOption)) {
+            // An offset with seconds is a local mean time, which predates every name the zone has: the name is the
+            // localized GMT offset, seconds included, as ICU gives it (GMT+00:53:28, or GMT+0:53:28 when short).
+            return DateTimeFormatter.ofPattern(width >= 4 ? "OOOO" : "O", locale).format(dateTime);
         }
         if (lunarDate != null) {
             if (field == 'y') {

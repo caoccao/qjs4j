@@ -197,9 +197,12 @@ final class ExpressionParser extends GrammarProduction {
                         }
                     }
                 }
-            } else {
+            } else if (parserContext.isParenthesizedExpression(left)) {
                 // (a + b) => 1: a parenthesized expression that is not a parameter list, as V8 reports it.
                 throw new JSSyntaxErrorException("Invalid destructuring assignment target");
+            } else {
+                // a + b => 1, (a)(b) => 1, and an arrow's body before a second arrow: no parameter list at all.
+                throw new JSSyntaxErrorException("Malformed arrow function parameter list");
             }
 
             tokens.advance();

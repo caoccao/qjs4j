@@ -162,4 +162,13 @@ final class IdentifierCompiler {
         Opcode opcode = compilerContext.tdzLocals.contains(name) ? Opcode.GET_LOC_CHECK : Opcode.GET_LOC;
         compilerContext.emitter.emitOpcodeU16(opcode, index);
     }
+
+    /**
+     * Whether {@link #emitIdentifierLookupWithoutWith} resolves the name in the function itself, as a local or the
+     * arguments object, before an enclosing function's with objects.
+     */
+    static boolean resolvesInFunction(CompilerContext compilerContext, String name) {
+        return compilerContext.scopeManager.findLocalInScopes(name) != null
+                || JSArguments.NAME.equals(name) && compilerContext.hasEnclosingArgumentsBinding;
+    }
 }

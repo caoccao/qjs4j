@@ -28,6 +28,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class PromiseConstructorTest extends BaseJavetTest {
 
     @Test
+    public void testANonCallableResolverIsNamedAsV8NamesIt() {
+        assertErrorWithJavet("new Promise()", "new Promise(0)", "new Promise({})", "new Promise([])",
+                "new Promise(null)", "new Promise('s')", "new Promise(Symbol('q'))", "new Promise(1n)",
+                "new Promise(true)", "new Promise(new Map())", "new Promise(Object.create(null))", "new Promise(/x/)");
+    }
+
+    @Test
     public void testArrayHasSymbolIterator() {
         // First, verify that arrays have Symbol.iterator
         assertEvalString("const arr = [1,2,3]; typeof arr[Symbol.iterator]", "function");

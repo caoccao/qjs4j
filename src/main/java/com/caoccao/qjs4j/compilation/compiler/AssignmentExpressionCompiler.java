@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Opcode;
 
@@ -256,16 +255,11 @@ final class AssignmentExpressionCompiler {
         } else if (member.isComputed()) {
             emitter.emitOpcode(Opcode.PUT_ARRAY_EL);
         } else if (member.getProperty() instanceof PrivateIdentifier id) {
-            JSSymbol symbol = compilerContext.privateSymbol(id);
-            if (symbol == null) {
-                emitter.emitOpcode(Opcode.DROP);
-            } else {
-                if (!compound) {
-                    emitter.emitOpcode(Opcode.SWAP);
-                }
-                emitter.emitPushConstant(symbol);
-                emitter.emitOpcode(Opcode.PUT_PRIVATE_FIELD);
+            if (!compound) {
+                emitter.emitOpcode(Opcode.SWAP);
             }
+            emitter.emitPushConstant(compilerContext.privateSymbol(id));
+            emitter.emitOpcode(Opcode.PUT_PRIVATE_FIELD);
         } else if (member.getProperty() instanceof Identifier id) {
             if (compound) {
                 emitter.emitOpcode(Opcode.SWAP);

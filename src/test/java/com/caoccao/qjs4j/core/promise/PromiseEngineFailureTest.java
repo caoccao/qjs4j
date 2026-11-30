@@ -41,6 +41,37 @@ public class PromiseEngineFailureTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAnAsyncFunctionResultsThenGetterFailure() {
+        // Resolving an async function's promise with its result reads the result's `then` after the body has returned.
+        // A guest error there rejects the promise, as in V8; an engine invariant failure is not a guest error.
+        assertStringWithJavet("""
+                const obj = {};
+                Object.defineProperty(obj, 'then', { get() { throw new RangeError('guest'); } });
+                (async () => obj)().then(() => 'fulfilled', e => e.name + ': ' + e.message)""");
+        defineNative("invariant", (ctx, thisArg, args) -> {
+            throw new JSEngineInvariantException("bad engine state");
+        });
+        defineNative("deliberateRange", (ctx, thisArg, args) -> {
+            throw new JSRangeErrorException("deliberate");
+        });
+        context.eval("""
+                var guest = {}; Object.defineProperty(guest, 'then', { get: deliberateRange });
+                var host = {}; Object.defineProperty(host, 'then', { get: invariant });""");
+        JSPromise rejected = (JSPromise) context.eval("(async () => guest)()");
+        assertThat(rejected.getState()).isEqualTo(JSPromise.PromiseState.REJECTED);
+        assertThat(((JSObject) rejected.getResult()).get("name").toString()).isEqualTo("RangeError");
+        assertThatThrownBy(() -> context.eval("(async () => host)()")).isInstanceOf(JSTerminationException.class)
+                .hasRootCauseInstanceOf(JSEngineInvariantException.class).rootCause().hasMessage("bad engine state");
+        // The same after an await, where the result is resolved from a microtask: the failure leaves the job.
+        context.eval("var later = (async () => { await 0; return host; })()");
+        context.processMicrotasks();
+        assertThat(((JSPromise) context.eval("later")).getState()).isEqualTo(JSPromise.PromiseState.PENDING);
+        assertThat(context.getMicrotaskFailures()).anySatisfy(failure -> assertThat(failure)
+                .isInstanceOf(JSEngineInvariantException.class).hasMessage("bad engine state"));
+        context.clearMicrotaskFailures();
+    }
+
+    @Test
     public void testAnEngineDefectIsNotARejection() {
         defineNative("defect", (ctx, thisArg, args) -> {
             throw new NullPointerException("engine defect");

@@ -24,26 +24,53 @@ import com.caoccao.qjs4j.compilation.lexer.TokenType;
 import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
-/** Two-token lookahead and lexer checkpoints shared by all grammar productions in one parse. */
+import java.util.function.Function;
+
+/**
+ * Two-token lookahead and lexer checkpoints shared by all grammar productions in one parse.
+ * <p>
+ * The second token is read when a production first asks for it, not when the first one is reached. Whether a slash
+ * divides or starts a regular expression is the parser's decision, made by rescanning a division token where an operand
+ * belongs; reading the token after it first would lex the regular expression's text as code, and a quote or backtick in
+ * it is then a syntax error the rescan never gets to undo, as in {@code if (x) /`/.test(y)}.
+ */
 final class TokenCursor {
     private Token currentToken;
-    private final Lexer lexer;
+    /** Names a token that cannot be where it is, the way V8's diagnostics do. */
+    private final Function<Token, String> describeUnexpectedToken;
+    /** The lexer being read: the script's, or a template substitution's while one is parsed. */
+    private Lexer lexer;
+    /** The token after {@link #currentToken}, or null when it has not been read yet. */
     private Token nextToken;
     private int previousTokenEndOffset;
     private int previousTokenLine;
 
-    TokenCursor(Lexer lexer, boolean moduleMode) {
+    TokenCursor(Lexer lexer, boolean moduleMode, Function<Token, String> describeUnexpectedToken) {
         this.lexer = lexer;
+        this.describeUnexpectedToken = describeUnexpectedToken;
         lexer.setModuleMode(moduleMode);
         this.currentToken = lexer.nextToken();
-        this.nextToken = lexer.nextToken();
     }
 
     void advance() {
         previousTokenLine = currentToken.line();
         previousTokenEndOffset = currentToken.endOffset();
-        currentToken = nextToken;
-        nextToken = lexer.nextToken();
+        currentToken = nextToken != null ? nextToken : lexer.nextToken();
+        nextToken = null;
+    }
+
+    /**
+     * Read a template substitution's tokens from its own lexer, so that the enclosing parse — its strict mode, its
+     * class bodies and private names, its function's uses of {@code arguments} and direct eval — parses it. The
+     * position to return to is what {@link #restoreTokenPosition(TokenPosition)} takes when the substitution has been
+     * read.
+     */
+    TokenPosition beginSubstitution(Lexer substitutionLexer) {
+        TokenPosition enclosing = saveTokenPosition();
+        lexer = substitutionLexer;
+        currentToken = substitutionLexer.nextToken();
+        nextToken = null;
+        return enclosing;
     }
 
     Identifier consumeIdentifierName() {
@@ -79,15 +106,9 @@ final class TokenCursor {
 
     Token expect(TokenType type) {
         if (!match(type)) {
-            if (currentToken.type() == TokenType.EOF) {
-                // Source that simply stops early is not a token mismatch, and naming the token type
-                // the parser wanted describes the parser rather than the program. `export {} from`
-                // reported "Expected STRING but got EOF at line 1, column 15" where every engine
-                // says the input ended.
-                throw new JSSyntaxErrorException("Unexpected end of input");
-            }
-            throw new JSSyntaxErrorException("Expected " + type + " but got " + currentToken.type() + " at line "
-                    + currentToken.line() + ", column " + currentToken.column());
+            // Name the token that is there, as V8 does, not the one the parser wanted: `for x` is an unexpected
+            // identifier, and source that simply stops early is the end of the input.
+            throw unexpectedToken();
         }
         Token token = currentToken;
         advance();
@@ -115,7 +136,7 @@ final class TokenCursor {
 
     boolean isAwaitUsingDeclarationStart() {
         boolean awaitToken = match(TokenType.AWAIT) || (identifier(JSKeyword.AWAIT));
-        if (!awaitToken || !isUsingIdentifierToken(nextToken)) {
+        if (!awaitToken || !isUsingIdentifierToken(next())) {
             return false;
         }
         // [no LineTerminator here] between 'await' and 'using'
@@ -157,7 +178,7 @@ final class TokenCursor {
     }
 
     boolean isUsingDeclarationStart() {
-        return isUsingIdentifierToken(currentToken) && isBindingIdentifierStartToken(nextToken) && nextOnSameLine();
+        return isUsingIdentifierToken(currentToken) && isBindingIdentifierStartToken(next()) && nextOnSameLine();
     }
 
     boolean isUsingIdentifierToken(Token token) {
@@ -165,6 +186,7 @@ final class TokenCursor {
     }
 
     Token lookAheadAfterNext() {
+        next();
         return lexer.peekToken();
     }
 
@@ -173,15 +195,18 @@ final class TokenCursor {
     }
 
     Token next() {
+        if (nextToken == null) {
+            nextToken = lexer.nextToken();
+        }
         return nextToken;
     }
 
     boolean nextIs(TokenType type) {
-        return nextToken.type() == type;
+        return next().type() == type;
     }
 
     boolean nextOnSameLine() {
-        return nextToken.line() == currentToken.line();
+        return next().line() == currentToken.line();
     }
 
     boolean nextOnSameLine(TokenType type) {
@@ -200,11 +225,12 @@ final class TokenCursor {
 
     Token rescanAsRegex() {
         currentToken = lexer.rescanAsRegex(currentToken);
-        nextToken = lexer.nextToken();
+        nextToken = null;
         return currentToken;
     }
 
     void restoreTokenPosition(TokenPosition position) {
+        lexer = position.lexer();
         currentToken = position.current();
         nextToken = position.next();
         previousTokenLine = position.previousLine();
@@ -213,7 +239,8 @@ final class TokenCursor {
     }
 
     TokenPosition saveTokenPosition() {
-        return new TokenPosition(currentToken, nextToken, previousTokenLine, previousTokenEndOffset, lexer.saveState());
+        return new TokenPosition(currentToken, nextToken, previousTokenLine, previousTokenEndOffset, lexer,
+                lexer.saveState());
     }
 
     void setStrictMode(boolean strict) {
@@ -230,7 +257,12 @@ final class TokenCursor {
     }
 
     JSSyntaxErrorException unexpectedToken() {
-        return new JSSyntaxErrorException("Unexpected token '" + currentToken.value() + "'");
+        return unexpectedToken(currentToken);
+    }
+
+    /** The SyntaxError V8 raises for {@code token}, which need not be the current one. */
+    JSSyntaxErrorException unexpectedToken(Token token) {
+        return new JSSyntaxErrorException(describeUnexpectedToken.apply(token));
     }
 
     static boolean isASIToken(TokenType type) {
@@ -241,6 +273,7 @@ final class TokenCursor {
             default -> false;
         };
     }
-    record TokenPosition(Token current, Token next, int previousLine, int previousEnd, LexerState lexerState) {
+    record TokenPosition(Token current, Token next, int previousLine, int previousEnd, Lexer lexer,
+            LexerState lexerState) {
     }
 }

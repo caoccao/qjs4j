@@ -450,6 +450,8 @@ public final class JSGlobalObject {
         functionPrototype.delete(PropertyKey.PROTOTYPE);
 
         IntrinsicFunctions.FUNCTION_PROTOTYPE.install(functionPrototype);
+        markCallerTransparent(functionPrototype, "apply");
+        markCallerTransparent(functionPrototype, "call");
 
         String restrictedFunctionPropertyMessage = "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
 
@@ -588,9 +590,10 @@ public final class JSGlobalObject {
         // Capture the realm context so that eval code runs in the correct realm
         // even when called cross-realm (e.g., other.eval('code')).
         final JSContext realmContext = context;
-        globalObject.defineProperty(PropertyKey.fromString("eval"),
-                new JSNativeFunction(context, "eval", 1,
-                        (callerContext, thisArg, args) -> GlobalFunction.eval(realmContext, callerContext, args)),
+        JSNativeFunction evalFunction = new JSNativeFunction(context, "eval", 1,
+                (callerContext, thisArg, args) -> GlobalFunction.eval(realmContext, callerContext, args));
+        evalFunction.markCallerTransparent();
+        globalObject.defineProperty(PropertyKey.fromString("eval"), evalFunction,
                 PropertyDescriptor.DataState.ConfigurableWritable);
         IntrinsicFunctions.GLOBAL_OBJECT.install(globalObject);
 
@@ -975,6 +978,7 @@ public final class JSGlobalObject {
     private void initializeReflectObject() {
         JSObject reflect = context.createJSObject();
         IntrinsicFunctions.REFLECT.install(reflect);
+        markCallerTransparent(reflect, "apply");
         defineToStringTag(reflect, "Reflect");
 
         defineBuiltin(globalObject, "Reflect", reflect);
@@ -1334,6 +1338,14 @@ public final class JSGlobalObject {
         }
         prototype.defineProperty(PropertyKey.CONSTRUCTOR, constructor,
                 PropertyDescriptor.DataState.ConfigurableWritable);
+    }
+
+    /**
+     * Mark a built-in that only forwards a call — Function.prototype.call and apply, Reflect.apply — so that the
+     * function it calls reports the script that called it as its legacy {@code caller}, as in V8.
+     */
+    private static void markCallerTransparent(JSObject holder, String name) {
+        ((JSNativeFunction) holder.get(PropertyKey.fromString(name))).markCallerTransparent();
     }
 
     public record EvalOverlaySnapshot(Map<String, JSValue> values, Set<String> absentKeys) {

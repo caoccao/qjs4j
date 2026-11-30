@@ -43,7 +43,7 @@ final class OrdinaryFunctionCompiler {
         Set<String> enclosingParameterScopeFunctionNames = FunctionExpressionCompiler
                 .inheritParameterScopeFunctionNameCapture(compilerContext, functionContext);
         FunctionExpressionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
-                node.getBody(), node.getFunctionParams().hasNonSimpleParameters());
+                functionContext.mayContainDirectEval, node.getFunctionParams());
 
         // Check for "use strict" directive early and update strict mode
         // This ensures nested functions inherit the correct strict mode

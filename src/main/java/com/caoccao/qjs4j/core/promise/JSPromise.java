@@ -381,9 +381,10 @@ public final class JSPromise extends JSObject {
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        // Promise requires an executor function
+        // Promise requires an executor function, which V8 calls the resolver.
         if (args.length == 0 || !JSTypeChecking.isCallable(args[0])) {
-            return context.throwTypeError("Promise constructor requires an executor function");
+            return context.throwTypeError("Promise resolver "
+                    + JSCall.describeValue(JSValue.argumentOrUndefined(args, 0)) + " is not a function");
         }
         JSValue executor = args[0];
         // Create Promise object
@@ -419,6 +420,33 @@ public final class JSPromise extends JSObject {
         }
         context.transferPrototype(jsPromise, NAME);
         return jsPromise;
+    }
+
+    /**
+     * PromiseResolve(%Promise%, value), the step {@code await} and the async iteration operations take: the value
+     * itself when it is a promise whose {@code constructor} is the realm's intrinsic {@code %Promise%}, and otherwise a
+     * new promise resolved with it. A promise subclass, or a promise from another realm, is therefore adopted through
+     * its own observable {@code then}, in a later job.
+     *
+     * @param context
+     *            the context
+     * @param value
+     *            the value to await
+     * @return the promise to wait on, or null with the exception pending when reading {@code constructor} threw
+     */
+    public static JSPromise promiseResolve(JSContext context, JSValue value) {
+        if (value instanceof JSPromise promise) {
+            JSValue constructor = promise.get(PropertyKey.CONSTRUCTOR);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            if (constructor == context.getIntrinsicPromiseConstructor()) {
+                return promise;
+            }
+        }
+        JSPromise resolved = context.createJSPromise();
+        resolved.resolve(context, value);
+        return resolved;
     }
 
     private static void rejectReactionTarget(ReactionRecord reaction, JSValue reason) {

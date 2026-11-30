@@ -82,21 +82,8 @@ final class ReturnStatementCompiler {
         }
         int returnValueIndex = compilerContext.storeTemporary("#return_value_");
 
-        UsingScopeCompiler.emitUsingDisposalsForScopeDepthGreaterThan(compilerContext, 0);
-
-        // Execute active finally blocks via GOSUB before returning.
-        // Walk from innermost to outermost finally context.
-        TryStatementCompiler.emitActiveFinallyGosubs(compilerContext);
-
-        if (compilerContext.finallySubroutineDepth > 0) {
-            // Return from a finally subroutine must discard the caller completion value
-            // and GOSUB return address after nested finally chains are processed.
-            compilerContext.emitter.emitDrops(2);
-        }
-
-        if (compilerContext.loopManager.hasActiveIteratorLoops()) {
-            IteratorCompiler.emitIteratorCloseForLoopsUntil(compilerContext, null);
-        }
+        // Dispose resources, run finally blocks and close loop iterators, innermost first in the order they nest.
+        UnwindCompiler.emitUnwind(compilerContext, 0, null);
 
         compilerContext.emitter.emitGetLocal(returnValueIndex);
         // Emit RETURN_ASYNC for async functions, RETURN for sync functions

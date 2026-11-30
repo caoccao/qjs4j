@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.ReclamationCheck;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSException;
@@ -184,12 +185,8 @@ public class ClosureVarRefLifetimeTest extends BaseJavetTest {
         // The second call reuses the operand-stack slot the first one popped the array from, so afterwards only the
         // first call's frame could still reach it.
         context.eval("var kept = make(holder); holder = null; make({ big: [0] }); 0");
-        for (int attempt = 0; attempt < 20 && !big.refersTo(null); attempt++) {
-            System.gc();
-            Thread.sleep(10);
-        }
-        assertThat(big.refersTo(null)).as("the uncaptured array outlived its frame").isTrue();
         assertThat(context.eval("kept()").toString()).isEqualTo("1000");
+        assertThat(ReclamationCheck.isReclaimed(big)).as("the uncaptured array outlived its frame").isTrue();
         Reference.reachabilityFence(closure);
     }
 

@@ -132,7 +132,7 @@ final class ClassParser extends GrammarProduction {
             return parseMethodOrField(parseClassElementName(), isStatic, true, true, methodStartLocation);
         }
 
-        if (tokens.identifier("accessor")) {
+        if (parserContext.decoratorsEnabled && tokens.identifier("accessor")) {
             TokenType nextType = tokens.next().type();
             boolean hasNoLineTerminatorAfterAccessor = tokens.next().line() == tokens.current().line();
             if (hasNoLineTerminatorAfterAccessor && nextType != TokenType.LPAREN && nextType != TokenType.ASSIGN
@@ -267,6 +267,10 @@ final class ClassParser extends GrammarProduction {
     }
 
     void parseDecoratorList() {
+        if (!parserContext.decoratorsEnabled) {
+            // V8 has no decorators: `@` is no token there at all.
+            throw new JSSyntaxErrorException("Invalid or unexpected token");
+        }
         while (tokens.consumeIf(TokenType.AT)) {
             if (tokens.consumeIf(TokenType.LPAREN)) {
                 boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;

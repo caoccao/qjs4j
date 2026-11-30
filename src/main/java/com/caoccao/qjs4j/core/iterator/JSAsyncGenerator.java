@@ -81,8 +81,12 @@ public final class JSAsyncGenerator extends JSObject {
                 } else if (request.kind() == AsyncGeneratorRequestKind.THROW) {
                     request.promise().reject(request.value());
                 } else {
-                    request.promise().fulfill(JSIteratorHelper.createResult(context, JSUndefined.INSTANCE, true));
+                    request.promise().resolve(context,
+                            JSIteratorHelper.createResult(context, JSUndefined.INSTANCE, true));
                 }
+            }
+            if (current == null && state == AsyncGeneratorState.DRAINING_QUEUE) {
+                state = AsyncGeneratorState.COMPLETED;
             }
         } finally {
             advancing = false;
@@ -96,17 +100,8 @@ public final class JSAsyncGenerator extends JSObject {
     private void awaitReturn(AsyncGeneratorRequest request) {
         state = AsyncGeneratorState.AWAITING_RETURN;
         current = request;
-        JSValue value = request.value();
-        JSPromise awaited;
-        if (value instanceof JSPromise promise) {
-            // PromiseResolve(%Promise%, value) reads the constructor.
-            promise.get(PropertyKey.CONSTRUCTOR);
-            awaited = promise;
-        } else {
-            awaited = context.createJSPromise();
-            awaited.resolve(context, value);
-        }
-        if (context.hasPendingException()) {
+        JSPromise awaited = JSPromise.promiseResolve(context, request.value());
+        if (awaited == null) {
             finishReturn(request, context.takeExecutionException(), false);
             return;
         }
@@ -132,16 +127,23 @@ public final class JSAsyncGenerator extends JSObject {
             return;
         }
         current = null;
-        state = isDone(result) ? AsyncGeneratorState.COMPLETED : AsyncGeneratorState.SUSPENDED_YIELD;
-        request.promise().fulfill(result);
+        // AsyncGeneratorCompleteStep resolves the request's promise, which reads the result's `then`, inherited ones
+        // included; a getter can run script. A request it makes is queued behind this one: the generator is still
+        // executing at a yield, and draining its queue after a return.
+        boolean done = isDone(result);
+        state = done ? AsyncGeneratorState.DRAINING_QUEUE : AsyncGeneratorState.EXECUTING;
+        request.promise().resolve(context, result);
+        if (!done) {
+            state = AsyncGeneratorState.SUSPENDED_YIELD;
+        }
         advance();
     }
 
     private void finishReturn(AsyncGeneratorRequest request, JSValue value, boolean fulfilled) {
-        state = AsyncGeneratorState.COMPLETED;
+        state = AsyncGeneratorState.DRAINING_QUEUE;
         current = null;
         if (fulfilled) {
-            request.promise().fulfill(JSIteratorHelper.createResult(context, value, true));
+            request.promise().resolve(context, JSIteratorHelper.createResult(context, value, true));
         } else {
             request.promise().reject(value);
         }
@@ -165,7 +167,7 @@ public final class JSAsyncGenerator extends JSObject {
     public JSPromise next(JSValue value) {
         JSPromise promise = context.createJSPromise();
         if (state == AsyncGeneratorState.COMPLETED) {
-            promise.fulfill(JSIteratorHelper.createResult(context, JSUndefined.INSTANCE, true));
+            promise.resolve(context, JSIteratorHelper.createResult(context, JSUndefined.INSTANCE, true));
             return promise;
         }
         submit(new AsyncGeneratorRequest(AsyncGeneratorRequestKind.NEXT, value, promise));
@@ -184,7 +186,7 @@ public final class JSAsyncGenerator extends JSObject {
             return;
         }
         current = null;
-        state = AsyncGeneratorState.COMPLETED;
+        state = AsyncGeneratorState.DRAINING_QUEUE;
         request.promise().reject(reason);
         advance();
     }
@@ -292,7 +294,21 @@ public final class JSAsyncGenerator extends JSObject {
                 return promise;
             }
             if (requestKind == AsyncGeneratorRequestKind.RETURN) {
-                return JSAsyncIterator.createIteratorResultPromise(context, inputValue, true);
+                // A return at a yield awaits its value first (AsyncGeneratorUnwrapYieldResumption), as a bytecode
+                // generator's does: the request finishes with what the value settles to, or rejects with its reason.
+                JSPromise step = context.createJSPromise();
+                JSPromise awaited = JSPromise.promiseResolve(context, inputValue);
+                if (awaited == null) {
+                    step.reject(context.takeExecutionException());
+                } else {
+                    awaited.observe(context,
+                            new JSNativeFunction(context, "onReturnFulfilled", 1, (ctx, receiver, args) -> {
+                                step.fulfill(JSIteratorHelper.createResult(context,
+                                        JSValue.argumentOrUndefined(args, 0), true));
+                                return JSUndefined.INSTANCE;
+                            }), step.rejectHandler(context, "onReturnRejected"));
+                }
+                return step;
             }
             return yielder.yieldNext(inputValue);
         }, context);
@@ -354,6 +370,11 @@ public final class JSAsyncGenerator extends JSObject {
         AWAITING_RETURN,
         /** Generator has completed */
         COMPLETED,
+        /**
+         * Completed, and settling the requests queued while it ran: a request made meanwhile, by a getter a settlement
+         * runs, is queued behind them.
+         */
+        DRAINING_QUEUE,
         /** Currently executing */
         EXECUTING,
         /** Created but not started */

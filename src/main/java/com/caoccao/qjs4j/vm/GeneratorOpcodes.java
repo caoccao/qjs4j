@@ -72,21 +72,13 @@ final class GeneratorOpcodes {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue value = operandStack.pop();
 
-        // If the value is already a promise, preserve PromiseResolve observability by
-        // accessing `constructor` first (may throw), then use the promise directly.
-        // Otherwise, wrap it via Promise.resolve() which handles thenables.
-        JSPromise promise;
-        if (value instanceof JSPromise promiseValue) {
-            promiseValue.get(PropertyKey.CONSTRUCTOR);
-            if (vm.context.hasPendingException()) {
-                vm.pendingException = vm.context.getPendingException();
-                executionContext.finishStackOpcode(op);
-                return;
-            }
-            promise = promiseValue;
-        } else {
-            promise = vm.context.createJSPromise();
-            promise.resolve(vm.context, value);
+        // PromiseResolve(%Promise%, value): reading `constructor` can throw, and only a promise of the intrinsic
+        // %Promise% is waited on as it is; anything else, a promise subclass included, is adopted through its `then`.
+        JSPromise promise = JSPromise.promiseResolve(vm.context, value);
+        if (promise == null) {
+            vm.pendingException = vm.context.getPendingException();
+            executionContext.finishStackOpcode(op);
+            return;
         }
 
         // Per ES2024 spec (25.5.5.3 Await), await always takes exactly 1 microtask tick.
@@ -209,7 +201,7 @@ final class GeneratorOpcodes {
                 // Call Symbol.iterator to get the iterator
                 JSValue iterator = JSCall.call(vm.context, iteratorMethod, iterable);
                 if (!(iterator instanceof JSObject iteratorObject)) {
-                    executionContext.raiseTypeError("Iterator method must return an object");
+                    executionContext.raiseTypeError("Result of the Symbol.iterator method is not an object");
                     return;
                 }
                 iteratorObj = iteratorObject;
@@ -305,7 +297,7 @@ final class GeneratorOpcodes {
         }
         VirtualMachine vm = execution.virtualMachine;
         if (!JSTypeChecking.isCallable(next)) {
-            execution.raiseTypeError("Iterator must have a next method");
+            execution.raiseTypeError(JSCall.describeNonCallable(next) + " is not a function");
             return false;
         }
         JSValue argument = JSUndefined.INSTANCE;

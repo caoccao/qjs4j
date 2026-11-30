@@ -69,6 +69,7 @@ final class RealmIntrinsics {
     private JSObject cachedErrorConstructor;
     // Cached Object.prototype for fast internal object creation
     private JSObject cachedObjectPrototype;
+    private JSObject cachedPromiseConstructor;
     private JSObject cachedPromisePrototype;
     private JSObject cachedRegExpConstructor;
     private JSObject cachedRegExpPrototype;
@@ -127,7 +128,9 @@ final class RealmIntrinsics {
     void cacheFromGlobalObject(JSObject globalObject) {
         cachedObjectPrototype = prototypeOrDefault(globalObject.get(JSObject.NAME), cachedObjectPrototype);
         cachedDatePrototype = prototypeOrDefault(globalObject.get(JSDate.NAME), cachedDatePrototype);
-        cachedPromisePrototype = prototypeOrDefault(globalObject.get(JSPromise.NAME), cachedPromisePrototype);
+        // Installed by the engine itself before this runs.
+        cachedPromiseConstructor = (JSObject) globalObject.get(JSPromise.NAME);
+        cachedPromisePrototype = prototypeOrDefault(cachedPromiseConstructor, cachedPromisePrototype);
         // Installed by the engine itself before this runs.
         cachedErrorConstructor = (JSObject) globalObject.get(JSError.NAME);
         JSValue regExpCtor = globalObject.get(JSRegExp.NAME);
@@ -199,6 +202,10 @@ final class RealmIntrinsics {
      */
     JSObject getCachedErrorConstructor() {
         return cachedErrorConstructor;
+    }
+
+    JSObject getCachedPromiseConstructor() {
+        return cachedPromiseConstructor;
     }
 
     JSObject getCachedPromisePrototype() {
@@ -447,6 +454,7 @@ final class RealmIntrinsics {
         cachedDatePrototype = null;
         cachedErrorConstructor = null;
         cachedObjectPrototype = null;
+        cachedPromiseConstructor = null;
         cachedPromisePrototype = null;
         cachedRegExpConstructor = null;
         cachedRegExpPrototype = null;

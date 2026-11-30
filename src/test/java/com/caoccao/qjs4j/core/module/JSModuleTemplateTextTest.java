@@ -100,6 +100,93 @@ public class JSModuleTemplateTextTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAByteOrderMarkEndsAWord() throws IOException {
+        // U+FEFF is white space, so `return` before it still precedes a regular expression and the backtick in it
+        // opens no template, and the flags of one end at it.
+        Files.writeString(moduleDirectory.resolve("dep.mjs"), "export const n = 42;");
+        assertModuleWithJavet("""
+                const r = function () { return\uFEFF/`/g; };
+                import { n } from './dep.mjs';
+                const t = `t`;
+                globalThis.read = () => [n, r().source, t].join();
+                """, "read()");
+        assertModuleWithJavet("""
+                const z = /x/g\uFEFF/ 1;
+                import { n } from './dep.mjs';
+                globalThis.read = () => [z, n, `w`].join();
+                """, "read()");
+    }
+
+    @Test
+    public void testALineSeparatorEndsACommentBeforeAnImport() throws IOException {
+        // U+2028 and U+2029 end a line comment, as CR and LF do, and a block comment containing one leaves the
+        // import after it on the same line of code.
+        Files.writeString(moduleDirectory.resolve("dep.mjs"), "export const n = 42;");
+        for (String terminator : new String[]{"\u2028", "\u2029", "\r"}) {
+            assertModuleWithJavet("const x = 0; // comment" + terminator + "import { n } from './dep.mjs';\n"
+                    + "globalThis.read = () => String(n + x);\n", "read()");
+            assertModuleWithJavet("const x = 0; /* a" + terminator + "b */ import { n } from './dep.mjs';\n"
+                    + "globalThis.read = () => String(n + x);\n", "read()");
+        }
+    }
+
+    @Test
+    public void testAStatementAfterAControlHeaderOrABlockCanStartWithARegularExpression() throws IOException {
+        // The `)` of an `if`, `while` or `for` header and the `}` of a block end no expression, so the slash after
+        // one starts a regular expression and the backtick inside it opens no template.
+        Files.writeString(moduleDirectory.resolve("dep.mjs"), "export const n = 42;");
+        assertModuleWithJavet("""
+                if (true) /[`]/.test('x');
+                import { n } from './dep.mjs';
+                globalThis.read = () => String(n);
+                """, "read()");
+        assertModuleWithJavet("""
+                while (false) /[`]/.test('x');
+                for (const k of []) /[`]/g;
+                for await (const k of []) /[`]/g;
+                import { n } from './dep.mjs';
+                globalThis.read = () => String(n);
+                """, "read()");
+        assertModuleWithJavet("""
+                { }
+                /[`]/.test('x');
+                function f() {}
+                /[`]/.test('x');
+                class C {}
+                /[`]/.test('x');
+                import { n } from './dep.mjs';
+                globalThis.read = () => String(n);
+                """, "read()");
+        // A call's `)` and an object literal's `}` end an expression: the slash after one divides.
+        assertModuleWithJavet("""
+                const t = (8) / 2 + `/`.length;
+                const v = {} / 2 + `/`.length;
+                import { n } from './dep.mjs';
+                globalThis.read = () => [n, t, v].join();
+                """, "read()");
+    }
+
+    @Test
+    public void testMaskingKeepsLineTerminatorsAndJudgesEachClosingBracket() {
+        // Every line terminator survives masking and ends a line comment.
+        assertThat(ModuleSourceScan.maskModuleComments("a // b\u2028c /* d\u2029e */ f"))
+                .isEqualTo("a     \u2028c     \u2029     f");
+        // After a control header's `)` and a block's `}`, a slash starts a regular expression and keeps its text.
+        for (String statement : new String[]{"if (a) ", "while (a) ", "for (;;) ", "for await (x of y) ", "with (o) ",
+                "{} ", "if (a) {} else {} ", "do {} while (a) ", "class A {} ", "function f(a) {} ", "l: {} ",
+                "{ l: {} ", "x => {}\n", "{ {} ", "{} {} "}) {
+            assertThat(ModuleSourceScan.maskModuleComments(statement + "/`/g; `t`")).as(statement)
+                    .isEqualTo(statement + "/`/g; ` `");
+        }
+        // After a call's `)`, an object literal's `}` or an unmatched bracket, a slash divides.
+        for (String expression : new String[]{"f(a) ", "x.if (a) ", "await (a) ", "if x, (a) ", "x = {} ", "return {} ",
+                "x = { a: {} ", ") ", "`${ {} ", "`${ c ? 1 : {} ", "a\u00A0", "a\uFEFF"}) {
+            String masked = ModuleSourceScan.maskModuleComments(expression + "/ `t`.length / 2");
+            assertThat(masked).as(expression).endsWith("/ ` `.length / 2");
+        }
+    }
+
+    @Test
     public void testMaskingKeepsOffsetsAndScansSubstitutionsAsCode() {
         String source = "a`x\nimport y from 'z';${ {k: `in${1}`}.k }w` /* c */ b // d\n`\\``'q`'\"r`\"";
         String masked = ModuleSourceScan.maskModuleComments(source);

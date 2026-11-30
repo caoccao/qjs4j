@@ -37,16 +37,29 @@ public class TemporalBoundaryParityTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCalendarUnitsRelativeToAPlainDate() {
+        assertStringWithJavet(
+                """
+                        [Temporal.Duration.compare({ months: 1 }, { days: 30 }, { relativeTo: '2024-02-01' }),
+                          Temporal.Duration.compare({ weeks: 1, hours: 1 }, { days: 7 }, { relativeTo: Temporal.PlainDate.from('2024-01-01') }),
+                          Temporal.Duration.from({ days: 1 }).total({ unit: 'hours', relativeTo: '2024-03-30' })].join()""");
+    }
+
+    @Test
     public void testCalendarUnitsRelativeToARepeatedHour() {
-        // Adding days lands in the repeated hour. Where the reference offset is the earlier one, it and the
-        // "compatible" disambiguation pick the same instant. (Where it is the later one, qjs4j keeps it and V8 does
-        // not; test262 intl402/Temporal/Duration/compare/relativeto-sub-minute-offset.js relies on the offset.)
+        // Adding days lands in the repeated hour, which "compatible" resolves to its earlier occurrence whatever the
+        // reference's own offset: compare agrees with total. A duration with no days adds to the reference instant
+        // itself, which keeps an inexact offset such as Niue's -11:19:40 (test262
+        // intl402/Temporal/Duration/compare/relativeto-sub-minute-offset.js).
         assertStringWithJavet(
                 """
                         [Temporal.Duration.from({ days: 1 }).total({ unit: 'hours', relativeTo: '2024-10-26T02:30:00+02:00[Europe/Berlin]' }),
                           Temporal.Duration.from({ days: -1 }).total({ unit: 'hours', relativeTo: '2024-10-28T02:30:00+01:00[Europe/Berlin]' }),
                           Temporal.Duration.from({ weeks: 1 }).total({ unit: 'hours', relativeTo: '2024-10-20T02:30:00+02:00[Europe/Berlin]' }),
-                          Temporal.Duration.compare({ days: 1 }, { hours: 24 }, { relativeTo: '2024-10-26T02:30:00+02:00[Europe/Berlin]' })].join()""");
+                          Temporal.Duration.compare({ days: 1 }, { hours: 24 }, { relativeTo: '2024-10-26T02:30:00+02:00[Europe/Berlin]' }),
+                          Temporal.Duration.compare({ days: -1 }, { hours: -24 }, { relativeTo: '2024-10-28T02:30:00+01:00[Europe/Berlin]' }),
+                          Temporal.Duration.compare({ days: -1 }, { hours: -25 }, { relativeTo: '2024-10-28T02:30:00+01:00[Europe/Berlin]' }),
+                          Temporal.Duration.compare({ hours: 24 }, { days: 1 }, { relativeTo: '1952-10-15T23:59:59-11:19:40[Pacific/Niue]' })].join()""");
     }
 
     @Test

@@ -209,12 +209,11 @@ public final class DatePrototype {
                     int magnitude = Math.abs(timezoneOffset);
                     appendPadded(builder, magnitude / 60, 2);
                     appendPadded(builder, magnitude % 60, 2);
-                    if (part == PART_ALL) {
-                        JSStackFrame frame = context.getCurrentStackFrame();
-                        boolean useLongName = frame != null && !"<eval>".equals(frame.filename());
-                        builder.append(" (").append(JSDate.getTimezoneName((long) date.getTimeValue(), useLongName))
-                                .append(')');
-                    }
+                    // The zone's name follows the offset in toTimeString() as in toString(), as V8 prints it.
+                    JSStackFrame frame = context.getCurrentStackFrame();
+                    boolean useLongName = frame != null && !"<eval>".equals(frame.filename());
+                    builder.append(" (").append(JSDate.getTimezoneName((long) date.getTimeValue(), useLongName))
+                            .append(')');
                 }
                 case FORMAT_ISO -> {
                     builder.append('.');
@@ -272,7 +271,7 @@ public final class DatePrototype {
         if (Double.isNaN(value)) {
             return JSNumber.of(Double.NaN);
         }
-        return JSNumber.of(JSDate.getTimezoneOffset((long) JSDate.trunc(value)));
+        return JSNumber.of(JSDate.getTimezoneOffsetMinutes((long) JSDate.trunc(value)));
     }
 
     public static JSValue getUTCDate(JSContext context, JSValue thisArg, JSValue[] args) {

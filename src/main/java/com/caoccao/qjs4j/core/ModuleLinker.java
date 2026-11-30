@@ -111,7 +111,7 @@ final class ModuleLinker {
         if (tokens == null) {
             return null;
         }
-        return new ModuleRequestReader(tokens, sourceCode).read();
+        return new ModuleRequestReader(tokens).read();
     }
 
     private JSDynamicImportModule loadReExportTarget(JSDynamicImportModule module,

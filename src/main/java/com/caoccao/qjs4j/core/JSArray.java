@@ -245,9 +245,9 @@ public final class JSArray extends JSObject {
         int sourceStart = (int) start;
         int elementCount = (int) count;
         ensureDenseCapacity(elementCount);
-        for (int chunkStart = 0; chunkStart < elementCount; chunkStart += INTERRUPT_POLL_ELEMENTS) {
+        for (int chunkStart = 0, chunkEnd; chunkStart < elementCount; chunkStart = chunkEnd) {
             context.getVirtualMachine().checkExecutionInterrupt();
-            int chunkEnd = Math.min(elementCount, chunkStart + INTERRUPT_POLL_ELEMENTS);
+            chunkEnd = pollChunkEnd(chunkStart, elementCount);
             for (int i = chunkStart; i < chunkEnd; i++) {
                 JSValue value = source.denseValue(sourceStart + i);
                 if (value != null) {
@@ -1534,9 +1534,6 @@ public final class JSArray extends JSObject {
         return true;
     }
 
-    /**
-     * Update the length property value.
-     */
     private void updateLengthProperty() {
         int offset = shape.getPropertyOffset(PropertyKey.LENGTH);
         if (offset >= 0) {
@@ -1560,18 +1557,23 @@ public final class JSArray extends JSObject {
         if (length != expectedLength || !hasFastElements()) {
             return false;
         }
-        for (int chunkStart = 0; chunkStart < sorted.length; chunkStart += INTERRUPT_POLL_ELEMENTS) {
+        for (int chunkStart = 0, chunkEnd; chunkStart < sorted.length; chunkStart = chunkEnd) {
             context.getVirtualMachine().checkExecutionInterrupt();
-            int chunkEnd = Math.min(sorted.length, chunkStart + INTERRUPT_POLL_ELEMENTS);
+            chunkEnd = pollChunkEnd(chunkStart, sorted.length);
             for (int i = chunkStart; i < chunkEnd; i++) {
                 setDenseValue(i, sorted[i]);
             }
         }
-        int index = sorted.length;
-        for (int i = 0; i < undefinedCount; i++) {
-            setDenseValue(index++, JSUndefined.INSTANCE);
+        // The undefined suffix is polled as well: it is the whole write-back when every element is undefined.
+        int undefinedEnd = sorted.length + undefinedCount;
+        for (int chunkStart = sorted.length, chunkEnd; chunkStart < undefinedEnd; chunkStart = chunkEnd) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            chunkEnd = pollChunkEnd(chunkStart, undefinedEnd);
+            for (int i = chunkStart; i < chunkEnd; i++) {
+                setDenseValue(i, JSUndefined.INSTANCE);
+            }
         }
-        clearDense(index, (int) length);
+        clearDense(undefinedEnd, (int) length);
         return true;
     }
 
@@ -1602,6 +1604,25 @@ public final class JSArray extends JSObject {
         }
 
         return array;
+    }
+
+    /**
+     * Update the length property value.
+     */
+    /**
+     * The end of the chunk a dense loop handles from {@code start} before it polls again:
+     * {@link #INTERRUPT_POLL_ELEMENTS} on, but never past {@code end}. Computed as a distance, so a chunk that starts
+     * within one interval of {@link Integer#MAX_VALUE} does not wrap negative, as
+     * {@code start + INTERRUPT_POLL_ELEMENTS} would.
+     *
+     * @param start
+     *            the chunk's first index
+     * @param end
+     *            the loop's end, exclusive, not below {@code start}
+     * @return the chunk's end, exclusive
+     */
+    static int pollChunkEnd(int start, int end) {
+        return start + Math.min(INTERRUPT_POLL_ELEMENTS, end - start);
     }
 
     /**

@@ -26,6 +26,7 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.*;
 
@@ -52,7 +53,11 @@ final class CompilerContext {
     final BytecodeEmitter emitter;
     boolean evalMode;
     int evalReturnLocalIndex;
-    int finallySubroutineDepth;
+    /**
+     * The {@link UnwindOrder} ordinals of the {@code finally} bodies being compiled, innermost first; each runs as a
+     * subroutine above its completion value and return address.
+     */
+    final Deque<Integer> finallySubroutineOrdinals;
     boolean hasEnclosingArgumentsBinding;
     boolean inClassBody;
     boolean inClassFieldInitializer;
@@ -117,13 +122,16 @@ final class CompilerContext {
      * 15.10.2 HasCallInTailPosition): its frame must survive for the catch handler to run.
      */
     int tryBlockDepth;
+    /** The order in which this function's unwind boundaries are entered. */
+    final UnwindOrder unwindOrder;
     boolean useExistingBindingInParentScopes;
     CompilerScope varDeclarationScopeOverride;
     boolean varInGlobalProgram;
     final WithObjectManager withObjectManager;
 
     CompilerContext(boolean inheritedStrictMode, CaptureResolver parentCaptureResolver, JSContext context) {
-        this.scopeManager = new ScopeManager();
+        this.unwindOrder = new UnwindOrder();
+        this.scopeManager = new ScopeManager(unwindOrder);
 
         this.activeFinallyHandlers = new ArrayDeque<>();
         this.annexBFunctionNames = new HashSet<>();
@@ -133,13 +141,13 @@ final class CompilerContext {
         this.emitter = new BytecodeEmitter();
         this.evalMode = false;
         this.evalReturnLocalIndex = -1;
-        this.finallySubroutineDepth = 0;
+        this.finallySubroutineOrdinals = new ArrayDeque<>();
         this.inGlobalScope = false;
         this.isGlobalProgram = false;
         this.isInArrowFunction = false;
         this.isInAsyncFunction = false;
         this.isLastInProgram = false;
-        this.loopManager = new LoopManager();
+        this.loopManager = new LoopManager(unwindOrder);
         this.nonDeletableGlobalBindings = new HashSet<>();
         this.optionalChainJumps = null;
         this.optionalChainLink = null;
@@ -266,8 +274,22 @@ final class CompilerContext {
         inferredClassName = frame.inferredClassName();
     }
 
+    /**
+     * The symbol of a private name some enclosing class declares.
+     *
+     * @throws JSSyntaxErrorException
+     *             V8's early error, when none does: the script does not run at all, whether the name is read, written,
+     *             updated or tested with {@code in}
+     */
     JSSymbol privateSymbol(PrivateIdentifier identifier) {
-        return privateSymbols == null ? null : privateSymbols.get(identifier.getName());
+        JSSymbol symbol = Objects.requireNonNullElse(privateSymbols, Map.<String, JSSymbol>of())
+                .get(identifier.getName());
+        if (symbol == null) {
+            throw new JSSyntaxErrorException(
+                    "Private field '#" + identifier.getName() + "' must be declared in an enclosing class",
+                    identifier.getLocation());
+        }
+        return symbol;
     }
 
     void pushState() {

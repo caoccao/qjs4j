@@ -20,7 +20,6 @@ import com.caoccao.qjs4j.compilation.ast.Identifier;
 import com.caoccao.qjs4j.compilation.ast.MemberExpression;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.Opcode;
 
@@ -71,13 +70,7 @@ final class MemberExpressionCompiler {
     }
 
     static void emitPrivateSymbol(CompilerContext compilerContext, PrivateIdentifier privateIdentifier) {
-        JSSymbol symbol = compilerContext.privateSymbol(privateIdentifier);
-        if (symbol == null) {
-            throw new JSCompilerException("undefined private field '#" + privateIdentifier.getName() + "'",
-                    privateIdentifier);
-        }
-
-        compilerContext.emitter.emitPushConstant(symbol);
+        compilerContext.emitter.emitPushConstant(compilerContext.privateSymbol(privateIdentifier));
     }
 
     /** A method call keeps the receiver below its function on the operand stack. */
@@ -95,12 +88,7 @@ final class MemberExpressionCompiler {
                 compilerContext.compileExpression(memberExpr.getProperty());
                 read = Opcode.GET_ARRAY_EL;
             } else {
-                PrivateIdentifier id = (PrivateIdentifier) memberExpr.getProperty();
-                JSSymbol symbol = compilerContext.privateSymbol(id);
-                if (symbol == null) {
-                    throw new JSSyntaxErrorException("Unexpected private field", id.getLocation());
-                }
-                emitter.emitPushConstant(symbol);
+                emitter.emitPushConstant(compilerContext.privateSymbol((PrivateIdentifier) memberExpr.getProperty()));
                 read = Opcode.GET_PRIVATE_FIELD;
             }
             if (!keepReceiver) {
@@ -121,7 +109,7 @@ final class MemberExpressionCompiler {
         } else if (memberExpr.getProperty() instanceof Identifier propId) {
             compilerContext.emitter.emitPushConstant(new JSString(propId.getName()));
         } else if (memberExpr.getProperty() instanceof PrivateIdentifier privateIdentifier) {
-            throw new JSCompilerException("super private fields are not supported", privateIdentifier);
+            throw new JSSyntaxErrorException("Unexpected private field", privateIdentifier.getLocation());
         } else {
             compilerContext.compileExpression(memberExpr.getProperty());
         }

@@ -130,6 +130,9 @@ public final class Compiler {
         if (classFieldEval) {
             parser.setClassFieldEval(true);
         }
+        if (context != null && context.getRuntime().getOptions().isDecoratorsEnabled()) {
+            parser.setDecoratorsEnabled(true);
+        }
         try {
             return parser.parse();
         } catch (StackOverflowError e) {

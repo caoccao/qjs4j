@@ -359,8 +359,18 @@ final class CallOpcodes {
             // eval, or an embedder's function named "eval", is an ordinary call.
             if (directEvalSyntax && nativeFunc == context.getIntrinsicGlobal(JSKeyword.EVAL)) {
                 result = JSGlobalObject.GlobalFunction.eval(context, context, args, true);
-            } else {
+            } else if (nativeFunc.isCallerTransparent()) {
                 result = nativeFunc.call(context, receiver, args);
+            } else {
+                // Script a native function calls back into is entered through it: its frames record that, for the
+                // legacy `caller` accessor.
+                StackFrame savedNativeCallFrame = virtualMachine.nativeCallFrame;
+                virtualMachine.nativeCallFrame = virtualMachine.currentFrame;
+                try {
+                    result = nativeFunc.call(context, receiver, args);
+                } finally {
+                    virtualMachine.nativeCallFrame = savedNativeCallFrame;
+                }
             }
             return callResult(virtualMachine, result);
         } catch (JSException e) {

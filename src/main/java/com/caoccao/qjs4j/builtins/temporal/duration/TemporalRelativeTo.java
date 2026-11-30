@@ -397,10 +397,15 @@ record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger
             LocalDate start = LocalDate.of(date.year(), date.month(), date.day());
             LocalDate end = start.plusYears(durationRecord.years()).plusMonths(durationRecord.months())
                     .plusWeeks(durationRecord.weeks()).plusDays(durationRecord.days());
-            if (zoned) {
+            if (zoned && !durationRecord.hasAnyDateUnits()) {
+                // AddZonedDateTime with no date part adds the time to the reference instant itself.
+                calendarNanoseconds = BigInteger.ZERO;
+            } else if (zoned) {
+                // The intermediate wall time is resolved as "compatible", the earlier occurrence in a repeated hour:
+                // the reference's own offset belongs to the reference instant, not to the date the days lead to.
                 IsoDate endDate = new IsoDate(end.getYear(), end.getMonthValue(), end.getDayOfMonth());
                 BigInteger endEpoch = endDate.atTime(relativeToReference.relativeTime())
-                        .toEpochNs(relativeToReference.timeZoneId(), "compatible", relativeToReference.offsetSeconds());
+                        .toEpochNs(relativeToReference.timeZoneId(), "compatible");
                 calendarNanoseconds = endEpoch.subtract(relativeToReference.epochNanoseconds());
             } else {
                 calendarNanoseconds = BigInteger.valueOf(ChronoUnit.DAYS.between(start, end))

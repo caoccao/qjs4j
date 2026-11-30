@@ -32,17 +32,19 @@ final class CompilerScope {
     private int nextLocalIndex;
     private final int scopeDepth;
     private final Set<String> simpleCatchParams = new HashSet<>();
+    /**
+     * Where the scope's own unwind boundary is among the function's; see {@link UnwindOrder}. It is the scope's entry,
+     * or later for a loop scope whose resources are per iteration, inside the loop.
+     */
+    private int unwindOrdinal;
     private int usingCatchJumpPosition = -1;
     private boolean usingStackAsync;
     private Integer usingStackLocalIndex;
 
-    CompilerScope() {
-        this(0, 0);
-    }
-
-    CompilerScope(int baseIndex, int scopeDepth) {
+    CompilerScope(int baseIndex, int scopeDepth, int unwindOrdinal) {
         this.nextLocalIndex = baseIndex;
         this.scopeDepth = scopeDepth;
+        this.unwindOrdinal = unwindOrdinal;
         this.usingStackAsync = false;
         this.usingStackLocalIndex = null;
     }
@@ -107,6 +109,10 @@ final class CompilerScope {
         return scopeDepth;
     }
 
+    int getUnwindOrdinal() {
+        return unwindOrdinal;
+    }
+
     int getUsingCatchJumpPosition() {
         return usingCatchJumpPosition;
     }
@@ -155,6 +161,10 @@ final class CompilerScope {
 
     void setLocalCount(int count) {
         this.nextLocalIndex = count;
+    }
+
+    void setUnwindOrdinal(int unwindOrdinal) {
+        this.unwindOrdinal = unwindOrdinal;
     }
 
     void setUsingCatchJumpPosition(int position) {

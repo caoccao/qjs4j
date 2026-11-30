@@ -87,6 +87,10 @@ public class JSRuntimeOptions {
      * running.
      */
     protected AtomicsObject atomicsObject;
+    /**
+     * Whether the TC39 decorators proposal's syntax is accepted. See {@link #setDecoratorsEnabled(boolean)}.
+     */
+    protected boolean decoratorsEnabled;
     protected int maxCallDepth;
     protected long maxDataBlockBytes;
     protected int maxOperandStackSize;
@@ -101,6 +105,7 @@ public class JSRuntimeOptions {
     protected boolean temporalEnabled;
 
     public JSRuntimeOptions() {
+        decoratorsEnabled = false;
         maxCallDepth = DEFAULT_MAX_CALL_DEPTH;
         maxDataBlockBytes = DEFAULT_MAX_DATA_BLOCK_BYTES;
         maxOperandStackSize = DEFAULT_MAX_OPERAND_STACK_SIZE;
@@ -214,6 +219,16 @@ public class JSRuntimeOptions {
     }
 
     /**
+     * Whether the TC39 decorators proposal's syntax is accepted.
+     *
+     * @return true when {@code @decorator} and {@code accessor} class elements parse; false (the default) when they are
+     *         syntax errors, as in V8
+     */
+    public boolean isDecoratorsEnabled() {
+        return decoratorsEnabled;
+    }
+
+    /**
      * Whether strict-mode calls in tail position replace the caller's frame.
      *
      * @return true when proper tail calls are compiled; false (the default) when every call keeps its caller's frame
@@ -246,6 +261,22 @@ public class JSRuntimeOptions {
      */
     public JSRuntimeOptions setAtomicsObject(AtomicsObject atomicsObject) {
         this.atomicsObject = Objects.requireNonNull(atomicsObject);
+        return this;
+    }
+
+    /**
+     * Accept the syntax of the TC39 decorators proposal: {@code @decorator} before a class or a class element, and
+     * {@code accessor} fields. Off by default: V8 accepts neither, so {@code class A { accessor x }} is a
+     * {@code SyntaxError} and {@code accessor} stays an ordinary element name. Decorators are parsed but not applied;
+     * an {@code accessor} field is a getter and setter over a private slot. Test262's {@code decorators} tests turn
+     * this on.
+     *
+     * @param decoratorsEnabled
+     *            true to accept the proposal's syntax
+     * @return this
+     */
+    public JSRuntimeOptions setDecoratorsEnabled(boolean decoratorsEnabled) {
+        this.decoratorsEnabled = decoratorsEnabled;
         return this;
     }
 

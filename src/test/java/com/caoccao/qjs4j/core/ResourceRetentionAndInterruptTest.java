@@ -1,6 +1,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.ReclamationCheck;
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.core.collection.JSMap;
 import com.caoccao.qjs4j.core.collection.JSSet;
@@ -27,13 +28,9 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
 
     @Test
     void capturedStackCyclesAreNotRootedByContext() throws InterruptedException {
-        WeakReference<JSObject> reference = captureCycle();
-        for (int i = 0; i < 100 && reference.get() != null; i++) {
-            System.gc();
-            Thread.sleep(10);
-        }
-        assertThat(reference.get()).isNull();
         assertStringWithJavet("(()=>{const o={};Error.captureStackTrace(o);o.stack=o;return String(o.stack===o)})()");
+        WeakReference<JSObject> reference = captureCycle();
+        assertThat(ReclamationCheck.isReclaimed(reference)).as("the context retained a captured stack cycle").isTrue();
     }
 
     @Test
@@ -70,6 +67,9 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
             assertThatThrownBy(() -> copy.defineDenseElementsFrom(strings, 0, 200_000))
                     .isInstanceOf(JSTerminationException.class);
             assertThatThrownBy(() -> reversed.writeSortedDense(200_000, sorted, 0))
+                    .isInstanceOf(JSTerminationException.class);
+            // All undefined: the suffix is the whole write-back, and it polls too.
+            assertThatThrownBy(() -> reversed.writeSortedDense(200_000, new JSValue[0], 200_000))
                     .isInstanceOf(JSTerminationException.class);
             assertThatThrownBy(() -> callBuiltin(ArrayPrototype::reverse, reversed))
                     .isInstanceOf(JSTerminationException.class);
@@ -183,5 +183,15 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
         // Cached records hold offsets and word classification, never copied segment strings.
         assertThat(ranges.get(0).getClass().getRecordComponents())
                 .allSatisfy(component -> assertThat(component.getType()).isNotEqualTo(String.class));
+    }
+
+    @Test
+    public void testDenseChunkBoundsDoNotOverflowNearTheMaximumCapacity() {
+        // 32,767 chunks of 65,536 reach 2,147,418,112; adding one more interval would wrap an int negative.
+        int start = 2_147_418_112;
+        assertThat(JSArray.pollChunkEnd(start, Integer.MAX_VALUE - 8)).isEqualTo(Integer.MAX_VALUE - 8);
+        assertThat(JSArray.pollChunkEnd(start - 65_536, Integer.MAX_VALUE - 8)).isEqualTo(start);
+        assertThat(JSArray.pollChunkEnd(0, 10)).isEqualTo(10);
+        assertThat(JSArray.pollChunkEnd(0, 200_000)).isEqualTo(65_536);
     }
 }

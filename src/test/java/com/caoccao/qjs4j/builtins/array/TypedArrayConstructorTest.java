@@ -135,6 +135,15 @@ public class TypedArrayConstructorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testFromAcceptsACallableProxyAsTheMapper() {
+        // Anything that is not callable is named as V8 names a value it cannot call.
+        assertStringWithJavet("Uint8Array.from([1, 2], new Proxy(x => x * 2, {})).join()",
+                "Float64Array.from({ length: 2, 0: 1 }, new Proxy(function (x) { return this.k + (x || 0); }, {}), { k: 5 }).join()");
+        assertErrorWithJavet("Uint8Array.from([1], 5)", "Uint8Array.from([1], {})", "Uint8Array.from([1], null)",
+                "Uint8Array.from([1], 'f')");
+    }
+
+    @Test
     public void testFromOfAndSpecies() {
         assertStringWithJavet("Uint8Array.of(1, 2, 3).toString()", "Uint8Array.from([1, 2, 3]).toString()",
                 "Uint8Array.from([1, 2, 3], x => x + 1).toString()",

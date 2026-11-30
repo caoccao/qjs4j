@@ -264,6 +264,7 @@ public final class Lexer {
         position = startPos;
         line = startLine;
         column = startColumn;
+        lookahead = null;
         Token regexToken = scanRegex(startPos, startLine, startColumn);
         lastTokenType = regexToken.type();
         return regexToken;

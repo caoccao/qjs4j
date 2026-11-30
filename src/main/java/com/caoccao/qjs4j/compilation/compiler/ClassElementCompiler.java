@@ -104,6 +104,11 @@ final class ClassElementCompiler {
 
         // Enter function scope and add parameters as locals
         functionContext.enterFunctionScope(functionExpression.isAsync(), functionExpression.isGenerator());
+        // A method, as a function does, captures what a direct eval in it can name.
+        FunctionExpressionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
+                compilerContext.mayContainDirectEval
+                        && compilerContext.mayContainDirectEvalCall(functionExpression.getLocation()),
+                functionExpression.getFunctionParams());
 
         // Force-capture the class inner name binding so eval() inside
         // constructor/method body can resolve it at runtime.

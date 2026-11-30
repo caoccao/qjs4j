@@ -93,7 +93,7 @@ final class Test262Agent implements AutoCloseable {
         List<JSRuntime> agentRealmRuntimes = new ArrayList<>();
         try (JSRuntime agentRuntime = new JSRuntime(new JSRuntimeOptions()
                 .setAtomicsObject(host.getSharedAtomicsObject()).setModuleLoader(new JSFileSystemModuleLoader())
-                .setProperTailCalls(true).setTemporalEnabled(true));
+                .setDecoratorsEnabled(true).setProperTailCalls(true).setTemporalEnabled(true));
                 JSContext agentContext = agentRuntime.createContext()) {
             runtime = agentRuntime;
             test262Executor.install262Object(agentContext, agentRealmRuntimes, host, this);

@@ -161,6 +161,9 @@ final class UsingScopeCompiler {
         emitCurrentScopeUsingDisposal(compilerContext);
         int end = emitter.emitJump(Opcode.GOTO);
         emitter.patchJumpToHere(handler);
+        // A generator's return() unwinds through this handler, as through a finally block, so the scope's resources
+        // are disposed on a return completion too. (Marked once patched: patching rewrites the operand.)
+        emitter.markCatchAsFinally(handler);
         emitScopeUsingDisposalWithException(compilerContext, compilerContext.scopeManager.currentScope());
         emitter.patchJumpToHere(end);
     }

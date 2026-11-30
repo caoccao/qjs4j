@@ -20,7 +20,6 @@ import com.caoccao.qjs4j.core.iterator.AsyncGeneratorExecution;
 import com.caoccao.qjs4j.core.iterator.JSGenerator;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.vm.Bytecode;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
@@ -637,17 +636,22 @@ public final class JSBytecodeFunction extends JSFunction {
                 if (thisFrame == null) {
                     return JSNull.INSTANCE;
                 }
+                // A function a native one called, [1].map(f) or Reflect.apply(f), has no caller, as in V8: the frame
+                // below it belongs to the code that called the native function.
+                boolean enteredThroughNative = thisFrame.isEnteredThroughNative();
                 StackFrame callerFrame = thisFrame.getCaller();
                 while (callerFrame != null && shouldSkipLegacyCallerFrame(callerFrame)) {
+                    enteredThroughNative |= callerFrame.isEnteredThroughNative();
                     callerFrame = callerFrame.getCaller();
                 }
-                if (callerFrame == null || callerFrame.getCaller() == null) {
+                // Script and eval code were skipped above, so the frame left is a function's, one the host may have
+                // called itself: V8 reports it all the same.
+                if (enteredThroughNative || callerFrame == null) {
                     return JSNull.INSTANCE;
                 }
                 // A sloppy function, arrow or method is reported, as in V8; a strict function never is, and neither is
-                // a generator or an async function (test262 staging/sm/Function/function-caller-restrictions.js).
-                // Native functions leave no frame here (native eval's is skipped above): every caller frame is a
-                // script function's.
+                // a generator or an async function: Test262's staging/sm/Function/function-caller-restrictions.js
+                // requires null there, where V8 reports the generator or the async function.
                 JSBytecodeFunction callerFunction = (JSBytecodeFunction) callerFrame.getFunction();
                 if (callerFunction.isStrict() || callerFunction.isGenerator() || callerFunction.isAsync()) {
                     return JSNull.INSTANCE;
@@ -912,21 +916,10 @@ public final class JSBytecodeFunction extends JSFunction {
                     return;
                 }
                 outerPromise.resolve(context, result);
-            } catch (Exception e) {
-                if (e instanceof JSVirtualMachineException vmException) {
-                    if (outerPromise.rejectPendingException(context)) {
-                        return;
-                    }
-                    JSValue reason = vmException.getThrownValue();
-                    if (reason != null) {
-                        outerPromise.reject(reason);
-                        return;
-                    }
-                }
-                String errorMessage = e.getMessage() != null ? e.getMessage() : e.toString();
-                JSObject errorObj = context.createJSObject();
-                errorObj.set(PropertyKey.MESSAGE, new JSString(errorMessage));
-                outerPromise.reject(errorObj);
+            } catch (RuntimeException e) {
+                // Resolving the outer promise can run a native `then` getter after the body has returned. Only a
+                // JavaScript completion rejects it; an engine invariant failure or a host termination propagates.
+                outerPromise.reject(context.takeRejectionReason(e));
             }
         }
     }

@@ -256,10 +256,11 @@ public class Test262Executor {
         // any one of the runtimes that share it: the main runtime would otherwise close it —
         // cancelling every agent's wait — while the agents were still being shut down below.
         AtomicsObject clusterAtomics = new AtomicsObject();
-        // Proper tail calls are off by default, as in V8; the tail-call-optimization tests require them.
-        try (JSRuntime runtime = new JSRuntime(
-                new JSRuntimeOptions().setAtomicsObject(clusterAtomics).setModuleLoader(new JSFileSystemModuleLoader())
-                        .setProperTailCalls(true).setShadowRealmEnabled(true).setTemporalEnabled(true))) {
+        // Proper tail calls and decorators are off by default, as in V8; the tail-call-optimization and decorators
+        // tests require them.
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setAtomicsObject(clusterAtomics)
+                .setModuleLoader(new JSFileSystemModuleLoader()).setDecoratorsEnabled(true).setProperTailCalls(true)
+                .setShadowRealmEnabled(true).setTemporalEnabled(true))) {
             try (JSContext context = runtime.createContext()) {
                 agentHost.setSharedAtomicsObject(clusterAtomics);
                 context.setWaitable(!test.hasFlag("CanBlockIsFalse"));
@@ -540,8 +541,8 @@ public class Test262Executor {
      */
     public long prewarm() {
         long startTime = System.currentTimeMillis();
-        try (JSRuntime runtime = new JSRuntime(
-                new JSRuntimeOptions().setProperTailCalls(true).setShadowRealmEnabled(true).setTemporalEnabled(true));
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setDecoratorsEnabled(true)
+                .setProperTailCalls(true).setShadowRealmEnabled(true).setTemporalEnabled(true));
                 JSContext context = runtime.createContext()) {
             context.clearAllPendingExceptions();
         } catch (Exception ignored) {

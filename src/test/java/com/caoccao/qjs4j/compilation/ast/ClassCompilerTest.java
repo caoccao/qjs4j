@@ -480,13 +480,13 @@ public class ClassCompilerTest extends BaseJavetTest {
 
     @Test
     public void testClassWithPrivateInOperatorUndefinedPrivateFieldThrows() {
-        assertThatThrownBy(() -> resetContext().eval("""
+        assertErrorWithJavet("""
                 class C {
                     #x = 1;
                     has(obj) {
                         return #y in obj;
                     }
-                }""")).isInstanceOf(JSException.class).hasMessageContaining("undefined private field '#y'");
+                }""");
     }
 
     @Test
@@ -877,9 +877,26 @@ public class ClassCompilerTest extends BaseJavetTest {
     }
 
     @Test
+    public void testPrivateFieldUpdates() {
+        // A postfix update evaluates to the old value, a prefix one to the new, on instance and static fields; a
+        // compound or logical assignment to the new.
+        assertStringWithJavet(
+                """
+                        class A {
+                          #x = 1; static #s = 10; #y = 1n;
+                          m() { const a = this.#x++; const b = ++this.#x; const c = this.#x--; const d = --this.#x; return [a, b, c, d, this.#x].join(); }
+                          s() { return [A.#s++, A.#s, ++A.#s, A.#s--].join(); }
+                          n() { return [this.#y++, this.#y].join(); }
+                          loop() { let t = 0; for (this.#x = 0; this.#x < 3; this.#x++) t += this.#x; return t; }
+                          c() { const r = [this.#x = 1, this.#x += 2, this.#x **= 2, this.#x ||= 5, this.#x &&= 7, this.#x ??= 8]; return r.join(); }
+                        }
+                        const a = new A();
+                        [a.m(), a.s(), a.n(), a.loop(), a.c()].join(' | ')""");
+    }
+
+    @Test
     public void testPrivateInOperatorOutsideClassThrows() {
-        assertThatThrownBy(() -> resetContext().eval("#x in ({})")).isInstanceOf(JSException.class)
-                .hasMessageContaining("undefined private field '#x'");
+        assertErrorWithJavet("#x in ({})");
     }
 
     @Test

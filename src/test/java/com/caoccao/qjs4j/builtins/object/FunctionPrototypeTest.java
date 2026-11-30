@@ -208,10 +208,50 @@ public class FunctionPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCallerIsTheFunctionTheHostCalled() throws Exception {
+        String code = """
+                function look() { return String(look.caller && look.caller.name); }
+                function outer() { return look(); }""";
+        v8Runtime.getExecutor(code).executeVoid();
+        String expected = v8Runtime.getGlobalObject().invokeString("outer");
+        context.eval(code);
+        JSFunction outer = (JSFunction) context.getGlobalObject().get("outer");
+        assertThat(outer.call(context, JSUndefined.INSTANCE).toString()).isEqualTo(expected).isEqualTo("outer");
+    }
+
+    @Test
     public void testCallerOfAFunctionCalledByAJobIsNull() {
         assertStringWithJavet("""
                 var callee = new Function('return String(arguments.callee.caller)');
                 Promise.resolve().then(callee)""");
+    }
+
+    @Test
+    public void testCallerOfAFunctionTheHostCallsIsNull() {
+        JSFunction look = (JSFunction) context.eval("(function look() { return String(look.caller); })");
+        assertThat(look.call(context, JSUndefined.INSTANCE).toString()).isEqualTo("null");
+    }
+
+    @Test
+    public void testCallerThroughANativeFunction() {
+        // A native function is the caller's boundary, [1].map(f) included, but the built-ins that only forward a call
+        // — call, apply, Reflect.apply, an indirect eval — are not; as in V8.
+        assertStringWithJavet("""
+                function look() { return look.caller ? look.caller.name : 'null'; }
+                function nativeCaller() { return [1].map(look)[0]; }
+                function direct() { return look(); }
+                function viaApply() { return Reflect.apply(look, undefined, []); }
+                function viaCall() { return look.call(); }
+                function viaFunctionApply() { return look.apply(); }
+                function viaBind() { return look.bind()(); }
+                function viaGetter() { const o = { get x() { return look(); } }; return o.x; }
+                function viaEval() { return eval('look()'); }
+                function viaIndirect() { return (0, eval)('look()'); }
+                function viaArrow() { return (() => look())(); }
+                function viaNested() { return [1].map(() => look())[0]; }
+                function viaSort() { let r; [2, 1].sort(() => { r = look(); return 0; }); return r; }
+                [nativeCaller(), direct(), viaApply(), viaCall(), viaFunctionApply(), viaBind(), viaGetter(), viaEval(),
+                  viaIndirect(), viaArrow(), viaNested(), viaSort(), [1].map(look)[0]].join()""");
     }
 
     @Test

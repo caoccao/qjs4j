@@ -56,6 +56,39 @@ public class EarlyErrorParityTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDiagnosticsNameTheOffendingToken() {
+        // An escape in a reserved word is reported where the grammar needs the keyword; a token the grammar did not
+        // expect is named the way V8 names it, and so is the end of the input.
+        assertErrorWithJavet("0 \\u0069n {}", "1 \\u0069nstanceof Object", "class B \\u0065xtends Object {}",
+                "for (var x \\u0069n {}) ;", "do ; \\u0077hile (0)", "switch (1) { \\u0063ase 1: }",
+                "async \\u0066unction f(){}", "for (var x \\u006ff []) ;", "function f(){new.\\u0074arget}",
+                "function f(){ new.t\\u0061rget }", "function* g(){var yield}", "function* g(){let yield}",
+                "function* g(){ var {yield} = {} }", "async () => 1 => 2", "a => 1 => 2", "a + b => 1", "(a)(b) => 1",
+                "(a + b) => 1", "for x", "if x", "while x", "with x", "function f x", "({ get x {} })",
+                "({ set x {} })", "({ get x( {} })", "x = {} /x/", "x = {} /", "x = (", "class A { m(", "var", "var 1",
+                "var {a b} = {}", "x = `${", "x = `${a", "class A{m(){return this.#bad}}", "this.#bad",
+                "class A{ #a; m(){ return this.#b } }", "class A{m(){ return #bad in this }}",
+                "class A { m() { this.#u = 1; } }", "class A { m() { this.#u += 1; } }",
+                "class A { m() { this.#u ??= 1; } }", "class A { m() { this.#u++; } }",
+                "class A { m() { [this.#u] = [1]; } }", "class A { m() { return this?.#u; } }",
+                "class A { m() { this.#u(); } }", "class A { m() { for (this.#v of []) ; } }",
+                "class A { static m() { return super.#x; } }", "'use strict'; function f(a, a) {}",
+                "function f(a, [a]) {}", "(a, a) => 1", "x = #y", "x = `${1 2}`", "x = 1 \"\\u0061\"", "0 \\u0065num",
+                "0 \\u0079ield", "for (using of of []) ;", "var { 'a' } = {}", "let { [k] } = {}",
+                "function f({ 1 }) {}", "var { 'a', b } = {}", "var { 'a' = 1 } = {}", "var { 'a' b } = {}",
+                "var a \\u0062");
+        assertErrorWithJavet("'use strict'; 0 \\u0079ield");
+        assertIntegerWithJavet("""
+                var using = 1;
+                using
+                x = 2;
+                x + using""");
+        // The forms these are close to still parse.
+        assertStringWithJavet("String(async () => 1)", "String(a => b => 1)",
+                "typeof function* g() { var x = yield; }");
+    }
+
+    @Test
     public void testDotsTemplatesAndRestElements() {
         // Two dots are two DOT tokens, a template substitution needs an expression, and a rest element in an
         // assignment pattern cannot be followed by a comma.
@@ -75,6 +108,15 @@ public class EarlyErrorParityTest extends BaseJavetTest {
                 "const async = (a, b) => a + b; String(async(1, 2))", """
                         class A { async = 1; static async; 'async'() {} }
                         [new A().async, Object.hasOwn(A, 'async')].join()""");
+    }
+
+    @Test
+    public void testModuleDiagnosticsNameTheOffendingToken() {
+        moduleMode = true;
+        assertErrorWithJavet("import a \\u0066rom 'x'", "import * \\u0061s ns from 'x'",
+                "import { a \\u0061s b } from 'x'", "const a = 1; export { a \\u0061s b }",
+                "export * \\u0061s x from 'y'", "import a from 'x' 1", "import { a from 'x'", "import a fro 'x'",
+                "import a \\u0066ro 'x'");
     }
 
     @Test

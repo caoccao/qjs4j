@@ -153,6 +153,26 @@ public class LiteralTest extends BaseJavetTest {
     }
 
     @Test
+    public void testRegExpLiteralAfterAControlHeaderOrABlock() {
+        // The lexer reads the slash after `)` or `}` as division and the parser rescans it as a regular expression;
+        // the text after the slash is not lexed as code before that, so a backtick or quote in it is no error.
+        assertIntegerWithJavet("""
+                if (true) /`/.test("x");
+                {} /`/.test("x");
+                function g() {}
+                /'/g;
+                while (false) /"/;
+                42""", """
+                label: /`/;
+                for (const x of []) /`/g;
+                43""");
+        assertBooleanWithJavet("""
+                let r;
+                if (true) r = /`/;
+                r.source === '`'""");
+    }
+
+    @Test
     public void testRegExpLiteralUsesIntrinsicPrototype() {
         assertBooleanWithJavet("""
                 var intrinsicRegExp = RegExp;
@@ -219,7 +239,9 @@ public class LiteralTest extends BaseJavetTest {
         // ES2024 12.7.1: Keywords with Unicode escapes are identifiers, not keywords.
         // \u0061sync = async, \u0066or = for, \u0069f = if, \u0072eturn = return
         assertErrorWithJavet("\\u0061sync function f(){}", "\\u0066or (;;) {}", "\\u0069f (true) {}",
-                "\\u0077hile (false) {}", "\\u0072eturn", "\\u0074hrow 1");
+                "\\u0077hile (false) {}", "\\u0072eturn", "\\u0074hrow 1", "\\u0077ith ({}) {}", "\\u0077ith");
+        // As a property name it is only a name.
+        assertIntegerWithJavet("var o = { \\u0077ith: 1 }; o.with + o.\\u0077ith");
     }
 
     @Test

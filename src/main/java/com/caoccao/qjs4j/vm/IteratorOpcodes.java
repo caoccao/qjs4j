@@ -143,10 +143,8 @@ final class IteratorOpcodes {
         JSStackValue catchOffset = operandStack.popStackValue();
         JSValue nextMethod = operandStack.peek(0);
         JSValue iterator = operandStack.peek(1);
-        if (!(nextMethod instanceof JSFunction nextFunc)) {
-            throw new JSVirtualMachineException("Next method must be a function");
-        }
-        JSValue result = nextFunc.call(executionContext.virtualMachine.context, iterator);
+        // GetIterator does not check `next`; calling it does, a callable proxy included.
+        JSValue result = JSCall.call(executionContext.virtualMachine.context, nextMethod, iterator);
         operandStack.pushStackValue(catchOffset);
         operandStack.push(result);
         executionContext.finishStackOpcode(op);
@@ -245,15 +243,10 @@ final class IteratorOpcodes {
         } else if (!iteratorAlreadyDone) {
             // Call iterator.next()
             if (!JSTypeChecking.isCallable(nextMethod)) {
-                String actualType = nextMethodStackValue == null
-                        ? "null"
-                        : nextMethodStackValue.getClass().getSimpleName();
-                String iterType = iteratorStackValue == null ? "null" : iteratorStackValue.getClass().getSimpleName();
                 restoreForOfStateWithoutIteratorCloseMarker(executionContext, preservedMarkers, preservedMarkerCount,
                         depth);
                 vm.pendingException = vm.context
-                        .throwTypeError("Next method must be a function in FOR_OF_NEXT (nextMethod=" + actualType
-                                + ", iterator=" + iterType + ")");
+                        .throwTypeError(JSCall.describeNonCallable(nextMethod) + " is not a function");
                 executionContext.finishStackOpcode(nextPc);
                 return;
             }
@@ -474,7 +467,7 @@ final class IteratorOpcodes {
         JSValue nextMethodValue = (JSValue) stack[sp - 3];
         JSValue iteratorValue = (JSValue) stack[sp - 4];
         if (!JSTypeChecking.isCallable(nextMethodValue)) {
-            executionContext.raiseTypeError("iterator next is not a function");
+            executionContext.raiseTypeError(JSCall.describeNonCallable(nextMethodValue) + " is not a function");
             return;
         }
         JSValue nextResult = JSCall.call(executionContext.virtualMachine.context, nextMethodValue, iteratorValue,
@@ -537,17 +530,15 @@ final class IteratorOpcodes {
             return;
         }
         if (!(result instanceof JSObject iterator)) {
-            vm.pendingException = context
-                    .throwTypeError(async ? "iterator must return an object" : "Iterator method must return an object");
+            vm.pendingException = context.throwTypeError("Result of the "
+                    + (syncMethod ? "Symbol.iterator" : "Symbol.asyncIterator") + " method is not an object");
             return;
         }
 
+        // GetIterator reads `next` without checking it: a method that is not callable fails when it is called, with
+        // V8's "number 1 is not a function".
         JSValue next = iterator.get(PropertyKey.NEXT);
         if (execution.capturePendingException()) {
-            return;
-        }
-        if (async && !JSTypeChecking.isCallable(next)) {
-            vm.pendingException = context.throwTypeError("iterator must have a next method");
             return;
         }
         if (async && syncMethod) {

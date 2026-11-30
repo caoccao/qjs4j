@@ -154,6 +154,55 @@ public class AsyncGeneratorMicrotaskOrderTest extends BaseJavetTest {
     }
 
     @Test
+    public void requestPromisesAreResolvedThroughTheResultsThen() {
+        // AsyncGeneratorCompleteStep resolves the request's promise with the iterator result, so a `then` the result
+        // inherits decides it: for a yield, a return, a request on a completed generator and one drained after it.
+        assertStringWithJavet(
+                """
+                        (async () => {
+                          const g = (async function* () { yield 1; })();
+                          const g2 = (async function* () { yield 1; })();
+                          await g2.next();
+                          Object.defineProperty(Object.prototype, 'then', { configurable: true,
+                            get() {
+                              if (Object.hasOwn(this, 'done')) return resolve => resolve(this.value === undefined ? 'u' : this.value);
+                            } });
+                          try {
+                            const queued = [g.next(), g.next(), g.next()];
+                            return [...(await Promise.all(queued)), await g.return(5), await g2.return(6), await g2.next(),
+                              await (async function* () { return 9; })().next()].join();
+                          } finally { delete Object.prototype.then; }
+                        })()""");
+    }
+
+    @Test
+    public void requestsAGetterMakesAreQueuedBehindTheRequestBeingSettled() {
+        // A request made while a settlement reads `then` is queued: at a yield the generator is still executing, and
+        // after it completes it is draining its queue. V8 instead settles such a request inside the getter, before the
+        // one being settled; the specification and these assertions keep queue order.
+        context.eval("""
+                var log = [];
+                var g = (async function* () { log.push('body'); yield 1; })();
+                var once = true;
+                Object.defineProperty(Object.prototype, 'then', { configurable: true,
+                  get() {
+                    if (once && Object.hasOwn(this, 'done')) {
+                      once = false;
+                      log.push('getter ' + this.value);
+                      g.next().then(r => log.push('inner ' + r.done));
+                      g.return(4).then(r => log.push('return ' + r.value));
+                    }
+                    return undefined;
+                  } });
+                g.next().then(r => log.push('outer ' + r.value));
+                g.next().then(r => log.push('outerB ' + r.done));""");
+        context.processMicrotasks();
+        context.eval("delete Object.prototype.then");
+        assertThat(context.eval("log.join()").toString())
+                .isEqualTo("body,getter 1,outer 1,outerB true,inner true,return 4");
+    }
+
+    @Test
     void requestsOnUnstartedOrCompletedGeneratorsSettleWithoutRunningTheBody() {
         assertStringWithJavet("""
                 (async () => {

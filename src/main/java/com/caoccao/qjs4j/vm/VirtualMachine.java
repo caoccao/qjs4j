@@ -69,6 +69,8 @@ public final class VirtualMachine {
     JSValue generatorReturnValue; // The value of the return completion GENERATOR_RETURN_SIGNAL stands for
     int interruptCounter;
     JSValue lastConstructorThisArg; // Saved from frame before return for derived constructor check
+    /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
+    StackFrame nativeCallFrame;
     JSValue pendingException;
     final JSValue[] singleArgBuffer = new JSValue[1]; // Reusable 1-element args buffer
     final JSValue[] smallArgsBuffer = new JSValue[SMALL_ARGS_BUFFER_SIZE]; // Reusable small args buffer
@@ -702,6 +704,9 @@ public final class VirtualMachine {
                         ? generatorStateForExecution.getSuspendedFrame()
                         : new StackFrame(function, thisArg, args, argCount, currentFrame, newTarget, callerStackTop);
                 if (!resumeGeneratorExecution) {
+                    if (currentFrame != null && currentFrame == nativeCallFrame) {
+                        frame.markEnteredThroughNative();
+                    }
                     int currentFrameDepth;
                     if (currentFrame == null) {
                         currentFrameDepth = 0;
@@ -1518,6 +1523,18 @@ public final class VirtualMachine {
     }
 
     /**
+     * Whether a value is the marker a generator's {@code return()} unwinds the body with: a return completion that runs
+     * finally blocks and disposes resources on its way out, which is not an error.
+     *
+     * @param value
+     *            the value
+     * @return true for the marker
+     */
+    public static boolean isGeneratorReturnSignal(JSValue value) {
+        return value == GENERATOR_RETURN_SIGNAL;
+    }
+
+    /**
      * Resolve a local variable's declared name from the running function's bytecode.
      *
      * @param frame
@@ -1578,14 +1595,15 @@ public final class VirtualMachine {
         }
         return new JSString("[" + description + "]");
     }
+
     record NumericPair(JSValue left, JSValue right, boolean bigInt) {
     }
-
     enum PendingExceptionAction {
         CONTINUE,
         NONE,
         RETURN
     }
+
     /**
      * Tail call request used for trampoline-based tail call optimization.
      */

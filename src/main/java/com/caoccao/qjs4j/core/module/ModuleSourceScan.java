@@ -29,6 +29,8 @@ import java.util.*;
  * string.
  */
 public final class ModuleSourceScan {
+    /** Keywords whose parenthesized header is followed by a statement rather than ending an expression. */
+    private static final Set<String> CONTROL_HEADER_KEYWORDS = Set.of("for", "if", "while", "with");
     /** Keywords after which a slash starts a regular expression literal rather than a division. */
     private static final Set<String> KEYWORDS_BEFORE_EXPRESSION = Set.of("await", "case", "default", "delete", "do",
             "else", "in", "instanceof", "new", "of", "return", "throw", "typeof", "void", "yield");
@@ -189,6 +191,12 @@ public final class ModuleSourceScan {
         return prefix;
     }
 
+    /** Whether a line feed separates two consecutive tokens of {@link #sourceCode}. */
+    private boolean lineFeedBetween(Token before, Token after) {
+        int lineFeed = sourceCode.indexOf('\n', before.endOffset());
+        return lineFeed >= 0 && lineFeed < after.offset();
+    }
+
     /**
      * The zero-based indices of the lines that begin a top-level module declaration.
      * <p>
@@ -281,14 +289,16 @@ public final class ModuleSourceScan {
             hasExportDeclaration |= token.type() == TokenType.EXPORT;
             declarationOffsets.add(token.offset());
 
-            // A declaration that shares its line with earlier code needs a break in front of it.
-            if (index > 0 && tokens.get(index - 1).line() == token.line()) {
+            // A declaration that shares its line with earlier code needs a break in front of it. The transformer's
+            // lines end at a line feed, so that is what decides it: a token line also ends at a CR, U+2028 or U+2029,
+            // which can be inside a comment between the two tokens.
+            if (index > 0 && !lineFeedBetween(tokens.get(index - 1), token)) {
                 lineBreakOffsets.add(token.offset());
             }
             // And one behind it, when its end is identifiable and code follows on the same line.
             int endIndex = findModuleDeclarationEnd(tokens, index);
             if (endIndex >= 0 && endIndex + 1 < tokens.size()
-                    && tokens.get(endIndex + 1).line() == tokens.get(endIndex).line()) {
+                    && !lineFeedBetween(tokens.get(endIndex), tokens.get(endIndex + 1))) {
                 lineBreakOffsets.add(tokens.get(endIndex + 1).offset());
             }
         }
@@ -365,6 +375,20 @@ public final class ModuleSourceScan {
     }
 
     /**
+     * Whether a character continues a word: a Java identifier part other than U+FEFF, which Java ignores inside an
+     * identifier and ECMAScript reads as white space: {@code return}, U+FEFF and {@code /x/} are a keyword and a
+     * regular expression.
+     */
+    static boolean isIdentifierPart(char ch) {
+        return ch != '\uFEFF' && Character.isJavaIdentifierPart(ch);
+    }
+
+    /** Whether a character is one of ECMAScript's four line terminators. */
+    static boolean isLineTerminator(char ch) {
+        return ch == '\n' || ch == '\r' || ch == '\u2028' || ch == '\u2029';
+    }
+
+    /**
      * Whether a string token is the module specifier of a declaration rather than a module export name.
      * <p>
      * A specifier follows {@code from}, or the {@code import} keyword itself in {@code import 'spec'}. Treating any
@@ -428,29 +452,35 @@ public final class ModuleSourceScan {
     }
 
     /**
+     * The span one token occupies in the source it was read from: from its first character to just past its last, its
+     * quotes and escapes included, so {@code \u0061s} spans six characters although its value is two.
+     *
+     * @param tokens
+     *            the token list
+     * @param index
+     *            the index of the token
+     * @return the token's location
+     */
+    public static SourceLocation moduleTokenLocation(List<Token> tokens, int index) {
+        Token token = tokens.get(index);
+        return new SourceLocation(token.line(), token.column(), token.offset(), token.endOffset());
+    }
+
+    /**
      * The span one token occupies in the source it was read from.
-     * <p>
-     * A {@link Token} records where it starts but not where it ends, and its {@code value} is the decoded text, so it
-     * cannot be measured either — {@code as} is one character long as a value and six in the source. The end is
-     * therefore taken from the next token and walked back over whitespace, which is exact whenever the two are
-     * separated by nothing else.
      *
      * @param tokens
      *            the token list
      * @param index
      *            the index of the token
      * @param sourceCode
-     *            the source the tokens came from
+     *            unused: a token records its own end
      * @return the token's location
+     * @deprecated use {@link #moduleTokenLocation(List, int)}
      */
+    @Deprecated
     public static SourceLocation moduleTokenLocation(List<Token> tokens, int index, String sourceCode) {
-        Token token = tokens.get(index);
-        int endOffset = index + 1 < tokens.size() ? tokens.get(index + 1).offset() : sourceCode.length();
-        endOffset = Math.min(endOffset, sourceCode.length());
-        while (endOffset > token.offset() && Character.isWhitespace(sourceCode.charAt(endOffset - 1))) {
-            endOffset--;
-        }
-        return new SourceLocation(token.line(), token.column(), token.offset(), endOffset);
+        return moduleTokenLocation(tokens, index);
     }
 
     public static int nextModuleDeclaration(List<Token> tokens, int start) {
@@ -550,7 +580,7 @@ public final class ModuleSourceScan {
                 masked = source.toCharArray();
             }
             for (int i = from; i < to; i++) {
-                if (masked[i] != '\n' && masked[i] != '\r') {
+                if (!isLineTerminator(masked[i])) {
                     masked[i] = ' ';
                 }
             }
@@ -561,16 +591,27 @@ public final class ModuleSourceScan {
          * <p>
          * A regular expression literal is skipped with its contents kept, so a quote or backtick inside one does not
          * open a string or a template. Whether a slash starts one follows the code before it, as in the lexer: it does
-         * after an operator, an opening bracket or a keyword such as {@code return}, and is division after a value.
+         * after an operator, an opening bracket or a keyword such as {@code return}, and is division after a value. A
+         * closing bracket is a value only when it ends an expression: the {@code )} of an {@code if}, {@code while},
+         * {@code for} or {@code with} header and the {@code }} of a block are followed by a statement, which a regular
+         * expression can start, so each opening bracket records which kind it is.
          *
          * @return the index of the closing brace, or the length when the code runs to the end
          */
         private int maskCode(int start, boolean substitution) {
-            int depth = 0;
+            BitSet parenthesisIsControlHeader = new BitSet();
+            int parenthesisDepth = 0;
+            BitSet braceIsBlock = new BitSet();
+            int braceDepth = 0;
             boolean regexAllowed = true;
+            boolean controlKeyword = false;
+            boolean arrow = false;
+            String word = null;
             char previous = 0;
             for (int i = start; i < length; i++) {
                 char ch = source.charAt(i);
+                String currentWord = null;
+                boolean currentControlKeyword = false;
                 if (ch == '\'' || ch == '"') {
                     i = ModuleSourceText.skipQuotedText(source, i);
                     regexAllowed = false;
@@ -578,17 +619,33 @@ public final class ModuleSourceScan {
                     i = maskTemplate(i);
                     regexAllowed = false;
                 } else if (ch == '{') {
-                    depth++;
+                    boolean block;
+                    if (word != null) {
+                        // `class A {`, `else {`, `try {`; but `return {` and `typeof {` start an object literal.
+                        block = !KEYWORDS_BEFORE_EXPRESSION.contains(word) || "do".equals(word) || "else".equals(word);
+                    } else if (previous == 0) {
+                        block = !substitution;
+                    } else if (previous == ':') {
+                        // A label or a `case` in a block; a property value in an object literal.
+                        block = braceDepth == 0 ? !substitution : braceIsBlock.get(braceDepth - 1);
+                    } else {
+                        block = arrow || previous == ';' || previous == '{' || previous == '}' || previous == ')';
+                    }
+                    braceIsBlock.set(braceDepth++, block);
                     regexAllowed = true;
                 } else if (ch == '}') {
-                    if (depth == 0 && substitution) {
+                    if (braceDepth == 0 && substitution) {
                         return i;
                     }
-                    depth--;
-                    regexAllowed = false;
+                    regexAllowed = braceDepth == 0 || braceIsBlock.get(--braceDepth);
+                } else if (ch == '(') {
+                    parenthesisIsControlHeader.set(parenthesisDepth++, controlKeyword);
+                    regexAllowed = true;
+                } else if (ch == ')') {
+                    regexAllowed = parenthesisDepth > 0 && parenthesisIsControlHeader.get(--parenthesisDepth);
                 } else if (ch == '/' && i + 1 < length && source.charAt(i + 1) == '/') {
                     int end = i + 2;
-                    while (end < length && source.charAt(end) != '\n' && source.charAt(end) != '\r') {
+                    while (end < length && !isLineTerminator(source.charAt(end))) {
                         end++;
                     }
                     mask(i, end);
@@ -606,18 +663,25 @@ public final class ModuleSourceScan {
                         i = end - 1;
                     }
                     regexAllowed = end < 0;
-                } else if (Character.isWhitespace(ch)) {
+                } else if (Character.isWhitespace(ch) || ch == '\u00A0' || ch == '\uFEFF') {
                     continue;
                 } else if (Character.isJavaIdentifierPart(ch)) {
                     int end = i + 1;
-                    while (end < length && Character.isJavaIdentifierPart(source.charAt(end))) {
+                    while (end < length && isIdentifierPart(source.charAt(end))) {
                         end++;
                     }
-                    regexAllowed = previous != '.' && KEYWORDS_BEFORE_EXPRESSION.contains(source.substring(i, end));
+                    currentWord = source.substring(i, end);
+                    boolean propertyName = previous == '.';
+                    regexAllowed = !propertyName && KEYWORDS_BEFORE_EXPRESSION.contains(currentWord);
+                    currentControlKeyword = !propertyName && (CONTROL_HEADER_KEYWORDS.contains(currentWord)
+                            || (controlKeyword && "await".equals(currentWord)));
                     i = end - 1;
                 } else {
-                    regexAllowed = ch != ')' && ch != ']';
+                    regexAllowed = ch != ']';
                 }
+                arrow = ch == '>' && previous == '=';
+                controlKeyword = currentControlKeyword;
+                word = currentWord;
                 previous = ch;
             }
             return length;
@@ -656,7 +720,7 @@ public final class ModuleSourceScan {
             boolean inClass = false;
             for (int i = start + 1; i < length; i++) {
                 char ch = source.charAt(i);
-                if (ch == '\n' || ch == '\r' || ch == '\u2028' || ch == '\u2029') {
+                if (isLineTerminator(ch)) {
                     return -1;
                 }
                 if (ch == '\\') {
@@ -667,7 +731,7 @@ public final class ModuleSourceScan {
                     inClass = false;
                 } else if (ch == '/' && !inClass) {
                     int end = i + 1;
-                    while (end < length && Character.isJavaIdentifierPart(source.charAt(end))) {
+                    while (end < length && isIdentifierPart(source.charAt(end))) {
                         end++;
                     }
                     return end;

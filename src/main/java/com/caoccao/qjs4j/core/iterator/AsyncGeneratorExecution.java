@@ -89,15 +89,8 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
                 // awaited first, so finally blocks run, or the delegate's return() is called, after the await; a
                 // rejection, or a constructor getter that throws, resumes with a throw completion instead. A request
                 // resumed from an await carries its pending record and is not awaited again.
-                JSPromise awaited;
-                if (value instanceof JSPromise input) {
-                    input.get(PropertyKey.CONSTRUCTOR);
-                    awaited = input;
-                } else {
-                    awaited = context.createJSPromise();
-                    awaited.resolve(context, value);
-                }
-                if (context.hasPendingException()) {
+                JSPromise awaited = JSPromise.promiseResolve(context, value);
+                if (awaited == null) {
                     value = context.takeExecutionException();
                     resumeKind = AsyncGeneratorRequestKind.THROW;
                 } else {

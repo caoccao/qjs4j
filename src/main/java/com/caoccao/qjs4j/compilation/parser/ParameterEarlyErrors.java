@@ -42,7 +42,7 @@ final class ParameterEarlyErrors {
 
     private static void requireNewName(Set<String> names, String name) {
         if (!names.add(name)) {
-            throw new JSSyntaxErrorException("duplicate argument name not allowed in this context");
+            throw new JSSyntaxErrorException("Duplicate parameter name not allowed in this context");
         }
     }
 

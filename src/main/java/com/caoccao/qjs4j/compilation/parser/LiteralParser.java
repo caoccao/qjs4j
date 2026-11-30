@@ -241,19 +241,25 @@ final class LiteralParser extends GrammarProduction {
             throw new JSSyntaxErrorException("Empty template expression");
         }
 
+        // The substitution is part of the enclosing code, parsed by the enclosing parse: it is strict where that is,
+        // even through a directive, and sees the private names of the classes around it. Only the grammar parameter
+        // of the context it sits in does not carry over: a substitution is Expression[+In], even in a for-in head.
+        expressionLexer.setModuleMode(parserContext.moduleMode);
         expressionLexer.setStrictMode(parserContext.strictMode);
-        Parser expressionParser = new Parser(expressionLexer, parserContext.moduleMode, parserContext.isEval,
-                parserContext.inheritedStrictMode, parserContext.functionNesting, parserContext.asyncFunctionNesting,
-                parserContext.generatorFunctionNesting, parserContext.newTargetNesting,
-                parserContext.superPropertyAllowed, parserContext.allowNewTargetInEval,
-                parserContext.inDerivedConstructor, parserContext.evalPrivateNames);
-        expressionParser.copyClassElementStateFrom(parserContext);
-        Expression expression = expressionParser.parseExpression();
-        if (expressionParser.currentToken().type() != TokenType.EOF) {
-            throw new JSSyntaxErrorException("Invalid template expression");
+        TokenCursor.TokenPosition enclosing = tokens.beginSubstitution(expressionLexer);
+        boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
+        try {
+            Expression expression = parserContext.expressions.parseExpression();
+            if (!tokens.match(TokenType.EOF)) {
+                // More code follows the substitution's expression: V8 expected its closing brace there.
+                throw new JSSyntaxErrorException("Missing } in template expression");
+            }
+            return expression;
+        } finally {
+            parserContext.inOperatorAllowed = savedInOperatorAllowed;
+            tokens.restoreTokenPosition(enclosing);
         }
-        expressionParser.copyFunctionUsesTo(parserContext);
-        return expression;
     }
 
     TemplateLiteral parseTemplateLiteral(boolean tagged) {

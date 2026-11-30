@@ -1023,6 +1023,16 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * The realm's intrinsic {@code %Promise%}: the constructor PromiseResolve compares a promise's {@code constructor}
+     * with, to decide whether {@code await} can use the promise as it is.
+     *
+     * @return the constructor, or null before the global object is populated
+     */
+    public JSObject getIntrinsicPromiseConstructor() {
+        return realmIntrinsics.getCachedPromiseConstructor();
+    }
+
+    /**
      * The {@code prototype} of the realm's intrinsic constructor with this name ({@code %Array.prototype%}), unaffected
      * by later assignments to the global binding.
      *

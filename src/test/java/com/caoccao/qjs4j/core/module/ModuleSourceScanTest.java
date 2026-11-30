@@ -25,6 +25,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 public class ModuleSourceScanTest extends BaseTest {
     @Test
+    @SuppressWarnings("deprecation")
+    public void testATokenLocationIsTheTokensOwnText() {
+        String sourceCode = "import 'dep' /* note */;";
+        var tokens = ModuleSourceScan.tokenize(context, sourceCode);
+        assertThat(tokens).isNotNull();
+        var location = ModuleSourceScan.moduleTokenLocation(tokens, 1);
+        assertThat(sourceCode.substring(location.offset(), location.endOffset())).isEqualTo("'dep'");
+        assertThat(ModuleSourceScan.moduleTokenLocation(tokens, 1, sourceCode)).isEqualTo(location);
+    }
+
+    @Test
     public void testDefaultExportedDeclarationsHaveNoExpressionExtent() {
         // A default-exported function or class ends at its body, which the transformer finds by
         // matching braces. Only expressions need the parser.

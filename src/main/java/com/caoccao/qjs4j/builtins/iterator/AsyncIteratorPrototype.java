@@ -87,15 +87,11 @@ public final class AsyncIteratorPrototype {
     }
 
     private static JSPromise createPromiseResolve(JSContext context, JSValue value) {
-        JSPromise wrapperPromise = context.createJSPromise();
-        if (value instanceof JSPromise promiseValue) {
-            promiseValue.get(PropertyKey.CONSTRUCTOR);
-            if (wrapperPromise.rejectPendingException(context)) {
-                return wrapperPromise;
-            }
+        JSPromise wrapperPromise = JSPromise.promiseResolve(context, value);
+        if (wrapperPromise == null) {
+            wrapperPromise = context.createJSPromise();
+            wrapperPromise.rejectPendingException(context);
         }
-        wrapperPromise.resolve(context, value);
-        wrapperPromise.rejectPendingException(context);
         return wrapperPromise;
     }
 }

@@ -41,6 +41,7 @@ public final class StackFrame {
     private VarRef derivedThisRef;
     private Map<String, Integer> dynamicVarBindingLocalIndexes;
     private Map<String, JSValue> dynamicVarBindings;
+    private boolean enteredThroughNative;
     /**
      * Whether a closure keeps this frame as the scope its direct {@code eval} resolves names in. Such a closure reads
      * and writes this frame's locals by name after the frame exits, so the frame's VarRefs must stay attached to them.
@@ -386,8 +387,22 @@ public final class StackFrame {
         return definingPrivateNameClass;
     }
 
+    /**
+     * Whether a native function called this frame's function, rather than script: the legacy {@code caller} accessor
+     * then reports no caller, as V8 does, since the frame below belongs to the code that called the native function.
+     *
+     * @return true when entered through a native function
+     */
+    public boolean isEnteredThroughNative() {
+        return enteredThroughNative;
+    }
+
     void markDefiningPrivateNameClass() {
         definingPrivateNameClass = true;
+    }
+
+    void markEnteredThroughNative() {
+        enteredThroughNative = true;
     }
 
     public boolean removeDynamicVarBinding(String name) {

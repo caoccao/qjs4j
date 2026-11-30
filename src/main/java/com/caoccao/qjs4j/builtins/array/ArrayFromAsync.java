@@ -17,21 +17,39 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.error.JSRangeError;
-import com.caoccao.qjs4j.core.error.JSTypeError;
 import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 
-/** Array.fromAsync construction and its promise continuations. */
+/**
+ * Array.fromAsync: the specification's asynchronous closure, run as a state machine whose every {@code Await} is a
+ * PromiseResolve and one reaction, as in V8, so that a step suspends exactly where the closure would and continues in
+ * the job V8 continues it in.
+ * <p>
+ * Once the iterator is open and the result constructed, a failure anywhere in the loop closes the iterator before the
+ * promise rejects — a failing {@code next()} or result included, as V8 does; the specification closes only for the
+ * mapper and the definition, and Test262 accepts either. A failure getting or calling {@code return()} leaves the
+ * original error to reject with at once: V8 never settles the promise then, which no caller can rely on.
+ */
 final class ArrayFromAsync {
+    private JSObject arrayLike;
+
+    /** The error the promise rejects with once the iterator is closed. */
+    private JSValue closeError;
     private final JSContext context;
     private long index;
+    /** The async iterator, or the sync iterator that {@link #syncIterator} says to wrap. */
+    private JSObject iterator;
+    private long length;
     private final JSValue mapper;
     private final JSValue mapThis;
+    private JSValue nextMethod;
+    private JSPromise.ReactionRecord onFulfilled;
+    private JSPromise.ReactionRecord onRejected;
     private final JSPromise promise;
+    private Step step;
+    /** Whether {@link #iterator} is a sync iterator, read through CreateAsyncFromSyncIterator's methods. */
+    private boolean syncIterator;
     private JSObject target;
-
     private ArrayFromAsync(JSContext context, JSValue mapper, JSValue mapThis) {
         this.context = context;
         this.mapper = mapper;
@@ -39,266 +57,310 @@ final class ArrayFromAsync {
         promise = context.createJSPromise();
     }
 
+    /** The next array-like element: read it and await it, or set the length once every index has been read. */
+    private void arrayLikeStep() {
+        if (index >= length) {
+            finish(length);
+            return;
+        }
+        JSValue value = arrayLike.get(PropertyKey.fromIndexString(index));
+        if (!promise.rejectPendingException(context)) {
+            await(value, Step.ARRAY_LIKE_VALUE);
+        }
+    }
+
     /**
-     * CreateDataPropertyOrThrow on the result at the algorithm's index, then IfAbruptCloseAsyncIterator: a failed
-     * definition closes the iterator and rejects with the definition's own error — the one a proxy trap threw, or a
-     * TypeError when it returned false. An array result is written the same way: a constructor can return an array that
-     * already has elements, or one that cannot take the element.
+     * Await: PromiseResolve the value and continue with {@code next} in the job its settlement queues. A
+     * {@code constructor} getter that throws is the await's own failure.
      */
-    private void appendIterableValue(JSAsyncIterator iterator, JSValue value, JSPromise completion) {
-        JSValue error = null;
+    private void await(JSValue value, Step next) {
+        JSPromise awaited = JSPromise.promiseResolve(context, value);
+        if (awaited == null) {
+            resumeRejected(next, context.takeExecutionException());
+            return;
+        }
+        step = next;
+        if (onFulfilled == null) {
+            onFulfilled = new JSPromise.ReactionRecord(
+                    new JSNativeFunction(context, "onFulfilled", 1,
+                            (ctx, receiver, args) -> resume(true, JSValue.argumentOrUndefined(args, 0))),
+                    null, context);
+            onRejected = new JSPromise.ReactionRecord(
+                    new JSNativeFunction(context, "onRejected", 1,
+                            (ctx, receiver, args) -> resume(false, JSValue.argumentOrUndefined(args, 0))),
+                    null, context);
+        }
+        awaited.addReactions(onFulfilled, onRejected);
+    }
+
+    /**
+     * AsyncIteratorClose with a throw completion: call {@code return()}, await what it gives, then reject with the
+     * error, whatever the close did.
+     */
+    private void close(JSValue error) {
+        JSValue result;
         try {
-            if (!ArrayFrom.define(context, target, index, value)) {
-                error = context.takeExecutionException();
+            if (syncIterator) {
+                result = JSAsyncIterator.asyncFromSyncReturn(context, iterator);
+            } else {
+                JSValue returnMethod = iterator.get(PropertyKey.RETURN);
+                if (context.hasPendingException() || returnMethod.isNullOrUndefined()) {
+                    context.clearPendingException();
+                    promise.reject(error);
+                    return;
+                }
+                result = JSCall.call(context, returnMethod, iterator);
             }
         } catch (RuntimeException e) {
-            error = context.takeRejectionReason(e);
+            // The close's own failure is discarded like a pending one; an engine failure is not.
+            context.takeRejectionReason(e);
+            promise.reject(error);
+            return;
         }
-        if (error != null) {
-            closeAndReject(iterator, error, completion);
+        if (context.hasPendingException()) {
+            context.clearPendingException();
+            promise.reject(error);
+            return;
+        }
+        closeError = error;
+        await(result, Step.CLOSE);
+    }
+
+    /** CreateDataPropertyOrThrow at the index, then the next step; a failed definition closes the iterator. */
+    private void define(JSValue value) {
+        if (!ArrayFrom.define(context, target, index, value)) {
+            fail(context.takeExecutionException());
             return;
         }
         index++;
-        completion.fulfill(JSUndefined.INSTANCE);
+        if (arrayLike != null) {
+            arrayLikeStep();
+        } else {
+            iteratorStep();
+        }
     }
 
-    private void arrayLikeStep(JSObject source, int index, int length) {
-        if (index >= length) {
-            finishFromAsync(context, promise, target, length);
+    /** A failure in the loop: close the iterator first, or reject at once on the array-like path. */
+    private void fail(JSValue error) {
+        if (iterator != null) {
+            close(error);
+        } else {
+            promise.reject(error);
+        }
+    }
+
+    /** Set(A, "length", k, true), then resolve the promise with A, which adopts A when it is a thenable. */
+    private void finish(long finalLength) {
+        boolean success = target.setWithResult(PropertyKey.LENGTH, JSNumber.of(finalLength));
+        if (!context.hasPendingException()) {
+            if (success) {
+                promise.resolve(context, target);
+                return;
+            }
+            context.throwTypeError(
+                    "Cannot assign to read only property 'length' of " + target.getObjectDescriptionForError(false));
+        }
+        fail(context.takeExecutionException());
+    }
+
+    /** GetMethod(asyncItems, key), reading a primitive's property from its prototype: null when absent. */
+    private JSValue getMethod(JSValue items, PropertyKey key, String name) {
+        JSValue method;
+        if (items instanceof JSObject object) {
+            method = object.get(key);
+        } else {
+            JSObject prototype = context.getPrimitivePrototype(items);
+            if (prototype == null) {
+                context.throwTypeError("Cannot read properties of " + (items instanceof JSNull ? "null" : "undefined")
+                        + " (reading 'Symbol(" + name + ")')");
+                return null;
+            }
+            method = prototype.get(key, items);
+        }
+        if (context.hasPendingException() || method.isNullOrUndefined()) {
+            return null;
+        }
+        if (!JSTypeChecking.isCallable(method)) {
+            context.throwTypeError("Array.fromAsync requires that the property of the first argument, items[" + name
+                    + "], when exists, be a function");
+            return null;
+        }
+        return method;
+    }
+
+    /** Call {@code next()} and await its result. */
+    private void iteratorStep() {
+        JSValue result;
+        if (syncIterator) {
+            result = JSAsyncIterator.asyncFromSyncNext(context, iterator, nextMethod);
+        } else if (!JSTypeChecking.isCallable(nextMethod)) {
+            context.throwTypeError(JSCall.describeNonCallable(nextMethod) + " is not a function");
+            result = null;
+        } else {
+            result = JSCall.call(context, nextMethod, iterator);
+        }
+        if (context.hasPendingException()) {
+            fail(context.takeExecutionException());
             return;
         }
+        await(result, Step.NEXT_RESULT);
+    }
+
+    /** IteratorComplete and IteratorValue of an awaited result, then the mapper or the definition. */
+    private void nextResult(JSValue result) {
+        if (!(result instanceof JSObject resultObject)) {
+            context.throwTypeError("Iterator result Array.fromAsync is not an object");
+            fail(context.takeExecutionException());
+            return;
+        }
+        boolean done = JSTypeChecking.isTruthy(resultObject.get(PropertyKey.DONE));
+        if (context.hasPendingException()) {
+            fail(context.takeExecutionException());
+            return;
+        }
+        if (done) {
+            finish(index);
+            return;
+        }
+        JSValue value = resultObject.get(PropertyKey.VALUE);
+        if (context.hasPendingException()) {
+            fail(context.takeExecutionException());
+            return;
+        }
+        if (mapper.isUndefined()) {
+            define(value);
+            return;
+        }
+        JSValue mapped = JSCall.call(context, mapper, mapThis, value, JSNumber.of(index));
+        if (context.hasPendingException()) {
+            fail(context.takeExecutionException());
+            return;
+        }
+        await(mapped, Step.MAPPED_VALUE);
+    }
+
+    /** A reaction job: continue the closure where it was suspended, with what the await settled to. */
+    private JSValue resume(boolean fulfilled, JSValue value) {
+        Step resumed = step;
         try {
-            JSValue value = source.get(PropertyKey.fromIndexString(index));
-            if (!promise.rejectPendingException(context)) {
-                await(value, "onValueResolve", "onValueReject", resolved -> {
-                    if (mapper instanceof JSFunction function) {
-                        JSValue mapped = ArrayFrom.map(context, function, mapThis, resolved, index);
-                        if (!promise.rejectPendingException(context)) {
-                            await(mapped, "onMapResolve", "onMapReject",
-                                    result -> storeAndContinue(source, index, length, result));
-                        }
-                    } else {
-                        storeAndContinue(source, index, length, resolved);
-                    }
-                });
+            if (fulfilled) {
+                resumeFulfilled(resumed, value);
+            } else {
+                resumeRejected(resumed, value);
             }
         } catch (RuntimeException e) {
-            promise.reject(context.takeRejectionReason(e));
+            // A mapper or a definition raised a script error as a Java exception; nothing in the close step throws.
+            fail(context.takeRejectionReason(e));
+        }
+        return JSUndefined.INSTANCE;
+    }
+
+    private void resumeFulfilled(Step resumed, JSValue value) {
+        if (resumed == Step.NEXT_RESULT) {
+            nextResult(value);
+        } else if (resumed == Step.ARRAY_LIKE_VALUE && !mapper.isUndefined()) {
+            JSValue mapped = JSCall.call(context, mapper, mapThis, value, JSNumber.of(index));
+            if (!promise.rejectPendingException(context)) {
+                await(mapped, Step.ARRAY_LIKE_MAPPED_VALUE);
+            }
+        } else if (resumed == Step.CLOSE) {
+            promise.reject(closeError);
+        } else {
+            // An element without a mapper, or a mapped value.
+            define(value);
         }
     }
 
-    private void await(JSValue value, String onResolve, String onReject, java.util.function.Consumer<JSValue> next) {
-        resolveThenable(context, value).observe(context,
-                new JSNativeFunction(context, onResolve, 1, (ctx, receiver, args) -> {
-                    try {
-                        next.accept(JSValue.argumentOrUndefined(args, 0));
-                    } catch (RuntimeException e) {
-                        promise.reject(context.takeRejectionReason(e));
-                    }
-                    return JSUndefined.INSTANCE;
-                }), promise.rejectHandler(context, onReject));
+    private void resumeRejected(Step resumed, JSValue reason) {
+        if (resumed == Step.CLOSE) {
+            promise.reject(closeError);
+        } else {
+            fail(reason);
+        }
     }
 
-    /**
-     * AsyncIteratorClose with a throw completion (IfAbruptCloseAsyncIterator): call return(), await what it gives, and
-     * then reject with the original error, whatever the close's own outcome.
-     */
-    private void closeAndReject(JSAsyncIterator iterator, JSValue error, JSPromise completion) {
-        JSPromise closing = iterator.close();
-        if (closing == null) {
-            completion.reject(error);
+    /** The closure up to its first await. */
+    private void start(JSValue constructor, JSValue items) {
+        if (!mapper.isUndefined() && !JSTypeChecking.isCallable(mapper)) {
+            context.throwTypeError(JSCall.describeValue(mapper) + " is not a function");
+            promise.rejectPendingException(context);
             return;
         }
-        JSNativeCallback rejectWithOriginal = (callbackContext, callbackThisArg, callbackArgs) -> {
-            completion.reject(error);
-            return JSUndefined.INSTANCE;
-        };
-        closing.observe(context, new JSNativeFunction(context, "onCloseResolve", 1, rejectWithOriginal),
-                new JSNativeFunction(context, "onCloseReject", 1, rejectWithOriginal));
-    }
-
-    private void fromIterator(JSAsyncIterator asyncIterator, JSValue constructor) {
-        target = ArrayFrom.construct(context, constructor, JSValue.NO_ARGS, 0, "Array.fromAsync");
+        JSValue method = getMethod(items, PropertyKey.SYMBOL_ASYNC_ITERATOR, "Symbol.asyncIterator");
+        if (method == null && !context.hasPendingException()) {
+            method = getMethod(items, PropertyKey.SYMBOL_ITERATOR, "Symbol.iterator");
+            syncIterator = method != null;
+        }
         if (promise.rejectPendingException(context)) {
             return;
         }
-
-        JSPromise iterationPromise = JSAsyncIterator.forAwaitOfIterator(context, asyncIterator, (value) -> {
-            // Per ES2024 23.1.2.1: async iterable path
-            // - Without mapFn: mappedValue = nextValue (no Await)
-            // - With mapFn: mappedValue = Await(mapFn(value, k))
-            if (mapper instanceof JSFunction mappingFunc) {
-                // IfAbruptCloseAsyncIterator: sync mapFn throw
-                JSPromise processingPromise = context.createJSPromise();
-                JSValue mappedValue;
-                try {
-                    mappedValue = ArrayFrom.map(context, mappingFunc, mapThis, value, index);
-                } catch (RuntimeException e) {
-                    closeAndReject(asyncIterator, context.takeRejectionReason(e), processingPromise);
-                    return processingPromise;
-                }
-                if (context.hasPendingException()) {
-                    closeAndReject(asyncIterator, context.takeExecutionException(), processingPromise);
-                    return processingPromise;
-                }
-                JSPromise awaitPromise = resolveThenable(context, mappedValue);
-                awaitPromise.observe(context, new JSNativeFunction(context, "onResolve", 1,
-                        (callbackContext, callbackThisArg, callbackArgs) -> {
-                            JSValue resolved = JSValue.argumentOrUndefined(callbackArgs, 0);
-                            appendIterableValue(asyncIterator, resolved, processingPromise);
-                            return JSUndefined.INSTANCE;
-                        }), // IfAbruptCloseAsyncIterator: async mapFn rejection
-                        new JSNativeFunction(context, "onReject", 1,
-                                (callbackContext, callbackThisArg, callbackArgs) -> {
-                                    closeAndReject(asyncIterator, JSValue.argumentOrUndefined(callbackArgs, 0),
-                                            processingPromise);
-                                    return JSUndefined.INSTANCE;
-                                }));
-                return processingPromise;
-            } else {
-                JSPromise processed = context.createJSPromise();
-                appendIterableValue(asyncIterator, value, processed);
-                return processed;
+        if (method != null) {
+            // GetIteratorFromMethod, then Construct(C) or ArrayCreate(0).
+            JSValue opened = JSCall.call(context, method, items);
+            if (promise.rejectPendingException(context)) {
+                return;
             }
-        });
-
-        iterationPromise.observe(context,
-                new JSNativeFunction(context, "onComplete", 1, (callbackContext, callbackThisArg, callbackArgs) -> {
-                    finishFromAsync(context, promise, target, index);
-                    return JSUndefined.INSTANCE;
-                }), promise.rejectHandler(context, "onError"));
-
-    }
-
-    private void start(JSValue constructor, JSValue arrayLike) {
-        if (!(mapper instanceof JSUndefined) && !(mapper instanceof JSFunction)) {
-            rejectWithError(promise, context, "TypeError",
-                    "Array.fromAsync: when provided, the second argument must be a function");
+            if (!(opened instanceof JSObject openedObject)) {
+                context.throwTypeError("Result of the Symbol.iterator method is not an object");
+                promise.rejectPendingException(context);
+                return;
+            }
+            JSValue next = openedObject.get(PropertyKey.NEXT);
+            if (promise.rejectPendingException(context)) {
+                return;
+            }
+            target = ArrayFrom.construct(context, constructor, JSValue.NO_ARGS, 0, "Array.fromAsync");
+            if (promise.rejectPendingException(context)) {
+                return;
+            }
+            iterator = openedObject;
+            nextMethod = next;
+            iteratorStep();
             return;
         }
-        try {
-            if (arrayLike instanceof JSObject object) {
-                JSFunction method = ArrayFrom.iteratorMethod(context, object, PropertyKey.SYMBOL_ASYNC_ITERATOR, object,
-                        "Symbol.asyncIterator is not a function");
-                boolean async = method != null;
-                if (!async && !context.hasPendingException()) {
-                    method = ArrayFrom.iteratorMethod(context, object, PropertyKey.SYMBOL_ITERATOR, object,
-                            "Symbol.iterator is not a function");
-                }
-                if (promise.rejectPendingException(context)) {
-                    return;
-                }
-                if (method != null) {
-                    JSValue iterator = method.call(context, arrayLike);
-                    if (promise.rejectPendingException(context)) {
-                        return;
-                    }
-                    JSAsyncIterator wrapped = JSAsyncIterator.wrapIterator(context, iterator, async);
-                    if (wrapped == null) {
-                        if (!promise.rejectPendingException(context)) {
-                            rejectWithError(promise, context, "TypeError",
-                                    async
-                                            ? "Result of Symbol.asyncIterator is not an async iterator"
-                                            : "Result of Symbol.iterator is not an iterator");
-                        }
-                        return;
-                    }
-                    fromIterator(wrapped, constructor);
-                    return;
-                }
-            }
-            JSObject source = ArrayPrototype.toObjectChecked(context, arrayLike);
-            if (promise.rejectPendingException(context)) {
-                return;
-            }
-            long length = ArrayPrototype.lengthOfArrayLike(context, source);
-            if (promise.rejectPendingException(context)) {
-                return;
-            }
-            if (length > 0xFFFF_FFFFL) {
-                rejectWithError(promise, context, "RangeError", "Invalid array length");
-                return;
-            }
-            target = ArrayFrom.construct(context, constructor, new JSValue[]{JSNumber.of(length)}, length,
-                    "Array.fromAsync");
-            if (!promise.rejectPendingException(context)) {
-                arrayLikeStep(source, 0, (int) length);
-            }
-        } catch (RuntimeException e) {
-            promise.reject(context.takeRejectionReason(e));
+        // Neither iterable: an array-like, whose length can exceed the int range when C is not Array.
+        arrayLike = ArrayPrototype.toObjectChecked(context, items);
+        if (promise.rejectPendingException(context)) {
+            return;
         }
-    }
-
-    private void storeAndContinue(JSObject source, int index, int length, JSValue value) {
-        if (ArrayFrom.define(context, target, index, value)) {
-            arrayLikeStep(source, index + 1, length);
-        } else {
+        length = ArrayPrototype.lengthOfArrayLike(context, arrayLike);
+        if (promise.rejectPendingException(context)) {
+            return;
+        }
+        if (!JSTypeChecking.isConstructor(constructor) && length > 0xFFFF_FFFFL) {
+            context.throwRangeError("Invalid array length");
             promise.rejectPendingException(context);
-        }
-    }
-
-    private static void finishFromAsync(JSContext context, JSPromise resultPromise, JSObject target, long length) {
-        // Set(A, "length", k, true), an array result included: it may have held more elements than were written.
-        try {
-            boolean success = target.setWithResult(PropertyKey.LENGTH, JSNumber.of(length));
-            if (context.hasPendingException()) {
-                resultPromise.reject(context.takeExecutionException());
-                return;
-            }
-            if (!success) {
-                JSValue error = context.throwTypeError("Cannot assign to read only property 'length' of object");
-                context.clearPendingException();
-                resultPromise.reject(error);
-                return;
-            }
-        } catch (RuntimeException e) {
-            resultPromise.reject(context.takeRejectionReason(e));
             return;
         }
-        resultPromise.fulfill(target);
+        target = ArrayFrom.construct(context, constructor, new JSValue[]{JSNumber.of(length)}, length,
+                "Array.fromAsync");
+        if (!promise.rejectPendingException(context)) {
+            arrayLikeStep();
+        }
     }
 
     static JSValue from(JSContext context, JSValue constructor, JSValue[] args) {
         ArrayFromAsync operation = new ArrayFromAsync(context, JSValue.argumentOrUndefined(args, 1),
                 JSValue.argumentOrUndefined(args, 2));
-        operation.start(constructor, JSValue.argumentOrUndefined(args, 0));
+        try {
+            operation.start(constructor, JSValue.argumentOrUndefined(args, 0));
+        } catch (RuntimeException e) {
+            operation.fail(context.takeRejectionReason(e));
+        }
         return operation.promise;
     }
 
-    private static void rejectWithError(JSPromise promise, JSContext context, String errorType, String message) {
-        // Clear any pending exception that was set as a side-effect
-        if (context.hasPendingException()) {
-            context.clearAllPendingExceptions();
-        }
-        JSError error = switch (errorType) {
-            case "TypeError" -> new JSTypeError(context, message);
-            case "RangeError" -> new JSRangeError(context, message);
-            default -> new JSError(context, message);
-        };
-        context.transferPrototype(error, errorType);
-        promise.reject(error);
+    /** Where the closure is suspended. */
+    private enum Step {
+        /** Awaiting the mapped value of the array-like's element. */
+        ARRAY_LIKE_MAPPED_VALUE,
+        /** Awaiting the value read at the array-like's index. */
+        ARRAY_LIKE_VALUE,
+        /** Awaiting what {@code return()} gave, before rejecting with {@link #closeError}. */
+        CLOSE,
+        /** Awaiting a mapped value from the iterator. */
+        MAPPED_VALUE,
+        /** Awaiting a {@code next()} result. */
+        NEXT_RESULT
     }
-
-    /**
-     * Resolve a value that may be a Promise or thenable into a Promise. If already a Promise, return it. If a thenable
-     * (has .then method), wrap it. Otherwise, return an immediately fulfilled Promise.
-     */
-    private static JSPromise resolveThenable(JSContext context, JSValue value) {
-        if (value instanceof JSPromise promise) {
-            return promise;
-        }
-        if (value instanceof JSObject obj) {
-            JSValue thenMethod = obj.get(PropertyKey.THEN);
-            if (thenMethod instanceof JSFunction thenFunc) {
-                JSPromise promise = context.createJSPromise();
-                thenFunc.call(context, value, promise.fulfillHandler(context, "resolve"),
-                        promise.rejectHandler(context, "reject"));
-                return promise;
-            }
-        }
-        JSPromise promise = context.createJSPromise();
-        promise.fulfill(value);
-        return promise;
-    }
-
 }

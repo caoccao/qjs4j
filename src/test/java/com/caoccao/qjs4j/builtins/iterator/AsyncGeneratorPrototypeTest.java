@@ -243,6 +243,42 @@ public class AsyncGeneratorPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testReturnAtAYieldAwaitsItsValue() {
+        // A Java generator suspended at a yield awaits a return's value, as a bytecode generator does: the request
+        // finishes with what a promise fulfils with, rejects with what it rejects with, and fails at once when reading
+        // the promise's constructor throws.
+        JSAsyncGenerator generator = AsyncGeneratorPrototype.createFromValues(context,
+                new JSValue[]{JSNumber.of(1), JSNumber.of(2)});
+        context.getGlobalObject().set("gen", generator);
+        JSPromise outcome = (JSPromise) context.eval("""
+                gen.next().then(() => gen.return(Promise.resolve(7)))
+                  .then(r => [typeof r.value, r.value, r.done].join())""");
+        assertThat(awaitPromise(outcome)).isTrue();
+        assertThat(outcome.getResult().toString()).isEqualTo("number,7,true");
+        assertThat(generator.getState()).isEqualTo(JSAsyncGenerator.AsyncGeneratorState.COMPLETED);
+
+        JSAsyncGenerator rejecting = AsyncGeneratorPrototype.createFromValues(context,
+                new JSValue[]{JSNumber.of(1), JSNumber.of(2)});
+        context.getGlobalObject().set("rejecting", rejecting);
+        outcome = (JSPromise) context.eval("""
+                rejecting.next().then(() => rejecting.return(Promise.reject('R')))
+                  .then(r => 'fulfilled ' + r.value, e => 'rejected ' + e)""");
+        assertThat(awaitPromise(outcome)).isTrue();
+        assertThat(outcome.getResult().toString()).isEqualTo("rejected R");
+
+        JSAsyncGenerator throwing = AsyncGeneratorPrototype.createFromValues(context,
+                new JSValue[]{JSNumber.of(1), JSNumber.of(2)});
+        context.getGlobalObject().set("throwing", throwing);
+        outcome = (JSPromise) context.eval("""
+                const poisoned = Promise.resolve(3);
+                Object.defineProperty(poisoned, 'constructor', { get() { throw new Error('ctor'); } });
+                throwing.next().then(() => throwing.return(poisoned))
+                  .then(r => 'fulfilled ' + r.value, e => 'rejected ' + e.message)""");
+        assertThat(awaitPromise(outcome)).isTrue();
+        assertThat(outcome.getResult().toString()).isEqualTo("rejected ctor");
+    }
+
+    @Test
     public void testReturnOnNonAsyncGenerator() {
         // Test return() called on non-async generator
         assertInvalidReceiverRejection(callBuiltin(AsyncGeneratorPrototype::return_, 123, "value"));

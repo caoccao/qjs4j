@@ -65,6 +65,9 @@ final class ArrowFunctionExpressionCompiler {
         }
 
         boolean hasNonSimpleParameters = arrowExpr.getFunctionParams().hasNonSimpleParameters();
+        // A direct eval in the body, a concise one included, can name any binding the arrow can see.
+        FunctionExpressionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
+                functionContext.mayContainDirectEval, arrowExpr.getFunctionParams());
         boolean hasArgumentsParameterBinding = arrowExpr.getFunctionParams().bindsName(JSArguments.NAME);
         boolean hasDirectEvalVarArgumentsInDefaults = arrowExpr.getDefaults() != null && arrowExpr.getDefaults()
                 .stream().filter(Objects::nonNull).anyMatch(Expression::containsDirectEvalVarArguments);

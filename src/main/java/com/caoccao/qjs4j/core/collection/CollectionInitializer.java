@@ -75,7 +75,7 @@ final class CollectionInitializer {
         JSObject iterator = iteratorRecord.iterator();
 
         while (true) {
-            JSValue result = iteratorRecord.nextMethod().call(context, iterator);
+            JSValue result = JSCall.call(context, iteratorRecord.nextMethod(), iterator);
             // Failures from advancing the iterator do not close it.
             if (context.hasPendingException()) {
                 return returnAbruptResult(context, collection);
