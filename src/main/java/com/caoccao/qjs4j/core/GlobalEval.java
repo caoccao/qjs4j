@@ -31,6 +31,57 @@ final class GlobalEval {
     private GlobalEval() {
     }
 
+    /**
+     * Whether a var of the eval code would redeclare a lexical binding of one of the frames from the caller to the
+     * variable environment's (ES2024 EvalDeclarationInstantiation step 3.d).
+     */
+    private static boolean conflictsWithVar(List<EvalCallerBindings> varPathBindings, String name) {
+        for (EvalCallerBindings bindings : varPathBindings) {
+            if (bindings.conflictsWithVar(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Create the global bindings of the vars of a direct eval in a script whose names a simple catch parameter around
+     * the call has, which the eval code saw as the catch parameter (Annex B.3.4): CreateGlobalFunctionBinding for those
+     * it declared as functions, which it put in its variable object, and CreateGlobalVarBinding for the others. An
+     * overlay of an eval still running holds the global property of a name for its own code, so the binding goes
+     * beneath it.
+     *
+     * @param context
+     *            the realm
+     * @param names
+     *            the names of the vars
+     * @param variableObject
+     *            the eval's variable object, or null when the eval code put nothing in it
+     */
+    private static void createGlobalCatchParameterVars(JSContext context, Set<String> names, JSObject variableObject) {
+        JSObject global = context.getGlobalObject();
+        for (String name : names) {
+            PropertyKey key = PropertyKey.fromString(name);
+            JSValue function = variableObject != null && variableObject.getOwnPropertyDescriptor(key) != null
+                    ? variableObject.get(key)
+                    : null;
+            if (context.hasEvalOverlayBinding(name)) {
+                if (function != null || context.getGlobalHiddenByEvalOverlay(name) == null) {
+                    context.setGlobalHiddenByEvalOverlay(name, function != null ? function : JSUndefined.INSTANCE);
+                }
+            } else if (function != null) {
+                PropertyDescriptor existing = global.getOwnPropertyDescriptor(key);
+                if (existing == null || existing.isConfigurable()) {
+                    global.defineProperty(key, function, PropertyDescriptor.DataState.All);
+                } else {
+                    global.set(key, function);
+                }
+            } else if (!global.has(key)) {
+                global.defineProperty(key, JSUndefined.INSTANCE, PropertyDescriptor.DataState.All);
+            }
+        }
+    }
+
     static JSValue evaluate(JSContext realmContext, JSContext callerContext, JSValue[] args,
             boolean forceDirectEvalCall) {
         JSValue x = JSValue.argumentOrUndefined(args, 0);
@@ -83,13 +134,31 @@ final class GlobalEval {
                 }
             }
         }
-        if ((shouldOverlayLocals || shouldOverlayTopLevelLexicals) && callerBytecodeFunction != null
-                && callerBytecodeFunction.getBytecode().getLocalVarNames() != null) {
+        // The frame whose variable environment a var of sloppy eval code is in: the caller's, or the one the caller's
+        // own vars are in when the caller is sloppy eval code too (ES2024 PerformEval step 16).
+        StackFrame varFrame = isEvalInFunction ? callerFrame.getVariableEnvironmentFrame() : callerFrame;
+        boolean varsInFunction = isEvalInFunction && varFrame.getCaller() != null;
+        if (shouldOverlayLocals || shouldOverlayTopLevelLexicals) {
             bindings = new EvalCallerBindings(global, callerFrame, callerBytecodeFunction);
             bindings.bindLocals(callerContext, code, shouldOverlayTopLevelLexicals);
             if (shouldOverlayLocals) {
                 bindings.bindEnclosingScopes();
             }
+        }
+        // The bindings of the frames from the caller to the variable environment's: a var may not redeclare a lexical
+        // binding of any, and takes no catch parameter's name over in any. Eval code, whose frame a sloppy eval's var
+        // passes, always has locals, so its caller's bindings are there.
+        List<EvalCallerBindings> varPathBindings = bindings != null ? List.of(bindings) : List.of();
+        EvalCallerBindings varBindings = bindings;
+        if (varFrame != callerFrame) {
+            varPathBindings = new ArrayList<>(varPathBindings);
+            for (StackFrame frame = callerFrame.getCaller(); frame != varFrame; frame = frame.getCaller()) {
+                varPathBindings
+                        .add(new EvalCallerBindings(frame, (JSBytecodeFunction) frame.getFunction(), bindings.overlay));
+            }
+            varBindings = new EvalCallerBindings(varFrame, (JSBytecodeFunction) varFrame.getFunction(),
+                    bindings.overlay);
+            varPathBindings.add(varBindings);
         }
         // A call in the parameter list of a function whose parameter list is not simple, whose vars are not the body's.
         boolean evalInParameterList = bindings != null && bindings.isInParameterList();
@@ -101,6 +170,12 @@ final class GlobalEval {
                         ? callerFrame.getFunction().getEvalEnvironment()
                         : null);
         realmContext.setPendingDirectEvalEnvironment(evalEnvironment);
+        // The vars whose bindings a simple catch parameter around the call hides from the eval code (Annex B.3.4):
+        // those of eval code between the call and the variable environment's frame, or, in a script, any, the global
+        // object being the variable environment. The functions among the vars that any hides go in the eval's variable
+        // object.
+        Set<String> catchHiddenVarNames = Set.of();
+        Set<String> variableObjectFunctionNames = Set.of();
         if (bindings != null) {
             bindings.push(evalEnvironment);
             overlayStatePushed = true;
@@ -143,8 +218,7 @@ final class GlobalEval {
             // inside a strict script.
             if (hasSameRealmCallerFrame && !evalCodeStrict && parsedEvalDeclarations && evalVarDeclarations != null) {
                 for (String declarationName : evalVarDeclarations) {
-                    if (isEvalInFunction && JSKeyword.ARGUMENTS.equals(declarationName)
-                            && callerBytecodeFunction != null) {
+                    if (varsInFunction && JSKeyword.ARGUMENTS.equals(declarationName)) {
                         continue;
                     }
                     if (callerBytecodeFunction != null && callerBytecodeFunction.isArrow()
@@ -156,14 +230,14 @@ final class GlobalEval {
                     // wherever the call appears, so the global-lexical collision check applies
                     // even when the calling frame is a function. Only a direct eval has to be
                     // at top level for that to be true.
-                    if (callerFrame != null && (!isDirectEvalCall || callerFrame.getCaller() == null)
+                    if ((!isDirectEvalCall || varFrame.getCaller() == null)
                             && callerContext.hasGlobalLexDeclaration(declarationName)) {
                         throw new JSException(realmContext.throwError("SyntaxError",
                                 "Identifier '" + declarationName + "' has already been declared"));
                     }
                     // A lexical binding of the caller's between the call and the eval's variable environment: in a
                     // parameter list that is not simple, the parameters themselves.
-                    if (bindings != null && bindings.conflictsWithVar(declarationName)) {
+                    if (conflictsWithVar(varPathBindings, declarationName)) {
                         if (evalAnnexBFunctionDeclarations.contains(declarationName)) {
                             if (blockedAnnexBFunctionNames.isEmpty()) {
                                 blockedAnnexBFunctionNames = new HashSet<>();
@@ -177,13 +251,40 @@ final class GlobalEval {
                 }
             }
 
-            if (isEvalInFunction && parsedEvalDeclarations && evalVarDeclarations != null && bindings != null) {
-                Set<String> declaredVarNames = evalVarDeclarations;
-                if (!blockedAnnexBFunctionNames.isEmpty()) {
-                    declaredVarNames = new LinkedHashSet<>(evalVarDeclarations);
-                    declaredVarNames.removeAll(blockedAnnexBFunctionNames);
+            if (parsedEvalDeclarations) {
+                // The global object is the variable environment of a direct eval in a script, or in eval code there.
+                boolean varsInScript = isDirectEvalCall && !varsInFunction;
+                if (evalCodeStrict) {
+                    if (isEvalInFunction) {
+                        bindings.declareVariables(evalVarDeclarations, true, Set.of());
+                    }
+                } else if (varsInFunction || varsInScript) {
+                    Set<String> declaredVarNames = evalVarDeclarations;
+                    if (!blockedAnnexBFunctionNames.isEmpty()) {
+                        declaredVarNames = new LinkedHashSet<>(evalVarDeclarations);
+                        declaredVarNames.removeAll(blockedAnnexBFunctionNames);
+                    }
+                    for (EvalCallerBindings pathBindings : varPathBindings) {
+                        for (String name : pathBindings.catchParameterVarNames(declaredVarNames)) {
+                            if (pathBindings != varBindings || varsInScript) {
+                                if (catchHiddenVarNames.isEmpty()) {
+                                    catchHiddenVarNames = new HashSet<>();
+                                }
+                                catchHiddenVarNames.add(name);
+                            }
+                            if (evalFunctionDeclarations.contains(name)
+                                    || evalAnnexBFunctionDeclarations.contains(name)) {
+                                if (variableObjectFunctionNames.isEmpty()) {
+                                    variableObjectFunctionNames = new HashSet<>();
+                                }
+                                variableObjectFunctionNames.add(name);
+                            }
+                        }
+                    }
+                    if (varsInFunction) {
+                        varBindings.declareVariables(declaredVarNames, false, catchHiddenVarNames);
+                    }
                 }
-                bindings.declareVariables(declaredVarNames, evalCodeStrict);
             }
 
             if (!isDirectEvalCall && !evalCodeStrict && parsedEvalDeclarations) {
@@ -216,7 +317,7 @@ final class GlobalEval {
             }
             JSValue result = isDirectEvalCall
                     ? realmContext.evalDirectInternal(code, evalFilename, inheritedStrictMode,
-                            blockedAnnexBFunctionNames)
+                            blockedAnnexBFunctionNames, variableObjectFunctionNames)
                     : realmContext.evalIndirectInternal(code, evalFilename);
             if (!isDirectEvalCall) {
                 realmContext.popEvalOverlayLookupSuppression();
@@ -233,18 +334,18 @@ final class GlobalEval {
                 return JSUndefined.INSTANCE;
             }
 
-            if (bindings != null) {
-                bindings.writeBack(evalCodeStrict ? evalVarDeclarations : null);
+            if (varsInFunction) {
+                initializeVariableObjectFunctions(variableObjectFunctionNames, evalEnvironment.peekVariableObject(),
+                        varFrame);
             }
-            if (isEvalInFunction && !evalCodeStrict && parsedEvalDeclarations && evalVarDeclarations != null
-                    && callerFrame != null) {
+            if (varsInFunction && !evalCodeStrict && parsedEvalDeclarations) {
                 for (String declarationName : evalVarDeclarations) {
-                    if (bindings != null && bindings.hasLocal(declarationName)) {
+                    if (varBindings.hasVisibleLocal(declarationName) || catchHiddenVarNames.contains(declarationName)) {
                         continue;
                     }
                     PropertyKey key = PropertyKey.fromString(declarationName);
                     if (global.has(key)) {
-                        callerFrame.setDynamicVarBinding(declarationName, global.get(key));
+                        varFrame.setDynamicVarBinding(declarationName, global.get(key));
                     }
                 }
             }
@@ -260,15 +361,22 @@ final class GlobalEval {
             return JSUndefined.INSTANCE;
         } finally {
             if (bindings != null) {
-                boolean keepGlobalVars = callerFrame != null && callerFrame.getCaller() == null && !evalCodeStrict
-                        && parsedEvalDeclarations;
-                bindings.overlay.restore(keepGlobalVars ? evalVarDeclarations : null, callerContext);
+                Set<String> keptGlobalVars = null;
+                if (varFrame.getCaller() == null && !evalCodeStrict && parsedEvalDeclarations) {
+                    keptGlobalVars = evalVarDeclarations;
+                    if (!catchHiddenVarNames.isEmpty()) {
+                        // The overlay binds those to a catch parameter, which is no global.
+                        keptGlobalVars = new HashSet<>(evalVarDeclarations);
+                        keptGlobalVars.removeAll(catchHiddenVarNames);
+                    }
+                }
+                bindings.overlay.restore(keptGlobalVars, callerContext);
             }
             // Clean up eval-created bindings that should be function-scoped (not global).
             // Per ES2024 B.3.3.3, var/function declarations in eval inside a function
             // go to the function's variable environment, not the global.
             if (hasSameRealmCallerFrame && globalKeysBefore != null && parsedEvalDeclarations
-                    && evalVarDeclarations != null && (isEvalInFunction || evalCodeStrict)) {
+                    && evalVarDeclarations != null && (varsInFunction || evalCodeStrict)) {
                 for (String declarationName : evalVarDeclarations) {
                     if (globalKeysBefore.contains(declarationName)) {
                         continue;
@@ -290,6 +398,9 @@ final class GlobalEval {
             if (overlayStatePushed) {
                 realmContext.popEvalOverlay();
             }
+            if (!varsInFunction && !catchHiddenVarNames.isEmpty()) {
+                createGlobalCatchParameterVars(realmContext, catchHiddenVarNames, evalEnvironment.peekVariableObject());
+            }
             // For an eval in a parameter list, eval-created vars need to persist on the global object so closures
             // created in parameter defaults can see them. Per spec, these vars go into the parameter scope's var
             // environment, which closures in defaults close over. An eval in the body declares vars of the body, which
@@ -308,4 +419,27 @@ final class GlobalEval {
         }
     }
 
+    /**
+     * Give the functions the eval code put in its variable object, as a simple catch parameter around the call hid
+     * their var bindings from it, to those bindings, which the eval created in the frame's variable environment.
+     *
+     * @param names
+     *            the names of the functions
+     * @param variableObject
+     *            the eval's variable object, or null when the eval code put nothing in it
+     * @param varFrame
+     *            the frame whose variable environment the bindings are in
+     */
+    private static void initializeVariableObjectFunctions(Set<String> names, JSObject variableObject,
+            StackFrame varFrame) {
+        if (variableObject == null) {
+            return;
+        }
+        for (String name : names) {
+            PropertyKey key = PropertyKey.fromString(name);
+            if (variableObject.getOwnPropertyDescriptor(key) != null) {
+                varFrame.setDynamicVarBinding(name, variableObject.get(key));
+            }
+        }
+    }
 }

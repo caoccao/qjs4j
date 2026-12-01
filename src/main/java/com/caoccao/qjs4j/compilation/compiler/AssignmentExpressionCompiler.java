@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Opcode;
 
@@ -109,12 +110,13 @@ final class AssignmentExpressionCompiler {
         String name = identifier.getName();
         AssignmentOperator operator = assignExpr.getOperator();
         var slot = compilerContext.captureResolver.resolveSlot(name);
-        if (slot != null && slot.functionName()) {
+        if (slot != null && slot.functionName() && !compilerContext.withObjectManager.hasVisibleWithObject()) {
             if (operator != AssignmentOperator.ASSIGN) {
                 slot.emitRead(emitter, false);
             }
             compilerContext.compileExpression(assignExpr.getRight());
             finishAssignmentValue(compilerContext, assignExpr, name);
+            emitFunctionNameStore(compilerContext, slot, name, true);
             return;
         }
         if (slot != null && slot.immutable()) {
@@ -201,9 +203,7 @@ final class AssignmentExpressionCompiler {
                 emitter.emitOpcode(Opcode.DUP);
                 emitter.emitOpcodeAtom(Opcode.PUT_VAR, name);
             } else if (slot.functionName()) {
-                if (compilerContext.strictMode) {
-                    slot.emitConstError(emitter, name);
-                }
+                emitFunctionNameStore(compilerContext, slot, name, true);
             } else if (slot.immutable()) {
                 slot.emitConstError(emitter, name);
             } else {
@@ -277,6 +277,11 @@ final class AssignmentExpressionCompiler {
     }
 
     static void emitDirectIdentifierReference(CompilerContext compilerContext, String name) {
+        var slot = compilerContext.captureResolver.resolveSlot(name);
+        if (slot != null && slot.functionName()) {
+            emitFunctionNameReference(compilerContext, slot, name);
+            return;
+        }
         Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
         if (localIndex != null) {
             emitScopedReference(compilerContext, Opcode.MAKE_LOC_REF, name, localIndex);
@@ -290,6 +295,65 @@ final class AssignmentExpressionCompiler {
         }
 
         compilerContext.emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF, name);
+    }
+
+    /**
+     * A reference to a sloppy named function expression's own name, as QuickJS's {@code scope_make_ref} makes for its
+     * function variable: an object holding the function under the name, so a write through it leaves the binding alone.
+     * Once a var of eval code has taken the name over, which the function's marker local says, it is a reference to
+     * that var.
+     * <p>
+     * Stack: -> object name
+     */
+    private static void emitFunctionNameReference(CompilerContext compilerContext, CaptureResolver.CaptureSource slot,
+            String name) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        int jumpToEnd = -1;
+        if (slot.varMarker()) {
+            compilerContext.captureResolver.resolveSlot(JSBytecodeFunction.FUNCTION_NAME_VAR_LOCAL_PREFIX + name)
+                    .emitRead(emitter, false);
+            int jumpToImmutable = emitter.emitJump(Opcode.IF_FALSE);
+            emitScopedReference(compilerContext, slot.isLocal() ? Opcode.MAKE_LOC_REF : Opcode.MAKE_VAR_REF_REF, name,
+                    slot.index());
+            jumpToEnd = emitter.emitJump(Opcode.GOTO);
+            emitter.patchJumpToHere(jumpToImmutable);
+        }
+        emitter.emitOpcode(Opcode.OBJECT);
+        slot.emitRead(emitter, false);
+        emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, name);
+        emitter.emitOpcodeAtom(Opcode.PUSH_ATOM_VALUE, name);
+        if (jumpToEnd >= 0) {
+            emitter.patchJumpToHere(jumpToEnd);
+        }
+    }
+
+    /**
+     * Store the value into a sloppy named function expression's own name, an immutable binding (ES2024 15.2.5): a write
+     * leaves it alone, or throws a TypeError in strict code, which may be a function nested in a sloppy one. Once a var
+     * of eval code has taken the name over, which the function's marker local says, the value is stored in that var.
+     * <p>
+     * Stack: value -> value when {@code keepValue}, value -> otherwise
+     */
+    static void emitFunctionNameStore(CompilerContext compilerContext, CaptureResolver.CaptureSource slot, String name,
+            boolean keepValue) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        int jumpToEnd = -1;
+        if (slot.varMarker()) {
+            compilerContext.captureResolver.resolveSlot(JSBytecodeFunction.FUNCTION_NAME_VAR_LOCAL_PREFIX + name)
+                    .emitRead(emitter, false);
+            int jumpToImmutable = emitter.emitJump(Opcode.IF_FALSE);
+            slot.emitCheckedStore(emitter, keepValue, false);
+            jumpToEnd = emitter.emitJump(Opcode.GOTO);
+            emitter.patchJumpToHere(jumpToImmutable);
+        }
+        if (compilerContext.strictMode) {
+            slot.emitConstError(emitter, name);
+        } else if (!keepValue) {
+            emitter.emitOpcode(Opcode.DROP);
+        }
+        if (jumpToEnd >= 0) {
+            emitter.patchJumpToHere(jumpToEnd);
+        }
     }
 
     static void emitIdentifierReference(CompilerContext compilerContext, String name) {

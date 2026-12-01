@@ -833,11 +833,14 @@ public final class JSContext implements AutoCloseable {
      * @param blockedAnnexBFunctionNames
      *            the names of the eval code's block-level functions that a binding of the caller's stops from getting a
      *            {@code var} binding
+     * @param variableObjectFunctionNames
+     *            the names of the eval code's functions whose var bindings a simple catch parameter of the caller's
+     *            hides from it, which it puts in its variable object instead
      */
     JSValue evalDirectInternal(String code, String filename, boolean inheritedStrictMode,
-            Set<String> blockedAnnexBFunctionNames) {
+            Set<String> blockedAnnexBFunctionNames, Set<String> variableObjectFunctionNames) {
         return evalRunner.eval(code, filename, false, true, false, false, inheritedStrictMode, true,
-                blockedAnnexBFunctionNames);
+                blockedAnnexBFunctionNames, variableObjectFunctionNames);
     }
 
     public JSValue evalIndirect(String code, String filename) {
@@ -1680,10 +1683,11 @@ public final class JSContext implements AutoCloseable {
         if (binding == null) {
             return null;
         }
+        JSEvalEnvironment ownerEnvironment = binding.owner().environment();
         return new JSEvalOverlayBinding(this, name,
                 binding.displacer() != null ? binding.displacer().savedGlobals() : null,
                 binding.displacer() != null ? binding.displacer().savedDescriptors().get(name) : null,
-                binding.owner().constantBindings().contains(name));
+                binding.owner().constantBindings().contains(name), ownerEnvironment.getCallerBinding(name));
     }
 
     /** Restore a guest exception at a boundary that reports failures through this context. */

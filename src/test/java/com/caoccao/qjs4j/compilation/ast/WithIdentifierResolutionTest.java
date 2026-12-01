@@ -16,6 +16,25 @@ public class WithIdentifierResolutionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testABindingOfAFunctionBetweenComesBeforeTheWithObjectsAroundIt() {
+        // A with object of a function enclosing the one that binds a name is farther than the binding, an arrow
+        // function's arguments binding, the function's it is in, included; one inside that function is nearer.
+        assertStringWithJavet("""
+                (function f() {
+                  with ({ x: 'with' }) { return (function () { var x = 'inner'; return (() => x)(); })(); }
+                })()""", """
+                (function f() {
+                  with ({ x: 'with' }) {
+                    return (function () { var x = 'inner'; return (() => { with ({}) { return x; } })(); })();
+                  }
+                })()""", """
+                (function f() {
+                  with ({ arguments: 'with' }) { return (function () { return typeof (() => arguments)(); })(); }
+                })()""", """
+                (function () { with ({ arguments: 1 }) { return String((() => arguments)()); } })()""");
+    }
+
+    @Test
     public void testAbruptGetBindingValueHasProperty() {
         assertStringWithTest262Semantics("true|has,get:Symbol(Symbol.unscopables),has", """
                 (() => {
@@ -623,5 +642,4 @@ public class WithIdentifierResolutionTest extends BaseJavetTest {
                         }).join(';'))()
                         """);
     }
-
 }

@@ -59,8 +59,17 @@ enum WithBindingCompiler {
         }
     }
 
+    /**
+     * Check the with objects of enclosing functions that are nearer than the binding of the name: those of the
+     * functions from the one that binds it inwards. A function's arguments binding, say, comes before the with objects
+     * around the function.
+     */
     private void emitInherited(CompilerContext ctx, String name, List<Integer> resolved) {
+        int bindingLevel = ctx.captureResolver.findBindingWithLevel(name);
         for (String binding : ctx.withObjectManager.getInheritedBindingNames()) {
+            if (WithObjectManager.levelOf(binding) < bindingLevel) {
+                continue;
+            }
             if (emitInheritedWithObject(ctx, binding)) {
                 emitCandidate(ctx, name, resolved);
             }

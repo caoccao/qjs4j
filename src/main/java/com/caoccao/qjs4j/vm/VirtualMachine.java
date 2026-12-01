@@ -536,16 +536,9 @@ public final class VirtualMachine {
     JSValue createSpecialObject(int objectType, StackFrame currentFrame) {
         switch (objectType) {
             case BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS :
-                // For arrow functions, use lexically captured arguments from the defining scope
-                // Following QuickJS: arrow functions inherit arguments from enclosing scope
+                // An arrow function never asks: it captures the arguments binding of the function it is in, as
+                // QuickJS resolves arguments to a closure variable.
                 JSFunction currentFunc = currentFrame.getFunction();
-                if (currentFunc instanceof JSBytecodeFunction arrowFunc && arrowFunc.isArrow()) {
-                    JSValue capturedArguments = arrowFunc.getCapturedArguments();
-                    if (capturedArguments != null) {
-                        return capturedArguments;
-                    }
-                    return JSUndefined.INSTANCE;
-                }
                 return createArgumentsObject(currentFrame, currentFunc, shouldUseMappedArguments(currentFunc));
 
             case BytecodeOperands.SPECIAL_OBJECT_MAPPED_ARGUMENTS :
@@ -580,18 +573,8 @@ public final class VirtualMachine {
                 return homeObject != null ? homeObject : JSUndefined.INSTANCE;
 
             case BytecodeOperands.SPECIAL_OBJECT_VAR_OBJECT :
-                // Return an object that resolves direct-eval dynamic bindings first,
-                // then falls back to the global object through prototype lookup.
-                Map<String, JSValue> dynamicBindings = currentFrame.getDynamicVarBindings();
-                if (dynamicBindings == null || dynamicBindings.isEmpty()) {
-                    return context.getGlobalObject();
-                }
-                JSObject variableObject = new JSObject(context);
-                variableObject.setPrototype(context.getGlobalObject());
-                for (Map.Entry<String, JSValue> entry : dynamicBindings.entrySet()) {
-                    variableObject.set(PropertyKey.fromString(entry.getKey()), entry.getValue());
-                }
-                return variableObject;
+                // Only direct eval code asks for it, for the functions whose var bindings a catch parameter hides.
+                return currentFrame.getFunction().getEvalEnvironment().getVariableObject(context);
 
             case BytecodeOperands.SPECIAL_OBJECT_IMPORT_META :
                 String filename = null;

@@ -140,7 +140,6 @@ final class ClassElementCompiler {
                 functionExpression.isAsync());
 
         Bytecode methodBytecode = functionContext.finishFunctionScope();
-        methodBytecode.setArgumentsReferenced(method.getValue().needsArguments());
 
         // Create JSBytecodeFunction for the method
         // Private symbols are accessed via PUSH_CONST (bytecode constants), not closureVars

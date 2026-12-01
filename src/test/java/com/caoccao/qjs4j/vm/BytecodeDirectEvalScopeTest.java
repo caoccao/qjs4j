@@ -39,7 +39,7 @@ public class BytecodeDirectEvalScopeTest extends BaseTest {
         BitSet outerLocalIndexes = new BitSet();
         outerLocalIndexes.set(0);
         DirectEvalScope recorded = new DirectEvalScope(new int[]{0, 2}, constantLocalIndexes, lexicalLocalIndexes,
-                outerLocalIndexes, true);
+                outerLocalIndexes, null, true);
         Bytecode bytecode = new Bytecode(new byte[0], JSValue.NO_ARGS, new String[0], 3);
         assertThat(bytecode.getDirectEvalScopes()).isNull();
         assertThat(bytecode.getCreationScope()).isNull();

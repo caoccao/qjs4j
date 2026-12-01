@@ -176,6 +176,7 @@ final class FunctionExpressionCompiler {
     static void inheritVisibleWithObjectBindings(CompilerContext compilerContext, CompilerContext functionContext) {
         functionContext.withObjectManager.addInheritedBindingNames(compilerContext.withObjectManager
                 .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager));
+        functionContext.captureResolver.withLevel = functionContext.withObjectManager.getInheritedBindingNames().size();
     }
 
 }

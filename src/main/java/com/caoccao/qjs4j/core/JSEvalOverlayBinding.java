@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
 import java.util.Map;
@@ -25,26 +26,36 @@ import java.util.Map;
  * a property of the global object. When a later eval, one this code cannot see, overlays the same name, the property
  * becomes that eval's and the binding's value lives in the saved globals the later overlay restores when it ends. Reads
  * and writes go to whichever of the two currently holds the value, so a function defined in an outer eval still reaches
- * the outer caller's local while an inner eval shadows the name.
+ * the outer caller's local while an inner eval shadows the name. A binding of the caller's that the overlay shares, a
+ * local or a capture, is read and written in place, the property only mirroring it.
  */
 public final class JSEvalOverlayBinding {
     private final boolean constant;
     private final JSContext context;
     private final Map<String, JSValue> displaced;
     private final PropertyDescriptor displacedDescriptor;
+    /**
+     * The caller's binding itself, which the property only mirrors: the functions that capture it read and write it in
+     * place, and so does a function an earlier eval created. Null for a binding the overlay holds on its own.
+     */
+    private final VarRef home;
     private final String name;
 
     JSEvalOverlayBinding(JSContext context, String name, Map<String, JSValue> displaced,
-            PropertyDescriptor displacedDescriptor, boolean constant) {
+            PropertyDescriptor displacedDescriptor, boolean constant, VarRef home) {
         this.context = context;
         this.name = name;
         this.displaced = displaced;
         this.displacedDescriptor = displacedDescriptor;
         this.constant = constant;
+        this.home = home;
     }
 
     /** The current value, or null when the name has none: it was absent from the global object when overlaid. */
     public JSValue get() {
+        if (home != null) {
+            return home.get();
+        }
         if (displaced != null) {
             return displaced.get(name);
         }
@@ -61,7 +72,8 @@ public final class JSEvalOverlayBinding {
 
     /** An object whose property {@code name} reads and writes this binding, for a reference resolved later. */
     public JSObject referenceBase() {
-        if (displaced == null && !constant && !VirtualMachine.isUninitializedMarker(get())) {
+        // A constant or a binding in its temporal dead zone is the caller's local, which has a home.
+        if (home == null && displaced == null) {
             return context.getGlobalObject();
         }
         JSNativeFunction getter = new JSNativeFunction(context, "get " + name, 0, (ctx, thisArg, args) -> {
@@ -103,6 +115,9 @@ public final class JSEvalOverlayBinding {
                 context.throwTypeError("Assignment to constant variable.");
             }
             return;
+        }
+        if (home != null) {
+            home.set(value);
         }
         if (displaced != null) {
             displaced.put(name, value);

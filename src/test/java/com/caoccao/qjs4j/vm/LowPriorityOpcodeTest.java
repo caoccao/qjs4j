@@ -21,6 +21,8 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -40,12 +42,18 @@ public class LowPriorityOpcodeTest extends OpcodeTest {
 
     @Test
     public void testClosureOpcodesCaptureArrowLexicalState() {
-        JSBytecodeFunction template = (JSBytecodeFunction) context
-                .eval("(function () { return () => this.tag + arguments[0]; })()");
+        JSBytecodeFunction outer = (JSBytecodeFunction) context
+                .eval("(function () { return () => this.tag + arguments[0]; })");
+        JSBytecodeFunction template = (JSBytecodeFunction) Arrays.stream(outer.getBytecode().getConstants())
+                .filter(JSBytecodeFunction.class::isInstance).findFirst().orElseThrow();
+        // The arrow captures the arguments binding of the function it is in, a local the frame running FCLOSURE has.
+        int argumentsLocalIndex = template.getCaptureSourceInfos()[0];
         JSObject receiver = context.createJSObject();
         receiver.set("tag", JSNumber.of(40));
         for (Opcode opcode : new Opcode[]{Opcode.FCLOSURE, Opcode.FCLOSURE8}) {
             BytecodeEmitter emitter = new BytecodeEmitter();
+            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS);
+            emitter.emitPutLocal(argumentsLocalIndex);
             emitter.emitPushConstant(template);
             emitter.emitOpcode(Opcode.DROP);
             emitter.emitOpcode(opcode);
@@ -56,7 +64,7 @@ public class LowPriorityOpcodeTest extends OpcodeTest {
             }
             emitter.emitOpcode(Opcode.RETURN);
 
-            JSValue result = execute(emitter, 0, JSValue.NO_ARGS, receiver, JSNumber.of(2));
+            JSValue result = execute(emitter, argumentsLocalIndex + 1, JSValue.NO_ARGS, receiver, JSNumber.of(2));
             assertThat(result).isInstanceOf(JSBytecodeFunction.class).isNotSameAs(template);
             JSBytecodeFunction closure = (JSBytecodeFunction) result;
             assertThat(closure.getCapturedThisArg()).isSameAs(receiver);

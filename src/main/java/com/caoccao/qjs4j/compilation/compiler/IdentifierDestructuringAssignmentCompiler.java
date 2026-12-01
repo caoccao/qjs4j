@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.Identifier;
-import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.vm.Opcode;
 
 /**
@@ -33,14 +32,12 @@ final class IdentifierDestructuringAssignmentCompiler {
         // Stack: [value]
         // Assign value to identifier and pop value from stack
         String name = id.getName();
-        if (JSArguments.NAME.equals(name) && compilerContext.hasEnclosingArgumentsBinding
-                && compilerContext.scopeManager.findLocalInScopes(name) == null) {
-            compilerContext.scopeManager.currentScope().declareLocal(name);
-        }
         var slot = compilerContext.captureResolver.resolveSlot(name);
         if (slot == null) {
             emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF, name);
             emitter.emitStoreValueBelowReference();
+        } else if (slot.functionName()) {
+            AssignmentExpressionCompiler.emitFunctionNameStore(compilerContext, slot, name, false);
         } else if (slot.immutable()) {
             slot.emitConstError(emitter, name);
         } else {

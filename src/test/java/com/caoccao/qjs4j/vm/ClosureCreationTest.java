@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class ClosureCreationTest extends BaseJavetTest {
     @Test
-    public void testArrowsCaptureArgumentsOnlyWhenTheyCanReadThem() {
+    public void testArrowsCaptureTheArgumentsBindingOnlyWhenTheyReadIt() {
         assertStringWithJavet("""
                 function f(a, b) {
                   var direct = () => arguments[0] + arguments.length;
@@ -47,18 +47,20 @@ public class ClosureCreationTest extends BaseJavetTest {
                 function g(a) { return [1, 2].map(x => x + a).join(); }
                 [f('original'), g(10)].join('|')""");
 
+        // An arrow captures the arguments binding of the function it is in, as any other binding it reads, and only
+        // then.
         JSBytecodeFunction plain = (JSBytecodeFunction) context.eval("""
                 function plainOuter(a) { return () => a; }
                 plainOuter(1)""");
-        assertThat(plain.getCapturedArguments()).isNull();
+        assertThat(plain.getCapturedVarNames()).containsExactly("a");
         JSBytecodeFunction reading = (JSBytecodeFunction) context.eval("""
                 function readingOuter(a) { return () => arguments[0]; }
                 readingOuter(1)""");
-        assertThat(reading.getCapturedArguments()).isNotNull();
+        assertThat(reading.getCapturedVarNames()).containsExactly("arguments");
         JSBytecodeFunction method = (JSBytecodeFunction) context.eval("""
                 class Holder { m() { return () => 1; } }
                 new Holder().m()""");
-        assertThat(method.getCapturedArguments()).isNull();
+        assertThat(method.getCapturedVarNames()).isNull();
     }
 
     @Test
