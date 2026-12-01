@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import java.util.*;
+import com.caoccao.qjs4j.vm.DirectEvalScope;
 import com.caoccao.qjs4j.vm.StackFrame;
 
 /** Caller bindings temporarily installed on the global object for one direct eval. */
@@ -62,7 +63,17 @@ final class EvalGlobalOverlay {
         }
     }
 
-    void bindFrameLocals(StackFrame frame, Set<String> localVarNameSet) {
+    /**
+     * Bind the locals of an enclosing frame that are in scope.
+     *
+     * @param frame
+     *            the frame
+     * @param scope
+     *            its locals that are in scope, or null for those in scope where the frame is now
+     * @param localVarNameSet
+     *            the names bound already, by the eval's caller
+     */
+    void bindFrameLocals(StackFrame frame, DirectEvalScope scope, Set<String> localVarNameSet) {
         if (frame == null || !(frame.getFunction() instanceof JSBytecodeFunction lexicalBytecodeFunction)) {
             return;
         }
@@ -71,8 +82,10 @@ final class EvalGlobalOverlay {
         if (lexicalLocalVarNames == null || lexicalLocals == null) {
             return;
         }
-        for (int localIndex = 0; localIndex < lexicalLocalVarNames.length
-                && localIndex < lexicalLocals.length; localIndex++) {
+        if (scope == null) {
+            scope = lexicalBytecodeFunction.getBytecode().getDirectEvalScope(frame.getProgramCounter());
+        }
+        for (int localIndex : scope.getLocalIndexes()) {
             String localName = lexicalLocalVarNames[localIndex];
             if (localName == null || localName.startsWith("#")) {
                 continue;

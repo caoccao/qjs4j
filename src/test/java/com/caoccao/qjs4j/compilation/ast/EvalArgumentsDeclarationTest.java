@@ -25,21 +25,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Test cases for EvalDeclarationInstantiation checks and generator initial execution.
  * <p>
- * Per ES spec, eval("var arguments") inside functions with non-simple parameters (default values, rest, or
- * destructuring) must throw SyntaxError since 'arguments' is already bound in the parameter scope (following QuickJS
- * add_arguments_arg behavior).
- * <p>
- * Note: V8 does not implement this spec requirement in non-strict mode, so these eval("var arguments") tests use direct
- * qjs4j assertions instead of assertErrorWithJavet.
+ * An eval in the parameter list of a function whose parameter list is not simple may not declare {@code var arguments}:
+ * the parameters' environment already binds the name (Test262 language/eval-code/direct/*-declare-arguments.js). V8
+ * accepts it there, so those cases use direct qjs4j assertions. In the body, the eval's var is a new binding of the
+ * body's variable environment, as in V8.
  * <p>
  * Generator functions must evaluate parameter defaults during the function call (up to INITIAL_YIELD), not deferred to
  * .next(). These tests use assertWithJavet.
  */
 public class EvalArgumentsDeclarationTest extends BaseJavetTest {
-
-    // === eval("var arguments") SyntaxError in functions with parameter expressions ===
-    // These follow the ES spec EvalDeclarationInstantiation check and QuickJS behavior.
-
     @Test
     public void testAsyncGeneratorDefaultParamEvaluatedDuringCall() {
         // Async generator: default parameter side-effects happen during function call
@@ -51,64 +45,28 @@ public class EvalArgumentsDeclarationTest extends BaseJavetTest {
     }
 
     @Test
-    public void testEvalVarArgumentsInArrowWithDefaultParam() {
-        // Arrow functions don't have their own 'arguments' binding
-        // so eval("var arguments") is allowed even with default params
-        resetContext().eval("((p = 1) => { eval('var arguments'); })()");
-        // Should not throw
+    public void testEvalVarArgumentsInBodyIsABindingOfTheBody() {
+        // The eval in the body declares a var of the body, which starts undefined; with a simple parameter list the
+        // body's variable environment is the parameters', where the arguments object already is.
+        assertStringWithJavet("""
+                (function(p = 1) { eval('var arguments'); return typeof arguments; })()""", """
+                (function(a, b = a) { eval('var arguments'); return typeof arguments; })(1)""", """
+                (function({x}) { eval('var arguments'); return typeof arguments; })({x: 1})""", """
+                (function(...rest) { eval('var arguments'); return typeof arguments; })()""", """
+                (function f(p = 1) { eval('var arguments'); return typeof arguments; })()""", """
+                (function*(p = 1) { eval('var arguments'); yield typeof arguments; })().next().value""", """
+                (function(a = 1, b = 2) { eval('var arguments = 3'); return String(arguments); })()""", """
+                (function(a) { eval('var arguments'); return typeof arguments; })(1)""", """
+                ((p = 1) => { eval('var arguments'); return typeof arguments; })()""");
     }
 
     @Test
-    public void testEvalVarArgumentsInFunctionWithDefaultParam() {
-        assertThatThrownBy(() -> resetContext().eval("(function(p = 1) { eval('var arguments'); })()"))
+    public void testEvalVarArgumentsInParameterListThrows() {
+        assertThatThrownBy(() -> resetContext().eval("(function(p = eval('var arguments')) {})()"))
                 .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
-    }
-
-    @Test
-    public void testEvalVarArgumentsInFunctionWithDefaultParamUsingOtherParam() {
-        assertThatThrownBy(() -> resetContext().eval("(function(a, b = a) { eval('var arguments'); })(1)"))
+        assertThatThrownBy(() -> resetContext().eval("(function*(p = eval('var arguments')) {})()"))
                 .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
-    }
-
-    @Test
-    public void testEvalVarArgumentsInFunctionWithDestructuringParam() {
-        assertThatThrownBy(() -> resetContext().eval("(function({x}) { eval('var arguments'); })({x: 1})"))
-                .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
-    }
-
-    @Test
-    public void testEvalVarArgumentsInFunctionWithMultipleDefaults() {
-        assertThatThrownBy(() -> resetContext().eval("(function(a = 1, b = 2) { eval('var arguments'); })()"))
-                .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
-    }
-
-    @Test
-    public void testEvalVarArgumentsInFunctionWithRestParam() {
-        assertThatThrownBy(() -> resetContext().eval("(function(...rest) { eval('var arguments'); })()"))
-                .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
-    }
-
-    // === Positive cases: eval("var arguments") should NOT throw ===
-
-    @Test
-    public void testEvalVarArgumentsInFunctionWithSimpleParams() {
-        // Function with only simple parameters - no parameter expressions
-        // eval("var arguments") is allowed (no pre-existing arguments binding conflict)
-        resetContext().eval("(function(a) { eval('var arguments'); })()");
-        // Should not throw
-    }
-
-    @Test
-    public void testEvalVarArgumentsInGeneratorWithDefaultParam() {
-        assertThatThrownBy(() -> resetContext().eval("(function*(p = 1) { eval('var arguments'); })().next()"))
-                .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
-    }
-
-    // === Generator initial execution: parameter defaults evaluated during function call ===
-
-    @Test
-    public void testEvalVarArgumentsInNamedFunctionWithDefaultParam() {
-        assertThatThrownBy(() -> resetContext().eval("(function f(p = 1) { eval('var arguments'); })()"))
+        assertThatThrownBy(() -> resetContext().eval("(function(a, b = eval('var arguments = 1')) {})(1)"))
                 .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
     }
 

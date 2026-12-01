@@ -16,9 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /**
  * Represents a try statement.
  */
@@ -32,17 +29,6 @@ public final class TryStatement extends Statement {
         this.block = block;
         this.handler = handler;
         this.finalizer = finalizer;
-    }
-
-    @Override
-    protected List<VariableDeclarator> computeVarDeclarators() {
-        List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
-        appendVarDeclarators(collectedVarDeclarators, block);
-        if (handler != null) {
-            appendVarDeclarators(collectedVarDeclarators, handler.getBody());
-        }
-        appendVarDeclarators(collectedVarDeclarators, finalizer);
-        return collectedVarDeclarators;
     }
 
     @Override

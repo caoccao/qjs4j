@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Bytecode;
 
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Compiles AST into bytecode.
@@ -71,6 +72,19 @@ public final class BytecodeCompiler {
         }
         String[] localVarNames = compilerContext.scopeManager.getLocalVarNames();
         return compilerContext.emitter.build(localCount, localVarNames);
+    }
+
+    /**
+     * Set the names of the block-level functions that get no Annex B {@code var} binding, whatever the program
+     * declares: in eval code, those a binding of the caller's stands in the way of.
+     *
+     * @param blockedAnnexBFunctionNames
+     *            the names, or null for none
+     */
+    public void setBlockedAnnexBFunctionNames(Set<String> blockedAnnexBFunctionNames) {
+        compilerContext.blockedAnnexBFunctionNames = blockedAnnexBFunctionNames != null
+                ? blockedAnnexBFunctionNames
+                : Set.of();
     }
 
     public void setClassFieldEvalContext(boolean classFieldEvalContext) {

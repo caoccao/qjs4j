@@ -95,6 +95,19 @@ final class EvalRunner {
     JSValue eval(String code, String filename, boolean isModule, boolean isDirectEval,
             boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
             boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame) {
+        return eval(code, filename, isModule, isDirectEval, predeclareProgramLexicalsAsLocals,
+                skipGlobalDeclarationTracking, inheritedStrictModeForDirectEval, useDirectEvalCallerFrame, Set.of());
+    }
+
+    /**
+     * @param blockedAnnexBFunctionNames
+     *            for a direct eval, the names of its block-level functions that a binding of the caller's stops from
+     *            getting a {@code var} binding
+     */
+    JSValue eval(String code, String filename, boolean isModule, boolean isDirectEval,
+            boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
+            boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame,
+            Set<String> blockedAnnexBFunctionNames) {
         // The single gateway every public eval overload funnels through, so the lifecycle check
         // belongs here. Duplicating it in selected overloads left eval(code, filename, isModule,
         // isDirectEval) unguarded: a closed context ran the source, mutated the realm, and only
@@ -109,7 +122,7 @@ final class EvalRunner {
         }
         EvalActivation activation = new EvalActivation(code, filename, isModule, isDirectEval,
                 predeclareProgramLexicalsAsLocals, skipGlobalDeclarationTracking, inheritedStrictModeForDirectEval,
-                useDirectEvalCallerFrame);
+                useDirectEvalCallerFrame, blockedAnnexBFunctionNames);
         evaluationDepth++;
         try {
             return activation.run();
@@ -250,6 +263,7 @@ final class EvalRunner {
         private boolean allowNewTargetInEval;
         private boolean allowSuperCallInEval;
         private boolean allowSuperPropertyInEval;
+        private final Set<String> blockedAnnexBFunctionNames;
         private String code;
         private Compiler compiler;
         private Compiler.CompileResult compileResult;
@@ -279,7 +293,9 @@ final class EvalRunner {
 
         private EvalActivation(String code, String filename, boolean isModule, boolean isDirectEval,
                 boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
-                boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame) {
+                boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame,
+                Set<String> blockedAnnexBFunctionNames) {
+            this.blockedAnnexBFunctionNames = blockedAnnexBFunctionNames;
             this.code = code;
             this.filename = filename;
             this.isModule = isModule;
@@ -336,6 +352,7 @@ final class EvalRunner {
                 }
                 compiler.setEvalContextFlags(allowSuperPropertyInEval, allowNewTargetInEval, allowSuperCallInEval);
                 compiler.setEvalPrivateSymbols(evalPrivateSymbols);
+                compiler.setBlockedAnnexBFunctionNames(blockedAnnexBFunctionNames);
                 // Direct eval creates a fresh lexical environment whose bindings do not leak.
                 compiler.setPredeclareProgramLexicalsAsLocals(true);
                 if (directEvalCallerFrame != null && (context.isStrictMode() || inheritedStrictModeForDirectEval)) {
@@ -529,10 +546,9 @@ final class EvalRunner {
             // properties on the global object (per ES2024 9.1.1.4.17 / QuickJS
             // js_closure_define_global_var with is_direct_or_indirect_eval=FALSE).
             // This must happen BEFORE execution so bindings exist at script start.
+            // The function bindings are created here too, as undefined until the script defines them, so the global
+            // object's properties come in declaration order.
             for (String name : newVarDecls) {
-                if (globalScriptFunctionNames.contains(name)) {
-                    continue;
-                }
                 PropertyKey key = PropertyKey.fromString(name);
                 PropertyDescriptor existing = context.getGlobalObject().getOwnPropertyDescriptor(key);
                 if (existing == null && !context.getGlobalObject().isExtensible()) {

@@ -105,7 +105,9 @@ final class FunctionParser extends GrammarProduction {
         }
 
         // Parse remaining body statements, with no enclosing labels in scope
+        parserContext.hoisting.enterVarScope(parserContext.strictMode);
         Set<String> lexicalNames = parserContext.statements.parseFunctionStatements(body);
+        HoistedDeclarations hoistedDeclarations = parserContext.hoisting.exitVarScope(body);
         // Check that parameter names don't conflict with lexical declarations in body
         // Per spec: "It is a Syntax Error if BoundNames of FormalParameters also occurs
         // in the LexicallyDeclaredNames of FunctionBody"
@@ -115,7 +117,7 @@ final class FunctionParser extends GrammarProduction {
         parserContext.setStrictMode(savedStrictMode);
 
         tokens.expect(TokenType.RBRACE);
-        BlockStatement block = new BlockStatement(body, location);
+        BlockStatement block = new BlockStatement(body, location, hoistedDeclarations);
         block.setHasUseStrictDirective(hasUseStrict);
         return block;
     }

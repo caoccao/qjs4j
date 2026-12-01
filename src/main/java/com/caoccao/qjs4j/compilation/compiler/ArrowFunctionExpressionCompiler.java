@@ -155,6 +155,6 @@ final class ArrowFunctionExpressionCompiler {
 
         functionContext.captureResolver.initializeTemplate(function);
         // Emit FCLOSURE opcode with function in constant pool
-        compilerContext.emitter.emitOpcodeConstant(Opcode.FCLOSURE, function);
+        compilerContext.emitClosure(function);
     }
 }

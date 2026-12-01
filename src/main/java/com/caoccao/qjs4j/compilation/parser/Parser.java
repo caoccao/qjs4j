@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.compilation.lexer.TokenType;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
@@ -102,25 +103,40 @@ public final class Parser {
         // Parse directives (like "use strict") at the beginning
         // Pass body so directive strings are also added as expression statements
         // (required for eval completion value per ES spec)
-        boolean strict = parserContext.parseDirectives(body);
-        parserContext.setStrictMode(strict || parserContext.moduleMode || parserContext.inheritedStrictMode);
+        boolean strict = parserContext.parseDirectives(body) || parserContext.moduleMode
+                || parserContext.inheritedStrictMode;
+        parserContext.setStrictMode(strict);
 
+        HoistedDeclarationCollector hoisting = parserContext.hoisting;
+        hoisting.enterVarScope(strict);
+        // How many var declarators the statements up to each one declare, for the program's early errors; null while
+        // there are none.
+        int[] statementVarEnds = null;
         while (!tokens.match(TokenType.EOF)) {
             Statement stmt = parserContext.statements.parseStatement();
             if (stmt != null) {
+                int varCount = hoisting.varCount();
+                if (varCount > 0) {
+                    if (statementVarEnds == null) {
+                        statementVarEnds = new int[body.size() + 16];
+                    } else if (body.size() == statementVarEnds.length) {
+                        statementVarEnds = Arrays.copyOf(statementVarEnds, statementVarEnds.length * 2);
+                    }
+                    statementVarEnds[body.size()] = varCount;
+                }
                 body.add(stmt);
+                hoisting.declareListItem(stmt);
             }
         }
 
         if (parserContext.moduleMode) {
-            parserContext.modules().validateModuleEarlyErrors(body);
+            parserContext.modules().validateModuleEarlyErrors(body, statementVarEnds);
         } else {
-            parserContext.declarations.validateProgramEarlyErrors(body);
+            parserContext.declarations.validateProgramEarlyErrors(body, statementVarEnds);
         }
 
-        return new Program(body, parserContext.moduleMode,
-                strict || parserContext.moduleMode || parserContext.inheritedStrictMode, location,
-                parserContext.getDirectEvalCallOffsets());
+        return new Program(body, parserContext.moduleMode, strict, location, parserContext.getDirectEvalCallOffsets(),
+                hoisting.exitVarScope(body));
     }
 
     public void setClassFieldEval(boolean classFieldEval) {

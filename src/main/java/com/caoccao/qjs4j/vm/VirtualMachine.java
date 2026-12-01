@@ -1535,6 +1535,17 @@ public final class VirtualMachine {
     }
 
     /**
+     * Whether a binding's value is the marker of its temporal dead zone: declared, not yet initialized.
+     *
+     * @param value
+     *            the value
+     * @return true for the marker
+     */
+    public static boolean isUninitializedMarker(JSValue value) {
+        return value == UNINITIALIZED_MARKER;
+    }
+
+    /**
      * Resolve a local variable's declared name from the running function's bytecode.
      *
      * @param frame

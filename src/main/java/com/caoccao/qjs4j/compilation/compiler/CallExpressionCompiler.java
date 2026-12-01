@@ -58,9 +58,11 @@ final class CallExpressionCompiler {
             compilerContext.compileExpression(callExpr.getCallee());
             emitArguments(compilerContext, callExpr, hasSpread);
             if (hasSpread) {
+                emitter.emitDirectEvalScope(compilerContext.scopeManager);
                 emitter.emitIntOperand(Opcode.APPLY_EVAL, 0);
             } else {
                 emitCallSourcePosition(compilerContext, callExpr);
+                emitter.emitDirectEvalScope(compilerContext.scopeManager);
                 emitter.emitOpcode(Opcode.EVAL);
                 emitter.emitU16(callExpr.getArguments().size());
                 int flags = tail ? BytecodeOperands.EVAL_FLAG_TAIL_CALL : 0;

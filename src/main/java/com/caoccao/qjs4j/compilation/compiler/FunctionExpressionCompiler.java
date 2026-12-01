@@ -90,7 +90,7 @@ final class FunctionExpressionCompiler {
                 false, false, false, true, null);
         wrapperContext.captureResolver.initializeTemplate(wrapperFunction);
 
-        emitter.emitOpcodeConstant(Opcode.FCLOSURE, wrapperFunction);
+        compilerContext.emitClosure(wrapperFunction);
         emitter.emitOpcode(Opcode.UNDEFINED);
         emitter.emitIntOperand(Opcode.CALL, 0);
     }
@@ -140,7 +140,7 @@ final class FunctionExpressionCompiler {
      */
     static void inheritVisibleLexicalCapturesForDirectEvalInBody(CompilerContext compilerContext,
             CompilerContext targetContext, boolean mayContainDirectEval, FunctionParams parameters) {
-        if (parameters.hasNonSimpleParameters() || !mayContainDirectEval) {
+        if (!mayContainDirectEval) {
             return;
         }
         Set<String> visibleOuterBindingNames = new LinkedHashSet<>();

@@ -77,6 +77,38 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBodyVarsAreBoundApartFromTheParameters() {
+        // A function whose parameter list is not simple binds its body's vars in a scope of their own: a closure
+        // created in the parameter list keeps seeing the parameter, a body var named like it starts with its value,
+        // and an eval in a parameter default sees the parameters only.
+        assertStringWithJavet("""
+                (function (a, b = () => a) { var a = 2; return [a, b()].join(); })(1)""", """
+                (function (a, b = () => eval('a')) { var a = 2; return [a, b()].join(); })(1)""", """
+                (function (a, b = () => eval('a = 5'), c = () => a) { var a = 2; b(); return [a, c()].join(); })(1)""",
+                """
+                        (function (a, b = () => eval('typeof x')) { var x = 2; return b(); })(1)""", """
+                        (function (a, b = function () { return eval('a'); }) { var a = 2; return String(b()); })(1)""",
+                """
+                        (function (a, b = () => eval('a')) { a = 3; var a; return [a, b()].join(); })(1)""", """
+                        (function (a = 1, b = () => eval('a')) { var a = 2; return [b(), a].join(); })()""", """
+                        (function ({x}, f = () => x) { var x = 2; return [x, f()].join(); })({x: 1})""", """
+                        (function ([a = 1], f = () => a) { var a = 2; return [a, f()].join(); })([])""", """
+                        (function (a = 1, f = () => a) { function a() {} return [typeof a, typeof f()].join(); })()""",
+                """
+                        (function (a, f = () => a) { var a = 2; { function a() {} } return [typeof a, f()].join(); })(1)""",
+                """
+                        (function (a, b = (eval('var c = 3'), () => c)) { var c = 4; return [c, b()].join(); })(1)""",
+                """
+                        (function (f = () => typeof g) { function g() {} return f(); })()""", """
+                        (function (x, ...r) { var r; return String(r.length); })(1, 2, 3)""",
+                """
+                        (function (a = 1, f = () => a) { var a; function a() {} return [typeof a, typeof f()].join(); })()""",
+                """
+                        (function (a = 1) { { function f() {} } return typeof f; })()""", """
+                        (function (a = 1) { var f; { function f() {} } return typeof f; })()""");
+    }
+
+    @Test
     void testDeclarationDefaultArgument() {
         assertIntegerWithJavet("function f(x = 42) { return x; } f(0);", "function f(x = 42) { return x; } f(10);",
                 "function f(x = 42) { return x; } f();", "function f(x = 42) { return x; } f(undefined);");
@@ -117,6 +149,27 @@ public class DefaultParameterTest extends BaseJavetTest {
     @Test
     void testDefaultWithTrailingComma() {
         assertIntegerWithJavet("function f(x = 42,) { return x; } f();", "function f(x = 42,) { return x; } f(10);");
+    }
+
+    @Test
+    public void testEvalInTheBodyDeclaresVarsOfTheBody() {
+        // The eval's var is a new binding of the body, which shadows a parameter of the same name from then on and
+        // which
+        // a closure created in the parameter list does not see.
+        assertStringWithJavet("""
+                (function (a = 1) { eval('var a = 2'); return String(a); })()""", """
+                (function (a = 1) { eval('var a'); return String(a); })()""", """
+                (function (a = 1, g = () => a) { eval('var a = 2'); return [a, g()].join(); })()""", """
+                (function (a = 1, p = () => a) { a = 4; eval('var a'); return [a, p()].join(); })()""", """
+                (function ({x}) { eval('var x'); return String(x); })({x: 1})""", """
+                (function (a = 1, g = () => typeof z) { eval('var z = 9'); return [z, g()].join(); })()""", """
+                var g;
+                (function (a = 1, f = () => typeof z) { g = f; eval('var z = 9'); })();
+                g()""", """
+                (function (a = 1) { var b = 5; return String(eval('a + b')); })()""", """
+                (function (a = eval('var z = 1; z'), f = () => typeof z) { return [a, f()].join(); })()""",
+                """
+                        (function () { try { (function (a = eval('(')) {})(); return 'no error'; } catch (e) { return e.name; } })()""");
     }
 
     @Test

@@ -124,6 +124,19 @@ final class FunctionParametersCompiler {
     }
 
     <T extends ASTNode & FunctionNode> void initialize(T node, boolean generator) {
+        boolean savedInParameterList = functionContext.inParameterList;
+        functionContext.inParameterList = true;
+        try {
+            initializeParameters(node);
+        } finally {
+            functionContext.inParameterList = savedInParameterList;
+        }
+        if (generator) {
+            functionContext.emitter.emitOpcode(Opcode.INITIAL_YIELD);
+        }
+    }
+
+    private <T extends ASTNode & FunctionNode> void initializeParameters(T node) {
         emitDefaults(node.getFunctionParams(), node);
         if (node.getRestParameter() != null) {
             functionContext.emitter.emitIntOperand(Opcode.REST, slots.length);
@@ -136,9 +149,6 @@ final class FunctionParametersCompiler {
                 functionContext.emitter.emitGetLocal(slots[i]);
                 functionContext.compilePattern(pattern);
             }
-        }
-        if (generator) {
-            functionContext.emitter.emitOpcode(Opcode.INITIAL_YIELD);
         }
     }
 

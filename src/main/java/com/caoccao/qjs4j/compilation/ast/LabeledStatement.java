@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import java.util.List;
-
 /**
  * Represents a labeled statement: label: statement
  */
@@ -29,11 +27,6 @@ public final class LabeledStatement extends Statement {
         super(location);
         this.label = label;
         this.body = body;
-    }
-
-    @Override
-    protected List<VariableDeclarator> computeVarDeclarators() {
-        return body != null ? body.getVarDeclarators() : List.of();
     }
 
     @Override

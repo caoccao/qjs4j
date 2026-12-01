@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -29,22 +29,7 @@ public final class SwitchStatement extends Statement {
     public SwitchStatement(Expression discriminant, List<SwitchCase> cases, SourceLocation location) {
         super(location);
         this.discriminant = discriminant;
-        this.cases = cases;
-    }
-
-    @Override
-    protected List<VariableDeclarator> computeVarDeclarators() {
-        List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
-        if (cases != null) {
-            for (SwitchCase switchCase : cases) {
-                if (switchCase != null && switchCase.getConsequent() != null) {
-                    for (Statement statement : switchCase.getConsequent()) {
-                        appendVarDeclarators(collectedVarDeclarators, statement);
-                    }
-                }
-            }
-        }
-        return collectedVarDeclarators;
+        this.cases = cases == null ? null : Collections.unmodifiableList(cases);
     }
 
     @Override
@@ -52,6 +37,7 @@ public final class SwitchStatement extends Statement {
         return kind.in(discriminant) || kind.in(cases);
     }
 
+    /** The clauses, read-only: to change them, build a new statement from a changed list. */
     public List<SwitchCase> getCases() {
         return cases;
     }
@@ -67,7 +53,7 @@ public final class SwitchStatement extends Statement {
         public SwitchCase(Expression test, List<Statement> consequent) {
             super(resolveLocation(test, consequent));
             this.test = test;
-            this.consequent = consequent;
+            this.consequent = consequent == null ? null : Collections.unmodifiableList(consequent);
         }
 
         @Override
@@ -75,6 +61,7 @@ public final class SwitchStatement extends Statement {
             return kind.in(test) || kind.in(consequent);
         }
 
+        /** The clause's statements, read-only: to change them, build a new clause from a changed list. */
         public List<Statement> getConsequent() {
             return consequent;
         }

@@ -68,9 +68,12 @@ final class TryStatementCompiler {
             emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
         try {
-            for (Statement stmt : block.getBody()) {
-                compilerContext.compileStatement(stmt);
-            }
+            // The finally block is a block: its lexical bindings and functions exist before its first statement runs.
+            StatementCompiler.predeclareLexicalBindings(compilerContext, block.getBody(), false);
+            compilerContext.suppressAnnexBVarStore = true;
+            StatementCompiler.hoistBlockFunctions(compilerContext, block.getBody());
+            compilerContext.suppressAnnexBVarStore = false;
+            StatementCompiler.compileBlockStatements(compilerContext, block.getBody());
         } finally {
             compilerContext.finallySubroutineOrdinals.pop();
         }
@@ -141,6 +144,7 @@ final class TryStatementCompiler {
         boolean blockHasUsing = StatementCompiler.predeclareLexicalBindings(compilerContext, body, false);
 
         // Phase 2: hoist function declarations.
+        StatementCompiler.declareBlockFunctionNames(compilerContext, body);
         for (Statement statement : body) {
             if (statement instanceof FunctionDeclaration functionDeclaration) {
                 FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);

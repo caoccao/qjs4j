@@ -39,6 +39,31 @@ final class EvalOverlayManager {
         frames.clear();
     }
 
+    /**
+     * The overlay of {@code name} that went on first, which keeps the property the global object had before any overlay
+     * of it. The name must be overlaid.
+     */
+    private Frame firstOverlay(String name) {
+        Iterator<Frame> iterator = frames.descendingIterator();
+        Frame frame = iterator.next();
+        while (!frame.savedGlobals().containsKey(name) && !frame.absentKeys().contains(name)) {
+            frame = iterator.next();
+        }
+        return frame;
+    }
+
+    /**
+     * The property the global object has for an overlaid name under its overlays, which code that sees none of them
+     * reads: a function an eval calls does not see the caller's bindings the eval code sees.
+     *
+     * @param name
+     *            an overlaid name
+     * @return the value, or null when the global object has no such property
+     */
+    JSValue getHiddenGlobal(String name) {
+        return firstOverlay(name).savedGlobals().get(name);
+    }
+
     boolean hasBinding(String name) {
         if (lookupSuppressionDepth > 0) {
             return false;
@@ -176,6 +201,21 @@ final class EvalOverlayManager {
         for (String absentKey : evalOverlaySnapshot.absentKeys()) {
             globalObject.delete(PropertyKey.fromString(absentKey));
         }
+    }
+
+    /**
+     * Assign the property the global object has for an overlaid name under its overlays, from code that sees none of
+     * them. The first overlay puts the value on the global object when its eval ends.
+     *
+     * @param name
+     *            an overlaid name
+     * @param value
+     *            the value
+     */
+    void setHiddenGlobal(String name, JSValue value) {
+        Frame frame = firstOverlay(name);
+        frame.absentKeys().remove(name);
+        frame.savedGlobals().put(name, value);
     }
 
     JSGlobalObject.EvalOverlaySnapshot suspend() {

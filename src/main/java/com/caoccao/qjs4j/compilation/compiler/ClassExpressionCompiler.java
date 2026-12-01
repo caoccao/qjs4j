@@ -182,13 +182,13 @@ final class ClassExpressionCompiler {
             }
             constructorFunc.setClassPrivateSymbols(ownPrivateSymbols.values());
 
-            compilerContext.emitter.emitOpcodeConstant(Opcode.FCLOSURE, constructorFunc);
+            compilerContext.emitClosure(constructorFunc);
             compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_CLASS, className);
 
             // The constructor now carries this evaluation's private-brand remapping. Close methods
             // while it is on the stack, so they share both that brand and the lexical environment.
             for (ClassElementCompiler.PrivateMethodEntry entry : privateInstanceMethodFunctions) {
-                compilerContext.emitter.emitOpcodeConstant(Opcode.FCLOSURE, entry.function());
+                compilerContext.emitClosure(entry.function());
                 compilerContext.emitter
                         .emitPutLocal(compilerContext.scopeManager.currentScope().getLocal(entry.bindingName()));
             }
@@ -242,7 +242,7 @@ final class ClassExpressionCompiler {
                 }
 
                 compilerContext.emitter.emitOpcode(Opcode.DUP);
-                compilerContext.emitter.emitOpcodeConstant(Opcode.FCLOSURE, staticInitializerFunc);
+                compilerContext.emitClosure(staticInitializerFunc);
                 compilerContext.emitter.emitOpcode(Opcode.SWAP);
                 compilerContext.emitter.emitIntOperand(Opcode.CALL, 0);
                 compilerContext.emitter.emitOpcode(Opcode.DROP);

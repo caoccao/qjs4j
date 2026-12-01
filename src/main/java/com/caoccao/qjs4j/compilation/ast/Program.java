@@ -25,28 +25,49 @@ public final class Program extends ASTNode {
     private final List<Statement> body;
     private final int[] directEvalCallOffsets;
     private GlobalDeclarations globalDeclarations;
+    private HoistedDeclarations hoistedDeclarations;
     private final boolean isModule;
     private final boolean strict;
 
     /**
-     * A program whose direct eval calls are unknown: every function in it may contain one.
+     * A program whose direct eval calls are unknown, so every function in it may contain one, and whose hoisted
+     * declarations are derived from its statements on first use.
      */
     public Program(List<Statement> body, boolean isModule, boolean strict, SourceLocation location) {
-        this(body, isModule, strict, location, null);
+        this(body, isModule, strict, location, null, null);
     }
 
     /**
+     * A program whose hoisted declarations are derived from its statements on first use.
+     *
      * @param directEvalCallOffsets
      *            the sorted offsets of the program's direct eval calls, or null when they are unknown
      */
     public Program(List<Statement> body, boolean isModule, boolean strict, SourceLocation location,
             int[] directEvalCallOffsets) {
+        this(body, isModule, strict, location, directEvalCallOffsets, null);
+    }
+
+    /**
+     * @param body
+     *            the statements, which the program keeps a read-only view of: build a new program to change them
+     * @param strict
+     *            whether the program is strict mode code; a module always is
+     * @param directEvalCallOffsets
+     *            the sorted offsets of the program's direct eval calls, or null when they are unknown
+     * @param hoistedDeclarations
+     *            the declarations the program hoists to its variable scope, or null to derive them from the statements
+     *            on first use
+     */
+    public Program(List<Statement> body, boolean isModule, boolean strict, SourceLocation location,
+            int[] directEvalCallOffsets, HoistedDeclarations hoistedDeclarations) {
         super(location);
-        this.body = body;
+        this.body = body == null ? null : Collections.unmodifiableList(body);
         this.isModule = isModule;
-        this.strict = strict;
+        this.strict = strict || isModule;
         this.globalDeclarations = null;
         this.directEvalCallOffsets = directEvalCallOffsets;
+        this.hoistedDeclarations = hoistedDeclarations;
     }
 
     @Override
@@ -54,6 +75,9 @@ public final class Program extends ASTNode {
         return kind.in(body);
     }
 
+    /**
+     * The program's statements, read-only: to change them, build a new program from a changed list.
+     */
     public List<Statement> getBody() {
         return body;
     }
@@ -69,11 +93,12 @@ public final class Program extends ASTNode {
 
     public GlobalDeclarations getGlobalDeclarations() {
         if (globalDeclarations == null) {
-            Set<String> varDecls = new HashSet<>();
             Set<String> lexDecls = new HashSet<>();
             Set<String> constDecls = new HashSet<>();
             Set<String> functionDecls = new LinkedHashSet<>();
             List<Statement> statements = body == null ? List.of() : body;
+            // The top-level function declarations, possibly labelled, from last to first.
+            List<Statement> functionStatements = new ArrayList<>();
 
             for (int statementIndex = statements.size() - 1; statementIndex >= 0; statementIndex--) {
                 Statement statement = statements.get(statementIndex);
@@ -88,40 +113,61 @@ public final class Program extends ASTNode {
                             }
                         }
                     }
-                } else if (statement instanceof FunctionDeclaration functionDeclaration) {
-                    if (functionDeclaration.getId() != null) {
-                        varDecls.add(functionDeclaration.getId().getName());
-                        functionDecls.add(functionDeclaration.getId().getName());
-                    }
                 } else if (statement instanceof ClassDeclaration classDeclaration) {
                     if (classDeclaration.getId() != null) {
                         lexDecls.add(classDeclaration.getId().getName());
                     }
+                } else if (statement instanceof FunctionDeclaration || statement instanceof LabeledStatement) {
+                    FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
+                    if (functionDeclaration != null && functionDeclaration.getId() != null) {
+                        functionDecls.add(functionDeclaration.getId().getName());
+                        functionStatements.add(statement);
+                    }
                 }
             }
 
-            for (Statement statement : statements) {
-                if (statement == null) {
-                    continue;
+            // The var-scoped names in the order their bindings are created in, V8's: the var and function
+            // declarations in source order, then the Annex B functions no other declaration names.
+            Set<String> varDecls = new LinkedHashSet<>();
+            HoistedDeclarations declarations = getHoistedDeclarations();
+            List<VariableDeclarator> varDeclarators = declarations.varDeclarators();
+            int varIndex = 0;
+            for (int functionIndex = functionStatements.size() - 1; functionIndex >= 0; functionIndex--) {
+                Statement statement = functionStatements.get(functionIndex);
+                int offset = offsetOf(statement);
+                while (varIndex < varDeclarators.size() && offsetOf(varDeclarators.get(varIndex)) < offset) {
+                    varDeclarators.get(varIndex++).collectBoundNames(varDecls);
                 }
-                for (VariableDeclarator variableDeclarator : statement.getVarDeclarators()) {
-                    varDecls.addAll(variableDeclarator.getId().getBoundNames());
-                }
+                varDecls.add(statement.unwrapLabeledFunctionDeclaration().getId().getName());
             }
-
+            while (varIndex < varDeclarators.size()) {
+                varDeclarators.get(varIndex++).collectBoundNames(varDecls);
+            }
+            Set<String> annexBFunctionDecls = new LinkedHashSet<>();
             if (!strict) {
-                for (Statement statement : statements) {
-                    if (statement != null) {
-                        AnnexBFunctions.GLOBAL_COLLISIONS.scan(statement, lexDecls, varDecls);
+                for (String name : declarations.annexBFunctionNames()) {
+                    if (varDecls.add(name)) {
+                        annexBFunctionDecls.add(name);
                     }
                 }
             }
 
             globalDeclarations = new GlobalDeclarations(Collections.unmodifiableSet(varDecls),
                     Collections.unmodifiableSet(lexDecls), Collections.unmodifiableSet(constDecls),
-                    Collections.unmodifiableSet(functionDecls));
+                    Collections.unmodifiableSet(functionDecls), Collections.unmodifiableSet(annexBFunctionDecls));
         }
         return globalDeclarations;
+    }
+
+    /**
+     * The declarations the program hoists to its variable scope: as the parser recorded them, or derived from the
+     * statements on first use for a program built without one.
+     */
+    public HoistedDeclarations getHoistedDeclarations() {
+        if (hoistedDeclarations == null) {
+            hoistedDeclarations = HoistedDeclarationCollector.collect(body, strict);
+        }
+        return hoistedDeclarations;
     }
 
     public boolean isModule() {
@@ -132,8 +178,34 @@ public final class Program extends ASTNode {
         return strict;
     }
 
+    private static int offsetOf(ASTNode node) {
+        SourceLocation location = node.getLocation();
+        return location == null ? 0 : location.offset();
+    }
+
+    /**
+     * The names a script, or eval code, declares at its top level.
+     *
+     * @param varDeclarations
+     *            the names of its var-scoped declarations, in the order their bindings are created in: its {@code var}
+     *            and function declarations, then its Annex B block-level functions
+     * @param lexicalDeclarations
+     *            the names of its top-level {@code let}, {@code const}, {@code using} and {@code class} declarations
+     * @param constDeclarations
+     *            the {@code const} ones among them
+     * @param functionDeclarations
+     *            the names of its top-level function declarations
+     * @param annexBFunctionDeclarations
+     *            the names in {@code varDeclarations} that only Annex B block-level functions declare, which eval code
+     *            skips rather than rejects when a binding of the caller's stands in their way
+     */
     public record GlobalDeclarations(Set<String> varDeclarations, Set<String> lexicalDeclarations,
-            Set<String> constDeclarations, Set<String> functionDeclarations) {
+            Set<String> constDeclarations, Set<String> functionDeclarations, Set<String> annexBFunctionDeclarations) {
+        /** Names declared without Annex B block-level functions. */
+        public GlobalDeclarations(Set<String> varDeclarations, Set<String> lexicalDeclarations,
+                Set<String> constDeclarations, Set<String> functionDeclarations) {
+            this(varDeclarations, lexicalDeclarations, constDeclarations, functionDeclarations, Set.of());
+        }
     }
 
 }

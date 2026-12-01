@@ -206,13 +206,25 @@ final class ClassElementCompiler {
     /**
      * Compile a static block as a function. Static blocks are executed immediately after class definition with the
      * class constructor as 'this'.
+     * <p>
+     * The block is a variable scope of its own, like a function body: its {@code var}, function and top-level lexical
+     * declarations are bound before its first statement runs, so a closure or a {@code var} read ahead of a declaration
+     * sees the block's binding rather than an outer one.
      */
     JSBytecodeFunction compileStaticBlock(CompilerContext compilerContext, StaticBlock staticBlock, String className) {
         CompilerContext blockCtx = newStaticInitializer(compilerContext, className);
 
-        // Compile all statements in the static block
-        for (Statement stmt : staticBlock.getBody()) {
-            blockCtx.compileStatement(stmt);
+        List<Statement> statements = staticBlock.getBody();
+        CompilerAnalysis.hoistAllDeclarationsAsLocals(blockCtx, statements, staticBlock.getHoistedDeclarations());
+        for (Statement stmt : statements) {
+            if (stmt instanceof FunctionDeclaration declaration) {
+                FunctionDeclarationCompiler.compile(blockCtx, declaration);
+            }
+        }
+        for (Statement stmt : statements) {
+            if (!(stmt instanceof FunctionDeclaration)) {
+                blockCtx.compileStatement(stmt);
+            }
         }
 
         // Static blocks always return undefined
@@ -222,7 +234,9 @@ final class ClassElementCompiler {
         blockCtx.emitter.emitGetLocal(returnValueIndex);
         blockCtx.emitter.emitOpcode(Opcode.RETURN);
 
-        return finishStaticInitializer(compilerContext, blockCtx, "<static initializer>", "static { [initializer] }");
+        // The local names let a direct eval in the block see its bindings.
+        return finishStaticInitializer(compilerContext, blockCtx, blockCtx.finishFunctionScope(),
+                "<static initializer>", "static { [initializer] }");
     }
 
     /**
@@ -243,8 +257,8 @@ final class ClassElementCompiler {
         initCtx.emitter.emitOpcode(Opcode.UNDEFINED);
         initCtx.emitter.emitOpcode(Opcode.RETURN);
 
-        return finishStaticInitializer(compilerContext, initCtx, "<static field initializer>",
-                "static field initializer for " + className);
+        return finishStaticInitializer(compilerContext, initCtx, initCtx.finishInitializerScope(),
+                "<static field initializer>", "static field initializer for " + className);
     }
 
     /**
@@ -328,7 +342,7 @@ final class ClassElementCompiler {
             compilerContext.compileExpression(method.getKey());
         }
 
-        emitter.emitOpcodeConstant(Opcode.FCLOSURE, methodFunc);
+        compilerContext.emitClosure(methodFunc);
 
         int methodKind;
         if (JSKeyword.GET.equals(kind)) {
@@ -418,7 +432,7 @@ final class ClassElementCompiler {
             emitter.emitOpcode(Opcode.SWAP);
             emitter.emitOpcode(Opcode.DUP);
             emitter.emitPushConstant(symbol);
-            emitter.emitOpcodeConstant(Opcode.FCLOSURE, entry.function());
+            compilerContext.emitClosure(entry.function());
             emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, entry.definitionFlags());
             emitter.emitOpcode(Opcode.DROP);
             emitter.emitOpcode(Opcode.SWAP);
@@ -476,8 +490,7 @@ final class ClassElementCompiler {
     }
 
     private static JSBytecodeFunction finishStaticInitializer(CompilerContext compilerContext, CompilerContext ctx,
-            String name, String source) {
-        Bytecode bytecode = ctx.finishInitializerScope();
+            Bytecode bytecode, String name, String source) {
         bytecode.markStaticInitializer();
         JSBytecodeFunction initializer = new JSBytecodeFunction(compilerContext.requireRealm("A class", null), bytecode,
                 name, 0, JSValue.NO_ARGS, null, false, false, false, false, true, source);

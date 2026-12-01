@@ -71,8 +71,8 @@ final class OrdinaryFunctionCompiler {
             String selfName = node.getId().getName();
             boolean conflictsWithParameter = node.getFunctionParams().bindsName(selfName);
             if (!conflictsWithParameter) {
-                selfNameShadowedByBodyDeclaration = CompilerAnalysis.bodyDeclaresBinding(node.getBody().getBody(),
-                        selfName);
+                selfNameShadowedByBodyDeclaration = CompilerAnalysis.bodyDeclaresBinding(node.getBody(), selfName,
+                        functionContext.strictMode);
                 selfNameLocalIndex = functionContext.scopeManager.currentScope().declareLocal(selfName);
                 // Per ES2024 15.2.5: The BindingIdentifier in a named function expression
                 // is an immutable binding. Following QuickJS add_func_var:
@@ -157,7 +157,7 @@ final class OrdinaryFunctionCompiler {
 
         functionContext.captureResolver.initializeTemplate(function);
         // Emit FCLOSURE opcode with function in constant pool
-        compilerContext.emitter.emitOpcodeConstant(Opcode.FCLOSURE, function);
+        compilerContext.emitClosure(function);
         return function;
     }
 

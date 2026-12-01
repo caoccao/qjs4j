@@ -343,7 +343,7 @@ final class ClassParser extends GrammarProduction {
         Deque<Set<String>> enclosingLabels = parserContext.enterFunctionLabelScope();
         try {
             BlockStatement blockStatement = parserContext.statements.parseBlockStatement(true);
-            return new StaticBlock(blockStatement.getBody());
+            return new StaticBlock(blockStatement.getBody(), blockStatement.getHoistedDeclarations());
         } finally {
             parserContext.exitFunctionLabelScope(enclosingLabels);
             parserContext.generatorFunctionNesting = savedGeneratorFunctionNesting;

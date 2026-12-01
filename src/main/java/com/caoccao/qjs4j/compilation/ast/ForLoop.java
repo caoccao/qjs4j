@@ -16,9 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /** A for loop shares its head declaration and body with the scope and hoisting analyses. */
 public abstract sealed class ForLoop extends Statement permits ForStatement, ForEachStatement {
     protected final Statement body;
@@ -28,17 +25,6 @@ public abstract sealed class ForLoop extends Statement permits ForStatement, For
         super(location);
         this.head = head;
         this.body = body;
-    }
-
-    @Override
-    protected List<VariableDeclarator> computeVarDeclarators() {
-        List<VariableDeclarator> collectedVarDeclarators = new ArrayList<>();
-        if (head instanceof VariableDeclaration variableDeclaration
-                && variableDeclaration.getKind() == VariableKind.VAR) {
-            collectedVarDeclarators.addAll(variableDeclaration.getDeclarations());
-        }
-        appendVarDeclarators(collectedVarDeclarators, body);
-        return collectedVarDeclarators;
     }
 
     public Statement getBody() {

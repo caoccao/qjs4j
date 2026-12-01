@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.vm.VirtualMachine;
+
 import java.util.Map;
 
 /**
@@ -59,11 +61,14 @@ public final class JSEvalOverlayBinding {
 
     /** An object whose property {@code name} reads and writes this binding, for a reference resolved later. */
     public JSObject referenceBase() {
-        if (displaced == null && !constant) {
+        if (displaced == null && !constant && !VirtualMachine.isUninitializedMarker(get())) {
             return context.getGlobalObject();
         }
         JSNativeFunction getter = new JSNativeFunction(context, "get " + name, 0, (ctx, thisArg, args) -> {
             JSValue value = get();
+            if (VirtualMachine.isUninitializedMarker(value)) {
+                return uninitializedReference();
+            }
             return value == null ? JSUndefined.INSTANCE : value;
         });
         getter.initializePrototypeChain(context);
@@ -87,6 +92,11 @@ public final class JSEvalOverlayBinding {
      * returns to the global object when that overlay ends, and reaches the caller's local when its own eval ends.
      */
     public void set(JSValue value) {
+        // A binding in its temporal dead zone rejects the assignment before anything else, a constant's included.
+        if (VirtualMachine.isUninitializedMarker(get())) {
+            uninitializedReference();
+            return;
+        }
         if (constant || displacedDescriptor != null && !displacedDescriptor.isWritable()) {
             // A const always throws; a named function expression's immutable name only throws in strict code.
             if (constant || context.isStrictMode()) {
@@ -104,5 +114,9 @@ public final class JSEvalOverlayBinding {
                 context.setInBareVariableAssignment(false);
             }
         }
+    }
+
+    private JSValue uninitializedReference() {
+        return context.throwReferenceError("Cannot access '" + name + "' before initialization");
     }
 }

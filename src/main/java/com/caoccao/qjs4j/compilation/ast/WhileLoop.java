@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import java.util.List;
-
 /**
  * Shared test and body of while and do-while statements.
  */
@@ -29,11 +27,6 @@ public abstract sealed class WhileLoop extends Statement permits WhileStatement,
         super(location);
         this.test = test;
         this.body = body;
-    }
-
-    @Override
-    protected List<VariableDeclarator> computeVarDeclarators() {
-        return body != null ? body.getVarDeclarators() : List.of();
     }
 
     public Statement getBody() {

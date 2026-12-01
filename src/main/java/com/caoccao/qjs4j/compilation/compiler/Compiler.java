@@ -42,6 +42,7 @@ import java.util.Set;
  */
 public final class Compiler {
     private static final String MAXIMUM_CALL_STACK_SIZE_EXCEEDED = "Maximum call stack size exceeded";
+    private Set<String> blockedAnnexBFunctionNames;
     private boolean classFieldEval;
     private JSContext context;
     private boolean evalAllowNewTarget;
@@ -67,6 +68,7 @@ public final class Compiler {
         this.isEval = false;
         this.evalPrivateSymbols = Map.of();
         this.predeclareProgramLexicalsAsLocals = false;
+        this.blockedAnnexBFunctionNames = Set.of();
     }
 
     /**
@@ -96,6 +98,7 @@ public final class Compiler {
             if (classFieldEval) {
                 compiler.setClassFieldEvalContext(true);
             }
+            compiler.setBlockedAnnexBFunctionNames(blockedAnnexBFunctionNames);
             Bytecode bytecode = compiler.compile(ast);
             String name = fileName != null ? fileName : (isModule ? "<module>" : "<script>");
             boolean strict = isModule || ast.isStrict();
@@ -138,6 +141,19 @@ public final class Compiler {
         } catch (StackOverflowError e) {
             throw createStackOverflowException();
         }
+    }
+
+    /**
+     * Set the names of eval code's block-level functions that get no {@code var} binding because a binding of the
+     * caller's stands in the way (Annex B, changes to EvalDeclarationInstantiation).
+     *
+     * @param blockedAnnexBFunctionNames
+     *            the names, or null for none
+     * @return this compiler for chaining
+     */
+    public Compiler setBlockedAnnexBFunctionNames(Set<String> blockedAnnexBFunctionNames) {
+        this.blockedAnnexBFunctionNames = blockedAnnexBFunctionNames != null ? blockedAnnexBFunctionNames : Set.of();
+        return this;
     }
 
     public Compiler setClassFieldEval(boolean classFieldEval) {

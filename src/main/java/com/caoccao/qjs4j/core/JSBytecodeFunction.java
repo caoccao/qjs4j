@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.iterator.JSGenerator;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.vm.DirectEvalScope;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
 
@@ -365,6 +366,19 @@ public final class JSBytecodeFunction extends JSFunction {
         return prototype;
     }
 
+    /**
+     * What this function sees by name of the locals of {@link #getEvalDynamicScopeFrame()}, the frame that created it.
+     * A function that calls eval, that eval code creates or that a parameter list creates sees those in scope where it
+     * was created: the frame goes on to leave the blocks it was in. Any other function sees none, because every binding
+     * of the code creating it that it can see was resolved when it was compiled.
+     *
+     * @return the locals in scope
+     */
+    public DirectEvalScope getEvalDynamicScope() {
+        DirectEvalScope creationScope = bytecode.getCreationScope();
+        return creationScope != null ? creationScope : DirectEvalScope.NONE;
+    }
+
     public StackFrame getEvalDynamicScopeFrame() {
         return evalDynamicScopeFrame;
     }
@@ -490,6 +504,8 @@ public final class JSBytecodeFunction extends JSFunction {
                 bytecode.getLocalCount(), bytecode.getLocalVarNames());
         copiedBytecode.setSourcePositions(bytecode.getSourcePositions());
         copiedBytecode.setCallDescriptions(bytecode.getCallDescriptions());
+        copiedBytecode.setDirectEvalScopes(bytecode.getDirectEvalScopes());
+        copiedBytecode.setCreationScope(bytecode.getCreationScope());
         return copiedBytecode;
     }
 
