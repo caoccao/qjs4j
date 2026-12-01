@@ -167,7 +167,7 @@ final class SortOperations {
         }
 
         // Phase 2: Sort only the defined, present elements.
-        JSValue[] sorted = sortableElements.toArray(JSValue[]::new);
+        JSValue[] sorted = sortableElements.toArray(new JSValue[sortableElements.size()]);
         boolean completed = compareFunction instanceof JSUndefined
                 ? sortInDefaultOrder(context, sorted)
                 : stableSort(context, sorted, (a, b) -> compareArrayElements(context, compareFunction, a, b));

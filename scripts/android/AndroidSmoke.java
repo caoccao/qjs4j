@@ -4,6 +4,7 @@ import com.caoccao.qjs4j.core.JSRuntime;
 public final class AndroidSmoke {
     public static void main(String[] args) {
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
+            check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
             check(context, "Unicode lexer and RegExp", """
                     const\u2003\u03A9 = /(?<word>\\p{Script=Greek}+)/u.exec('\u03A9').groups.word;
                     \u03A9 === '\u03A9';

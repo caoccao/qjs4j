@@ -29,7 +29,7 @@ final class BuiltinFunctionList {
     BuiltinFunctionList(Consumer<Builder> define) {
         Builder builder = new Builder();
         define.accept(builder);
-        entries = builder.entries.toArray(Entry[]::new);
+        entries = builder.entries.toArray(new Entry[builder.entries.size()]);
     }
 
     void install(JSObject target) {
