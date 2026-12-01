@@ -34,12 +34,6 @@ public final class Bytecode {
     private static final int[] EMPTY_SOURCE_POSITIONS = new int[0];
     /** {@link #getDirectEvalScope(int)}'s answer where nothing was recorded, built on first use. */
     private DirectEvalScope allLocalsScope;
-    /**
-     * Whether code in this function — its own body, its parameters or an arrow function nested in them — may refer to
-     * {@code arguments} or call {@code eval}, as the parser decides (ES2024 ContainsArguments). True unless the
-     * compiler says otherwise.
-     */
-    private boolean argumentsReferenced = true;
     private final String[] atomPool;
     /**
      * The string value of each atom, built on first use by {@code PUSH_ATOM_VALUE}: a JavaScript string is a value, so
@@ -301,16 +295,6 @@ public final class Bytecode {
     }
 
     /**
-     * Whether this function's code may observe its {@code arguments} object.
-     *
-     * @return false only when nothing in the function, nested arrow functions included, refers to {@code arguments} or
-     *         calls {@code eval}
-     */
-    public boolean isArgumentsReferenced() {
-        return argumentsReferenced;
-    }
-
-    /**
      * Whether a closure of this code is created by the parameter list of a function whose body has a variable
      * environment of its own and might call eval, which can declare a var there that takes a parameter, or the
      * function's own name, over from the body but not from this closure.
@@ -362,16 +346,6 @@ public final class Bytecode {
 
     public int readU8(int offset) {
         return instructions[offset] & 0xFF;
-    }
-
-    /**
-     * Record whether this function's code may observe its {@code arguments} object.
-     *
-     * @param argumentsReferenced
-     *            false when the parser found no reference to {@code arguments} and no {@code eval} in the function
-     */
-    public void setArgumentsReferenced(boolean argumentsReferenced) {
-        this.argumentsReferenced = argumentsReferenced;
     }
 
     public void setCallDescriptions(Map<Integer, String> callDescriptions) {

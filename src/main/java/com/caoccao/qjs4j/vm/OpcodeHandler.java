@@ -597,8 +597,8 @@ public final class OpcodeHandler {
             }
         }
         closureFunction.setImportMetaFilename(importMetaFilename);
-        // Arrow functions capture this, arguments, new.target, active function, and home object from the enclosing
-        // scope
+        // Arrow functions capture this, new.target, active function, and home object from the enclosing scope; the
+        // arguments binding of the function they are in is a capture like any other
         if (closureFunction.isArrow()) {
             VarRef derivedThisRef = executionContext.frame.getDerivedThisRef();
             if (derivedThisRef != null) {
@@ -610,7 +610,6 @@ public final class OpcodeHandler {
             if (enclosingFunc instanceof JSBytecodeFunction enclosingBf
                     && (enclosingBf.isArrow() || enclosingBf.isEvalSuperCallAllowed())) {
                 // Nested arrow or arrow inside eval: propagate captured values from parent
-                closureFunction.setCapturedArguments(enclosingBf.getCapturedArguments());
                 closureFunction.setCapturedNewTarget(enclosingBf.getCapturedNewTarget());
                 closureFunction.setCapturedActiveFunction(enclosingBf.getCapturedActiveFunction());
                 // Propagate home object for super access
@@ -618,15 +617,7 @@ public final class OpcodeHandler {
                     closureFunction.setHomeObject(enclosingBf.getHomeObject());
                 }
             } else if (enclosingFunc != null) {
-                // Direct arrow inside a regular function: capture from current frame, unless the parser found that
-                // nothing in the enclosing function (this arrow included) refers to arguments or calls eval, in which
-                // case materializing the object would only cost an allocation per call and, in sloppy mode, force
-                // every parameter into a VarRef. The frame running FCLOSURE is running bytecode.
-                if (((JSBytecodeFunction) enclosingFunc).getBytecode().isArgumentsReferenced()) {
-                    boolean mapped = executionContext.virtualMachine.shouldUseMappedArguments(enclosingFunc);
-                    closureFunction.setCapturedArguments(executionContext.virtualMachine
-                            .createArgumentsObject(executionContext.frame, enclosingFunc, mapped));
-                }
+                // Direct arrow inside a regular function: capture from current frame
                 closureFunction.setCapturedNewTarget(executionContext.frame.getNewTarget());
                 closureFunction.setCapturedActiveFunction(enclosingFunc);
                 // Capture home object for super property access

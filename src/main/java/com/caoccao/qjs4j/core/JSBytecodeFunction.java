@@ -40,7 +40,19 @@ import java.util.Set;
  * (for constructors) - Function metadata (name, length)
  */
 public final class JSBytecodeFunction extends JSFunction {
+    /**
+     * The prefix of the local, named by the function's own name after it, that a sloppy named function expression which
+     * may call eval declares in the slot after {@link #getSelfLocalIndex()}. It holds true once a var of eval code has
+     * taken the name over, which makes the name a mutable binding: until then a write to it is ignored, or throws in
+     * strict code.
+     */
+    public static final String FUNCTION_NAME_VAR_LOCAL_PREFIX = "#function_name_var_";
     public static final String NAME = JSFunction.NAME;
+    /**
+     * The prefix of the local that holds the object of a {@code with} statement, followed by the number of with objects
+     * visible where the statement is, in the function and the functions enclosing it.
+     */
+    public static final String WITH_OBJECT_LOCAL_PREFIX = "#withObject";
     /**
      * The local slot a named function expression sets on entering its body, or -1.
      * <p>
@@ -49,7 +61,6 @@ public final class JSBytecodeFunction extends JSFunction {
     private int bodyScopeEnteredLocalIndex = -1;
     private final Bytecode bytecode;
     private JSFunction capturedActiveFunction;
-    private JSValue capturedArguments;
     private VarRef capturedDerivedThisRef;
     private JSValue capturedNewTarget;
     private JSValue capturedThisArg;
@@ -226,7 +237,6 @@ public final class JSBytecodeFunction extends JSFunction {
         target.capturedActiveFunction = capturedActiveFunction;
         target.capturedDerivedThisRef = capturedDerivedThisRef;
         target.capturedThisArg = capturedThisArg;
-        target.capturedArguments = capturedArguments;
         target.capturedNewTarget = capturedNewTarget;
         target.capturedVarNames = capturedVarNames;
         target.classPrivateSymbols = classPrivateSymbols;
@@ -296,14 +306,6 @@ public final class JSBytecodeFunction extends JSFunction {
         return capturedActiveFunction;
     }
 
-    /**
-     * Get the captured arguments object for arrow functions. Arrow functions lexically inherit arguments from the
-     * enclosing non-arrow function.
-     */
-    public JSValue getCapturedArguments() {
-        return capturedArguments;
-    }
-
     public VarRef getCapturedDerivedThisRef() {
         return capturedDerivedThisRef;
     }
@@ -369,8 +371,9 @@ public final class JSBytecodeFunction extends JSFunction {
     /**
      * What this function sees by name of the locals of {@link #getEvalDynamicScopeFrame()}, the frame that created it.
      * A function that calls eval, that eval code creates or that a parameter list creates sees those in scope where it
-     * was created: the frame goes on to leave the blocks it was in. Any other function sees none, because every binding
-     * of the code creating it that it can see was resolved when it was compiled.
+     * was created: the frame goes on to leave the blocks it was in. Direct-eval code sees those of its caller in scope
+     * at the call. Any other function sees none, because every binding of the code creating it that it can see was
+     * resolved when it was compiled.
      *
      * @return the locals in scope
      */
@@ -685,14 +688,6 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public void setCapturedActiveFunction(JSFunction capturedActiveFunction) {
         this.capturedActiveFunction = capturedActiveFunction;
-    }
-
-    /**
-     * Set the captured arguments object for arrow functions. Called during FCLOSURE to capture the enclosing non-arrow
-     * function's arguments.
-     */
-    public void setCapturedArguments(JSValue capturedArguments) {
-        this.capturedArguments = capturedArguments;
     }
 
     public void setCapturedDerivedThisRef(VarRef ref) {

@@ -82,6 +82,12 @@ final class OrdinaryFunctionCompiler {
                     functionContext.scopeManager.currentScope().markConstLocal(selfName);
                 } else {
                     functionContext.scopeManager.currentScope().markFunctionNameLocal(selfName);
+                    if (functionContext.mayContainDirectEval) {
+                        // A var of eval code can take the name over (ES2024 EvalDeclarationInstantiation), which only
+                        // the eval knows: it sets this local, which the writes to the name test.
+                        functionContext.scopeManager.currentScope()
+                                .declareLocal(JSBytecodeFunction.FUNCTION_NAME_VAR_LOCAL_PREFIX + selfName);
+                    }
                 }
             }
         }
@@ -140,8 +146,6 @@ final class OrdinaryFunctionCompiler {
                 null, constructable, node.isAsync(), node.isGenerator(), false, functionContext.strictMode,
                 functionSource, selfCaptureIndex);
         function.setHasParameterExpressions(node.getFunctionParams().hasNonSimpleParameters());
-        // Arrow functions created by this function capture its arguments object only when something can read it.
-        functionBytecode.setArgumentsReferenced(node.needsArguments());
         if (selfNameLocalIndex != null) {
             function.setSelfLocalIndex(selfNameLocalIndex);
         }

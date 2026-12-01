@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.vm.Opcode;
 
@@ -82,7 +81,7 @@ final class IdentifierCompiler {
                 ? null
                 : compilerContext.annexBFunctionScopeLocals.get(functionName);
         if (local == null) {
-            emitter.emitOpcodeAtom(Opcode.PUT_VAR, functionName);
+            compilerContext.emitTopLevelFunctionStore(functionName);
         } else {
             emitter.emitPutLocal(local);
         }
@@ -137,18 +136,8 @@ final class IdentifierCompiler {
             return;
         }
 
-        // Handle 'arguments' keyword in function scope (only if not found as a local)
-        // For regular functions: SPECIAL_OBJECT creates the arguments object
-        // For arrow functions with enclosing regular function: SPECIAL_OBJECT walks up call stack
-        // For arrow functions without enclosing regular function: resolve as normal variable
-        // Following QuickJS: arrow functions inherit arguments from enclosing scope,
-        // but only if there is an enclosing scope with arguments binding
-        if (JSArguments.NAME.equals(name) && compilerContext.hasEnclosingArgumentsBinding) {
-            // Emit SPECIAL_OBJECT opcode with type 0 (SPECIAL_OBJECT_ARGUMENTS)
-            // The VM will handle differently for arrow vs regular functions
-            compilerContext.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS);
-            return;
-        }
+        // An arrow function has no arguments binding of its own: like QuickJS, it resolves the name as any other, to a
+        // capture of the arguments binding of the function it is in, or by name where none is.
 
         if (!compilerContext.withObjectManager.getInheritedBindingNames().isEmpty()) {
             WithBindingCompiler.READ.emitInheritedLookup(compilerContext, name);
@@ -164,11 +153,10 @@ final class IdentifierCompiler {
     }
 
     /**
-     * Whether {@link #emitIdentifierLookupWithoutWith} resolves the name in the function itself, as a local or the
-     * arguments object, before an enclosing function's with objects.
+     * Whether {@link #emitIdentifierLookupWithoutWith} resolves the name in the function itself, as a local, before an
+     * enclosing function's with objects.
      */
     static boolean resolvesInFunction(CompilerContext compilerContext, String name) {
-        return compilerContext.scopeManager.findLocalInScopes(name) != null
-                || JSArguments.NAME.equals(name) && compilerContext.hasEnclosingArgumentsBinding;
+        return compilerContext.scopeManager.findLocalInScopes(name) != null;
     }
 }

@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
@@ -135,6 +136,8 @@ final class CompilerContext {
     final UnwindOrder unwindOrder;
     boolean useExistingBindingInParentScopes;
     CompilerScope varDeclarationScopeOverride;
+    /** See {@link BytecodeCompiler#setVariableObjectFunctionNames(Set)}; only the program's context reads it. */
+    Set<String> variableObjectFunctionNames = Set.of();
     boolean varInGlobalProgram;
     final WithObjectManager withObjectManager;
 
@@ -204,6 +207,23 @@ final class CompilerContext {
             emitter.emitClosureScope(scopeManager, function);
         }
         emitter.emitOpcodeConstant(Opcode.FCLOSURE, function);
+    }
+
+    /**
+     * Store a function declared at the top level of a script or eval code, or an Annex B function's var binding there,
+     * under its name: in the eval's variable object for a name a simple catch parameter of the caller's hides.
+     * <p>
+     * Stack: function ->
+     */
+    void emitTopLevelFunctionStore(String name) {
+        if (variableObjectFunctionNames.contains(name)) {
+            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_VAR_OBJECT);
+            emitter.emitOpcode(Opcode.SWAP);
+            emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, name);
+            emitter.emitOpcode(Opcode.DROP);
+        } else {
+            emitter.emitOpcodeAtom(Opcode.PUT_VAR, name);
+        }
     }
 
     void enterFunctionScope(boolean async, boolean generator) {

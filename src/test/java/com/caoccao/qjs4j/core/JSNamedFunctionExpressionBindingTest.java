@@ -200,6 +200,18 @@ public class JSNamedFunctionExpressionBindingTest extends BaseJavetTest {
     }
 
     @Test
+    void testAnEvalInTheParameterListMayDeclareTheOwnName() {
+        // The var is a binding of the function's environment, around the parameters (ES2024
+        // FunctionDeclarationInstantiation step 20), which the parameter list's functions and the body both see: no
+        // binding of the name stands between the call and that environment (EvalDeclarationInstantiation step 3).
+        // V8 14 agrees; V8 15.8, which Javet runs, throws a SyntaxError, and no Test262 case settles it.
+        assertEvalString("(function g(a = eval('var g = 1'), b = () => typeof g + g) { return b(); })()", "number1");
+        assertEvalString("(function g(h = () => g, a = eval('var g = 1')) { return '' + h(); })()", "1");
+        assertEvalString("(function g(a = eval('var g = 1'), b = (v) => { g = v; }) { b(7); return '' + g; })()", "7");
+        assertEvalString("(function g(a = eval('var g = 1')) { g = 3; return '' + g; })()", "3");
+    }
+
+    @Test
     void testAnInnerInitializerCanReadTheOuterBindingDirectly() {
         assertStringWithJavet("""
                 var f = function n(a = function q(b = eval('n')) { var q; return b; }) {
@@ -264,6 +276,76 @@ public class JSNamedFunctionExpressionBindingTest extends BaseJavetTest {
                   return String(a === f);
                 };
                 f();""");
+    }
+
+    @Test
+    void testAWriteToTheOwnNameAnEvalVarTookOverStoresIt() {
+        // Once a var of eval code has taken the name over, the name is that var, which every kind of write stores in:
+        // the body's, its functions', those of eval code and those of a strict function nested in the sloppy one.
+        assertStringWithJavet("""
+                (function g() {
+                  var before = (v) => { g = v; };
+                  eval('var g = 2');
+                  var parts = [g];
+                  g = 5;
+                  parts.push(g);
+                  g += 1;
+                  parts.push(g);
+                  g++;
+                  parts.push(g);
+                  [g] = [8];
+                  parts.push(g);
+                  for (g of [9]);
+                  parts.push(g);
+                  before(10);
+                  parts.push(g);
+                  (() => () => { g = 11; })()();
+                  parts.push(g);
+                  (() => { 'use strict'; g = 12; })();
+                  parts.push(g);
+                  eval('g = 13');
+                  parts.push(g);
+                  with ({}) { g = 14; }
+                  parts.push(g);
+                  return parts.join();
+                })()""", """
+                (function g(h = (v) => { g = v; }) { eval('var g = 2'); h(7); return typeof g + g; })()""", """
+                (function g() { eval('var g = null'); g ??= 5; return '' + g; })()""");
+    }
+
+    @Test
+    void testAWriteToTheOwnNameLeavesItAloneOrThrowsInStrictCode() {
+        // The name is an immutable binding: a write of any kind leaves it alone, or throws a TypeError in strict code,
+        // a
+        // strict function nested in a sloppy one included.
+        assertStringWithJavet("""
+                (function g() {
+                  g++;
+                  [g] = [1];
+                  ({ g } = { g: 1 });
+                  for (g of [1]);
+                  for (g in { k: 1 });
+                  g += 1;
+                  g ||= 1;
+                  g &&= 1;
+                  g ??= 1;
+                  (() => { g = 1; g++; })();
+                  var o = {};
+                  with (o) { g = 2; g++; }
+                  return typeof g + typeof o.g;
+                })()""", """
+                (function g() {
+                  var results = [];
+                  var writes = [
+                    () => { 'use strict'; g = 1; },
+                    () => { 'use strict'; g++; },
+                    () => { 'use strict'; [g] = [1]; },
+                    () => { 'use strict'; g &&= 1; }];
+                  for (var write of writes) {
+                    try { write(); results.push('none'); } catch (e) { results.push(e.name); }
+                  }
+                  return results.join() + typeof g;
+                })()""");
     }
 
     @Test
@@ -585,6 +667,17 @@ public class JSNamedFunctionExpressionBindingTest extends BaseJavetTest {
     }
 
     @Test
+    void testTheOwnNameIsImmutableOrTheEvalVarInAWithStatementOfANestedFunction() {
+        assertStringWithJavet("""
+                (function g() { eval('var g = 2'); var s = () => { with ({}) { g = 9; } }; s(); return '' + g; })()""",
+                """
+                        (function g() { eval(''); var s = () => { with ({}) { g = 9; } }; s(); return typeof g; })()""",
+                """
+                        (function g() { 'use strict'; var x = 1; return eval('x + typeof g'); })()""", """
+                        (function g() { (eval)('var g = 2'); g = 5; return '' + g; })()""");
+    }
+
+    @Test
     void testThreeNestedNamedFunctionExpressionsKeepAllThreeBindings() {
         assertStringWithJavet("""
                 var f = function n(a = function q(b = function r(c = () => [eval('n'), eval('q'), eval('r')]) {
@@ -658,5 +751,4 @@ public class JSNamedFunctionExpressionBindingTest extends BaseJavetTest {
                 f();
                 probe();""");
     }
-
 }

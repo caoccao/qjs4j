@@ -122,9 +122,6 @@ final class UnaryExpressionCompiler {
             }
             if (JSKeyword.THIS.equals(name)) {
                 emitter.emitOpcode(Opcode.PUSH_THIS);
-            } else if (JSArguments.NAME.equals(name) && compilerContext.hasEnclosingArgumentsBinding
-                    && compilerContext.scopeManager.findLocalInScopes(name) == null) {
-                emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS);
             } else {
                 Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
                 if (localIndex != null) {
@@ -187,7 +184,9 @@ final class UnaryExpressionCompiler {
             if (slot != null) {
                 compilerContext.compileExpression(id);
                 emitter.emitOpcode(update);
-                if (slot.immutable()) {
+                if (slot.functionName()) {
+                    AssignmentExpressionCompiler.emitFunctionNameStore(compilerContext, slot, id.getName(), isPrefix);
+                } else if (slot.immutable()) {
                     slot.emitConstError(emitter, id.getName());
                 } else {
                     Opcode store = slot.isLocal()

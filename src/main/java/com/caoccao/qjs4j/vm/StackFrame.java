@@ -320,6 +320,18 @@ public final class StackFrame {
         return dynamicVarBindings.get(name);
     }
 
+    /**
+     * The local a dynamic var binding is, when eval code declared a var named like one of this frame's locals.
+     *
+     * @param name
+     *            the name
+     * @return the slot, or -1 when the name aliases no local
+     */
+    int getDynamicVarBindingAliasIndex(String name) {
+        Integer localIndex = dynamicVarBindingLocalIndexes != null ? dynamicVarBindingLocalIndexes.get(name) : null;
+        return localIndex != null ? localIndex : -1;
+    }
+
     public Map<String, JSValue> getDynamicVarBindings() {
         return dynamicVarBindings;
     }
@@ -334,8 +346,8 @@ public final class StackFrame {
 
     /**
      * The frame of the code that lexically encloses this frame's function, where a name the function did not capture is
-     * looked up by name while eval code runs: the caller of direct-eval code, or the frame that created a function that
-     * looks names up by frame. Any other function's enclosing bindings are its captures, so it has none.
+     * looked up by name: the caller of direct-eval code, or the frame that created a function that looks names up by
+     * frame. Any other function's enclosing bindings are its captures, so it has none.
      *
      * @return the frame, or null
      */
@@ -350,12 +362,10 @@ public final class StackFrame {
     /**
      * What this frame's function sees of the locals of {@link #getLexicalParentFrame()}.
      *
-     * @return the locals in scope where the function was created, or null for those in scope where that frame is now:
-     *         an eval's caller is at the eval call
+     * @return the locals in scope where the function was created, or, for direct-eval code, where eval was called
      */
     public DirectEvalScope getLexicalParentScope() {
-        JSBytecodeFunction bytecodeFunction = (JSBytecodeFunction) function;
-        return bytecodeFunction.isDirectEvalCode() ? null : bytecodeFunction.getEvalDynamicScope();
+        return ((JSBytecodeFunction) function).getEvalDynamicScope();
     }
 
     public JSValue[] getLocals() {
@@ -417,6 +427,22 @@ public final class StackFrame {
 
     public JSValue getThisArg() {
         return thisArg;
+    }
+
+    /**
+     * The frame whose variable environment a var of the code running in this frame is in: this frame, unless it runs
+     * sloppy direct-eval code, whose variable environment is its caller's (ES2024 PerformEval step 16).
+     *
+     * @return the frame, a function's or a script's
+     */
+    public StackFrame getVariableEnvironmentFrame() {
+        StackFrame frame = this;
+        // Direct-eval code runs in a frame of its own, called by the bytecode frame that called eval.
+        while (((JSBytecodeFunction) frame.function).isDirectEvalCode()
+                && !((JSBytecodeFunction) frame.function).isStrict()) {
+            frame = frame.caller;
+        }
+        return frame;
     }
 
     /**

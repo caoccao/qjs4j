@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
@@ -31,6 +33,23 @@ import static org.assertj.core.api.Assertions.assertThat;
  * call.
  */
 public class DirectEvalIdentityTest extends BaseJavetTest {
+    @Test
+    public void testAFunctionWithoutLocalNamesCallsEvalDirectly() {
+        // Bytecode assembled by hand names no local: the eval exposes none of the caller's, and declares its vars.
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitOpcodeAtom(Opcode.GET_VAR, "eval");
+        emitter.emitPushConstant(new JSString("var declared = 'declared'; declared"));
+        emitter.emitOpcode(Opcode.EVAL);
+        emitter.emitU16(1);
+        emitter.emitU16(0);
+        emitter.emitOpcode(Opcode.RETURN);
+        JSBytecodeFunction function = new JSBytecodeFunction(context, emitter.build(0), "assembled", 0, JSValue.NO_ARGS,
+                null, true, false, false, false, false, "function assembled() { [bytecode] }");
+        context.getGlobalObject().set("assembled", function);
+        assertThat(context.eval("assembled()").toString()).isEqualTo("declared");
+        assertThat(context.eval("typeof declared").toString()).isEqualTo("undefined");
+    }
+
     @Test
     public void testAnEmbeddersFunctionNamedEvalIsAnOrdinaryCall() {
         context.getGlobalObject().set("eval", new JSNativeFunction(context, "eval", 1,

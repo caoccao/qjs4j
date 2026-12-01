@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -26,8 +28,6 @@ import java.util.List;
  * binding names.
  */
 final class WithObjectManager {
-    /** The prefix of a with object's local; {@code EvalCallerBindings} reads the level after it. */
-    static final String WITH_OBJECT_LOCAL_PREFIX = "#withObject";
     private final List<String> inheritedBindingNames;
     private final Deque<Integer> withObjectLocalStack;
 
@@ -81,7 +81,8 @@ final class WithObjectManager {
      * a name restarting in each function would hide.
      */
     String nextLocalName() {
-        return WITH_OBJECT_LOCAL_PREFIX + (inheritedBindingNames.size() + withObjectLocalStack.size());
+        return JSBytecodeFunction.WITH_OBJECT_LOCAL_PREFIX
+                + (inheritedBindingNames.size() + withObjectLocalStack.size());
     }
 
     void popLocal() {
@@ -90,5 +91,17 @@ final class WithObjectManager {
 
     void pushLocal(int localIndex) {
         withObjectLocalStack.push(localIndex);
+    }
+
+    /**
+     * The number of with objects visible where the with statement whose object a local holds is, those of enclosing
+     * functions included: the level after {@link JSBytecodeFunction#WITH_OBJECT_LOCAL_PREFIX} in its name.
+     *
+     * @param bindingName
+     *            the name of the local
+     * @return the number
+     */
+    static int levelOf(String bindingName) {
+        return Integer.parseInt(bindingName.substring(JSBytecodeFunction.WITH_OBJECT_LOCAL_PREFIX.length()));
     }
 }

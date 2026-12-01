@@ -113,4 +113,16 @@ public final class BytecodeCompiler {
     public void setSourceCode(String sourceCode) {
         compilerContext.sourceCode = sourceCode;
     }
+
+    /**
+     * Set the names of the eval code's functions whose declarations put them in the eval's variable object rather than
+     * in a binding found by name.
+     *
+     * @param variableObjectFunctionNames
+     *            the names
+     * @see Compiler#setVariableObjectFunctionNames(Set)
+     */
+    public void setVariableObjectFunctionNames(Set<String> variableObjectFunctionNames) {
+        compilerContext.variableObjectFunctionNames = variableObjectFunctionNames;
+    }
 }

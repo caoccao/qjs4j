@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Map;
 
 /**
  * The local variables of a function that one of its direct {@code eval} calls can see, the counterpart of the scope
@@ -28,12 +29,17 @@ import java.util.BitSet;
  * call is visible. Each visible binding also has a place relative to the eval's variable environment, which decides
  * what a {@code var} of the eval code does with it (ES2024 EvalDeclarationInstantiation): a binding between the call
  * and the variable environment is lexical, and the var is a SyntaxError; a binding of the variable environment is the
- * var's own; a binding beyond it, a parameter seen from the body of a function whose parameter list is not simple, is
- * shadowed by the var from then on.
+ * var's own; a binding beyond it, a parameter seen from the body of a function whose parameter list is not simple or a
+ * named function expression's own name, is shadowed by the var from then on.
  */
 public final class DirectEvalScope {
     /** No local at all. */
-    public static final DirectEvalScope NONE = new DirectEvalScope(new int[0], null, null, null, false);
+    public static final DirectEvalScope NONE = new DirectEvalScope(new int[0], null, null, null, null, false);
+    /**
+     * For each visible simple catch parameter, the slot of the binding of its name in the variable environment, or -1
+     * when it has none there; null when no catch parameter is visible.
+     */
+    private final Map<Integer, Integer> catchParameterVarLocalIndexes;
     private final BitSet constantLocalIndexes;
     private final boolean inParameterList;
     private final BitSet lexicalLocalIndexes;
@@ -50,17 +56,34 @@ public final class DirectEvalScope {
      *            parameter's (Annex B.3.4), or null when none is
      * @param outerLocalIndexes
      *            the slots among them beyond the variable environment, or null when none is
+     * @param catchParameterVarLocalIndexes
+     *            for each slot among them of a simple catch parameter, which a var of the eval code does not take over
+     *            (Annex B.3.4), the slot of the binding the var is, in or beyond the variable environment, or -1 when
+     *            the var is a new binding there; null when none is a catch parameter
      * @param inParameterList
      *            whether the call is in the parameter list of a function whose parameter list is not simple, whose
      *            variable environment its vars are not part of
      */
     public DirectEvalScope(int[] localIndexes, BitSet constantLocalIndexes, BitSet lexicalLocalIndexes,
-            BitSet outerLocalIndexes, boolean inParameterList) {
+            BitSet outerLocalIndexes, Map<Integer, Integer> catchParameterVarLocalIndexes, boolean inParameterList) {
+        this.catchParameterVarLocalIndexes = catchParameterVarLocalIndexes;
         this.localIndexes = localIndexes;
         this.constantLocalIndexes = constantLocalIndexes;
         this.lexicalLocalIndexes = lexicalLocalIndexes;
         this.outerLocalIndexes = outerLocalIndexes;
         this.inParameterList = inParameterList;
+    }
+
+    /**
+     * The binding a var of the eval code is when a simple catch parameter around the call has its name: the catch
+     * parameter keeps its value, and the var is a binding of the variable environment (Annex B.3.4).
+     *
+     * @param localIndex
+     *            the slot of a visible simple catch parameter
+     * @return the slot of the var's binding, or -1 when it is a new binding of the variable environment
+     */
+    public int getCatchParameterVarLocalIndex(int localIndex) {
+        return catchParameterVarLocalIndexes.get(localIndex);
     }
 
     /**
@@ -70,6 +93,17 @@ public final class DirectEvalScope {
      */
     public int[] getLocalIndexes() {
         return localIndexes;
+    }
+
+    /**
+     * Whether a visible binding is a simple catch parameter, which a var of the eval code does not take over.
+     *
+     * @param localIndex
+     *            the slot of the binding
+     * @return true for a simple catch parameter
+     */
+    public boolean isCatchParameter(int localIndex) {
+        return catchParameterVarLocalIndexes != null && catchParameterVarLocalIndexes.containsKey(localIndex);
     }
 
     /**
@@ -110,7 +144,8 @@ public final class DirectEvalScope {
      *
      * @param localIndex
      *            the slot of the binding
-     * @return true for a parameter seen from the body of a function whose parameter list is not simple
+     * @return true for a parameter seen from the body of a function whose parameter list is not simple, and for a named
+     *         function expression's own name
      */
     public boolean isOuter(int localIndex) {
         return outerLocalIndexes != null && outerLocalIndexes.get(localIndex);
@@ -127,6 +162,6 @@ public final class DirectEvalScope {
     static DirectEvalScope allLocals(int localCount) {
         int[] localIndexes = new int[localCount];
         Arrays.setAll(localIndexes, index -> index);
-        return new DirectEvalScope(localIndexes, null, null, null, false);
+        return new DirectEvalScope(localIndexes, null, null, null, null, false);
     }
 }

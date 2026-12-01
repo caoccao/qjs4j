@@ -54,6 +54,7 @@ public final class Compiler {
     private boolean isEval; // true if compiling eval code
     private boolean predeclareProgramLexicalsAsLocals;
     private final String source;
+    private Set<String> variableObjectFunctionNames;
 
     public Compiler(String source, String fileName) {
         if (source == null) {
@@ -69,6 +70,7 @@ public final class Compiler {
         this.evalPrivateSymbols = Map.of();
         this.predeclareProgramLexicalsAsLocals = false;
         this.blockedAnnexBFunctionNames = Set.of();
+        this.variableObjectFunctionNames = Set.of();
     }
 
     /**
@@ -99,6 +101,7 @@ public final class Compiler {
                 compiler.setClassFieldEvalContext(true);
             }
             compiler.setBlockedAnnexBFunctionNames(blockedAnnexBFunctionNames);
+            compiler.setVariableObjectFunctionNames(variableObjectFunctionNames);
             Bytecode bytecode = compiler.compile(ast);
             String name = fileName != null ? fileName : (isModule ? "<module>" : "<script>");
             boolean strict = isModule || ast.isStrict();
@@ -198,6 +201,20 @@ public final class Compiler {
 
     public Compiler setPredeclareProgramLexicalsAsLocals(boolean predeclareProgramLexicalsAsLocals) {
         this.predeclareProgramLexicalsAsLocals = predeclareProgramLexicalsAsLocals;
+        return this;
+    }
+
+    /**
+     * Set the names of eval code's functions whose var bindings a simple catch parameter of the caller's hides from the
+     * code (Annex B.3.4): their declarations put them in the eval's variable object, whose properties become the
+     * bindings' values once the code has run.
+     *
+     * @param variableObjectFunctionNames
+     *            the names
+     * @return this compiler for chaining
+     */
+    public Compiler setVariableObjectFunctionNames(Set<String> variableObjectFunctionNames) {
+        this.variableObjectFunctionNames = variableObjectFunctionNames;
         return this;
     }
 

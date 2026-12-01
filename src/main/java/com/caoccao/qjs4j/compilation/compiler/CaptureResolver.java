@@ -29,6 +29,8 @@ final class CaptureResolver {
     private final BindingLookup bindingLookup;
     private final LinkedHashMap<String, CaptureBinding> capturedBindings;
     private final CaptureResolver parentResolver;
+    /** The number of with objects visible where the function begins, in the functions enclosing it. */
+    int withLevel;
 
     CaptureResolver(CaptureResolver parentResolver, BindingLookup bindingLookup) {
         this.parentResolver = parentResolver;
@@ -40,6 +42,24 @@ final class CaptureResolver {
         CaptureBinding binding = new CaptureBinding(capturedBindings.size(), source);
         capturedBindings.put(name, binding);
         return binding;
+    }
+
+    /**
+     * Where the function that binds a name begins, as the number of with objects visible there: the with objects of the
+     * functions enclosing it are farther than the binding, and those of its own with statements and of the functions
+     * between it and this one nearer, as their levels say.
+     *
+     * @param name
+     *            the name
+     * @return the number, or -1 when no function binds the name, so every with object is nearer than its binding
+     */
+    int findBindingWithLevel(String name) {
+        for (CaptureResolver resolver = this; resolver != null; resolver = resolver.parentResolver) {
+            if (resolver.bindingLookup.findBinding(name) != null) {
+                return resolver.withLevel;
+            }
+        }
+        return -1;
     }
 
     Integer findCapturedBindingIndex(String name) {
@@ -120,7 +140,7 @@ final class CaptureResolver {
         return binding == null
                 ? null
                 : new CaptureSource(CaptureSourceType.VAR_REF, binding.slot(), binding.source().immutable(),
-                        binding.source().functionName());
+                        binding.source().functionName(), binding.source().varMarker());
     }
 
     @FunctionalInterface
@@ -131,7 +151,25 @@ final class CaptureResolver {
     record CaptureBinding(int slot, CaptureSource source) {
     }
 
-    record CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName) {
+    /**
+     * Where a binding lives, as the function compiled sees it.
+     *
+     * @param type
+     *            a local of the function or one of its captures
+     * @param index
+     *            the local slot or capture index
+     * @param immutable
+     *            a {@code const}, {@code using} or strict named function expression's own name, which a write throws
+     *            for
+     * @param functionName
+     *            a sloppy named function expression's own name, which a write leaves alone, or throws for in strict
+     *            code
+     * @param varMarker
+     *            whether the function whose own name it is has the local of
+     *            {@link JSBytecodeFunction#FUNCTION_NAME_VAR_LOCAL_PREFIX}, so an eval var can take the name over
+     */
+    record CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName,
+            boolean varMarker) {
         boolean isLocal() {
             return type == CaptureSourceType.LOCAL;
         }

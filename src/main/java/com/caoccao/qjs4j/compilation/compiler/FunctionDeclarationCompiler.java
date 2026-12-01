@@ -58,7 +58,7 @@ final class FunctionDeclarationCompiler {
             if (!compilerContext.evalMode) {
                 compilerContext.nonDeletableGlobalBindings.add(functionName);
             }
-            compilerContext.emitter.emitOpcodeAtom(Opcode.PUT_VAR, functionName);
+            compilerContext.emitTopLevelFunctionStore(functionName);
             return;
         }
         if (localIndex == null) {

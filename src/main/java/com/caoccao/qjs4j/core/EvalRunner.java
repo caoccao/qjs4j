@@ -96,18 +96,22 @@ final class EvalRunner {
             boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
             boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame) {
         return eval(code, filename, isModule, isDirectEval, predeclareProgramLexicalsAsLocals,
-                skipGlobalDeclarationTracking, inheritedStrictModeForDirectEval, useDirectEvalCallerFrame, Set.of());
+                skipGlobalDeclarationTracking, inheritedStrictModeForDirectEval, useDirectEvalCallerFrame, Set.of(),
+                Set.of());
     }
 
     /**
      * @param blockedAnnexBFunctionNames
      *            for a direct eval, the names of its block-level functions that a binding of the caller's stops from
      *            getting a {@code var} binding
+     * @param variableObjectFunctionNames
+     *            for a direct eval, the names of its functions whose var bindings a simple catch parameter of the
+     *            caller's hides from it, which it puts in its variable object instead
      */
     JSValue eval(String code, String filename, boolean isModule, boolean isDirectEval,
             boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
             boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame,
-            Set<String> blockedAnnexBFunctionNames) {
+            Set<String> blockedAnnexBFunctionNames, Set<String> variableObjectFunctionNames) {
         // The single gateway every public eval overload funnels through, so the lifecycle check
         // belongs here. Duplicating it in selected overloads left eval(code, filename, isModule,
         // isDirectEval) unguarded: a closed context ran the source, mutated the realm, and only
@@ -122,7 +126,7 @@ final class EvalRunner {
         }
         EvalActivation activation = new EvalActivation(code, filename, isModule, isDirectEval,
                 predeclareProgramLexicalsAsLocals, skipGlobalDeclarationTracking, inheritedStrictModeForDirectEval,
-                useDirectEvalCallerFrame, blockedAnnexBFunctionNames);
+                useDirectEvalCallerFrame, blockedAnnexBFunctionNames, variableObjectFunctionNames);
         evaluationDepth++;
         try {
             return activation.run();
@@ -290,12 +294,14 @@ final class EvalRunner {
         private boolean skipEvaluatedDynamicImportModule;
         private final boolean skipGlobalDeclarationTracking;
         private final boolean useDirectEvalCallerFrame;
+        private final Set<String> variableObjectFunctionNames;
 
         private EvalActivation(String code, String filename, boolean isModule, boolean isDirectEval,
                 boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
                 boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame,
-                Set<String> blockedAnnexBFunctionNames) {
+                Set<String> blockedAnnexBFunctionNames, Set<String> variableObjectFunctionNames) {
             this.blockedAnnexBFunctionNames = blockedAnnexBFunctionNames;
+            this.variableObjectFunctionNames = variableObjectFunctionNames;
             this.code = code;
             this.filename = filename;
             this.isModule = isModule;
@@ -353,6 +359,7 @@ final class EvalRunner {
                 compiler.setEvalContextFlags(allowSuperPropertyInEval, allowNewTargetInEval, allowSuperCallInEval);
                 compiler.setEvalPrivateSymbols(evalPrivateSymbols);
                 compiler.setBlockedAnnexBFunctionNames(blockedAnnexBFunctionNames);
+                compiler.setVariableObjectFunctionNames(variableObjectFunctionNames);
                 // Direct eval creates a fresh lexical environment whose bindings do not leak.
                 compiler.setPredeclareProgramLexicalsAsLocals(true);
                 if (directEvalCallerFrame != null && (context.isStrictMode() || inheritedStrictModeForDirectEval)) {
@@ -474,6 +481,11 @@ final class EvalRunner {
             Program.GlobalDeclarations globalDeclarations = compileResult.ast().getGlobalDeclarations();
             Set<String> evalVarDeclarations = globalDeclarations.varDeclarations();
             globalEvalFunctionNames = globalDeclarations.functionDeclarations();
+            if (!variableObjectFunctionNames.isEmpty()) {
+                // The code saw a catch parameter under these names; GlobalEval binds the functions once it has run.
+                globalEvalFunctionNames = new HashSet<>(globalEvalFunctionNames);
+                globalEvalFunctionNames.removeAll(variableObjectFunctionNames);
+            }
             JSObject global = context.getGlobalObject();
             boolean topLevel = directEvalCallerFrame != null && directEvalCallerFrame.getCaller() == null;
             for (String functionName : globalEvalFunctionNames) {
@@ -569,6 +581,11 @@ final class EvalRunner {
             compileResult = compiler.compile(isModule);
             func = compileResult.function();
             func.setDirectEvalCode(directEvalCallerFrame != null);
+            if (directEvalCallerFrame != null) {
+                // The caller's bindings the code sees, which the functions it creates keep seeing after it returns.
+                func.getBytecode().setCreationScope(((JSBytecodeFunction) directEvalCallerFrame.getFunction())
+                        .getBytecode().getDirectEvalScope(directEvalCallerFrame.getProgramCounter()));
+            }
         }
 
         /**

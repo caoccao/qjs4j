@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.DirectEvalScope;
 
@@ -80,8 +81,10 @@ final class ScopeManager implements Iterable<CompilerScope> {
         for (CompilerScope scope : scopes) {
             Integer index = scope.getLocal(name);
             if (index != null) {
+                boolean functionName = scope.isFunctionNameLocal(name);
                 return new CaptureResolver.CaptureSource(CaptureResolver.CaptureSourceType.LOCAL, index,
-                        scope.isConstLocal(name), scope.isFunctionNameLocal(name));
+                        scope.isConstLocal(name), functionName, functionName
+                                && scope.getLocal(JSBytecodeFunction.FUNCTION_NAME_VAR_LOCAL_PREFIX + name) != null);
             }
         }
         return null;
@@ -160,6 +163,29 @@ final class ScopeManager implements Iterable<CompilerScope> {
         }
     }
 
+    /**
+     * The binding a var of eval code named like a simple catch parameter is (Annex B.3.4): the next binding of the name
+     * outwards, in or beyond the variable environment, past other simple catch parameters.
+     *
+     * @return the depth of its scope, -1 when there is none, so the var is a new binding of the variable environment,
+     *         or -2 when a lexical binding of the name stands in the way, which makes the var a SyntaxError
+     */
+    private static int findCatchParameterVarDepth(List<CompilerScope> openScopes, int catchDepth, int varDepth,
+            String name) {
+        for (int depth = catchDepth + 1; depth < openScopes.size(); depth++) {
+            CompilerScope scope = openScopes.get(depth);
+            if (scope.getLocal(name) != null) {
+                if (varDepth >= 0 && depth >= varDepth) {
+                    return depth;
+                }
+                if (!scope.isSimpleCatchParam(name)) {
+                    return -2;
+                }
+            }
+        }
+        return -1;
+    }
+
     /** Whether one of the first {@code count} scopes, the innermost ones, declares the name. */
     private static boolean isDeclaredInAny(List<CompilerScope> scopes, int count, String name) {
         for (int i = 0; i < count; i++) {
@@ -199,6 +225,7 @@ final class ScopeManager implements Iterable<CompilerScope> {
         BitSet constantLocalIndexes = null;
         BitSet lexicalLocalIndexes = null;
         BitSet outerLocalIndexes = null;
+        Map<Integer, Integer> catchParameterVarLocalIndexes = null;
         for (int depth = 0; depth < openScopes.size(); depth++) {
             CompilerScope scope = openScopes.get(depth);
             for (var local : scope.getLocals().entrySet()) {
@@ -214,14 +241,40 @@ final class ScopeManager implements Iterable<CompilerScope> {
                     }
                     constantLocalIndexes.set(localIndex);
                 }
+                // A named function expression's own name is in an environment of its own around the function's
+                // (ES2024 15.2.5), beyond the variable environment of a call in the parameter list too.
+                boolean functionName = scope.isFunctionNameLocal(name);
+                boolean catchParameter = false;
+                if ((varDepth < 0 || depth < varDepth) && scope.isSimpleCatchParam(name)) {
+                    int varBindingDepth = findCatchParameterVarDepth(openScopes, depth, varDepth, name);
+                    if (varBindingDepth >= -1) {
+                        int varLocalIndex = -1;
+                        if (varBindingDepth >= 0) {
+                            CompilerScope varBindingScope = openScopes.get(varBindingDepth);
+                            varLocalIndex = varBindingScope.getLocal(name);
+                            if (varBindingDepth > varDepth) {
+                                // Hidden from the eval code, but beyond the variable environment all the same.
+                                if (outerLocalIndexes == null) {
+                                    outerLocalIndexes = new BitSet();
+                                }
+                                outerLocalIndexes.set(varLocalIndex);
+                            }
+                        }
+                        if (catchParameterVarLocalIndexes == null) {
+                            catchParameterVarLocalIndexes = new HashMap<>();
+                        }
+                        catchParameterVarLocalIndexes.put(localIndex, varLocalIndex);
+                        catchParameter = true;
+                    }
+                }
                 if (varDepth < 0 || depth < varDepth
-                        ? !scope.isSimpleCatchParam(name)
+                        ? !catchParameter && !functionName
                         : depth == varDepth && scope.isLexicalLocal(name)) {
                     if (lexicalLocalIndexes == null) {
                         lexicalLocalIndexes = new BitSet();
                     }
                     lexicalLocalIndexes.set(localIndex);
-                } else if (varDepth >= 0 && depth > varDepth) {
+                } else if (varDepth >= 0 && depth > varDepth || functionName) {
                     if (outerLocalIndexes == null) {
                         outerLocalIndexes = new BitSet();
                     }
@@ -233,7 +286,7 @@ final class ScopeManager implements Iterable<CompilerScope> {
         CompilerScope outermost = openScopes.get(openScopes.size() - 1);
         return new DirectEvalScope(
                 visibleCount == localCount ? localIndexes : Arrays.copyOf(localIndexes, visibleCount),
-                constantLocalIndexes, lexicalLocalIndexes, outerLocalIndexes,
+                constantLocalIndexes, lexicalLocalIndexes, outerLocalIndexes, catchParameterVarLocalIndexes,
                 varDepth < 0 && outermost.isParameterScope());
     }
 }
