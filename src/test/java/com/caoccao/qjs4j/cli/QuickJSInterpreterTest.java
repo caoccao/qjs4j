@@ -261,24 +261,25 @@ public class QuickJSInterpreterTest {
     @Test
     public void testTimersAndMicrotasksRunInNodeOrder() {
         // The CLI adds queueMicrotask and the timer functions, which scripts written for Node or browsers rely on.
-        // This order is node's. The three 1 ms interval ticks have 100 ms before the next timer is due, so the order
-        // holds on a loaded machine too; with 10 ms the last tick could slip behind the later timers.
+        // Chain timers to test the microtask checkpoint without depending on how fast the interval ticks run.
         assertThat(QuickJSInterpreter.run(new String[]{"-e", """
-                setTimeout(() => console.log('timeout 200'), 200);
                 setTimeout((a, b) => console.log('timeout 0 args', a, b), 0, 'x', 'y');
                 const cleared = setTimeout(() => console.log('cleared'), 50);
                 clearTimeout(cleared);
                 let count = 0;
                 const interval = setInterval(() => {
                   console.log('interval', ++count);
-                  if (count === 3) clearInterval(interval);
+                  if (count === 3) {
+                    clearInterval(interval);
+                    setTimeout(() => {
+                      Promise.resolve().then(() => console.log('promise in timer'));
+                      queueMicrotask(() => console.log('micro in timer'));
+                      setTimeout(() => console.log('next timer'), 0);
+                    }, 0);
+                  }
                 }, 1);
                 queueMicrotask(() => console.log('microtask'));
                 Promise.resolve().then(() => console.log('promise'));
-                setTimeout(() => {
-                  Promise.resolve().then(() => console.log('promise in timer'));
-                  queueMicrotask(() => console.log('micro in timer'));
-                }, 100);
                 console.log('sync');"""})).isZero();
         assertThat(out()).isEqualTo("""
                 sync
@@ -290,7 +291,7 @@ public class QuickJSInterpreterTest {
                 interval 3
                 promise in timer
                 micro in timer
-                timeout 200
+                next timer
                 """);
     }
 
