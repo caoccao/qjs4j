@@ -37,7 +37,8 @@ jobs:
         shell: bash
         run: |
           gradle jar --console=plain
-          sdkmanager 'build-tools;35.0.0' "platforms;android-$ANDROID_TEST_API"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'build-tools;35.0.0' "platforms;android-$ANDROID_TEST_API"
           shopt -s nullglob
           jars=(build/libs/*.jar)
           if [[ ${#jars[@]} -ne 1 ]]; then
