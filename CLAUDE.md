@@ -36,6 +36,7 @@ Always run `./gradlew spotlessApply` after making changes, before final validati
 ```bash
 ./gradlew slowRegressionTest      # Slow functional regressions: @Tag("performance") minus @Tag("benchmark")
 ./gradlew performanceTest         # The above *plus* the JMH benchmarks — every @Tag("performance") case
+./gradlew commonOperationsBenchmark  # QuickJS / qjs4j / V8 comparison published in docs/performance.md
 ./gradlew test262Quick            # Quick Test262 subset
 ./gradlew test262                 # Full Test262 suite (requires ../test262, -Xmx2g)
 ./gradlew test262LongRunning      # RegExp / URI / staging-Date selection excluded from the quick subset

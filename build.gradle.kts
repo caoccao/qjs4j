@@ -270,6 +270,23 @@ tasks.register<Test>("slowRegressionTest") {
     mustRunAfter(tasks.test, tasks.withType<JacocoReport>(), tasks.withType<JacocoCoverageVerification>())
 }
 
+// The comparison docs/performance.md publishes: common operations timed in QuickJS (../quickjs/qjs,
+// skipped when missing), qjs4j and V8 through Javet. Not part of check or performanceTest, because
+// it takes several minutes and its numbers only mean something on a quiet machine. It runs on the
+// test JDK with the test heap and stack, and without a coverage agent.
+tasks.register<JavaExec>("commonOperationsBenchmark") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.caoccao.qjs4j.performance.CommonOperationsBenchmark")
+    javaLauncher.set(testJavaLauncher)
+    maxHeapSize = "2g"
+    jvmArgs("-Xss8m")
+    systemProperty("qjs4j.version", project.version.toString())
+    workingDir = projectDir
+    group = "verification"
+    description = "Times common JavaScript operations in QuickJS, qjs4j and V8; see docs/performance.md"
+    mustRunAfter(tasks.test)
+}
+
 // The zone every conformance run reads dates in.
 //
 // The suite reads the host's zone, so without pinning one the result depends on what the machine

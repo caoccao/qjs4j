@@ -127,6 +127,7 @@ Deprecated, still binary compatible:
 - A Gradle toolchain pins compilation to JDK 17. The Gradle 9.9.2 wrapper supports launching the build on JDK 17 through 27.
 - Compiler lint is enforced with `-Werror`; Javadoc lint enabled; JaCoCo now verifies coverage rather than only reporting it.
 - CI runs Test262 with a failure-preserving pipeline, and runs the test suite on JDK 17 and 21 rather than compiling for 17 in both.
+- `./gradlew commonOperationsBenchmark` times 79 common JavaScript operations in QuickJS, qjs4j and V8 (Javet), and fails if the engines compute different results. [docs/performance.md](performance.md) publishes the comparison.
 
 ## 0.1.1
 
