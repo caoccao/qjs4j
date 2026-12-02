@@ -56,7 +56,7 @@ final class NumericOpcodes {
         }
     }
 
-    static void bitwise(Opcode op, ExecutionContext executionContext) {
+    static void bitwise(Opcode op, StackFrame executionContext) {
         JSValue left = executionContext.peek(1);
         JSValue right = executionContext.peek(0);
         if (left instanceof JSNumber a && right instanceof JSNumber b) {
@@ -105,7 +105,7 @@ final class NumericOpcodes {
         };
     }
 
-    private static void captureJavaScriptException(ExecutionContext ctx, JSException exception) {
+    private static void captureJavaScriptException(StackFrame ctx, JSException exception) {
         JSValue error = exception.getErrorValue();
         if (error == null) {
             String message = exception.getMessage();
@@ -114,7 +114,7 @@ final class NumericOpcodes {
         ctx.setErrorAsPending(error);
     }
 
-    private static void captureVmExceptionAsPending(ExecutionContext executionContext, JSVirtualMachineException e) {
+    private static void captureVmExceptionAsPending(StackFrame executionContext, JSVirtualMachineException e) {
         JSValue errorValue = e.getJsValue() != null ? e.getJsValue() : e.getJsError();
         if (errorValue != null) {
             executionContext.virtualMachine.pendingException = errorValue;
@@ -124,7 +124,7 @@ final class NumericOpcodes {
         }
     }
 
-    private static void compareRelational(Opcode op, ExecutionContext ctx, boolean reverse, boolean inclusive) {
+    private static void compareRelational(Opcode op, StackFrame ctx, boolean reverse, boolean inclusive) {
         JSStackValue[] stack = ctx.stack();
         int sp = ctx.sp;
         if (stack[sp - 2] instanceof JSNumber left && stack[sp - 1] instanceof JSNumber right) {
@@ -138,7 +138,7 @@ final class NumericOpcodes {
         ctx.advance(op);
     }
 
-    private static void compareRelationalOperands(ExecutionContext executionContext, boolean reverse, boolean negate) {
+    private static void compareRelationalOperands(StackFrame executionContext, boolean reverse, boolean negate) {
         VirtualMachine vm = executionContext.virtualMachine;
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue right = operandStack.pop();
@@ -177,7 +177,7 @@ final class NumericOpcodes {
         return JSNumber.of(x % y);
     }
 
-    static void handleAbstractEquality(Opcode op, ExecutionContext executionContext) {
+    static void handleAbstractEquality(Opcode op, StackFrame executionContext) {
         int sp = executionContext.sp;
         JSStackValue[] stack = executionContext.stack();
         if (stack[sp - 2] instanceof JSNumber x && stack[sp - 1] instanceof JSNumber y
@@ -201,7 +201,7 @@ final class NumericOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleAdd(Opcode op, ExecutionContext executionContext) {
+    static void handleAdd(Opcode op, StackFrame executionContext) {
         int sp = executionContext.sp;
         JSValue rightValue = executionContext.peek(0);
         JSValue leftValue = executionContext.peek(1);
@@ -233,7 +233,7 @@ final class NumericOpcodes {
         executionContext.advance(op);
     }
 
-    static void handleAddLoc(Opcode op, ExecutionContext executionContext) {
+    static void handleAddLoc(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int localIndex = executionContext.instructions[pc + 1] & 0xFF;
         JSValue rightValue = executionContext.pop();
@@ -251,15 +251,15 @@ final class NumericOpcodes {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleDec(Opcode op, ExecutionContext executionContext) {
+    static void handleDec(Opcode op, StackFrame executionContext) {
         incrementTop(op, executionContext, -1);
     }
 
-    static void handleDecLoc(Opcode op, ExecutionContext executionContext) {
+    static void handleDecLoc(Opcode op, StackFrame executionContext) {
         incrementLocal(op, executionContext, -1);
     }
 
-    static void handleDivisionOrRemainder(Opcode op, ExecutionContext executionContext) {
+    static void handleDivisionOrRemainder(Opcode op, StackFrame executionContext) {
         int sp = executionContext.sp;
         JSStackValue[] stack = executionContext.stack();
         if (stack[sp - 2] instanceof JSNumber dividend && stack[sp - 1] instanceof JSNumber divisor
@@ -274,31 +274,31 @@ final class NumericOpcodes {
         handleNumericOperands(op, executionContext);
     }
 
-    static void handleGt(Opcode op, ExecutionContext executionContext) {
+    static void handleGt(Opcode op, StackFrame executionContext) {
         compareRelational(op, executionContext, true, false);
     }
 
-    static void handleGte(Opcode op, ExecutionContext executionContext) {
+    static void handleGte(Opcode op, StackFrame executionContext) {
         compareRelational(op, executionContext, false, true);
     }
 
-    static void handleInc(Opcode op, ExecutionContext executionContext) {
+    static void handleInc(Opcode op, StackFrame executionContext) {
         incrementTop(op, executionContext, 1);
     }
 
-    static void handleIncLoc(Opcode op, ExecutionContext executionContext) {
+    static void handleIncLoc(Opcode op, StackFrame executionContext) {
         incrementLocal(op, executionContext, 1);
     }
 
-    static void handleLt(Opcode op, ExecutionContext executionContext) {
+    static void handleLt(Opcode op, StackFrame executionContext) {
         compareRelational(op, executionContext, false, false);
     }
 
-    static void handleLte(Opcode op, ExecutionContext executionContext) {
+    static void handleLte(Opcode op, StackFrame executionContext) {
         compareRelational(op, executionContext, true, true);
     }
 
-    static void handleNeg(Opcode op, ExecutionContext executionContext) {
+    static void handleNeg(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue operand = operandStack.pop();
         JSValue numeric = executionContext.virtualMachine.toNumericValue(operand);
@@ -310,7 +310,7 @@ final class NumericOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleNot(Opcode op, ExecutionContext executionContext) {
+    static void handleNot(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue operand = operandStack.pop();
         JSValue numeric;
@@ -333,7 +333,7 @@ final class NumericOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleNumericOperands(Opcode op, ExecutionContext executionContext) {
+    static void handleNumericOperands(Opcode op, StackFrame executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         executionContext.beginStackOpcode();
         JSValue right = vm.valueStack.pop();
@@ -360,7 +360,7 @@ final class NumericOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handlePlus(Opcode op, ExecutionContext executionContext) {
+    static void handlePlus(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue operand = operandStack.pop();
         JSNumber result = JSTypeConversions.toNumber(executionContext.virtualMachine.context, operand);
@@ -369,23 +369,23 @@ final class NumericOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handlePostDec(Opcode op, ExecutionContext executionContext) {
+    static void handlePostDec(Opcode op, StackFrame executionContext) {
         postIncrement(op, executionContext, -1);
     }
 
-    static void handlePostInc(Opcode op, ExecutionContext executionContext) {
+    static void handlePostInc(Opcode op, StackFrame executionContext) {
         postIncrement(op, executionContext, 1);
     }
 
-    static void handleSar(Opcode op, ExecutionContext executionContext) {
+    static void handleSar(Opcode op, StackFrame executionContext) {
         shiftSigned(op, executionContext, false);
     }
 
-    static void handleShl(Opcode op, ExecutionContext executionContext) {
+    static void handleShl(Opcode op, StackFrame executionContext) {
         shiftSigned(op, executionContext, true);
     }
 
-    static void handleShr(Opcode op, ExecutionContext executionContext) {
+    static void handleShr(Opcode op, StackFrame executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         JSStackValue[] stack = vm.valueStack.stack;
         int sp = executionContext.sp;
@@ -415,7 +415,7 @@ final class NumericOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleStrictEquality(Opcode op, ExecutionContext executionContext) {
+    static void handleStrictEquality(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue right = operandStack.pop();
         JSValue left = operandStack.pop();
@@ -424,7 +424,7 @@ final class NumericOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    private static void incrementLocal(Opcode op, ExecutionContext executionContext, int delta) {
+    private static void incrementLocal(Opcode op, StackFrame executionContext, int delta) {
         int pc = executionContext.pc;
         int localIndex = executionContext.instructions[pc + 1] & 0xFF;
         JSValue localValue = executionContext.locals[localIndex];
@@ -432,14 +432,14 @@ final class NumericOpcodes {
         executionContext.pc = pc + op.getSize();
     }
 
-    private static void incrementTop(Opcode op, ExecutionContext executionContext, int delta) {
+    private static void incrementTop(Opcode op, StackFrame executionContext, int delta) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue operand = operandStack.pop();
         operandStack.push(executionContext.virtualMachine.incrementValue(operand, delta));
         executionContext.finishStackOpcode(op);
     }
 
-    static void multiplyOrSubtract(Opcode op, ExecutionContext executionContext) {
+    static void multiplyOrSubtract(Opcode op, StackFrame executionContext) {
         JSValue rightValue = executionContext.peek(0);
         JSValue leftValue = executionContext.peek(1);
         if (leftValue instanceof JSNumber leftNumber && rightValue instanceof JSNumber rightNumber) {
@@ -454,7 +454,7 @@ final class NumericOpcodes {
         handleNumericOperands(op, executionContext);
     }
 
-    private static void postIncrement(Opcode op, ExecutionContext executionContext, int delta) {
+    private static void postIncrement(Opcode op, StackFrame executionContext, int delta) {
         if (executionContext.peek(0) instanceof JSNumber number) {
             executionContext.push(JSNumber.of(number.value() + delta));
             executionContext.advance(op);
@@ -468,7 +468,7 @@ final class NumericOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    private static void shiftSigned(Opcode op, ExecutionContext executionContext, boolean leftShift) {
+    private static void shiftSigned(Opcode op, StackFrame executionContext, boolean leftShift) {
         int sp = executionContext.sp;
         JSValue rightValue = executionContext.peek(0);
         JSValue leftValue = executionContext.peek(1);

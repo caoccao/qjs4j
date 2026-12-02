@@ -1,0 +1,171 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.vm;
+
+import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
+import com.caoccao.qjs4j.core.JSValue;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The interpreter loop: the inline cases, the operands they leave to the handlers, and the calls they make directly.
+ */
+public class InterpreterTest extends BaseJavetTest {
+    @Test
+    public void testCallsBetweenBytecodeFunctions() {
+        // A direct call returns its value, throws to the caller's handler, and binds this as the callee's mode says.
+        assertIntegerWithJavet("""
+                (() => {
+                  function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+                  return fib(20);
+                })()""");
+        assertStringWithJavet("""
+                (() => {
+                  function fail() { throw new RangeError('deep'); }
+                  try {
+                    fail();
+                    return 'no error';
+                  } catch (e) {
+                    return e.name + ': ' + e.message;
+                  }
+                })()""", """
+                (() => {
+                  function sloppyThis() { return typeof this; }
+                  const holder = { method: sloppyThis };
+                  return sloppyThis() + ' ' + holder.method() + ' ' + sloppyThis.call('text');
+                })()""", """
+                (() => {
+                  class Point {}
+                  try {
+                    Point();
+                    return 'called';
+                  } catch (e) {
+                    return e.name;
+                  }
+                })()""");
+    }
+
+    @Test
+    public void testCapturedVariableEvalDeclaredAgain() {
+        // In sloppy code the eval declares a var of the inner function that the captured name then denotes.
+        assertStringWithJavet("""
+                (function outer() {
+                  var x = 1;
+                  const inner = (function () {
+                    eval('var x = 2');
+                    x++;
+                    return x;
+                  })();
+                  return inner + ' ' + x;
+                })()""");
+    }
+
+    @Test
+    public void testCheckedLocalsInTheirTemporalDeadZone() {
+        // The checked forms leave a binding in its temporal dead zone to the handler, which throws.
+        assertStringWithJavet("""
+                (() => {
+                  const read = () => value;
+                  let result;
+                  try {
+                    read();
+                  } catch (e) {
+                    result = e.name;
+                  }
+                  let value = 1;
+                  return result + ' ' + read();
+                })()""", """
+                (() => {
+                  const write = () => { value = 2; };
+                  let result;
+                  try {
+                    write();
+                  } catch (e) {
+                    result = e.name;
+                  }
+                  let value = 1;
+                  write();
+                  return result + ' ' + value;
+                })()""");
+    }
+
+    @Test
+    public void testDestructuringAssignmentToCheckedLocal() {
+        assertIntegerWithJavet("""
+                (() => {
+                  const read = () => [first, second];
+                  let first = 0;
+                  let second = 0;
+                  [first, second] = [3, 4];
+                  return first * 10 + second + read().length;
+                })()""");
+    }
+
+    @Test
+    public void testLoopsThatBranchBackward() {
+        // A backward branch that tests a value, and one that a comparison feeds.
+        assertIntegerWithJavet("""
+                (() => {
+                  let n = 1000;
+                  let count = 0;
+                  do {
+                    count++;
+                  } while (--n);
+                  return count;
+                })()""", """
+                (() => {
+                  let i = 0;
+                  do {
+                    i++;
+                  } while (i < 1000);
+                  return i;
+                })()""");
+    }
+
+    @Test
+    public void testOperandStackGrowsWhenAPushFindsItFull() {
+        // Each level keeps operands on the stack across the recursive call, so the stack outgrows its first
+        // allocation in the middle of a push.
+        assertIntegerWithJavet("""
+                (() => {
+                  function depth(n) {
+                    return n === 0 ? 0 : 1 + (n + n - n - n + depth(n - 1));
+                  }
+                  return depth(3000);
+                })()""");
+    }
+
+    @Test
+    public void testOperandStackOverflowRaisesRangeError() {
+        JSRuntimeOptions options = new JSRuntimeOptions().setMaxOperandStackSize(64);
+        try (JSRuntime runtime = new JSRuntime(options); var context = runtime.createContext()) {
+            JSValue value = context.eval("""
+                    (() => {
+                      function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+                      try {
+                        return String(depth(100));
+                      } catch (e) {
+                        return e.name;
+                      }
+                    })()""");
+            assertThat(value.toJavaObject()).isEqualTo("RangeError");
+        }
+    }
+}

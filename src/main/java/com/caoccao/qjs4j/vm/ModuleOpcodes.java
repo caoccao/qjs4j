@@ -76,7 +76,7 @@ final class ModuleOpcodes {
     }
 
     // specifier options -> promise (dynamic module import)
-    static void handleImport(Opcode op, ExecutionContext executionContext) {
+    static void handleImport(Opcode op, StackFrame executionContext) {
         JSContext context = executionContext.virtualMachine.context;
         JSValue options = executionContext.pop();
         boolean deferPhase = options == JSImportDeferMarker.VALUE;

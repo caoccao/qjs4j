@@ -204,7 +204,7 @@ public final class JSONObject {
 
     /**
      * Get enumerable own string property names from an object. Uses getOwnPropertyKeys() which goes through proxy
-     * ownKeys trap, then filters by enumerability using getOwnPropertyDescriptor() which goes through proxy
+     * ownKeys trap, then filters by enumerability using isOwnPropertyEnumerable() which goes through proxy
      * getOwnPropertyDescriptor trap. This follows ES2024 EnumerableOwnPropertyNames.
      */
     static List<String> getEnumerableStringKeys(JSContext context, JSObject obj) {
@@ -215,8 +215,7 @@ public final class JSONObject {
             if (key.isSymbol()) {
                 continue;
             }
-            PropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
-            if (desc != null && desc.isEnumerable()) {
+            if (obj.isOwnPropertyEnumerable(key)) {
                 keys.add(key.toPropertyString());
             }
         }

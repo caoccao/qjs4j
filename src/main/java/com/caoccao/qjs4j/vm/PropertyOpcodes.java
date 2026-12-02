@@ -76,7 +76,7 @@ final class PropertyOpcodes {
         return null;
     }
 
-    private static void getIndexedValue(Opcode op, ExecutionContext executionContext, boolean preserveReceiver) {
+    private static void getIndexedValue(Opcode op, StackFrame executionContext, boolean preserveReceiver) {
         VirtualMachine vm = executionContext.virtualMachine;
         JSStackValue[] stack = vm.valueStack.stack;
         int sp = executionContext.sp;
@@ -127,7 +127,7 @@ final class PropertyOpcodes {
         executionContext.finishWithResult(op, resultIndex, result);
     }
 
-    private static JSValue getNamedProperty(ExecutionContext execution, JSValue value, PropertyKey key, String name,
+    private static JSValue getNamedProperty(StackFrame execution, JSValue value, PropertyKey key, String name,
             JSValue receiver) {
         VirtualMachine vm = execution.virtualMachine;
         // A primitive's wrapper has no own properties besides a string's length and indices, so a read starts at the
@@ -159,7 +159,7 @@ final class PropertyOpcodes {
         return JSNumber.of(string.length());
     }
 
-    static void handleDefineArrayEl(Opcode op, ExecutionContext executionContext) {
+    static void handleDefineArrayEl(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSValue value = (JSValue) stack[--sp];
@@ -179,7 +179,7 @@ final class PropertyOpcodes {
         executionContext.finishOpcode(op, sp);
     }
 
-    static void handleDefineField(Opcode op, ExecutionContext executionContext) {
+    static void handleDefineField(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
@@ -202,7 +202,7 @@ final class PropertyOpcodes {
         executionContext.finishWithResult(op, sp, objectValue);
     }
 
-    static void handleDelete(Opcode op, ExecutionContext executionContext) {
+    static void handleDelete(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue property = operandStack.pop();
         JSValue object = operandStack.pop();
@@ -224,15 +224,15 @@ final class PropertyOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleGetArrayEl(Opcode op, ExecutionContext executionContext) {
+    static void handleGetArrayEl(Opcode op, StackFrame executionContext) {
         getIndexedValue(op, executionContext, false);
     }
 
-    static void handleGetArrayEl2(Opcode op, ExecutionContext executionContext) {
+    static void handleGetArrayEl2(Opcode op, StackFrame executionContext) {
         getIndexedValue(op, executionContext, true);
     }
 
-    static void handleGetArrayEl3(Opcode op, ExecutionContext executionContext) {
+    static void handleGetArrayEl3(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
@@ -276,7 +276,7 @@ final class PropertyOpcodes {
         executionContext.advance(op);
     }
 
-    static void handleGetField(Opcode op, ExecutionContext executionContext) {
+    static void handleGetField(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int atomIndex = executionContext.operandI32();
         String fieldName = executionContext.bytecode.getAtom(atomIndex);
@@ -294,7 +294,7 @@ final class PropertyOpcodes {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleGetLength(Opcode op, ExecutionContext executionContext) {
+    static void handleGetLength(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         JSValue objectValue = executionContext.pop();
         if (objectValue instanceof JSString string) {
@@ -306,7 +306,7 @@ final class PropertyOpcodes {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handlePutArrayEl(Opcode op, ExecutionContext executionContext) {
+    static void handlePutArrayEl(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSValue assignedValue = (JSValue) stack[--sp];
@@ -327,7 +327,7 @@ final class PropertyOpcodes {
         executionContext.finishWithResult(op, sp, assignedValue);
     }
 
-    static void handlePutField(Opcode op, ExecutionContext executionContext) {
+    static void handlePutField(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int atomIndex = executionContext.operandI32();
         String fieldName = executionContext.bytecode.getAtom(atomIndex);
@@ -339,8 +339,8 @@ final class PropertyOpcodes {
         executionContext.pc = pc + op.getSize();
     }
 
-    private static void putPrimitiveProperty(ExecutionContext execution, JSValue receiver, PropertyKey key,
-            String fieldName, JSValue index, JSValue value) {
+    private static void putPrimitiveProperty(StackFrame execution, JSValue receiver, PropertyKey key, String fieldName,
+            JSValue index, JSValue value) {
         VirtualMachine vm = execution.virtualMachine;
         if (JSTypeChecking.isNullish(receiver)) {
             Object name = fieldName != null ? fieldName : PropertyKey.fromValue(vm.context, index);
@@ -370,7 +370,7 @@ final class PropertyOpcodes {
     }
 
     /** The indexed form coerces its key after boxing the receiver. Named stores already have a cached key. */
-    private static void putProperty(ExecutionContext execution, JSValue receiver, PropertyKey key, String fieldName,
+    private static void putProperty(StackFrame execution, JSValue receiver, PropertyKey key, String fieldName,
             JSValue index, JSValue value) {
         VirtualMachine vm = execution.virtualMachine;
         if (receiver instanceof JSObject object) {

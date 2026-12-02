@@ -184,20 +184,7 @@ public final class JSBytecodeFunction extends JSFunction {
                     .throwTypeError("Class constructor " + getName() + " cannot be invoked without 'new'");
         }
 
-        // Arrow functions use the lexically captured this, ignoring the provided thisArg
-        if (isArrow && capturedThisArg != null) {
-            thisArg = capturedThisArg;
-        }
-
-        // OrdinaryCallBindThis: in non-strict mode, coerce this value
-        if (!strict && !(thisArg instanceof JSObject)) {
-            if (JSTypeChecking.isNullish(thisArg)) {
-                thisArg = executionContext.getGlobalObject();
-            } else {
-                // Auto-box primitives to wrapper objects (String, Number, Boolean, etc.)
-                thisArg = JSTypeConversions.toObject(executionContext, thisArg);
-            }
-        }
+        thisArg = getCallReceiver(executionContext, thisArg);
 
         if (isGenerator) {
             return startGenerator(executionContext, thisArg, args);
@@ -211,11 +198,7 @@ public final class JSBytecodeFunction extends JSFunction {
         }
 
         // For non-async functions, execute normally and let exceptions propagate
-        // Arrow functions pass their captured new.target to the frame
-        if (isArrow && capturedNewTarget != null) {
-            return executionContext.getVirtualMachine().execute(this, thisArg, args, argCount, capturedNewTarget);
-        }
-        return executionContext.getVirtualMachine().execute(this, thisArg, args, argCount, JSUndefined.INSTANCE);
+        return executionContext.getVirtualMachine().execute(this, thisArg, args, argCount, getCallNewTarget());
     }
 
     public JSBytecodeFunction copyTemplateWithRemappedPrivateSymbols(IdentityHashMap<JSSymbol, JSSymbol> symbolRemap) {
@@ -296,6 +279,42 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public Bytecode getBytecode() {
         return bytecode;
+    }
+
+    /**
+     * The {@code new.target} a call of this function runs with: an arrow function's captured one, or undefined.
+     *
+     * @return the value
+     */
+    public JSValue getCallNewTarget() {
+        return isArrow && capturedNewTarget != null ? capturedNewTarget : JSUndefined.INSTANCE;
+    }
+
+    /**
+     * The {@code this} a call of this function runs with, OrdinaryCallBindThis: an arrow function's captured one, or
+     * the caller's receiver, which sloppy code sees as the global object when it is null or undefined and as its
+     * wrapper object when it is a primitive.
+     *
+     * @param executionContext
+     *            the realm the function runs in
+     * @param thisArg
+     *            the receiver the caller passed
+     * @return the value
+     */
+    public JSValue getCallReceiver(JSContext executionContext, JSValue thisArg) {
+        // Arrow functions use the lexically captured this, ignoring the provided thisArg
+        if (isArrow && capturedThisArg != null) {
+            thisArg = capturedThisArg;
+        }
+        // OrdinaryCallBindThis: in non-strict mode, coerce this value
+        if (!strict && !(thisArg instanceof JSObject)) {
+            if (JSTypeChecking.isNullish(thisArg)) {
+                return executionContext.getGlobalObject();
+            }
+            // Auto-box primitives to wrapper objects (String, Number, Boolean, etc.)
+            return JSTypeConversions.toObject(executionContext, thisArg);
+        }
+        return thisArg;
     }
 
     /**
@@ -574,6 +593,21 @@ public final class JSBytecodeFunction extends JSFunction {
         return directEvalCode;
     }
 
+    /**
+     * Whether a call from code of a realm runs this function's body at once in that realm's VM: the function is that
+     * realm's, and is not a class constructor, a generator, an async function or a class's static initializer, each of
+     * which a call does more for.
+     *
+     * @param context
+     *            the realm of the calling code
+     * @return true when the call can go straight to the VM
+     */
+    public boolean isDirectlyCallable(JSContext context) {
+        JSContext home = getHomeContext();
+        return !classConstructor && !isGenerator && !isAsync && (home == null || home == context)
+                && !getBytecode().isStaticInitializer();
+    }
+
     public boolean isEvalDynamicScopeLookupEnabled() {
         return evalDynamicScopeLookupEnabled;
     }
@@ -680,6 +714,19 @@ public final class JSBytecodeFunction extends JSFunction {
         }
 
         return null;
+    }
+
+    /**
+     * Whether this function's code resolves a name it neither declares nor captures in the realm's global scope alone:
+     * it is not direct-eval code, no direct eval gave it a scope to look names up in, and it is not module code, whose
+     * imports come first. Each of these is fixed before the function first runs, so a {@link GlobalVariableCache} may
+     * answer for such code.
+     *
+     * @return true when the global scope is the only place a free name can be
+     */
+    public boolean resolvesFreeNamesGlobally() {
+        return !directEvalCode && !evalDynamicScopeLookupEnabled && getModuleEnvironment() == null
+                && getEvalEnvironment() == null;
     }
 
     /**

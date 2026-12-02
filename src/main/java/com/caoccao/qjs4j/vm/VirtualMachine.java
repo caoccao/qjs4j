@@ -50,7 +50,13 @@ public final class VirtualMachine {
      * swallowed, and a {@code yield} in a {@code finally} later rethrew {@code v} as an ordinary exception.
      */
     static final JSValue GENERATOR_RETURN_SIGNAL = new JSSymbol("GeneratorReturnSignal");
-    static final int INTERRUPT_CHECK_INTERVAL = 0xFFFF; // Check every ~65K opcodes
+    /**
+     * Interrupt-counter decrements between checks of the deadline and the host's interrupt request. The interpreter
+     * decrements the counter per backward jump and per handler it runs, as QuickJS polls on its jumps and calls, and on
+     * entry to an activation by one for each {@link Interpreter#CODE_BYTES_PER_COUNT} bytes of code it can run going
+     * forward: a loop polls every ~65K turns, and code that runs straight through every ~65K instructions.
+     */
+    static final int INTERRUPT_CHECK_INTERVAL = 0xFFFF;
     /**
      * Calls with at most this many arguments borrow {@link #smallArgsBuffer} instead of allocating an argument array.
      */
@@ -83,6 +89,62 @@ public final class VirtualMachine {
         this.context = context;
         this.generatorResumeRecords = List.of();
         this.forOfTempValues = JSValue.NO_ARGS;
+    }
+
+    /**
+     * Begin an activation of a frame: set its program counter and operand stack, and, for a resumed generator, put back
+     * the operands it was suspended with and deliver the value it is resumed with.
+     */
+    void activateFrame(StackFrame frame, StackFrame previousFrame, int frameStackBase, int restoreStackTop,
+            boolean savedStrictMode, JSGeneratorState generatorStateForExecution, boolean resumeGeneratorExecution) {
+        frame.activate(this, previousFrame, frameStackBase, restoreStackTop, savedStrictMode);
+        if (resumeGeneratorExecution) {
+            valueStack.stackTop = frameStackBase;
+            JSStackValue[] suspendedStackValues = generatorStateForExecution.getSuspendedStackValues();
+            if (suspendedStackValues != null && suspendedStackValues.length > 0) {
+                // The generator can resume above the depth it was suspended at.
+                valueStack.ensureCapacity(frameStackBase + suspendedStackValues.length);
+                System.arraycopy(suspendedStackValues, 0, valueStack.stack, frameStackBase,
+                        suspendedStackValues.length);
+            }
+            frame.sp = frameStackBase + (suspendedStackValues == null ? 0 : suspendedStackValues.length);
+            int suspendedProgramCounter = generatorStateForExecution.getSuspendedProgramCounter();
+            frame.pc = suspendedProgramCounter;
+            Opcode suspendedOpcode = Opcode.fromInt(frame.bytecode.readU8(suspendedProgramCounter));
+            boolean suspendedAtYieldStar = suspendedOpcode == Opcode.YIELD_STAR;
+            YieldResult suspendedYieldResult = generatorStateForExecution.getLastYieldResult();
+            boolean resumingActiveYieldStarDelegation = suspendedAtYieldStar && suspendedYieldResult != null
+                    && suspendedYieldResult.isYieldStar()
+                    && suspendedYieldResult.delegationProgramCounter() == suspendedProgramCounter
+                    && suspendedYieldResult.delegateIterator() != null;
+            JSGeneratorState.ResumeRecord pendingResumeRecord = generatorStateForExecution.consumePendingResumeRecord();
+            if (pendingResumeRecord != null) {
+                if (resumingActiveYieldStarDelegation) {
+                    generatorResumeRecords = List.of(pendingResumeRecord);
+                    generatorResumeIndex = 0;
+                } else if (suspendedYieldResult != null && suspendedYieldResult.isAsyncYieldStar()) {
+                    // An async yield* step resumes with what it received and how; its loop delegates the request.
+                    frame.push(pendingResumeRecord.value());
+                    frame.push(JSNumber.of(switch (pendingResumeRecord.kind()) {
+                        case NEXT -> 0;
+                        case RETURN -> 1;
+                        case THROW -> 2;
+                    }));
+                } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.THROW) {
+                    pendingException = pendingResumeRecord.value();
+                    context.setPendingException(pendingResumeRecord.value());
+                } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.RETURN) {
+                    generatorReturnValue = pendingResumeRecord.value();
+                    pendingException = GENERATOR_RETURN_SIGNAL;
+                    context.setPendingException(GENERATOR_RETURN_SIGNAL);
+                } else {
+                    frame.push(pendingResumeRecord.value());
+                }
+            }
+        } else {
+            frame.sp = valueStack.stackTop;
+            frame.pc = 0;
+        }
     }
 
     JSValue addValues(JSValue left, JSValue right) {
@@ -188,7 +250,7 @@ public final class VirtualMachine {
      *            the exception that escaped the handler
      * @return true when the exception became a pending exception, false when it must propagate
      */
-    private boolean captureHandlerException(RuntimeException e) {
+    boolean captureHandlerException(RuntimeException e) {
         if (e instanceof JSVirtualMachineException vmException) {
             captureVMException(vmException);
             return true;
@@ -451,61 +513,6 @@ public final class VirtualMachine {
         return argumentsObject;
     }
 
-    ExecutionContext createExecutionContext(JSBytecodeFunction function, StackFrame frame, StackFrame previousFrame,
-            int frameStackBase, int restoreStackTop, boolean savedStrictMode,
-            JSGeneratorState generatorStateForExecution, boolean resumeGeneratorExecution) {
-        ExecutionContext executionContext = new ExecutionContext(this, function.getBytecode(), frame, previousFrame,
-                frameStackBase, restoreStackTop, savedStrictMode);
-        if (resumeGeneratorExecution) {
-            valueStack.stackTop = frameStackBase;
-            JSStackValue[] suspendedStackValues = generatorStateForExecution.getSuspendedStackValues();
-            if (suspendedStackValues != null && suspendedStackValues.length > 0) {
-                // The generator can resume above the depth it was suspended at.
-                valueStack.ensureCapacity(frameStackBase + suspendedStackValues.length);
-                System.arraycopy(suspendedStackValues, 0, valueStack.stack, frameStackBase,
-                        suspendedStackValues.length);
-            }
-            executionContext.sp = frameStackBase + (suspendedStackValues == null ? 0 : suspendedStackValues.length);
-            int suspendedProgramCounter = generatorStateForExecution.getSuspendedProgramCounter();
-            executionContext.pc = suspendedProgramCounter;
-            Opcode suspendedOpcode = Opcode.fromInt(executionContext.bytecode.readU8(suspendedProgramCounter));
-            boolean suspendedAtYieldStar = suspendedOpcode == Opcode.YIELD_STAR;
-            YieldResult suspendedYieldResult = generatorStateForExecution.getLastYieldResult();
-            boolean resumingActiveYieldStarDelegation = suspendedAtYieldStar && suspendedYieldResult != null
-                    && suspendedYieldResult.isYieldStar()
-                    && suspendedYieldResult.delegationProgramCounter() == suspendedProgramCounter
-                    && suspendedYieldResult.delegateIterator() != null;
-            JSGeneratorState.ResumeRecord pendingResumeRecord = generatorStateForExecution.consumePendingResumeRecord();
-            if (pendingResumeRecord != null) {
-                if (resumingActiveYieldStarDelegation) {
-                    generatorResumeRecords = List.of(pendingResumeRecord);
-                    generatorResumeIndex = 0;
-                } else if (suspendedYieldResult != null && suspendedYieldResult.isAsyncYieldStar()) {
-                    // An async yield* step resumes with what it received and how; its loop delegates the request.
-                    executionContext.push(pendingResumeRecord.value());
-                    executionContext.push(JSNumber.of(switch (pendingResumeRecord.kind()) {
-                        case NEXT -> 0;
-                        case RETURN -> 1;
-                        case THROW -> 2;
-                    }));
-                } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.THROW) {
-                    pendingException = pendingResumeRecord.value();
-                    context.setPendingException(pendingResumeRecord.value());
-                } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.RETURN) {
-                    generatorReturnValue = pendingResumeRecord.value();
-                    pendingException = GENERATOR_RETURN_SIGNAL;
-                    context.setPendingException(GENERATOR_RETURN_SIGNAL);
-                } else {
-                    executionContext.push(pendingResumeRecord.value());
-                }
-            }
-        } else {
-            executionContext.sp = valueStack.stackTop;
-            executionContext.pc = 0;
-        }
-        return executionContext;
-    }
-
     JSObject createReferenceObject(Opcode makeRefOpcode, int refIndex, String atomName) {
         StackFrame capturedFrame = currentFrame;
         JSObject referenceObject = new JSObject(context);
@@ -714,79 +721,22 @@ public final class VirtualMachine {
                 StackFrame previousFrame = currentFrame;
                 currentFrame = frame;
 
-                ExecutionContext executionContext = null;
                 try {
-                    executionContext = createExecutionContext(function, frame, previousFrame, frameStackBase,
-                            restoreStackTop, savedStrictMode, generatorStateForExecution, resumeGeneratorExecution);
-                    int sp = executionContext.sp;
-                    int pc = executionContext.pc;
-
-                    // Main execution loop
-                    // Optimized to minimize per-opcode overhead:
-                    // - Pending exception check inlined as null check (rare path calls helper)
-                    // - Interrupt check inlined (counter decrement only when deadline is set)
-                    // - Redundant sp/pc syncing removed (only sync back after handler)
-                    while (true) {
-                        // Sync local sp to valueStack so cold opcodes see correct stackTop.
-                        valueStack.stackTop = sp;
-                        executionContext.sp = sp;
-                        executionContext.pc = pc;
-
-                        // Inline pending exception check (hot path: null check only)
-                        if (pendingException != null) {
-                            PendingExceptionAction pendingExceptionAction = ExceptionUnwinder.unwind(executionContext);
-                            if (pendingExceptionAction == PendingExceptionAction.RETURN) {
-                                return executionContext.returnValue;
-                            }
-                            // CONTINUE: exception was caught, sp/pc updated to handler
-                            sp = executionContext.sp;
-                            pc = executionContext.pc;
-                            continue;
-                        }
-
-                        // Inline interrupt check (avoids method call overhead per opcode)
-                        if (--interruptCounter <= 0) {
-                            interruptCounter = INTERRUPT_CHECK_INTERVAL;
-                            checkExecutionInterrupt();
-                        }
-
-                        executionContext.opcodeRequestedReturn = false;
-                        Opcode op = Opcode.decode(executionContext.instructions[pc]);
-                        try {
-                            op.getHandler().call(op, executionContext);
-                        } catch (RuntimeException e) {
-                            // Single error channel: an engine error raised as a Java exception from
-                            // inside an opcode handler becomes a pending exception so the loop top
-                            // can offer it to the script's own catch handlers. Without this, every
-                            // `throw new JSException(...)` in the engine would unwind straight out
-                            // of execute() and bypass JavaScript try/catch entirely.
-                            if (!captureHandlerException(e)) {
-                                throw e;
-                            }
-                            // Leave valueStack.stackTop where the handler left it: the catch-offset
-                            // markers pushed by TRY live below it, and unwinding discards whatever
-                            // operands the partially executed handler left behind.
-                            sp = valueStack.stackTop;
-                            pc = executionContext.pc;
-                            continue;
-                        }
-                        if (executionContext.opcodeRequestedReturn) {
-                            // Check for tail call optimization trampoline
-                            if (tailCallPending != null) {
-                                TailCallRequest req = tailCallPending;
-                                tailCallPending = null;
-                                function = req.function();
-                                thisArg = req.receiver();
-                                args = req.args();
-                                argCount = req.argCount();
-                                newTarget = JSUndefined.INSTANCE;
-                                continue tailCallLoop;
-                            }
-                            return executionContext.returnValue;
-                        }
-                        sp = executionContext.sp;
-                        pc = executionContext.pc;
+                    activateFrame(frame, previousFrame, frameStackBase, restoreStackTop, savedStrictMode,
+                            generatorStateForExecution, resumeGeneratorExecution);
+                    JSValue result = Interpreter.run(this, frame);
+                    if (tailCallPending != null) {
+                        // A tail call ended the activation: run the callee in this Java frame.
+                        TailCallRequest request = tailCallPending;
+                        tailCallPending = null;
+                        function = request.function();
+                        thisArg = request.receiver();
+                        args = request.args();
+                        argCount = request.argCount();
+                        newTarget = JSUndefined.INSTANCE;
+                        continue tailCallLoop;
                     }
+                    return result;
                 } catch (JSVirtualMachineException e) {
                     // Restore stack and strict mode on exception
                     frame.closeVarRefsOnExit();
@@ -826,7 +776,7 @@ public final class VirtualMachine {
                     // script could catch an engine bug and the Java cause was dropped.
                     frame.closeVarRefsOnExit();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
-                    throw new JSTerminationException(describeInternalFailure(function, executionContext, e), e);
+                    throw new JSTerminationException(describeInternalFailure(function, frame, e), e);
                 }
             }
         } finally {
@@ -936,10 +886,9 @@ public final class VirtualMachine {
      * catches. A suspension (yield, await) is not an exit: it goes through {@link #requestOpcodeReturnFromExecute} and
      * keeps the frame's VarRefs open for the resumption.
      */
-    void finalizeExecuteReturn(ExecutionContext executionContext) {
-        executionContext.frame.closeVarRefsOnExit();
-        restoreExecuteCallerState(executionContext.restoreStackTop, executionContext.previousFrame,
-                executionContext.savedStrictMode);
+    void finalizeExecuteReturn(StackFrame frame) {
+        frame.closeVarRefsOnExit();
+        restoreExecuteCallerState(frame.restoreStackTop, frame.previousFrame, frame.savedStrictMode);
     }
 
     JSValue getArgumentValue(int index) {
@@ -1210,11 +1159,10 @@ public final class VirtualMachine {
         return referenceValue;
     }
 
-    void requestOpcodeReturnFromExecute(ExecutionContext executionContext, JSValue returnValue) {
-        restoreExecuteCallerState(executionContext.restoreStackTop, executionContext.previousFrame,
-                executionContext.savedStrictMode);
-        executionContext.returnValue = returnValue;
-        executionContext.opcodeRequestedReturn = true;
+    void requestOpcodeReturnFromExecute(StackFrame frame, JSValue returnValue) {
+        restoreExecuteCallerState(frame.restoreStackTop, frame.previousFrame, frame.savedStrictMode);
+        frame.returnValue = returnValue;
+        frame.opcodeRequestedReturn = true;
     }
 
     /**
@@ -1480,18 +1428,16 @@ public final class VirtualMachine {
      *
      * @param function
      *            the function being executed
-     * @param executionContext
-     *            the execution context, or {@code null} if the failure happened while creating it
+     * @param frame
+     *            the frame being executed
      * @param failure
      *            the escaping exception
      * @return a message naming the function, the program counter and the failure type
      */
-    private static String describeInternalFailure(JSBytecodeFunction function, ExecutionContext executionContext,
+    private static String describeInternalFailure(JSBytecodeFunction function, StackFrame frame,
             RuntimeException failure) {
         StringBuilder message = new StringBuilder("Internal engine error");
-        if (executionContext != null) {
-            message.append(" at pc=").append(executionContext.pc);
-        }
+        message.append(" at pc=").append(frame.pc);
         if (function != null) {
             String functionName = function.getName();
             message.append(" in ")

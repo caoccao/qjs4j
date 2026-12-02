@@ -40,7 +40,7 @@ public final class OpcodeHandler {
     private OpcodeHandler() {
     }
 
-    static void branchIf(Opcode op, ExecutionContext ctx, boolean expected, boolean shortOffset) {
+    static void branchIf(Opcode op, StackFrame ctx, boolean expected, boolean shortOffset) {
         int pc = ctx.pc;
         int next = pc + op.getSize();
         if (JSTypeChecking.isTruthy(ctx.pop()) == expected) {
@@ -90,9 +90,9 @@ public final class OpcodeHandler {
      * operand stacks, and walking them would make creating a closure cost time in proportion to the call depth and
      * could pick up a remap from an unrelated class definition further up the stack.
      */
-    private static IdentityHashMap<JSSymbol, JSSymbol> getActivePrivateSymbolRemap(ExecutionContext executionContext,
+    private static IdentityHashMap<JSSymbol, JSSymbol> getActivePrivateSymbolRemap(StackFrame executionContext,
             int sp) {
-        if (executionContext.frame.isDefiningPrivateNameClass()) {
+        if (executionContext.isDefiningPrivateNameClass()) {
             JSStackValue[] stack = executionContext.stack();
             for (int i = sp - 1; i >= executionContext.frameStackBase; i--) {
                 if (stack[i] instanceof JSBytecodeFunction stackFunction) {
@@ -103,7 +103,7 @@ public final class OpcodeHandler {
                 }
             }
         }
-        if (executionContext.frame.getFunction() instanceof JSBytecodeFunction frameFunction) {
+        if (executionContext.getFunction() instanceof JSBytecodeFunction frameFunction) {
             IdentityHashMap<JSSymbol, JSSymbol> frameRemap = frameFunction.getClassPrivateSymbolRemap();
             if (frameRemap != null && !frameRemap.isEmpty()) {
                 return frameRemap;
@@ -112,7 +112,7 @@ public final class OpcodeHandler {
         return null;
     }
 
-    static void handleArrayFrom(Opcode op, ExecutionContext executionContext) {
+    static void handleArrayFrom(Opcode op, StackFrame executionContext) {
         int count = executionContext.operandU16();
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
@@ -128,7 +128,7 @@ public final class OpcodeHandler {
         executionContext.advance(op);
     }
 
-    static void handleCatch(Opcode op, ExecutionContext executionContext) {
+    static void handleCatch(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int rawCatchOffset = executionContext.bytecode.readI32(pc + 1);
         boolean isFinally = (rawCatchOffset & BytecodeOperands.CATCH_FINALLY_FLAG) != 0;
@@ -139,7 +139,7 @@ public final class OpcodeHandler {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleCopyDataProperties(Opcode op, ExecutionContext executionContext) {
+    static void handleCopyDataProperties(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int mask = executionContext.operandU8();
         JSStackValue[] stack = executionContext.stack();
@@ -154,15 +154,15 @@ public final class OpcodeHandler {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleFclosure(Opcode op, ExecutionContext executionContext) {
+    static void handleFclosure(Opcode op, StackFrame executionContext) {
         pushClosure(op, executionContext, executionContext.bytecode.readU32(executionContext.pc + 1), true);
     }
 
-    static void handleFclosure8(Opcode op, ExecutionContext executionContext) {
+    static void handleFclosure8(Opcode op, StackFrame executionContext) {
         pushClosure(op, executionContext, executionContext.bytecode.readU8(executionContext.pc + 1), false);
     }
 
-    static void handleGosub(Opcode op, ExecutionContext executionContext) {
+    static void handleGosub(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int offset = executionContext.operandI32();
         // Push return address (instruction after this GOSUB) onto the stack
@@ -172,7 +172,7 @@ public final class OpcodeHandler {
         executionContext.pc = pc + op.getSize() + offset;
     }
 
-    static void handleIn(Opcode op, ExecutionContext executionContext) {
+    static void handleIn(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue right = operandStack.pop();
         JSValue left = operandStack.pop();
@@ -194,7 +194,7 @@ public final class OpcodeHandler {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleInstanceof(Opcode op, ExecutionContext executionContext) {
+    static void handleInstanceof(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue right = operandStack.pop();
         JSValue left = operandStack.pop();
@@ -245,7 +245,7 @@ public final class OpcodeHandler {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleInvalid(Opcode op, ExecutionContext executionContext) {
+    static void handleInvalid(Opcode op, StackFrame executionContext) {
         // A byte that decodes to no instruction means miscompiled or corrupted bytecode. That is an
         // engine defect, so it must not be routed to the script's catch handlers as if it were a
         // guest error. Report the surrounding bytes: 0x00 doubles as the extended-opcode prefix, so
@@ -261,7 +261,7 @@ public final class OpcodeHandler {
         throw new JSTerminationException(message.toString());
     }
 
-    static void handleIsNull(Opcode op, ExecutionContext executionContext) {
+    static void handleIsNull(Opcode op, StackFrame executionContext) {
         int sp = executionContext.sp;
         JSStackValue[] stack = executionContext.stack();
         JSValue value = (JSValue) stack[sp - 1];
@@ -269,7 +269,7 @@ public final class OpcodeHandler {
         executionContext.advance(op);
     }
 
-    static void handleIsUndefined(Opcode op, ExecutionContext executionContext) {
+    static void handleIsUndefined(Opcode op, StackFrame executionContext) {
         int sp = executionContext.sp;
         JSStackValue[] stack = executionContext.stack();
         JSValue value = (JSValue) stack[sp - 1];
@@ -277,7 +277,7 @@ public final class OpcodeHandler {
         executionContext.advance(op);
     }
 
-    static void handleIsUndefinedOrNull(Opcode op, ExecutionContext executionContext) {
+    static void handleIsUndefinedOrNull(Opcode op, StackFrame executionContext) {
         int sp = executionContext.sp;
         JSStackValue[] stack = executionContext.stack();
         JSValue value = (JSValue) stack[sp - 1];
@@ -285,7 +285,7 @@ public final class OpcodeHandler {
         executionContext.advance(op);
     }
 
-    static void handleLogicalNot(Opcode op, ExecutionContext executionContext) {
+    static void handleLogicalNot(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue operand = operandStack.pop();
         boolean result = JSTypeConversions.toBoolean(operand) == JSBoolean.FALSE;
@@ -293,7 +293,7 @@ public final class OpcodeHandler {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleNipCatch(Opcode op, ExecutionContext executionContext) {
+    static void handleNipCatch(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSValue returnValue = (JSValue) stack[--sp];
@@ -313,21 +313,21 @@ public final class OpcodeHandler {
         executionContext.finishOpcode(op, sp);
     }
 
-    static void handleNop(Opcode op, ExecutionContext executionContext) {
+    static void handleNop(Opcode op, StackFrame executionContext) {
         executionContext.advance(op);
     }
 
-    static void handleNull(Opcode op, ExecutionContext executionContext) {
+    static void handleNull(Opcode op, StackFrame executionContext) {
         executionContext.push(JSNull.INSTANCE);
         executionContext.pc++;
     }
 
-    static void handleObjectNew(Opcode op, ExecutionContext executionContext) {
+    static void handleObjectNew(Opcode op, StackFrame executionContext) {
         executionContext.push(executionContext.virtualMachine.context.createJSObject());
         executionContext.advance(op);
     }
 
-    static void handlePushAtomValue(Opcode op, ExecutionContext executionContext) {
+    static void handlePushAtomValue(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int atomIndex = executionContext.operandI32();
         // Emitted only for a program's or eval's top-level var initialization, which runs once: no cache.
@@ -335,12 +335,12 @@ public final class OpcodeHandler {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handlePushBigintI32(Opcode op, ExecutionContext executionContext) {
+    static void handlePushBigintI32(Opcode op, StackFrame executionContext) {
         executionContext.push(new JSBigInt(executionContext.bytecode.readI32(executionContext.pc + 1)));
         executionContext.advance(op);
     }
 
-    static void handlePushConst(Opcode op, ExecutionContext executionContext) {
+    static void handlePushConst(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int constIndex = op == Opcode.PUSH_CONST8
                 ? executionContext.bytecode.readU8(pc + 1)
@@ -361,18 +361,18 @@ public final class OpcodeHandler {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handlePushEmptyString(Opcode op, ExecutionContext executionContext) {
+    static void handlePushEmptyString(Opcode op, StackFrame executionContext) {
         executionContext.push(JSString.EMPTY);
         executionContext.pc++;
     }
 
-    static void handlePushFalse(Opcode op, ExecutionContext executionContext) {
+    static void handlePushFalse(Opcode op, StackFrame executionContext) {
         executionContext.push(JSBoolean.FALSE);
         executionContext.pc++;
     }
 
-    static void handlePushThis(Opcode op, ExecutionContext executionContext) {
-        VarRef derivedThisRef = executionContext.frame.getDerivedThisRef();
+    static void handlePushThis(Opcode op, StackFrame executionContext) {
+        VarRef derivedThisRef = executionContext.getDerivedThisRef();
         if (derivedThisRef != null) {
             JSValue thisValue = derivedThisRef.get();
             if (executionContext.virtualMachine.isUninitialized(thisValue)) {
@@ -384,17 +384,17 @@ public final class OpcodeHandler {
             }
             executionContext.push(thisValue);
         } else {
-            executionContext.push(executionContext.frame.getThisArg());
+            executionContext.push(executionContext.getThisArg());
         }
         executionContext.advance(op);
     }
 
-    static void handlePushTrue(Opcode op, ExecutionContext executionContext) {
+    static void handlePushTrue(Opcode op, StackFrame executionContext) {
         executionContext.push(JSBoolean.TRUE);
         executionContext.pc++;
     }
 
-    static void handleRegexp(Opcode op, ExecutionContext executionContext) {
+    static void handleRegexp(Opcode op, StackFrame executionContext) {
         // Read constant index from instruction argument
         int pc = executionContext.pc;
         int constIndex = executionContext.operandI32();
@@ -410,10 +410,10 @@ public final class OpcodeHandler {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleRest(Opcode op, ExecutionContext executionContext) {
+    static void handleRest(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int firstRestArgumentIndex = executionContext.operandU16();
-        JSValue[] functionArguments = executionContext.frame.getArguments();
+        JSValue[] functionArguments = executionContext.getArguments();
         int argumentCount = functionArguments.length;
         int restStartIndex = Math.min(firstRestArgumentIndex, argumentCount);
         int restCount = argumentCount - restStartIndex;
@@ -424,7 +424,7 @@ public final class OpcodeHandler {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleRet(Opcode op, ExecutionContext executionContext) {
+    static void handleRet(Opcode op, StackFrame executionContext) {
         // Pop the GOSUB return address from the stack and jump to it
         JSStackValue stackValue = executionContext.popStackValue();
         if (stackValue instanceof JSInternalValue internalValue
@@ -435,44 +435,44 @@ public final class OpcodeHandler {
         }
     }
 
-    static void handleReturn(Opcode op, ExecutionContext executionContext) {
+    static void handleReturn(Opcode op, StackFrame executionContext) {
         JSValue returnValue = executionContext.pop();
-        executionContext.virtualMachine.lastConstructorThisArg = executionContext.frame.getThisArg();
+        executionContext.virtualMachine.lastConstructorThisArg = executionContext.getThisArg();
         executionContext.virtualMachine.finalizeExecuteReturn(executionContext);
         executionContext.returnValue = returnValue;
         executionContext.opcodeRequestedReturn = true;
     }
 
-    static void handleReturnAsync(Opcode op, ExecutionContext executionContext) {
+    static void handleReturnAsync(Opcode op, StackFrame executionContext) {
         JSValue returnValue = executionContext.pop();
         executionContext.virtualMachine.finalizeExecuteReturn(executionContext);
         executionContext.returnValue = returnValue;
         executionContext.opcodeRequestedReturn = true;
     }
 
-    static void handleReturnUndef(Opcode op, ExecutionContext executionContext) {
-        executionContext.virtualMachine.lastConstructorThisArg = executionContext.frame.getThisArg();
+    static void handleReturnUndef(Opcode op, StackFrame executionContext) {
+        executionContext.virtualMachine.lastConstructorThisArg = executionContext.getThisArg();
         executionContext.virtualMachine.finalizeExecuteReturn(executionContext);
         executionContext.returnValue = JSUndefined.INSTANCE;
         executionContext.opcodeRequestedReturn = true;
     }
 
-    static void handleSpecialObject(Opcode op, ExecutionContext executionContext) {
+    static void handleSpecialObject(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int objectType = executionContext.operandU8();
-        JSValue specialObject = executionContext.virtualMachine.createSpecialObject(objectType, executionContext.frame);
+        JSValue specialObject = executionContext.virtualMachine.createSpecialObject(objectType, executionContext);
         executionContext.push(specialObject);
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleThrow(Opcode op, ExecutionContext executionContext) {
+    static void handleThrow(Opcode op, StackFrame executionContext) {
         JSValue exceptionValue = executionContext.pop();
         executionContext.virtualMachine.pendingException = exceptionValue;
         executionContext.virtualMachine.context.setPendingException(exceptionValue);
         // PC intentionally unchanged. Exception unwinding loop handles control transfer.
     }
 
-    static void handleThrowError(Opcode op, ExecutionContext executionContext) {
+    static void handleThrowError(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int throwAtom = executionContext.operandI32();
         int throwType = executionContext.bytecode.readU8(pc + 5);
@@ -498,7 +498,7 @@ public final class OpcodeHandler {
         // PC intentionally unchanged. Exception unwinding loop handles control transfer.
     }
 
-    static void handleToObject(Opcode op, ExecutionContext executionContext) {
+    static void handleToObject(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int sp = executionContext.sp;
         JSStackValue[] stack = executionContext.stack();
@@ -516,7 +516,7 @@ public final class OpcodeHandler {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleToPropKey(Opcode op, ExecutionContext executionContext) {
+    static void handleToPropKey(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
@@ -534,14 +534,14 @@ public final class OpcodeHandler {
         executionContext.finishWithResult(op, sp, key);
     }
 
-    static void handleTypeof(Opcode op, ExecutionContext executionContext) {
+    static void handleTypeof(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue operand = operandStack.pop();
         operandStack.push(typeofString(JSTypeChecking.typeof(operand)));
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleTypeofIsFunction(Opcode op, ExecutionContext executionContext) {
+    static void handleTypeofIsFunction(Opcode op, StackFrame executionContext) {
         int sp = executionContext.sp;
         JSStackValue[] stack = executionContext.stack();
         JSValue value = (JSValue) stack[sp - 1];
@@ -549,7 +549,7 @@ public final class OpcodeHandler {
         executionContext.advance(op);
     }
 
-    static void handleTypeofIsUndefined(Opcode op, ExecutionContext executionContext) {
+    static void handleTypeofIsUndefined(Opcode op, StackFrame executionContext) {
         int sp = executionContext.sp;
         JSStackValue[] stack = executionContext.stack();
         JSValue value = (JSValue) stack[sp - 1];
@@ -557,7 +557,7 @@ public final class OpcodeHandler {
         executionContext.advance(op);
     }
 
-    static void handleUndefined(Opcode op, ExecutionContext executionContext) {
+    static void handleUndefined(Opcode op, StackFrame executionContext) {
         executionContext.push(JSUndefined.INSTANCE);
         executionContext.pc++;
     }
@@ -566,14 +566,14 @@ public final class OpcodeHandler {
      * Attach lexical state and realm metadata shared by both closure opcodes. Stack: unchanged; the caller pushes the
      * initialized closure.
      */
-    private static void initializeClosure(ExecutionContext executionContext, JSBytecodeFunction closureTemplate,
+    private static void initializeClosure(StackFrame executionContext, JSBytecodeFunction closureTemplate,
             JSBytecodeFunction closureFunction, IdentityHashMap<JSSymbol, JSSymbol> symbolRemap) {
         if (symbolRemap != null && !symbolRemap.isEmpty()) {
             closureFunction.setClassPrivateSymbolRemap(symbolRemap);
         }
         StackFrame evalDynamicScopeFrame = resolveEvalDynamicScopeFrame(executionContext);
         if (evalDynamicScopeFrame == null && closureTemplate.getBytecode().hasDirectEvalCall()) {
-            evalDynamicScopeFrame = executionContext.frame;
+            evalDynamicScopeFrame = executionContext;
         }
         if (evalDynamicScopeFrame != null) {
             closureFunction.setEvalDynamicScopeLookupEnabled(true);
@@ -581,7 +581,7 @@ public final class OpcodeHandler {
             evalDynamicScopeFrame.retainForEvalDynamicScope();
         }
         String importMetaFilename = null;
-        JSFunction enclosingFunction = executionContext.frame.getFunction();
+        JSFunction enclosingFunction = executionContext.getFunction();
         if (enclosingFunction != null) {
             importMetaFilename = enclosingFunction.getImportMetaFilename();
             closureFunction.setModuleEnvironment(enclosingFunction.getModuleEnvironment());
@@ -600,13 +600,13 @@ public final class OpcodeHandler {
         // Arrow functions capture this, new.target, active function, and home object from the enclosing scope; the
         // arguments binding of the function they are in is a capture like any other
         if (closureFunction.isArrow()) {
-            VarRef derivedThisRef = executionContext.frame.getDerivedThisRef();
+            VarRef derivedThisRef = executionContext.getDerivedThisRef();
             if (derivedThisRef != null) {
                 closureFunction.setCapturedDerivedThisRef(derivedThisRef);
             }
-            closureFunction.setCapturedThisArg(executionContext.frame.getThisArg());
+            closureFunction.setCapturedThisArg(executionContext.getThisArg());
             // Capture new.target and active function lexically from enclosing function
-            JSFunction enclosingFunc = executionContext.frame.getFunction();
+            JSFunction enclosingFunc = executionContext.getFunction();
             if (enclosingFunc instanceof JSBytecodeFunction enclosingBf
                     && (enclosingBf.isArrow() || enclosingBf.isEvalSuperCallAllowed())) {
                 // Nested arrow or arrow inside eval: propagate captured values from parent
@@ -616,16 +616,14 @@ public final class OpcodeHandler {
                 if (enclosingBf.getHomeObject() != null) {
                     closureFunction.setHomeObject(enclosingBf.getHomeObject());
                 }
-            } else if (enclosingFunc != null) {
-                // Direct arrow inside a regular function: capture from current frame
-                closureFunction.setCapturedNewTarget(executionContext.frame.getNewTarget());
+            } else {
+                // Direct arrow inside a regular function: capture from current frame, which always has a function
+                closureFunction.setCapturedNewTarget(executionContext.getNewTarget());
                 closureFunction.setCapturedActiveFunction(enclosingFunc);
                 // Capture home object for super property access
                 if (enclosingFunc.getHomeObject() != null) {
                     closureFunction.setHomeObject(enclosingFunc.getHomeObject());
                 }
-            } else {
-                closureFunction.setCapturedNewTarget(executionContext.frame.getNewTarget());
             }
         }
         // Set newTargetAllowed: regular functions always allow new.target,
@@ -640,16 +638,16 @@ public final class OpcodeHandler {
         closureFunction.initializePrototypeChain(executionContext.virtualMachine.context);
     }
 
-    static void jumpCompact(Opcode op, ExecutionContext ctx) {
+    static void jumpCompact(Opcode op, StackFrame ctx) {
         ctx.pc += op.getSize() + ctx.signedCompactOperand(op);
     }
 
     // The common 32-bit form has a fixed width on the VM loop hot path.
-    static void jumpI32(Opcode op, ExecutionContext ctx) {
+    static void jumpI32(Opcode op, StackFrame ctx) {
         ctx.pc += 5 + ctx.operandI32();
     }
 
-    private static void pushClosure(Opcode op, ExecutionContext executionContext, int functionIndex, boolean bindSelf) {
+    private static void pushClosure(Opcode op, StackFrame executionContext, int functionIndex, boolean bindSelf) {
         int pc = executionContext.pc;
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
@@ -664,7 +662,7 @@ public final class OpcodeHandler {
             int[] captureInfos = closureTemplate.getCaptureSourceInfos();
             JSBytecodeFunction closureFunction;
             if (captureInfos != null) {
-                VarRef[] capturedVarRefs = createVarRefsFromCaptures(captureInfos, executionContext.frame,
+                VarRef[] capturedVarRefs = createVarRefsFromCaptures(captureInfos, executionContext,
                         closureTemplate.getBytecode().isCreatedByParameterList());
                 closureFunction = closureTemplate.copyWithVarRefs(capturedVarRefs);
                 int selfIndex = bindSelf ? closureTemplate.getSelfCaptureIndex() : -1;
@@ -696,42 +694,42 @@ public final class OpcodeHandler {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void pushCompactInteger(Opcode op, ExecutionContext ctx) {
+    static void pushCompactInteger(Opcode op, StackFrame ctx) {
         ctx.push(JSNumber.of(ctx.signedCompactOperand(op)));
         ctx.advance(op);
     }
 
-    static void pushI32(Opcode op, ExecutionContext ctx) {
+    static void pushI32(Opcode op, StackFrame ctx) {
         ctx.push(JSNumber.of(ctx.operandI32()));
         ctx.pc += 5;
     }
 
     /** {@code PUSH_MINUS1} and {@code PUSH_0}..{@code PUSH_7}, each with its constant fixed. Stack: -> value */
-    static void pushSmallInteger(ExecutionContext ctx, int value) {
+    static void pushSmallInteger(StackFrame ctx, int value) {
         ctx.push(JSNumber.of(value));
         ctx.pc++;
     }
 
-    private static StackFrame resolveEvalDynamicScopeFrame(ExecutionContext executionContext) {
-        if (executionContext.frame == null
-                || !(executionContext.frame.getFunction() instanceof JSBytecodeFunction currentBytecodeFunction)) {
+    private static StackFrame resolveEvalDynamicScopeFrame(StackFrame executionContext) {
+        if (executionContext == null
+                || !(executionContext.getFunction() instanceof JSBytecodeFunction currentBytecodeFunction)) {
             return null;
         }
         // The creating frame owns eval-local let and const bindings, and the frames that enclose it lexically supply
         // the outer scopes (StackFrame.getLexicalParentFrame), whether or not it has a caller.
         JSContext context = executionContext.virtualMachine.context;
         return context.hasEvalOverlayFrames() || currentBytecodeFunction.isEvalDynamicScopeLookupEnabled()
-                ? executionContext.frame
+                ? executionContext
                 : null;
     }
 
-    private static IdentityHashMap<JSSymbol, JSSymbol> resolvePrivateSymbolRemap(ExecutionContext executionContext,
+    private static IdentityHashMap<JSSymbol, JSSymbol> resolvePrivateSymbolRemap(StackFrame executionContext,
             JSBytecodeFunction templateFunction, int pc, Opcode op, int sp) {
         IdentityHashMap<JSSymbol, JSSymbol> activeRemap = getActivePrivateSymbolRemap(executionContext, sp);
         if (startsClassDefinition(executionContext, pc, op)) {
             Set<JSSymbol> classPrivateSymbols = templateFunction.getClassPrivateSymbols();
             if (classPrivateSymbols != null && !classPrivateSymbols.isEmpty()) {
-                executionContext.frame.markDefiningPrivateNameClass();
+                executionContext.markDefiningPrivateNameClass();
                 IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = new IdentityHashMap<>();
                 if (activeRemap != null && !activeRemap.isEmpty()) {
                     symbolRemap.putAll(activeRemap);
@@ -745,7 +743,7 @@ public final class OpcodeHandler {
         return activeRemap;
     }
 
-    private static boolean startsClassDefinition(ExecutionContext executionContext, int pc, Opcode op) {
+    private static boolean startsClassDefinition(StackFrame executionContext, int pc, Opcode op) {
         int nextPc = pc + op.getSize();
         if (nextPc >= executionContext.instructions.length) {
             return false;

@@ -583,6 +583,6 @@ public enum Opcode {
 
     @FunctionalInterface
     public interface Handler {
-        void call(Opcode op, ExecutionContext executionContext);
+        void call(Opcode op, StackFrame executionContext);
     }
 }

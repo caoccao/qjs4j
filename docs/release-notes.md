@@ -105,6 +105,8 @@ Changed signatures:
 - `JSIteratorHelper.IteratorRecord.nextMethod()` is a `JSValue`, not a `JSFunction`: a callable proxy is a `next` method too. Call it through `JSCall.call`.
 - `YieldResult`, the interpreter's record of a suspension, has the components `type`, `value`, `delegateIterator`, `delegateNextMethod` and `delegationProgramCounter`; `cachedNextMethod()` is `delegateNextMethod()`, and `nativeAsyncIterator()` and the constructors that took it are gone with the delegation they described.
 - `JSAsyncGenerator.AsyncGeneratorState` has a `DRAINING_QUEUE` state: a completed generator settling the requests queued while it ran.
+- `JSShape` describes shapes that objects share. `new JSShape()` is `JSShape.createRoot()`, and an object starts from its realm's `JSContext.getRootShape()`. `addProperty(PropertyKey, int)`, `changeFlags(int, int)` and `removeProperty(int)` take attribute flags (`JSShape.WRITABLE`, `ENUMERABLE`, `CONFIGURABLE`, `ACCESSOR`) and return the shape the object moves to; `getDescriptor` and `getDescriptorAt` are gone, as a shape no longer holds values. `getFlagsAt(int)` reads a property's attributes, and `JSObject.getOwnPropertyDescriptor(PropertyKey)` its descriptor.
+- `Opcode.Handler.call` takes the `StackFrame`, which now holds the activation state the package-private `ExecutionContext` held.
 
 Deprecated, still binary compatible:
 
@@ -117,6 +119,10 @@ Deprecated, still binary compatible:
 - Compiling large functions is no longer quadratic — an 8,000-branch function compiles 5x faster.
 - The parser records each function's and program's `var` declarations and sloppy-mode block-level functions as it reads them, so neither its early-error checks nor the compiler walk the statements again to find them. Compiling is 2–3 % faster.
 - Array, RegExp and tagged-template literals are no longer retained for the lifetime of the VM.
+- The interpreter dispatches with a `switch` on each instruction byte and runs the opcodes most code executes inline, keeping the program counter, the operand stack depth and the operand stack in locals.
+- Objects built the same way share a shape, as in QuickJS. Named property reads, assignments and object literal definitions go through inline caches of each name a function uses, keyed by shape; a cache that keeps missing backs off and tries again now and then, rather than giving up for good. Global variables are read and written through a cache of each name a function uses, with global `let`, `const` and `class` bindings as slots. Only the context that first records into a cache records into it, so contexts that share compiled code, even on other threads, never write each other's caches; closing a context clears the values of its global bindings, so compiled code kept after the context closes holds none of them.
+- A call allocates one frame object rather than a frame and an execution context, and a call from one bytecode function to another goes straight to the VM. A call needs about 40 % less Java stack, so a given thread recurses about 1.6 times as deep.
+- Together these take 3 % less time over the 79 operations of `./gradlew commonOperationsBenchmark` (geometric mean, JDK 17), and less in 47 of them: up to 28 % less for property addition, and 18–19 % less for rest parameters, `Math` functions, loops and floating-point arithmetic.
 
 ### CLI
 

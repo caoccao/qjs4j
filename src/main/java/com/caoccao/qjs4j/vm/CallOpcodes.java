@@ -28,7 +28,7 @@ final class CallOpcodes {
     private CallOpcodes() {
     }
 
-    private static void call(ExecutionContext executionContext, int argCount, boolean directEvalSyntax) {
+    private static void call(StackFrame executionContext, int argCount, boolean directEvalSyntax) {
         VirtualMachine virtualMachine = executionContext.virtualMachine;
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
@@ -65,6 +65,41 @@ final class CallOpcodes {
         virtualMachine.valueStack.stackTop = sp + 1;
     }
 
+    /**
+     * Call a bytecode function that {@link JSBytecodeFunction#isDirectlyCallable can be called directly}, as
+     * {@code CALL} and {@code CALL_METHOD} do: with the receiver and arguments on the operand stack above the callee,
+     * and nothing between the interpreter and the VM but this method, which keeps the Java stack a call takes small.
+     * The general path reaches the same {@link VirtualMachine#execute} through the function's own call method.
+     * <p>
+     * Stack: func receiver args -&gt; (the caller stores the result in the callee's slot)
+     *
+     * @param executionContext
+     *            the calling frame, with its operand stack depth published
+     * @param function
+     *            the callee
+     * @param argumentCount
+     *            the number of arguments
+     * @return the result, or undefined with an exception pending
+     */
+    static JSValue callBytecode(StackFrame executionContext, JSBytecodeFunction function, int argumentCount) {
+        VirtualMachine virtualMachine = executionContext.virtualMachine;
+        int firstArgument = executionContext.sp - argumentCount;
+        JSValue[] args = virtualMachine.borrowArgsBuffer(argumentCount);
+        copyArguments(virtualMachine.valueStack.stack, firstArgument, args, argumentCount);
+        JSValue receiver = (JSValue) virtualMachine.valueStack.stack[firstArgument - 1];
+        virtualMachine.valueStack.stackTop = firstArgument - 2;
+        try {
+            JSValue result = virtualMachine.execute(function,
+                    function.getCallReceiver(virtualMachine.context, receiver), args, argumentCount,
+                    function.getCallNewTarget());
+            return callResult(virtualMachine, result);
+        } catch (JSVirtualMachineException e) {
+            // execute() reports every failure this way; binding the receiver of such a function cannot fail.
+            virtualMachine.captureVMException(e);
+            return JSUndefined.INSTANCE;
+        }
+    }
+
     private static JSValue callResult(VirtualMachine vm, JSValue result) {
         if (vm.context.hasPendingException()) {
             vm.pendingException = vm.context.getPendingException();
@@ -83,7 +118,7 @@ final class CallOpcodes {
      * How the TypeError a call or {@code new} with an unusable callee raises names it: as the compiler named the callee
      * ({@code o.a.b is not a function}), or, for a literal callee, by its value.
      */
-    private static String describeCallee(ExecutionContext executionContext, JSValue callee) {
+    private static String describeCallee(StackFrame executionContext, JSValue callee) {
         String description = executionContext.bytecode.getCallDescription(executionContext.pc);
         if (description != null) {
             return description;
@@ -104,7 +139,7 @@ final class CallOpcodes {
         return JSUndefined.INSTANCE;
     }
 
-    static void handleApply(Opcode op, ExecutionContext executionContext) {
+    static void handleApply(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int isConstructorCall = executionContext.operandU16();
         JSStackValue[] stack = executionContext.stack();
@@ -157,7 +192,7 @@ final class CallOpcodes {
         executionContext.finishWithResult(op, sp, callResult(executionContext.virtualMachine, result));
     }
 
-    static void handleApplyEval(Opcode op, ExecutionContext executionContext) {
+    static void handleApplyEval(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSValue argsArrayValue = (JSValue) stack[--sp];
@@ -180,13 +215,13 @@ final class CallOpcodes {
         executionContext.advance(op);
     }
 
-    static void handleCall(Opcode op, ExecutionContext executionContext) {
+    static void handleCall(Opcode op, StackFrame executionContext) {
         int argumentCount = executionContext.indexOperand(op, Opcode.CALL0);
         call(executionContext, argumentCount, false);
         executionContext.advance(op);
     }
 
-    static void handleCallConstructor(Opcode op, ExecutionContext executionContext) {
+    static void handleCallConstructor(Opcode op, StackFrame executionContext) {
         int argumentCount = executionContext.operandU16();
         VirtualMachine virtualMachine = executionContext.virtualMachine;
         JSContext context = virtualMachine.context;
@@ -245,7 +280,7 @@ final class CallOpcodes {
         executionContext.finishWithResult(op, sp, constructed);
     }
 
-    static void handleEval(Opcode op, ExecutionContext executionContext) {
+    static void handleEval(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         int argumentCount = executionContext.operandU16();
         int evalFlags = executionContext.bytecode.readU16(pc + 3);
@@ -265,11 +300,11 @@ final class CallOpcodes {
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleTailCall(Opcode op, ExecutionContext ctx) {
+    static void handleTailCall(Opcode op, StackFrame ctx) {
         tailCall(op, ctx, ctx.operandU16(), false);
     }
 
-    private static JSValue invoke(ExecutionContext executionContext, JSValue callee, JSValue receiver, JSValue[] args,
+    private static JSValue invoke(StackFrame executionContext, JSValue callee, JSValue receiver, JSValue[] args,
             int argCount, boolean directEvalSyntax) {
         VirtualMachine vm = executionContext.virtualMachine;
         if (callee instanceof JSNativeFunction nativeFunction) {
@@ -385,7 +420,7 @@ final class CallOpcodes {
         }
     }
 
-    private static void tailCall(Opcode op, ExecutionContext ctx, int count, boolean directEval) {
+    private static void tailCall(Opcode op, StackFrame ctx, int count, boolean directEval) {
         VirtualMachine vm = ctx.virtualMachine;
         JSValue callee = ctx.peek(count + (directEval ? 0 : 1));
         if (callee instanceof JSBytecodeFunction function && !function.isClassConstructor() && !function.isAsync()
@@ -404,7 +439,7 @@ final class CallOpcodes {
             }
             ctx.returnValue = ctx.pop();
         }
-        vm.lastConstructorThisArg = ctx.frame.getThisArg();
+        vm.lastConstructorThisArg = ctx.getThisArg();
         vm.finalizeExecuteReturn(ctx);
         ctx.opcodeRequestedReturn = true;
     }

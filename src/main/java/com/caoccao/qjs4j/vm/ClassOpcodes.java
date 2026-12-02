@@ -24,7 +24,7 @@ final class ClassOpcodes {
     private ClassOpcodes() {
     }
 
-    static void handleDefineClass(Opcode op, ExecutionContext executionContext) {
+    static void handleDefineClass(Opcode op, StackFrame executionContext) {
         handleDefineClass(op, executionContext, false);
     }
 
@@ -32,7 +32,7 @@ final class ClassOpcodes {
      * Stack: [computedName,] superClass, constructor -> [computedName,] prototype, constructor. Computed definitions
      * keep the name on the stack and carry an explicit heritage flag.
      */
-    private static void handleDefineClass(Opcode op, ExecutionContext executionContext, boolean computed) {
+    private static void handleDefineClass(Opcode op, StackFrame executionContext, boolean computed) {
         int pc = executionContext.pc;
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
@@ -87,11 +87,11 @@ final class ClassOpcodes {
         executionContext.finishOpcode(pc + op.getSize(), sp);
     }
 
-    static void handleDefineClassComputed(Opcode op, ExecutionContext executionContext) {
+    static void handleDefineClassComputed(Opcode op, StackFrame executionContext) {
         handleDefineClass(op, executionContext, true);
     }
 
-    static void handleDefineMethod(Opcode op, ExecutionContext executionContext) {
+    static void handleDefineMethod(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
@@ -116,7 +116,7 @@ final class ClassOpcodes {
         executionContext.finishOpcode(op, sp);
     }
 
-    static void handleDefineMethodComputed(Opcode op, ExecutionContext executionContext) {
+    static void handleDefineMethodComputed(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
@@ -221,7 +221,7 @@ final class ClassOpcodes {
         executionContext.finishOpcode(op, sp);
     }
 
-    static void handleInitCtor(Opcode op, ExecutionContext executionContext) {
+    static void handleInitCtor(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue frameNewTarget = executionContext.virtualMachine.currentFrame.getNewTarget();
         if (frameNewTarget.isNullOrUndefined()) {
@@ -243,7 +243,7 @@ final class ClassOpcodes {
         // Arrow functions share the this-binding with the enclosing derived constructor.
         // Check if this was already initialized by a previous super() call.
         JSFunction currentFunction = executionContext.virtualMachine.currentFrame.getFunction();
-        if (hasInitializedThis(executionContext.frame, currentFunction)) {
+        if (hasInitializedThis(executionContext, currentFunction)) {
             executionContext.raiseReferenceError("Super constructor may only be called once");
             operandStack.push(JSUndefined.INSTANCE);
             executionContext.finishStackOpcode(op);
@@ -288,10 +288,10 @@ final class ClassOpcodes {
             JSValue superResult;
             if (superConstructorObject instanceof JSProxy superProxy) {
                 superResult = superProxy.construct(executionContext.virtualMachine.context,
-                        executionContext.frame.getArguments(), frameNewTarget);
+                        executionContext.getArguments(), frameNewTarget);
             } else if (superConstructorObject instanceof JSFunction superConstructor) {
                 superResult = executionContext.virtualMachine.constructFunction(superConstructor,
-                        executionContext.frame.getArguments(), frameNewTarget);
+                        executionContext.getArguments(), frameNewTarget);
             } else {
                 executionContext.failStackTypeError(op, "parent class must be constructor");
                 return;
@@ -309,7 +309,7 @@ final class ClassOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handleSetHomeObject(Opcode op, ExecutionContext executionContext) {
+    static void handleSetHomeObject(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSValue homeObjectValue = (JSValue) stack[sp - 2];
@@ -320,14 +320,14 @@ final class ClassOpcodes {
         executionContext.advance(op);
     }
 
-    static void handleSetName(Opcode op, ExecutionContext executionContext) {
+    static void handleSetName(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         String name = executionContext.bytecode.readAtom(pc + 1);
         executionContext.virtualMachine.setObjectName(executionContext.peek(0), new JSString(name));
         executionContext.pc = pc + op.getSize();
     }
 
-    static void handleSetNameComputed(Opcode op, ExecutionContext executionContext) {
+    static void handleSetNameComputed(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSValue nameValue = (JSValue) stack[sp - 2];
@@ -336,7 +336,7 @@ final class ClassOpcodes {
         executionContext.advance(op);
     }
 
-    static void handleSetProto(Opcode op, ExecutionContext executionContext) {
+    static void handleSetProto(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSValue prototypeValue = (JSValue) stack[--sp];
@@ -371,8 +371,7 @@ final class ClassOpcodes {
         }
     }
 
-    private static boolean setHeritage(ExecutionContext ctx, JSFunction constructor, JSObject prototype,
-            JSValue parent) {
+    private static boolean setHeritage(StackFrame ctx, JSFunction constructor, JSObject prototype, JSValue parent) {
         if (parent instanceof JSNull) {
             prototype.setPrototype(null);
             return true;

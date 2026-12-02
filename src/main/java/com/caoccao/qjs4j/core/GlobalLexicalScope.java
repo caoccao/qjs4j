@@ -42,8 +42,17 @@ final class GlobalLexicalScope {
     private boolean activeFunctionBindingConfigurable;
     private Set<String> activeFunctionBindingInitializations;
     private final Set<String> constDeclarations = new HashSet<>();
+    /**
+     * Advanced whenever a name gains a binding here. A cache that found a name on the global object rather than here
+     * holds the epoch it looked in, and the name can only have gained a binding since if the epoch has moved.
+     */
+    private int epoch;
     private final Set<String> lexDeclarations = new HashSet<>();
-    private final Map<String, JSValue> lexicalBindings = new HashMap<>();
+    /**
+     * The bindings, each a cell that keeps its identity for the life of the realm, so a cache can hold the cell and
+     * read or write the binding without a lookup.
+     */
+    private final Map<String, Binding> lexicalBindings = new HashMap<>();
     private final Set<String> varDeclarations = new HashSet<>();
 
     GlobalLexicalScope() {
@@ -58,7 +67,12 @@ final class GlobalLexicalScope {
      * value a script bound at the top level.
      */
     void clear() {
+        // A global variable cache of a function that outlives the realm still holds its binding's cell.
+        for (Binding binding : lexicalBindings.values()) {
+            binding.value = null;
+        }
         lexicalBindings.clear();
+        epoch++;
         constDeclarations.clear();
         lexDeclarations.clear();
         varDeclarations.clear();
@@ -88,12 +102,30 @@ final class GlobalLexicalScope {
         lexDeclarations.addAll(newLexDeclarations);
         varDeclarations.addAll(newVarDeclarations);
         for (String lexicalName : newLexDeclarations) {
-            lexicalBindings.putIfAbsent(lexicalName, UNINITIALIZED);
+            if (!lexicalBindings.containsKey(lexicalName)) {
+                lexicalBindings.put(lexicalName, new Binding(UNINITIALIZED));
+                epoch++;
+            }
         }
+    }
+
+    /**
+     * The binding cell of a name, which a cache may keep, or null when the name has no binding here.
+     *
+     * @param name
+     *            the name
+     * @return the cell, or null
+     */
+    Binding getBinding(String name) {
+        return lexicalBindings.get(name);
     }
 
     Set<String> getBindingNames() {
         return new HashSet<>(lexicalBindings.keySet());
+    }
+
+    int getEpoch() {
+        return epoch;
     }
 
     boolean hasConstDeclaration(String name) {
@@ -117,8 +149,8 @@ final class GlobalLexicalScope {
     }
 
     boolean isBindingInitialized(String name) {
-        JSValue value = lexicalBindings.get(name);
-        return value != null && value != UNINITIALIZED;
+        Binding binding = lexicalBindings.get(name);
+        return binding != null && binding.value != UNINITIALIZED;
     }
 
     /**
@@ -126,7 +158,8 @@ final class GlobalLexicalScope {
      * {@link #isUninitialized} recognizes while it is in its temporal dead zone.
      */
     JSValue readBinding(String name) {
-        return lexicalBindings.get(name);
+        Binding binding = lexicalBindings.get(name);
+        return binding != null ? binding.value : null;
     }
 
     void setFunctionBindingInitializations(Set<String> functionNames, boolean configurable) {
@@ -135,7 +168,13 @@ final class GlobalLexicalScope {
     }
 
     void writeBinding(String name, JSValue value) {
-        lexicalBindings.put(name, value);
+        Binding binding = lexicalBindings.get(name);
+        if (binding == null) {
+            lexicalBindings.put(name, new Binding(value));
+            epoch++;
+        } else {
+            binding.value = value;
+        }
     }
 
     /**
@@ -143,5 +182,17 @@ final class GlobalLexicalScope {
      */
     static boolean isUninitialized(JSValue value) {
         return value == UNINITIALIZED;
+    }
+
+    /**
+     * A global lexical binding: the slot a {@code let}, {@code const} or {@code class} declared at the top level of a
+     * script lives in.
+     */
+    static final class Binding {
+        JSValue value;
+
+        Binding(JSValue value) {
+            this.value = value;
+        }
     }
 }

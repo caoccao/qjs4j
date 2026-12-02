@@ -16,10 +16,13 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.GlobalVariableCache;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSCatchOffset;
 import com.caoccao.qjs4j.core.JSInternalValue;
 import com.caoccao.qjs4j.core.JSStackValue;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.PropertyCache;
 import com.caoccao.qjs4j.core.PropertyKey;
 
 import java.util.Map;
@@ -49,6 +52,8 @@ public final class Bytecode {
      * Null unless the code calls eval directly or is created by eval code.
      */
     private DirectEvalScope creationScope;
+    /** The inline cache of each {@code DEFINE_FIELD} name, by atom index; built on first use. */
+    private PropertyCache[] defineFieldCaches;
     /**
      * {@link #hasDirectEvalCall()}'s answer: {@link #DIRECT_EVAL_UNKNOWN} until it is first asked.
      */
@@ -58,10 +63,20 @@ public final class Bytecode {
      * {@code APPLY_EVAL} instruction; null when the function makes no such call.
      */
     private Map<Integer, DirectEvalScope> directEvalScopes;
+    /** The inline cache of each {@code GET_FIELD} and {@code GET_FIELD2} name, by atom index; built on first use. */
+    private PropertyCache[] getFieldCaches;
+    /**
+     * The inline cache of each name the code looks up in the global scope, by atom index; built on first use. Every
+     * instruction naming the same atom shares the cache, because a free name resolves the same way anywhere in a
+     * function the cache answers for.
+     */
+    private GlobalVariableCache[] globalVariableCaches;
     private final byte[] instructions;
     private final int localCount;
     private final String[] localVarNames;
     private PropertyKey[] propertyKeyCache;
+    /** The inline cache of each {@code PUT_FIELD} name, by atom index; built on first use. */
+    private PropertyCache[] putFieldCaches;
     /**
      * The stack marker each {@code CATCH} or {@code GOSUB} instruction pushes, by program counter, built on first use.
      * A marker depends only on its instruction and is immutable, so entering a {@code try} or a {@code finally} block
@@ -74,6 +89,8 @@ public final class Bytecode {
      * home object when it is first called with it as receiver.
      */
     private boolean staticInitializer;
+    /** {@link #getVarRefOperandLimit()}'s answer, or -1 until it is first asked. */
+    private int varRefOperandLimit = -1;
 
     public Bytecode(byte[] instructions, JSValue[] constantPool, String[] atomPool, int localCount) {
         this(instructions, constantPool, atomPool, localCount, null);
@@ -87,6 +104,38 @@ public final class Bytecode {
         this.localCount = localCount;
         this.localVarNames = localVarNames;
         this.sourcePositions = EMPTY_SOURCE_POSITIONS;
+    }
+
+    private int computeVarRefOperandLimit() {
+        int limit = 0;
+        for (int pc = 0; pc < instructions.length;) {
+            Opcode op = Opcode.decode(instructions[pc]);
+            int index = switch (op) {
+                case GET_VAR_REF, PUT_VAR_REF, SET_VAR_REF, GET_VAR_REF_CHECK, PUT_VAR_REF_CHECK,
+                        PUT_VAR_REF_CHECK_INIT ->
+                    readU16(pc + 1);
+                case GET_VAR_REF0, PUT_VAR_REF0, SET_VAR_REF0 -> 0;
+                case GET_VAR_REF1, PUT_VAR_REF1, SET_VAR_REF1 -> 1;
+                case GET_VAR_REF2, PUT_VAR_REF2, SET_VAR_REF2 -> 2;
+                case GET_VAR_REF3, PUT_VAR_REF3, SET_VAR_REF3 -> 3;
+                case MAKE_VAR_REF_REF -> readU16(pc + 5);
+                default -> -1;
+            };
+            limit = Math.max(limit, index + 1);
+            pc += op.getSize();
+        }
+        // A closure's capture of one of this code's closure variables is the variable's index, encoded below zero.
+        for (JSValue constant : constantPool) {
+            if (constant instanceof JSBytecodeFunction function && function.getCaptureSourceInfos() != null) {
+                for (int info : function.getCaptureSourceInfos()) {
+                    if (info < 0) {
+                        limit = Math.max(limit, -info);
+                    }
+                }
+            }
+        }
+        varRefOperandLimit = limit;
+        return limit;
     }
 
     public String getAtom(int index) {
@@ -173,6 +222,25 @@ public final class Bytecode {
     }
 
     /**
+     * The inline cache of a {@code DEFINE_FIELD} name.
+     *
+     * @param atomIndex
+     *            the atom index of the name
+     * @return the cache
+     */
+    public PropertyCache getDefineFieldCache(int atomIndex) {
+        if (defineFieldCaches == null) {
+            defineFieldCaches = new PropertyCache[atomPool.length];
+        }
+        PropertyCache cache = defineFieldCaches[atomIndex];
+        if (cache == null) {
+            cache = new PropertyCache(getCachedPropertyKey(atomIndex), PropertyCache.Operation.DEFINE);
+            defineFieldCaches[atomIndex] = cache;
+        }
+        return cache;
+    }
+
+    /**
      * What a direct eval can see of this function's locals from a program counter.
      *
      * @param pc
@@ -199,6 +267,44 @@ public final class Bytecode {
         return directEvalScopes;
     }
 
+    /**
+     * The inline cache of a {@code GET_FIELD} or {@code GET_FIELD2} name.
+     *
+     * @param atomIndex
+     *            the atom index of the name
+     * @return the cache
+     */
+    public PropertyCache getGetFieldCache(int atomIndex) {
+        if (getFieldCaches == null) {
+            getFieldCaches = new PropertyCache[atomPool.length];
+        }
+        PropertyCache cache = getFieldCaches[atomIndex];
+        if (cache == null) {
+            cache = new PropertyCache(getCachedPropertyKey(atomIndex), PropertyCache.Operation.GET);
+            getFieldCaches[atomIndex] = cache;
+        }
+        return cache;
+    }
+
+    /**
+     * The inline cache of a name the code looks up in the global scope.
+     *
+     * @param atomIndex
+     *            the atom index of the name
+     * @return the cache
+     */
+    public GlobalVariableCache getGlobalVariableCache(int atomIndex) {
+        if (globalVariableCaches == null) {
+            globalVariableCaches = new GlobalVariableCache[atomPool.length];
+        }
+        GlobalVariableCache cache = globalVariableCaches[atomIndex];
+        if (cache == null) {
+            cache = new GlobalVariableCache(atomPool[atomIndex]);
+            globalVariableCaches[atomIndex] = cache;
+        }
+        return cache;
+    }
+
     public byte[] getInstructions() {
         return instructions;
     }
@@ -213,6 +319,25 @@ public final class Bytecode {
 
     public String[] getLocalVarNames() {
         return localVarNames;
+    }
+
+    /**
+     * The inline cache of a {@code PUT_FIELD} name.
+     *
+     * @param atomIndex
+     *            the atom index of the name
+     * @return the cache
+     */
+    public PropertyCache getPutFieldCache(int atomIndex) {
+        if (putFieldCaches == null) {
+            putFieldCaches = new PropertyCache[atomPool.length];
+        }
+        PropertyCache cache = putFieldCaches[atomIndex];
+        if (cache == null) {
+            cache = new PropertyCache(getCachedPropertyKey(atomIndex), PropertyCache.Operation.PUT);
+            putFieldCaches[atomIndex] = cache;
+        }
+        return cache;
     }
 
     /**
@@ -267,6 +392,21 @@ public final class Bytecode {
      */
     public int[] getSourcePositions() {
         return sourcePositions;
+    }
+
+    /**
+     * One more than the largest closure variable index the code reads or writes by an instruction, or captures for a
+     * closure it creates: no index from this one up is used. Computed by one pass over the instructions on first use.
+     * <p>
+     * A frame's closure variable instructions reach a local {@code CLOSE_LOC} closed only by an index past the frame's
+     * own closure variables (see {@link StackFrame#getVarRef(int)}), which compiled code never uses; this tells the
+     * frame whether such an instruction exists.
+     *
+     * @return the limit, 0 when the code uses no closure variable
+     */
+    public int getVarRefOperandLimit() {
+        int limit = varRefOperandLimit;
+        return limit >= 0 ? limit : computeVarRefOperandLimit();
     }
 
     /**
@@ -370,4 +510,5 @@ public final class Bytecode {
         }
         return siteMarkers;
     }
+
 }

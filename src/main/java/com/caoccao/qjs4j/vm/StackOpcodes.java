@@ -23,12 +23,12 @@ final class StackOpcodes {
     private StackOpcodes() {
     }
 
-    static void drop(Opcode op, ExecutionContext executionContext) {
+    static void drop(Opcode op, StackFrame executionContext) {
         executionContext.sp--;
         executionContext.pc++;
     }
 
-    static void duplicate(ExecutionContext ctx, int depth, int count) {
+    static void duplicate(StackFrame ctx, int depth, int count) {
         JSStackValue[] stack = ctx.stackWithRoom(count);
         int sp = ctx.sp;
         int first = sp - depth;
@@ -43,7 +43,7 @@ final class StackOpcodes {
         ctx.pc++;
     }
 
-    static void insertTop(ExecutionContext ctx, int depth) {
+    static void insertTop(StackFrame ctx, int depth) {
         JSStackValue[] stack = ctx.stackWithRoom(1);
         int first = ctx.sp - depth;
         JSStackValue top = stack[ctx.sp - 1];
@@ -53,7 +53,7 @@ final class StackOpcodes {
         ctx.pc++;
     }
 
-    static void nip(Opcode op, ExecutionContext executionContext) {
+    static void nip(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         stack[sp - 2] = stack[sp - 1];
@@ -61,7 +61,7 @@ final class StackOpcodes {
         executionContext.pc++;
     }
 
-    static void rotateLeft(ExecutionContext ctx, int depth) {
+    static void rotateLeft(StackFrame ctx, int depth) {
         JSStackValue[] stack = ctx.stack();
         int first = ctx.sp - depth;
         JSStackValue bottom = stack[first];
@@ -71,7 +71,7 @@ final class StackOpcodes {
     }
 
     /** PERM rotates the operands below the top, ROT3R includes the top. */
-    static void rotateRight(ExecutionContext ctx, int width, int topOffset) {
+    static void rotateRight(StackFrame ctx, int width, int topOffset) {
         JSStackValue[] stack = ctx.stack();
         int first = ctx.sp - topOffset - width;
         JSStackValue top = stack[first + width - 1];
@@ -86,7 +86,7 @@ final class StackOpcodes {
         ctx.pc++;
     }
 
-    static void swap(Opcode op, ExecutionContext executionContext) {
+    static void swap(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSStackValue temporaryValue = stack[sp - 1];
@@ -95,7 +95,7 @@ final class StackOpcodes {
         executionContext.pc++;
     }
 
-    static void swapPair(Opcode op, ExecutionContext executionContext) {
+    static void swapPair(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSStackValue firstPairLeft = stack[sp - 4];
