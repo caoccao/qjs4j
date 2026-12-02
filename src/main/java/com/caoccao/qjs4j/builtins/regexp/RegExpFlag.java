@@ -62,17 +62,17 @@ enum RegExpFlag {
                 : JSUndefined.INSTANCE;
     }
 
-    static String readFlags(JSContext context, JSObject regexp) {
+    static JSValue readFlags(JSContext context, JSObject regexp) {
         StringBuilder flags = new StringBuilder(ACCESS_ORDER.length);
         for (RegExpFlag flag : ACCESS_ORDER) {
             JSValue value = regexp.get(flag.key);
             if (context.hasPendingException()) {
-                return null;
+                return JSUndefined.INSTANCE;
             }
             if (JSTypeChecking.isTruthy(value)) {
                 flags.append(flag.character);
             }
         }
-        return flags.toString();
+        return new JSString(flags.toString());
     }
 }

@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.core.*;
 
 /**
@@ -133,7 +134,7 @@ final class Interpreter {
                 try {
                     switch (code[pc] & 0xFF) {
                         case OpcodeCodes.GET_LOC :
-                            stack[sp] = locals[((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF)];
+                            stack[sp] = locals[ByteArrayAccess.readBig16(code, pc + 1)];
                             sp++;
                             pc += 3;
                             continue;
@@ -142,20 +143,18 @@ final class Interpreter {
                             pc++;
                             continue;
                         case OpcodeCodes.PUSH_I32 :
-                            stack[sp] = JSNumber.of((code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                    | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF));
+                            stack[sp] = JSNumber.of(ByteArrayAccess.readBig32(code, pc + 1));
                             sp++;
                             pc += 5;
                             continue;
                         case OpcodeCodes.PUT_LOC :
-                            locals[((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF)] = (JSValue) stack[--sp];
+                            locals[ByteArrayAccess.readBig16(code, pc + 1)] = (JSValue) stack[--sp];
                             pc += 3;
                             continue;
                         case OpcodeCodes.IF_FALSE :
                         case OpcodeCodes.IF_TRUE :
                             if (truthy(stack[--sp]) == ((code[pc] & 0xFF) == OpcodeCodes.IF_TRUE)) {
-                                int offset = (code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                        | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF);
+                                int offset = ByteArrayAccess.readBig32(code, pc + 1);
                                 pc += 5 + offset;
                                 if (offset < 0 && --backwardJumps <= 0) {
                                     backwardJumps = BACKWARD_JUMPS_PER_POLL;
@@ -167,7 +166,7 @@ final class Interpreter {
                             continue;
                         // The checked forms leave a binding in its temporal dead zone to the handler, which throws.
                         case OpcodeCodes.GET_LOC_CHECK : {
-                            JSValue value = locals[((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF)];
+                            JSValue value = locals[ByteArrayAccess.readBig16(code, pc + 1)];
                             if (value != VirtualMachine.UNINITIALIZED_MARKER) {
                                 stack[sp] = value;
                                 sp++;
@@ -177,8 +176,7 @@ final class Interpreter {
                             break;
                         }
                         case OpcodeCodes.GOTO : {
-                            int offset = (code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                    | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF);
+                            int offset = ByteArrayAccess.readBig32(code, pc + 1);
                             pc += 5 + offset;
                             if (offset < 0 && --backwardJumps <= 0) {
                                 backwardJumps = BACKWARD_JUMPS_PER_POLL;
@@ -205,8 +203,7 @@ final class Interpreter {
                                     sp -= 2;
                                     pc++;
                                     if (result == (next == OpcodeCodes.IF_TRUE)) {
-                                        int offset = (code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                                | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF);
+                                        int offset = ByteArrayAccess.readBig32(code, pc + 1);
                                         pc += 5 + offset;
                                         if (offset < 0 && --backwardJumps <= 0) {
                                             backwardJumps = BACKWARD_JUMPS_PER_POLL;
@@ -224,7 +221,7 @@ final class Interpreter {
                             }
                             break;
                         case OpcodeCodes.CLOSE_LOC :
-                            frame.closeLocal(((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF));
+                            frame.closeLocal(ByteArrayAccess.readBig16(code, pc + 1));
                             pc += 3;
                             continue;
                         case OpcodeCodes.POST_INC :
@@ -246,7 +243,7 @@ final class Interpreter {
                             break;
                         case OpcodeCodes.GET_VAR_REF_CHECK : {
                             // Eval code can declare a var a captured name then denotes; the handler resolves it.
-                            int index = ((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF);
+                            int index = ByteArrayAccess.readBig16(code, pc + 1);
                             if (index < varRefs.length && !frame.hasDynamicVarBindings()) {
                                 JSValue value = varRefs[index].get();
                                 if (value != VirtualMachine.UNINITIALIZED_MARKER) {
@@ -267,7 +264,7 @@ final class Interpreter {
                             }
                             break;
                         case OpcodeCodes.SET_LOC_CHECK : {
-                            int index = ((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF);
+                            int index = ByteArrayAccess.readBig16(code, pc + 1);
                             if (locals[index] != VirtualMachine.UNINITIALIZED_MARKER) {
                                 locals[index] = (JSValue) stack[sp - 1];
                                 // An assignment statement drops the value it kept: do both.
@@ -298,8 +295,7 @@ final class Interpreter {
                         }
                         case OpcodeCodes.PUSH_CONST : {
                             // A number or a string needs neither a private-name remap nor a realm prototype.
-                            JSValue constant = constants[(code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                    | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF)];
+                            JSValue constant = constants[ByteArrayAccess.readBig32(code, pc + 1)];
                             if ((constant instanceof JSString || constant instanceof JSNumber)) {
                                 stack[sp] = constant;
                                 sp++;
@@ -312,7 +308,7 @@ final class Interpreter {
                         case OpcodeCodes.CALL_METHOD : {
                             // func receiver args -> result. An ordinary bytecode function is called with nothing
                             // between this loop and the VM; any other callee goes through the handler.
-                            int argumentCount = ((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF);
+                            int argumentCount = ByteArrayAccess.readBig16(code, pc + 1);
                             int calleeSlot = sp - argumentCount - 2;
                             if (stack[calleeSlot] instanceof JSBytecodeFunction function
                                     && function.isDirectlyCallable(context)) {
@@ -348,9 +344,7 @@ final class Interpreter {
                         // without side effects and records it; what the cache cannot answer goes to the handler.
                         case OpcodeCodes.GET_FIELD :
                         case OpcodeCodes.GET_FIELD2 : {
-                            PropertyCache cache = bytecode
-                                    .getGetFieldCache((code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                            | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF));
+                            PropertyCache cache = bytecode.getGetFieldCache(ByteArrayAccess.readBig32(code, pc + 1));
                             JSValue receiver = (JSValue) stack[sp - 1];
                             JSValue value = cache.get(context, receiver);
                             if (value == null) {
@@ -373,8 +367,7 @@ final class Interpreter {
                             // value obj -> value
                             if (stack[sp - 1] instanceof JSObject object) {
                                 PropertyCache cache = bytecode
-                                        .getPutFieldCache((code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                                | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF));
+                                        .getPutFieldCache(ByteArrayAccess.readBig32(code, pc + 1));
                                 JSValue value = (JSValue) stack[sp - 2];
                                 if (cache.put(object, value) || cache.recordPut(context, object, value)) {
                                     sp--;
@@ -385,10 +378,9 @@ final class Interpreter {
                             break;
                         case OpcodeCodes.DEFINE_FIELD :
                             // obj value -> obj
-                            if (stack[sp - 2] instanceof JSObject object && bytecode
-                                    .getDefineFieldCache((code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                            | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF))
-                                    .define(context, object, (JSValue) stack[sp - 1])) {
+                            if (stack[sp - 2] instanceof JSObject object
+                                    && bytecode.getDefineFieldCache(ByteArrayAccess.readBig32(code, pc + 1))
+                                            .define(context, object, (JSValue) stack[sp - 1])) {
                                 sp--;
                                 pc += 5;
                                 continue;
@@ -401,8 +393,7 @@ final class Interpreter {
                         case OpcodeCodes.GET_VAR_UNDEF :
                             if (resolvesFreeNamesGlobally(frame) && !frame.hasDynamicVarBindings()) {
                                 GlobalVariableCache cache = bytecode
-                                        .getGlobalVariableCache((code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                                | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF));
+                                        .getGlobalVariableCache(ByteArrayAccess.readBig32(code, pc + 1));
                                 JSValue value = cache.get(context);
                                 if (value == null) {
                                     value = cache.record(context);
@@ -421,8 +412,7 @@ final class Interpreter {
                             if (sp + 1 < stack.length && resolvesFreeNamesGlobally(frame)
                                     && !frame.hasDynamicVarBindings()) {
                                 GlobalVariableCache cache = bytecode
-                                        .getGlobalVariableCache((code[pc + 1] << 24) | ((code[pc + 2] & 0xFF) << 16)
-                                                | ((code[pc + 3] & 0xFF) << 8) | (code[pc + 4] & 0xFF));
+                                        .getGlobalVariableCache(ByteArrayAccess.readBig32(code, pc + 1));
                                 if (!cache.isGlobalReference(context)) {
                                     cache.record(context);
                                 }
@@ -538,14 +528,14 @@ final class Interpreter {
                         case OpcodeCodes.SET_LOC_UNINITIALIZED : {
                             // Entering the scope that declares the binding again starts a new one; closures from the
                             // previous entry keep the old one.
-                            int index = ((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF);
+                            int index = ByteArrayAccess.readBig16(code, pc + 1);
                             frame.detachLocalVarRef(index);
                             locals[index] = VirtualMachine.UNINITIALIZED_MARKER;
                             pc += 3;
                             continue;
                         }
                         case OpcodeCodes.PUT_VAR_REF_CHECK : {
-                            int index = ((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF);
+                            int index = ByteArrayAccess.readBig16(code, pc + 1);
                             if (index < varRefs.length && !frame.hasDynamicVarBindings()) {
                                 VarRef varRef = varRefs[index];
                                 if (varRef.get() != VirtualMachine.UNINITIALIZED_MARKER) {
@@ -557,7 +547,7 @@ final class Interpreter {
                             break;
                         }
                         case OpcodeCodes.GET_VAR_REF : {
-                            int index = ((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF);
+                            int index = ByteArrayAccess.readBig16(code, pc + 1);
                             if (index < varRefs.length && !frame.hasDynamicVarBindings()) {
                                 stack[sp] = varRefs[index].get();
                                 sp++;
@@ -567,7 +557,7 @@ final class Interpreter {
                             break;
                         }
                         case OpcodeCodes.PUT_VAR_REF : {
-                            int index = ((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF);
+                            int index = ByteArrayAccess.readBig16(code, pc + 1);
                             if (index < varRefs.length && !frame.hasDynamicVarBindings()) {
                                 varRefs[index].set((JSValue) stack[--sp]);
                                 pc += 3;
@@ -576,11 +566,11 @@ final class Interpreter {
                             break;
                         }
                         case OpcodeCodes.SET_LOC :
-                            locals[((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF)] = (JSValue) stack[sp - 1];
+                            locals[ByteArrayAccess.readBig16(code, pc + 1)] = (JSValue) stack[sp - 1];
                             pc += 3;
                             continue;
                         case OpcodeCodes.PUT_LOC_CHECK : {
-                            int index = ((code[pc + 1] & 0xFF) << 8) | (code[pc + 2] & 0xFF);
+                            int index = ByteArrayAccess.readBig16(code, pc + 1);
                             if (locals[index] != VirtualMachine.UNINITIALIZED_MARKER) {
                                 locals[index] = (JSValue) stack[--sp];
                                 pc += 3;

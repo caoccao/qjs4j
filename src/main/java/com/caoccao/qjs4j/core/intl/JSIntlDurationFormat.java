@@ -27,7 +27,7 @@ import java.util.*;
 /**
  * Intl.DurationFormat instance object. Stores all resolved options per the Intl.DurationFormat proposal.
  */
-public final class JSIntlDurationFormat extends IntlLocaleObject {
+public final class JSIntlDurationFormat extends IntlServiceObject {
     /**
      * Valid styles per unit category.
      */
@@ -70,6 +70,24 @@ public final class JSIntlDurationFormat extends IntlLocaleObject {
         this.unitStyles = unitStyles.clone();
         this.unitDisplays = unitDisplays.clone();
         this.fractionalDigits = fractionalDigits;
+    }
+
+    @Override
+    void defineResolvedOptions(JSObject options) {
+        options.createDataProperty(PropertyKey.NUMBERING_SYSTEM, new JSString(getNumberingSystem()));
+        options.createDataProperty(PropertyKey.STYLE, new JSString(getStyle()));
+
+        // Add unit styles and displays in table order
+        for (int i = 0; i < UNIT_NAMES.length; i++) {
+            String unitName = UNIT_NAMES[i];
+            options.createDataProperty(PropertyKey.fromString(unitName), new JSString(getUnitStyle(i)));
+            options.createDataProperty(PropertyKey.fromString(unitName + "Display"), new JSString(getUnitDisplay(i)));
+        }
+
+        // Add fractionalDigits only if explicitly set
+        if (getFractionalDigits() != null) {
+            options.createDataProperty(PropertyKey.FRACTIONAL_DIGITS, JSNumber.of(getFractionalDigits()));
+        }
     }
 
     private void forEachDisplayedUnit(Map<String, Double> durationValues, DisplayedUnitConsumer consumer) {

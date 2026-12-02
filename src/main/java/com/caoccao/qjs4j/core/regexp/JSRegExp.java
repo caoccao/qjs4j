@@ -20,11 +20,12 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.regexp.RegExpBytecode;
 import com.caoccao.qjs4j.regexp.RegExpCompiler;
 import com.caoccao.qjs4j.regexp.RegExpEngine;
+import com.caoccao.qjs4j.regexp.RegExpFlags;
 
 /**
  * Represents a JavaScript RegExp object. Uses QuickJS-based regex compiler and execution engine.
  */
-public final class JSRegExp extends JSObject {
+public final class JSRegExp extends JSObject implements RegExpFlags {
     public static final String NAME = "RegExp";
     private RegExpBytecode bytecode;
     private RegExpEngine engine;
@@ -36,19 +37,16 @@ public final class JSRegExp extends JSObject {
      */
     public JSRegExp(JSContext context, String pattern, String flags) {
         super(context);
-        this.pattern = pattern != null ? pattern : "";
-        String rawFlags = flags != null ? flags : "";
-
-        // Compile the pattern to bytecode
-        RegExpCompiler compiler = new RegExpCompiler(context.getUnicodePropertyResolver());
-        this.bytecode = compiler.compile(this.pattern, rawFlags);
-        this.engine = new RegExpEngine(bytecode, context.getRuntime().getOptions().getRegExpBacktrackLimit());
-        this.flags = this.bytecode.flagsToString();
+        initialize(pattern, flags);
 
         // Per spec, lastIndex is an own data property:
         // writable, non-enumerable, non-configurable.
-        this.defineProperty(PropertyKey.LAST_INDEX,
-                PropertyDescriptor.dataDescriptor(JSNumber.of(0), PropertyDescriptor.DataState.Writable));
+        this.defineProperty(PropertyKey.LAST_INDEX, JSNumber.of(0), PropertyDescriptor.DataState.Writable);
+    }
+
+    @Override
+    public int flags() {
+        return bytecode == null ? 0 : bytecode.flags();
     }
 
     /**
@@ -90,66 +88,7 @@ public final class JSRegExp extends JSObject {
         return pattern;
     }
 
-    /**
-     * Check if hasIndices flag is set.
-     */
-    public boolean hasIndices() {
-        return bytecode != null && bytecode.hasIndices();
-    }
-
-    /**
-     * Check if dotAll flag is set.
-     */
-    public boolean isDotAll() {
-        return bytecode != null && bytecode.isDotAll();
-    }
-
-    /**
-     * Check if global flag is set.
-     */
-    public boolean isGlobal() {
-        return bytecode != null && bytecode.isGlobal();
-    }
-
-    /**
-     * Check if ignoreCase flag is set.
-     */
-    public boolean isIgnoreCase() {
-        return bytecode != null && bytecode.isIgnoreCase();
-    }
-
-    /**
-     * Check if multiline flag is set.
-     */
-    public boolean isMultiline() {
-        return bytecode != null && bytecode.isMultiline();
-    }
-
-    /**
-     * Check if sticky flag is set.
-     */
-    public boolean isSticky() {
-        return bytecode != null && bytecode.isSticky();
-    }
-
-    /**
-     * Check if unicode flag is set.
-     */
-    public boolean isUnicode() {
-        return bytecode != null && bytecode.isUnicode();
-    }
-
-    /**
-     * Check if unicodeSets flag is set.
-     */
-    public boolean isUnicodeSets() {
-        return bytecode != null && bytecode.hasUnicodeSets();
-    }
-
-    /**
-     * Reinitialize this RegExp in-place (AnnexB RegExp.prototype.compile).
-     */
-    public void reinitialize(String pattern, String flags) {
+    private void initialize(String pattern, String flags) {
         String nextPattern = pattern != null ? pattern : "";
         String rawFlags = flags != null ? flags : "";
 
@@ -165,8 +104,21 @@ public final class JSRegExp extends JSObject {
         this.engine = nextEngine;
         this.flags = nextFlags;
 
-        // Note: caller is responsible for setting lastIndex (spec step 12:
-        // Set(obj, "lastIndex", 0, true) which may throw TypeError if non-writable).
+    }
+
+    /**
+     * Check if unicodeSets flag is set.
+     */
+    public boolean isUnicodeSets() {
+        return bytecode != null && bytecode.hasUnicodeSets();
+    }
+
+    /**
+     * Reinitialize this RegExp in-place (AnnexB RegExp.prototype.compile).
+     */
+    public void reinitialize(String pattern, String flags) {
+        initialize(pattern, flags);
+        // The caller resets lastIndex after compilation since that property can be non-writable.
     }
 
     /**

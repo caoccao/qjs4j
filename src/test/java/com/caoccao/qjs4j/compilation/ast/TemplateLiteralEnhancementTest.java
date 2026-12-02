@@ -27,6 +27,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class TemplateLiteralEnhancementTest extends BaseJavetTest {
     @Test
+    public void testEscapesOnlyAcceptAsciiHexDigits() {
+        assertBooleanWithJavet("""
+                ((parts) => parts[0] === undefined)`\\xＦＦ`
+                """, """
+                try {
+                  JSON.parse(String.raw`"\\uＦＦＦＦ"`);
+                  false;
+                } catch (e) {
+                  e instanceof SyntaxError;
+                }
+                """);
+    }
+
+    @Test
     public void testParseTaggedTemplateInvalidEscape() {
         TaggedTemplateExpression taggedTemplateExpression = ParsedScript.expression("tag`bad\\u{110000}`;",
                 TaggedTemplateExpression.class);
@@ -203,4 +217,5 @@ public class TemplateLiteralEnhancementTest extends BaseJavetTest {
     public void testUntaggedTemplateUnicodeEscapes() {
         assertStringWithJavet("`\\u{41}\\x42`");
     }
+
 }

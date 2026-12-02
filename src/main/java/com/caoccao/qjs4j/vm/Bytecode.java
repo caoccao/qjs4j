@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.core.GlobalVariableCache;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSCatchOffset;
@@ -476,12 +477,11 @@ public final class Bytecode {
     }
 
     public int readU16(int offset) {
-        return ((instructions[offset] & 0xFF) << 8) | (instructions[offset + 1] & 0xFF);
+        return ByteArrayAccess.readBig16(instructions, offset);
     }
 
     public int readU32(int offset) {
-        return ((instructions[offset] & 0xFF) << 24) | ((instructions[offset + 1] & 0xFF) << 16)
-                | ((instructions[offset + 2] & 0xFF) << 8) | (instructions[offset + 3] & 0xFF);
+        return ByteArrayAccess.readBig32(instructions, offset);
     }
 
     public int readU8(int offset) {

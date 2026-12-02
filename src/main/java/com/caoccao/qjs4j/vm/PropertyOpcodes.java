@@ -190,8 +190,7 @@ final class PropertyOpcodes {
 
         if (objectValue instanceof JSObject object) {
             PropertyKey fieldKey = executionContext.bytecode.getCachedPropertyKey(fieldNameAtom);
-            boolean defineSucceeded = object.defineProperty(fieldKey,
-                    PropertyDescriptor.dataDescriptor(value, PropertyDescriptor.DataState.All));
+            boolean defineSucceeded = object.defineProperty(fieldKey, value, PropertyDescriptor.DataState.All);
             if (!defineSucceeded) {
                 executionContext.raiseTypeError("Cannot redefine property: " + fieldKey.toPropertyString());
                 return;

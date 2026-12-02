@@ -249,8 +249,7 @@ public final class ByteArrayAtomics {
     }
 
     private static int readInt(byte[] array, int offset) {
-        return (array[offset] & 0xFF) | ((array[offset + 1] & 0xFF) << 8) | ((array[offset + 2] & 0xFF) << 16)
-                | ((array[offset + 3] & 0xFF) << 24);
+        return ByteArrayAccess.readLittle32(array, offset);
     }
 
     private static long readLong(byte[] array, int offset) {
@@ -258,7 +257,7 @@ public final class ByteArrayAtomics {
     }
 
     private static short readShort(byte[] array, int offset) {
-        return (short) ((array[offset] & 0xFF) | ((array[offset + 1] & 0xFF) << 8));
+        return (short) ByteArrayAccess.readLittle16(array, offset);
     }
 
     /**
@@ -349,10 +348,7 @@ public final class ByteArrayAtomics {
     }
 
     private static void writeInt(byte[] array, int offset, int value) {
-        array[offset] = (byte) value;
-        array[offset + 1] = (byte) (value >>> 8);
-        array[offset + 2] = (byte) (value >>> 16);
-        array[offset + 3] = (byte) (value >>> 24);
+        ByteArrayAccess.writeLittle32(array, offset, value);
     }
 
     private static void writeLong(byte[] array, int offset, long value) {
@@ -361,8 +357,7 @@ public final class ByteArrayAtomics {
     }
 
     private static void writeShort(byte[] array, int offset, short value) {
-        array[offset] = (byte) value;
-        array[offset + 1] = (byte) (value >>> 8);
+        ByteArrayAccess.writeLittle16(array, offset, value);
     }
 
     /**

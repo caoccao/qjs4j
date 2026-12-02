@@ -238,22 +238,6 @@ final class UriCodec {
         return isComponent ? URI_UNESCAPED_COMPONENT_TABLE[c] : URI_UNESCAPED_TABLE[c];
     }
 
-    private static int parseFixedHex(String str, int start, int length) {
-        int end = start + length;
-        if (end > str.length()) {
-            return -1;
-        }
-        int value = 0;
-        for (int i = start; i < end; i++) {
-            int digit = Character.digit(str.charAt(i), 16);
-            if (digit < 0) {
-                return -1;
-            }
-            value = (value << 4) | digit;
-        }
-        return value;
-    }
-
     static JSString unescape(String str) {
         StringBuilder result = new StringBuilder();
         for (int i = 0; i < str.length(); i++) {
@@ -262,7 +246,7 @@ final class UriCodec {
             if (c == '%') {
                 // Try to parse %uXXXX format
                 if (i + 6 <= str.length() && str.charAt(i + 1) == 'u') {
-                    int codePoint = parseFixedHex(str, i + 2, 4);
+                    int codePoint = AsciiHex.read(str, i + 2, 4);
                     if (codePoint >= 0) {
                         result.append((char) codePoint);
                         i += 5; // Skip the next 5 characters (uXXXX)
@@ -272,7 +256,7 @@ final class UriCodec {
 
                 // Try to parse %XX format
                 if (i + 3 <= str.length()) {
-                    int codePoint = parseFixedHex(str, i + 1, 2);
+                    int codePoint = AsciiHex.read(str, i + 1, 2);
                     if (codePoint >= 0) {
                         result.append((char) codePoint);
                         i += 2; // Skip the next 2 characters (XX)

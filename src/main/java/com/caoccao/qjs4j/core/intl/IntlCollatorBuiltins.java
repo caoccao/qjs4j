@@ -70,22 +70,6 @@ final class IntlCollatorBuiltins {
         return collator.getOrCreateBoundFunction(context, 2, IntlCollatorBuiltins::collatorCompare);
     }
 
-    static JSValue collatorResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlCollator collator)) {
-            return context.throwTypeError("Intl.Collator.prototype.resolvedOptions called on incompatible receiver");
-        }
-        JSObject resolvedOptions = context.createJSObject();
-        resolvedOptions.createDataProperty(PropertyKey.LOCALE, new JSString(collator.getResolvedLocaleTag()));
-        resolvedOptions.createDataProperty(PropertyKey.USAGE, new JSString(collator.getUsage()));
-        resolvedOptions.createDataProperty(PropertyKey.SENSITIVITY, new JSString(collator.getSensitivity()));
-        resolvedOptions.createDataProperty(PropertyKey.IGNORE_PUNCTUATION,
-                JSBoolean.valueOf(collator.getIgnorePunctuation()));
-        resolvedOptions.createDataProperty(PropertyKey.COLLATION, new JSString(collator.getCollation()));
-        resolvedOptions.createDataProperty(PropertyKey.NUMERIC, JSBoolean.valueOf(collator.getNumeric()));
-        resolvedOptions.createDataProperty(PropertyKey.CASE_FIRST, new JSString(collator.getCaseFirst()));
-        return resolvedOptions;
-    }
-
     static JSValue createCollator(JSContext context, JSObject prototype, JSValue[] args) {
         try {
             Locale locale = resolveLocale(context, args, 0);
@@ -192,12 +176,7 @@ final class IntlCollatorBuiltins {
 
             JSIntlCollator collator = new JSIntlCollator(context, resolvedLocale, sensitivity, usage, collation,
                     numeric, caseFirst, ignorePunctuation, resolvedLocaleTag);
-            JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "Collator");
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
-            collator.setPrototype(resolvedPrototype);
-            return collator;
+            return IntlFormatOptions.initializePrototype(context, collator, prototype, "Collator");
         } catch (IllegalArgumentException e) {
             return context.throwRangeError(e.getMessage());
         }

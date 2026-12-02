@@ -51,8 +51,7 @@ final class WhileStatementCompiler {
         int loopEnd = emitter.currentOffset();
         emitter.patchJump(jumpToEnd, loopEnd);
 
-        emitter.patchJumps(loop.breakPositions, loopEnd);
-        emitter.patchJumps(loop.continuePositions, testStart);
+        loop.patchJumps(emitter, loopEnd, testStart);
 
         compilerContext.loopManager.popLoop();
     }

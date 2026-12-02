@@ -143,7 +143,7 @@ final class ClassPropertyOpcodes {
     static void handlePrivateSymbol(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         String fieldName = executionContext.bytecode.readAtom(pc + 1);
-        executionContext.push(new JSSymbol(fieldName));
+        executionContext.push(JSSymbol.privateName(fieldName));
         executionContext.pc = pc + op.getSize();
     }
 

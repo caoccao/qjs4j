@@ -65,7 +65,7 @@ final class AssignmentExpressionCompiler {
             ArrayDestructuringCompiler.compile(compilerContext, arrayExpr);
         } else if (left instanceof ObjectExpression objExpr) {
             emitter.emitOpcode(Opcode.DUP);
-            ObjectExpressionDestructuringAssignmentCompiler.compile(compilerContext, objExpr);
+            ObjectDestructuringCompiler.compile(compilerContext, objExpr);
         }
     }
 
@@ -221,8 +221,7 @@ final class AssignmentExpressionCompiler {
             }
         }
 
-        int jumpToEnd = emitter.emitJump(Opcode.GOTO);
-        emitter.patchJumpToHere(jumpToCleanup);
+        int jumpToEnd = emitter.beginAlternate(jumpToCleanup);
 
         for (int i = 0; i < depthLvalue; i++) {
             emitter.emitOpcode(Opcode.NIP);
@@ -239,7 +238,7 @@ final class AssignmentExpressionCompiler {
         if (compound) {
             MemberReferenceCompiler.readForAssignment(compilerContext, member, false);
         } else if (superProperty) {
-            MemberExpressionCompiler.emitSuperPropertyReference(compilerContext, member);
+            MemberReferenceCompiler.emitSuperPropertyReference(compilerContext, member);
         } else if (member.isComputed()) {
             compilerContext.compileExpression(member.getObject());
             compilerContext.compileExpression(member.getProperty());

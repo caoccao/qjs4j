@@ -326,13 +326,7 @@ final class IntlDateTimeFormatBuiltins {
                     timeStyle, calendar, numberingSystem, timeZone, hourCycle, hourCycleForInstant, dateFields,
                     timeFields, fractionalSecondDigits, timeZoneNameOption, hasDefaultDateComponents,
                     hasDefaultTimeComponents);
-            JSObject resolvedDtfPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype,
-                    "DateTimeFormat");
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
-            dateTimeFormat.setPrototype(resolvedDtfPrototype);
-            return dateTimeFormat;
+            return IntlFormatOptions.initializePrototype(context, dateTimeFormat, prototype, "DateTimeFormat");
         } catch (IllegalArgumentException e) {
             return context.throwRangeError(e.getMessage());
         }
@@ -434,61 +428,6 @@ final class IntlDateTimeFormatBuiltins {
 
     static JSValue dateTimeFormatFormatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
         return formatDateTime(context, thisArg, args, true);
-    }
-
-    static JSValue dateTimeFormatResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlDateTimeFormat dateTimeFormat)) {
-            return context
-                    .throwTypeError("Intl.DateTimeFormat.prototype.resolvedOptions called on incompatible receiver");
-        }
-        JSObject resolvedOptions = context.createJSObject();
-
-        // Property order per ECMA-402: locale, calendar, numberingSystem, timeZone,
-        // hourCycle, hour12, weekday, era, year, month, day, dayPeriod,
-        // hour, minute, second, fractionalSecondDigits, timeZoneName, dateStyle, timeStyle
-        resolvedOptions.createDataProperty(PropertyKey.LOCALE,
-                new JSString(dateTimeFormat.getLocale().toLanguageTag()));
-        IntlBuiltins.defineStringOption(resolvedOptions, "calendar", dateTimeFormat.getCalendar());
-        if (dateTimeFormat.getNumberingSystem() != null) {
-            resolvedOptions.createDataProperty(PropertyKey.NUMBERING_SYSTEM,
-                    new JSString(dateTimeFormat.getNumberingSystem()));
-        } else {
-            resolvedOptions.createDataProperty(PropertyKey.NUMBERING_SYSTEM, new JSString("latn"));
-        }
-        resolvedOptions.createDataProperty(PropertyKey.TIME_ZONE, new JSString(
-                dateTimeFormat.getTimeZone() != null ? dateTimeFormat.getTimeZone() : ZoneId.systemDefault().getId()));
-
-        // hourCycle and hour12: only present when hour component is in use
-        String hourCycle = dateTimeFormat.getHourCycle();
-        if (hourCycle != null) {
-            resolvedOptions.createDataProperty(PropertyKey.HOUR_CYCLE, new JSString(hourCycle));
-            boolean isHour12 = "h11".equals(hourCycle) || "h12".equals(hourCycle);
-            resolvedOptions.createDataProperty(PropertyKey.HOUR12, isHour12 ? JSBoolean.TRUE : JSBoolean.FALSE);
-        }
-
-        // When dateStyle or timeStyle is set, individual component options are NOT reported
-        boolean hasDateStyle = dateTimeFormat.getDateStyle() != null;
-        boolean hasTimeStyle = dateTimeFormat.getTimeStyle() != null;
-
-        if (!hasDateStyle && !hasTimeStyle) {
-            // Component options only when not using styles
-            dateTimeFormat.dateFields().defineOptions(resolvedOptions);
-            dateTimeFormat.timeFields().defineOptions(resolvedOptions);
-            if (dateTimeFormat.getFractionalSecondDigits() != null) {
-                resolvedOptions.createDataProperty(PropertyKey.FRACTIONAL_SECOND_DIGITS,
-                        JSNumber.of(dateTimeFormat.getFractionalSecondDigits()));
-            }
-            IntlBuiltins.defineStringOption(resolvedOptions, "timeZoneName", dateTimeFormat.getTimeZoneNameOption());
-        }
-        if (hasDateStyle) {
-            resolvedOptions.createDataProperty(PropertyKey.DATE_STYLE,
-                    new JSString(dateTimeFormat.getDateStyle().name().toLowerCase(Locale.ROOT)));
-        }
-        if (hasTimeStyle) {
-            resolvedOptions.createDataProperty(PropertyKey.TIME_STYLE,
-                    new JSString(dateTimeFormat.getTimeStyle().name().toLowerCase(Locale.ROOT)));
-        }
-        return resolvedOptions;
     }
 
     private static boolean differsOnlyInTimeParts(List<JSIntlDateTimeFormat.DatePart> startParts,

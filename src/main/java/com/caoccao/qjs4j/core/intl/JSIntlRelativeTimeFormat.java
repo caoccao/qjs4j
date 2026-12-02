@@ -25,7 +25,7 @@ import java.util.Map;
 /**
  * Intl.RelativeTimeFormat instance object.
  */
-public final class JSIntlRelativeTimeFormat extends IntlLocaleObject {
+public final class JSIntlRelativeTimeFormat extends IntlServiceObject {
     private static final Map<String, String> EN_AUTO_MINUS_ONE = Map.of("year", "last year", "quarter", "last quarter",
             "month", "last month", "week", "last week", "day", "yesterday");
     private static final Map<String, String> EN_AUTO_ONE = Map.of("year", "next year", "quarter", "next quarter",
@@ -71,6 +71,13 @@ public final class JSIntlRelativeTimeFormat extends IntlLocaleObject {
         this.style = style;
         this.numeric = numeric;
         this.numberingSystem = numberingSystem != null ? numberingSystem : "latn";
+    }
+
+    @Override
+    void defineResolvedOptions(JSObject options) {
+        options.createDataProperty(PropertyKey.STYLE, new JSString(getStyle()));
+        options.createDataProperty(PropertyKey.NUMERIC, new JSString(getNumeric()));
+        options.createDataProperty(PropertyKey.NUMBERING_SYSTEM, new JSString(getNumberingSystem()));
     }
 
     public String format(double value, String unit) {

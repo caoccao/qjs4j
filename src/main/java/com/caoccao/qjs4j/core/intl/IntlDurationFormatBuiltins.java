@@ -176,34 +176,6 @@ final class IntlDurationFormatBuiltins {
         return formatDuration(context, thisArg, args, true);
     }
 
-    /**
-     * Intl.DurationFormat.prototype.resolvedOptions()
-     */
-    static JSValue durationFormatResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlDurationFormat df)) {
-            return context
-                    .throwTypeError("Intl.DurationFormat.prototype.resolvedOptions called on incompatible receiver");
-        }
-        JSObject result = context.createJSObject();
-        result.set("locale", new JSString(df.getLocale().toLanguageTag()));
-        result.set("numberingSystem", new JSString(df.getNumberingSystem()));
-        result.set("style", new JSString(df.getStyle()));
-
-        // Add unit styles and displays in table order
-        for (int i = 0; i < JSIntlDurationFormat.UNIT_NAMES.length; i++) {
-            String unitName = JSIntlDurationFormat.UNIT_NAMES[i];
-            result.set(unitName, new JSString(df.getUnitStyle(i)));
-            result.set(unitName + "Display", new JSString(df.getUnitDisplay(i)));
-        }
-
-        // Add fractionalDigits only if explicitly set
-        if (df.getFractionalDigits() != null) {
-            result.set("fractionalDigits", new JSNumber(df.getFractionalDigits()));
-        }
-
-        return result;
-    }
-
     private static JSValue formatDuration(JSContext context, JSValue thisArg, JSValue[] args, boolean partsRequested) {
         if (!(thisArg instanceof JSIntlDurationFormat durationFormat)) {
             String method = partsRequested ? "formatToParts" : "format";

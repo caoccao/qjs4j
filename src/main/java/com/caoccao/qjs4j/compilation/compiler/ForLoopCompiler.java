@@ -16,14 +16,19 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
 
-/** Compiles the common binding scope and the distinct enumeration and iterator loops of for-in and for-of. */
-final class ForEachStatementCompiler {
-    private ForEachStatementCompiler() {
+final class ForLoopCompiler {
+    private ForLoopCompiler() {
+    }
+
+    private static void closeIterationBindings(CompilerContext context, ForStatement loop) {
+        if (loop.getInit() instanceof VariableDeclaration declaration && declaration.getKind() != VariableKind.VAR) {
+            PatternCompiler.emitCloseLocForPattern(context, declaration);
+        }
     }
 
     static void compile(CompilerContext compilerContext, ForEachStatement statement) {
@@ -83,6 +88,85 @@ final class ForEachStatementCompiler {
         }
     }
 
+    static void compile(CompilerContext compilerContext, ForStatement forStmt) {
+        StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
+
+        boolean initCompiled = false;
+        if (forStmt.getInit() instanceof VariableDeclaration varDecl && varDecl.getKind() == VariableKind.VAR) {
+            VariableDeclarationCompiler.compile(compilerContext, varDecl);
+            initCompiled = true;
+        }
+
+        compilerContext.scopeManager.enterScope();
+
+        boolean hasUsingInit = !initCompiled && forStmt.getInit() instanceof VariableDeclaration usingCheck
+                && usingCheck.getKind().isUsing();
+
+        int forUsingCatchJump = UsingScopeCompiler.beginUsingScope(compilerContext, hasUsingInit);
+
+        if (!initCompiled && forStmt.getInit() != null) {
+            if (forStmt.getInit() instanceof VariableDeclaration varDecl) {
+                compilerContext.pushState();
+                if (compilerContext.inGlobalScope && varDecl.getKind() != VariableKind.VAR) {
+                    compilerContext.inGlobalScope = false;
+                }
+                VariableDeclarationCompiler.compile(compilerContext, varDecl);
+                compilerContext.popState();
+            } else if (forStmt.getInit() instanceof Expression expr) {
+                compilerContext.compileExpression(expr);
+                compilerContext.emitter.emitOpcode(Opcode.DROP);
+            } else if (forStmt.getInit() instanceof ExpressionStatement exprStmt) {
+                compilerContext.emitter.emitSourcePosition(exprStmt.getLocation());
+                compilerContext.compileExpression(exprStmt.getExpression());
+                compilerContext.emitter.emitOpcode(Opcode.DROP);
+            }
+        }
+
+        closeIterationBindings(compilerContext, forStmt);
+
+        int loopStart = compilerContext.emitter.currentOffset();
+        LoopContext loop = enterForLoop(compilerContext, loopStart);
+
+        int jumpToEnd = -1;
+        if (forStmt.getTest() != null) {
+            compilerContext.compileExpression(forStmt.getTest());
+            jumpToEnd = compilerContext.emitter.emitJump(Opcode.IF_FALSE);
+        }
+        StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
+
+        StatementCompiler.compileNestedStatement(compilerContext, forStmt.getBody());
+
+        closeIterationBindings(compilerContext, forStmt);
+
+        int updateStart = compilerContext.emitter.currentOffset();
+
+        if (forStmt.getUpdate() != null) {
+            compilerContext.compileExpression(forStmt.getUpdate());
+            compilerContext.emitter.emitOpcode(Opcode.DROP);
+        }
+
+        compilerContext.emitter.emitGoto(loopStart);
+
+        int loopEnd = compilerContext.emitter.currentOffset();
+
+        if (jumpToEnd != -1) {
+            compilerContext.emitter.patchJump(jumpToEnd, loopEnd);
+        }
+
+        compilerContext.emitter.patchJumps(loop.continuePositions, updateStart);
+
+        compilerContext.loopManager.popLoop();
+
+        UsingScopeCompiler.finishUsingScope(compilerContext, forUsingCatchJump, false);
+
+        // Patch break positions AFTER disposal code, since break already handles
+        // its own disposal via emitUsingDisposalsForScopeDepthGreaterThan
+        int exitPoint = compilerContext.emitter.currentOffset();
+        compilerContext.emitter.patchJumps(loop.breakPositions, exitPoint);
+
+        compilerContext.scopeManager.exitScope();
+    }
+
     private static void compileBody(CompilerContext compilerContext, ForEachStatement statement, Pattern pattern,
             boolean lexical) {
         if (statement.getLeft() instanceof Expression expression) {
@@ -116,8 +200,7 @@ final class ForEachStatementCompiler {
             boolean lexical) {
         BytecodeEmitter emitter = compilerContext.emitter;
         int loopStart = emitter.currentOffset();
-        LoopContext loop = compilerContext.loopManager.enterLoop(loopStart,
-                compilerContext.scopeManager.getScopeDepth() - 1, compilerContext.scopeManager.getScopeDepth());
+        LoopContext loop = enterForLoop(compilerContext, loopStart);
 
         emitter.emitOpcode(Opcode.FOR_IN_NEXT);
         emitter.emitOpcode(Opcode.DUP);
@@ -132,10 +215,7 @@ final class ForEachStatementCompiler {
         emitter.patchJumpToHere(jumpToEnd);
         emitter.emitOpcode(Opcode.DROP);
 
-        for (int breakPos : loop.breakPositions) {
-            emitter.patchJumpToHere(breakPos);
-        }
-        emitter.patchJumps(loop.continuePositions, loopStart);
+        loop.patchJumps(emitter, emitter.currentOffset(), loopStart);
 
         emitter.emitOpcode(Opcode.DROP);
 
@@ -168,8 +248,7 @@ final class ForEachStatementCompiler {
         }
 
         int loopStart = emitter.currentOffset();
-        LoopContext loop = compilerContext.loopManager.enterLoop(loopStart,
-                compilerContext.scopeManager.getScopeDepth() - 1, compilerContext.scopeManager.getScopeDepth());
+        LoopContext loop = enterForLoop(compilerContext, loopStart);
         loop.hasIterator = true;
         loop.asyncIteratorLocal = asyncIteratorLocal;
 
@@ -187,9 +266,7 @@ final class ForEachStatementCompiler {
             int doneJump = emitter.emitJump(Opcode.IF_TRUE);
             emitter.emitOpcodeAtom(Opcode.GET_FIELD, "value");
             emitter.emitOpcode(Opcode.NIP_CATCH);
-            int bodyJump = emitter.emitJump(Opcode.GOTO);
-
-            emitter.patchJumpToHere(nextError);
+            int bodyJump = emitter.beginAlternate(nextError);
             int errorLocal = compilerContext.storeTemporary("#for_await_next_error_");
             emitter.emitDrops(3);
             emitter.emitGetLocal(errorLocal);
@@ -261,8 +338,7 @@ final class ForEachStatementCompiler {
             emitter.patchJumpToHere(jumpOverBreakTarget);
         }
 
-        emitter.patchJumps(loop.breakPositions, breakTarget);
-        emitter.patchJumps(loop.continuePositions, iterationEnd);
+        loop.patchJumps(emitter, breakTarget, iterationEnd);
 
         compilerContext.loopManager.popLoop();
 
@@ -277,19 +353,7 @@ final class ForEachStatementCompiler {
         BytecodeEmitter emitter = compilerContext.emitter;
         compilerContext.scopeManager.enterScope();
 
-        // Compile the iterable expression
-        compilerContext.compileExpression(forOfStmt.getRight());
-
-        // FOR_OF_START to get iterator
-        if (forOfStmt.isAsync()) {
-            emitter.emitOpcode(Opcode.FOR_AWAIT_OF_START);
-        } else {
-            emitter.emitOpcode(Opcode.FOR_OF_START);
-        }
-
-        // Stack: iter, next, catch_offset
-        int loopStart = emitter.currentOffset();
-
+        startIteration(compilerContext, forOfStmt);
         // FOR_OF_NEXT to get next value
         if (forOfStmt.isAsync()) {
             emitter.emitOpcode(Opcode.FOR_AWAIT_OF_NEXT);
@@ -325,6 +389,11 @@ final class ForEachStatementCompiler {
 
         UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
         compilerContext.scopeManager.exitScope();
+    }
+
+    private static LoopContext enterForLoop(CompilerContext context, int startOffset) {
+        int depth = context.scopeManager.getScopeDepth();
+        return context.loopManager.enterLoop(startOffset, depth - 1, depth);
     }
 
     private static void startIteration(CompilerContext compilerContext, ForEachStatement statement) {

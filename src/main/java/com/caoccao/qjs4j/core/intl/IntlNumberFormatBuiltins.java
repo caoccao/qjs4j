@@ -430,57 +430,6 @@ final class IntlNumberFormatBuiltins {
         return numberFormat.formatToParts(context, numValue);
     }
 
-    static JSValue numberFormatResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
-            return context
-                    .throwTypeError("Intl.NumberFormat.prototype.resolvedOptions called on incompatible receiver");
-        }
-        JSObject resolvedOptions = context.createJSObject();
-        resolvedOptions.createDataProperty(PropertyKey.LOCALE, new JSString(numberFormat.getLocale().toLanguageTag()));
-        resolvedOptions.createDataProperty(PropertyKey.NUMBERING_SYSTEM,
-                new JSString(numberFormat.getNumberingSystem()));
-        resolvedOptions.createDataProperty(PropertyKey.STYLE, new JSString(numberFormat.getStyle()));
-        if ("currency".equals(numberFormat.getStyle()) && numberFormat.getCurrency() != null) {
-            resolvedOptions.createDataProperty(PropertyKey.CURRENCY, new JSString(numberFormat.getCurrency()));
-            resolvedOptions.createDataProperty(PropertyKey.CURRENCY_DISPLAY,
-                    new JSString(numberFormat.getCurrencyDisplay()));
-            resolvedOptions.createDataProperty(PropertyKey.CURRENCY_SIGN, new JSString(numberFormat.getCurrencySign()));
-        }
-        if ("unit".equals(numberFormat.getStyle()) && numberFormat.getUnit() != null) {
-            resolvedOptions.createDataProperty(PropertyKey.UNIT, new JSString(numberFormat.getUnit()));
-            resolvedOptions.createDataProperty(PropertyKey.UNIT_DISPLAY, new JSString(numberFormat.getUnitDisplay()));
-        }
-        resolvedOptions.createDataProperty(PropertyKey.MINIMUM_INTEGER_DIGITS,
-                JSNumber.of(numberFormat.getMinimumIntegerDigits()));
-        if (numberFormat.getUseSignificantDigits()) {
-            defineDigitRange(resolvedOptions, true, numberFormat.getMinimumSignificantDigits(),
-                    numberFormat.getMaximumSignificantDigits());
-        } else {
-            defineDigitRange(resolvedOptions, false, numberFormat.getMinimumFractionDigits(),
-                    numberFormat.getMaximumFractionDigits());
-        }
-        if ("false".equals(numberFormat.getUseGroupingMode())) {
-            resolvedOptions.createDataProperty(PropertyKey.USE_GROUPING, JSBoolean.FALSE);
-        } else {
-            resolvedOptions.createDataProperty(PropertyKey.USE_GROUPING,
-                    new JSString(numberFormat.getUseGroupingMode()));
-        }
-        resolvedOptions.createDataProperty(PropertyKey.NOTATION, new JSString(numberFormat.getNotation()));
-        if ("compact".equals(numberFormat.getNotation()) && numberFormat.getCompactDisplay() != null) {
-            resolvedOptions.createDataProperty(PropertyKey.COMPACT_DISPLAY,
-                    new JSString(numberFormat.getCompactDisplay()));
-        }
-        resolvedOptions.createDataProperty(PropertyKey.SIGN_DISPLAY, new JSString(numberFormat.getSignDisplay()));
-        resolvedOptions.createDataProperty(PropertyKey.ROUNDING_INCREMENT,
-                JSNumber.of(numberFormat.getRoundingIncrement()));
-        resolvedOptions.createDataProperty(PropertyKey.ROUNDING_MODE, new JSString(numberFormat.getRoundingMode()));
-        resolvedOptions.createDataProperty(PropertyKey.ROUNDING_PRIORITY,
-                new JSString(numberFormat.getRoundingPriority()));
-        resolvedOptions.createDataProperty(PropertyKey.TRAILING_ZERO_DISPLAY,
-                new JSString(numberFormat.getTrailingZeroDisplay()));
-        return resolvedOptions;
-    }
-
     private static JSValue numberRangeParts(JSContext context, JSIntlNumberFormat numberFormat, JSValue startValue,
             JSValue endValue, boolean equalAfterFormatting) {
         JSValue startPartsValue = numberFormatFormatToParts(context, numberFormat, new JSValue[]{startValue});

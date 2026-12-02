@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import java.time.ZoneId;
+import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
@@ -159,6 +161,53 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
             }
         }
         return parts;
+    }
+
+    @Override
+    void defineResolvedOptions(JSObject options) {
+
+        // Property order per ECMA-402: locale, calendar, numberingSystem, timeZone,
+        // hourCycle, hour12, weekday, era, year, month, day, dayPeriod,
+        // hour, minute, second, fractionalSecondDigits, timeZoneName, dateStyle, timeStyle
+        IntlBuiltins.defineStringOption(options, "calendar", getCalendar());
+        if (getNumberingSystem() != null) {
+            options.createDataProperty(PropertyKey.NUMBERING_SYSTEM, new JSString(getNumberingSystem()));
+        } else {
+            options.createDataProperty(PropertyKey.NUMBERING_SYSTEM, new JSString("latn"));
+        }
+        options.createDataProperty(PropertyKey.TIME_ZONE,
+                new JSString(getTimeZone() != null ? getTimeZone() : ZoneId.systemDefault().getId()));
+
+        // hourCycle and hour12: only present when hour component is in use
+        String hourCycle = getHourCycle();
+        if (hourCycle != null) {
+            options.createDataProperty(PropertyKey.HOUR_CYCLE, new JSString(hourCycle));
+            boolean isHour12 = "h11".equals(hourCycle) || "h12".equals(hourCycle);
+            options.createDataProperty(PropertyKey.HOUR12, isHour12 ? JSBoolean.TRUE : JSBoolean.FALSE);
+        }
+
+        // When dateStyle or timeStyle is set, individual component options are NOT reported
+        boolean hasDateStyle = getDateStyle() != null;
+        boolean hasTimeStyle = getTimeStyle() != null;
+
+        if (!hasDateStyle && !hasTimeStyle) {
+            // Component options only when not using styles
+            dateFields().defineOptions(options);
+            timeFields().defineOptions(options);
+            if (getFractionalSecondDigits() != null) {
+                options.createDataProperty(PropertyKey.FRACTIONAL_SECOND_DIGITS,
+                        JSNumber.of(getFractionalSecondDigits()));
+            }
+            IntlBuiltins.defineStringOption(options, "timeZoneName", getTimeZoneNameOption());
+        }
+        if (hasDateStyle) {
+            options.createDataProperty(PropertyKey.DATE_STYLE,
+                    new JSString(getDateStyle().name().toLowerCase(Locale.ROOT)));
+        }
+        if (hasTimeStyle) {
+            options.createDataProperty(PropertyKey.TIME_STYLE,
+                    new JSString(getTimeStyle().name().toLowerCase(Locale.ROOT)));
+        }
     }
 
     public String format(double epochMillis) {

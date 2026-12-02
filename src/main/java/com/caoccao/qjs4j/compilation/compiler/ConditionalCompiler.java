@@ -16,6 +16,9 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.compilation.ast.ASTNode;
+import com.caoccao.qjs4j.compilation.ast.Expression;
+import com.caoccao.qjs4j.compilation.ast.ConditionalExpression;
 import com.caoccao.qjs4j.compilation.ast.FunctionDeclaration;
 import com.caoccao.qjs4j.compilation.ast.IfStatement;
 import com.caoccao.qjs4j.compilation.ast.Statement;
@@ -25,8 +28,16 @@ import com.caoccao.qjs4j.vm.Opcode;
 /**
  * Compiles if-statement AST nodes into bytecode.
  */
-final class IfStatementCompiler {
-    private IfStatementCompiler() {
+final class ConditionalCompiler {
+    private ConditionalCompiler() {
+    }
+
+    static void compile(CompilerContext compilerContext, ConditionalExpression condExpr) {
+        compilerContext.pushState();
+        compilerContext.emitTailCalls = false;
+        compilerContext.compileExpression(condExpr.getTest());
+        compilerContext.popState();
+        compileBranches(compilerContext, condExpr.getConsequent(), condExpr.getAlternate());
     }
 
     static void compile(CompilerContext compilerContext, IfStatement ifStmt) {
@@ -48,31 +59,27 @@ final class IfStatementCompiler {
             emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
 
-        // Compile condition
         compilerContext.compileExpression(ifStmt.getTest());
+        compileBranches(compilerContext, ifStmt.getConsequent(), ifStmt.getAlternate());
+    }
 
-        // Jump to else/end if condition is false
-        int jumpToElse = emitter.emitJump(Opcode.IF_FALSE);
-
-        // Compile consequent — wrap bare function declarations in implicit block scope
-        compileImplicitBlockStatement(compilerContext, ifStmt.getConsequent());
-
-        if (ifStmt.getAlternate() != null) {
-            // Jump over else block after consequent
-            int jumpToEnd = emitter.emitJump(Opcode.GOTO);
-
-            // Patch jump to else
-            emitter.patchJumpToHere(jumpToElse);
-
-            // Compile alternate — wrap bare function declarations in implicit block scope
-            compileImplicitBlockStatement(compilerContext, ifStmt.getAlternate());
-
-            // Patch jump to end
-            emitter.patchJumpToHere(jumpToEnd);
+    private static void compileBranch(CompilerContext context, ASTNode branch) {
+        if (branch instanceof Statement statement) {
+            compileImplicitBlockStatement(context, statement);
         } else {
-            // Patch jump to end
-            emitter.patchJumpToHere(jumpToElse);
+            context.compileExpression((Expression) branch);
         }
+    }
+
+    private static void compileBranches(CompilerContext context, ASTNode consequent, ASTNode alternate) {
+        BytecodeEmitter emitter = context.emitter;
+        int other = emitter.emitJump(Opcode.IF_FALSE);
+        compileBranch(context, consequent);
+        if (alternate != null) {
+            other = emitter.beginAlternate(other);
+            compileBranch(context, alternate);
+        }
+        emitter.patchJumpToHere(other);
     }
 
     /**

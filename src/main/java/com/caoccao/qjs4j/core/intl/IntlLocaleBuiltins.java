@@ -130,12 +130,7 @@ final class IntlLocaleBuiltins {
 
             JSIntlLocale intlLocale = new JSIntlLocale(context, locale, tag, calendar, caseFirst, collation,
                     firstDayOfWeek, hourCycle, numberingSystem, numeric, numericSet);
-            JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "Locale");
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
-            intlLocale.setPrototype(resolvedPrototype);
-            return intlLocale;
+            return IntlFormatOptions.initializePrototype(context, intlLocale, prototype, "Locale");
         } catch (IllegalArgumentException e) {
             return context.throwRangeError(e.getMessage());
         }

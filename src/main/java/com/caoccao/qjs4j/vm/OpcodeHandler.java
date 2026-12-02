@@ -735,7 +735,7 @@ public final class OpcodeHandler {
                     symbolRemap.putAll(activeRemap);
                 }
                 for (JSSymbol privateSymbol : classPrivateSymbols) {
-                    symbolRemap.put(privateSymbol, new JSSymbol(privateSymbol.getDescription()));
+                    symbolRemap.put(privateSymbol, privateSymbol.freshClassKey());
                 }
                 return symbolRemap;
             }

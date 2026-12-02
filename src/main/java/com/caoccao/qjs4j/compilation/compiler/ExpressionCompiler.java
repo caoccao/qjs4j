@@ -42,15 +42,15 @@ final class ExpressionCompiler {
         } else if (expr instanceof AssignmentExpression assignExpr) {
             AssignmentExpressionCompiler.compile(compilerContext, assignExpr);
         } else if (expr instanceof ConditionalExpression condExpr) {
-            ConditionalExpressionCompiler.compile(compilerContext, condExpr);
+            ConditionalCompiler.compile(compilerContext, condExpr);
         } else if (expr instanceof CallExpression callExpr) {
-            CallExpressionCompiler.compile(compilerContext, callExpr);
+            InvocationCompiler.compile(compilerContext, callExpr);
         } else if (expr instanceof MemberExpression memberExpr) {
-            MemberExpressionCompiler.compile(compilerContext, memberExpr);
+            MemberReferenceCompiler.compile(compilerContext, memberExpr);
         } else if (expr instanceof NewExpression newExpr) {
-            NewExpressionCompiler.compile(compilerContext, newExpr);
+            InvocationCompiler.compile(compilerContext, newExpr);
         } else if (expr instanceof FunctionExpression functionExpression) {
-            FunctionExpressionCompiler.compile(compilerContext, functionExpression);
+            FunctionCompiler.compile(compilerContext, functionExpression, false);
         } else if (expr instanceof ArrowFunctionExpression arrowExpr) {
             ArrowFunctionExpressionCompiler.compile(compilerContext, arrowExpr);
         } else if (expr instanceof AwaitExpression awaitExpr) {

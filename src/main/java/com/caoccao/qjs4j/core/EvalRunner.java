@@ -568,8 +568,8 @@ final class EvalRunner {
                 }
                 if (existing == null) {
                     // Property doesn't exist: create {writable, enumerable, NOT configurable}
-                    context.getGlobalObject().defineProperty(key, PropertyDescriptor
-                            .dataDescriptor(JSUndefined.INSTANCE, PropertyDescriptor.DataState.EnumerableWritable));
+                    context.getGlobalObject().defineProperty(key, JSUndefined.INSTANCE,
+                            PropertyDescriptor.DataState.EnumerableWritable);
                 }
             }
         }

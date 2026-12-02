@@ -57,31 +57,6 @@ final class IntlPluralRulesBuiltins {
         return constructor.finish(pluralRules);
     }
 
-    static JSValue pluralRulesResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlPluralRules pluralRules)) {
-            return context.throwTypeError("Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver");
-        }
-        JSObject resolvedOptions = context.createJSObject();
-        resolvedOptions.createDataProperty(PropertyKey.LOCALE, new JSString(pluralRules.getLocale().toLanguageTag()));
-        resolvedOptions.createDataProperty(PropertyKey.TYPE, new JSString(pluralRules.getType()));
-        resolvedOptions.createDataProperty(PropertyKey.NOTATION, new JSString(pluralRules.getNotation()));
-        resolvedOptions.createDataProperty(PropertyKey.MINIMUM_INTEGER_DIGITS,
-                JSNumber.of(pluralRules.getMinimumIntegerDigits()));
-        if (pluralRules.getMinimumSignificantDigits() != null) {
-            defineDigitRange(resolvedOptions, true, pluralRules.getMinimumSignificantDigits(),
-                    pluralRules.getMaximumSignificantDigits());
-        } else {
-            defineDigitRange(resolvedOptions, false, pluralRules.getMinimumFractionDigits(),
-                    pluralRules.getMaximumFractionDigits());
-        }
-        JSArray categories = context.createJSArray();
-        for (String category : pluralRules.getPluralCategories()) {
-            categories.push(new JSString(category));
-        }
-        resolvedOptions.createDataProperty(PropertyKey.PLURAL_CATEGORIES, categories);
-        return resolvedOptions;
-    }
-
     static JSValue pluralRulesSelect(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlPluralRules pluralRules)) {
             return context.throwTypeError("Intl.PluralRules.prototype.select called on incompatible receiver");

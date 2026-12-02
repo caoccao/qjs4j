@@ -606,6 +606,42 @@ public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
         return format;
     }
 
+    @Override
+    void defineResolvedOptions(JSObject options) {
+        options.createDataProperty(PropertyKey.NUMBERING_SYSTEM, new JSString(getNumberingSystem()));
+        options.createDataProperty(PropertyKey.STYLE, new JSString(getStyle()));
+        if ("currency".equals(getStyle()) && getCurrency() != null) {
+            options.createDataProperty(PropertyKey.CURRENCY, new JSString(getCurrency()));
+            options.createDataProperty(PropertyKey.CURRENCY_DISPLAY, new JSString(getCurrencyDisplay()));
+            options.createDataProperty(PropertyKey.CURRENCY_SIGN, new JSString(getCurrencySign()));
+        }
+        if ("unit".equals(getStyle()) && getUnit() != null) {
+            options.createDataProperty(PropertyKey.UNIT, new JSString(getUnit()));
+            options.createDataProperty(PropertyKey.UNIT_DISPLAY, new JSString(getUnitDisplay()));
+        }
+        options.createDataProperty(PropertyKey.MINIMUM_INTEGER_DIGITS, JSNumber.of(getMinimumIntegerDigits()));
+        if (getUseSignificantDigits()) {
+            IntlNumberOptions.defineDigitRange(options, true, getMinimumSignificantDigits(),
+                    getMaximumSignificantDigits());
+        } else {
+            IntlNumberOptions.defineDigitRange(options, false, getMinimumFractionDigits(), getMaximumFractionDigits());
+        }
+        if ("false".equals(getUseGroupingMode())) {
+            options.createDataProperty(PropertyKey.USE_GROUPING, JSBoolean.FALSE);
+        } else {
+            options.createDataProperty(PropertyKey.USE_GROUPING, new JSString(getUseGroupingMode()));
+        }
+        options.createDataProperty(PropertyKey.NOTATION, new JSString(getNotation()));
+        if ("compact".equals(getNotation()) && getCompactDisplay() != null) {
+            options.createDataProperty(PropertyKey.COMPACT_DISPLAY, new JSString(getCompactDisplay()));
+        }
+        options.createDataProperty(PropertyKey.SIGN_DISPLAY, new JSString(getSignDisplay()));
+        options.createDataProperty(PropertyKey.ROUNDING_INCREMENT, JSNumber.of(getRoundingIncrement()));
+        options.createDataProperty(PropertyKey.ROUNDING_MODE, new JSString(getRoundingMode()));
+        options.createDataProperty(PropertyKey.ROUNDING_PRIORITY, new JSString(getRoundingPriority()));
+        options.createDataProperty(PropertyKey.TRAILING_ZERO_DISPLAY, new JSString(getTrailingZeroDisplay()));
+    }
+
     private String ensureIndianGrouping(String text, boolean enableGrouping, int minimumGroupingDigits) {
         if (!locale.toLanguageTag().startsWith("en-IN")) {
             return text;

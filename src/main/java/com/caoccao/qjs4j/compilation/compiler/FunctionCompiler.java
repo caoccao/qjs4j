@@ -25,8 +25,18 @@ import com.caoccao.qjs4j.vm.Opcode;
 import java.util.*;
 
 /** Compiles the shared function environment, parameter initialization, body and closure. */
-final class OrdinaryFunctionCompiler {
-    private OrdinaryFunctionCompiler() {
+final class FunctionCompiler {
+    private FunctionCompiler() {
+    }
+
+    /**
+     * Returns true when a strict-mode wrapper function can safely be used around a class body expression. Wrapper
+     * functions introduce a new function boundary, which breaks yield/await semantics, so they must only be used when
+     * the enclosing context is a plain (non-generator, non-async) sloppy-mode function.
+     */
+    private static boolean canUseStrictWrapper(CompilerContext compilerContext) {
+        return !compilerContext.strictMode && !compilerContext.isInGeneratorFunction
+                && !compilerContext.isInAsyncFunction;
     }
 
     static <T extends ASTNode & OrdinaryFunctionNode> JSBytecodeFunction compile(CompilerContext compilerContext,
@@ -38,13 +48,8 @@ final class OrdinaryFunctionCompiler {
 
         // Enter function scope and add parameters as locals
         functionContext.enterFunctionScope(node.isAsync(), node.isGenerator());
-        // Inherit class inner name so eval() inside nested functions can resolve it.
-        FunctionExpressionCompiler.inheritClassInnerNameCapture(compilerContext, functionContext);
-        Set<String> enclosingParameterScopeFunctionNames = FunctionExpressionCompiler
-                .inheritParameterScopeFunctionNameCapture(compilerContext, functionContext);
-        FunctionExpressionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
-                functionContext.mayContainDirectEval, node.getFunctionParams());
-
+        Set<String> enclosingParameterScopeFunctionNames = inheritFunctionCaptures(compilerContext, functionContext,
+                node.getFunctionParams());
         // Check for "use strict" directive early and update strict mode
         // This ensures nested functions inherit the correct strict mode
         if (node.getBody().hasUseStrictDirective()) {
@@ -152,16 +157,7 @@ final class OrdinaryFunctionCompiler {
         if (bodyScopeEnteredLocalIndex >= 0) {
             function.setOwnParameterScopeFunctionName(node.getId().getName(), bodyScopeEnteredLocalIndex);
         }
-        // Created inside enclosing default initializers: those captures are the bindings, and they
-        // are in scope for this function's whole lifetime, so they have no phase slot.
-        function.setInheritedParameterScopeFunctionNames(enclosingParameterScopeFunctionNames);
-
-        // Prototype chain will be initialized when the function is loaded
-        // during bytecode execution (see FCLOSURE opcode handler)
-
-        functionContext.captureResolver.initializeTemplate(function);
-        // Emit FCLOSURE opcode with function in constant pool
-        compilerContext.emitClosure(function);
+        publish(compilerContext, functionContext, function, enclosingParameterScopeFunctionNames);
         return function;
     }
 
@@ -199,6 +195,149 @@ final class OrdinaryFunctionCompiler {
             functionSource = funcSource.toString();
         }
         return functionSource;
+    }
+
+    /**
+     * Compile a class body expression ensuring it executes in strict mode. If the enclosing function is sloppy and not
+     * a generator/async, wraps the expression in a strict-mode wrapper function called inline. Otherwise, compiles
+     * inline with compile-time strict mode set.
+     */
+    static void emitStrictClassBodyExpression(CompilerContext compilerContext, Expression expression) {
+        if (canUseStrictWrapper(compilerContext)) {
+            emitStrictExpressionCall(compilerContext, expression);
+        } else {
+            compilerContext.pushState();
+            compilerContext.strictMode = true;
+            try {
+                compilerContext.compileExpression(expression);
+            } finally {
+                compilerContext.popState();
+            }
+        }
+    }
+
+    private static void emitStrictExpressionCall(CompilerContext compilerContext, Expression expression) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        CompilerContext wrapperContext = compilerContext.newNestedContext(true, compilerContext.privateSymbols);
+        inheritVisibleWithObjectBindings(compilerContext, wrapperContext);
+        wrapperContext.scopeManager.enterScope();
+        wrapperContext.inGlobalScope = false;
+
+        wrapperContext.compileExpression(expression);
+        wrapperContext.emitter.emitOpcode(Opcode.RETURN);
+
+        int localCount = wrapperContext.scopeManager.isEmpty()
+                ? wrapperContext.scopeManager.getMaxLocalCount()
+                : wrapperContext.scopeManager.currentScope().getLocalCount();
+        String[] localVarNames = wrapperContext.scopeManager.getLocalVarNames();
+        Bytecode bytecode = wrapperContext.emitter.build(localCount, localVarNames);
+
+        JSBytecodeFunction wrapperFunction = new JSBytecodeFunction(
+                compilerContext.requireRealm("A function", expression), bytecode, "", 0, JSValue.NO_ARGS, null, false,
+                false, false, false, true, null);
+        wrapperContext.captureResolver.initializeTemplate(wrapperFunction);
+
+        compilerContext.emitClosure(wrapperFunction);
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        emitter.emitIntOperand(Opcode.CALL, 0);
+    }
+
+    static void inheritClassInnerNameCapture(CompilerContext compilerContext, CompilerContext targetContext) {
+        String classInnerName = compilerContext.classInnerNameToCapture;
+        if (classInnerName != null) {
+            targetContext.classInnerNameToCapture = classInnerName;
+            targetContext.captureResolver.resolveCapturedBindingIndex(classInnerName);
+        }
+    }
+
+    static Set<String> inheritFunctionCaptures(CompilerContext parent, CompilerContext child, FunctionParams params) {
+        inheritClassInnerNameCapture(parent, child);
+        Set<String> parameterNames = inheritParameterScopeFunctionNameCapture(parent, child);
+        inheritVisibleLexicalCapturesForDirectEvalInBody(parent, child, child.mayContainDirectEval, params);
+        return parameterNames;
+    }
+
+    /**
+     * Carry the enclosing parameter environment's function-expression binding into a nested function, and on into
+     * anything nested inside that.
+     * <p>
+     * Compiled references need nothing: they resolve to the enclosing slot by index. A direct {@code eval} does,
+     * because it resolves by name on the frame it runs on — the closure's — and from there the enclosing function's
+     * slot is reachable only through a capture. The name is captured whether or not the closure mentions it, since
+     * whether it does is only knowable by reading a string at run time.
+     *
+     * @param targetContext
+     *            the nested function's compilation context
+     * @return the inherited bindings; empty when there are none
+     */
+    static Set<String> inheritParameterScopeFunctionNameCapture(CompilerContext compilerContext,
+            CompilerContext targetContext) {
+        Set<String> parameterScopeFunctionNames = compilerContext.parameterScopeFunctionNames;
+        if (!parameterScopeFunctionNames.isEmpty()) {
+            targetContext.parameterScopeFunctionNames = parameterScopeFunctionNames;
+            // Every one of them, not just the innermost: they are all still in scope here.
+            for (String parameterScopeFunctionName : parameterScopeFunctionNames) {
+                targetContext.captureResolver.resolveCapturedBindingIndex(parameterScopeFunctionName);
+            }
+        }
+        return parameterScopeFunctionNames;
+    }
+
+    /**
+     * Capture every binding the enclosing code can see, for a function that may contain a direct eval, in its own body
+     * or in a function nested in it: the eval can name any of them, read or write it, and only a captured binding is
+     * the enclosing one, live. The enclosing function's own captures are included, so a binding several functions out
+     * is captured through each one between.
+     * <p>
+     * Whether the function may contain an eval is decided from the function's whole extent, as
+     * {@link CompilerContext#newFunctionContext} decides it: a body's own location has no end.
+     */
+    static void inheritVisibleLexicalCapturesForDirectEvalInBody(CompilerContext compilerContext,
+            CompilerContext targetContext, boolean mayContainDirectEval, FunctionParams parameters) {
+        if (!mayContainDirectEval) {
+            return;
+        }
+        Set<String> visibleOuterBindingNames = new LinkedHashSet<>();
+        for (CompilerScope compilerScope : compilerContext.scopeManager) {
+            for (String localName : compilerScope.getLocals().keySet()) {
+                if (localName == null || localName.startsWith("#")) {
+                    continue;
+                }
+                visibleOuterBindingNames.add(localName);
+            }
+        }
+        String[] enclosingCaptures = compilerContext.captureResolver.getCapturedBindingNamesBySlot();
+        if (enclosingCaptures != null) {
+            for (String capturedName : enclosingCaptures) {
+                if (!capturedName.startsWith("#")) {
+                    visibleOuterBindingNames.add(capturedName);
+                }
+            }
+        }
+        for (String bindingName : visibleOuterBindingNames) {
+            // A parameter shadows the enclosing binding; it is declared after this runs, before any other local.
+            if (!parameters.bindsName(bindingName)) {
+                targetContext.captureResolver.resolveCapturedBindingIndex(bindingName);
+            }
+        }
+        // The with objects in scope too, which the eval resolves names on.
+        for (String withObjectName : compilerContext.withObjectManager
+                .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager)) {
+            targetContext.captureResolver.resolveCapturedBindingIndex(withObjectName);
+        }
+    }
+
+    static void inheritVisibleWithObjectBindings(CompilerContext compilerContext, CompilerContext functionContext) {
+        functionContext.withObjectManager.addInheritedBindingNames(compilerContext.withObjectManager
+                .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager));
+        functionContext.captureResolver.withLevel = functionContext.withObjectManager.getInheritedBindingNames().size();
+    }
+
+    static void publish(CompilerContext parent, CompilerContext child, JSBytecodeFunction function,
+            Set<String> inheritedParameterNames) {
+        function.setInheritedParameterScopeFunctionNames(inheritedParameterNames);
+        child.captureResolver.initializeTemplate(function);
+        parent.emitClosure(function);
     }
 
     /**

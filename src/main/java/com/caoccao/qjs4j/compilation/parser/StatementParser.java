@@ -612,7 +612,7 @@ final class StatementParser extends GrammarProduction {
         if (tokens.consumeIf(TokenType.CATCH)) {
             Pattern param = null;
             if (tokens.consumeIf(TokenType.LPAREN)) {
-                param = parserContext.patterns.parsePattern();
+                param = parserContext.objectAndArray.parsePattern();
                 Set<String> boundNames = new HashSet<>();
                 parserContext.declarations.collectPatternBoundNamesAndCheckDuplicates(param, boundNames);
                 if (parserContext.strictMode) {
@@ -686,7 +686,7 @@ final class StatementParser extends GrammarProduction {
             if (tokens.consumeIf(TokenType.COMMA)) {
             }
 
-            Pattern id = parserContext.patterns.parsePattern();
+            Pattern id = parserContext.objectAndArray.parsePattern();
             Set<String> declaredNames = new HashSet<>();
             if (kind != VariableKind.VAR) {
                 parserContext.declarations.collectPatternBoundNamesAndCheckDuplicates(id, declaredNames);

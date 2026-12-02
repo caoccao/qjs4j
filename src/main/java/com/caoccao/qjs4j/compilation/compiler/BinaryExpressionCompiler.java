@@ -74,7 +74,7 @@ final class BinaryExpressionCompiler {
             Expression right) {
         compilerContext.compileExpression(right);
 
-        MemberExpressionCompiler.emitPrivateSymbol(compilerContext, privateIdentifier);
+        MemberReferenceCompiler.emitPrivateSymbol(compilerContext, privateIdentifier);
         compilerContext.emitter.emitOpcode(Opcode.PRIVATE_IN);
     }
 

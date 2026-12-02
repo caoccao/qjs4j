@@ -48,26 +48,14 @@ public final class JSAggregateError extends JSError {
     }
 
     public static JSValue create(JSContext context, JSValue... args) {
-        String message = "";
-
-        // Step 3: If message is not undefined, CreateMethodProperty(O, "message", ToString(message))
-        if (args.length > 1 && !(args[1] instanceof JSUndefined)) {
-            message = JSTypeConversions.toJavaString(context, args[1]);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-
-        JSAggregateError jsAggregateError = context.createJSAggregateError(message);
-        if (args.length > 1 && !(args[1] instanceof JSUndefined)) {
-            JSError.defineEmptyMessage(jsAggregateError, message);
+        JSAggregateError jsAggregateError = createWithMessage(context, args, 1, JSContext::createJSAggregateError);
+        if (jsAggregateError == null) {
+            return JSUndefined.INSTANCE;
         }
 
         // Step 4: InstallErrorCause(O, options)
-        if (args.length > 2) {
-            if (!JSError.installErrorCause(context, jsAggregateError, args[2])) {
-                return JSUndefined.INSTANCE;
-            }
+        if (args.length > 2 && !JSError.installErrorCause(context, jsAggregateError, args[2])) {
+            return JSUndefined.INSTANCE;
         }
 
         // Step 5: Let errorsList be ? IterableToList(errors).
@@ -76,8 +64,8 @@ public final class JSAggregateError extends JSError {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        jsAggregateError.defineProperty(PropertyKey.ERRORS,
-                PropertyDescriptor.dataDescriptor(errorsList, PropertyDescriptor.DataState.ConfigurableWritable));
+        jsAggregateError.defineProperty(PropertyKey.ERRORS, errorsList,
+                PropertyDescriptor.DataState.ConfigurableWritable);
 
         JSError.captureStackTraceBelowNewTarget(context, jsAggregateError);
         return jsAggregateError;

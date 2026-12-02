@@ -94,10 +94,10 @@ public final class ShadowRealmPrototype {
             }
             String wrappedName = targetName instanceof JSString targetNameString ? targetNameString.value() : "";
 
-            wrappedFunction.defineProperty(PropertyKey.LENGTH, PropertyDescriptor
-                    .dataDescriptor(JSNumber.of(wrappedLength), PropertyDescriptor.DataState.Configurable));
-            wrappedFunction.defineProperty(PropertyKey.NAME, PropertyDescriptor
-                    .dataDescriptor(new JSString(wrappedName), PropertyDescriptor.DataState.Configurable));
+            wrappedFunction.defineProperty(PropertyKey.LENGTH, JSNumber.of(wrappedLength),
+                    PropertyDescriptor.DataState.Configurable);
+            wrappedFunction.defineProperty(PropertyKey.NAME, new JSString(wrappedName),
+                    PropertyDescriptor.DataState.Configurable);
         } catch (JSException e) {
             if (callerContext.hasPendingException()) {
                 throw e;

@@ -32,11 +32,12 @@ final class PatternCompiler {
         if (pattern instanceof Identifier id) {
             IdentifierPatternCompiler.compile(compilerContext, id);
         } else if (pattern instanceof ObjectPattern objPattern) {
-            ObjectPatternCompiler.compile(compilerContext, objPattern);
+            ObjectDestructuringCompiler.compile(compilerContext, objPattern);
         } else if (pattern instanceof ArrayPattern arrPattern) {
             ArrayDestructuringCompiler.compile(compilerContext, arrPattern);
         } else if (pattern instanceof AssignmentPattern assignPattern) {
-            AssignmentPatternCompiler.compile(compilerContext, assignPattern);
+            emitDefaultValue(compilerContext, assignPattern.getLeft(), assignPattern.getRight());
+            compilerContext.compilePattern(assignPattern.getLeft());
         } else if (pattern instanceof RestElement) {
             // RestElement should only appear inside ArrayPattern or ObjectPattern, shouldn't reach here
             throw new RuntimeException("RestElement can only appear inside ArrayPattern or ObjectPattern");
@@ -116,7 +117,8 @@ final class PatternCompiler {
     }
 
     /** Stack: value -> value, evaluating the initializer only for undefined. */
-    static void emitDefaultValue(CompilerContext compilerContext, String inferredName, Expression initializer) {
+    static void emitDefaultValue(CompilerContext compilerContext, Pattern target, Expression initializer) {
+        String inferredName = target instanceof Identifier identifier ? identifier.getName() : null;
         BytecodeEmitter emitter = compilerContext.emitter;
         emitter.emitOpcode(Opcode.DUP);
         emitter.emitOpcode(Opcode.IS_UNDEFINED);

@@ -50,4 +50,9 @@ final class LoopContext {
         this.continueTargetScopeDepth = continueTargetScopeDepth;
         this.label = label;
     }
+
+    void patchJumps(BytecodeEmitter emitter, int breakTarget, int continueTarget) {
+        emitter.patchJumps(breakPositions, breakTarget);
+        emitter.patchJumps(continuePositions, continueTarget);
+    }
 }

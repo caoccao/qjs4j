@@ -169,8 +169,8 @@ public final class IteratorPrototype {
         }
         // Only set own toStringTag if no shared prototype provides it
         if (toStringTag != null && iterProto == null) {
-            iteratorObject.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG, PropertyDescriptor
-                    .dataDescriptor(new JSString(toStringTag), PropertyDescriptor.DataState.Configurable));
+            iteratorObject.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG, new JSString(toStringTag),
+                    PropertyDescriptor.DataState.Configurable);
         }
         return iteratorObject;
     }

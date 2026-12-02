@@ -21,7 +21,7 @@ import com.caoccao.qjs4j.core.*;
 import java.util.Locale;
 
 /** An Intl object whose prototype getter creates one bound function per receiver. */
-abstract class IntlBoundFunctionObject extends IntlLocaleObject {
+abstract class IntlBoundFunctionObject extends IntlServiceObject {
     JSFunction boundFunction;
 
     IntlBoundFunctionObject(JSContext context, Locale locale) {

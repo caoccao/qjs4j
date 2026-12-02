@@ -216,7 +216,7 @@ final class FunctionParser extends GrammarProduction {
                 // Check for rest parameter (...args)
                 if (tokens.match(TokenType.ELLIPSIS)) {
                     SourceLocation location = tokens.consumeLocation(); // consume '...'
-                    Pattern restArg = parserContext.patterns.parsePattern();
+                    Pattern restArg = parserContext.objectAndArray.parsePattern();
                     restParameter = new RestParameter(restArg, location);
 
                     // Rest parameter must be last
@@ -229,7 +229,7 @@ final class FunctionParser extends GrammarProduction {
                 // Regular parameter or destructuring pattern
                 // Following QuickJS js_parse_function_decl2: accept identifiers,
                 // object patterns ({a, b}), and array patterns ([a, b])
-                params.add(parserContext.patterns.parsePattern());
+                params.add(parserContext.objectAndArray.parsePattern());
 
                 // Check for default value: param = defaultExpr
                 // Following QuickJS js_parse_function_decl2 pattern

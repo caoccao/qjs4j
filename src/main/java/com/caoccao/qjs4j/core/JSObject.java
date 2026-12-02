@@ -1266,12 +1266,7 @@ public non-sealed class JSObject implements JSValue {
         if (key == null || !key.isSymbol()) {
             return false;
         }
-        JSSymbol symbol = key.asSymbol();
-        if (symbol == null) {
-            return false;
-        }
-        String description = symbol.getDescription();
-        return description != null && description.startsWith("#");
+        return key.asSymbol().isPrivateName();
     }
 
     /**

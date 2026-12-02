@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
@@ -28,7 +29,7 @@ import java.util.Locale;
 /**
  * Intl.PluralRules instance object.
  */
-public final class JSIntlPluralRules extends IntlLocaleObject {
+public final class JSIntlPluralRules extends IntlServiceObject {
     public static final String NAME = "Intl.PluralRules";
     private final int maximumFractionDigits;
     private final Integer maximumSignificantDigits;
@@ -63,6 +64,24 @@ public final class JSIntlPluralRules extends IntlLocaleObject {
         }
         decimal = decimal.setScale(maximumFractionDigits, RoundingMode.HALF_UP).stripTrailingZeros();
         return decimal.setScale(Math.max(minimumFractionDigits, decimal.scale()));
+    }
+
+    @Override
+    void defineResolvedOptions(JSObject options) {
+        options.createDataProperty(PropertyKey.TYPE, new JSString(getType()));
+        options.createDataProperty(PropertyKey.NOTATION, new JSString(getNotation()));
+        options.createDataProperty(PropertyKey.MINIMUM_INTEGER_DIGITS, JSNumber.of(getMinimumIntegerDigits()));
+        if (getMinimumSignificantDigits() != null) {
+            IntlNumberOptions.defineDigitRange(options, true, getMinimumSignificantDigits(),
+                    getMaximumSignificantDigits());
+        } else {
+            IntlNumberOptions.defineDigitRange(options, false, getMinimumFractionDigits(), getMaximumFractionDigits());
+        }
+        JSArray categories = options.getContext().createJSArray();
+        for (String category : getPluralCategories()) {
+            categories.push(new JSString(category));
+        }
+        options.createDataProperty(PropertyKey.PLURAL_CATEGORIES, categories);
     }
 
     public int getMaximumFractionDigits() {

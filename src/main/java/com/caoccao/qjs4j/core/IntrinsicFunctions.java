@@ -110,6 +110,10 @@ enum IntrinsicFunctions {
         properties.method("toString", 0, BigIntPrototype::toString);
         properties.method(Method.VALUE_OF, BigIntPrototype::valueOf);
     }),
+    COLLATOR_PROTOTYPE(properties -> {
+        properties.getter("compare", JSIntlObject::collatorCompareGetter);
+        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::collatorResolvedOptions);
+    }),
     DATA_VIEW_ACCESSORS(properties -> {
         properties.getter("buffer", DataViewPrototype::getBuffer);
         properties.getter("byteLength", DataViewPrototype::getByteLength);
@@ -197,6 +201,10 @@ enum IntrinsicFunctions {
         properties.method("formatToParts", 1, JSIntlObject::dateTimeFormatFormatToParts);
         properties.method(Method.FORMAT_RANGE, JSIntlObject::dateTimeFormatFormatRange);
         properties.method(Method.FORMAT_RANGE_TO_PARTS, JSIntlObject::dateTimeFormatFormatRangeToParts);
+    }),
+    DISPLAY_NAMES_PROTOTYPE(properties -> {
+        properties.method("of", 1, JSIntlObject::displayNamesOf);
+        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::displayNamesResolvedOptions);
     }),
     DURATION_FORMAT_PROTOTYPE(properties -> {
         properties.method("format", 1, JSIntlObject::durationFormatFormat);
@@ -435,6 +443,10 @@ enum IntrinsicFunctions {
         properties.method("format", 2, JSIntlObject::relativeTimeFormatFormat);
         properties.method("formatToParts", 2, JSIntlObject::relativeTimeFormatFormatToParts);
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::relativeTimeFormatResolvedOptions);
+    }),
+    SEGMENTER_PROTOTYPE(properties -> {
+        properties.method("segment", 1, JSIntlObject::segmenterSegment);
+        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::segmenterResolvedOptions);
     }),
     SET_PROTOTYPE(properties -> {
         properties.method(Method.ADD, SetPrototype::add);

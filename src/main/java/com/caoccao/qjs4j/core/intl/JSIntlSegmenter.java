@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 
@@ -25,7 +26,7 @@ import java.util.Locale;
 /**
  * Intl.Segmenter instance object.
  */
-public final class JSIntlSegmenter extends IntlLocaleObject {
+public final class JSIntlSegmenter extends IntlServiceObject {
     public static final String NAME = "Intl.Segmenter";
     private final String granularity;
     private final JSObject segmentsPrototype;
@@ -50,6 +51,11 @@ public final class JSIntlSegmenter extends IntlLocaleObject {
             segments.setPrototype(segmentsPrototype);
         }
         return segments;
+    }
+
+    @Override
+    void defineResolvedOptions(JSObject options) {
+        options.createDataProperty(PropertyKey.GRANULARITY, new JSString(getGranularity()));
     }
 
     public String getGranularity() {

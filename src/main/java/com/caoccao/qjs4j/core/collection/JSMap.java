@@ -23,16 +23,14 @@ import java.util.*;
 /**
  * Represents a JavaScript Map object. Maps maintain insertion order and use SameValueZero equality for keys.
  */
-public final class JSMap extends JSObject {
+public final class JSMap extends JSKeyedCollection {
     public static final String NAME = "Map";
-    private final OrderedHashTable<JSValue> data;
 
     /**
      * Create an empty Map.
      */
     public JSMap(JSContext context) {
         super(context);
-        this.data = new OrderedHashTable<>();
     }
 
     public IterationCursor createIterationCursor() {
@@ -96,13 +94,6 @@ public final class JSMap extends JSObject {
     public IterationEntry nextIterationEntry(IterationCursor cursor) {
         var node = cursor.cursor.nextEntry();
         return node == null ? null : new IterationEntry(node.key().value(), node.value());
-    }
-
-    /**
-     * Get the number of entries in the Map.
-     */
-    public int size() {
-        return data.size();
     }
 
     @Override

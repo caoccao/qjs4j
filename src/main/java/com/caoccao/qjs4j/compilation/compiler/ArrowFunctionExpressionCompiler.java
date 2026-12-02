@@ -45,10 +45,6 @@ final class ArrowFunctionExpressionCompiler {
         // eval('arguments') should throw SyntaxError)
         functionContext.classFieldEvalContext = compilerContext.classFieldEvalContext
                 || compilerContext.inClassFieldInitializer;
-        // Inherit class inner name so eval() inside nested arrows can resolve it.
-        FunctionExpressionCompiler.inheritClassInnerNameCapture(compilerContext, functionContext);
-        Set<String> enclosingParameterScopeFunctionNames = FunctionExpressionCompiler
-                .inheritParameterScopeFunctionNameCapture(compilerContext, functionContext);
         // Arrow functions inherit arguments from enclosing non-arrow function.
         // If the parent is a regular function (not arrow, not global program), it has arguments binding.
         // If the parent is also an arrow, inherit whatever it has.
@@ -66,8 +62,8 @@ final class ArrowFunctionExpressionCompiler {
 
         boolean hasNonSimpleParameters = arrowExpr.getFunctionParams().hasNonSimpleParameters();
         // A direct eval in the body, a concise one included, can name any binding the arrow can see.
-        FunctionExpressionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
-                functionContext.mayContainDirectEval, arrowExpr.getFunctionParams());
+        Set<String> enclosingParameterScopeFunctionNames = FunctionCompiler.inheritFunctionCaptures(compilerContext,
+                functionContext, arrowExpr.getFunctionParams());
         boolean hasArgumentsParameterBinding = arrowExpr.getFunctionParams().bindsName(JSArguments.NAME);
         boolean hasDirectEvalVarArgumentsInDefaults = arrowExpr.getDefaults() != null && arrowExpr.getDefaults()
                 .stream().filter(Objects::nonNull).anyMatch(Expression::containsDirectEvalVarArguments);
@@ -90,71 +86,36 @@ final class ArrowFunctionExpressionCompiler {
 
         boolean enteredBodyScope = false;
         CompilerScope savedVarDeclarationScopeOverride = functionContext.varDeclarationScopeOverride;
-        int localCount;
-        String[] localVarNames;
-        {
-            // Compile function body
-            // Arrow functions can have expression body or block statement body
-            if (arrowExpr.getBody() instanceof BlockStatement block) {
-                if (needsSyntheticEvalArgumentsBinding) {
-                    functionContext.scopeManager.enterScope();
-                    enteredBodyScope = true;
-                    functionContext.varDeclarationScopeOverride = functionContext.scopeManager.currentScope();
-                }
-
-                try {
-                    FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block, arrowExpr.isAsync());
-                } finally {
-                    if (enteredBodyScope) {
-                        functionContext.varDeclarationScopeOverride = savedVarDeclarationScopeOverride;
-                    }
-                }
-            } else if (arrowExpr.getBody() instanceof Expression expr) {
-                // Expression body - implicitly returns the expression value
-                functionContext.compileExpression(expr);
-                FunctionBodyCompiler.ARROW.emitReturn(functionContext, arrowExpr.isAsync());
+        if (arrowExpr.getBody() instanceof BlockStatement block) {
+            if (needsSyntheticEvalArgumentsBinding) {
+                functionContext.scopeManager.enterScope();
+                enteredBodyScope = true;
+                functionContext.varDeclarationScopeOverride = functionContext.scopeManager.currentScope();
             }
 
-            localCount = functionContext.scopeManager.currentScope().getLocalCount();
-            localVarNames = functionContext.scopeManager.getLocalVarNames();
+            try {
+                FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block, arrowExpr.isAsync());
+            } finally {
+                if (enteredBodyScope) {
+                    functionContext.varDeclarationScopeOverride = savedVarDeclarationScopeOverride;
+                }
+            }
+        } else if (arrowExpr.getBody() instanceof Expression expr) {
+            // Expression body - implicitly returns the expression value
+            functionContext.compileExpression(expr);
+            FunctionBodyCompiler.ARROW.emitReturn(functionContext, arrowExpr.isAsync());
         }
+
+        Bytecode functionBytecode = functionContext.finishFunctionScope();
         if (enteredBodyScope) {
             functionContext.scopeManager.exitScope();
         }
-        functionContext.scopeManager.exitScope();
-
-        // Build the function bytecode
-        Bytecode functionBytecode = functionContext.emitter.build(localCount, localVarNames);
-
-        // Arrow functions are always anonymous
-        String functionName = "";
-
-        // Extract function source code from original source
-        String functionSource = compilerContext.extractSourceCode(arrowExpr.getLocation());
-
-        // Create JSBytecodeFunction
-        // Arrow functions cannot be constructors
-        int definedArgCount = arrowExpr.getFunctionParams().computeDefinedArgCount();
         JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.requireRealm("A function", arrowExpr),
-                functionBytecode, functionName, definedArgCount, JSValue.NO_ARGS, null, // prototype - arrow functions
-                                                                                        // don't have prototype
-                false, // isConstructor - arrow functions cannot be constructors
-                arrowExpr.isAsync(), false, // Arrow functions cannot be generators
-                true, // isArrow - this is an arrow function
-                functionContext.strictMode, // strict - inherit from enclosing scope
-                functionSource // source code for toString()
-        );
+                functionBytecode, "", arrowExpr.getFunctionParams().computeDefinedArgCount(), JSValue.NO_ARGS, null,
+                false, arrowExpr.isAsync(), false, true, functionContext.strictMode,
+                compilerContext.extractSourceCode(arrowExpr.getLocation()));
         function.setHasParameterExpressions(hasNonSimpleParameters);
         function.setHasArgumentsParameterBinding(hasArgumentsParameterBinding);
-        // Created inside enclosing default initializers, so the captured named-function-expression
-        // bindings are in scope for this arrow's whole lifetime.
-        function.setInheritedParameterScopeFunctionNames(enclosingParameterScopeFunctionNames);
-
-        // Prototype chain will be initialized when the function is loaded
-        // during bytecode execution (see FCLOSURE opcode handler)
-
-        functionContext.captureResolver.initializeTemplate(function);
-        // Emit FCLOSURE opcode with function in constant pool
-        compilerContext.emitClosure(function);
+        FunctionCompiler.publish(compilerContext, functionContext, function, enclosingParameterScopeFunctionNames);
     }
 }

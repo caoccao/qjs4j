@@ -104,8 +104,8 @@ final class ClassOpcodes {
                 methodFunction.setHomeObject(object);
             }
             PropertyKey methodKey = PropertyKey.fromString(methodName);
-            boolean defineSucceeded = object.defineProperty(methodKey,
-                    PropertyDescriptor.dataDescriptor(methodValue, PropertyDescriptor.DataState.ConfigurableWritable));
+            boolean defineSucceeded = object.defineProperty(methodKey, methodValue,
+                    PropertyDescriptor.DataState.ConfigurableWritable);
             if (!defineSucceeded) {
                 executionContext.raiseTypeError("Cannot redefine property: " + methodKey.toPropertyString());
                 return;
@@ -133,8 +133,7 @@ final class ClassOpcodes {
             JSValue propertyKeyValue = executionContext.virtualMachine.toPropertyKeyValue(propertyValue);
             PropertyKey key = PropertyKey.fromValue(executionContext.virtualMachine.context, propertyKeyValue);
             JSString computedName = executionContext.virtualMachine.getComputedNameString(propertyKeyValue);
-            boolean isPrivateSymbolKey = key != null && key.isSymbol() && key.asSymbol().getDescription() != null
-                    && key.asSymbol().getDescription().startsWith("#");
+            boolean isPrivateSymbolKey = key != null && key.isSymbol() && key.asSymbol().isPrivateName();
             boolean isProxyPrivateTarget = isPrivateSymbolKey && object instanceof JSProxy;
             if (methodValue instanceof JSFunction methodFunction) {
                 JSObject homeObject = object;

@@ -579,6 +579,9 @@ public final class VirtualMachine {
                 JSObject homeObject = currentFrame.getFunction().getHomeObject();
                 return homeObject != null ? homeObject : JSUndefined.INSTANCE;
 
+            case BytecodeOperands.SPECIAL_OBJECT_NULL_PROTOTYPE :
+                return new JSObject(context);
+
             case BytecodeOperands.SPECIAL_OBJECT_VAR_OBJECT :
                 // Only direct eval code asks for it, for the functions whose var bindings a catch parameter hides.
                 return currentFrame.getFunction().getEvalEnvironment().getVariableObject(context);
@@ -1527,7 +1530,7 @@ public final class VirtualMachine {
 
     private static JSString symbolName(JSSymbol symbol) {
         String description = symbol == null ? null : symbol.getDescription();
-        if (description != null && description.startsWith("#")) {
+        if (symbol != null && symbol.isPrivateName()) {
             return new JSString(description);
         }
         if (description == null) {

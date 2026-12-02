@@ -182,6 +182,17 @@ public class DestructuringAssignmentTest extends BaseJavetTest {
     }
 
     @Test
+    public void testComputedBindingKeyIsReusedForRest() {
+        assertStringWithJavet("""
+                const key = Symbol('key');
+                let calls = 0;
+                const name = { [Symbol.toPrimitive]() { calls++; return key; } };
+                const { [name]: value, ...rest } = { [key]: 42, other: 7 };
+                JSON.stringify([calls, value, Reflect.ownKeys(rest), rest.other]);
+                """);
+    }
+
+    @Test
     public void testNestedArrayDestructuringAssignment() {
         assertIntegerWithJavet("""
                 var a, b, c;
@@ -330,6 +341,19 @@ public class DestructuringAssignmentTest extends BaseJavetTest {
     }
 
     @Test
+    public void testRestExclusionsAreOwnKeys() {
+        assertStringWithJavet("""
+                const key = Symbol('#key');
+                const source = { ['__proto__']: 1, [key]: 2, other: 3 };
+                const { ['__proto__']: proto, [key]: first, [key]: again, ...bound } = source;
+                let assigned;
+                ({ ['__proto__']: assigned, ...assigned } = source);
+                JSON.stringify([proto, first, again, Reflect.ownKeys(bound), Object.hasOwn(assigned, '__proto__'),
+                  assigned[key]]);
+                """);
+    }
+
+    @Test
     public void testShorthandObjectProperty() {
         assertIntegerWithJavet("""
                 var x = 42;
@@ -368,4 +392,5 @@ public class DestructuringAssignmentTest extends BaseJavetTest {
                 ({x} = {x: 42});
                 x""");
     }
+
 }

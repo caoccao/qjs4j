@@ -69,6 +69,8 @@ public final class BytecodeOperands {
      * {@code SPECIAL_OBJECT}: {@code new.target}.
      */
     public static final int SPECIAL_OBJECT_NEW_TARGET = 3;
+    /** A null-prototype object for the key set used by object rest. */
+    public static final int SPECIAL_OBJECT_NULL_PROTOTYPE = 7;
     /**
      * {@code SPECIAL_OBJECT}: the running function itself.
      */
@@ -77,6 +79,7 @@ public final class BytecodeOperands {
      * {@code SPECIAL_OBJECT}: the variable object of a sloppy direct eval.
      */
     public static final int SPECIAL_OBJECT_VAR_OBJECT = 5;
+
     /**
      * {@code THROW_ERROR}: {@code TypeError: Assignment to constant variable.} (QuickJS {@code JS_THROW_VAR_RO}).
      */

@@ -214,16 +214,9 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
 
     static JSValue createNativeError(JSContext context, JSValue[] args, BiFunction<JSContext, String, JSError> factory,
             String prototypeToRefresh) {
-        String message = "";
-        if (args.length > 0 && !args[0].isUndefined()) {
-            message = JSTypeConversions.toJavaString(context, args[0]);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-        JSError jsError = factory.apply(context, message);
-        if (args.length > 0 && !args[0].isUndefined()) {
-            defineEmptyMessage(jsError, message);
+        JSError jsError = createWithMessage(context, args, 0, factory);
+        if (jsError == null) {
+            return JSUndefined.INSTANCE;
         }
         if (prototypeToRefresh != null) {
             context.transferPrototype(jsError, prototypeToRefresh);
@@ -275,21 +268,19 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         return errorConstructor;
     }
 
-    /**
-     * Give an error constructed with an empty message its own {@code message} property, as the constructors do for any
-     * message argument that is not {@code undefined}. The constructor defines the property only for a non-empty text,
-     * so {@code new Error("")} used to inherit {@code message} from the prototype.
-     *
-     * @param error
-     *            the error just constructed
-     * @param message
-     *            the message text
-     */
-    static void defineEmptyMessage(JSError error, String message) {
-        if (message.isEmpty()) {
-            error.defineProperty(PropertyKey.MESSAGE, PropertyDescriptor.dataDescriptor(new JSString(message),
-                    PropertyDescriptor.DataState.ConfigurableWritable));
+    /** Preserve the distinction between an omitted message and an own empty-string message. */
+    static <T extends JSError> T createWithMessage(JSContext context, JSValue[] args, int index,
+            BiFunction<JSContext, String, T> factory) {
+        String message = readMessage(context, args, index);
+        if (context.hasPendingException()) {
+            return null;
         }
+        T error = factory.apply(context, message == null ? "" : message);
+        if (message != null && message.isEmpty()) {
+            error.defineProperty(PropertyKey.MESSAGE, JSString.EMPTY,
+                    PropertyDescriptor.DataState.ConfigurableWritable);
+        }
+        return error;
     }
 
     /**
@@ -349,8 +340,7 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
                 if (context.hasPendingException()) {
                     return false;
                 }
-                obj.defineProperty(PropertyKey.CAUSE,
-                        PropertyDescriptor.dataDescriptor(cause, PropertyDescriptor.DataState.ConfigurableWritable));
+                obj.defineProperty(PropertyKey.CAUSE, cause, PropertyDescriptor.DataState.ConfigurableWritable);
             }
         }
         return true;
@@ -374,5 +364,10 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         errorPrototype.defineProperty(PropertyKey.MESSAGE, JSString.EMPTY,
                 PropertyDescriptor.DataState.ConfigurableWritable);
         return errorPrototype;
+    }
+
+    static String readMessage(JSContext context, JSValue[] args, int index) {
+        JSValue value = JSValue.argumentOrUndefined(args, index);
+        return value instanceof JSUndefined ? null : JSTypeConversions.toJavaString(context, value);
     }
 }

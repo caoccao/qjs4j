@@ -71,32 +71,7 @@ public final class MapPrototype {
             return context.throwTypeError("Map.prototype.forEach called on non-Map");
         }
 
-        if (args.length == 0 || !JSTypeChecking.isCallable(args[0])) {
-            return context.throwTypeError("Map.prototype.forEach requires a function");
-        }
-        JSValue callback = args[0];
-
-        JSValue callbackThisArg = JSValue.argumentOrUndefined(args, 1);
-
-        JSMap.IterationCursor cursor = map.createIterationCursor();
-        while (true) {
-            context.checkExecutionInterrupt();
-            JSMap.IterationEntry entry = map.nextIterationEntry(cursor);
-            if (entry == null) {
-                break;
-            }
-            JSValue key = entry.key();
-            JSValue value = entry.value();
-
-            // Call callback with (value, key, map)
-            JSValue[] callbackArgs = new JSValue[]{value, key, map};
-            JSCall.call(context, callback, callbackThisArg, callbackArgs);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-
-        return JSUndefined.INSTANCE;
+        return map.forEach(context, args);
     }
 
     /**

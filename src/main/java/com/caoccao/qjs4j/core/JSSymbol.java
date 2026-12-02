@@ -47,6 +47,7 @@ public final class JSSymbol implements JSValue {
     private static final int WELL_KNOWN_ID_START = 1000;
     private final String description;
     private final int id;
+    private final boolean privateName;
     private final boolean registered;
     /**
      * {@code WeakMap}/{@code WeakSet} entries naming this symbol as their key. Unregistered symbols became legal
@@ -62,6 +63,11 @@ public final class JSSymbol implements JSValue {
     }
 
     public JSSymbol(String description, boolean registered) {
+        this(description, registered, false);
+    }
+
+    private JSSymbol(String description, boolean registered, boolean privateName) {
+        this.privateName = privateName;
         this.id = nextId.getAndIncrement();
         this.description = description;
         this.registered = registered;
@@ -69,10 +75,16 @@ public final class JSSymbol implements JSValue {
     }
 
     private JSSymbol(String description, int id) {
+        this.privateName = false;
         this.id = id;
         this.description = description;
         this.registered = false;
         this.wellKnown = true;
+    }
+
+    /** Create a fresh key for a new evaluation of the same class definition. */
+    public JSSymbol freshClassKey() {
+        return new JSSymbol(description, false, privateName);
     }
 
     public String getDescription() {
@@ -81,6 +93,10 @@ public final class JSSymbol implements JSValue {
 
     public int getId() {
         return id;
+    }
+
+    public boolean isPrivateName() {
+        return privateName;
     }
 
     public boolean isRegistered() {
@@ -154,5 +170,10 @@ public final class JSSymbol implements JSValue {
             case "asyncDispose" -> ASYNC_DISPOSE;
             default -> null;
         };
+    }
+
+    /** A class private name has its own identity, even when a public symbol has the same description. */
+    public static JSSymbol privateName(String description) {
+        return new JSSymbol(description, false, true);
     }
 }
