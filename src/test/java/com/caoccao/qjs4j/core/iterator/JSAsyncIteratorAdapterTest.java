@@ -74,14 +74,6 @@ public class JSAsyncIteratorAdapterTest extends BaseTest {
     }
 
     @Test
-    public void testANextThatIsNotCallableEndsTheStepOfAnEngineHelper() {
-        // JSIteratorHelper.iteratorNext reads next on every step and stops when it is not callable.
-        JSObject iterator = (JSObject) context.eval("({ next: 1 })");
-        assertThat(JSIteratorHelper.iteratorNext(iterator, context)).isNull();
-        assertThat(JSAsyncIterator.isAsyncIterable(JSNumber.of(1))).isFalse();
-    }
-
-    @Test
     public void testCallableProxiesAndThenablesAreFollowed() {
         assertThat(JSAsyncIterator.isAsyncIterable(
                 context.eval("({ [Symbol.asyncIterator]: new Proxy(function () { return this; }, {}) })"))).isTrue();
@@ -89,6 +81,7 @@ public class JSAsyncIteratorAdapterTest extends BaseTest {
                 .isAsyncIterable(context.eval("({ [Symbol.iterator]: new Proxy(function () { return this; }, {}) })")))
                 .isTrue();
         assertThat(JSAsyncIterator.isAsyncIterable(context.createJSObject())).isFalse();
+        assertThat(JSAsyncIterator.isAsyncIterable(JSNumber.of(1))).isFalse();
         assertThat(collect(context.eval("""
                 ({ [Symbol.asyncIterator]: new Proxy(function () {
                   let n = 0;

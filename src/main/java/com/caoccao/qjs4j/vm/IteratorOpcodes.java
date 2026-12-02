@@ -42,7 +42,8 @@ final class IteratorOpcodes {
             JSValue enumerableObject) {
         try {
             JSContext context = executionContext.virtualMachine.context;
-            JSValue iterator = JSIteratorHelper.getIterator(context, enumerableObject);
+            // A string is spread by String.prototype[Symbol.iterator], and each step calls the next read here once.
+            JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, enumerableObject);
             if (executionContext.capturePendingException()) {
                 return null;
             }
@@ -52,29 +53,19 @@ final class IteratorOpcodes {
                 return null;
             }
 
-            while (true) {
-                JSObject resultObject = JSIteratorHelper.iteratorNext(iterator, context);
-                if (executionContext.capturePendingException()) {
-                    return null;
+            JSValue value;
+            while ((value = iterator.stepValue(context)) != null) {
+                // The array being built is not yet visible to script, so an append is a dense-storage write.
+                if (!array.setDenseElement(position, value)) {
+                    array.set(position, value);
+                    if (executionContext.capturePendingException()) {
+                        return null;
+                    }
                 }
-                if (resultObject == null) {
-                    break;
-                }
-                JSValue doneValue = resultObject.get(PropertyKey.DONE);
-                if (executionContext.capturePendingException()) {
-                    return null;
-                }
-                if (JSTypeConversions.toBoolean(doneValue) == JSBoolean.TRUE) {
-                    break;
-                }
-                JSValue value = resultObject.get(PropertyKey.VALUE);
-                if (executionContext.capturePendingException()) {
-                    return null;
-                }
-                array.set(position++, value);
-                if (executionContext.capturePendingException()) {
-                    return null;
-                }
+                position++;
+            }
+            if (executionContext.capturePendingException()) {
+                return null;
             }
         } catch (JSVirtualMachineException e) {
             executionContext.virtualMachine.captureVMException(e);

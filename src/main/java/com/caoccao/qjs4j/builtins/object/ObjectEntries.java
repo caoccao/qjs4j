@@ -139,14 +139,13 @@ final class ObjectEntries {
     }
 
     static JSValue collect(JSContext context, JSValue items, JSValue callback) {
-        // IteratorStep and IteratorValue propagate errors before the per-element close boundary.
-        JSValue iterator = JSIteratorHelper.getIterator(context, items);
-        if (iterator == null) {
-            if (!context.hasPendingException()) {
-                return context.throwTypeError("object is not iterable");
-            }
-            return JSUndefined.INSTANCE;
+        JSIteratorHelper.IteratorRecord iteratorRecord = JSIteratorHelper.getIterator(context, items);
+        if (iteratorRecord == null) {
+            return context.hasPendingException()
+                    ? JSUndefined.INSTANCE
+                    : JSIteratorHelper.throwNotIterable(context, items);
         }
+        JSObject iterator = iteratorRecord.iterator();
 
         JSObject result;
         if (callback == null) {
@@ -158,25 +157,13 @@ final class ObjectEntries {
 
         long index = 0;
         while (true) {
-            JSObject iterResult = JSIteratorHelper.iteratorNext(iterator, context);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (iterResult == null) {
-                return context.throwTypeError("Iterator result is not an object");
-            }
-
-            JSValue doneValue = iterResult.get(PropertyKey.DONE);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (JSTypeConversions.toBoolean(doneValue) == JSBoolean.TRUE) {
+            // IteratorStepValue propagates its errors before the per-element close boundary.
+            JSValue element = iteratorRecord.stepValue(context);
+            if (element == null) {
+                if (context.hasPendingException()) {
+                    return JSUndefined.INSTANCE;
+                }
                 break;
-            }
-
-            JSValue element = iterResult.get(PropertyKey.VALUE);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
             }
 
             boolean added = callback == null

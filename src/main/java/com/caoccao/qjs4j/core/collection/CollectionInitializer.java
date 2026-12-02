@@ -65,34 +65,21 @@ final class CollectionInitializer {
             return context.throwTypeError("set/add is not a function");
         }
 
-        JSIteratorHelper.IteratorRecord iteratorRecord = JSIteratorHelper.getIteratorRecord(context, args[0]);
+        JSIteratorHelper.IteratorRecord iteratorRecord = JSIteratorHelper.getIterator(context, args[0]);
         if (context.hasPendingException()) {
             return returnAbruptResult(context, collection);
         }
         if (iteratorRecord == null) {
-            return context.throwTypeError("Object is not iterable");
+            JSIteratorHelper.throwNotIterable(context, args[0]);
+            return returnAbruptResult(context, collection);
         }
         JSObject iterator = iteratorRecord.iterator();
 
         while (true) {
-            JSValue result = JSCall.call(context, iteratorRecord.nextMethod(), iterator);
+            JSValue item = iteratorRecord.stepValue(context);
             // Failures from advancing the iterator do not close it.
-            if (context.hasPendingException()) {
-                return returnAbruptResult(context, collection);
-            }
-            if (!(result instanceof JSObject nextResult)) {
-                return context.throwTypeError("Iterator result must be an object");
-            }
-            JSValue done = nextResult.get(PropertyKey.DONE);
-            if (context.hasPendingException()) {
-                return returnAbruptResult(context, collection);
-            }
-            if (JSTypeConversions.toBoolean(done).isBooleanTrue()) {
-                return collection;
-            }
-            JSValue item = nextResult.get(PropertyKey.VALUE);
-            if (context.hasPendingException()) {
-                return returnAbruptResult(context, collection);
+            if (item == null) {
+                return context.hasPendingException() ? returnAbruptResult(context, collection) : collection;
             }
 
             JSValue[] adderArgs;

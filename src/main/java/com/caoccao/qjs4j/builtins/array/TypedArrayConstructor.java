@@ -54,40 +54,18 @@ public final class TypedArrayConstructor {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
 
-        JSValue iteratorFunction = ArrayFrom.iteratorMethod(context, itemsObject, PropertyKey.SYMBOL_ITERATOR,
-                itemsObject, "value is not iterable");
+        JSValue iteratorFunction = ArrayFrom.iteratorMethod(context, itemsObject, PropertyKey.SYMBOL_ITERATOR, items,
+                "%TypedArray%.from requires that the property of the first argument, "
+                        + "items[Symbol.iterator], when exists, be a function");
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
         if (iteratorFunction != null) {
-            JSValue iterator = JSCall.call(context, iteratorFunction, items);
-            if (context.hasPendingException()) {
+            JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIteratorFromMethod(context, items,
+                    iteratorFunction);
+            JSArray iterableValues = iterator == null ? null : iterator.toList(context);
+            if (iterableValues == null) {
                 return context.getPendingException();
-            }
-            if (!(iterator instanceof JSObject iteratorObject)) {
-                return context.throwTypeError("Result of the Symbol.iterator method is not an object");
-            }
-            JSArray iterableValues = context.createJSArray();
-            while (true) {
-                JSObject iterResult = JSIteratorHelper.iteratorNext(iteratorObject, context);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
-                }
-                if (iterResult == null) {
-                    break;
-                }
-                JSValue doneValue = iterResult.get(PropertyKey.DONE);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
-                }
-                if (JSTypeConversions.toBoolean(doneValue) == JSBoolean.TRUE) {
-                    break;
-                }
-                JSValue value = iterResult.get(PropertyKey.VALUE);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
-                }
-                iterableValues.push(value);
             }
             source = iterableValues;
             itemsLength = iterableValues.getLength();

@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.core.buffer;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
-import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 import java.util.List;
 import com.caoccao.qjs4j.utils.Float16;
@@ -117,12 +115,6 @@ public enum TypedArrayKind {
         }
         if (source instanceof JSNumber) {
             return allocate(context, JSTypedArray.toTypedArrayIndex(context, source, bytesPerElement));
-        }
-        if (source instanceof JSIterator iterator) {
-            source = JSIteratorHelper.toArray(context, iterator);
-            if (context.hasPendingException()) {
-                return null;
-            }
         }
         long count;
         if (source instanceof JSTypedArray array) {

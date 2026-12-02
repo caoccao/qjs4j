@@ -41,13 +41,13 @@ public class MapPrototypeTest extends BaseJavetTest {
 
     private void assertStringIterator(JSNativeCallback method, String first, String second) {
         JSIterator iterator = callBuiltin(method, newStringMap()).asIterator().orElseThrow();
-        JSArray values = JSIteratorHelper.toArray(context, iterator);
+        JSArray values = JSIteratorHelper.iterableToList(context, iterator);
         assertThat(values.getLength()).isEqualTo(2);
         assertStringValue(values.get(0), first);
         assertStringValue(values.get(1), second);
 
         JSIterator empty = callBuiltin(method, new JSMap(context)).asIterator().orElseThrow();
-        assertThat(JSIteratorHelper.toArray(context, empty).getLength()).isZero();
+        assertThat(JSIteratorHelper.iterableToList(context, empty).getLength()).isZero();
         assertPendingTypeError(callBuiltin(method, "not map"));
     }
 

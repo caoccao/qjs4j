@@ -412,6 +412,17 @@ var benchGlobal = 0;
     };
   });
 
+  define('Objects', 'Object.fromEntries', 'Object.fromEntries(entries) — 8 entries', () => {
+    const entries = range(8).map((i) => ['k' + i, i]);
+    return (n) => {
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        s += Object.fromEntries(entries).k7;
+      }
+      return s;
+    };
+  });
+
   define('Objects', 'Proxy get trap', 'proxy.x', () => {
     const proxies = range(4).map(
       (i) =>
@@ -689,6 +700,17 @@ var benchGlobal = 0;
     };
   });
 
+  define('Strings', 'Spread into characters', '[...s] — 16 characters', () => {
+    const words = range(8).map((i) => text(16 + i).slice(i));
+    return (n) => {
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        s += [...words[i & 7]].length;
+      }
+      return s;
+    };
+  });
+
   // ---- Regular expressions
 
   define('RegExp', 'test', '/^[a-z]+\\d+$/.test(id)', () => {
@@ -864,6 +886,40 @@ var benchGlobal = 0;
         for (const [k, v] of map) {
           s = (s + k + v) | 0;
         }
+      }
+      return s;
+    };
+  });
+
+  define('Collections', 'Set from an array', 'new Set(a) — 1,000 elements', () => {
+    const array = range(1000);
+    return (n) => {
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        s += new Set(array).size;
+      }
+      return s;
+    };
+  });
+
+  define('Collections', 'Spread a Set', '[...set] — 1,000 values', () => {
+    const set = new Set(range(1000));
+    return (n) => {
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        s += [...set].length;
+      }
+      return s;
+    };
+  });
+
+  define('Collections', 'Map.groupBy', 'Map.groupBy(a, f) — 1,000 elements', () => {
+    const array = range(1000);
+    const key = (v) => v & 7;
+    return (n) => {
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        s += Map.groupBy(array, key).get(3).length;
       }
       return s;
     };

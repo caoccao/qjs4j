@@ -83,6 +83,8 @@ final class RealmIntrinsics {
     private Locale defaultLocaleCompareCollatorLocale;
     // Generator prototype chain (not exposed in global scope)
     private JSObject generatorFunctionPrototype;
+    /** {@code %GeneratorPrototype%.next}, or null before the realm is initialized. */
+    private JSValue generatorNextIntrinsic;
     /**
      * The realm's global constructors and namespace objects ({@code %Array%}, {@code %JSON%}, ...) by global name, as
      * the global object held them when the realm finished initializing. Empty until then.
@@ -408,6 +410,10 @@ final class RealmIntrinsics {
         return throwTypeErrorIntrinsic;
     }
 
+    boolean isGeneratorNextIntrinsic(JSValue function) {
+        return function != null && function == generatorNextIntrinsic;
+    }
+
     /**
      * Whether a function is the intrinsic {@code next} for iterators of the given kind.
      */
@@ -418,6 +424,10 @@ final class RealmIntrinsics {
             }
         }
         return false;
+    }
+
+    void registerGeneratorNextIntrinsic(JSValue nextFunction) {
+        generatorNextIntrinsic = nextFunction;
     }
 
     void registerIteratorNextIntrinsic(String toStringTag, JSValue nextFunction) {
@@ -443,6 +453,7 @@ final class RealmIntrinsics {
         numberPrototype = null;
         stringPrototype = null;
         symbolPrototype = null;
+        generatorNextIntrinsic = null;
         iteratorNextIntrinsics.clear();
         iteratorNextIntrinsicTags.clear();
         iteratorPrototypes.clear();

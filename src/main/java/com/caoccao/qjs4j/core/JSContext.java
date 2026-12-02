@@ -1417,6 +1417,18 @@ public final class JSContext implements AutoCloseable {
         return evaluatingImportedModule;
     }
 
+    /**
+     * Whether a function is this realm's intrinsic {@code %GeneratorPrototype%.next}, which steps a generator with
+     * {@code undefined} as the value sent in.
+     *
+     * @param function
+     *            a value read as an iterator's next method
+     * @return true when the function is the intrinsic
+     */
+    public boolean isGeneratorNextIntrinsic(JSValue function) {
+        return realmIntrinsics.isGeneratorNextIntrinsic(function);
+    }
+
     public boolean isGlobalLexicalBindingInitialized(String name) {
         return globalLexicalScope.isBindingInitialized(name);
     }
@@ -1659,6 +1671,10 @@ public final class JSContext implements AutoCloseable {
 
     public void registerFinalizationRegistry(JSFinalizationRegistry registry) {
         finalizationRegistries.add(registry);
+    }
+
+    void registerGeneratorNextIntrinsic(JSValue nextFunction) {
+        realmIntrinsics.registerGeneratorNextIntrinsic(nextFunction);
     }
 
     void registerIteratorNextIntrinsic(String toStringTag, JSValue nextFunction) {

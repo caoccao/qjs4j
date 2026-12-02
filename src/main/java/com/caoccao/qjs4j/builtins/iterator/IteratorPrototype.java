@@ -333,10 +333,22 @@ public final class IteratorPrototype {
     }
 
     private static long getArrayLikeLength(JSContext context, JSObject arrayLike) {
+        // An array's length is an own data property that no script can turn into an accessor.
+        if (arrayLike instanceof JSArray array) {
+            return array.getLength();
+        }
         return JSTypeConversions.toLength(context, arrayLike.get(PropertyKey.LENGTH));
     }
 
     private static JSValue getArrayLikeValue(JSContext context, JSObject arrayLike, long index) {
+        // A plain element in dense storage reads the same as [[Get]] without building a key; a hole, an accessor or
+        // an element kept in the shape takes the ordinary path.
+        if (arrayLike instanceof JSArray array && index <= Integer.MAX_VALUE) {
+            JSValue element = array.getDenseElement((int) index);
+            if (element != null) {
+                return element;
+            }
+        }
         return arrayLike.get(PropertyKey.fromIndexString(index));
     }
 

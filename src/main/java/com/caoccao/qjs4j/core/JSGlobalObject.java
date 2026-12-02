@@ -558,6 +558,7 @@ public final class JSGlobalObject {
         // Generator.prototype methods: writable+configurable (not enumerable)
         // Matches QuickJS js_generator_proto_funcs using JS_ITERATOR_NEXT_DEF
         IntrinsicFunctions.GENERATOR_PROTOTYPE.install(generatorPrototype);
+        context.registerGeneratorNextIntrinsic(generatorPrototype.get(PropertyKey.NEXT));
 
         // Symbol.toStringTag = "Generator" (configurable only)
         // Matches QuickJS JS_PROP_STRING_DEF("[Symbol.toStringTag]", "Generator", JS_PROP_CONFIGURABLE)
