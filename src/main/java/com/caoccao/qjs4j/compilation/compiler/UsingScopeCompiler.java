@@ -17,12 +17,20 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.disposable.JSAsyncDisposableStack;
-import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
-import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
 
-/** Emits resource registration and disposal on normal and abrupt scope exits. */
+import java.util.List;
+
+/**
+ * Emits resource registration and disposal on normal and abrupt scope exits.
+ * <p>
+ * A scope's resources are registered with a dispose capability its code creates with {@code SPECIAL_OBJECT} and keeps
+ * in a local, and its exits call the capability's methods, which live on a prototype no script can reach: nothing is
+ * looked up by a global name, so a script that replaces {@code DisposableStack} or {@code SuppressedError} does not
+ * change what a {@code using} declaration does. See {@link JSDisposeCapability}.
+ */
 final class UsingScopeCompiler {
     private UsingScopeCompiler() {
     }
@@ -36,9 +44,8 @@ final class UsingScopeCompiler {
         return handler;
     }
 
-    static void emitCreateStack(BytecodeEmitter emitter, int local, boolean async) {
-        emitter.emitOpcodeAtom(Opcode.GET_VAR, async ? JSAsyncDisposableStack.NAME : JSDisposableStack.NAME);
-        emitter.emitIntOperand(Opcode.CALL_CONSTRUCTOR, 0);
+    static void emitCreateStack(BytecodeEmitter emitter, int local) {
+        emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_DISPOSE_CAPABILITY);
         emitter.emitPutLocal(local);
     }
 
@@ -46,28 +53,70 @@ final class UsingScopeCompiler {
         emitScopeUsingDisposal(compilerContext, compilerContext.scopeManager.currentScope());
     }
 
-    private static void emitDisposeCall(BytecodeEmitter emitter, CompilerScope scope, int stackLocal, int errorLocal) {
-        boolean async = scope.isUsingStackAsync();
-        emitter.emitLocalMethodCall(stackLocal, async ? "disposeAsync" : "dispose", errorLocal);
-        if (async) {
-            emitter.emitOpcode(Opcode.AWAIT);
+    /**
+     * Dispose a scope's resources, passing the error of a throw completion if there is one. The call throws the
+     * completion's error. Stack: unchanged.
+     * <p>
+     * A scope with an {@code await using} declaration disposes in steps, awaiting between them; each await is one
+     * DisposeResources makes, so the scope takes as many jobs to leave as in V8:
+     *
+     * <pre>
+     * value = capability.disposeAsync(error?)       // throws the completion's error once done
+     * while (value !== capability) {
+     *     try { await value; } catch (rejection) { value = capability.disposeAsync(rejection); continue; }
+     *     value = capability.disposeAsync();
+     * }
+     * </pre>
+     */
+    private static void emitDisposeCall(CompilerContext compilerContext, CompilerScope scope, int stackLocal,
+            int errorLocal) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        if (!scope.isUsingStackAsync()) {
+            emitter.emitLocalMethodCall(stackLocal, JSDisposeCapability.DISPOSE_METHOD, errorLocal);
+            emitter.emitOpcode(Opcode.DROP);
+            return;
         }
+        // Stack: value
+        emitter.emitLocalMethodCall(stackLocal, JSDisposeCapability.DISPOSE_ASYNC_METHOD, errorLocal);
+        int check = emitter.currentOffset();
+        emitter.emitOpcode(Opcode.DUP);
+        emitter.emitGetLocal(stackLocal);
+        emitter.emitOpcode(Opcode.STRICT_EQ);
+        int done = emitter.emitJump(Opcode.IF_TRUE);
+        // Stack: value -> value catch -> catch value -> catch result -> result -> (empty)
+        int rejected = emitter.emitJump(Opcode.CATCH);
+        emitter.emitOpcode(Opcode.SWAP);
+        emitter.emitOpcode(Opcode.AWAIT);
+        emitter.emitOpcode(Opcode.NIP_CATCH);
+        emitter.emitOpcode(Opcode.DROP);
+        emitter.emitLocalMethodCall(stackLocal, JSDisposeCapability.DISPOSE_ASYNC_METHOD, -1);
+        emitter.emitGoto(check);
+        // Stack: rejection -> (empty) -> value
+        emitter.patchJumpToHere(rejected);
+        int rejection = compilerContext.storeTemporary("#using_rejection_");
+        emitter.emitLocalMethodCall(stackLocal, JSDisposeCapability.DISPOSE_ASYNC_METHOD, rejection);
+        emitter.emitGoto(check);
+        // Stack: value -> (empty)
+        emitter.patchJumpToHere(done);
         emitter.emitOpcode(Opcode.DROP);
     }
 
-    static void emitRegisterResource(CompilerContext context, int stackLocal) {
+    /**
+     * Register the resource on the stack with the scope's capability, leaving it on the stack. Stack: value -> value
+     */
+    static void emitRegisterResource(CompilerContext context, int stackLocal, boolean async) {
         int argument = context.storeTemporary("#using_arg_");
-        context.emitter.emitLocalMethodCall(stackLocal, "use", argument);
+        context.emitter.emitLocalMethodCall(stackLocal,
+                async ? JSDisposeCapability.USE_ASYNC_METHOD : JSDisposeCapability.USE_METHOD, argument);
     }
 
     static void emitScopeUsingDisposal(CompilerContext compilerContext, CompilerScope scope) {
-        BytecodeEmitter emitter = compilerContext.emitter;
         Integer usingStackLocalIndex = scope.getUsingStackLocalIndex();
         if (usingStackLocalIndex == null) {
             return;
         }
 
-        emitDisposeCall(emitter, scope, usingStackLocalIndex, -1);
+        emitDisposeCall(compilerContext, scope, usingStackLocalIndex, -1);
     }
 
     /**
@@ -94,7 +143,7 @@ final class UsingScopeCompiler {
         emitter.emitOpcode(Opcode.IS_UNDEFINED_OR_NULL);
         int skipDisposeJump = emitter.emitJump(Opcode.IF_TRUE);
 
-        emitDisposeCall(emitter, scope, usingStackLocalIndex, exceptionLocalIndex);
+        emitDisposeCall(compilerContext, scope, usingStackLocalIndex, exceptionLocalIndex);
         // After dispose/disposeAsync, the pending exception is set (either original or composed SuppressedError)
         // The VM will detect it and unwind automatically
         int skipRethrowJump = emitter.emitJump(Opcode.GOTO);
@@ -107,40 +156,27 @@ final class UsingScopeCompiler {
         emitter.patchJumpToHere(skipRethrowJump);
     }
 
-    static void emitUsingDisposalsForScopeDepthGreaterThan(CompilerContext compilerContext, int targetScopeDepth) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        for (CompilerScope scope : compilerContext.scopeManager) {
-            if (scope.getScopeDepth() > targetScopeDepth) {
-                // If scope has a CATCH handler on the stack (from using declaration),
-                // remove it before calling dispose (we're leaving via control flow)
-                if (scope.getUsingCatchJumpPosition() >= 0 && scope.getUsingStackLocalIndex() != null) {
-                    emitter.emitOpcode(Opcode.UNDEFINED);
-                    emitter.emitOpcode(Opcode.NIP_CATCH);
-                    emitter.emitOpcode(Opcode.DROP);
-                }
-                emitScopeUsingDisposal(compilerContext, scope);
-            }
-        }
-    }
-
-    static int ensureUsingStackLocal(CompilerContext compilerContext, boolean asyncUsingDeclaration, ASTNode ast) {
+    /**
+     * The local holding the current scope's capability, which the scope's first declaration creates. Each resource
+     * keeps the hint of its own declaration, so {@code using} and {@code await using} share it.
+     */
+    static int ensureUsingStackLocal(CompilerContext compilerContext, boolean asyncUsingDeclaration) {
         BytecodeEmitter emitter = compilerContext.emitter;
         CompilerScope scope = compilerContext.scopeManager.currentScope();
         Integer existingLocalIndex = scope.getUsingStackLocalIndex();
         if (existingLocalIndex != null) {
-            if (asyncUsingDeclaration && !scope.isUsingStackAsync()) {
-                throw new JSCompilerException("Cannot mix await using with sync using stack in the same scope", ast);
+            if (asyncUsingDeclaration) {
+                scope.markUsingStackAsync();
             }
             return existingLocalIndex;
         }
 
-        boolean useAsyncStack = asyncUsingDeclaration || compilerContext.isInAsyncFunction;
         int stackLocalIndex = scope
                 .declareLocal("#using_stack_" + scope.getScopeDepth() + "_" + emitter.currentOffset());
 
-        emitCreateStack(emitter, stackLocalIndex, useAsyncStack);
+        emitCreateStack(emitter, stackLocalIndex);
 
-        scope.setUsingStackLocal(stackLocalIndex, useAsyncStack);
+        scope.setUsingStackLocal(stackLocalIndex, asyncUsingDeclaration);
         return stackLocalIndex;
     }
 
@@ -180,7 +216,7 @@ final class UsingScopeCompiler {
         return false;
     }
 
-    static boolean hasUsingDeclarations(java.util.List<Statement> statements) {
+    static boolean hasUsingDeclarations(List<Statement> statements) {
         for (Statement stmt : statements) {
             if (stmt instanceof VariableDeclaration vd && vd.getKind().isUsing()) {
                 return true;

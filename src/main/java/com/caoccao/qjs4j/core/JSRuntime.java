@@ -67,8 +67,10 @@ public final class JSRuntime implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final List<JSContext> contexts;
     /**
-     * Written by {@code VirtualMachine.execute} on the evaluating thread and read from cross-realm proxy paths.
-     * Declared volatile so a reader never observes a stale context.
+     * The realm whose code is running: written on the evaluating thread when bytecode of a realm starts running, a
+     * native function of another realm is called and a context drains its microtasks, and read by proxy traps and
+     * getters, which run without being told which realm called them. Declared volatile so a reader never observes a
+     * stale context.
      */
     private volatile JSContext currentExecutingContext;
     private final Map<String, JSSymbol> globalSymbolRegistry;
@@ -288,6 +290,11 @@ public final class JSRuntime implements AutoCloseable {
         }
     }
 
+    /**
+     * The realm whose code is running.
+     *
+     * @return the context, or null when no code of this runtime is running
+     */
     public JSContext getCurrentExecutingContext() {
         return currentExecutingContext;
     }
@@ -413,8 +420,8 @@ public final class JSRuntime implements AutoCloseable {
     }
 
     /**
-     * Record the context whose bytecode is currently executing. Used by cross-realm proxy paths to find the active
-     * realm.
+     * Record the realm whose code is running. A caller that sets it puts back the value it found when that code is
+     * done.
      *
      * @param context
      *            the executing context, or {@code null} when execution has finished

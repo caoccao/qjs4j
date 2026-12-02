@@ -49,7 +49,7 @@ public abstract sealed class ASTNode
     }
 
     enum SyntaxQuery {
-        /** An await expression or a for-await-of loop. */
+        /** An await expression, a for-await-of loop or an await using declaration. */
         AWAIT(1),
         /** Direct eval that can introduce a var arguments binding. */
         DIRECT_EVAL_VAR_ARGUMENTS(16),

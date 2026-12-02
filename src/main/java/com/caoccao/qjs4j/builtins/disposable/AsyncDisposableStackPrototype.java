@@ -46,8 +46,7 @@ public final class AsyncDisposableStackPrototype {
             rejectedPromise.reject(error);
             return rejectedPromise;
         }
-        JSValue completionError = args.length > 0 && !args[0].isUndefined() ? args[0] : null;
-        return stack.disposeAsync(context, completionError);
+        return stack.disposeAsync(context);
     }
 
     public static JSValue getDisposed(JSContext context, JSValue thisArg, JSValue[] args) {

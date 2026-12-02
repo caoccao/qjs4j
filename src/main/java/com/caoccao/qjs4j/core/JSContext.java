@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.buffer.*;
 import com.caoccao.qjs4j.core.collection.*;
 import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
+import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.error.*;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.promise.IJSPromiseRejectCallback;
@@ -488,6 +489,15 @@ public final class JSContext implements AutoCloseable {
         return valueFactory.initializePrototype(new JSDisposableStack(this), JSDisposableStack.NAME);
     }
 
+    /**
+     * Create the dispose capability of a scope with {@code using} declarations, whose methods its compiled code calls.
+     *
+     * @return a capability with no resources
+     */
+    public JSDisposeCapability createJSDisposeCapability() {
+        return new JSDisposeCapability(this, realmIntrinsics.getDisposeCapabilityPrototype());
+    }
+
     public JSError createJSError(String message) {
         return valueFactory.initializeError(new JSError(this, message));
     }
@@ -803,7 +813,8 @@ public final class JSContext implements AutoCloseable {
      *            Source filename for stack traces
      * @param isModule
      *            Whether to evaluate as module (vs script)
-     * @return The completion value
+     * @return The completion value; for a module with a top-level await that is still waiting once the jobs have run,
+     *         such as on a timer the host has yet to run, the promise of its completion
      */
     public JSValue eval(String code, String filename, boolean isModule) {
         return evalRunner.evalOrThrow(evalRunner.eval(code, filename, isModule, false, false, false, false, false));
@@ -1409,6 +1420,18 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * Whether a function is this realm's intrinsic {@code Error.prototype.toString}, the function that installed it,
+     * whatever {@code Error.prototype.toString} holds now.
+     *
+     * @param function
+     *            a value
+     * @return true when the value is the intrinsic
+     */
+    boolean isErrorToStringIntrinsic(JSValue function) {
+        return realmIntrinsics.isErrorToStringIntrinsic(function);
+    }
+
+    /**
      * Whether the module body about to run was pulled in to satisfy an import.
      *
      * @return true when the current evaluation is of an imported module
@@ -1449,6 +1472,18 @@ public final class JSContext implements AutoCloseable {
      */
     public boolean isIteratorNextIntrinsicFor(JSValue function, JSIterator iterator) {
         return realmIntrinsics.isIteratorNextIntrinsicFor(function, iterator.getToStringTag());
+    }
+
+    /**
+     * Whether a function is this realm's intrinsic {@code Object.prototype.toString}, the function that installed it,
+     * whatever {@code Object.prototype.toString} holds now; true for any before the realm has finished initializing.
+     *
+     * @param function
+     *            a value
+     * @return true when the value is the intrinsic
+     */
+    boolean isObjectToStringIntrinsic(JSValue function) {
+        return realmIntrinsics.isObjectToStringIntrinsic(function);
     }
 
     public boolean isStrictMode() {

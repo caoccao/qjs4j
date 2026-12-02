@@ -20,9 +20,9 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
 /**
- * A {@code return}, {@code break} or {@code continue} leaves the blocks it crosses innermost first: a scope's
- * {@code using} resources, a {@code finally} block, a loop's iterator and a running {@code finally} body are each
- * handled where they nest, and a jump leaves nothing outside its target. Compared with V8.
+ * A {@code return}, {@code break} or {@code continue} leaves the blocks it crosses innermost first: a try block's catch
+ * handler, a scope's {@code using} resources, a {@code finally} block, a loop's iterator and a running {@code finally}
+ * body are each handled where they nest, and a jump leaves nothing outside its target. Compared with V8.
  */
 public class UnwindOrderTest extends BaseJavetTest {
     @Test
@@ -119,6 +119,48 @@ public class UnwindOrderTest extends BaseJavetTest {
                           breakOutOfFinally() { outer: for (const x of it()) { try { log.push('try'); } finally { using a = resource('a'); break outer; } } },
                         };
                         Object.entries(cases).map(([name, fn]) => { log.length = 0; fn(); return name + ': ' + log.join(); }).join(' | ')""");
+    }
+
+    @Test
+    public void testAJumpOutOfATryBlockLeavesItsCatchClauseBehind() {
+        // What runs after a jump leaves a try block - a disposer, a finally block, an iterator's return(), or a later
+        // statement of the function - is not caught by that block's catch clause.
+        assertStringWithJavet(
+                """
+                        const log = [];
+                        const it = name => ({ [Symbol.iterator]() { return this; }, next() { return { value: 1 }; },
+                          return() { log.push(name + '.return'); throw new Error(name); } });
+                        const cases = {
+                          disposerAfterReturn: () => {
+                            using a = { [Symbol.dispose]() { throw new Error('disposer'); } };
+                            try { try { return 1; } catch (e) { log.push('inner ' + e.message); } } catch (e) { log.push('outer ' + e.message); }
+                            return 2;
+                          },
+                          finallyAfterReturn() {
+                            try { try { return 1; } catch (e) { log.push('caught ' + e.message); } } finally { log.push('finally'); throw new Error('finally'); }
+                          },
+                          finallyInsideTheTry() {
+                            try { try { return 1; } finally { throw new Error('finally'); } } catch (e) { log.push('caught ' + e.message); }
+                            return 2;
+                          },
+                          iteratorAfterReturn() { for (const x of it('return')) { try { return 1; } catch (e) { log.push('caught ' + e.message); } } },
+                          iteratorAfterBreak() { outer: for (const x of it('break')) { for (;;) { try { break outer; } catch (e) { log.push('caught ' + e.message); } } } },
+                          throwAfterBreak() { block: { try { break block; } catch (e) { return 'caught ' + e.message; } } throw new Error('after break'); },
+                          throwAfterContinue() {
+                            for (let i = 0; i < 2; i++) { try { if (i === 0) continue; break; } catch (e) { return 'caught ' + e.message; } }
+                            throw new Error('after continue');
+                          },
+                          throwAfterSwitchBreak() { switch (1) { case 1: try { break; } catch (e) { return 'caught ' + e.message; } } throw new Error('after switch'); },
+                          disposerInsideTheTry() {
+                            try { using a = { [Symbol.dispose]() { throw new Error('disposer'); } }; try { return 1; } catch (e) { log.push('inner ' + e.message); } } catch (e) { return 'outer ' + e.message; }
+                          },
+                        };
+                        Object.entries(cases).map(([name, fn]) => {
+                          log.length = 0;
+                          let r;
+                          try { r = fn(); } catch (e) { r = 'threw ' + e.message; }
+                          return name + ': ' + log.join() + ' -> ' + r;
+                        }).join(' | ')""");
     }
 
     @Test

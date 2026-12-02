@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
+
 import java.lang.ref.WeakReference;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
@@ -374,10 +376,14 @@ public final class PropertyCache {
         return unrecordedMisses < MAX_UNRECORDED_MISSES || (++skippedLookups & (LOOKUPS_PER_RETRY - 1)) == 0;
     }
 
+    /**
+     * Whether the cache may remember where objects of the class keep a named property. A dispose capability qualifies:
+     * it adds nothing to how a property is read, and the methods its scope's code reads are on its prototype.
+     */
     private static boolean isCacheableClass(Class<?> type) {
         return type == JSObject.class || type == JSArray.class || type == JSNativeFunction.class
                 || type == JSBytecodeFunction.class || type == JSStringObject.class || type == JSNumberObject.class
-                || type == JSBooleanObject.class;
+                || type == JSBooleanObject.class || type == JSDisposeCapability.class;
     }
 
     /**

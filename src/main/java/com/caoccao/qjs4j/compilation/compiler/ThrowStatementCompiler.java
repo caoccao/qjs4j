@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.ThrowStatement;
-import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.vm.Opcode;
 
 final class ThrowStatementCompiler {
@@ -29,44 +28,7 @@ final class ThrowStatementCompiler {
             compilerContext.emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
         compilerContext.compileExpression(throwStmt.getArgument());
-
-        // Check if any scope in the disposal path has a CATCH handler for using declarations.
-        // If so, just throw directly - the CATCH handler will handle disposal with the error
-        // and compose SuppressedErrors per ES spec DisposeResources algorithm.
-        boolean hasScopeUsingCatch = false;
-        for (CompilerScope scope : compilerContext.scopeManager) {
-            if (scope.getScopeDepth() > 0 && scope.getUsingStackLocalIndex() != null
-                    && scope.getUsingCatchJumpPosition() >= 0) {
-                hasScopeUsingCatch = true;
-                break;
-            }
-        }
-
-        if (hasScopeUsingCatch) {
-            // Just throw - the block/function CATCH handler will dispose with the error
-            compilerContext.emitter.emitOpcode(Opcode.THROW);
-            return;
-        }
-
-        // Legacy path: when no block-level CATCH protects using declarations
-        int throwValueIndex = compilerContext.storeTemporary("#throw_value_");
-
-        int disposalCatchJump = compilerContext.emitter.emitJump(Opcode.CATCH);
-        UsingScopeCompiler.emitUsingDisposalsForScopeDepthGreaterThan(compilerContext, 0);
-        compilerContext.emitter.emitOpcode(Opcode.DROP);
-
-        compilerContext.emitter.emitGetLocal(throwValueIndex);
-        compilerContext.emitter.emitOpcode(Opcode.THROW);
-
-        compilerContext.emitter.patchJumpToHere(disposalCatchJump);
-
-        int disposalErrorIndex = compilerContext.storeTemporary("#disposal_error_");
-
-        compilerContext.emitter.emitOpcodeAtom(Opcode.GET_VAR, "SuppressedError");
-        compilerContext.emitter.emitGetLocal(disposalErrorIndex);
-        compilerContext.emitter.emitGetLocal(throwValueIndex);
-        compilerContext.emitter.emitPushConstant(new JSString("An error was suppressed during disposal"));
-        compilerContext.emitter.emitIntOperand(Opcode.CALL_CONSTRUCTOR, 3);
+        // A scope with resources has a handler that disposes them with this error.
         compilerContext.emitter.emitOpcode(Opcode.THROW);
     }
 }

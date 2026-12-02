@@ -42,8 +42,9 @@ public final class VariableDeclaration extends Statement {
     }
 
     @Override
-    boolean containsSuspension(SyntaxQuery kind) {
-        return kind.in(declarations);
+    boolean containsSuspension(SyntaxQuery query) {
+        // An await using declaration awaits its resources' disposal when its scope is left.
+        return (query == SyntaxQuery.AWAIT && kind == VariableKind.AWAIT_USING) || query.in(declarations);
     }
 
     /** The declarators, read-only: to change them, build a new declaration from a changed list. */

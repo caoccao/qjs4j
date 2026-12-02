@@ -38,8 +38,7 @@ public final class DisposableStackPrototype {
         if (!(thisArg instanceof JSDisposableStack stack)) {
             return context.throwTypeError("DisposableStack.prototype.dispose called on non-DisposableStack");
         }
-        JSValue completionError = args.length > 0 && !args[0].isUndefined() ? args[0] : null;
-        return stack.dispose(context, completionError);
+        return stack.dispose(context);
     }
 
     public static JSValue getDisposed(JSContext context, JSValue thisArg, JSValue[] args) {

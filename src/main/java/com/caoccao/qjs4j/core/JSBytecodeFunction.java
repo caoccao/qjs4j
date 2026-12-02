@@ -172,6 +172,25 @@ public final class JSBytecodeFunction extends JSFunction {
         return callInternal(context, thisArg, args, argCount);
     }
 
+    /**
+     * Run this function's body the way an async function's runs, as the body of a module with a top-level await does:
+     * each await suspends it until the awaited promise settles, in a later job, rather than draining the job queue in
+     * place.
+     *
+     * @param context
+     *            the context the module is evaluated in
+     * @param thisArg
+     *            the body's {@code this}
+     * @return the promise of the body's completion: fulfilled with its value, or rejected with its error
+     */
+    public JSPromise callAsyncBody(JSContext context, JSValue thisArg) {
+        JSContext executionContext = getHomeContext() != null ? getHomeContext() : context;
+        JSPromise promise = executionContext.createJSPromise();
+        new AsyncFunctionActivation(executionContext, new JSGeneratorState(this, thisArg, JSValue.NO_ARGS), promise)
+                .resume();
+        return promise;
+    }
+
     private JSValue callInternal(JSContext context, JSValue thisArg, JSValue[] args, int argCount) {
         // Per ES spec, each function has a [[Realm]] internal slot. When called cross-realm,
         // the function should execute in its own realm, not the caller's realm.
@@ -180,8 +199,15 @@ public final class JSBytecodeFunction extends JSFunction {
                 : (context != null ? context : getContext());
 
         if (classConstructor) {
-            return executionContext
+            // The TypeError is created in the function's realm, and is pending in the caller's context, where a caller
+            // of another realm looks for it.
+            JSValue error = executionContext
                     .throwTypeError("Class constructor " + getName() + " cannot be invoked without 'new'");
+            if (context != null && context != executionContext) {
+                executionContext.clearPendingException();
+                context.setPendingException(error);
+            }
+            return error;
         }
 
         thisArg = getCallReceiver(executionContext, thisArg);
@@ -190,10 +216,10 @@ public final class JSBytecodeFunction extends JSFunction {
             return startGenerator(executionContext, thisArg, args);
         }
 
-        // If this is an async function, wrap execution in a promise
+        // An async function's promise and body belong to its own realm, as a generator's do.
         if (isAsync) {
-            JSPromise promise = context.createJSPromise();
-            new AsyncFunctionActivation(context, new JSGeneratorState(this, thisArg, args), promise).resume();
+            JSPromise promise = executionContext.createJSPromise();
+            new AsyncFunctionActivation(executionContext, new JSGeneratorState(this, thisArg, args), promise).resume();
             return promise;
         }
 

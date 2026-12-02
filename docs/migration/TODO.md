@@ -64,6 +64,10 @@ deliberate limit.
 - `JSON.parse` error messages and `console` string quoting/layout differ from V8's wording.
 - `super()` with a non-constructor parent and `Reflect.construct` with a non-constructor target
   report QuickJS-style messages, not V8's `Super constructor … is not a constructor`.
+- An `await using` disposer that throws without awaiting is called once, as DisposeResources
+  specifies. When a null `await using` resource is still to be awaited and a `using` resource
+  follows in disposal order, V8 15.8 calls the throwing disposer a second time and throws a
+  `SuppressedError` of its error suppressing itself; its `AsyncDisposableStack` calls it once.
 
 
 ---

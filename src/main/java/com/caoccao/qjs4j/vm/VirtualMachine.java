@@ -582,6 +582,9 @@ public final class VirtualMachine {
             case BytecodeOperands.SPECIAL_OBJECT_NULL_PROTOTYPE :
                 return new JSObject(context);
 
+            case BytecodeOperands.SPECIAL_OBJECT_DISPOSE_CAPABILITY :
+                return context.createJSDisposeCapability();
+
             case BytecodeOperands.SPECIAL_OBJECT_VAR_OBJECT :
                 // Only direct eval code asks for it, for the functions whose var bindings a catch parameter hides.
                 return currentFrame.getFunction().getEvalEnvironment().getVariableObject(context);
@@ -646,13 +649,14 @@ public final class VirtualMachine {
      */
     public JSValue execute(JSBytecodeFunction function, JSValue thisArg, JSValue[] args, int argCount,
             JSValue newTarget) {
-        // Track executing context on runtime for cross-realm proxy support.
-        // Uses a plain field (not ThreadLocal) — just a pointer write per outermost call.
-        boolean isOuterCall = (currentFrame == null);
-        JSContext previousExecutingContext = null;
-        if (isOuterCall) {
-            previousExecutingContext = context.getRuntime().getCurrentExecutingContext();
-            context.getRuntime().setCurrentExecutingContext(context);
+        // The runtime records the realm whose code is running, for the proxy traps and getters that run without being
+        // told who called them. Entering code of another realm, even this VM's again under one of another realm's
+        // activations, records this realm until the activation leaves.
+        JSRuntime runtime = context.getRuntime();
+        JSContext previousExecutingContext = runtime.getCurrentExecutingContext();
+        boolean entersRealm = previousExecutingContext != context;
+        if (entersRealm) {
+            runtime.setCurrentExecutingContext(context);
         }
         // execute() is re-entrant: opcode handlers, native functions and proxy traps all call it.
         // Clearing the exception state unconditionally on entry destroyed any exception a native
@@ -790,8 +794,8 @@ public final class VirtualMachine {
             if (callerContextException != null && !context.hasPendingException()) {
                 context.setPendingException(callerContextException);
             }
-            if (isOuterCall) {
-                context.getRuntime().setCurrentExecutingContext(previousExecutingContext);
+            if (entersRealm) {
+                runtime.setCurrentExecutingContext(previousExecutingContext);
             }
         }
     }

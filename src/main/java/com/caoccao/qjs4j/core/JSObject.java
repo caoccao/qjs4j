@@ -134,6 +134,41 @@ public non-sealed class JSObject implements JSValue {
         propertyValues[newOffset] = value;
     }
 
+    /**
+     * Call the getter of an accessor property for a read. The getter runs in its own realm, and its error is left
+     * pending in the context of the code that reads the property, where that code looks for it, whichever realms the
+     * object, the receiver and the getter belong to: the realm whose code is running, or, when no code is, the
+     * receiver's.
+     *
+     * @param getter
+     *            the getter
+     * @param receiver
+     *            the receiver, the getter's {@code this}
+     * @return the getter's result; with the getter's error pending, the error or undefined
+     */
+    private JSValue callGetter(JSFunction getter, JSValue receiver) {
+        JSContext readerContext = context.getRuntime().getCurrentExecutingContext();
+        if (readerContext == null) {
+            readerContext = receiver instanceof JSObject receiverObject && receiverObject.context != null
+                    ? receiverObject.context
+                    : context;
+        }
+        try {
+            JSValue result = getter.call(readerContext, receiver);
+            if (readerContext.hasPendingException()) {
+                return result != null ? result : readerContext.getPendingException();
+            }
+            return result;
+        } catch (JSVirtualMachineException e) {
+            // A bytecode getter's uncaught error leaves its activation as a Java exception.
+            JSValue exception = e.getJsError() != null
+                    ? e.getJsError()
+                    : e.getJsValue() != null ? e.getJsValue() : readerContext.throwError(e.getMessage());
+            readerContext.setPendingException(exception);
+            return JSUndefined.INSTANCE;
+        }
+    }
+
     private boolean callSetter(PropertyKey key, JSObject receiver, JSFunction setter, JSValue value,
             boolean throwOnFailure) {
         if (setter == null) {
@@ -710,6 +745,31 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /**
+     * Name this object by its constructor, as V8 does in an error message, without running script.
+     * <p>
+     * V8 Object::NoSideEffectsToMaybeString takes the "#<Ctor>" branch only while the object's toString is still
+     * Object.prototype.toString. Anything carrying its own — an Array, a Date, a RegExp — falls through to
+     * NoSideEffectsToString and the "[object Tag]" shape. Reproducing that test is what makes {@code delete array[i]}
+     * report "[object Array]" rather than "#<Array>", while a class instance still reports "#<Widget>".
+     *
+     * @return {@code #<Name>}, or null when the object's {@code toString} is not {@code Object.prototype.toString} or
+     *         it has no named constructor among its data properties
+     */
+    final String getConstructorDescriptionForDiagnostics() {
+        if (usesOrdinaryObjectToString()) {
+            // Get constructor name if available, without invoking accessors.
+            JSValue constructor = findDataPropertyForDiagnostics(PropertyKey.CONSTRUCTOR);
+            if (constructor instanceof JSObject constructorFunc && constructor instanceof JSFunction) {
+                JSValue name = constructorFunc.findDataPropertyForDiagnostics(PropertyKey.NAME);
+                if (name instanceof JSString nameStr && !nameStr.value().isEmpty()) {
+                    return "#<" + nameStr.value() + ">";
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * Get the constructor type internal slot.
      * <p>
      * For internal use only — not accessible from JavaScript.
@@ -752,20 +812,9 @@ public non-sealed class JSObject implements JSValue {
         String prefix = forDelete ? "" : "object '";
         String suffix = forDelete ? "" : "'";
 
-        // V8 Object::NoSideEffectsToMaybeString takes the "#<Ctor>" branch only while the object's
-        // toString is still Object.prototype.toString. Anything carrying its own — an Array, a
-        // Date, a RegExp — falls through to NoSideEffectsToString and the "[object Tag]" shape.
-        // Reproducing that test is what makes `delete array[i]` report "[object Array]" rather
-        // than "#<Array>", while a class instance still reports "#<Widget>".
-        if (usesOrdinaryObjectToString()) {
-            // Get constructor name if available, without invoking accessors.
-            JSValue constructor = findDataPropertyForDiagnostics(PropertyKey.CONSTRUCTOR);
-            if (constructor instanceof JSObject constructorFunc && constructor instanceof JSFunction) {
-                JSValue name = constructorFunc.findDataPropertyForDiagnostics(PropertyKey.NAME);
-                if (name instanceof JSString nameStr && !nameStr.value().isEmpty()) {
-                    return prefix + "#<" + nameStr.value() + ">" + suffix;
-                }
-            }
+        String constructorDescription = getConstructorDescriptionForDiagnostics();
+        if (constructorDescription != null) {
+            return prefix + constructorDescription + suffix;
         }
 
         // Without a named constructor V8 also takes the tag: an iterator, whose prototype chain has no constructor
@@ -1316,39 +1365,9 @@ public non-sealed class JSObject implements JSValue {
             if ((shape.getFlagsAt(offset) & JSShape.ACCESSOR) != 0) {
                 JSFunction getter = getterAt(offset);
                 if (getter != null) {
-                    JSContext propertyAccessContext = this.context;
-                    try {
-                        // Call the getter with the ORIGINAL receiver as 'this', not the prototype
-                        JSValue result = getter.call(propertyAccessContext, receiver);
-                        // Check if getter threw an exception - return the error value or undefined
-                        if (propertyAccessContext.hasPendingException()) {
-                            // Cross-realm: propagate exception to receiver's context
-                            if (receiver instanceof JSObject receiverObj && receiverObj.context != null
-                                    && receiverObj.context != propertyAccessContext) {
-                                receiverObj.context.setPendingException(propertyAccessContext.getPendingException());
-                                propertyAccessContext.clearPendingException();
-                            }
-                            return result != null ? result : propertyAccessContext.getPendingException();
-                        }
-                        return result;
-                    } catch (JSVirtualMachineException e) {
-                        // Getter threw - convert to pending exception so callers can handle it
-                        JSValue exception = e.getJsError() != null
-                                ? e.getJsError()
-                                : e.getJsValue() != null
-                                        ? e.getJsValue()
-                                        : propertyAccessContext.throwError(e.getMessage());
-                        propertyAccessContext.setPendingException(exception);
-                        // Cross-realm: propagate exception to receiver's context
-                        if (receiver instanceof JSObject receiverObj && receiverObj.context != null
-                                && receiverObj.context != propertyAccessContext) {
-                            receiverObj.context.setPendingException(exception);
-                            propertyAccessContext.clearPendingException();
-                        }
-                        return JSUndefined.INSTANCE;
-                    }
+                    return callGetter(getter, receiver);
                 }
-                // Accessor property without getter (or without context) reads as undefined.
+                // An accessor property without a getter reads as undefined.
                 return JSUndefined.INSTANCE;
             }
             // Regular property with value. A null slot would be indistinguishable from the
@@ -1998,25 +2017,17 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /**
-     * Whether this object's {@code toString} is still the realm's {@code Object.prototype.toString}.
+     * Whether this object's {@code toString} is the realm's intrinsic {@code Object.prototype.toString}, as V8 asks: a
+     * function a script assigned to {@code Object.prototype.toString} is not it.
      * <p>
      * Read as a data property along the prototype chain, so no accessor or Proxy trap runs: this is called while an
-     * error is already being constructed.
+     * error is already being constructed. Before the realm's intrinsics exist there is nothing to compare against, and
+     * the constructor-name shape is the better default for an ordinary object.
      *
-     * @return true when nothing on the chain replaced {@code Object.prototype.toString}
+     * @return true when the object inherits the intrinsic {@code Object.prototype.toString}
      */
     private boolean usesOrdinaryObjectToString() {
-        JSObject objectPrototype = context.getObjectPrototype();
-        if (objectPrototype == null) {
-            // Before the realm's intrinsics exist there is nothing to compare against, and the
-            // constructor-name shape is the better default for an ordinary object.
-            return true;
-        }
-        JSValue ordinaryToString = objectPrototype.getOwnDataPropertyForDiagnostics(PropertyKey.TO_STRING);
-        if (ordinaryToString == null) {
-            return true;
-        }
-        return findDataPropertyForDiagnostics(PropertyKey.TO_STRING) == ordinaryToString;
+        return context.isObjectToStringIntrinsic(findDataPropertyForDiagnostics(PropertyKey.TO_STRING));
     }
 
     /**

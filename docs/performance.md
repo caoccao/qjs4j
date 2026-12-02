@@ -43,6 +43,11 @@ as long as QuickJS.
   1,000-element array with `[...a]` takes a quarter of its previous time, 1.37× QuickJS's where it
   was 6.19×; building a `Set` from an array or spreading one takes about a third.
   [Iteration in built-ins](#iteration-in-built-ins) shows the change and its effect.
+- **`using` declarations got faster as well**, now that they work through the engine rather than
+  a `DisposableStack` that a script can replace. A block with one `using` resource takes 0.89 of
+  its previous time, and a `using` in an async function 0.69; `await using` takes about the same.
+  QuickJS has no `using`, so these are not among the 84 operations;
+  [`using` declarations](#using-declarations) shows the change and its effect.
 
 ## Test environment
 
@@ -56,12 +61,14 @@ as long as QuickJS.
 
 | Engine | Version | Configuration |
 |---|---|---|
-| qjs4j | 0.2.0, commit `1f048d10` with the iteration change | Default `JSRuntime` and `JSContext`. Amazon Corretto 17.0.16 (OpenJDK 64-Bit Server VM 17.0.16+8-LTS), `-Xmx2g -Xss8m`, default G1 garbage collector and tiered JIT compilation. |
+| qjs4j | 0.2.0, commit `34a08eff` | Default `JSRuntime` and `JSContext`. Amazon Corretto 17.0.16 (OpenJDK 64-Bit Server VM 17.0.16+8-LTS), `-Xmx2g -Xss8m`, default G1 garbage collector and tiered JIT compilation. |
 | QuickJS | 2025-09-13 (git `f1139494`) | `qjs` built with the source tree's Makefile (clang, `-O2`, no LTO), run as a child process. |
 | V8 | 15.8.62.52 | Javet 6.0.4, i18n build, default V8 flags: Ignition interpreter with the Sparkplug, Maglev and TurboFan compilers. Runs in the same JVM as qjs4j, never at the same time. |
 
-The working tree was commit `1f048d10` with the [iteration change](#iteration-in-built-ins)
-applied: the change this revision of the document was measured for.
+The tables were measured on the code of commit `34a08eff`, which made the
+[iteration change](#iteration-in-built-ins). The [`using` declarations](#using-declarations)
+section measures a change on top of it, which compiles one of the 84 operations differently,
+`throw and catch an Error`.
 
 ## Method
 
@@ -377,9 +384,9 @@ On these measurements:
 ## Iteration in built-ins
 
 The previous revision of this document measured the interpreter redesign, since committed as
-`0bed83d8`. This revision measures commit `1f048d10`, which consolidated compiler paths, literal
-parsing and runtime built-ins, with a change to how spread and the built-ins iterate applied on
-top:
+`0bed83d8`. This revision measures commit `34a08eff`, which changed how spread and the built-ins
+iterate, on top of `1f048d10`, which consolidated compiler paths, literal parsing and runtime
+built-ins:
 
 - **One iterator record.** Spread, `Array.from`, `Map.groupBy`, `Object.groupBy`,
   `Object.fromEntries`, `Math.sumPrecise`, the `Promise` combinators, `TypedArray.from`, the typed
@@ -425,6 +432,72 @@ time before it.
 Across the 79 operations both revisions of this document measured, qjs4j's column is 0.93 of the
 previous one, and 0.95 without the five rows above that iterate. QuickJS's and V8's columns,
 whose engines did not change, moved by 1.03: the machine was slightly slower this time.
+
+## `using` declarations
+
+A `using` or `await using` declaration used to be compiled into script calls: the scope's code
+read the global `DisposableStack`, or `AsyncDisposableStack` in an async function, constructed
+one, and called its `use`, then `dispose`, or `disposeAsync` and an `await`. Replacing any of
+those changed what every declaration did, which V8 does not allow. The declarations now work
+through the engine itself:
+
+- **An internal capability.** `SPECIAL_OBJECT` creates the scope's dispose capability directly,
+  with no global lookup and no constructor call. Its `use`, `dispose` and `disposeAsync` methods
+  live on a prototype no script can reach, and the inline cache serves reads of them, where it
+  never served a stack's.
+- **A hint for each resource.** A `using` declaration in an async function disposes without
+  awaiting, where it went through an `AsyncDisposableStack` and an `await`. A scope with
+  `await using` takes one job for each result the specification awaits, where the stack's
+  promise added a second, and resolves each value through the intrinsic `Promise` before it
+  awaits it, as V8 does.
+
+QuickJS has no `using`, so these operations are not among the 84 above. They are defined in
+`src/test/resources/performance/disposal-operations.js`, with the same harness, and were timed in
+qjs4j alone: each build's command-line interpreter ran the file, the build of `34a08eff` against
+the change, six runs of each, alternating which build ran first, on the same machine and JDK 17.
+[Comparing two builds](#comparing-two-builds) gives the commands. `resource` is an object whose
+`[Symbol.dispose]()` adds to a counter, so each time includes the loop and that call:
+
+| Operation | Before | After | Time relative to before |
+|---|--:|--:|--:|
+| `using` in an async function, `{ using r = resource; … }` | 484 ns | 332 ns | 0.69 |
+| `using null`, `{ using r = null; … }` | 309 ns | 247 ns | 0.80 |
+| `for (using x of a)` — 100 resources | 37.91 µs | 31.72 µs | 0.84 |
+| `using` in a function that returns, `function f(i) { using r = …; return i; }` | 478 ns | 408 ns | 0.85 |
+| `using`, two resources, `{ using a = r1, b = r2; … }` | 574 ns | 492 ns | 0.86 |
+| `using`, one resource, `{ using r = resource; … }` | 415 ns | 369 ns | 0.89 |
+| `using`, block left by a throw, `try { using r = …; throw e; } catch {}` | 463 ns | 414 ns | 0.90 |
+| `DisposableStack` API, `s = new DisposableStack(); s.use(r); s.dispose()` | 327 ns | 325 ns | 0.99 |
+| `await using`, `{ await using r = asyncResource; … }` | 537 ns | 549 ns | 1.02 |
+
+Over the eight `using` operations the change takes 0.85 of the time it did. The runs of
+`await using` vary more than the others, so its row is from twenty runs of each build with eleven
+samples each, in two batches of ten: 1.02 on medians and on the fastest runs, with the two
+builds' runs overlapping, 515–594 ns before and 525–575 ns after. In the six runs of the table
+it took 0.93. Resolving each awaited value through `Promise` reads the promise's `constructor`
+once more than the code before did, which is what V8 does and takes back what the capability
+saves there. The `DisposableStack` methods now share the resource records and the disposal code
+of the declarations; their row is within this machine's variation.
+
+Most of what remains is calls. The disposer call itself, which V8 makes too, costs about 200 ns
+here, and registering a resource and disposing the scope are calls into Java, two for a scope
+with one `using` resource.
+
+Of the 84 operations, the change compiles one differently: in `throw and catch an Error`, a
+`throw` statement outside any `using` scope no longer saves its value in a local and installs a
+handler to dispose resources before throwing it. A `return`, `break` or `continue` that leaves a
+`try` block with a `catch` clause now removes that block's handler first, which none of the 84
+operations does inside its timed loop. Eight runs of each build over them, in two batches of four,
+take 1.01 of the time before on medians, 1.00 and 1.02 for the two batches, with every operation
+between 0.94 and 1.06; `throw and catch an Error` takes 0.94.
+
+The change also records which realm's code is running whenever that changes, so that an error
+from a getter or a proxy trap of another realm reaches the code that read the property: a call
+into the interpreter compares the realm it runs with the recorded one, and a call of another
+realm's native function or a drain of a context's jobs records its realm. Four runs against an
+earlier state of the change that did not record it take 1.01 on medians and 1.00 on the fastest
+runs, within this machine's variation: in the same runs, loops that run none of the code involved
+moved by up to 7%.
 
 ## JDK version
 
@@ -489,6 +562,56 @@ node src/test/resources/performance/common-operations.js --filter=JSON
 The JVM settings come from the task: the test JDK (`-PtestJavaVersion`, 17 by default),
 `-Xmx2g -Xss8m`, and no coverage agent. To compare with this document, run on a quiet machine on
 AC power. Check the variation table in the report before you read differences under about 10%.
+
+### Comparing two builds
+
+[`using` declarations](#using-declarations) compares two builds of qjs4j rather than three
+engines. Each build's command-line interpreter runs the harness file, which prints its TSV with
+`--tsv`. To repeat that comparison against `34a08eff`, with JDK 17's `java` on the path:
+
+```bash
+# The build to compare against, in a worktree next to this repository
+git worktree add ../qjs4j-34a08eff 34a08eff
+(cd ../qjs4j-34a08eff && ./gradlew compileJava)
+./gradlew compileJava
+
+# Six runs of each build, alternating which runs first
+mkdir -p build/disposal
+order="before after"
+for run in 1 2 3 4 5 6; do
+  for build in $order; do
+    if [ "$build" = before ]; then classes=../qjs4j-34a08eff/build/classes/java/main
+    else classes=build/classes/java/main; fi
+    java -Xmx2g -Xss8m -cp "$classes" com.caoccao.qjs4j.cli.QuickJSInterpreter \
+      src/test/resources/performance/disposal-operations.js --tsv > "build/disposal/$build-$run.tsv"
+  done
+  order=$(echo $order | awk '{ print $2, $1 }')
+done
+```
+
+Each operation's time is the median over the runs of the run's median, the fourth TSV column. This
+prints it for each build, by category and name, with the ratio of the medians and of the fastest
+runs:
+
+```bash
+python3 - build/disposal/*.tsv <<'EOF'
+import collections, statistics, sys
+times = collections.defaultdict(list)
+for path in sys.argv[1:]:
+    build = path.rsplit('/', 1)[-1].split('-')[0]
+    for line in open(path):
+        fields = line.split('\t')
+        times[fields[0] + ' / ' + fields[1], build].append(float(fields[3]))
+for name in dict.fromkeys(name for name, _ in times):
+    before, after = times[name, 'before'], times[name, 'after']
+    print(f'{name}\t{statistics.median(before):.0f} ns\t{statistics.median(after):.0f} ns'
+          f'\t{statistics.median(after) / statistics.median(before):.2f}\t{min(after) / min(before):.2f}')
+EOF
+```
+
+The `await using` row is from ten runs of each build with `--filter='await using' --samples=11`
+added, in a directory of its own. The comparison over the 84 operations runs
+`src/test/resources/performance/common-operations.js` the same way, four runs of each build.
 
 ## Limitations
 

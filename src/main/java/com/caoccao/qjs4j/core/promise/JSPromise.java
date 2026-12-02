@@ -213,7 +213,14 @@ public final class JSPromise extends JSObject {
             return;
         }
 
-        JSValue thenValue = resolutionObject.get(PropertyKey.THEN);
+        JSValue thenValue;
+        try {
+            thenValue = resolutionObject.get(PropertyKey.THEN);
+        } catch (RuntimeException exception) {
+            // A proxy's get trap can throw as a Java exception rather than leave its error pending.
+            reject(context.takeRejectionReason(exception));
+            return;
+        }
         if (context.hasPendingException()) {
             JSValue error = context.takePendingException();
             reject(error);
@@ -432,11 +439,19 @@ public final class JSPromise extends JSObject {
      *            the context
      * @param value
      *            the value to await
-     * @return the promise to wait on, or null with the exception pending when reading {@code constructor} threw
+     * @return the promise to wait on, or null with the exception pending when reading {@code constructor} threw; a
+     *         value whose {@code then} cannot be read gives a rejected promise
      */
     public static JSPromise promiseResolve(JSContext context, JSValue value) {
         if (value instanceof JSPromise promise) {
-            JSValue constructor = promise.get(PropertyKey.CONSTRUCTOR);
+            JSValue constructor;
+            try {
+                constructor = promise.get(PropertyKey.CONSTRUCTOR);
+            } catch (RuntimeException exception) {
+                // A proxy on the prototype chain can throw as a Java exception rather than leave its error pending.
+                context.setPendingException(context.takeRejectionReason(exception));
+                return null;
+            }
             if (context.hasPendingException()) {
                 return null;
             }
