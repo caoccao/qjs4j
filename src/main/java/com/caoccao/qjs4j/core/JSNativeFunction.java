@@ -120,22 +120,45 @@ public final class JSNativeFunction extends JSFunction {
         return JSValueType.FUNCTION;
     }
 
-    static JSValue callInRealm(JSContext context, JSContext callbackContext, JSNativeCallback callback, JSValue thisArg,
-            JSValue[] args) {
-        context.getVirtualMachine().checkExecutionInterrupt();
+    /**
+     * Call a native function of another realm than its caller's. The callback runs as that realm's code, so a getter or
+     * a proxy trap it reaches leaves its error in that realm's context, where the callback looks for it; the error the
+     * callback leaves there is moved to the caller's context. An exception that context held before the call is not the
+     * callback's: it is set aside for the call and put back after it.
+     */
+    private static JSValue callInOtherRealm(JSContext context, JSContext callbackContext, JSNativeCallback callback,
+            JSValue thisArg, JSValue[] args) {
+        JSRuntime runtime = callbackContext.getRuntime();
+        JSContext previousExecutingContext = runtime.getCurrentExecutingContext();
+        JSValue earlierException = callbackContext.takePendingException();
+        runtime.setCurrentExecutingContext(callbackContext);
         try {
             JSValue result = callback.call(callbackContext, thisArg, args);
-            if (callbackContext != context && callbackContext.hasPendingException()) {
+            if (callbackContext.hasPendingException()) {
                 context.setPendingException(callbackContext.getPendingException());
                 callbackContext.clearPendingException();
             }
             return result;
         } catch (JSException | JSVirtualMachineException exception) {
-            if (callbackContext != context && callbackContext.hasPendingException()) {
+            if (callbackContext.hasPendingException()) {
                 context.setPendingException(callbackContext.getPendingException());
                 callbackContext.clearPendingException();
             }
             throw exception;
+        } finally {
+            runtime.setCurrentExecutingContext(previousExecutingContext);
+            if (earlierException != null) {
+                callbackContext.setPendingException(earlierException);
+            }
         }
+    }
+
+    static JSValue callInRealm(JSContext context, JSContext callbackContext, JSNativeCallback callback, JSValue thisArg,
+            JSValue[] args) {
+        context.getVirtualMachine().checkExecutionInterrupt();
+        if (callbackContext != context && callbackContext != null) {
+            return callInOtherRealm(context, callbackContext, callback, thisArg, args);
+        }
+        return callback.call(callbackContext, thisArg, args);
     }
 }

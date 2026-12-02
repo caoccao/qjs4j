@@ -284,6 +284,11 @@ final class EvalRunner {
         private final boolean inheritedStrictModeForDirectEval;
         private final boolean isDirectEval;
         private final boolean isModule;
+        /**
+         * The completion of a module body with a top-level await, which runs as an async activation; null for any other
+         * code.
+         */
+        private JSPromise moduleBodyPromise;
         private JSModuleEnvironment moduleEnvironment;
         private final boolean predeclareProgramLexicalsAsLocals;
         private boolean removeSelfModuleRecordAfterEval;
@@ -439,6 +444,12 @@ final class EvalRunner {
                 context.recordModuleBodyEvaluation();
             }
             try {
+                if (evaluatingModuleBody && compileResult.ast().containsAwait()) {
+                    // A top-level await suspends the body until what it awaits settles, which can be after this eval
+                    // returns: a timer's promise settles only when the host runs the timer.
+                    moduleBodyPromise = func.callAsyncBody(context, evalThisArg);
+                    return moduleBodyPromise;
+                }
                 result = context.getVirtualMachine().execute(func, evalThisArg, JSValue.NO_ARGS, evalNewTarget);
                 if (evaluatingModuleBody && result == null) {
                     // A pending exception rather than a thrown one, but the body still did not
@@ -855,9 +866,42 @@ final class EvalRunner {
                 context.processMicrotasks();
             }
 
+            if (moduleBodyPromise != null) {
+                result = settleModuleBody();
+                if (result == null) {
+                    return null;
+                }
+            }
+
             finalizeDynamicImportModuleRecord();
 
             return result != null ? result : JSUndefined.INSTANCE;
+        }
+
+        /**
+         * The result of a module body with a top-level await once the jobs have run: its completion value when it has
+         * finished, as for a body without one; its error, as {@code evalError}, when it has failed; or, while it is
+         * still waiting, such as on a timer, the promise of its completion, which settles as the host runs its timers
+         * and jobs.
+         *
+         * @return the value to return, or null when the body failed
+         */
+        private JSValue settleModuleBody() {
+            switch (moduleBodyPromise.getState()) {
+                case FULFILLED -> {
+                    return moduleBodyPromise.getResult();
+                }
+                case REJECTED -> {
+                    // The error is this eval's, so the promise does not report it as an unhandled rejection.
+                    moduleBodyPromise.markHandled();
+                    context.recordFailedModuleBodyEvaluation();
+                    evalError = moduleBodyPromise.getResult();
+                    return null;
+                }
+                default -> {
+                    return moduleBodyPromise;
+                }
+            }
         }
 
         /**

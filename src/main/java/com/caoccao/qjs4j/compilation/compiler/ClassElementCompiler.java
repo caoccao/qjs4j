@@ -220,17 +220,18 @@ final class ClassElementCompiler {
                 FunctionDeclarationCompiler.compile(blockCtx, declaration);
             }
         }
+        int usingCatch = UsingScopeCompiler.beginUsingScope(blockCtx,
+                UsingScopeCompiler.hasUsingDeclarations(statements));
         for (Statement stmt : statements) {
             if (!(stmt instanceof FunctionDeclaration)) {
                 blockCtx.compileStatement(stmt);
             }
         }
+        // The end of the block is its only exit: it cannot return, and no break or continue leaves it.
+        UsingScopeCompiler.finishUsingScope(blockCtx, usingCatch, false);
 
         // Static blocks always return undefined
         blockCtx.emitter.emitOpcode(Opcode.UNDEFINED);
-        int returnValueIndex = blockCtx.storeTemporary("#static_block_return_");
-        UsingScopeCompiler.emitCurrentScopeUsingDisposal(blockCtx);
-        blockCtx.emitter.emitGetLocal(returnValueIndex);
         blockCtx.emitter.emitOpcode(Opcode.RETURN);
 
         // The local names let a direct eval in the block see its bindings.

@@ -86,6 +86,40 @@ public class QuickJSInterpreterTest {
     }
 
     @Test
+    public void testAModuleWaitsForATimerItAwaits() throws IOException {
+        // Node's order. A top-level await, and the disposal of an await using declaration, wait for a promise that only
+        // a timer settles; the module evaluated once the timer has run.
+        assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e",
+                """
+                        const log = [];
+                        {
+                            await using a = { [Symbol.asyncDispose]() { log.push("a"); } };
+                            await using b = { [Symbol.asyncDispose]() { log.push("b"); return new Promise((resolve) => setTimeout(resolve, 10)); } };
+                            log.push("body");
+                        }
+                        log.push("after");
+                        console.log(log.join());"""}))
+                .isZero();
+        assertThat(out()).isEqualTo("body,b,a,after\n");
+        capturedOut.reset();
+        assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", """
+                const value = await new Promise((resolve) => setTimeout(() => resolve(1), 10));
+                console.log("value " + value);"""})).isZero();
+        assertThat(out()).isEqualTo("value 1\n");
+        capturedOut.reset();
+        Path module = writeFile("timer.mjs", """
+                const value = await new Promise((resolve) => setTimeout(() => resolve(2), 10));
+                console.log("value " + value);""");
+        assertThat(QuickJSInterpreter.run(new String[]{"-m", module.toString()})).isZero();
+        assertThat(out()).isEqualTo("value 2\n");
+        // An error after the timer ends the run as an uncaught error does.
+        assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", """
+                await new Promise((resolve) => setTimeout(resolve, 10));
+                throw new Error("after the timer");"""})).isEqualTo(1);
+        assertThat(err()).contains("Error: after the timer");
+    }
+
+    @Test
     public void testAnUnhandledRejectionIsReportedAndExitsNonZero() {
         // Used to print nothing and exit 0; node reports it and fails.
         assertThat(QuickJSInterpreter.run(new String[]{"-e", """

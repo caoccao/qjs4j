@@ -17,17 +17,11 @@
 package com.caoccao.qjs4j.core.disposable;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSSuppressedError;
-import com.caoccao.qjs4j.exceptions.JSException;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
-import com.caoccao.qjs4j.vm.VirtualMachine;
-import java.util.ArrayList;
-import java.util.List;
 
-/** A stack owns its disposal records until it disposes them or transfers them to a new stack. */
+/** A stack owns its resources until it disposes them or moves them to a new stack. */
 public abstract sealed class JSDisposableStackBase extends JSObject permits JSDisposableStack, JSAsyncDisposableStack {
+    final DisposeCapability capability = new DisposeCapability();
     boolean disposed;
-    List<DisposeRecord> disposeRecords = new ArrayList<>();
 
     JSDisposableStackBase(JSContext context) {
         super(context);
@@ -37,23 +31,25 @@ public abstract sealed class JSDisposableStackBase extends JSObject permits JSDi
         if (disposed) {
             return disposedError(context, "adopt");
         }
-        if (!(onDispose instanceof JSFunction callback)) {
-            return context.throwTypeError(stackName() + ".adopt requires a function");
+        if (!JSTypeChecking.isCallable(onDispose)) {
+            return context.throwTypeError(JSCall.describeValue(onDispose) + " is not a function");
         }
-        disposeRecords.add(new DisposeRecord(callback, JSUndefined.INSTANCE, new JSValue[]{value},
-                this instanceof JSAsyncDisposableStack));
+        capability.add(new DisposableResource(JSUndefined.INSTANCE, onDispose, value, callbackKind()));
         return value;
+    }
+
+    private DisposableResource.Kind callbackKind() {
+        return this instanceof JSAsyncDisposableStack ? DisposableResource.Kind.ASYNC : DisposableResource.Kind.SYNC;
     }
 
     public final JSValue defer(JSContext context, JSValue onDispose) {
         if (disposed) {
             return disposedError(context, "defer");
         }
-        if (!(onDispose instanceof JSFunction callback)) {
-            return context.throwTypeError(stackName() + ".defer requires a function");
+        if (!JSTypeChecking.isCallable(onDispose)) {
+            return context.throwTypeError(JSCall.describeValue(onDispose) + " is not a function");
         }
-        disposeRecords.add(new DisposeRecord(callback, JSUndefined.INSTANCE, JSValue.NO_ARGS,
-                this instanceof JSAsyncDisposableStack));
+        capability.add(new DisposableResource(JSUndefined.INSTANCE, onDispose, null, callbackKind()));
         return JSUndefined.INSTANCE;
     }
 
@@ -65,53 +61,32 @@ public abstract sealed class JSDisposableStackBase extends JSObject permits JSDi
 
     public abstract JSValue move(JSContext context);
 
-    private String stackName() {
-        return this instanceof JSAsyncDisposableStack ? JSAsyncDisposableStack.NAME : JSDisposableStack.NAME;
-    }
-
-    final void transferRecords(JSDisposableStackBase target) {
-        // The destination has just been constructed. Swapping lists transfers ownership in constant time.
-        List<DisposeRecord> empty = target.disposeRecords;
-        target.disposeRecords = disposeRecords;
-        disposeRecords = empty;
+    /** Move the resources to a stack just constructed, and mark this one disposed. */
+    final void moveResourcesTo(JSDisposableStackBase target) {
+        capability.moveTo(target.capability);
         disposed = true;
     }
 
-    public abstract JSValue use(JSContext context, JSValue value);
-
-    /** Guest exceptions participate in SuppressedError nesting. Other host failures escape disposal. */
-    static JSValue disposalError(JSContext context, RuntimeException exception, String prefix) {
-        JSValue pending = context.takePendingException();
-        if (pending != null) {
-            return pending;
+    /**
+     * Register a resource (DisposableStack.prototype.use, AsyncDisposableStack.prototype.use): its dispose method is
+     * read once, now, as a {@code using} or {@code await using} declaration reads it.
+     *
+     * @param context
+     *            the execution context
+     * @param value
+     *            the resource
+     * @return the resource, or the error, pending
+     */
+    public final JSValue use(JSContext context, JSValue value) {
+        if (disposed) {
+            return disposedError(context, "use");
         }
-        if (exception instanceof JSException thrown) {
-            return thrown.getErrorValue();
+        DisposableResource resource = DisposableResource.create(context, value, this instanceof JSAsyncDisposableStack);
+        if (resource != null) {
+            capability.add(resource);
+        } else if (context.hasPendingException()) {
+            return context.getPendingException();
         }
-        JSValue value = ((JSVirtualMachineException) exception).getThrownValue();
-        if (value != null) {
-            return value;
-        }
-        JSValue error = context.throwError(prefix + exception.getMessage());
-        pending = context.takePendingException();
-        return pending == null ? error : pending;
-    }
-
-    static JSValue mergeDisposalError(JSContext context, JSValue currentError, JSValue accumulatedError) {
-        if (currentError == null) {
-            return accumulatedError;
-        }
-        // A generator's return completion is not an error: a disposer's error replaces it rather than suppressing it.
-        if (accumulatedError == null || VirtualMachine.isGeneratorReturnSignal(accumulatedError)) {
-            return currentError;
-        }
-        return JSSuppressedError.create(context, currentError, accumulatedError,
-                new JSString("An error was suppressed during disposal"));
-    }
-
-    record DisposeRecord(JSFunction function, JSValue thisArg, JSValue[] args, boolean awaitResult) {
-        JSValue invoke(JSContext context) {
-            return function.call(context, thisArg, args);
-        }
+        return value;
     }
 }

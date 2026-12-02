@@ -59,7 +59,7 @@ enum FunctionBodyCompiler {
         }
 
         int usingCatch = -1;
-        if (this == ORDINARY && UsingScopeCompiler.hasUsingDeclarations(statements)) {
+        if (UsingScopeCompiler.hasUsingDeclarations(statements)) {
             usingCatch = context.emitter.emitJump(Opcode.CATCH);
             context.scopeManager.currentScope().setUsingCatchJumpPosition(usingCatch);
         }

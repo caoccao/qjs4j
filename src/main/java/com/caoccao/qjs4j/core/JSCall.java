@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.error.JSError;
+
 /** The ECMAScript Call operation, including callable proxies. */
 public final class JSCall {
     private JSCall() {
@@ -145,6 +147,35 @@ public final class JSCall {
     }
 
     /**
+     * Name an error the way V8 does without running script: by the {@code name} and {@code message} data properties of
+     * an error, or of an object whose {@code toString} is the intrinsic {@code Error.prototype.toString}. A function a
+     * script assigned to {@code Error.prototype.toString} does not make an object an error here, as in V8.
+     *
+     * @param object
+     *            the object
+     * @return {@code name: message}, or either alone when the other is empty; null when the object is not one
+     */
+    private static String describeError(JSObject object) {
+        if (!(object instanceof JSError)) {
+            JSContext objectContext = object.getContext();
+            if (objectContext == null || !objectContext
+                    .isErrorToStringIntrinsic(object.findDataPropertyForDiagnostics(PropertyKey.TO_STRING))) {
+                return null;
+            }
+        }
+        String name = object.findDataPropertyForDiagnostics(PropertyKey.NAME) instanceof JSString string
+                ? string.value()
+                : "";
+        String message = object.findDataPropertyForDiagnostics(PropertyKey.MESSAGE) instanceof JSString string
+                ? string.value()
+                : "";
+        if (name.isEmpty()) {
+            return message;
+        }
+        return message.isEmpty() ? name : name + ": " + message;
+    }
+
+    /**
      * Name a value that is not callable the way V8 does when no call expression in the source names it, as when a
      * built-in calls a method it read: the value's type, then the value itself for a primitive that has one —
      * {@code number 1}, {@code string "x"}, {@code object null}, {@code undefined}, {@code object}. Nothing is called.
@@ -168,16 +199,49 @@ public final class JSCall {
     }
 
     /**
-     * Name a value in an error message the way V8 does without running script: an object by its description,
-     * {@code #<Object>} or {@code [object Array]}, a primitive by its string, {@code Symbol(s)} for a symbol.
+     * Name a proxy the way V8 does without running script: by its target's error description or constructor, and
+     * otherwise as an object, whatever the target's tag; a revoked proxy, which has no target, as {@code null}.
+     *
+     * @param proxy
+     *            the proxy
+     * @return its description
+     */
+    private static String describeProxy(JSProxy proxy) {
+        JSValue target = proxy;
+        while (target instanceof JSProxy targetProxy) {
+            if (targetProxy.isRevoked()) {
+                return "null";
+            }
+            target = targetProxy.getTarget();
+        }
+        if (target instanceof JSObject object) {
+            String description = describeError(object);
+            if (description == null) {
+                description = object.getConstructorDescriptionForDiagnostics();
+            }
+            if (description != null) {
+                return description;
+            }
+        }
+        return "[object Object]";
+    }
+
+    /**
+     * Name a value in an error message the way V8 does without running script: an error as {@code name: message};
+     * another object by its description, {@code #<Object>} or {@code [object Array]}; a proxy as its target, or as an
+     * object; a primitive by its string, {@code Symbol(s)} for a symbol.
      *
      * @param value
      *            the value
      * @return its description
      */
     public static String describeValue(JSValue value) {
+        if (value instanceof JSProxy proxy) {
+            return describeProxy(proxy);
+        }
         if (value instanceof JSObject object) {
-            return object.getObjectDescriptionForError(true);
+            String error = describeError(object);
+            return error != null ? error : object.getObjectDescriptionForError(true);
         }
         if (value instanceof JSSymbol symbol) {
             return symbol.toString();

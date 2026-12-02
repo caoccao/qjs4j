@@ -47,6 +47,11 @@ final class CompilerScope {
      */
     private int unwindOrdinal;
     private int usingCatchJumpPosition = -1;
+    /**
+     * Whether an {@code await using} declaration of the scope has been compiled: the scope's exits compiled after it
+     * dispose its resources with awaits. An exit compiled before it runs before the declaration can have registered
+     * anything, so it disposes without.
+     */
     private boolean usingStackAsync;
     private Integer usingStackLocalIndex;
     /**
@@ -200,6 +205,10 @@ final class CompilerScope {
 
     void markSimpleCatchParam(String name) {
         simpleCatchParams.add(name);
+    }
+
+    void markUsingStackAsync() {
+        this.usingStackAsync = true;
     }
 
     void markVarScope() {

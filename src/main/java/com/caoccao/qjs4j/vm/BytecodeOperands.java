@@ -54,6 +54,10 @@ public final class BytecodeOperands {
      */
     public static final int SPECIAL_OBJECT_ARGUMENTS = 0;
     /**
+     * {@code SPECIAL_OBJECT}: a new dispose capability, for a scope with {@code using} declarations.
+     */
+    public static final int SPECIAL_OBJECT_DISPOSE_CAPABILITY = 8;
+    /**
      * {@code SPECIAL_OBJECT}: the current function's home object.
      */
     public static final int SPECIAL_OBJECT_HOME_OBJECT = 4;

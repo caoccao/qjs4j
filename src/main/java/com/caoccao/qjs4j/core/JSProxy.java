@@ -330,6 +330,9 @@ public final class JSProxy extends JSObject {
 
         // Check if handler has 'get' trap
         JSValue getTrap = handler.get(PropertyKey.GET);
+        if (executionContext.hasPendingException()) {
+            return null;
+        }
         if (getTrap != null && !(getTrap instanceof JSUndefined) && !(getTrap instanceof JSNull)) {
             if (JSTypeChecking.isCallable(getTrap)) {
                 JSValue[] args = new JSValue[]{target, toKeyValue(key), receiver};
@@ -537,8 +540,11 @@ public final class JSProxy extends JSObject {
     }
 
     /**
-     * Helper to get a trap method from the handler. Returns null if handler is null/undefined. Following QuickJS
-     * get_proxy_method().
+     * Read a trap from the handler, following QuickJS get_proxy_method(). A getter on the handler runs in its own realm
+     * and leaves its error in the executing context.
+     *
+     * @return the trap, undefined for none; null with the exception pending when the proxy is revoked or reading the
+     *         trap threw
      */
     private JSValue getTrapMethod(String trapName, JSContext executionContext) {
         if (rejectRevoked(executionContext, "getTrapMethod")) {
@@ -546,6 +552,9 @@ public final class JSProxy extends JSObject {
         }
 
         JSValue method = handler.get(PropertyKey.fromString(trapName));
+        if (executionContext.hasPendingException()) {
+            return null;
+        }
         // Treat null as undefined
         if (method instanceof JSNull) {
             return JSUndefined.INSTANCE;
@@ -573,6 +582,9 @@ public final class JSProxy extends JSObject {
 
         JSObject targetObj = (JSObject) target;
         JSValue hasTrapFunc = getCallableTrap("has", executionContext);
+        if (executionContext.hasPendingException()) {
+            return false;
+        }
         if (hasTrapFunc != null) {
             JSValue[] args = new JSValue[]{target, toKeyValue(key)};
             JSValue result = callCallableTrap(executionContext, executionContext, hasTrapFunc, args);

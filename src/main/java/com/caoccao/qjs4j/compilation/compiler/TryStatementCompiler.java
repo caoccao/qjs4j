@@ -67,12 +67,15 @@ final class TryStatementCompiler {
             emitter.emitPutLocal(savedEvalReturnLocalIndex);
             emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
+        int usingCatch;
         try {
             // The finally block is a block: its lexical bindings and functions exist before its first statement runs.
             StatementCompiler.predeclareLexicalBindings(compilerContext, block.getBody(), false);
             compilerContext.suppressAnnexBVarStore = true;
             StatementCompiler.hoistBlockFunctions(compilerContext, block.getBody());
             compilerContext.suppressAnnexBVarStore = false;
+            usingCatch = UsingScopeCompiler.beginUsingScope(compilerContext,
+                    UsingScopeCompiler.hasUsingDeclarations(block.getBody()));
             StatementCompiler.compileBlockStatements(compilerContext, block.getBody());
         } finally {
             compilerContext.finallySubroutineOrdinals.pop();
@@ -81,7 +84,7 @@ final class TryStatementCompiler {
             emitter.emitGetLocal(savedEvalReturnLocalIndex);
             emitter.emitPutLocal(compilerContext.evalReturnLocalIndex);
         }
-        UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
+        UsingScopeCompiler.finishUsingScope(compilerContext, usingCatch, false);
         compilerContext.scopeManager.exitScope();
         compilerContext.isLastInProgram = savedIsLastInProgram;
     }
@@ -104,9 +107,19 @@ final class TryStatementCompiler {
         int catchJump = -1;
         if (tryStmt.getHandler() != null) {
             catchJump = emitter.emitJump(Opcode.CATCH);
+            // A return, break or continue that leaves the try block removes its handler before anything outside the
+            // block runs, so the catch clause does not catch what a finally block, an iterator's return() or a
+            // disposer outside it throws.
+            compilerContext.catchHandlerOrdinals.push(compilerContext.unwindOrder.take());
         }
 
-        compileTryBlock(compilerContext, tryStmt.getBlock());
+        try {
+            compileTryBlock(compilerContext, tryStmt.getBlock());
+        } finally {
+            if (tryStmt.getHandler() != null) {
+                compilerContext.catchHandlerOrdinals.pop();
+            }
+        }
 
         if (tryStmt.getHandler() != null) {
             emitter.emitOpcode(Opcode.NIP_CATCH);

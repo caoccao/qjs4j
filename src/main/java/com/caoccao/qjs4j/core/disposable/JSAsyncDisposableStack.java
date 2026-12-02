@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.core.disposable;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.exceptions.JSException;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 /**
  * Represents a JavaScript AsyncDisposableStack object. Tracks disposable callbacks and runs them in LIFO order.
@@ -27,47 +25,67 @@ import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 public final class JSAsyncDisposableStack extends JSDisposableStackBase {
     public static final String NAME = "AsyncDisposableStack";
     private boolean movedFrom;
-    private boolean needsAwait;
 
     public JSAsyncDisposableStack(JSContext context) {
         super(context);
     }
 
-    private void awaitDisposer(JSContext context, JSValue result, int nextIndex, JSValue error, JSPromise completion) {
-        JSPromise awaited = context.createJSPromise();
-        awaited.resolve(context, result);
-        awaited.observe(context, continuation(context, nextIndex, error, completion, false),
-                continuation(context, nextIndex, error, completion, true));
-    }
-
-    private JSNativeFunction continuation(JSContext context, int nextIndex, JSValue error, JSPromise completion,
-            boolean rejected) {
+    private JSNativeFunction continuation(JSContext context, JSPromise completion, boolean rejected) {
         JSNativeFunction handler = new JSNativeFunction(context, "", 1, (child, receiver, args) -> {
-            JSValue nextError = rejected
-                    ? mergeDisposalError(child, JSValue.argumentOrUndefined(args, 0), error)
-                    : error;
-            disposeNextRecord(child, nextIndex, nextError, true, completion);
+            if (rejected) {
+                capability.addError(child, JSValue.argumentOrUndefined(args, 0));
+            }
+            continueDisposal(child, completion);
             return JSUndefined.INSTANCE;
         });
         context.transferPrototype(handler, JSFunction.NAME);
         return handler;
     }
 
-    public JSValue disposeAsync(JSContext context) {
-        return disposeAsync(context, null);
+    /**
+     * Run the disposal to its next await, and await that value as {@code await} does: the reaction that runs when it
+     * settles takes the next step, so every await is one of the algorithm's and takes one job.
+     */
+    private void continueDisposal(JSContext context, JSPromise completion) {
+        while (true) {
+            JSValue awaited = capability.nextAwait(context);
+            if (awaited == null) {
+                JSValue error = capability.finishAsync();
+                if (error == null) {
+                    completion.fulfill(JSUndefined.INSTANCE);
+                } else {
+                    completion.reject(error);
+                }
+                return;
+            }
+            JSPromise promise = JSPromise.promiseResolve(context, awaited);
+            if (promise != null) {
+                promise.observe(context, continuation(context, completion, false),
+                        continuation(context, completion, true));
+                return;
+            }
+            // Reading the awaited promise's constructor threw: the await completes with that error.
+            capability.addError(context, context.takePendingException());
+        }
     }
 
-    public JSValue disposeAsync(JSContext context, JSValue completionError) {
+    /**
+     * AsyncDisposableStack.prototype.disposeAsync: dispose the resources, newest first, awaiting the results of the
+     * async ones, unless the stack is already disposed.
+     *
+     * @param context
+     *            the execution context
+     * @return a promise of the disposal's completion
+     */
+    public JSValue disposeAsync(JSContext context) {
         JSPromise promise = context.createJSPromise();
-
-        JSValue initialError = completionError == null ? context.takePendingException() : completionError;
-
         if (disposed) {
-            settleCompletion(promise, initialError);
+            promise.fulfill(JSUndefined.INSTANCE);
             return promise;
         }
         disposed = true;
-        disposeNextRecord(context, disposeRecords.size() - 1, initialError, false, promise);
+        capability.beginAsync(null);
+        continueDisposal(context, promise);
         return promise;
     }
 
@@ -82,45 +100,6 @@ public final class JSAsyncDisposableStack extends JSDisposableStackBase {
                 : "Cannot add values to a disposed stack!");
     }
 
-    private void disposeNextRecord(JSContext context, int index, JSValue accumulatedError, boolean hasAwaited,
-            JSPromise completionPromise) {
-        while (index >= 0) {
-            DisposeRecord record = disposeRecords.get(index--);
-            JSValue result = JSUndefined.INSTANCE;
-            JSValue error;
-            try {
-                result = record.invoke(context);
-                error = context.takePendingException();
-            } catch (JSException | JSVirtualMachineException exception) {
-                error = disposalError(context, exception, "Error during async disposal: ");
-            }
-            if (error != null) {
-                accumulatedError = mergeDisposalError(context, error, accumulatedError);
-            } else if (record.awaitResult()) {
-                awaitDisposer(context, result, index, accumulatedError, completionPromise);
-                return;
-            }
-        }
-        finishDisposal(context, accumulatedError, hasAwaited, completionPromise);
-    }
-
-    private void finishDisposal(JSContext context, JSValue error, boolean hasAwaited, JSPromise completionPromise) {
-        disposeRecords.clear();
-        if (needsAwait && !hasAwaited) {
-            // Per spec: If needsAwait is true and hasAwaited is false, Perform ! Await(undefined).
-            JSPromise awaitPromise = context.createJSPromise();
-            awaitPromise.resolve(context, JSUndefined.INSTANCE);
-            JSNativeFunction finish = new JSNativeFunction(context, "", 1, (childContext, thisArg, args) -> {
-                settleCompletion(completionPromise, error);
-                return JSUndefined.INSTANCE;
-            });
-            context.transferPrototype(finish, JSFunction.NAME);
-            awaitPromise.observe(context, finish, finish);
-            return;
-        }
-        settleCompletion(completionPromise, error);
-    }
-
     @Override
     public JSValue move(JSContext context) {
         if (disposed) {
@@ -128,48 +107,14 @@ public final class JSAsyncDisposableStack extends JSDisposableStackBase {
         }
         JSAsyncDisposableStack newStack = new JSAsyncDisposableStack(context);
         context.transferPrototype(newStack, NAME);
-        transferRecords(newStack);
-        newStack.needsAwait = needsAwait;
+        moveResourcesTo(newStack);
         movedFrom = true;
         return newStack;
-    }
-
-    @Override
-    public JSValue use(JSContext context, JSValue value) {
-        if (disposed) {
-            return disposedError(context, "use");
-        }
-        if (value.isNullOrUndefined()) {
-            needsAwait = true;
-            return value;
-        }
-        if (!(value instanceof JSObject objectValue)) {
-            return context.throwTypeError("AsyncDisposableStack.use requires an object or null/undefined");
-        }
-
-        JSValue disposeMethodValue = objectValue.get(PropertyKey.SYMBOL_ASYNC_DISPOSE);
-        boolean awaitResult = disposeMethodValue instanceof JSFunction;
-        if (!awaitResult) {
-            disposeMethodValue = objectValue.get(PropertyKey.SYMBOL_DISPOSE);
-        }
-        if (!(disposeMethodValue instanceof JSFunction function)) {
-            return context.throwTypeError("Object is not async disposable");
-        }
-        disposeRecords.add(new DisposeRecord(function, objectValue, JSValue.NO_ARGS, awaitResult));
-        return value;
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
         JSAsyncDisposableStack stack = new JSAsyncDisposableStack(context);
         context.transferPrototype(stack, NAME);
         return stack;
-    }
-
-    private static void settleCompletion(JSPromise promise, JSValue error) {
-        if (error == null) {
-            promise.fulfill(JSUndefined.INSTANCE);
-        } else {
-            promise.reject(error);
-        }
     }
 }

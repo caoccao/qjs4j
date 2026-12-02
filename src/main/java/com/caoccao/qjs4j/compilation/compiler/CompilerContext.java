@@ -44,6 +44,11 @@ final class CompilerContext {
     /** See {@link BytecodeCompiler#setBlockedAnnexBFunctionNames(Set)}; only the program's context reads it. */
     Set<String> blockedAnnexBFunctionNames = Set.of();
     final CaptureResolver captureResolver;
+    /**
+     * The {@link UnwindOrder} ordinals of the try blocks being compiled whose statement has a {@code catch} clause and
+     * no {@code finally}, innermost first; each keeps its catch handler on the stack while it runs.
+     */
+    final Deque<Integer> catchHandlerOrdinals;
     boolean classFieldEvalContext;
     String classInnerNameToCapture;
     JSContext context;
@@ -149,6 +154,7 @@ final class CompilerContext {
         this.annexBFunctionNames = new HashSet<>();
         this.annexBFunctionScopeLocals = new HashMap<>();
         this.captureResolver = new CaptureResolver(parentCaptureResolver, scopeManager::findBindingInScopes);
+        this.catchHandlerOrdinals = new ArrayDeque<>();
         this.context = context;
         this.emitter = new BytecodeEmitter();
         this.evalMode = false;

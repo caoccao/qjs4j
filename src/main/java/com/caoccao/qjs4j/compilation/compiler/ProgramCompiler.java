@@ -92,6 +92,8 @@ final class ProgramCompiler {
         }
         boolean lastProducesValue = false;
 
+        int usingCatch = UsingScopeCompiler.beginUsingScope(compilerContext,
+                UsingScopeCompiler.hasUsingDeclarations(body));
         for (int statementIndex = 0; statementIndex < body.size(); statementIndex++) {
             Statement statement = body.get(statementIndex);
             if (statement.unwrapLabeledFunctionDeclaration() != null) {
@@ -109,6 +111,7 @@ final class ProgramCompiler {
         if (!lastProducesValue) {
             emitter.emitOpcode(Opcode.UNDEFINED);
         }
+        UsingScopeCompiler.finishUsingScope(compilerContext, usingCatch, true);
 
         finishProgram(compilerContext);
     }
@@ -244,12 +247,12 @@ final class ProgramCompiler {
         }
     }
 
+    /**
+     * Return the program's completion value. A module's top-level resources are disposed by then; a script, eval code
+     * included, has none, as a {@code using} declaration at its top level is a syntax error.
+     */
     private static void finishProgram(CompilerContext compilerContext) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        int programResultLocalIndex = compilerContext.storeTemporary("#program_result_");
-        UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
-        emitter.emitGetLocal(programResultLocalIndex);
-        emitter.emitOpcode(Opcode.RETURN);
+        compilerContext.emitter.emitOpcode(Opcode.RETURN);
 
         int localCount = compilerContext.scopeManager.currentScope().getLocalCount();
         compilerContext.scopeManager.updateMaxLocalCount(localCount);

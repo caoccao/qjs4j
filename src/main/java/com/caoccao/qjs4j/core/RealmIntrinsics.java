@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.date.JSDate;
+import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.error.JSError;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.promise.JSPromise;
@@ -81,6 +82,9 @@ final class RealmIntrinsics {
      */
     private JSValue defaultLocaleCompareCollator;
     private Locale defaultLocaleCompareCollatorLocale;
+    private JSObject disposeCapabilityPrototype;
+    /** {@code %Error.prototype.toString%}, or null before the realm has finished initializing. */
+    private JSValue errorPrototypeToString;
     // Generator prototype chain (not exposed in global scope)
     private JSObject generatorFunctionPrototype;
     /** {@code %GeneratorPrototype%.next}, or null before the realm is initialized. */
@@ -108,6 +112,8 @@ final class RealmIntrinsics {
     /** Shared iterator prototypes by toStringTag (e.g., "Array Iterator" → %ArrayIteratorPrototype%). */
     private final Map<String, JSObject> iteratorPrototypes = new HashMap<>();
     private JSObject numberPrototype;
+    /** {@code %Object.prototype.toString%}, or null before the realm has finished initializing. */
+    private JSValue objectPrototypeToString;
     private JSObject stringPrototype;
     private JSObject symbolPrototype;
 
@@ -156,6 +162,8 @@ final class RealmIntrinsics {
         symbolPrototype = intrinsicPrototypes.get(JSSymbolObject.NAME);
         // Array.prototype and its @@iterator, %Array.prototype.values%, exist once the realm is initialized.
         arrayPrototypeValues = (JSObject) intrinsicPrototypes.get(JSArray.NAME).get(PropertyKey.SYMBOL_ITERATOR);
+        errorPrototypeToString = intrinsicPrototypes.get(JSError.NAME).get(PropertyKey.TO_STRING);
+        objectPrototypeToString = intrinsicPrototypes.get(JSObject.NAME).get(PropertyKey.TO_STRING);
     }
 
     private void cacheIntrinsics(JSObject holder, String prefix) {
@@ -228,6 +236,16 @@ final class RealmIntrinsics {
      */
     JSValue getDefaultLocaleCompareCollator(Locale locale) {
         return locale.equals(defaultLocaleCompareCollatorLocale) ? defaultLocaleCompareCollator : null;
+    }
+
+    /**
+     * The prototype of the realm's dispose capabilities, created on first use: no script can reach it.
+     */
+    JSObject getDisposeCapabilityPrototype() {
+        if (disposeCapabilityPrototype == null) {
+            disposeCapabilityPrototype = JSDisposeCapability.createPrototype(context);
+        }
+        return disposeCapabilityPrototype;
     }
 
     JSContext getFunctionRealm(JSObject constructor) {
@@ -410,6 +428,10 @@ final class RealmIntrinsics {
         return throwTypeErrorIntrinsic;
     }
 
+    boolean isErrorToStringIntrinsic(JSValue function) {
+        return function != null && function == errorPrototypeToString;
+    }
+
     boolean isGeneratorNextIntrinsic(JSValue function) {
         return function != null && function == generatorNextIntrinsic;
     }
@@ -424,6 +446,14 @@ final class RealmIntrinsics {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a function is {@code %Object.prototype.toString%}; true for any before the realm has finished
+     * initializing, when there is nothing to compare against.
+     */
+    boolean isObjectToStringIntrinsic(JSValue function) {
+        return objectPrototypeToString == null || function == objectPrototypeToString;
     }
 
     void registerGeneratorNextIntrinsic(JSValue nextFunction) {
@@ -449,6 +479,9 @@ final class RealmIntrinsics {
         bigIntPrototype = null;
         defaultLocaleCompareCollator = null;
         defaultLocaleCompareCollatorLocale = null;
+        disposeCapabilityPrototype = null;
+        errorPrototypeToString = null;
+        objectPrototypeToString = null;
         booleanPrototype = null;
         numberPrototype = null;
         stringPrototype = null;

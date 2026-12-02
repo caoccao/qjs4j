@@ -139,6 +139,10 @@ public final class JSMicrotaskQueue {
             }
             executing = true;
         }
+        // The jobs are this realm's code: a getter or a proxy trap a job reaches leaves its error in this context.
+        JSRuntime runtime = context.getRuntime();
+        JSContext previousExecutingContext = runtime.getCurrentExecutingContext();
+        runtime.setCurrentExecutingContext(context);
         try {
             Microtask microtask;
             int processedCount = 0;
@@ -159,6 +163,7 @@ public final class JSMicrotaskQueue {
                 }
             }
         } finally {
+            runtime.setCurrentExecutingContext(previousExecutingContext);
             synchronized (queueLock) {
                 executing = false;
             }

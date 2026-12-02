@@ -65,8 +65,8 @@ final class VariableDeclarationCompiler {
 
                 compileInitializer(compilerContext, declarator);
                 int usingStackLocalIndex = UsingScopeCompiler.ensureUsingStackLocal(compilerContext,
-                        isAwaitUsingDeclaration, declarator);
-                UsingScopeCompiler.emitRegisterResource(compilerContext, usingStackLocalIndex);
+                        isAwaitUsingDeclaration);
+                UsingScopeCompiler.emitRegisterResource(compilerContext, usingStackLocalIndex, isAwaitUsingDeclaration);
                 compilerContext.compilePattern(declarator.getId());
                 continue;
             }

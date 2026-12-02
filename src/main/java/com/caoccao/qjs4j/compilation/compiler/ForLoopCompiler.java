@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
@@ -159,8 +160,8 @@ final class ForLoopCompiler {
 
         UsingScopeCompiler.finishUsingScope(compilerContext, forUsingCatchJump, false);
 
-        // Patch break positions AFTER disposal code, since break already handles
-        // its own disposal via emitUsingDisposalsForScopeDepthGreaterThan
+        // Patch break positions AFTER disposal code, since a break disposes the scope's resources itself
+        // (UnwindCompiler)
         int exitPoint = compilerContext.emitter.currentOffset();
         compilerContext.emitter.patchJumps(loop.breakPositions, exitPoint);
 
@@ -229,12 +230,11 @@ final class ForLoopCompiler {
         BytecodeEmitter emitter = compilerContext.emitter;
         boolean isUsingForOf = varDecl != null && varDecl.getKind().isUsing();
         boolean isAwaitUsingForOf = varDecl != null && varDecl.getKind() == VariableKind.AWAIT_USING;
-        // Declare a local for the per-iteration DisposableStack if needed
+        // Declare a local for the per-iteration dispose capability if needed
         int forOfUsingStackLocal = -1;
         if (isUsingForOf) {
-            boolean useAsyncStack = isAwaitUsingForOf || compilerContext.isInAsyncFunction;
             forOfUsingStackLocal = compilerContext.declareTemporary("#forof_using_stack_");
-            compilerContext.scopeManager.currentScope().setUsingStackLocal(forOfUsingStackLocal, useAsyncStack);
+            compilerContext.scopeManager.currentScope().setUsingStackLocal(forOfUsingStackLocal, isAwaitUsingForOf);
         }
 
         // A for-await loop keeps its iterator in a local too, for the awaited return() of a break or a return.
@@ -286,20 +286,21 @@ final class ForLoopCompiler {
         int iterationCatch = -1;
         CompilerScope loopScope = compilerContext.scopeManager.currentScope();
         if (isUsingForOf) {
-            // Create a NEW DisposableStack for each iteration
-            boolean useAsyncStack = isAwaitUsingForOf || compilerContext.isInAsyncFunction;
-            UsingScopeCompiler.emitCreateStack(emitter, forOfUsingStackLocal, useAsyncStack);
+            // Create a NEW dispose capability for each iteration
+            UsingScopeCompiler.emitCreateStack(emitter, forOfUsingStackLocal);
 
             // The iteration's resource is disposed however the iteration ends: a throw, a generator's return() and
             // a jump out reach this handler, which sits above the iterator's marker on the stack, so it unwinds before
-            // the loop's iterator is closed. It covers stack.use(value) too, whose error it rethrows after disposing
-            // the still empty stack.
+            // the loop's iterator is closed. It covers registering the value too, whose error it rethrows after
+            // disposing the still empty capability.
             // Stack: iter next marker value -> iter next marker catch value
             int argument = compilerContext.storeTemporary("#using_arg_");
             iterationCatch = emitter.emitJump(Opcode.CATCH);
             loopScope.setUsingCatchJumpPosition(iterationCatch);
             loopScope.setUnwindOrdinal(compilerContext.unwindOrder.take());
-            emitter.emitLocalMethodCall(forOfUsingStackLocal, "use", argument);
+            emitter.emitLocalMethodCall(forOfUsingStackLocal,
+                    isAwaitUsingForOf ? JSDisposeCapability.USE_ASYNC_METHOD : JSDisposeCapability.USE_METHOD,
+                    argument);
         }
 
         compileBody(compilerContext, forOfStmt, pattern, lexical);

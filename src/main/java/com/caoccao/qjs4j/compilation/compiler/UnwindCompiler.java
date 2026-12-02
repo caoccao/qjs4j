@@ -24,23 +24,28 @@ import java.util.List;
 
 /**
  * Leaving blocks by a {@code return}, {@code break} or {@code continue}: each boundary the jump crosses is handled in
- * the order the boundaries nest, innermost first — a scope's {@code using} resources are disposed, a {@code finally}
- * block runs, a loop's iterator is closed, a {@code finally} body that is running as a subroutine is left. The values
- * each boundary keeps on the operand stack are then on top when it is handled, and the order is the specification's:
- * {@code using outer; try { using inner; return; } finally { ... }} disposes inner, runs the finally block, then
- * disposes outer.
+ * the order the boundaries nest, innermost first — a try block's catch handler is removed, a scope's {@code using}
+ * resources are disposed, a {@code finally} block runs, a loop's iterator is closed, a {@code finally} body that is
+ * running as a subroutine is left. The values each boundary keeps on the operand stack are then on top when it is
+ * handled, and the order is the specification's: {@code using outer; try { using inner; return; } finally { ... }}
+ * disposes inner, runs the finally block, then disposes outer. A boundary outside a try block runs after the block's
+ * catch handler is removed, so the catch clause does not catch what it throws.
  */
 final class UnwindCompiler {
     private UnwindCompiler() {
     }
 
+    /** Remove the topmost catch handler and the values above it. Stack: catch ... -> (empty) */
+    private static void emitCatchExit(BytecodeEmitter emitter) {
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        emitter.emitOpcode(Opcode.NIP_CATCH);
+        emitter.emitOpcode(Opcode.DROP);
+    }
+
     /** Leave a scope: remove the handler that disposes its resources on a throw, then dispose them. */
     private static void emitScopeExit(CompilerContext compilerContext, CompilerScope scope) {
         if (scope.getUsingCatchJumpPosition() >= 0) {
-            BytecodeEmitter emitter = compilerContext.emitter;
-            emitter.emitOpcode(Opcode.UNDEFINED);
-            emitter.emitOpcode(Opcode.NIP_CATCH);
-            emitter.emitOpcode(Opcode.DROP);
+            emitCatchExit(compilerContext.emitter);
         }
         UsingScopeCompiler.emitScopeUsingDisposal(compilerContext, scope);
     }
@@ -63,6 +68,11 @@ final class UnwindCompiler {
             if (scope.getScopeDepth() > scopeDepth
                     && (scope.getUsingStackLocalIndex() != null || scope.getUsingCatchJumpPosition() >= 0)) {
                 boundaries.add(new Boundary(scope.getUnwindOrdinal(), () -> emitScopeExit(compilerContext, scope)));
+            }
+        }
+        for (int catchOrdinal : compilerContext.catchHandlerOrdinals) {
+            if (catchOrdinal > targetOrdinal) {
+                boundaries.add(new Boundary(catchOrdinal, () -> emitCatchExit(compilerContext.emitter)));
             }
         }
         for (TryStatementCompiler.FinallyHandler handler : compilerContext.activeFinallyHandlers) {
