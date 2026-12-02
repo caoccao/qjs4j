@@ -16,52 +16,58 @@
 
 package com.caoccao.qjs4j.utils;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
-import java.nio.ByteOrder;
-
 /** Unaligned byte-array operands. VM bytecode is big-endian and RegExp bytecode is little-endian. */
 public final class ByteArrayAccess {
-    private static final VarHandle BIG_INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
-    private static final VarHandle BIG_SHORT = MethodHandles.byteArrayViewVarHandle(short[].class,
-            ByteOrder.BIG_ENDIAN);
-    private static final VarHandle LITTLE_INT = MethodHandles.byteArrayViewVarHandle(int[].class,
-            ByteOrder.LITTLE_ENDIAN);
-    private static final VarHandle LITTLE_SHORT = MethodHandles.byteArrayViewVarHandle(short[].class,
-            ByteOrder.LITTLE_ENDIAN);
-
     private ByteArrayAccess() {
     }
 
+    private static void checkWriteRange(byte[] bytes, int offset, int width) {
+        if (offset < 0 || offset > bytes.length - width) {
+            throw new IndexOutOfBoundsException("Invalid byte-array offset: " + offset);
+        }
+    }
+
     public static int readBig16(byte[] bytes, int offset) {
-        return Short.toUnsignedInt((short) BIG_SHORT.get(bytes, offset));
+        return (bytes[offset] & 0xFF) << 8 | (bytes[offset + 1] & 0xFF);
     }
 
     public static int readBig32(byte[] bytes, int offset) {
-        return (int) BIG_INT.get(bytes, offset);
+        return readBig16(bytes, offset) << 16 | readBig16(bytes, offset + 2);
     }
 
     public static int readLittle16(byte[] bytes, int offset) {
-        return Short.toUnsignedInt((short) LITTLE_SHORT.get(bytes, offset));
+        return (bytes[offset] & 0xFF) | (bytes[offset + 1] & 0xFF) << 8;
     }
 
     public static int readLittle32(byte[] bytes, int offset) {
-        return (int) LITTLE_INT.get(bytes, offset);
+        return readLittle16(bytes, offset) | readLittle16(bytes, offset + 2) << 16;
     }
 
     public static void writeBig16(byte[] bytes, int offset, int value) {
-        BIG_SHORT.set(bytes, offset, (short) value);
+        checkWriteRange(bytes, offset, 2);
+        bytes[offset] = (byte) (value >>> 8);
+        bytes[offset + 1] = (byte) value;
     }
 
     public static void writeBig32(byte[] bytes, int offset, int value) {
-        BIG_INT.set(bytes, offset, value);
+        checkWriteRange(bytes, offset, 4);
+        bytes[offset] = (byte) (value >>> 24);
+        bytes[offset + 1] = (byte) (value >>> 16);
+        bytes[offset + 2] = (byte) (value >>> 8);
+        bytes[offset + 3] = (byte) value;
     }
 
     public static void writeLittle16(byte[] bytes, int offset, int value) {
-        LITTLE_SHORT.set(bytes, offset, (short) value);
+        checkWriteRange(bytes, offset, 2);
+        bytes[offset] = (byte) value;
+        bytes[offset + 1] = (byte) (value >>> 8);
     }
 
     public static void writeLittle32(byte[] bytes, int offset, int value) {
-        LITTLE_INT.set(bytes, offset, value);
+        checkWriteRange(bytes, offset, 4);
+        bytes[offset] = (byte) value;
+        bytes[offset + 1] = (byte) (value >>> 8);
+        bytes[offset + 2] = (byte) (value >>> 16);
+        bytes[offset + 3] = (byte) (value >>> 24);
     }
 }
