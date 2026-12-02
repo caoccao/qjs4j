@@ -39,13 +39,14 @@ public class StackFrameProgramCounterTest extends BaseTest {
     }
 
     @Test
-    public void testARunningFrameReportsItsActivationsCounter() {
+    public void testAnActivationStartsAtTheFirstInstruction() {
         JSBytecodeFunction function = (JSBytecodeFunction) context.eval("(function f() {})");
         StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, JSValue.NO_ARGS, 0, null,
                 JSUndefined.INSTANCE, 0);
-        ExecutionContext executionContext = new ExecutionContext(context.getVirtualMachine(), function.getBytecode(),
-                frame, null, 0, 0, false);
-        executionContext.pc = 3;
+        frame.setProgramCounter(7);
+        frame.activate(context.getVirtualMachine(), null, 0, 0, false);
+        assertThat(frame.getProgramCounter()).isZero();
+        frame.pc = 3;
         assertThat(frame.getProgramCounter()).isEqualTo(3);
     }
 }

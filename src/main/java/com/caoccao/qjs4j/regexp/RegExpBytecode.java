@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.regexp;
 
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.Arrays;
@@ -23,7 +24,8 @@ import java.util.Arrays;
 /**
  * Represents compiled regex bytecode. Based on QuickJS libregexp.h.
  */
-public record RegExpBytecode(byte[] instructions, int flags, int captureCount, int registerCount, String[] groupNames) {
+public record RegExpBytecode(byte[] instructions, int flags, int captureCount, int registerCount,
+        String[] groupNames) implements RegExpFlags {
     public static final int FLAG_DOTALL = 1 << 3;
     // Regex flags
     public static final int FLAG_GLOBAL = 1 << 0;
@@ -83,19 +85,14 @@ public record RegExpBytecode(byte[] instructions, int flags, int captureCount, i
      * Read a 16-bit unsigned value from bytecode (little-endian).
      */
     static int readU16(byte[] bc, int offset) {
-        return (bc[offset] & 0xFF) | ((bc[offset + 1] & 0xFF) << 8);
+        return ByteArrayAccess.readLittle16(bc, offset);
     }
 
     /**
      * Read a 32-bit unsigned value from bytecode (little-endian).
      */
     static int readU32(byte[] bc, int offset) {
-        return (bc[offset] & 0xFF) | ((bc[offset + 1] & 0xFF) << 8) | ((bc[offset + 2] & 0xFF) << 16)
-                | ((bc[offset + 3] & 0xFF) << 24);
-    }
-
-    public boolean hasIndices() {
-        return (flags & FLAG_INDICES) != 0;
+        return ByteArrayAccess.readLittle32(bc, offset);
     }
 
     public boolean hasNamedGroups() {
@@ -104,30 +101,6 @@ public record RegExpBytecode(byte[] instructions, int flags, int captureCount, i
 
     public boolean hasUnicodeSets() {
         return (flags & FLAG_UNICODE_SETS) != 0;
-    }
-
-    public boolean isDotAll() {
-        return (flags & FLAG_DOTALL) != 0;
-    }
-
-    public boolean isGlobal() {
-        return (flags & FLAG_GLOBAL) != 0;
-    }
-
-    public boolean isIgnoreCase() {
-        return (flags & FLAG_IGNORECASE) != 0;
-    }
-
-    public boolean isMultiline() {
-        return (flags & FLAG_MULTILINE) != 0;
-    }
-
-    public boolean isSticky() {
-        return (flags & FLAG_STICKY) != 0;
-    }
-
-    public boolean isUnicode() {
-        return (flags & FLAG_UNICODE) != 0;
     }
 
     @Override

@@ -126,8 +126,8 @@ public final class DynamicBuffer {
             throw new IllegalArgumentException("Value does not fit in an unsigned 16-bit field: " + value);
         }
         ensureCapacity(size + 2);
-        buffer[size++] = (byte) value;
-        buffer[size++] = (byte) (value >> 8);
+        ByteArrayAccess.writeLittle16(buffer, size, value);
+        size += Short.BYTES;
     }
 
     /**
@@ -268,10 +268,7 @@ public final class DynamicBuffer {
         if (position < 0 || (long) position + 4L > size) {
             throw new IndexOutOfBoundsException("Invalid position");
         }
-        buffer[position] = (byte) (value & 0xFF);
-        buffer[position + 1] = (byte) ((value >> 8) & 0xFF);
-        buffer[position + 2] = (byte) ((value >> 16) & 0xFF);
-        buffer[position + 3] = (byte) ((value >> 24) & 0xFF);
+        ByteArrayAccess.writeLittle32(buffer, position, value);
     }
 
     /**
@@ -321,9 +318,7 @@ public final class DynamicBuffer {
     }
 
     private void writeU32(long value) {
-        buffer[size++] = (byte) value;
-        buffer[size++] = (byte) (value >> 8);
-        buffer[size++] = (byte) (value >> 16);
-        buffer[size++] = (byte) (value >> 24);
+        ByteArrayAccess.writeLittle32(buffer, size, (int) value);
+        size += Integer.BYTES;
     }
 }

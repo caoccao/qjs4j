@@ -35,8 +35,8 @@ public class JSRuntimeOptions {
     /**
      * Default maximum call depth: 10,000 nested activations, about what V8 reaches for plain recursion.
      * <p>
-     * Each activation also occupies Java stack — about 1.4 KiB for a plain call — so reaching the limit needs a thread
-     * of about 16 MiB. On a smaller stack the JVM runs out first, and that too is reported to the script as a catchable
+     * Each activation also occupies Java stack — about 0.9 KiB for a plain call — so reaching the limit needs a thread
+     * of about 10 MiB. On a smaller stack the JVM runs out first, and that too is reported to the script as a catchable
      * {@code RangeError: Maximum call stack size exceeded}; run evaluations on a thread with a larger stack, or raise
      * {@code -Xss}, to get the full depth.
      */

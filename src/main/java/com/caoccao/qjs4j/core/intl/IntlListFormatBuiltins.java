@@ -61,12 +61,7 @@ final class IntlListFormatBuiltins {
             }
 
             JSIntlListFormat listFormat = new JSIntlListFormat(context, locale, style, type);
-            JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "ListFormat");
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
-            listFormat.setPrototype(resolvedPrototype);
-            return listFormat;
+            return IntlFormatOptions.initializePrototype(context, listFormat, prototype, "ListFormat");
         } catch (IllegalArgumentException e) {
             return context.throwRangeError(e.getMessage());
         }
@@ -101,19 +96,6 @@ final class IntlListFormatBuiltins {
 
     static JSValue listFormatFormatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
         return format(context, thisArg, args, true);
-    }
-
-    static JSValue listFormatResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlListFormat listFormat)) {
-            return context.throwTypeError("Intl.ListFormat.prototype.resolvedOptions called on incompatible receiver");
-        }
-        JSObject resolvedOptions = context.createJSObject();
-        // Use CreateDataProperty (defineProperty) instead of [[Set]] to avoid
-        // triggering getter-only accessors on Object.prototype (per spec §9.1.6.3)
-        resolvedOptions.createDataProperty(PropertyKey.LOCALE, new JSString(listFormat.getLocale().toLanguageTag()));
-        resolvedOptions.createDataProperty(PropertyKey.TYPE, new JSString(listFormat.getType()));
-        resolvedOptions.createDataProperty(PropertyKey.STYLE, new JSString(listFormat.getStyle()));
-        return resolvedOptions;
     }
 
     /**

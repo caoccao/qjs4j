@@ -392,12 +392,8 @@ public final class JSArray extends JSObject {
                 PropertyKey shapeKey = getOwnShapeKey(key);
                 if (shapeKey != null) {
                     int shapeOffset = shape.getPropertyOffset(shapeKey);
-                    shape.removeProperty(shapeKey);
-                    if (shapeOffset >= 0) {
-                        propertyValues[shapeOffset] = JSUndefined.INSTANCE;
-                    }
-                    if (shape.shouldCompact()) {
-                        compactProperties();
+                    if ((shape.getFlagsAt(shapeOffset) & JSShape.CONFIGURABLE) != 0) {
+                        removeShapePropertyAt(shapeOffset);
                     }
                 }
                 putElement(intIndex, descriptor.getValue());
@@ -884,8 +880,8 @@ public final class JSArray extends JSObject {
     }
 
     private boolean isLengthWritable() {
-        PropertyDescriptor descriptor = shape.getDescriptor(PropertyKey.LENGTH);
-        return descriptor == null || descriptor.isWritable();
+        int offset = shape.getPropertyOffset(PropertyKey.LENGTH);
+        return offset < 0 || (shape.getFlagsAt(offset) & JSShape.WRITABLE) != 0;
     }
 
     /**

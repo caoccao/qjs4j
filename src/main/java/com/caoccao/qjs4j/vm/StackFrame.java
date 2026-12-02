@@ -22,12 +22,20 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Represents a call frame (activation record) on the call stack.
+ * A call frame (activation record) on the call stack, and the interpreter state of the activation running it: QuickJS
+ * {@code JSStackFrame}.
+ * <p>
+ * One object per call carries the function's locals and captures, its program counter and operand-stack depth, and what
+ * the interpreter restores when the call returns, so a call allocates a single frame object. A generator's frame is
+ * suspended with its locals and resumed by a later activation, which {@link #activate} re-establishes; a frame is never
+ * running in two activations at once, because a running generator cannot be resumed.
  */
 public final class StackFrame {
     private static final VarRef[] EMPTY_VARREFS = new VarRef[0];
 
-    private final JSValue[] arguments;
+    final JSValue[] arguments;
+    /** The function's bytecode; null in the frame of a native function. */
+    final Bytecode bytecode;
     private final StackFrame caller;
     private VarRef[] closedVarRefs;
     private final JSValue[] closureVars;
@@ -47,16 +55,25 @@ public final class StackFrame {
      * and writes this frame's locals by name after the frame exits, so the frame's VarRefs must stay attached to them.
      */
     private boolean evalDynamicScopeRetained;
-    /**
-     * The activation running this frame, whose program counter is current while the frame is on the stack.
-     */
-    private ExecutionContext executionContext;
     private final int frameDepth;
+    /**
+     * Operand stack depth at which the current activation's operands start: the caller's depth when it began.
+     */
+    int frameStackBase;
     private final JSFunction function;
-    private final JSValue[] locals;
+    /**
+     * The global variable cache of the last reference {@code MAKE_VAR_REF} made to a global variable, which the
+     * reference's read and write use when the name they are given is the cache's. A hint, checked before each use.
+     */
+    GlobalVariableCache globalReference;
+    /** {@link #bytecode}'s instructions. */
+    final byte[] instructions;
+    final JSValue[] locals;
     private VarRef[] localVarRefs;
     private JSArguments mappedArgumentsObject;
     private final JSValue newTarget;
+    /** Set by an opcode that ends the activation: a return, a suspension or a tail call. */
+    boolean opcodeRequestedReturn;
     /**
      * The VarRefs through which the functions a parameter list creates capture this frame's locals, when the body might
      * declare a var through eval that takes over a parameter or the function's own name; null otherwise. Each is open
@@ -64,11 +81,30 @@ public final class StackFrame {
      * binding until such an eval parts them: {@link #detachParameterVarRef(int)}.
      */
     private VarRef[] parameterVarRefs;
-    private int programCounter;
+    /** The program counter of the instruction this frame is executing, or executed last. */
+    int pc;
+    /** The frame that was current when the current activation began, which becomes current again when it ends. */
+    StackFrame previousFrame;
+    /**
+     * Whether the code reads a closure variable by an index past this frame's own, which reaches a local
+     * {@code CLOSE_LOC} closed (see {@link #getVarRef(int)}). Compiled code never does, and closing a local no closure
+     * captured then does nothing.
+     */
+    private final boolean readsClosedLocals;
+    /** The operand stack depth to restore when the current activation ends. */
+    int restoreStackTop;
+    /** The value an opcode that ended the activation produced. */
+    JSValue returnValue;
+    /** The caller's strict mode, restored when the current activation ends. */
+    boolean savedStrictMode;
+    /** The operand stack depth while a handler runs; the interpreter loop keeps it in a local in between. */
+    int sp;
     private final int stackBase;
     private JSValue thisArg;
     private JSArguments unmappedArgumentsObject;
-    private final VarRef[] varRefs;
+    final VarRef[] varRefs;
+    /** The VM running the current activation. */
+    VirtualMachine virtualMachine;
 
     /**
      * Create a stack frame for a function call.
@@ -96,7 +132,12 @@ public final class StackFrame {
         // For native functions, just use args
         int localCount = 0;
         if (function instanceof JSBytecodeFunction bytecodeFunc) {
-            localCount = bytecodeFunc.getBytecode().getLocalCount();
+            this.bytecode = bytecodeFunc.getBytecode();
+            this.instructions = bytecode.getInstructions();
+            localCount = bytecode.getLocalCount();
+        } else {
+            this.bytecode = null;
+            this.instructions = null;
         }
 
         if (localCount > 0) {
@@ -151,11 +192,61 @@ public final class StackFrame {
             this.closureVars = JSValue.NO_ARGS;
             this.varRefs = EMPTY_VARREFS;
         }
-        this.programCounter = 0;
-        this.executionContext = null;
         this.caller = caller;
         this.dynamicVarBindings = null;
         this.dynamicVarBindingLocalIndexes = null;
+        this.readsClosedLocals = bytecode != null && bytecode.getVarRefOperandLimit() > varRefs.length;
+    }
+
+    /**
+     * Begin an activation of this frame: its first, or the resumption of a suspended generator.
+     *
+     * @param virtualMachine
+     *            the VM running the activation
+     * @param previousFrame
+     *            the frame current when the activation begins
+     * @param frameStackBase
+     *            the operand stack depth at which the activation's operands start
+     * @param restoreStackTop
+     *            the operand stack depth to restore when the activation ends
+     * @param savedStrictMode
+     *            the caller's strict mode, restored when the activation ends
+     */
+    void activate(VirtualMachine virtualMachine, StackFrame previousFrame, int frameStackBase, int restoreStackTop,
+            boolean savedStrictMode) {
+        this.virtualMachine = virtualMachine;
+        this.previousFrame = previousFrame;
+        this.frameStackBase = frameStackBase;
+        this.restoreStackTop = restoreStackTop;
+        this.savedStrictMode = savedStrictMode;
+        this.opcodeRequestedReturn = false;
+        this.returnValue = null;
+        this.pc = 0;
+        this.sp = 0;
+    }
+
+    /**
+     * Move past the current instruction. Handlers advance the program counter in one of three ways: a handler of a
+     * single one-byte opcode increments {@link #pc}; a handler shared by opcodes of different sizes calls this; and a
+     * handler that read {@link #pc} into a local before decoding its operands stores {@code pc + op.getSize()}.
+     */
+    void advance(Opcode op) {
+        pc += op.getSize();
+    }
+
+    CallStack beginStackOpcode() {
+        CallStack stack = virtualMachine.valueStack;
+        stack.stackTop = sp;
+        return stack;
+    }
+
+    boolean capturePendingException() {
+        JSContext context = virtualMachine.context;
+        if (context.hasPendingException()) {
+            virtualMachine.pendingException = context.takePendingException();
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -163,20 +254,31 @@ public final class StackFrame {
      * locals array, freezing its current value. This enables per-iteration binding in for loops: closures from
      * different iterations each get their own frozen value. Also makes the local accessible via getVarRef() for TDZ
      * checks.
+     * <p>
+     * A local no closure has captured has no VarRef to detach, and closing it does nothing, as in QuickJS: a loop whose
+     * body creates no closure allocates nothing per iteration. The exception is code that reads the local afterwards by
+     * a closure variable index past the frame's own closure variables, which compiled code never uses: it still sees
+     * the value the local had when it was closed.
      */
     public void closeLocal(int index) {
-        if (index < 0 || index >= locals.length) {
+        VarRef ref = localVarRefs == null || index < 0 || index >= localVarRefs.length ? null : localVarRefs[index];
+        if (ref == null) {
+            if (readsClosedLocals) {
+                closeUncapturedLocal(index);
+            }
             return;
         }
+        closeVarRef(index, ref);
+    }
 
-        // Get existing VarRef or create one
-        VarRef ref;
-        if (localVarRefs != null && index < localVarRefs.length && localVarRefs[index] != null) {
-            ref = localVarRefs[index];
-        } else {
-            ref = getOrCreateLocalVarRef(index);
+    /** Close a local no closure captured, for code that reads it afterwards by a closure variable index. */
+    private void closeUncapturedLocal(int index) {
+        if (index >= varRefs.length && index < locals.length && index < bytecode.getVarRefOperandLimit()) {
+            closeVarRef(index, getOrCreateLocalVarRef(index));
         }
+    }
 
+    private void closeVarRef(int index, VarRef ref) {
         // Detach from locals array — copies current value to standalone storage
         ref.close();
 
@@ -266,6 +368,37 @@ public final class StackFrame {
                 parameterVarRefs[index] = null;
             }
         }
+    }
+
+    void failStackTypeError(Opcode op, String message) {
+        raiseTypeError(message);
+        virtualMachine.valueStack.push(JSUndefined.INSTANCE);
+        finishStackOpcode(op);
+    }
+
+    /** Publish the next instruction and the operand stack depth after a handler completes. */
+    void finishOpcode(int nextPc, int stackPointer) {
+        sp = stackPointer;
+        pc = nextPc;
+    }
+
+    void finishOpcode(Opcode op, int stackPointer) {
+        finishOpcode(pc + op.getSize(), stackPointer);
+    }
+
+    /** A handler using CallStack.push/pop takes its final depth from that stack. */
+    void finishStackOpcode(int nextPc) {
+        finishOpcode(nextPc, virtualMachine.valueStack.stackTop);
+    }
+
+    void finishStackOpcode(Opcode op) {
+        finishOpcode(op, virtualMachine.valueStack.stackTop);
+    }
+
+    /** A getter or call can grow the backing stack while it runs. Publish to its current array. */
+    void finishWithResult(Opcode op, int resultSlot, JSValue value) {
+        virtualMachine.valueStack.stack[resultSlot] = value;
+        finishOpcode(op, resultSlot + 1);
     }
 
     /**
@@ -411,14 +544,11 @@ public final class StackFrame {
 
     /**
      * The program counter of the instruction this frame is executing, or last executed.
-     * <p>
-     * While the frame runs, the interpreter keeps the count in its activation rather than here, so a frame that called
-     * another — the frames a stack trace walks — answers from that activation.
      *
      * @return the program counter
      */
     public int getProgramCounter() {
-        return executionContext != null ? executionContext.pc : programCounter;
+        return pc;
     }
 
     public int getStackBase() {
@@ -492,6 +622,21 @@ public final class StackFrame {
         return dynamicVarBindingLocalIndexes != null && dynamicVarBindingLocalIndexes.containsKey(name);
     }
 
+    /**
+     * Whether eval code has declared a var in this frame's function, which a captured name can then denote instead of
+     * the capture.
+     *
+     * @return true when the frame has a dynamic var binding or an alias of one
+     */
+    boolean hasDynamicVarBindings() {
+        return dynamicVarBindings != null || dynamicVarBindingLocalIndexes != null;
+    }
+
+    /** Decode an index from the four compact opcodes or the following u16 operand. */
+    int indexOperand(Opcode op, Opcode firstCompact) {
+        return op.getSize() == 1 ? op.getCode() - firstCompact.getCode() : operandU16();
+    }
+
     boolean isDefiningPrivateNameClass() {
         return definingPrivateNameClass;
     }
@@ -514,6 +659,53 @@ public final class StackFrame {
         enteredThroughNative = true;
     }
 
+    int operandI32() {
+        return bytecode.readU32(pc + 1);
+    }
+
+    int operandU16() {
+        return bytecode.readU16(pc + 1);
+    }
+
+    int operandU8() {
+        return bytecode.readU8(pc + 1);
+    }
+
+    JSValue peek(int offset) {
+        return (JSValue) stack()[sp - 1 - offset];
+    }
+
+    JSValue pop() {
+        return (JSValue) stack()[--sp];
+    }
+
+    JSStackValue popStackValue() {
+        return stack()[--sp];
+    }
+
+    void push(JSValue value) {
+        pushStackValue(value);
+    }
+
+    void pushStackValue(JSStackValue value) {
+        CallStack valueStack = virtualMachine.valueStack;
+        if (sp >= valueStack.stack.length) {
+            valueStack.stackTop = sp;
+            valueStack.pushStackValue(value);
+            sp = valueStack.stackTop;
+        } else {
+            valueStack.stack[sp++] = value;
+        }
+    }
+
+    void raiseReferenceError(String message) {
+        setErrorAsPending(virtualMachine.context.throwReferenceError(message));
+    }
+
+    void raiseTypeError(String message) {
+        setErrorAsPending(virtualMachine.context.throwTypeError(message));
+    }
+
     public boolean removeDynamicVarBinding(String name) {
         if (hasDynamicVarBindingAlias(name)) {
             return false;
@@ -529,6 +721,10 @@ public final class StackFrame {
      */
     public void retainForEvalDynamicScope() {
         evalDynamicScopeRetained = true;
+    }
+
+    void set(int offset, JSValue value) {
+        virtualMachine.valueStack.stack[sp - 1 - offset] = value;
     }
 
     /**
@@ -579,12 +775,13 @@ public final class StackFrame {
         dynamicVarBindingLocalIndexes.put(name, localIndex);
     }
 
-    void setExecutionContext(ExecutionContext executionContext) {
-        this.executionContext = executionContext;
+    void setErrorAsPending(JSValue errorValue) {
+        virtualMachine.pendingException = errorValue;
+        virtualMachine.context.clearPendingException();
     }
 
     public void setProgramCounter(int pc) {
-        this.programCounter = pc;
+        this.pc = pc;
     }
 
     public void setThisArg(JSValue thisArg) {
@@ -614,5 +811,32 @@ public final class StackFrame {
         if (index >= 0 && index < closureVars.length) {
             closureVars[index] = value;
         }
+    }
+
+    /** Compact integer and jump instructions carry a signed byte or short. */
+    int signedCompactOperand(Opcode op) {
+        return op.getSize() == 2 ? instructions[pc + 1] : (short) operandU16();
+    }
+
+    /**
+     * The backing array. JavaScript run by a handler (a getter, a call, a coercion) can replace it when the stack
+     * grows, so a handler that has run JavaScript reads it again before writing a result.
+     */
+    JSStackValue[] stack() {
+        return virtualMachine.valueStack.stack;
+    }
+
+    /**
+     * The backing array, grown first if it cannot hold {@code count} more operands above {@link #sp}. A handler that
+     * writes past {@link #sp} directly takes its array from here; past the ceiling this raises the same
+     * {@code RangeError} as {@link #push(JSValue)}.
+     */
+    JSStackValue[] stackWithRoom(int count) {
+        CallStack valueStack = virtualMachine.valueStack;
+        if (sp + count > valueStack.stack.length) {
+            valueStack.stackTop = sp;
+            valueStack.ensureCapacity(sp + count);
+        }
+        return valueStack.stack;
     }
 }

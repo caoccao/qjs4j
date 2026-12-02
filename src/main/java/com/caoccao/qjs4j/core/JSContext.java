@@ -119,6 +119,11 @@ public final class JSContext implements AutoCloseable {
     private final RealmIntrinsics realmIntrinsics;
     // RegExp.input / .lastMatch / .lastParen / .leftContext / .rightContext / .$1-$9
     private final RegExpLegacyStatics regExpLegacyStatics;
+    /**
+     * The empty shape this realm's objects start from, and the root of the tree of shapes they share. Each realm has
+     * its own, so shapes stay confined to the realm's thread like the objects that use them.
+     */
+    private final JSShape rootShape = JSShape.createRoot();
     private final JSRuntime runtime;
     private int stackDepth;
     private boolean strictMode;
@@ -1033,6 +1038,17 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * The cell of a global lexical binding, which a {@link GlobalVariableCache} keeps.
+     *
+     * @param name
+     *            the name
+     * @return the cell, or null when the name has no global lexical binding
+     */
+    GlobalLexicalScope.Binding getGlobalLexicalBinding(String name) {
+        return globalLexicalScope.getBinding(name);
+    }
+
+    /**
      * Get the names currently bound in the realm's global lexical scope.
      * <p>
      * Exposed so an embedder — and this project's own tests — can observe that {@link #close()} actually releases realm
@@ -1042,6 +1058,16 @@ public final class JSContext implements AutoCloseable {
      */
     public Set<String> getGlobalLexicalBindingNames() {
         return globalLexicalScope.getBindingNames();
+    }
+
+    /**
+     * A count that moves whenever a name gains a global lexical binding, which shadows a property of the global object
+     * of the same name.
+     *
+     * @return the epoch
+     */
+    int getGlobalLexicalEpoch() {
+        return globalLexicalScope.getEpoch();
     }
 
     public JSObject getGlobalObject() {
@@ -1235,6 +1261,15 @@ public final class JSContext implements AutoCloseable {
         return regExpLegacyStatics.getRightContext();
     }
 
+    /**
+     * The empty shape this realm's objects start from.
+     *
+     * @return the root of the realm's shape tree
+     */
+    public JSShape getRootShape() {
+        return rootShape;
+    }
+
     public JSRuntime getRuntime() {
         return runtime;
     }
@@ -1380,6 +1415,18 @@ public final class JSContext implements AutoCloseable {
      */
     boolean isEvaluatingImportedModule() {
         return evaluatingImportedModule;
+    }
+
+    /**
+     * Whether a function is this realm's intrinsic {@code %GeneratorPrototype%.next}, which steps a generator with
+     * {@code undefined} as the value sent in.
+     *
+     * @param function
+     *            a value read as an iterator's next method
+     * @return true when the function is the intrinsic
+     */
+    public boolean isGeneratorNextIntrinsic(JSValue function) {
+        return realmIntrinsics.isGeneratorNextIntrinsic(function);
     }
 
     public boolean isGlobalLexicalBindingInitialized(String name) {
@@ -1624,6 +1671,10 @@ public final class JSContext implements AutoCloseable {
 
     public void registerFinalizationRegistry(JSFinalizationRegistry registry) {
         finalizationRegistries.add(registry);
+    }
+
+    void registerGeneratorNextIntrinsic(JSValue nextFunction) {
+        realmIntrinsics.registerGeneratorNextIntrinsic(nextFunction);
     }
 
     void registerIteratorNextIntrinsic(String toStringTag, JSValue nextFunction) {

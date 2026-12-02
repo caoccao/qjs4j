@@ -30,7 +30,7 @@ final class GeneratorOpcodes {
     private GeneratorOpcodes() {
     }
 
-    private static JSObject callDelegateMethod(ExecutionContext executionContext, JSObject iterator, JSValue method,
+    private static JSObject callDelegateMethod(StackFrame executionContext, JSObject iterator, JSValue method,
             JSValue argument, String nonCallableMessage) {
         if (!JSTypeChecking.isCallable(method)) {
             executionContext.raiseTypeError(nonCallableMessage);
@@ -40,7 +40,7 @@ final class GeneratorOpcodes {
                 "iterator must return an object");
     }
 
-    private static JSObject callForResult(ExecutionContext executionContext, JSObject iterator, JSValue method,
+    private static JSObject callForResult(StackFrame executionContext, JSObject iterator, JSValue method,
             JSValue[] args, String errorMessage) {
         JSValue result = JSCall.call(executionContext.virtualMachine.context, method, iterator, args);
         if (executionContext.capturePendingException()) {
@@ -58,7 +58,7 @@ final class GeneratorOpcodes {
      * (AsyncGeneratorYield). The generator resumes with the received value and its kind, 0 for next, 1 for return and 2
      * for throw, and the compiled loop delegates the request. Stack: value -> received kind
      */
-    static void handleAsyncYieldStar(Opcode op, ExecutionContext executionContext) {
+    static void handleAsyncYieldStar(Opcode op, StackFrame executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         executionContext.beginStackOpcode();
         JSValue value = vm.valueStack.pop();
@@ -67,7 +67,7 @@ final class GeneratorOpcodes {
         suspendGenerator(executionContext, value);
     }
 
-    static void handleAwait(Opcode op, ExecutionContext executionContext) {
+    static void handleAwait(Opcode op, StackFrame executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue value = operandStack.pop();
@@ -112,7 +112,7 @@ final class GeneratorOpcodes {
         }
     }
 
-    static void handleInitialYield(Opcode op, ExecutionContext executionContext) {
+    static void handleInitialYield(Opcode op, StackFrame executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         executionContext.beginStackOpcode();
         // Initial yield - generator is being created
@@ -127,7 +127,7 @@ final class GeneratorOpcodes {
         suspendGenerator(executionContext, JSUndefined.INSTANCE);
     }
 
-    static void handleYield(Opcode op, ExecutionContext executionContext) {
+    static void handleYield(Opcode op, StackFrame executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         CallStack operandStack = executionContext.beginStackOpcode();
         // A RETURN resume record pending at this yield forces a return through the finally handlers.
@@ -156,7 +156,7 @@ final class GeneratorOpcodes {
         }
     }
 
-    static void handleYieldStar(Opcode op, ExecutionContext executionContext) {
+    static void handleYieldStar(Opcode op, StackFrame executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         CallStack operandStack = executionContext.beginStackOpcode();
         try {
@@ -229,7 +229,7 @@ final class GeneratorOpcodes {
         }
     }
 
-    private static boolean pushDelegateValue(ExecutionContext execution, JSObject result) {
+    private static boolean pushDelegateValue(StackFrame execution, JSObject result) {
         JSValue value = result.get(PropertyKey.VALUE);
         if (execution.capturePendingException()) {
             return false;
@@ -238,8 +238,8 @@ final class GeneratorOpcodes {
         return true;
     }
 
-    private static boolean resumeAbruptDelegate(ExecutionContext executionContext, JSObject iterator,
-            JSValue nextMethod, JSGeneratorState.ResumeRecord record) {
+    private static boolean resumeAbruptDelegate(StackFrame executionContext, JSObject iterator, JSValue nextMethod,
+            JSGeneratorState.ResumeRecord record) {
         VirtualMachine vm = executionContext.virtualMachine;
         boolean returning = record.kind() == JSGeneratorState.ResumeKind.RETURN;
         vm.generatorResumeIndex++;
@@ -290,7 +290,7 @@ final class GeneratorOpcodes {
     }
 
     /** Perform the current next, return, or throw step of a sync generator's yield* delegation. */
-    private static boolean resumeDelegate(ExecutionContext execution, JSObject iterator, JSValue next,
+    private static boolean resumeDelegate(StackFrame execution, JSObject iterator, JSValue next,
             JSGeneratorState.ResumeRecord record) {
         if (record != null && record.kind() != JSGeneratorState.ResumeKind.NEXT) {
             return resumeAbruptDelegate(execution, iterator, next, record);
@@ -321,21 +321,21 @@ final class GeneratorOpcodes {
         return true;
     }
 
-    private static void startGeneratorReturnCompletion(ExecutionContext executionContext, JSValue returnValue) {
+    private static void startGeneratorReturnCompletion(StackFrame executionContext, JSValue returnValue) {
         executionContext.virtualMachine.generatorReturnValue = returnValue;
         executionContext.virtualMachine.pendingException = VirtualMachine.GENERATOR_RETURN_SIGNAL;
         executionContext.virtualMachine.context.setPendingException(VirtualMachine.GENERATOR_RETURN_SIGNAL);
     }
 
-    private static void suspendGenerator(ExecutionContext executionContext, JSValue value) {
+    private static void suspendGenerator(StackFrame executionContext, JSValue value) {
         VirtualMachine vm = executionContext.virtualMachine;
-        vm.saveActiveGeneratorSuspendedExecutionState(executionContext.frame, executionContext.pc, vm.valueStack.stack,
+        vm.saveActiveGeneratorSuspendedExecutionState(executionContext, executionContext.pc, vm.valueStack.stack,
                 executionContext.sp, executionContext.frameStackBase);
         vm.requestOpcodeReturnFromExecute(executionContext, value);
     }
 
     /** Yield a sync delegate's result object as it is, and resume at the same YIELD_STAR. */
-    private static void yieldDelegateResult(ExecutionContext executionContext, JSObject iterator, JSValue nextMethod,
+    private static void yieldDelegateResult(StackFrame executionContext, JSObject iterator, JSValue nextMethod,
             JSObject result) {
         VirtualMachine vm = executionContext.virtualMachine;
         vm.yieldResult = new YieldResult(YieldResult.Type.YIELD_STAR, result, iterator, nextMethod,

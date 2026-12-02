@@ -16,13 +16,14 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.compilation.ast.NewExpression;
 import com.caoccao.qjs4j.core.JSKeyword;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
 
-final class CallExpressionCompiler {
-    private CallExpressionCompiler() {
+final class InvocationCompiler {
+    private InvocationCompiler() {
     }
 
     static void compile(CompilerContext compilerContext, CallExpression callExpr) {
@@ -33,6 +34,22 @@ final class CallExpressionCompiler {
                     null);
         } else {
             compileCall(compilerContext, callExpr);
+        }
+    }
+
+    static void compile(CompilerContext compilerContext, NewExpression newExpr) {
+        boolean spread = newExpr.hasSpreadArgument();
+        BytecodeEmitter emitter = compilerContext.emitter;
+        compilerContext.compileExpression(newExpr.getCallee());
+        if (spread) {
+            emitter.emitOpcode(Opcode.DUP);
+        }
+        emitArguments(compilerContext, newExpr, spread);
+        emitCallSourcePosition(compilerContext, newExpr);
+        if (spread) {
+            emitter.emitIntOperand(Opcode.APPLY, 1);
+        } else {
+            emitter.emitIntOperand(Opcode.CALL_CONSTRUCTOR, newExpr.getArguments().size());
         }
     }
 
@@ -98,7 +115,7 @@ final class CallExpressionCompiler {
         }
     }
 
-    static void emitArguments(CompilerContext ctx, InvocationExpression invocation, boolean spread) {
+    private static void emitArguments(CompilerContext ctx, InvocationExpression invocation, boolean spread) {
         if (spread) {
             ArrayExpressionCompiler.emitArray(ctx, invocation.getArguments());
         } else {
@@ -136,11 +153,13 @@ final class CallExpressionCompiler {
      * {@code .name} method call, the callee of a plain call, otherwise — a computed method call included — the opening
      * parenthesis.
      */
-    private static void emitCallSourcePosition(CompilerContext compilerContext, CallExpression callExpr) {
+    private static void emitCallSourcePosition(CompilerContext compilerContext, InvocationExpression callExpr) {
         BytecodeEmitter emitter = compilerContext.emitter;
         Expression callee = callExpr.getCallee();
         emitter.emitCallDescription(CallPrinter.describeCallee(callee));
-        if (callee instanceof MemberExpression memberExpr && !memberExpr.isComputed()) {
+        if (callExpr instanceof NewExpression) {
+            emitter.emitSourcePosition(callExpr.getLocation());
+        } else if (callee instanceof MemberExpression memberExpr && !memberExpr.isComputed()) {
             emitter.emitSourcePosition(memberExpr.getProperty().getLocation());
         } else if (callee instanceof Identifier) {
             emitter.emitSourcePosition(callee.getLocation());
@@ -166,13 +185,13 @@ final class CallExpressionCompiler {
     static void emitMemberCalleeWithReceiver(CompilerContext compilerContext, MemberExpression memberExpr,
             boolean callIsPartOfOptionalChain) {
         if (memberExpr.getObject().isSuperIdentifier()) {
-            MemberExpressionCompiler.emitGetSuperValue(compilerContext, memberExpr, true);
+            MemberReferenceCompiler.emitGetSuperValue(compilerContext, memberExpr, true);
         } else if (memberExpr.isPartOfOptionalChain() && !callIsPartOfOptionalChain) {
             OptionalChainCompiler.compileOptionalChain(compilerContext,
-                    () -> MemberExpressionCompiler.compileLink(compilerContext, memberExpr, true),
+                    () -> MemberReferenceCompiler.compileLink(compilerContext, memberExpr, true),
                     () -> compilerContext.emitter.emitOpcode(Opcode.UNDEFINED));
         } else {
-            MemberExpressionCompiler.compileLink(compilerContext, memberExpr, true);
+            MemberReferenceCompiler.compileLink(compilerContext, memberExpr, true);
         }
     }
 

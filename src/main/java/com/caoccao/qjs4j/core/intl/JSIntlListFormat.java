@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.JSContext;
 
 import java.util.HashMap;
@@ -26,7 +27,7 @@ import java.util.Map;
 /**
  * Intl.ListFormat instance object. Uses CLDR-based patterns for locale-specific list formatting.
  */
-public final class JSIntlListFormat extends IntlLocaleObject {
+public final class JSIntlListFormat extends IntlServiceObject {
     private static final ListPatterns COMMA = ListPatterns.uniform(", ");
     private static final ListPatterns EMPTY = ListPatterns.uniform("");
 
@@ -86,6 +87,14 @@ public final class JSIntlListFormat extends IntlLocaleObject {
         super(context, locale);
         this.style = style;
         this.type = type;
+    }
+
+    @Override
+    void defineResolvedOptions(JSObject options) {
+        // Use CreateDataProperty (defineProperty) instead of [[Set]] to avoid
+        // triggering getter-only accessors on Object.prototype (per spec §9.1.6.3)
+        options.createDataProperty(PropertyKey.TYPE, new JSString(getType()));
+        options.createDataProperty(PropertyKey.STYLE, new JSString(getStyle()));
     }
 
     public String format(List<String> values) {

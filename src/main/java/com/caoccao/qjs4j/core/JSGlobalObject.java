@@ -86,6 +86,13 @@ public final class JSGlobalObject {
         return prototype;
     }
 
+    private void defineInitializedMethod(JSObject target, PropertyKey key, String name, int length,
+            JSNativeCallback callback) {
+        JSNativeFunction method = new JSNativeFunction(context, name, length, callback);
+        method.initializePrototypeChain(context);
+        target.defineProperty(key, method, PropertyDescriptor.DataState.ConfigurableWritable);
+    }
+
     public JSConsole getConsole() {
         return console;
     }
@@ -247,36 +254,21 @@ public final class JSGlobalObject {
     private void initializeAsyncGeneratorPrototype() {
         // Create AsyncIteratorPrototype (has Symbol.asyncIterator)
         JSObject asyncIteratorPrototype = context.createJSObject();
-        JSNativeFunction asyncIteratorMethod = new JSNativeFunction(context, "[Symbol.asyncIterator]", 0,
+        defineInitializedMethod(asyncIteratorPrototype, PropertyKey.SYMBOL_ASYNC_ITERATOR, "[Symbol.asyncIterator]", 0,
                 (ctx, thisArg, args) -> thisArg);
-        asyncIteratorMethod.initializePrototypeChain(context);
-        asyncIteratorPrototype.defineProperty(PropertyKey.SYMBOL_ASYNC_ITERATOR, PropertyDescriptor
-                .dataDescriptor(asyncIteratorMethod, PropertyDescriptor.DataState.ConfigurableWritable));
-        JSNativeFunction asyncDisposeMethod = new JSNativeFunction(context, "[Symbol.asyncDispose]", 0,
+        defineInitializedMethod(asyncIteratorPrototype, PropertyKey.SYMBOL_ASYNC_DISPOSE, "[Symbol.asyncDispose]", 0,
                 AsyncIteratorPrototype::asyncDispose);
-        asyncDisposeMethod.initializePrototypeChain(context);
-        asyncIteratorPrototype.defineProperty(PropertyKey.SYMBOL_ASYNC_DISPOSE, PropertyDescriptor
-                .dataDescriptor(asyncDisposeMethod, PropertyDescriptor.DataState.ConfigurableWritable));
 
         // Create AsyncGenerator.prototype inheriting from AsyncIteratorPrototype
         JSObject asyncGeneratorPrototype = context.createJSObject();
         asyncGeneratorPrototype.setPrototype(asyncIteratorPrototype);
 
         // Shared methods dispatch using the receiver's internal generator state.
-        JSNativeFunction asyncGeneratorNext = new JSNativeFunction(context, "next", 1, AsyncGeneratorPrototype::next);
-        asyncGeneratorNext.initializePrototypeChain(context);
-        asyncGeneratorPrototype.defineProperty(PropertyKey.NEXT, asyncGeneratorNext,
-                PropertyDescriptor.DataState.ConfigurableWritable);
-        JSNativeFunction asyncGeneratorReturn = new JSNativeFunction(context, "return", 1,
+        defineInitializedMethod(asyncGeneratorPrototype, PropertyKey.NEXT, "next", 1, AsyncGeneratorPrototype::next);
+        defineInitializedMethod(asyncGeneratorPrototype, PropertyKey.RETURN, "return", 1,
                 AsyncGeneratorPrototype::return_);
-        asyncGeneratorReturn.initializePrototypeChain(context);
-        asyncGeneratorPrototype.defineProperty(PropertyKey.RETURN, asyncGeneratorReturn,
-                PropertyDescriptor.DataState.ConfigurableWritable);
-        JSNativeFunction asyncGeneratorThrow = new JSNativeFunction(context, "throw", 1,
+        defineInitializedMethod(asyncGeneratorPrototype, PropertyKey.THROW, "throw", 1,
                 AsyncGeneratorPrototype::throw_);
-        asyncGeneratorThrow.initializePrototypeChain(context);
-        asyncGeneratorPrototype.defineProperty(PropertyKey.THROW, asyncGeneratorThrow,
-                PropertyDescriptor.DataState.ConfigurableWritable);
 
         // AsyncGenerator.prototype[Symbol.toStringTag] = "AsyncGenerator" (configurable)
         defineToStringTag(asyncGeneratorPrototype, "AsyncGenerator");
@@ -460,10 +452,8 @@ public final class JSGlobalObject {
             return childContext.throwTypeError(restrictedFunctionPropertyMessage);
         });
         // Per ES spec 10.2.4: %ThrowTypeError% is frozen with non-configurable length and name.
-        throwTypeError.defineProperty(PropertyKey.LENGTH,
-                PropertyDescriptor.dataDescriptor(JSNumber.of(0), PropertyDescriptor.DataState.None));
-        throwTypeError.defineProperty(PropertyKey.NAME,
-                PropertyDescriptor.dataDescriptor(JSString.EMPTY, PropertyDescriptor.DataState.None));
+        throwTypeError.defineProperty(PropertyKey.LENGTH, JSNumber.of(0), PropertyDescriptor.DataState.None);
+        throwTypeError.defineProperty(PropertyKey.NAME, JSString.EMPTY, PropertyDescriptor.DataState.None);
         throwTypeError.preventExtensions();
         // Store as the %ThrowTypeError% intrinsic for sharing with strict arguments.callee
         context.setThrowTypeErrorIntrinsic(throwTypeError);
@@ -477,8 +467,8 @@ public final class JSGlobalObject {
         // Per ES spec 19.2.3.6: writable: false, enumerable: false, configurable: false
         JSNativeFunction hasInstanceFunc = new JSNativeFunction(context, "[Symbol.hasInstance]", 1,
                 FunctionPrototype::symbolHasInstance);
-        functionPrototype.defineProperty(PropertyKey.SYMBOL_HAS_INSTANCE,
-                PropertyDescriptor.dataDescriptor(hasInstanceFunc, PropertyDescriptor.DataState.None));
+        functionPrototype.defineProperty(PropertyKey.SYMBOL_HAS_INSTANCE, hasInstanceFunc,
+                PropertyDescriptor.DataState.None);
 
         // Add 'length' and 'name' data properties
         functionPrototype.defineProperty(PropertyKey.LENGTH, JSNumber.of(0), PropertyDescriptor.DataState.Configurable);
@@ -568,6 +558,7 @@ public final class JSGlobalObject {
         // Generator.prototype methods: writable+configurable (not enumerable)
         // Matches QuickJS js_generator_proto_funcs using JS_ITERATOR_NEXT_DEF
         IntrinsicFunctions.GENERATOR_PROTOTYPE.install(generatorPrototype);
+        context.registerGeneratorNextIntrinsic(generatorPrototype.get(PropertyKey.NEXT));
 
         // Symbol.toStringTag = "Generator" (configurable only)
         // Matches QuickJS JS_PROP_STRING_DEF("[Symbol.toStringTag]", "Generator", JS_PROP_CONFIGURABLE)
@@ -616,82 +607,31 @@ public final class JSGlobalObject {
         defineMethod(intlObject, "getCanonicalLocales", 1, JSIntlObject::getCanonicalLocales);
         defineMethod(intlObject, "supportedValuesOf", 1, JSIntlObject::supportedValuesOf_Intl);
 
-        JSObject dateTimeFormatPrototype = context.createJSObject();
-        IntrinsicFunctions.DATE_TIME_FORMAT_PROTOTYPE.install(dateTimeFormatPrototype);
-        defineToStringTag(dateTimeFormatPrototype, "Intl.DateTimeFormat");
-        installIntlConstructor(intlObject, "DateTimeFormat", 0, dateTimeFormatPrototype, false, (childContext, thisArg,
-                args) -> JSIntlObject.createDateTimeFormat(childContext, dateTimeFormatPrototype, args));
-
-        JSObject displayNamesPrototype = context.createJSObject();
-        defineMethod(displayNamesPrototype, "of", 1, JSIntlObject::displayNamesOf);
-        defineMethod(displayNamesPrototype, "resolvedOptions", 0, JSIntlObject::displayNamesResolvedOptions);
-        defineToStringTag(displayNamesPrototype, "Intl.DisplayNames");
-        installIntlConstructor(intlObject, "DisplayNames", 2, displayNamesPrototype, true, (childContext, thisArg,
-                args) -> JSIntlObject.createDisplayNames(childContext, displayNamesPrototype, args));
-
-        JSObject durationFormatPrototype = context.createJSObject();
-        IntrinsicFunctions.DURATION_FORMAT_PROTOTYPE.install(durationFormatPrototype);
-        defineToStringTag(durationFormatPrototype, "Intl.DurationFormat");
-        installIntlConstructor(intlObject, "DurationFormat", 0, durationFormatPrototype, true, (childContext, thisArg,
-                args) -> JSIntlObject.createDurationFormat(childContext, durationFormatPrototype, args));
-
-        JSObject numberFormatPrototype = context.createJSObject();
-        IntrinsicFunctions.NUMBER_FORMAT_PROTOTYPE.install(numberFormatPrototype);
-        defineToStringTag(numberFormatPrototype, "Intl.NumberFormat");
-        installIntlConstructor(intlObject, "NumberFormat", 0, numberFormatPrototype, false, (childContext, thisArg,
-                args) -> JSIntlObject.createNumberFormat(childContext, numberFormatPrototype, args));
-
-        JSObject collatorPrototype = context.createJSObject();
-        defineGetter(collatorPrototype, "compare", JSIntlObject::collatorCompareGetter);
-        defineMethod(collatorPrototype, "resolvedOptions", 0, JSIntlObject::collatorResolvedOptions);
-        defineToStringTag(collatorPrototype, "Intl.Collator");
-        installIntlConstructor(intlObject, "Collator", 0, collatorPrototype, false,
-                (childContext, thisArg, args) -> JSIntlObject.createCollator(childContext, collatorPrototype, args));
-
-        JSObject pluralRulesPrototype = context.createJSObject();
-        IntrinsicFunctions.PLURAL_RULES_PROTOTYPE.install(pluralRulesPrototype);
-        defineToStringTag(pluralRulesPrototype, "Intl.PluralRules");
-        installIntlConstructor(intlObject, "PluralRules", 0, pluralRulesPrototype, true, (childContext, thisArg,
-                args) -> JSIntlObject.createPluralRules(childContext, pluralRulesPrototype, args));
-
-        JSObject relativeTimeFormatPrototype = context.createJSObject();
-        IntrinsicFunctions.RELATIVE_TIME_FORMAT_PROTOTYPE.install(relativeTimeFormatPrototype);
-        defineToStringTag(relativeTimeFormatPrototype, "Intl.RelativeTimeFormat");
-        installIntlConstructor(intlObject, "RelativeTimeFormat", 0, relativeTimeFormatPrototype, true,
-                (childContext, thisArg, args) -> JSIntlObject.createRelativeTimeFormat(childContext,
-                        relativeTimeFormatPrototype, args));
-
+        installIntlConstructor(intlObject, "DateTimeFormat", 0, false, IntrinsicFunctions.DATE_TIME_FORMAT_PROTOTYPE,
+                JSIntlObject::createDateTimeFormat);
+        installIntlConstructor(intlObject, "DisplayNames", 2, true, IntrinsicFunctions.DISPLAY_NAMES_PROTOTYPE,
+                JSIntlObject::createDisplayNames);
+        installIntlConstructor(intlObject, "DurationFormat", 0, true, IntrinsicFunctions.DURATION_FORMAT_PROTOTYPE,
+                JSIntlObject::createDurationFormat);
+        installIntlConstructor(intlObject, "NumberFormat", 0, false, IntrinsicFunctions.NUMBER_FORMAT_PROTOTYPE,
+                JSIntlObject::createNumberFormat);
+        installIntlConstructor(intlObject, "Collator", 0, false, IntrinsicFunctions.COLLATOR_PROTOTYPE,
+                JSIntlObject::createCollator);
+        installIntlConstructor(intlObject, "PluralRules", 0, true, IntrinsicFunctions.PLURAL_RULES_PROTOTYPE,
+                JSIntlObject::createPluralRules);
+        installIntlConstructor(intlObject, "RelativeTimeFormat", 0, true,
+                IntrinsicFunctions.RELATIVE_TIME_FORMAT_PROTOTYPE, JSIntlObject::createRelativeTimeFormat);
         JSObject segmentDataPrototype = context.createJSObject();
-        JSNativeFunction segmentsContainingFunction = new JSNativeFunction(context, "containing", 1,
+        defineInitializedMethod(segmentDataPrototype, PropertyKey.fromString("containing"), "containing", 1,
                 JSIntlObject::segmentsContaining);
-        segmentsContainingFunction.initializePrototypeChain(context);
-        defineBuiltin(segmentDataPrototype, "containing", segmentsContainingFunction);
-        JSNativeFunction segmentsIteratorFunction = new JSNativeFunction(context, "[Symbol.iterator]", 0,
+        defineInitializedMethod(segmentDataPrototype, PropertyKey.SYMBOL_ITERATOR, "[Symbol.iterator]", 0,
                 JSIntlObject::segmentsIterator);
-        segmentsIteratorFunction.initializePrototypeChain(context);
-        segmentDataPrototype.defineProperty(PropertyKey.SYMBOL_ITERATOR, segmentsIteratorFunction,
-                PropertyDescriptor.DataState.ConfigurableWritable);
-        JSObject segmenterPrototype = context.createJSObject();
-        defineMethod(segmenterPrototype, "segment", 1, JSIntlObject::segmenterSegment);
-        defineMethod(segmenterPrototype, "resolvedOptions", 0, JSIntlObject::segmenterResolvedOptions);
-        defineToStringTag(segmenterPrototype, "Intl.Segmenter");
-        installIntlConstructor(intlObject, "Segmenter", 0, segmenterPrototype, true, (childContext, thisArg,
-                args) -> JSIntlObject.createSegmenter(childContext, segmenterPrototype, segmentDataPrototype, args));
-
-        JSObject listFormatPrototype = context.createJSObject();
-        IntrinsicFunctions.LIST_FORMAT_PROTOTYPE.install(listFormatPrototype);
-        defineToStringTag(listFormatPrototype, "Intl.ListFormat");
-        installIntlConstructor(intlObject, "ListFormat", 0, listFormatPrototype, true, (childContext, thisArg,
-                args) -> JSIntlObject.createListFormat(childContext, listFormatPrototype, args));
-
-        JSObject localePrototype = context.createJSObject();
-        IntrinsicFunctions.LOCALE_PROTOTYPE.install(localePrototype);
-        defineToStringTag(localePrototype, "Intl.Locale");
-        JSNativeFunction localeConstructor = new JSNativeFunction(context, "Locale", 1,
-                (childContext, thisArg, args) -> JSIntlObject.createLocale(childContext, localePrototype, args), true,
-                true);
-        linkConstructor(localeConstructor, localePrototype);
-        defineBuiltin(intlObject, "Locale", localeConstructor);
+        installIntlConstructor(intlObject, "Segmenter", 0, true, IntrinsicFunctions.SEGMENTER_PROTOTYPE,
+                (ctx, prototype, args) -> JSIntlObject.createSegmenter(ctx, prototype, segmentDataPrototype, args));
+        installIntlConstructor(intlObject, "ListFormat", 0, true, IntrinsicFunctions.LIST_FORMAT_PROTOTYPE,
+                JSIntlObject::createListFormat);
+        installIntlConstructor(intlObject, "Locale", 1, true, IntrinsicFunctions.LOCALE_PROTOTYPE,
+                JSIntlObject::createLocale);
 
         defineBuiltin(globalObject, "Intl", intlObject);
     }
@@ -728,8 +668,7 @@ public final class JSGlobalObject {
 
         JSNativeFunction iteratorConstructor = new JSNativeFunction(context, JSIterator.NAME, 0,
                 IteratorConstructor::call, true, true);
-        iteratorConstructor.defineProperty(PropertyKey.PROTOTYPE,
-                PropertyDescriptor.dataDescriptor(iteratorPrototype, PropertyDescriptor.DataState.None));
+        iteratorConstructor.defineProperty(PropertyKey.PROTOTYPE, iteratorPrototype, PropertyDescriptor.DataState.None);
         IntrinsicFunctions.ITERATOR_CONSTRUCTOR.install(iteratorConstructor);
 
         JSNativeFunction constructorAccessor = new JSNativeFunction(context, "constructor", 0,
@@ -741,8 +680,8 @@ public final class JSGlobalObject {
                         if (!(thisArg instanceof JSObject thisObject)) {
                             return childContext.throwTypeError("not an object");
                         }
-                        thisObject.defineProperty(PropertyKey.CONSTRUCTOR, PropertyDescriptor
-                                .dataDescriptor(valueObject, PropertyDescriptor.DataState.ConfigurableWritable));
+                        thisObject.defineProperty(PropertyKey.CONSTRUCTOR, valueObject,
+                                PropertyDescriptor.DataState.ConfigurableWritable);
                         return JSUndefined.INSTANCE;
                     }
                     return iteratorConstructor;
@@ -766,8 +705,7 @@ public final class JSGlobalObject {
                     if (descriptor != null) {
                         thisObject.set(toStringTagKey, value);
                     } else {
-                        thisObject.defineProperty(toStringTagKey,
-                                PropertyDescriptor.dataDescriptor(value, PropertyDescriptor.DataState.All));
+                        thisObject.defineProperty(toStringTagKey, value, PropertyDescriptor.DataState.All);
                     }
                     return JSUndefined.INSTANCE;
                 }, false);
@@ -781,8 +719,8 @@ public final class JSGlobalObject {
             proto.setPrototype(iteratorPrototype);
             defineMethod(proto, "next", 0, IteratorPrototype.nextOfKind(tag));
             context.registerIteratorNextIntrinsic(tag, proto.get(PropertyKey.NEXT));
-            proto.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG,
-                    PropertyDescriptor.dataDescriptor(new JSString(tag), PropertyDescriptor.DataState.Configurable));
+            proto.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG, new JSString(tag),
+                    PropertyDescriptor.DataState.Configurable);
             context.registerIteratorPrototype(tag, proto);
         }
 
@@ -790,15 +728,15 @@ public final class JSGlobalObject {
         iteratorHelperPrototype.setPrototype(iteratorPrototype);
         defineMethod(iteratorHelperPrototype, "next", 0, IteratorPrototype::wrapOrHelperNext);
         defineMethod(iteratorHelperPrototype, "return", 0, IteratorPrototype::wrapOrHelperReturn);
-        iteratorHelperPrototype.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG, PropertyDescriptor
-                .dataDescriptor(new JSString("Iterator Helper"), PropertyDescriptor.DataState.Configurable));
+        iteratorHelperPrototype.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG, new JSString("Iterator Helper"),
+                PropertyDescriptor.DataState.Configurable);
         context.registerIteratorPrototype("Iterator Helper", iteratorHelperPrototype);
 
         JSObject regExpStringIteratorPrototype = new JSObject(context);
         regExpStringIteratorPrototype.setPrototype(iteratorPrototype);
         defineMethod(regExpStringIteratorPrototype, "next", 0, RegExpPrototype::regExpStringIteratorNext);
-        regExpStringIteratorPrototype.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG, PropertyDescriptor
-                .dataDescriptor(new JSString("RegExp String Iterator"), PropertyDescriptor.DataState.Configurable));
+        regExpStringIteratorPrototype.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG,
+                new JSString("RegExp String Iterator"), PropertyDescriptor.DataState.Configurable);
         context.registerIteratorPrototype("RegExp String Iterator", regExpStringIteratorPrototype);
 
         // Create %WrapForValidIteratorPrototype% for Iterator.from wrapper objects
@@ -817,22 +755,10 @@ public final class JSGlobalObject {
      */
     private void initializeJSONObject() {
         JSObject json = context.createJSObject();
-        json.defineProperty(PropertyKey.fromString("parse"),
-                new JSNativeFunction(context, "parse", 2,
-                        (ignoredContext, thisArg, args) -> jsonObject.parse(thisArg, args)),
-                PropertyDescriptor.DataState.ConfigurableWritable);
-        json.defineProperty(PropertyKey.fromString("stringify"),
-                new JSNativeFunction(context, "stringify", 3,
-                        (ignoredContext, thisArg, args) -> jsonObject.stringify(thisArg, args)),
-                PropertyDescriptor.DataState.ConfigurableWritable);
-        json.defineProperty(PropertyKey.fromString("rawJSON"),
-                new JSNativeFunction(context, "rawJSON", 1,
-                        (ignoredContext, thisArg, args) -> jsonObject.rawJSON(thisArg, args)),
-                PropertyDescriptor.DataState.ConfigurableWritable);
-        json.defineProperty(PropertyKey.fromString("isRawJSON"),
-                new JSNativeFunction(context, "isRawJSON", 1,
-                        (ignoredContext, thisArg, args) -> jsonObject.isRawJSON(thisArg, args)),
-                PropertyDescriptor.DataState.ConfigurableWritable);
+        defineMethod(json, "parse", 2, (ctx, thisArg, args) -> jsonObject.parse(thisArg, args));
+        defineMethod(json, "stringify", 3, (ctx, thisArg, args) -> jsonObject.stringify(thisArg, args));
+        defineMethod(json, "rawJSON", 1, (ctx, thisArg, args) -> jsonObject.rawJSON(thisArg, args));
+        defineMethod(json, "isRawJSON", 1, (ctx, thisArg, args) -> jsonObject.isRawJSON(thisArg, args));
         defineToStringTag(json, "JSON");
 
         defineBuiltin(globalObject, "JSON", json);
@@ -1292,13 +1218,17 @@ public final class JSGlobalObject {
         target.set(name, new JSNativeFunction(context, name, 0, callback));
     }
 
-    private void installIntlConstructor(JSObject intl, String name, int length, JSObject prototype, boolean requiresNew,
-            JSNativeCallback callback) {
-        JSNativeFunction constructor = new JSNativeFunction(context, name, length, callback, true, requiresNew);
-        constructor.defineProperty(PropertyKey.PROTOTYPE, prototype, PropertyDescriptor.DataState.None);
-        defineMethod(constructor, "supportedLocalesOf", 1, JSIntlObject::supportedLocalesOf);
-        prototype.defineProperty(PropertyKey.CONSTRUCTOR, constructor,
-                PropertyDescriptor.DataState.ConfigurableWritable);
+    private void installIntlConstructor(JSObject intl, String name, int length, boolean requiresNew,
+            IntrinsicFunctions methods, IntlConstructor factory) {
+        JSObject prototype = context.createJSObject();
+        methods.install(prototype);
+        defineToStringTag(prototype, "Intl." + name);
+        JSNativeFunction constructor = new JSNativeFunction(context, name, length,
+                (ctx, receiver, args) -> factory.create(ctx, prototype, args), true, requiresNew);
+        linkConstructor(constructor, prototype);
+        if (methods != IntrinsicFunctions.LOCALE_PROTOTYPE) {
+            defineMethod(constructor, "supportedLocalesOf", 1, JSIntlObject::supportedLocalesOf);
+        }
         defineBuiltin(intl, name, constructor);
     }
 
@@ -1486,5 +1416,10 @@ public final class JSGlobalObject {
             return UriCodec.unescape(argumentString(context, args));
         }
 
+    }
+
+    @FunctionalInterface
+    private interface IntlConstructor {
+        JSValue create(JSContext context, JSObject prototype, JSValue[] args);
     }
 }

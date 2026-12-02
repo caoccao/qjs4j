@@ -46,7 +46,7 @@ final class UnaryExpressionCompiler {
                     // property key evaluation, then THROW_ERROR instead of GET_SUPER_VALUE.
                     emitter.emitOpcode(Opcode.PUSH_THIS);
                     emitter.emitSuperBase();
-                    MemberExpressionCompiler.emitSuperPropertyKey(compilerContext, memberExpr);
+                    MemberReferenceCompiler.emitSuperPropertyKey(compilerContext, memberExpr);
                     emitter.emitThrowError("", BytecodeOperands.THROW_ERROR_DELETE_SUPER);
                 } else {
                     if (memberExpr.isPartOfOptionalChain()) {

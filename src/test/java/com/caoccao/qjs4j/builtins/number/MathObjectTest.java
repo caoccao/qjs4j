@@ -451,6 +451,105 @@ public class MathObjectTest extends BaseJavetTest {
     }
 
     @Test
+    public void testSumPreciseIteratesThroughTheProtocol() {
+        // Javet's V8 has no Math.sumPrecise; the expected values are V8's with --js-sum-precise. The scripts share a
+        // context, so each restores what it replaces.
+        assertEvalJavaValue("""
+                (() => {
+                  const original = String.prototype[Symbol.iterator];
+                  String.prototype[Symbol.iterator] = function* () { yield 1; yield 2; };
+                  try {
+                    return Math.sumPrecise('ab');
+                  } finally {
+                    String.prototype[Symbol.iterator] = original;
+                  }
+                })()""", 3.0);
+        assertEvalJavaValue("""
+                (() => {
+                  const iterator = [1, 2].values();
+                  let steps = 0;
+                  iterator.next = () => (steps++ ? { done: true } : { value: 5, done: false });
+                  return Math.sumPrecise(iterator);
+                })()""", 5.0);
+        assertEvalJavaValue("""
+                (() => {
+                  const iterator = (function* () { yield 1; yield 2; })();
+                  let steps = 0;
+                  iterator.next = () => (steps++ ? { done: true } : { value: 5, done: false });
+                  return Math.sumPrecise(iterator);
+                })()""", 5.0);
+        assertEvalJavaValue("""
+                (() => {
+                  const prototype = Object.getPrototypeOf([].values());
+                  const next = prototype.next;
+                  prototype.next = function () {
+                    const result = next.call(this);
+                    if (!result.done) result.value *= 10;
+                    return result;
+                  };
+                  try {
+                    return Math.sumPrecise([1, 2]);
+                  } finally {
+                    prototype.next = next;
+                  }
+                })()""", 30.0);
+        assertEvalJavaValue(
+                """
+                        (() => {
+                          let reads = 0;
+                          const sum = Math.sumPrecise({ [Symbol.iterator]() {
+                            let i = 0;
+                            return { get next() { reads++; return () => (i < 3 ? { value: i++, done: false } : { done: true }); } };
+                          } });
+                          return sum + ' ' + reads;
+                        })()""",
+                "3 1");
+        assertEvalJavaValue("""
+                (() => {
+                  try {
+                    Math.sumPrecise({ [Symbol.iterator]() { return { next: 1 }; } });
+                  } catch (e) {
+                    return e.constructor.name + ': ' + e.message;
+                  }
+                })()""", "TypeError: number 1 is not a function");
+        assertEvalJavaValue(
+                """
+                        (() => {
+                          try {
+                            Math.sumPrecise({ [Symbol.iterator]() { return { next() { return { get done() { throw new Error('done'); } }; } }; } });
+                          } catch (e) {
+                            return e.constructor.name + ': ' + e.message;
+                          }
+                        })()""",
+                "Error: done");
+        // A step that fails leaves the iterator open; a value that is not a number closes it, and its TypeError wins.
+        assertEvalJavaValue("""
+                (() => {
+                  let closed = 0;
+                  try {
+                    Math.sumPrecise({ [Symbol.iterator]() {
+                      return { next() { return { done: false, get value() { throw new Error('value'); } }; },
+                        return() { closed++; return {}; } };
+                    } });
+                  } catch (e) {
+                    return e.message + ' ' + closed;
+                  }
+                })()""", "value 0");
+        assertEvalJavaValue("""
+                (() => {
+                  let closed = 0;
+                  try {
+                    Math.sumPrecise({ [Symbol.iterator]() {
+                      return { next() { return { value: 'x', done: false }; },
+                        return() { closed++; throw new Error('return'); } };
+                    } });
+                  } catch (e) {
+                    return e.constructor.name + ' ' + closed;
+                  }
+                })()""", "TypeError 1");
+    }
+
+    @Test
     public void testTrigonometricFunctions() {
         // Test sin, cos, tan with common values
         assertMathClose(MathObject::sin, 0.0, 0);

@@ -104,7 +104,7 @@ public abstract class IntlBuiltins {
     }
 
     public static JSValue collatorResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        return IntlCollatorBuiltins.collatorResolvedOptions(context, thisArg, args);
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlCollator.class, "Collator");
     }
 
     public static JSValue createCollator(JSContext context, JSObject prototype, JSValue[] args) {
@@ -332,7 +332,7 @@ public abstract class IntlBuiltins {
     }
 
     public static JSValue dateTimeFormatResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        return IntlDateTimeFormatBuiltins.dateTimeFormatResolvedOptions(context, thisArg, args);
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlDateTimeFormat.class, "DateTimeFormat");
     }
 
     static void defineStringOption(JSObject options, String key, String value) {
@@ -366,19 +366,7 @@ public abstract class IntlBuiltins {
      * Intl.DisplayNames.prototype.resolvedOptions() Returns a new object with properties in the specified order.
      */
     public static JSValue displayNamesResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlDisplayNames displayNames)) {
-            return context
-                    .throwTypeError("Intl.DisplayNames.prototype.resolvedOptions called on incompatible receiver");
-        }
-        JSObject result = context.createJSObject();
-        result.set("locale", new JSString(displayNames.getLocale().toLanguageTag()));
-        result.set("style", new JSString(displayNames.getStyle()));
-        result.set("type", new JSString(displayNames.getType()));
-        result.set("fallback", new JSString(displayNames.getFallback()));
-        if ("language".equals(displayNames.getType())) {
-            result.set("languageDisplay", new JSString(displayNames.getLanguageDisplay()));
-        }
-        return result;
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlDisplayNames.class, "DisplayNames");
     }
 
     /**
@@ -399,7 +387,7 @@ public abstract class IntlBuiltins {
      * Intl.DurationFormat.prototype.resolvedOptions()
      */
     public static JSValue durationFormatResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        return IntlDurationFormatBuiltins.durationFormatResolvedOptions(context, thisArg, args);
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlDurationFormat.class, "DurationFormat");
     }
 
     private static JSValue formatRelativeTime(JSContext context, JSValue thisArg, JSValue[] args, boolean parts) {
@@ -502,7 +490,7 @@ public abstract class IntlBuiltins {
     }
 
     public static JSValue listFormatResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        return IntlListFormatBuiltins.listFormatResolvedOptions(context, thisArg, args);
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlListFormat.class, "ListFormat");
     }
 
     public static JSValue localeGetBaseName(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -619,11 +607,11 @@ public abstract class IntlBuiltins {
     }
 
     public static JSValue numberFormatResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        return IntlNumberFormatBuiltins.numberFormatResolvedOptions(context, thisArg, args);
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlNumberFormat.class, "NumberFormat");
     }
 
     public static JSValue pluralRulesResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        return IntlPluralRulesBuiltins.pluralRulesResolvedOptions(context, thisArg, args);
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlPluralRules.class, "PluralRules");
     }
 
     public static JSValue pluralRulesSelect(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -672,18 +660,8 @@ public abstract class IntlBuiltins {
     }
 
     public static JSValue relativeTimeFormatResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlRelativeTimeFormat relativeTimeFormat)) {
-            return context.throwTypeError(
-                    "Intl.RelativeTimeFormat.prototype.resolvedOptions called on incompatible receiver");
-        }
-        JSObject resolvedOptions = context.createJSObject();
-        resolvedOptions.createDataProperty(PropertyKey.LOCALE,
-                new JSString(relativeTimeFormat.getLocale().toLanguageTag()));
-        resolvedOptions.createDataProperty(PropertyKey.STYLE, new JSString(relativeTimeFormat.getStyle()));
-        resolvedOptions.createDataProperty(PropertyKey.NUMERIC, new JSString(relativeTimeFormat.getNumeric()));
-        resolvedOptions.createDataProperty(PropertyKey.NUMBERING_SYSTEM,
-                new JSString(relativeTimeFormat.getNumberingSystem()));
-        return resolvedOptions;
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlRelativeTimeFormat.class,
+                "RelativeTimeFormat");
     }
 
     public static Locale resolveLocale(JSContext context, JSValue[] args, int index) {
@@ -691,13 +669,7 @@ public abstract class IntlBuiltins {
     }
 
     public static JSValue segmenterResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlSegmenter segmenter)) {
-            return context.throwTypeError("Intl.Segmenter.prototype.resolvedOptions called on incompatible receiver");
-        }
-        JSObject resolvedOptions = context.createJSObject();
-        resolvedOptions.createDataProperty(PropertyKey.LOCALE, new JSString(segmenter.getLocale().toLanguageTag()));
-        resolvedOptions.createDataProperty(PropertyKey.GRANULARITY, new JSString(segmenter.getGranularity()));
-        return resolvedOptions;
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlSegmenter.class, "Segmenter");
     }
 
     public static JSValue segmenterSegment(JSContext context, JSValue thisArg, JSValue[] args) {

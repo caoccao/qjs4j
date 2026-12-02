@@ -64,7 +64,7 @@ final class ObjectExpressionCompiler {
                 emitMethodKey(compilerContext, prop);
 
                 // Compile the getter/setter function (not constructable per ES spec)
-                FunctionExpressionCompiler.compile(compilerContext, (FunctionExpression) prop.getValue(), true);
+                FunctionCompiler.compile(compilerContext, (FunctionExpression) prop.getValue(), true);
 
                 // DEFINE_METHOD_COMPUTED with flags: kind (1=get, 2=set) | enumerable (4)
                 int methodKind = JSKeyword.GET.equals(kind) ? 1 : 2;
@@ -82,7 +82,7 @@ final class ObjectExpressionCompiler {
                     if (prop.isMethod() && prop.getValue() instanceof FunctionExpression methodFunc) {
                         emitMethodKey(compilerContext, prop);
                         // Concise methods are not constructors per ES spec
-                        FunctionExpressionCompiler.compile(compilerContext, methodFunc, true);
+                        FunctionCompiler.compile(compilerContext, methodFunc, true);
                         // Object literal methods are enumerable.
                         compilerContext.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, 4);
                     } else if (prop.getKey() instanceof Identifier id && !prop.isComputed()) {

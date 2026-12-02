@@ -370,10 +370,11 @@ public final class JSRuntime implements AutoCloseable {
     /**
      * Ask any evaluation running on this runtime to stop.
      * <p>
-     * Safe to call from another thread. The interpreter polls this every {@code INTERRUPT_CHECK_INTERVAL} opcodes and
-     * terminates with an exception that JavaScript {@code try}/{@code catch} cannot intercept, so a script cannot keep
-     * itself alive by swallowing the signal. The flag stays set until {@link #clearInterrupt()} is called, so a later
-     * evaluation on this runtime would also stop immediately.
+     * Safe to call from another thread. The interpreter polls this every {@code INTERRUPT_CHECK_INTERVAL} jumps back,
+     * calls and handled instructions, or instructions of code that runs straight through, and terminates with an
+     * exception that JavaScript {@code try}/{@code catch} cannot intercept, so a script cannot keep itself alive by
+     * swallowing the signal. The flag stays set until {@link #clearInterrupt()} is called, so a later evaluation on
+     * this runtime would also stop immediately.
      */
     public void requestInterrupt() {
         this.interruptRequested = true;

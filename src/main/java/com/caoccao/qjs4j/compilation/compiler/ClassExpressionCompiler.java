@@ -82,7 +82,7 @@ final class ClassExpressionCompiler {
             compilerContext.inClassBody = true;
 
             if (classExpr.getSuperClass() != null) {
-                FunctionExpressionCompiler.emitStrictClassBodyExpression(compilerContext, classExpr.getSuperClass());
+                FunctionCompiler.emitStrictClassBodyExpression(compilerContext, classExpr.getSuperClass());
             } else {
                 compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
             }
@@ -148,7 +148,7 @@ final class ClassExpressionCompiler {
 
             LinkedHashMap<String, JSSymbol> ownPrivateSymbols = new LinkedHashMap<>();
             for (String privateName : privateNameKinds.keySet()) {
-                ownPrivateSymbols.put(privateName, new JSSymbol("#" + privateName));
+                ownPrivateSymbols.put(privateName, JSSymbol.privateName("#" + privateName));
             }
             Map<String, JSSymbol> privateSymbols = new LinkedHashMap<>(compilerContext.privateSymbols);
             privateSymbols.putAll(ownPrivateSymbols);

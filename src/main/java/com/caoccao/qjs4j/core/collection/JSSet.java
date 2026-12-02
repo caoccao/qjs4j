@@ -25,16 +25,14 @@ import java.util.*;
 /**
  * Represents a JavaScript Set object. Sets maintain insertion order and use SameValueZero equality for values.
  */
-public final class JSSet extends JSObject {
+public final class JSSet extends JSKeyedCollection {
     public static final String NAME = "Set";
-    private final OrderedHashTable<JSMap.KeyWrapper> data;
 
     /**
      * Create an empty Set.
      */
     public JSSet(JSContext context) {
         super(context);
-        this.data = new OrderedHashTable<>();
     }
 
     public IterationCursor createIterationCursor() {
@@ -42,8 +40,7 @@ public final class JSSet extends JSObject {
     }
 
     public JSValue nextIterationValue(IterationCursor cursor) {
-        JSMap.KeyWrapper key = cursor.cursor.next();
-        return key == null ? null : key.value();
+        return cursor.cursor.next();
     }
 
     /**
@@ -51,7 +48,7 @@ public final class JSSet extends JSObject {
      */
     public void setAdd(JSValue value) {
         JSMap.KeyWrapper key = JSMap.KeyWrapper.forCollection(value);
-        data.putIfAbsent(key, key);
+        data.putIfAbsent(key, key.value());
     }
 
     /**
@@ -73,13 +70,6 @@ public final class JSSet extends JSObject {
      */
     public boolean setHas(JSValue value) {
         return data.containsKey(value);
-    }
-
-    /**
-     * Get the number of values in the Set.
-     */
-    public int size() {
-        return data.size();
     }
 
     @Override
@@ -104,9 +94,9 @@ public final class JSSet extends JSObject {
     }
 
     public static final class IterationCursor {
-        private final OrderedHashTable.Cursor<JSMap.KeyWrapper> cursor;
+        private final OrderedHashTable.Cursor<JSValue> cursor;
 
-        private IterationCursor(OrderedHashTable.Cursor<JSMap.KeyWrapper> cursor) {
+        private IterationCursor(OrderedHashTable.Cursor<JSValue> cursor) {
             this.cursor = cursor;
         }
     }

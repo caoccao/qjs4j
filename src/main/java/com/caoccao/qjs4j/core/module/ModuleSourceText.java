@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.module;
 
+import com.caoccao.qjs4j.utils.StringEscapes;
 import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.unicode.UnicodeData;
 
@@ -24,38 +25,6 @@ import java.util.*;
 /** Text and escape handling for module declarations, specifiers and generated JavaScript. */
 public final class ModuleSourceText {
     private ModuleSourceText() {
-    }
-
-    /**
-     * Append the character a {@code \\uHHHH} or {@code \\u\{H+\}} escape denotes.
-     *
-     * @param text
-     *            the literal body
-     * @param u
-     *            the index of the {@code u}
-     * @param decoded
-     *            collects the decoded text
-     * @param identifier
-     *            whether to preserve malformed identifier escapes verbatim
-     * @return the index of the escape's last character
-     */
-    private static int appendUnicodeEscape(String text, int u, StringBuilder decoded, boolean identifier) {
-        int digits = u + 1;
-        boolean braced = digits < text.length() && text.charAt(digits) == '{';
-        int end = braced ? text.indexOf('}', digits + 1) : digits + 4;
-        int value = parseHex(text, braced ? digits + 1 : digits, end);
-        if (value >= 0 && (identifier || value <= Character.MAX_CODE_POINT)) {
-            decoded.appendCodePoint(value);
-            return braced ? end : end - 1;
-        }
-        if (!identifier) {
-            decoded.append('u');
-            return u;
-        }
-        // Keep malformed identifier escapes verbatim; resume after the part examined.
-        int next = braced ? (end < 0 ? digits + 1 : end + 1) : Math.min(end, text.length());
-        decoded.append(text, u - 1, next);
-        return next - 1;
     }
 
     public static String decodeIdentifierEscapes(String text) {
@@ -69,7 +38,24 @@ public final class ModuleSourceText {
                 decodedTextBuilder.append(ch);
                 continue;
             }
-            index = appendUnicodeEscape(text, index + 1, decodedTextBuilder, true);
+            int start = index + 2;
+            var escape = StringEscapes.unicode(text, start);
+            if (escape != null) {
+                decodedTextBuilder.appendCodePoint(escape.value());
+                index = escape.end() - 1;
+            } else {
+                // Preserve malformed escapes verbatim. Resume after the digits or the opening brace
+                // of an unterminated escape so a later valid escape can still be decoded.
+                int end;
+                if (start < text.length() && text.charAt(start) == '{') {
+                    int brace = text.indexOf('}', start + 1);
+                    end = brace < 0 ? start + 1 : brace + 1;
+                } else {
+                    end = Math.min(start + 4, text.length());
+                }
+                decodedTextBuilder.append(text, index, end);
+                index = end - 1;
+            }
         }
         return decodedTextBuilder.toString();
     }
@@ -95,55 +81,7 @@ public final class ModuleSourceText {
      * @return the decoded value
      */
     public static String decodeModuleStringLiteralValue(String literalBody) {
-        if (literalBody == null || literalBody.indexOf('\\') < 0) {
-            return literalBody;
-        }
-        StringBuilder decodedBuilder = new StringBuilder(literalBody.length());
-        for (int index = 0; index < literalBody.length(); index++) {
-            char ch = literalBody.charAt(index);
-            if (ch != '\\' || index + 1 >= literalBody.length()) {
-                decodedBuilder.append(ch);
-                continue;
-            }
-            char escaped = literalBody.charAt(++index);
-            switch (escaped) {
-                case 'b' -> decodedBuilder.append('\b');
-                case 'f' -> decodedBuilder.append('\f');
-                case 'n' -> decodedBuilder.append('\n');
-                case 'r' -> decodedBuilder.append('\r');
-                case 't' -> decodedBuilder.append('\t');
-                case 'v' -> decodedBuilder.append('\u000B');
-                case 'x' -> {
-                    int value = parseHex(literalBody, index + 1, index + 3);
-                    if (value < 0) {
-                        decodedBuilder.append(escaped);
-                    } else {
-                        decodedBuilder.append((char) value);
-                        index += 2;
-                    }
-                }
-                case 'u' -> index = appendUnicodeEscape(literalBody, index, decodedBuilder, false);
-                case '0' -> {
-                    if (index + 1 < literalBody.length() && Character.isDigit(literalBody.charAt(index + 1))) {
-                        // A legacy octal escape: left as written, per the note above.
-                        decodedBuilder.append('\\').append(escaped);
-                    } else {
-                        decodedBuilder.append('\0');
-                    }
-                }
-                // A LineContinuation contributes nothing, and CRLF is one line terminator.
-                case '\r' -> {
-                    if (index + 1 < literalBody.length() && literalBody.charAt(index + 1) == '\n') {
-                        index++;
-                    }
-                }
-                case '\n', '\u2028', '\u2029' -> {
-                }
-                // \' \" \\ and every other IdentityEscape stand for the character itself.
-                default -> decodedBuilder.append(escaped);
-            }
-        }
-        return decodedBuilder.toString();
+        return StringEscapes.moduleString(literalBody);
     }
 
     /**
@@ -355,28 +293,6 @@ public final class ModuleSourceText {
             offset += Character.charCount(codePoint);
         }
         return true;
-    }
-
-    static int parseHex(String text) {
-        return text == null ? -1 : parseHex(text, 0, text.length());
-    }
-
-    private static int parseHex(String text, int start, int end) {
-        if (start >= end || end > text.length()) {
-            return -1;
-        }
-        int value = 0;
-        for (int i = start; i < end; i++) {
-            int digit = Character.digit(text.charAt(i), 16);
-            if (digit < 0) {
-                return -1;
-            }
-            if (value > (Integer.MAX_VALUE - digit) / 16) {
-                return -1;
-            }
-            value = (value << 4) | digit;
-        }
-        return value;
     }
 
     /**

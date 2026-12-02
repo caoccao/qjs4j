@@ -65,20 +65,20 @@ final class ParserContext {
     boolean inOperatorAllowed;
     final boolean isEval;
     Deque<Set<String>> labelStack = new ArrayDeque<>();
-    final LiteralParser literals;
     final boolean moduleMode;
     private ModuleDeclarationParser modules;
     boolean needsArguments;
     int newTargetNesting;
+    final ObjectAndArrayParser objectAndArray;
     private Set<Expression> parenthesizedExpressions;
     boolean parsingClassWithSuper;
-    final PatternParser patterns;
     final ExpressionPrimaryParser primary;
     final Deque<int[]> savedFunctionNestingStack = new ArrayDeque<>();
     int statementNesting;
     final StatementParser statements;
     boolean strictMode;
     boolean superPropertyAllowed;
+    final TemplateLiteralParser templates;
     final TokenCursor tokens;
     ParserContext(Lexer lexer, boolean moduleMode, boolean isEval, boolean inheritedStrictMode, int functionNesting,
             int asyncFunctionNesting, int generatorFunctionNesting, int newTargetNesting,
@@ -98,11 +98,11 @@ final class ParserContext {
         tokens = new TokenCursor(lexer, moduleMode, this::describeUnexpectedToken);
         declarations = new DeclarationEarlyErrors(this);
         statements = new StatementParser(this);
-        patterns = new PatternParser(this);
+        objectAndArray = new ObjectAndArrayParser(this);
         functions = new FunctionParser(this);
         expressions = new ExpressionParser(this);
         primary = new ExpressionPrimaryParser(this);
-        literals = new LiteralParser(this);
+        templates = new TemplateLiteralParser(this);
     }
 
     ClassParser classes() {

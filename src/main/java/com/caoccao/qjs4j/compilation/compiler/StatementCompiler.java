@@ -43,13 +43,13 @@ final class StatementCompiler {
         } else if (stmt instanceof BlockStatement block) {
             BlockStatementCompiler.compile(compilerContext, block);
         } else if (stmt instanceof IfStatement ifStmt) {
-            IfStatementCompiler.compile(compilerContext, ifStmt);
+            ConditionalCompiler.compile(compilerContext, ifStmt);
         } else if (stmt instanceof WhileLoop loop) {
             WhileStatementCompiler.compile(compilerContext, loop);
         } else if (stmt instanceof ForStatement forStmt) {
-            ForStatementCompiler.compile(compilerContext, forStmt);
+            ForLoopCompiler.compile(compilerContext, forStmt);
         } else if (stmt instanceof ForEachStatement forEach) {
-            ForEachStatementCompiler.compile(compilerContext, forEach);
+            ForLoopCompiler.compile(compilerContext, forEach);
         } else if (stmt instanceof ReturnStatement retStmt) {
             ReturnStatementCompiler.compile(compilerContext, retStmt);
         } else if (stmt instanceof JumpStatement jump) {

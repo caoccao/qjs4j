@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.compilation.lexer;
 
+import com.caoccao.qjs4j.utils.AsciiHex;
+import com.caoccao.qjs4j.utils.StringEscapes;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.unicode.UnicodeData;
@@ -195,43 +197,13 @@ public final class Lexer {
     }
 
     private int parseUnicodeEscapeSequenceAfterU() {
-        if (!isAtEnd() && peek() == '{') {
-            advance(); // consume '{'
-            int codePoint = 0;
-            int digitCount = 0;
-            while (!isAtEnd() && peek() != '}') {
-                int hex = Character.digit(peek(), 16);
-                if (hex < 0) {
-                    return -1;
-                }
-                if (codePoint > 0x10FFFF / 16) {
-                    return -1;
-                }
-                codePoint = (codePoint << 4) | hex;
-                digitCount++;
-                advance();
-            }
-            if (isAtEnd() || peek() != '}' || digitCount == 0 || codePoint > 0x10FFFF) {
-                return -1;
-            }
-            advance(); // consume '}'
-            return codePoint;
-        }
-
-        if (position + 3 >= source.length()) {
+        var escape = StringEscapes.unicode(source, position);
+        if (escape == null) {
             return -1;
         }
-        int codeUnit = 0;
-        for (int i = 0; i < 4; i++) {
-            int hex = Character.digit(source.charAt(position + i), 16);
-            if (hex < 0) {
-                return -1;
-            }
-            codeUnit = (codeUnit << 4) | hex;
-        }
-        position += 4;
-        column += 4;
-        return codeUnit;
+        column += escape.end() - position;
+        position = escape.end();
+        return escape.value();
     }
 
     char peek() {
@@ -590,15 +562,6 @@ public final class Lexer {
                 }
                 char escaped = advance();
                 switch (escaped) {
-                    case 'n' -> value.append('\n');
-                    case 't' -> value.append('\t');
-                    case 'r' -> value.append('\r');
-                    case '\\' -> value.append('\\');
-                    case '\'' -> value.append('\'');
-                    case '"' -> value.append('"');
-                    case 'b' -> value.append('\b');
-                    case 'f' -> value.append('\f');
-                    case 'v' -> value.append('\u000B');
                     case '0' -> {
                         if (!isAtEnd() && peek() >= '0' && peek() <= '9') {
                             if (strictMode) {
@@ -617,15 +580,11 @@ public final class Lexer {
                         }
                     }
                     case 'x' -> {
-                        if (position + 1 >= source.length()) {
+                        int digitPair = AsciiHex.read(source, position, 2);
+                        if (digitPair < 0) {
                             throw new JSSyntaxErrorException("Invalid or unexpected token");
                         }
-                        int hi = Character.digit(source.charAt(position), 16);
-                        int lo = Character.digit(source.charAt(position + 1), 16);
-                        if (hi < 0 || lo < 0) {
-                            throw new JSSyntaxErrorException("Invalid or unexpected token");
-                        }
-                        value.append((char) ((hi << 4) + lo));
+                        value.append((char) digitPair);
                         position += 2;
                         column += 2;
                     }
@@ -667,7 +626,7 @@ public final class Lexer {
                             hasOctalEscape = true;
                             value.append(escaped);
                         } else {
-                            value.append(escaped);
+                            value.append(StringEscapes.character(escaped));
                         }
                     }
                 }

@@ -121,7 +121,7 @@ com.caoccao.qjs4j/
 
 ### Core Architecture Principles
 
-1. **QuickJS Fidelity**: Follows QuickJS's design decisions closely — the bytecode instruction set with QuickJS's opcode numbers, a stack-based VM, mutable per-object shapes, and a microtask queue for promises. Unlike QuickJS, shapes are not shared between objects and property keys are not interned.
+1. **QuickJS Fidelity**: Follows QuickJS's design decisions closely — the bytecode instruction set with QuickJS's opcode numbers, a stack-based VM with switch dispatch, shapes shared by objects built the same way, and a microtask queue for promises. Unlike QuickJS, property keys are not interned.
 
 2. **Pure Java**: Zero native dependencies. All JavaScript semantics implemented in Java: IEEE 754 arithmetic, BigInt, SameValueZero equality, complete iterator/async iterator protocols.
 
@@ -162,11 +162,18 @@ where two of them need each other (the transformer and linker call back into the
 later one is reached through a package-private accessor on the context rather than injected.
 
 #### Virtual Machine (vm/)
-- **VirtualMachine**: Stack-based bytecode interpreter
-- **Opcode**: Enumeration of the bytecode instruction set
-- **StackFrame**: Call stack frame with locals, arguments, and return address
+- **VirtualMachine**: Runs a bytecode function's activation (`execute`), with the generator, tail-call and exception bookkeeping around it
+- **Interpreter**: The dispatch loop — a `switch` on the instruction byte that runs the opcodes most code executes inline on local `pc`/`sp`/stack state, and hands every other opcode, or an operand an inline case leaves alone, to the opcode's handler. `OpcodeCodes` holds the opcode codes the `switch` uses
+- **Opcode**: Enumeration of the bytecode instruction set; each constant's handler implements the opcode in full
+- **StackFrame**: Call frame and activation state in one object (QuickJS `JSStackFrame`): locals, arguments, captures, program counter and operand stack depth
 - **CallStack**: Value stack for operand manipulation
+- **Bytecode**: Instructions and pools, plus the inline caches of the names its instructions use
 - Critical opcodes: `RETURN_ASYNC` (async return), `FOR_OF_START/NEXT` (sync iteration), `FOR_AWAIT_OF_START/NEXT` (async iteration), `CALL`, `NEW`, `GET_FIELD`, `SET_FIELD`
+
+#### Shapes and inline caches (core/)
+- **JSShape**: An object's property keys and attributes; values live in the object. Shapes are shared through a per-realm transition tree (`JSContext.getRootShape()`), and an object moves to a shape of its own when it deletes or reconfigures a property or grows large. An owned shape's `getVersion()` advances on each change
+- **PropertyCache**: Cache of a named property read, assignment or object literal definition, shared by the instructions of a code that use the name, keyed by receiver shape and the prototypes' shapes; it holds the prototypes weakly, and backs off rather than giving up after misses. Only the realm that first records into a cache records into it
+- **GlobalVariableCache**: Cache of a global name, shared by the instructions of a code that name it: a global lexical binding's slot, or a global object property's offset. Only the realm that first records into a cache records into it
 
 #### Compiler (compilation/)
 - **Parser**: Recursive descent parser producing AST

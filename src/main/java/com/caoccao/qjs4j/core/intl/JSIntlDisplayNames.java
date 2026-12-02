@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
 /**
  * Intl.DisplayNames instance object. Stores all resolved options per ECMA-402 §12.
  */
-public final class JSIntlDisplayNames extends IntlLocaleObject {
+public final class JSIntlDisplayNames extends IntlServiceObject {
     private static final Pattern CALENDAR_KEY = Pattern.compile("^[a-zA-Z0-9]{3,8}(-[a-zA-Z0-9]{3,8})*$");
     private static final Pattern CURRENCY_CODE = Pattern.compile("^[a-zA-Z]{3}$");
     private static final Set<String> KNOWN_CALENDARS = Set.of("buddhist", "chinese", "coptic", "dangi", "ethioaa",
@@ -51,6 +51,16 @@ public final class JSIntlDisplayNames extends IntlLocaleObject {
         this.type = type;
         this.fallback = fallback;
         this.languageDisplay = languageDisplay;
+    }
+
+    @Override
+    void defineResolvedOptions(JSObject options) {
+        options.createDataProperty(PropertyKey.STYLE, new JSString(getStyle()));
+        options.createDataProperty(PropertyKey.TYPE, new JSString(getType()));
+        options.createDataProperty(PropertyKey.FALLBACK, new JSString(getFallback()));
+        if ("language".equals(getType())) {
+            options.createDataProperty(PropertyKey.LANGUAGE_DISPLAY, new JSString(getLanguageDisplay()));
+        }
     }
 
     private JSValue displayNameOrFallback(String name, String canonicalCode, String originalCode) {

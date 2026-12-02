@@ -134,8 +134,8 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     private SpreadElement parseCoverRestElement() {
         SourceLocation location = tokens.consumeLocation();
         Expression argument = switch (tokens.current().type()) {
-            case LBRACKET -> parserContext.literals.parseArrayExpression();
-            case LBRACE -> parserContext.literals.parseObjectExpression();
+            case LBRACKET -> parserContext.objectAndArray.parseArrayExpression();
+            case LBRACE -> parserContext.objectAndArray.parseObjectExpression();
             default -> parserContext.parseIdentifier();
         };
         return new SpreadElement(argument, location);
@@ -326,7 +326,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 String value = tokens.consumeValue();
                 yield new Literal(new RegExpLiteralValue(value), location);
             }
-            case TEMPLATE -> parserContext.literals.parseTemplateLiteral(false);
+            case TEMPLATE -> parserContext.templates.parseTemplateLiteral(false);
             case TRUE -> {
                 tokens.requireUnescapedToken("Keyword must not contain escaped characters");
                 tokens.advance();
@@ -458,8 +458,8 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 tokens.advance();
                 yield new Literal(new RegExpLiteralValue(value), location);
             }
-            case LBRACKET -> parserContext.literals.parseArrayExpression();
-            case LBRACE -> parserContext.literals.parseObjectExpression();
+            case LBRACKET -> parserContext.objectAndArray.parseArrayExpression();
+            case LBRACE -> parserContext.objectAndArray.parseObjectExpression();
             case FUNCTION -> parserContext.functions.parseFunctionExpression();
             case CLASS -> parserContext.classes().parseClassExpression();
             case AT -> {
@@ -566,7 +566,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
 
     private Expression parseTaggedTemplate(Expression tag) {
         SourceLocation location = tokens.getLocation();
-        return new TaggedTemplateExpression(tag, parserContext.literals.parseTemplateLiteral(true), location);
+        return new TaggedTemplateExpression(tag, parserContext.templates.parseTemplateLiteral(true), location);
     }
 
     Expression parseUnaryExpression() {

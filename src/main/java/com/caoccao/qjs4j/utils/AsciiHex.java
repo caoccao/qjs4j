@@ -54,6 +54,22 @@ public final class AsciiHex {
         return bytes;
     }
 
+    /** Read a fixed-width sequence of one to seven hexadecimal digits. */
+    public static int read(String text, int start, int count) {
+        if (count < 1 || count > 7 || start < 0 || start > text.length() - count) {
+            return -1;
+        }
+        int result = 0;
+        for (int i = start; i < start + count; i++) {
+            int digit = value(text.charAt(i));
+            if (digit < 0) {
+                return -1;
+            }
+            result = (result << 4) | digit;
+        }
+        return result;
+    }
+
     public static int value(int ch) {
         return ch >= 0 && ch < HEX_VALUES.length ? HEX_VALUES[ch] : -1;
     }

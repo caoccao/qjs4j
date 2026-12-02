@@ -50,6 +50,9 @@
 - A class static block binds its `var` and function declarations, and its top-level `let`, `const` and `class` names, before its first statement runs, and a direct `eval` in the block sees them. `static { this.r = x; if (false) { var x; } }` read an outer `x`, a function declared in the block was `undefined` above its declaration, a closure created before a `let` saw an outer binding of the same name, and `eval('x')` threw a `ReferenceError`.
 - A module may export a `var` declared in a nested block, and a `var` in a nested block may not redeclare a top-level lexical name or an imported binding. A named class expression such as `(class X {})` declares no module binding.
 - A `"use strict"` directive in an arrow function's body makes the body strict mode code as the parser reads it: `() => { 'use strict'; return 010; }` and a `var yield` there were accepted.
+- Spread, `Array.from`, `Map.groupBy`, `Object.groupBy`, `Object.fromEntries`, `Math.sumPrecise`, the `Promise` combinators, `TypedArray.from`, the typed array constructors, `AggregateError` and the `Map`, `Set`, `WeakMap` and `WeakSet` constructors iterate a string through `String.prototype[Symbol.iterator]` and step an engine iterator through the `next` read when it was opened, as V8 does. Replacing either used to have no effect: `[...'ab']` after `String.prototype[Symbol.iterator] = function* () { yield 'X'; }` gave `a,b` instead of `X`, and an array iterator whose own `next` reports done still spread its elements. Each also reads `next` once rather than on every step.
+- Those built-ins report a value that is not iterable, a `next` that is not callable and an iterator result that is not an object with V8's messages, such as `number 5 is not iterable (cannot read property Symbol(Symbol.iterator))`. A `next` that is not callable fails when it is first called; `TypedArray.from` treated it as an empty iterator. `new AggregateError('😀')` keeps the emoji whole, and the typed array constructors read `Symbol.iterator` once.
+- `Map.groupBy` closes the iterator when its callback throws. `Math.sumPrecise` no longer closes it when reading a step's `done` or `value` throws, and a `return()` that throws no longer replaces its `TypeError` for a value that is not a number.
 
 ### Resource Limits
 
@@ -94,6 +97,7 @@
 | Changing the lists returned by `Program.getBody()`, `BlockStatement.getBody()`, `StaticBlock.getBody()`, `SwitchStatement.getCases()`, `SwitchStatement.SwitchCase.getConsequent()` and `VariableDeclaration.getDeclarations()` | Build a new node from a changed list. The lists are read-only views, so a tree cannot drift from the declarations recorded for it. |
 | `AnnexBFunctions` | `HoistedDeclarations.annexBFunctionNames()`, from the same methods. One rule now decides both the bindings a function body creates and the global properties a script declares, where `GLOBAL_COLLISIONS` and `HOISTING` disagreed. `Program.GlobalDeclarations.annexBFunctionDeclarations()` lists the global names only block-level functions declare. |
 | `com.caoccao.qjs4j.cli.BytecodeCompilerTool` | Nothing yet. It could not write any script: `Bytecode` is not serializable, so every run failed after opening the output, which truncated an existing file. Nothing read its output either. A persisted bytecode format is future work. |
+| `JSIteratorHelper.forOf`, `isIterable`, `iteratorNext`, `toArray(JSContext, JSValue)`, `toArray(JSContext, JSIterator)` | `JSIteratorHelper.getIterator(context, value)` and the record's `stepValue(context)` for one value at a time, or `JSIteratorHelper.iterableToList(context, value)` for all of them. The removed methods took a string's iterator and stepped an engine iterator or generator without the methods a script can replace. |
 
 `BytecodeCompiler` states its contract: functions, classes, regular expressions and tagged-template strings arrays are created in the realm of the context given with `setContext(JSContext)`, and its runtime's options apply. Without a context, a program that creates none of them compiles, and the first one that would is a `JSCompilerException` naming it — previously a `NullPointerException`, or for a regular expression a misleading `SyntaxError`.
 
@@ -103,8 +107,11 @@ Changed signatures:
 - `VirtualMachine.executeGenerator` and `executeAsyncFunction` take only the `JSGeneratorState`.
 - `JSIterator` is `final`: the `for...of` loop steps an engine iterator in Java without calling its `next`, which a subclass could not have overridden safely.
 - `JSIteratorHelper.IteratorRecord.nextMethod()` is a `JSValue`, not a `JSFunction`: a callable proxy is a `next` method too. Call it through `JSCall.call`.
+- `JSIteratorHelper.getIterator` returns the `IteratorRecord` rather than the iterator; `iterator()` is the iterator. It returns null, with no exception pending, for a value that has no callable `Symbol.iterator` method, which `JSIteratorHelper.throwNotIterable` reports as V8 does.
 - `YieldResult`, the interpreter's record of a suspension, has the components `type`, `value`, `delegateIterator`, `delegateNextMethod` and `delegationProgramCounter`; `cachedNextMethod()` is `delegateNextMethod()`, and `nativeAsyncIterator()` and the constructors that took it are gone with the delegation they described.
 - `JSAsyncGenerator.AsyncGeneratorState` has a `DRAINING_QUEUE` state: a completed generator settling the requests queued while it ran.
+- `JSShape` describes shapes that objects share. `new JSShape()` is `JSShape.createRoot()`, and an object starts from its realm's `JSContext.getRootShape()`. `addProperty(PropertyKey, int)`, `changeFlags(int, int)` and `removeProperty(int)` take attribute flags (`JSShape.WRITABLE`, `ENUMERABLE`, `CONFIGURABLE`, `ACCESSOR`) and return the shape the object moves to; `getDescriptor` and `getDescriptorAt` are gone, as a shape no longer holds values. `getFlagsAt(int)` reads a property's attributes, and `JSObject.getOwnPropertyDescriptor(PropertyKey)` its descriptor.
+- `Opcode.Handler.call` takes the `StackFrame`, which now holds the activation state the package-private `ExecutionContext` held.
 
 Deprecated, still binary compatible:
 
@@ -117,6 +124,11 @@ Deprecated, still binary compatible:
 - Compiling large functions is no longer quadratic — an 8,000-branch function compiles 5x faster.
 - The parser records each function's and program's `var` declarations and sloppy-mode block-level functions as it reads them, so neither its early-error checks nor the compiler walk the statements again to find them. Compiling is 2–3 % faster.
 - Array, RegExp and tagged-template literals are no longer retained for the lifetime of the VM.
+- The interpreter dispatches with a `switch` on each instruction byte and runs the opcodes most code executes inline, keeping the program counter, the operand stack depth and the operand stack in locals.
+- Objects built the same way share a shape, as in QuickJS. Named property reads, assignments and object literal definitions go through inline caches of each name a function uses, keyed by shape; a cache that keeps missing backs off and tries again now and then, rather than giving up for good. Global variables are read and written through a cache of each name a function uses, with global `let`, `const` and `class` bindings as slots. Only the context that first records into a cache records into it, so contexts that share compiled code, even on other threads, never write each other's caches; closing a context clears the values of its global bindings, so compiled code kept after the context closes holds none of them.
+- A call allocates one frame object rather than a frame and an execution context, and a call from one bytecode function to another goes straight to the VM. A call needs about 40 % less Java stack, so a given thread recurses about 1.6 times as deep.
+- Together these take 3 % less time over the 79 operations of `./gradlew commonOperationsBenchmark` (geometric mean, JDK 17), and less in 47 of them: up to 28 % less for property addition, and 18–19 % less for rest parameters, `Math` functions, loops and floating-point arithmetic.
+- Spread and the built-ins above step the engine's Array, Map, Set and String iterators, and generators, in Java when their `next` is the intrinsic one, without building a `{ value, done }` object and reading it back. The array iterator reads dense elements directly, and spread appends to dense storage. `[...a]` over 1,000 elements takes 0.23 of its previous time, `new Set(a)` and `[...set]` 0.32, spreading a string 0.49, `Object.fromEntries` 0.59 and `Map.groupBy` 0.75 (JDK 17); over the 84 operations of `./gradlew commonOperationsBenchmark` the change takes 0.95 of the time it did.
 
 ### CLI
 
@@ -127,7 +139,7 @@ Deprecated, still binary compatible:
 - A Gradle toolchain pins compilation to JDK 17. The Gradle 9.9.2 wrapper supports launching the build on JDK 17 through 27.
 - Compiler lint is enforced with `-Werror`; Javadoc lint enabled; JaCoCo now verifies coverage rather than only reporting it.
 - CI runs Test262 with a failure-preserving pipeline, and runs the test suite on JDK 17 and 21 rather than compiling for 17 in both.
-- `./gradlew commonOperationsBenchmark` times 79 common JavaScript operations in QuickJS, qjs4j and V8 (Javet), and fails if the engines compute different results. [docs/performance.md](performance.md) publishes the comparison.
+- `./gradlew commonOperationsBenchmark` times 84 common JavaScript operations in QuickJS, qjs4j and V8 (Javet), and fails if the engines compute different results. [docs/performance.md](performance.md) publishes the comparison.
 
 ## 0.1.1
 

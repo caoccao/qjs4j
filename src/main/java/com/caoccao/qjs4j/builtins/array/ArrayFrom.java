@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 /** Constructing and populating arrays from iterables and array-like objects. */
 final class ArrayFrom {
@@ -106,39 +106,22 @@ final class ArrayFrom {
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            JSValue iteratorValue = JSCall.call(context, iteratorFunction, items);
-            if (context.hasPendingException()) {
+            JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIteratorFromMethod(context, items,
+                    iteratorFunction);
+            if (iterator == null) {
                 return context.getPendingException();
             }
-            if (!(iteratorValue instanceof JSObject iteratorObject)) {
-                return context.throwTypeError("Result of the Symbol.iterator method is not an object");
-            }
-            JSValue nextMethodValue = iteratorObject.get(PropertyKey.NEXT);
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
+            JSObject iteratorObject = iterator.iterator();
 
             long k = 0;
             while (true) {
                 context.checkExecutionInterrupt();
-                JSValue nextResultValue = JSCall.call(context, nextMethodValue, iteratorObject);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
-                }
-                if (!(nextResultValue instanceof JSObject nextResultObject)) {
-                    return context.throwTypeError("Iterator result "
-                            + JSAsyncIterator.describeIteratorResult(nextResultValue) + " is not an object");
-                }
-                JSValue doneValue = nextResultObject.get(PropertyKey.DONE);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
-                }
-                if (JSTypeConversions.toBoolean(doneValue).isBooleanTrue()) {
+                JSValue mappedValue = iterator.stepValue(context);
+                if (mappedValue == null) {
+                    if (context.hasPendingException()) {
+                        return context.getPendingException();
+                    }
                     break;
-                }
-                JSValue mappedValue = nextResultObject.get(PropertyKey.VALUE);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
                 }
                 try {
                     mappedValue = map(context, mapFn, mapThisArg, mappedValue, k);

@@ -306,4 +306,36 @@ public class IntlFormatParityTest extends BaseJavetTest {
                 out.push(format({ unit: 'kilometer-per-hour', unitDisplay: 'long' }, 50));
                 out.join('\\n')""");
     }
+
+    @Test
+    public void testResolvedOptionsDefineOwnProperties() {
+        assertStringWithJavet("""
+                const display = new Intl.DisplayNames('en', { type: 'language' });
+                const duration = new Intl.DurationFormat('en');
+                let setters = 0;
+                Object.defineProperty(Object.prototype, 'style', {
+                  configurable: true, set() { setters++; }
+                });
+                try {
+                  const first = display.resolvedOptions();
+                  const second = duration.resolvedOptions();
+                  JSON.stringify([Object.hasOwn(first, 'style'), Object.hasOwn(second, 'style'), setters]);
+                } finally {
+                  delete Object.prototype.style;
+                }
+                """);
+    }
+
+    @Test
+    public void testResolvedOptionsReportsTheReceiverBrand() {
+        assertBooleanWithJavet("""
+                try {
+                  Intl.ListFormat.prototype.resolvedOptions.call({});
+                  false;
+                } catch (error) {
+                  error instanceof TypeError && error.message.includes('Intl.ListFormat.prototype.resolvedOptions');
+                }
+                """);
+    }
+
 }

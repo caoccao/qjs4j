@@ -62,33 +62,29 @@ enum PromiseCombinator {
 
     private JSValue combineIterable(JSContext context, JSValue thisArg, JSValue iterable,
             PromiseCapability promiseCapability, JSValue promiseResolve) {
-        JSValue iterator = JSIteratorHelper.getIterator(context, iterable);
+        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, iterable);
         if (context.hasPendingException()) {
             return promiseCapability.rejectPending(context);
         }
-        if (!(iterator instanceof JSObject iteratorObject)) {
-            context.throwTypeError("Value is not iterable");
+        if (iterator == null) {
+            JSIteratorHelper.throwNotIterable(context, iterable);
             return promiseCapability.rejectPending(context);
         }
+        JSObject iteratorObject = iterator.iterator();
 
         // Race passes the capability functions through and never collects element values.
         CombinatorResults results = this == RACE ? null : new CombinatorResults(context, this, promiseCapability);
         int index = 0;
         while (true) {
-            JSObject nextResult = nextPromiseIteratorResult(context, iteratorObject);
+            JSValue nextValue = nextPromiseIteratorValue(context, iterator);
             if (context.hasPendingException()) {
                 return promiseCapability.rejectPending(context);
             }
-            if (nextResult == null) {
+            if (nextValue == null) {
                 if (results != null && --results.remaining == 0) {
                     return results.finish(context, false);
                 }
                 return promiseCapability.promise();
-            }
-
-            JSValue nextValue = callGet(context, nextResult, PropertyKey.VALUE);
-            if (context.hasPendingException()) {
-                return promiseCapability.rejectPending(context);
             }
 
             if (results != null) {
@@ -214,23 +210,17 @@ enum PromiseCombinator {
         return promiseCapability.rejectPending(context);
     }
 
-    /** A null result signals exhaustion or an exception while advancing the iterator. */
-    private static JSObject nextPromiseIteratorResult(JSContext context, JSObject iterator) {
-        JSObject result;
+    /**
+     * IteratorStepValue, with a step that throws past the native boundary captured as the pending exception: null once
+     * the iterator is done or after a failure, which a pending exception tells apart.
+     */
+    private static JSValue nextPromiseIteratorValue(JSContext context, JSIteratorHelper.IteratorRecord iterator) {
         try {
-            result = JSIteratorHelper.iteratorNext(iterator, context);
+            return iterator.stepValue(context);
         } catch (RuntimeException exception) {
             captureException(context, exception);
             return null;
         }
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (result == null) {
-            return context.rejectTypeError("iterator result is not an object");
-        }
-        JSValue done = callGet(context, result, PropertyKey.DONE);
-        return context.hasPendingException() || JSTypeConversions.toBoolean(done).isBooleanTrue() ? null : result;
     }
 
     private static JSObject settledResult(JSContext context, JSValue value, boolean fulfilled) {

@@ -82,7 +82,7 @@ final class ClassPropertyOpcodes {
         }
     }
 
-    static void handleDefinePrivateField(Opcode op, ExecutionContext executionContext) {
+    static void handleDefinePrivateField(Opcode op, StackFrame executionContext) {
         JSStackValue[] stack = executionContext.stack();
         int sp = executionContext.sp;
         JSValue value = (JSValue) stack[--sp];
@@ -98,7 +98,7 @@ final class ClassPropertyOpcodes {
         executionContext.finishWithResult(op, sp, objectValue);
     }
 
-    static void handleGetSuper(Opcode op, ExecutionContext executionContext) {
+    static void handleGetSuper(Opcode op, StackFrame executionContext) {
         int sp = executionContext.sp;
         JSStackValue[] stack = executionContext.stack();
         JSValue objectValue = (JSValue) stack[sp - 1];
@@ -114,7 +114,7 @@ final class ClassPropertyOpcodes {
     }
 
     // Stack: object [value] privateSymbol -> value.
-    static void handlePrivateField(Opcode op, ExecutionContext execution) {
+    static void handlePrivateField(Opcode op, StackFrame execution) {
         boolean write = op == Opcode.PUT_PRIVATE_FIELD;
         JSStackValue[] stack = execution.stack();
         int sp = execution.sp;
@@ -124,7 +124,7 @@ final class ClassPropertyOpcodes {
         execution.finishWithResult(op, sp, accessPrivateField(execution.virtualMachine, receiver, name, value, write));
     }
 
-    static void handlePrivateIn(Opcode op, ExecutionContext executionContext) {
+    static void handlePrivateIn(Opcode op, StackFrame executionContext) {
         CallStack operandStack = executionContext.beginStackOpcode();
         JSValue privateField = operandStack.pop();
         JSValue object = operandStack.pop();
@@ -140,15 +140,15 @@ final class ClassPropertyOpcodes {
         executionContext.finishStackOpcode(op);
     }
 
-    static void handlePrivateSymbol(Opcode op, ExecutionContext executionContext) {
+    static void handlePrivateSymbol(Opcode op, StackFrame executionContext) {
         int pc = executionContext.pc;
         String fieldName = executionContext.bytecode.readAtom(pc + 1);
-        executionContext.push(new JSSymbol(fieldName));
+        executionContext.push(JSSymbol.privateName(fieldName));
         executionContext.pc = pc + op.getSize();
     }
 
     // Stack: receiver base key [assigned] -> value.
-    static void handleSuperValue(Opcode op, ExecutionContext execution) {
+    static void handleSuperValue(Opcode op, StackFrame execution) {
         boolean write = op == Opcode.PUT_SUPER_VALUE;
         JSStackValue[] stack = execution.stack();
         int sp = execution.sp;

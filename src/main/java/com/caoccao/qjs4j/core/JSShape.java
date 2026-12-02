@@ -16,113 +16,172 @@
 
 package com.caoccao.qjs4j.core;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
- * Represents the shape (structure) of a JavaScript object. Based on QuickJS shape system with mutable property lists.
+ * The shape of a JavaScript object: its own property keys in order and each property's attributes. The values live in
+ * the object, at the offset the shape gives each key. Based on the QuickJS shape system.
  * <p>
- * Following QuickJS implementation: - Shapes are mutable and can have properties removed - Deleted properties are
- * tracked and shape is compacted when threshold is reached - Each object has its own shape instance (no sharing) -
- * Supports property addition, removal, and compaction
+ * Shapes are shared, as in QuickJS. Every realm has an empty {@linkplain #createRoot() root}, and adding a property to
+ * an object with a shared shape moves it to the child shape for that key and those attributes, which the parent records
+ * the first time it is taken. Objects built the same way — the instances of a class, the results of one object literal,
+ * the objects {@code JSON.parse} makes from one record layout — therefore end up with the same shape object, and a
+ * cache that has seen the shape once knows the offset of each of their properties. A shared shape never changes: its
+ * transitions refer to their children weakly, so a shape no object uses any more is collected, and each child refers to
+ * its parent, so the path from the root to a shape in use stays in the tree and building the same layout again reaches
+ * the same shape.
  * <p>
- * For shapes with more than INDEX_THRESHOLD properties, a HashMap index is maintained for O(1) property offset lookups
- * instead of O(N) linear scans.
+ * An object leaves the shared tree for a shape of its own, which it then changes in place, when it deletes a property,
+ * changes a property's attributes, or grows past {@link #MAX_SHARED_PROPERTY_COUNT} properties, and when a shape has
+ * already recorded {@link #MAX_TRANSITIONS} transitions: an object used as a dictionary does not grow the tree without
+ * bound. Each change to such an owned shape advances its {@linkplain #getVersion() version}, so a cache keyed on the
+ * shape object and its version notices it. An owned shape marks a deleted property by clearing its key, and is
+ * compacted when enough have been deleted, as QuickJS does.
+ * <p>
+ * A shape with more than {@link #INDEX_THRESHOLD} properties keeps a {@code HashMap} from key to offset, built on its
+ * first lookup, instead of scanning its key array linearly.
+ * <p>
+ * Shapes are confined to the thread of the realm whose root they descend from, like every other object of that realm:
+ * the transition table and the single-entry lookup memo are unsynchronised.
  */
 public final class JSShape {
-    private static final PropertyDescriptor[] EMPTY_DESCRIPTORS = new PropertyDescriptor[0];
+    /** The property is an accessor: its slot holds no value, and the object keeps its getter and setter. */
+    public static final int ACCESSOR = 1 << 3;
+    /** The property is configurable. */
+    public static final int CONFIGURABLE = 1 << 2;
+    /** A writable, enumerable and configurable data property: what assignment and object literals create. */
+    public static final int DEFAULT_DATA = 1 | 1 << 1 | 1 << 2;
+    private static final int[] EMPTY_FLAGS = new int[0];
     private static final PropertyKey[] EMPTY_KEYS = new PropertyKey[0];
+    /** The property is enumerable. */
+    public static final int ENUMERABLE = 1 << 1;
     /**
-     * Property count above which a shape maintains a {@code HashMap} index instead of scanning its key array linearly.
+     * Property count above which a shape keeps a {@code HashMap} index instead of scanning its key array linearly.
      * Below it, a linear scan over a handful of keys beats hashing, and the map's own footprint would dominate: most
      * objects in a real program never reach this many properties.
      */
     private static final int INDEX_THRESHOLD = 6;
     private static final int INITIAL_CAPACITY = 4;
+    /** The most properties a shared shape has; an object that adds more gets a shape of its own. */
+    static final int MAX_SHARED_PROPERTY_COUNT = 64;
+    /** The most transitions a shared shape records; an object taking another one gets a shape of its own. */
+    static final int MAX_TRANSITIONS = 64;
+    /** The data property is writable. */
+    public static final int WRITABLE = 1;
     private int deletedPropCount;
-    private PropertyDescriptor[] descriptors;
     /**
      * How many live properties have an array-index key. The array fast paths ask whether an object has any indexed
      * property at all, and this answers it without a scan.
      */
     private int indexPropertyCount;
-    // Single-entry lookup memo. Deliberately unsynchronised: a JSContext is confined to one thread
-    // (see JSRuntime's threading contract), and concurrent readers of the same object would observe
-    // a torn key/offset/version triple. Do not "fix" this with volatile — fix the caller.
+    // Single-entry lookup memo. Deliberately unsynchronised: a shape is confined to its realm's thread.
     private Object lastLookupIndexKey;
     private int lastLookupOffset;
-    private int lastLookupShapeVersion;
+    private int lastLookupVersion;
+    /**
+     * The shape this one was added to, kept so that its transition to this shape lives as long as this shape: null for
+     * a root and for an owned shape.
+     */
+    private final JSShape parent;
     private int propertyCount;
+    private int[] propertyFlags;
     private Map<Object, Integer> propertyIndex;
     private PropertyKey[] propertyKeys;
-    private int shapeVersion;
+    private final boolean shared;
+    /** The first transition recorded: the only one most shapes ever have. */
+    private int transitionFlags;
+    private Object transitionKey;
+    /** The transitions recorded beyond the first, or null. */
+    private Map<Transition, WeakReference<JSShape>> transitions;
+    private WeakReference<JSShape> transitionShape;
+    private int version;
 
-    /**
-     * Create an empty shape (no properties).
-     */
-    public JSShape() {
-        this.propertyKeys = EMPTY_KEYS;
-        this.descriptors = EMPTY_DESCRIPTORS;
-        this.propertyCount = 0;
-        this.deletedPropCount = 0;
-        this.shapeVersion = 0;
-        this.lastLookupShapeVersion = -1;
-        this.lastLookupOffset = -1;
-        this.lastLookupIndexKey = null;
+    private JSShape(JSShape parent, PropertyKey[] propertyKeys, int[] propertyFlags, int propertyCount,
+            int deletedPropCount, int indexPropertyCount, boolean shared) {
+        this.parent = parent;
+        this.propertyKeys = propertyKeys;
+        this.propertyFlags = propertyFlags;
+        this.propertyCount = propertyCount;
+        this.deletedPropCount = deletedPropCount;
+        this.indexPropertyCount = indexPropertyCount;
+        this.shared = shared;
+        this.lastLookupVersion = -1;
     }
 
     /**
-     * Create a shape with pre-defined properties in bulk. Avoids the O(N²) cost of calling addProperty repeatedly on a
-     * fresh shape.
+     * The shape an object has after adding a property it does not have.
+     * <p>
+     * A shared shape answers with the child for the key and flags, created and recorded the first time, or with a shape
+     * of the object's own when the tree may not grow any further. An owned shape adds the property in place.
+     *
+     * @param key
+     *            the key, which the shape must not have
+     * @param flags
+     *            the property's attribute flags
+     * @return the object's new shape; the property is at offset {@code getPropertyCount() - 1}
      */
-    JSShape(PropertyKey[] keys, PropertyDescriptor[] descriptors) {
-        this.propertyKeys = keys;
-        this.descriptors = descriptors;
-        this.propertyCount = keys.length;
-        this.deletedPropCount = 0;
-        this.shapeVersion = 0;
-        this.lastLookupShapeVersion = -1;
-        this.lastLookupOffset = -1;
-        this.lastLookupIndexKey = null;
-        for (PropertyKey key : keys) {
-            if (key.toArrayIndex() >= 0) {
-                indexPropertyCount++;
+    public JSShape addProperty(PropertyKey key, int flags) {
+        if (!shared) {
+            appendInPlace(key, flags);
+            return this;
+        }
+        Object indexKey = key.getValue();
+        if (transitionShape != null && transitionFlags == flags
+                && (transitionKey == indexKey || transitionKey.equals(indexKey))) {
+            JSShape child = transitionShape.get();
+            if (child != null) {
+                return child;
             }
         }
-        if (propertyCount > INDEX_THRESHOLD) {
-            buildIndex();
+        Transition transition = null;
+        if (transitions != null) {
+            transition = new Transition(indexKey, flags);
+            WeakReference<JSShape> reference = transitions.get(transition);
+            JSShape child = reference != null ? reference.get() : null;
+            if (child != null) {
+                return child;
+            }
         }
+        if (propertyCount >= MAX_SHARED_PROPERTY_COUNT) {
+            JSShape owned = toOwned();
+            owned.appendInPlace(key, flags);
+            return owned;
+        }
+        JSShape child = new JSShape(this, EMPTY_KEYS, EMPTY_FLAGS, 0, 0, indexPropertyCount, true);
+        child.propertyKeys = new PropertyKey[propertyCount + 1];
+        child.propertyFlags = new int[propertyCount + 1];
+        System.arraycopy(propertyKeys, 0, child.propertyKeys, 0, propertyCount);
+        System.arraycopy(propertyFlags, 0, child.propertyFlags, 0, propertyCount);
+        child.propertyCount = propertyCount;
+        child.appendSlot(key, flags);
+        if (!recordTransition(indexKey, flags, transition, child)) {
+            // The tree has as many branches here as it may have: the child is the object's own.
+            return child.toOwned();
+        }
+        return child;
     }
 
-    /**
-     * Add a property to this shape. Modifies the shape in-place.
-     */
-    public void addProperty(PropertyKey key, PropertyDescriptor descriptor) {
-        // Check if property already exists (might be deleted)
-        int existingOffset = getPropertyOffset(key);
-        if (existingOffset >= 0) {
-            // Property exists, merge only explicitly specified attributes
-            descriptors[existingOffset].mergeFrom(descriptor);
-            return;
+    private void appendInPlace(PropertyKey key, int flags) {
+        ensureCapacity(propertyCount + 1);
+        appendSlot(key, flags);
+        if (propertyIndex != null) {
+            propertyIndex.put(key.getValue(), propertyCount - 1);
         }
+        onMutated();
+    }
 
-        int newPropertyCount = propertyCount + 1;
-        ensureCapacity(newPropertyCount);
+    private void appendSlot(PropertyKey key, int flags) {
         propertyKeys[propertyCount] = key;
-        descriptors[propertyCount] = descriptor;
+        propertyFlags[propertyCount] = flags;
         if (key.toArrayIndex() >= 0) {
             indexPropertyCount++;
         }
-        if (propertyIndex != null) {
-            propertyIndex.put(key.getValue(), propertyCount);
-        }
-        propertyCount = newPropertyCount;
-        if (propertyIndex == null && propertyCount > INDEX_THRESHOLD) {
-            buildIndex();
-        }
-        onShapeMutated();
+        propertyCount++;
     }
 
     private void buildIndex() {
@@ -136,38 +195,49 @@ public final class JSShape {
     }
 
     /**
-     * Compact the shape by removing deleted properties. Creates new arrays without deleted properties. Following
-     * QuickJS compact_properties() logic.
+     * Change the attribute flags of the property at an offset.
+     *
+     * @param offset
+     *            the property's offset
+     * @param flags
+     *            its new flags
+     * @return the object's new shape: this one when its flags are already those, or when it is owned
+     */
+    public JSShape changeFlags(int offset, int flags) {
+        if (propertyFlags[offset] == flags) {
+            return this;
+        }
+        JSShape owned = shared ? toOwned() : this;
+        owned.propertyFlags[offset] = flags;
+        owned.onMutated();
+        return owned;
+    }
+
+    /**
+     * Compact an owned shape by removing its deleted properties, following QuickJS compact_properties(). The offsets of
+     * the properties after a deleted one move down; the object moves its values to match.
      */
     public void compact() {
         if (deletedPropCount == 0) {
-            return; // Nothing to compact
+            return;
         }
-
         int keptPropertyCount = propertyCount - deletedPropCount;
-        PropertyKey[] compactedPropertyKeys = new PropertyKey[keptPropertyCount];
-        PropertyDescriptor[] compactedPropertyDescriptors = new PropertyDescriptor[keptPropertyCount];
+        PropertyKey[] compactedKeys = new PropertyKey[keptPropertyCount];
+        int[] compactedFlags = new int[keptPropertyCount];
         int newOffset = 0;
         for (int i = 0; i < propertyCount; i++) {
             if (propertyKeys[i] != null) {
-                compactedPropertyKeys[newOffset] = propertyKeys[i];
-                compactedPropertyDescriptors[newOffset] = descriptors[i];
+                compactedKeys[newOffset] = propertyKeys[i];
+                compactedFlags[newOffset] = propertyFlags[i];
                 newOffset++;
             }
         }
-
-        propertyKeys = compactedPropertyKeys;
-        descriptors = compactedPropertyDescriptors;
+        propertyKeys = compactedKeys;
+        propertyFlags = compactedFlags;
         propertyCount = keptPropertyCount;
-        this.deletedPropCount = 0;
-        onShapeMutated();
-
-        // Rebuild index if needed
-        if (propertyCount > INDEX_THRESHOLD) {
-            buildIndex();
-        } else {
-            propertyIndex = null;
-        }
+        deletedPropCount = 0;
+        propertyIndex = null;
+        onMutated();
     }
 
     private void ensureCapacity(int requiredCapacity) {
@@ -175,26 +245,16 @@ public final class JSShape {
         if (currentCapacity >= requiredCapacity) {
             return;
         }
-        int newCapacity;
-        if (currentCapacity > 0) {
-            newCapacity = currentCapacity;
-            while (newCapacity < requiredCapacity) {
-                newCapacity <<= 1;
-            }
-        } else {
-            newCapacity = INITIAL_CAPACITY;
-            while (newCapacity < requiredCapacity) {
-                newCapacity <<= 1;
-            }
+        int newCapacity = Math.max(currentCapacity, INITIAL_CAPACITY);
+        while (newCapacity < requiredCapacity) {
+            newCapacity <<= 1;
         }
-        PropertyKey[] newPropertyKeys = new PropertyKey[newCapacity];
-        PropertyDescriptor[] newPropertyDescriptors = new PropertyDescriptor[newCapacity];
-        if (propertyCount > 0) {
-            System.arraycopy(propertyKeys, 0, newPropertyKeys, 0, propertyCount);
-            System.arraycopy(descriptors, 0, newPropertyDescriptors, 0, propertyCount);
-        }
-        propertyKeys = newPropertyKeys;
-        descriptors = newPropertyDescriptors;
+        PropertyKey[] newKeys = new PropertyKey[newCapacity];
+        int[] newFlags = new int[newCapacity];
+        System.arraycopy(propertyKeys, 0, newKeys, 0, propertyCount);
+        System.arraycopy(propertyFlags, 0, newFlags, 0, propertyCount);
+        propertyKeys = newKeys;
+        propertyFlags = newFlags;
     }
 
     /**
@@ -205,25 +265,14 @@ public final class JSShape {
     }
 
     /**
-     * Get the descriptor for a property. Returns null if property not found or deleted.
+     * The attribute flags of the property at an offset.
+     *
+     * @param offset
+     *            the offset of a live property
+     * @return the flags
      */
-    public PropertyDescriptor getDescriptor(PropertyKey key) {
-        int offset = getPropertyOffset(key);
-        return offset >= 0 ? descriptors[offset] : null;
-    }
-
-    /**
-     * Get the descriptor at a specific offset. Returns null if offset is invalid or property is deleted.
-     */
-    public PropertyDescriptor getDescriptorAt(int offset) {
-        if (offset < 0 || offset >= propertyCount) {
-            return null;
-        }
-        // Check if deleted
-        if (propertyKeys[offset] == null) {
-            return null;
-        }
-        return descriptors[offset];
+    public int getFlagsAt(int offset) {
+        return propertyFlags[offset];
     }
 
     /**
@@ -275,11 +324,14 @@ public final class JSShape {
         if (indexKey == null) {
             return -1;
         }
-        if (lastLookupShapeVersion == shapeVersion && lastLookupIndexKey == indexKey) {
+        if (lastLookupVersion == version && lastLookupIndexKey == indexKey) {
             return lastLookupOffset;
         }
         int offset;
-        if (propertyIndex != null) {
+        if (propertyCount > INDEX_THRESHOLD) {
+            if (propertyIndex == null) {
+                buildIndex();
+            }
             Integer cachedOffset = propertyIndex.get(indexKey);
             offset = cachedOffset != null ? cachedOffset : -1;
         } else {
@@ -296,10 +348,19 @@ public final class JSShape {
                 }
             }
         }
-        lastLookupShapeVersion = shapeVersion;
+        lastLookupVersion = version;
         lastLookupIndexKey = indexKey;
         lastLookupOffset = offset;
         return offset;
+    }
+
+    /**
+     * How many changes this shape has had since it was created: always 0 for a shared shape, which never changes.
+     *
+     * @return the version
+     */
+    public int getVersion() {
+        return version;
     }
 
     /**
@@ -318,46 +379,63 @@ public final class JSShape {
         return getPropertyOffset(key) >= 0;
     }
 
-    private void onShapeMutated() {
-        shapeVersion++;
-        lastLookupShapeVersion = -1;
+    /**
+     * Whether objects share this shape, which then never changes.
+     *
+     * @return true for a shape in a realm's shape tree
+     */
+    public boolean isShared() {
+        return shared;
+    }
+
+    private void onMutated() {
+        version++;
         lastLookupIndexKey = null;
-        lastLookupOffset = -1;
+    }
+
+    private boolean recordTransition(Object indexKey, int flags, Transition transition, JSShape child) {
+        if (transitionShape == null || transitionShape.get() == null) {
+            transitionKey = indexKey;
+            transitionFlags = flags;
+            transitionShape = new WeakReference<>(child);
+            return true;
+        }
+        if (transitions == null) {
+            transitions = new HashMap<>();
+        }
+        if (transitions.size() >= MAX_TRANSITIONS) {
+            // Drop the transitions whose shapes no object uses any more before refusing a new one.
+            transitions.values().removeIf(reference -> reference.get() == null);
+            if (transitions.size() >= MAX_TRANSITIONS) {
+                return false;
+            }
+        }
+        transitions.put(transition != null ? transition : new Transition(indexKey, flags), new WeakReference<>(child));
+        return true;
     }
 
     /**
-     * Remove a property from this shape. Marks the property as deleted (sets key to null). Following QuickJS
-     * delete_property() logic.
+     * Remove the property at an offset, following QuickJS delete_property(): the key is cleared and the offset stays
+     * taken until the shape is {@linkplain #compact() compacted}.
      *
-     * @return true if property was removed, false if not found or not configurable
+     * @param offset
+     *            the offset of a live property
+     * @return the object's new shape, which is owned
      */
-    public boolean removeProperty(PropertyKey key) {
-        int offset = getPropertyOffset(key);
-        if (offset < 0) {
-            return true; // Property doesn't exist, deletion successful
+    public JSShape removeProperty(int offset) {
+        JSShape owned = shared ? toOwned() : this;
+        PropertyKey key = owned.propertyKeys[offset];
+        if (key.toArrayIndex() >= 0) {
+            owned.indexPropertyCount--;
         }
-
-        // Check if configurable
-        PropertyDescriptor desc = descriptors[offset];
-        if (!desc.isConfigurable()) {
-            return false; // Cannot delete non-configurable property
+        if (owned.propertyIndex != null) {
+            owned.propertyIndex.remove(key.getValue());
         }
-
-        // Mark as deleted (QuickJS sets atom to JS_ATOM_NULL)
-        if (propertyKeys[offset].toArrayIndex() >= 0) {
-            indexPropertyCount--;
-        }
-        propertyKeys[offset] = null;
-        descriptors[offset] = null;
-        deletedPropCount++;
-        onShapeMutated();
-
-        // Remove from index
-        if (propertyIndex != null) {
-            propertyIndex.remove(key.getValue());
-        }
-
-        return true;
+        owned.propertyKeys[offset] = null;
+        owned.propertyFlags[offset] = 0;
+        owned.deletedPropCount++;
+        owned.onMutated();
+        return owned;
     }
 
     /**
@@ -366,6 +444,20 @@ public final class JSShape {
      */
     public boolean shouldCompact() {
         return deletedPropCount >= 8 && deletedPropCount >= propertyCount / 2;
+    }
+
+    /**
+     * A shape of an object's own with this shape's properties, which the object may then change in place.
+     *
+     * @return the copy
+     */
+    JSShape toOwned() {
+        int capacity = Math.max(propertyCount, INITIAL_CAPACITY);
+        PropertyKey[] keys = new PropertyKey[capacity];
+        int[] flags = new int[capacity];
+        System.arraycopy(propertyKeys, 0, keys, 0, propertyCount);
+        System.arraycopy(propertyFlags, 0, flags, 0, propertyCount);
+        return new JSShape(null, keys, flags, propertyCount, deletedPropCount, indexPropertyCount, false);
     }
 
     @Override
@@ -384,7 +476,47 @@ public final class JSShape {
         }
         sb.append("], total=").append(propertyCount);
         sb.append(", deleted=").append(deletedPropCount);
+        sb.append(", shared=").append(shared);
         sb.append("}");
         return sb.toString();
+    }
+
+    /**
+     * Create the empty shape a realm's objects start from.
+     *
+     * @return a shared shape with no properties
+     */
+    public static JSShape createRoot() {
+        return new JSShape(null, EMPTY_KEYS, EMPTY_FLAGS, 0, 0, 0, true);
+    }
+
+    /**
+     * The attribute flags a property defined with a descriptor has: absent attributes are false, and a descriptor with
+     * a getter or a setter defines an accessor.
+     *
+     * @param descriptor
+     *            the descriptor
+     * @return the flags
+     */
+    public static int flagsOf(PropertyDescriptor descriptor) {
+        int flags = 0;
+        if (descriptor.isAccessorDescriptor()) {
+            flags |= ACCESSOR;
+        } else if (descriptor.isWritable()) {
+            flags |= WRITABLE;
+        }
+        if (descriptor.isEnumerable()) {
+            flags |= ENUMERABLE;
+        }
+        if (descriptor.isConfigurable()) {
+            flags |= CONFIGURABLE;
+        }
+        return flags;
+    }
+
+    private record Transition(Object indexKey, int flags) {
+        Transition {
+            Objects.requireNonNull(indexKey);
+        }
     }
 }

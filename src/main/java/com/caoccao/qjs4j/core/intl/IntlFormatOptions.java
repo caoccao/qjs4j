@@ -141,6 +141,20 @@ final class IntlFormatOptions {
         return JSUndefined.INSTANCE;
     }
 
+    /**
+     * Resolve the prototype for an Intl constructor per GetPrototypeFromConstructor. When called via Reflect.construct
+     * with a newTarget from another realm whose prototype is not an object, falls back to that realm's
+     * Intl.X.prototype.
+     */
+    static JSValue initializePrototype(JSContext context, JSObject instance, JSObject prototype, String name) {
+        JSObject resolved = resolveIntlPrototype(context, prototype, name);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        instance.setPrototype(resolved);
+        return instance;
+    }
+
     static boolean isValidLocaleMatcher(String value) {
         return value == null || "lookup".equals(value) || "best fit".equals(value);
     }
@@ -225,11 +239,6 @@ final class IntlFormatOptions {
         return context.rejectRangeError("Value " + stringValue + " out of range for property " + key.asString());
     }
 
-    /**
-     * Resolve the prototype for an Intl constructor per GetPrototypeFromConstructor. When called via Reflect.construct
-     * with a newTarget from another realm whose prototype is not an object, falls back to that realm's
-     * Intl.X.prototype.
-     */
     static JSObject resolveIntlPrototype(JSContext context, JSObject defaultPrototype, String intlConstructorName) {
         JSValue newTarget = context.getNativeConstructorNewTarget();
         if (!(newTarget instanceof JSObject newTargetObject)) {

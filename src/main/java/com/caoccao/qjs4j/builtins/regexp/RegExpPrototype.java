@@ -290,11 +290,7 @@ public final class RegExpPrototype {
         if (regexpObject.getPrototype() == null) {
             return new JSString(regexpObject.getFlags());
         }
-        String flags = RegExpFlag.readFlags(context, regexpObject);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        return new JSString(flags != null ? flags : "");
+        return RegExpFlag.readFlags(context, regexpObject);
     }
 
     public static JSValue getFlagsAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -304,11 +300,7 @@ public final class RegExpPrototype {
         if (isRegExpPrototypeObject(context, thisArg)) {
             return JSString.EMPTY;
         }
-        String flags = RegExpFlag.readFlags(context, regexpObject);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        return new JSString(flags != null ? flags : "");
+        return RegExpFlag.readFlags(context, regexpObject);
     }
 
     /**

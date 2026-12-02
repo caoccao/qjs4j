@@ -61,7 +61,7 @@ final class ClassElementCompiler {
         emitter.emitPushConstant(computedFieldSymbol);
         try {
             if (compilerContext.inClassBody) {
-                FunctionExpressionCompiler.emitStrictClassBodyExpression(compilerContext, field.getKey());
+                FunctionCompiler.emitStrictClassBodyExpression(compilerContext, field.getKey());
             } else {
                 compilerContext.compileExpression(field.getKey());
             }
@@ -98,14 +98,14 @@ final class ClassElementCompiler {
             List<PrivateMethodEntry> privateInstanceMethodFunctions, boolean isConstructor) {
         // Pass parent captureResolver so class methods can capture outer scope variables (closures)
         CompilerContext functionContext = compilerContext.newNestedContext(true, privateSymbols);
-        FunctionExpressionCompiler.inheritVisibleWithObjectBindings(compilerContext, functionContext);
+        FunctionCompiler.inheritVisibleWithObjectBindings(compilerContext, functionContext);
 
         FunctionExpression functionExpression = method.getValue();
 
         // Enter function scope and add parameters as locals
         functionContext.enterFunctionScope(functionExpression.isAsync(), functionExpression.isGenerator());
         // A method, as a function does, captures what a direct eval in it can name.
-        FunctionExpressionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
+        FunctionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, functionContext,
                 compilerContext.mayContainDirectEval
                         && compilerContext.mayContainDirectEvalCall(functionExpression.getLocation()),
                 functionExpression.getFunctionParams());
@@ -329,7 +329,7 @@ final class ClassElementCompiler {
         if (isComputedKey) {
             // Per ES2024 10.2.1, all parts of a class are strict mode code.
             if (compilerContext.inClassBody) {
-                FunctionExpressionCompiler.emitStrictClassBodyExpression(compilerContext, method.getKey());
+                FunctionCompiler.emitStrictClassBodyExpression(compilerContext, method.getKey());
             } else {
                 compilerContext.compileExpression(method.getKey());
             }

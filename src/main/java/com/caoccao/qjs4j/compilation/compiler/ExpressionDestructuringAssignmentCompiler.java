@@ -30,17 +30,35 @@ final class ExpressionDestructuringAssignmentCompiler {
     private ExpressionDestructuringAssignmentCompiler() {
     }
 
+    private static void assignIdentifier(CompilerContext compilerContext, Identifier id) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        // Stack: [value]
+        // Assign value to identifier and pop value from stack
+        String name = id.getName();
+        var slot = compilerContext.captureResolver.resolveSlot(name);
+        if (slot == null) {
+            emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF, name);
+            emitter.emitStoreValueBelowReference();
+        } else if (slot.functionName()) {
+            AssignmentExpressionCompiler.emitFunctionNameStore(compilerContext, slot, name, false);
+        } else if (slot.immutable()) {
+            slot.emitConstError(emitter, name);
+        } else {
+            slot.emitCheckedStore(emitter, false, compilerContext.tdzLocals.contains(name));
+        }
+    }
+
     static void compile(CompilerContext compilerContext, Expression target) {
         // Stack: [value]
         // Assign value to target and pop value from stack
         if (target instanceof Identifier id) {
-            IdentifierDestructuringAssignmentCompiler.compile(compilerContext, id);
+            assignIdentifier(compilerContext, id);
         } else if (target instanceof MemberExpression memberExpr) {
             MemberReferenceCompiler.assignDestructured(compilerContext, memberExpr);
         } else if (target instanceof ArrayExpression nestedArray) {
             ArrayDestructuringCompiler.compile(compilerContext, nestedArray);
         } else if (target instanceof ObjectExpression nestedObj) {
-            ObjectExpressionDestructuringAssignmentCompiler.compile(compilerContext, nestedObj);
+            ObjectDestructuringCompiler.compile(compilerContext, nestedObj);
         } else {
             throw new JSSyntaxErrorException("Invalid destructuring assignment target", target.getLocation());
         }
@@ -51,8 +69,7 @@ final class ExpressionDestructuringAssignmentCompiler {
         if (element instanceof AssignmentExpression assignment
                 && assignment.getOperator() == AssignmentOperator.ASSIGN) {
             target = assignment.getLeft();
-            PatternCompiler.emitDefaultValue(compilerContext, target instanceof Identifier id ? id.getName() : null,
-                    assignment.getRight());
+            PatternCompiler.emitDefaultValue(compilerContext, target, assignment.getRight());
         }
         if (depth == 0) {
             compile(compilerContext, target);

@@ -42,7 +42,7 @@ final class FunctionDeclarationCompiler {
             }
         }
 
-        JSBytecodeFunction function = OrdinaryFunctionCompiler.compile(compilerContext, funcDecl, false);
+        JSBytecodeFunction function = FunctionCompiler.compile(compilerContext, funcDecl, false);
 
         // Store the function in a variable with its name
         // Per B.3.3.1: the Annex B runtime hook only fires if no enclosing block

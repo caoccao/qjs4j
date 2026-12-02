@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
@@ -74,6 +75,13 @@ public final class BytecodeEmitter {
         this.atomIndexCache = new HashMap<>();
         this.sourcePositions = new int[3 * 16];
         this.sourcePositionsSize = 0;
+    }
+
+    /** Jump over the alternate path, then bind its incoming branch to the next instruction. */
+    int beginAlternate(int incoming) {
+        int end = emitJump(Opcode.GOTO);
+        patchJumpToHere(incoming);
+        return end;
     }
 
     /**
@@ -397,18 +405,18 @@ public final class BytecodeEmitter {
      * Emit an unsigned 16-bit value (big-endian).
      */
     public void emitU16(int value) {
-        write(value >> 8);
-        write(value);
+        ensureCodeCapacity(2);
+        ByteArrayAccess.writeBig16(code, codeSize, value);
+        codeSize += 2;
     }
 
     /**
      * Emit an unsigned 32-bit value (big-endian).
      */
     public void emitU32(int value) {
-        write(value >> 24);
-        write(value >> 16);
-        write(value >> 8);
-        write(value);
+        ensureCodeCapacity(4);
+        ByteArrayAccess.writeBig32(code, codeSize, value);
+        codeSize += 4;
     }
 
     /**
@@ -422,6 +430,18 @@ public final class BytecodeEmitter {
     void emitUndefinedLocal(int localIndex) {
         emitOpcode(Opcode.UNDEFINED);
         emitPutLocal(localIndex);
+    }
+
+    /**
+     * Append one byte, growing the buffer when needed.
+     *
+     * @param value
+     *            the value whose low 8 bits are appended
+     */
+    private void ensureCodeCapacity(int count) {
+        if (count > code.length - codeSize) {
+            code = Arrays.copyOf(code, Math.max(Math.addExact(codeSize, count), code.length * 2));
+        }
     }
 
     /**
@@ -466,10 +486,7 @@ public final class BytecodeEmitter {
     public void patchJump(int offset, int target) {
         int jumpDistance = target - (offset + 4);
 
-        code[offset] = (byte) (jumpDistance >> 24);
-        code[offset + 1] = (byte) (jumpDistance >> 16);
-        code[offset + 2] = (byte) (jumpDistance >> 8);
-        code[offset + 3] = (byte) jumpDistance;
+        ByteArrayAccess.writeBig32(code, offset, jumpDistance);
     }
 
     void patchJumps(Iterable<Integer> offsets, int target) {
@@ -482,16 +499,8 @@ public final class BytecodeEmitter {
         patchJump(operandOffset, currentOffset());
     }
 
-    /**
-     * Append one byte, growing the buffer when needed.
-     *
-     * @param value
-     *            the value whose low 8 bits are appended
-     */
     private void write(int value) {
-        if (codeSize == code.length) {
-            code = Arrays.copyOf(code, code.length * 2);
-        }
+        ensureCodeCapacity(1);
         code[codeSize++] = (byte) value;
     }
 

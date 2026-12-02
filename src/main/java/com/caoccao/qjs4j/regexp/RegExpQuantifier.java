@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.regexp;
 
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import static com.caoccao.qjs4j.regexp.RegExpCompiler.*;
 
 /** Parses repetition bounds and emits the corresponding loop bytecode. */
@@ -155,15 +156,12 @@ record RegExpQuantifier(int min, int max) {
         boolean needCaptureReset = hasCapturesInAtom && behavior.resetCaptures;
         if (needCaptureReset) {
             // Prepend SAVE_RESET to the atom code so captures are cleared at each iteration
-            byte[] resetPrefix = new byte[5];
-            resetPrefix[0] = (byte) RegExpOpcode.SAVE_RESET.getCode();
-            resetPrefix[1] = (byte) captureCountBeforeAtom;
-            resetPrefix[2] = (byte) (captureCountBeforeAtom >>> 8);
-            resetPrefix[3] = (byte) (captureCount - 1);
-            resetPrefix[4] = (byte) ((captureCount - 1) >>> 8);
-            byte[] newAtomCode = new byte[resetPrefix.length + atomCode.length];
-            System.arraycopy(resetPrefix, 0, newAtomCode, 0, resetPrefix.length);
-            System.arraycopy(atomCode, 0, newAtomCode, resetPrefix.length, atomCode.length);
+            int prefixLength = RegExpOpcode.SAVE_RESET.getLength();
+            byte[] newAtomCode = new byte[prefixLength + atomCode.length];
+            newAtomCode[0] = (byte) RegExpOpcode.SAVE_RESET.getCode();
+            ByteArrayAccess.writeLittle16(newAtomCode, 1, captureCountBeforeAtom);
+            ByteArrayAccess.writeLittle16(newAtomCode, 3, captureCount - 1);
+            System.arraycopy(atomCode, 0, newAtomCode, prefixLength, atomCode.length);
             atomCode = newAtomCode;
             atomSize = atomCode.length;
         }

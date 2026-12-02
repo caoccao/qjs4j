@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.json;
 
+import com.caoccao.qjs4j.utils.AsciiHex;
 import com.caoccao.qjs4j.core.*;
 
 import java.util.*;
@@ -130,19 +131,6 @@ final class JSONParser {
         recordElementSource(root, "", result);
         JSValue revived = internalizeJSONProperty(root, "");
         return revived == null || context.hasPendingException() ? JSUndefined.INSTANCE : revived;
-    }
-
-    private int parseHex4(int offset) {
-        int value = 0;
-        for (int i = 0; i < 4; i++) {
-            context.checkExecutionInterrupt();
-            int digit = Character.digit(text.charAt(offset + i), 16);
-            if (digit < 0) {
-                return -1;
-            }
-            value = (value << 4) | digit;
-        }
-        return value;
     }
 
     private ParseResult parseLiteral(int start, String literal, JSValue value) {
@@ -267,7 +255,7 @@ final class JSONParser {
                     case 't' -> sb.append('\t');
                     case 'u' -> {
                         // Unicode escape
-                        int codePoint = i + 4 >= text.length() ? -1 : parseHex4(i + 1);
+                        int codePoint = AsciiHex.read(text, i + 1, 4);
                         if (codePoint < 0) {
                             throw new JSONParseException((propertyName
                                     ? "Invalid unicode escape in property name "

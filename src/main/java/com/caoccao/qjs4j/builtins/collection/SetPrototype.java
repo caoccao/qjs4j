@@ -91,28 +91,7 @@ public final class SetPrototype {
             return context.throwTypeError("Set.prototype.forEach called on non-Set");
         }
 
-        if (args.length == 0 || !JSTypeChecking.isCallable(args[0])) {
-            return context.throwTypeError("Set.prototype.forEach requires a function");
-        }
-        JSValue callback = args[0];
-
-        JSValue callbackThisArg = JSValue.argumentOrUndefined(args, 1);
-
-        JSSet.IterationCursor cursor = set.createIterationCursor();
-        while (true) {
-            context.checkExecutionInterrupt();
-            JSValue value = set.nextIterationValue(cursor);
-            if (value == null) {
-                break;
-            }
-            JSValue[] callbackArgs = new JSValue[]{value, value, set};
-            JSCall.call(context, callback, callbackThisArg, callbackArgs);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-
-        return JSUndefined.INSTANCE;
+        return set.forEach(context, args);
     }
 
     /**

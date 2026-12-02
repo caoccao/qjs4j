@@ -123,8 +123,8 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
                     if (asyncGenProto instanceof JSObject asyncGenProtoObj) {
                         JSObject funcPrototype = new JSObject(context);
                         funcPrototype.setPrototype(asyncGenProtoObj);
-                        this.defineProperty(PropertyKey.PROTOTYPE, PropertyDescriptor.dataDescriptor(funcPrototype,
-                                PropertyDescriptor.DataState.Writable));
+                        this.defineProperty(PropertyKey.PROTOTYPE, funcPrototype,
+                                PropertyDescriptor.DataState.Writable);
                     }
                     return;
                 }
@@ -141,8 +141,8 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
                     if (genProto instanceof JSObject genProtoObj) {
                         JSObject funcPrototype = new JSObject(context);
                         funcPrototype.setPrototype(genProtoObj);
-                        this.defineProperty(PropertyKey.PROTOTYPE, PropertyDescriptor.dataDescriptor(funcPrototype,
-                                PropertyDescriptor.DataState.Writable));
+                        this.defineProperty(PropertyKey.PROTOTYPE, funcPrototype,
+                                PropertyDescriptor.DataState.Writable);
                     }
                     return;
                 }

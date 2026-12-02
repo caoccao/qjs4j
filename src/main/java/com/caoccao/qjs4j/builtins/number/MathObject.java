@@ -177,20 +177,6 @@ public final class MathObject {
         return JSNumber.of(Math.ceil(numberArgument(context, args)));
     }
 
-    private static void closeIterator(JSContext context, JSObject iterator) {
-        JSValue pendingException = context.getPendingException();
-        if (pendingException != null) {
-            context.clearPendingException();
-        }
-        JSValue returnMethod = iterator.get(PropertyKey.RETURN);
-        if (returnMethod instanceof JSFunction returnFunction) {
-            returnFunction.call(context, iterator);
-        }
-        if (pendingException != null) {
-            context.setPendingException(pendingException);
-        }
-    }
-
     /**
      * Math.clz32(x) ES2020 20.2.2.11 Count leading zeros in 32-bit representation
      */
@@ -418,34 +404,25 @@ public final class MathObject {
      */
     public static JSValue sumPrecise(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue iterable = JSValue.argumentOrUndefined(args, 0);
-        JSValue iteratorValue = JSIteratorHelper.getIterator(context, iterable);
-        if (!(iteratorValue instanceof JSObject iterator)) {
-            return context.throwTypeError("value is not iterable");
+        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, iterable);
+        if (iterator == null) {
+            return context.hasPendingException()
+                    ? JSUndefined.INSTANCE
+                    : context.throwTypeError("value is not iterable");
         }
 
         SumPreciseState state = new SumPreciseState();
-        while (true) {
-            JSObject nextResult = JSIteratorHelper.iteratorNext(iterator, context);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (nextResult == null) {
-                return context.throwTypeError("Iterator result must be an object");
-            }
-            JSValue done = nextResult.get("done");
-            if (JSTypeConversions.toBoolean(done).isBooleanTrue()) {
-                break;
-            }
-
-            JSValue item = nextResult.get(PropertyKey.VALUE);
+        JSValue item;
+        // A step that fails leaves the iterator open; a value that is not a number closes it.
+        while ((item = iterator.stepValue(context)) != null) {
             if (!(item instanceof JSNumber number)) {
                 context.throwTypeError("not a number");
-                closeIterator(context, iterator);
+                JSIteratorHelper.closeIteratorAfterThrow(context, iterator.iterator());
                 return JSUndefined.INSTANCE;
             }
             state.add(number.value());
         }
-        return JSNumber.of(state.getResult());
+        return context.hasPendingException() ? JSUndefined.INSTANCE : JSNumber.of(state.getResult());
     }
 
     /**

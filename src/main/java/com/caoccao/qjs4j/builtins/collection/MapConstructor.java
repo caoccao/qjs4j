@@ -56,38 +56,41 @@ public final class MapConstructor {
         JSValue callback = args[1];
 
         JSValue items = JSValue.argumentOrUndefined(args, 0);
-        JSValue iterator = JSIteratorHelper.getIterator(context, items);
-        if (!(iterator instanceof JSObject)) {
-            return context.throwTypeError("Object is not iterable");
+        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, items);
+        if (iterator == null) {
+            return context.hasPendingException()
+                    ? JSUndefined.INSTANCE
+                    : JSIteratorHelper.throwNotIterable(context, items);
         }
 
         JSMap groups = context.createJSMap();
         long index = 0;
         while (true) {
             if (index >= NumberPrototype.MAX_SAFE_INTEGER) {
-                JSIteratorHelper.closeIterator(context, iterator);
-                return context.throwTypeError("too many elements");
-            }
-
-            JSObject nextResult = JSIteratorHelper.iteratorNext(iterator, context);
-            if (context.hasPendingException()) {
-                JSIteratorHelper.closeIterator(context, iterator);
+                context.throwTypeError("too many elements");
+                JSIteratorHelper.closeIteratorAfterThrow(context, iterator.iterator());
                 return JSUndefined.INSTANCE;
             }
-            if (nextResult == null) {
-                JSIteratorHelper.closeIterator(context, iterator);
-                return context.throwTypeError("Iterator result must be an object");
-            }
 
-            JSValue done = nextResult.get("done");
-            if (JSTypeConversions.toBoolean(done).isBooleanTrue()) {
+            // A step that fails leaves the iterator open.
+            JSValue value = iterator.stepValue(context);
+            if (value == null) {
+                if (context.hasPendingException()) {
+                    return JSUndefined.INSTANCE;
+                }
                 break;
             }
 
-            JSValue value = nextResult.get(PropertyKey.VALUE);
-            JSValue key = JSCall.call(context, callback, JSUndefined.INSTANCE, value, JSNumber.of(index));
+            JSValue key;
+            try {
+                key = JSCall.call(context, callback, JSUndefined.INSTANCE, value, JSNumber.of(index));
+            } catch (RuntimeException e) {
+                // A script error from a bytecode callback arrives as a Java exception; an engine defect is rethrown.
+                context.setPendingException(context.takeRejectionReason(e));
+                key = null;
+            }
             if (context.hasPendingException()) {
-                JSIteratorHelper.closeIterator(context, iterator);
+                JSIteratorHelper.closeIteratorAfterThrow(context, iterator.iterator());
                 return JSUndefined.INSTANCE;
             }
 

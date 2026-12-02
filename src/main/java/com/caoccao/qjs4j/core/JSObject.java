@@ -28,14 +28,14 @@ import com.caoccao.qjs4j.vm.StackFrame;
 import java.util.*;
 
 /**
- * Represents a JavaScript object. Based on QuickJS object implementation with mutable shape system.
+ * Represents a JavaScript object. Based on QuickJS object implementation and its shapes.
  * <p>
- * Following QuickJS approach: - Each object has its own mutable shape (no sharing) - Shapes can have properties added
- * and removed - Property deletion compacts shape when threshold is reached - Property values stored in parallel array
- * indexed by offset - Sparse properties (numeric indices) stored separately
+ * Following QuickJS approach: - The {@link JSShape} holds the own property keys and their attributes, and objects built
+ * the same way share it - Property values stored in parallel array indexed by offset, and the getter and setter of each
+ * accessor property beside them - An object that deletes or reconfigures a property moves to a shape of its own, and
+ * property deletion compacts it when a threshold is reached - Sparse properties (numeric indices) stored separately
  */
 public non-sealed class JSObject implements JSValue {
-    private static final JSShape EMPTY_SHAPE = new JSShape();
     private static final int INITIAL_PROPERTY_VALUE_CAPACITY = 4;
     private static final PropertyKey LEGACY_ARGUMENTS_KEY = PropertyKey.fromString(JSKeyword.ARGUMENTS);
     private static final PropertyKey LEGACY_CALLER_KEY = PropertyKey.fromString("caller");
@@ -50,6 +50,12 @@ public non-sealed class JSObject implements JSValue {
      */
     private static final int MAX_PROTOTYPE_DEPTH = 1000;
     public static final String NAME = "Object";
+    /**
+     * The getter and setter of each accessor property, at twice its offset and the slot after; null until the object
+     * has an accessor property. A shape holds only each property's attributes, so the functions live in the object, as
+     * the values of data properties do.
+     */
+    private JSFunction[] accessorFunctions;
     protected boolean arrayObject; // Equivalent to QuickJS class_id == JS_CLASS_ARRAY
     private JSStackTrace capturedStackTrace;
     protected boolean constantPrototypeInitialized; // Internal slot: realm prototype already transferred
@@ -75,11 +81,11 @@ public non-sealed class JSObject implements JSValue {
     private JSWeakEntryTable weakEntryTable;
 
     /**
-     * Create an empty object with no prototype. Each object gets its own shape copy (not shared).
+     * Create an empty object with no prototype. It starts with its realm's empty shape.
      */
     public JSObject(JSContext context) {
         this.context = Objects.requireNonNull(context, "context");
-        this.shape = EMPTY_SHAPE;
+        this.shape = context.getRootShape();
         this.propertyValues = JSValue.NO_ARGS;
         this.sparseProperties = null;
         this.prototype = null;
@@ -91,6 +97,41 @@ public non-sealed class JSObject implements JSValue {
     public JSObject(JSContext context, JSObject prototype) {
         this(context);
         this.prototype = prototype;
+    }
+
+    /**
+     * Move to the shape that adding a data property to this object's shape leads to, and store the property's value: an
+     * addition a {@link PropertyCache} has seen before, which needs no lookup.
+     *
+     * @param newShape
+     *            the shape, a child of this object's shared shape whose last property is the one added
+     * @param value
+     *            the value
+     */
+    void addOwnDataProperty(JSShape newShape, JSValue value) {
+        int newOffset = newShape.getPropertyCount() - 1;
+        ensurePropertyValueCapacity(newOffset + 1);
+        shape = newShape;
+        propertyValues[newOffset] = value;
+    }
+
+    /**
+     * Add an own data property the object does not have, with the given attribute flags, without the checks of
+     * {@code [[DefineOwnProperty]]}: the caller has established that the key is absent, is not an array index and that
+     * the object is extensible.
+     *
+     * @param key
+     *            the property key
+     * @param value
+     *            the value
+     * @param flags
+     *            the attribute flags, which do not include {@link JSShape#ACCESSOR}
+     */
+    final void addOwnDataProperty(PropertyKey key, JSValue value, int flags) {
+        shape = shape.addProperty(key, flags);
+        int newOffset = shape.getPropertyCount() - 1;
+        ensurePropertyValueCapacity(newOffset + 1);
+        propertyValues[newOffset] = value;
     }
 
     private boolean callSetter(PropertyKey key, JSObject receiver, JSFunction setter, JSValue value,
@@ -106,6 +147,13 @@ public non-sealed class JSObject implements JSValue {
         setter.call(context, receiver, value);
         JSValue after = context.getPendingException();
         return after == null || after == before;
+    }
+
+    private void clearAccessorFunctionsAt(int offset) {
+        if (accessorFunctions != null && offset * 2 + 1 < accessorFunctions.length) {
+            accessorFunctions[offset * 2] = null;
+            accessorFunctions[offset * 2 + 1] = null;
+        }
     }
 
     /**
@@ -124,17 +172,24 @@ public non-sealed class JSObject implements JSValue {
         // immediately triggered ensurePropertyValueCapacity and reallocated again, which is the
         // common delete-then-add pattern.
         JSValue[] newValues = new JSValue[Math.max(kept * 2, INITIAL_PROPERTY_VALUE_CAPACITY)];
+        JSFunction[] newAccessorFunctions = accessorFunctions != null ? new JSFunction[newValues.length * 2] : null;
         int j = 0;
         for (int i = 0; i < propCount; i++) {
-            if (shape.getDescriptorAt(i) != null) {
-                newValues[j++] = propertyValues[i];
+            if (shape.getPropertyKeyAt(i) != null) {
+                newValues[j] = propertyValues[i];
+                if (newAccessorFunctions != null && i * 2 + 1 < accessorFunctions.length) {
+                    newAccessorFunctions[j * 2] = accessorFunctions[i * 2];
+                    newAccessorFunctions[j * 2 + 1] = accessorFunctions[i * 2 + 1];
+                }
+                j++;
             }
         }
 
-        // Now compact the shape to match
+        // Now compact the shape to match. Only an owned shape has deleted properties.
         shape.compact();
 
         this.propertyValues = newValues;
+        this.accessorFunctions = newAccessorFunctions;
     }
 
     /** CreateDataProperty defines an own, writable, enumerable and configurable data property. */
@@ -267,27 +322,22 @@ public non-sealed class JSObject implements JSValue {
         // Use getOwnPropertyOffset to handle integer/string key equivalence (e.g., 0 vs "0")
         int existingOffset = getOwnPropertyOffset(key);
         if (existingOffset >= 0) {
-            // Property exists, merge descriptor and update value
-            shape.getDescriptorAt(existingOffset).mergeFrom(descriptor);
-            if (descriptor.hasValue()) {
-                propertyValues[existingOffset] = descriptor.getValue();
-            }
+            // Property exists: the fields the descriptor has replace the property's, the others stay.
+            PropertyDescriptor merged = descriptorAt(existingOffset);
+            merged.mergeFrom(descriptor);
+            storeAt(existingOffset, merged);
             return;
         }
 
-        // Add new property to shape
-        if (shape == EMPTY_SHAPE) {
-            shape = new JSShape();
-        }
-        shape.addProperty(key, descriptor);
-
-        int newCount = shape.getPropertyCount();
-        ensurePropertyValueCapacity(newCount);
-        int newOffset = newCount - 1;
-        if (descriptor.hasValue()) {
-            propertyValues[newOffset] = descriptor.getValue();
-        } else {
+        int flags = JSShape.flagsOf(descriptor);
+        shape = shape.addProperty(key, flags);
+        int newOffset = shape.getPropertyCount() - 1;
+        ensurePropertyValueCapacity(newOffset + 1);
+        if ((flags & JSShape.ACCESSOR) != 0) {
             propertyValues[newOffset] = JSUndefined.INSTANCE;
+            setAccessorFunctionsAt(newOffset, descriptor.getGetter(), descriptor.getSetter());
+        } else {
+            propertyValues[newOffset] = descriptor.hasValue() ? descriptor.getValue() : JSUndefined.INSTANCE;
         }
     }
 
@@ -354,8 +404,7 @@ public non-sealed class JSObject implements JSValue {
         int offset = shape.getPropertyOffset(shapeKey);
 
         // Check if property is configurable before removing
-        PropertyDescriptor desc = shape.getDescriptorAt(offset);
-        if (!desc.isConfigurable()) {
+        if ((shape.getFlagsAt(offset) & JSShape.CONFIGURABLE) == 0) {
             // In strict mode, throw TypeError when trying to delete non-configurable property
             if (strictMode) {
                 context.throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
@@ -364,20 +413,7 @@ public non-sealed class JSObject implements JSValue {
             return false;
         }
 
-        // Remove from shape (checks configurability internally)
-        boolean removed = shape.removeProperty(shapeKey);
-        if (!removed) {
-            return false; // Not configurable or other error
-        }
-
-        // Set value to undefined (QuickJS does this)
-        propertyValues[offset] = JSUndefined.INSTANCE;
-
-        // Compact if threshold reached (QuickJS logic: deleted >= 8 AND >= prop_count/2)
-        if (shape.shouldCompact()) {
-            compactProperties();
-        }
-
+        removeShapePropertyAt(offset);
         return true;
     }
 
@@ -386,6 +422,30 @@ public non-sealed class JSObject implements JSValue {
      */
     public boolean delete(String propertyName) {
         return delete(PropertyKey.fromString(propertyName));
+    }
+
+    /**
+     * The descriptor of the own property at an offset, made from its attributes in the shape and its value or functions
+     * in this object.
+     *
+     * @param offset
+     *            the offset of a live property
+     * @return a complete descriptor the caller owns
+     */
+    private PropertyDescriptor descriptorAt(int offset) {
+        int flags = shape.getFlagsAt(offset);
+        PropertyDescriptor descriptor = new PropertyDescriptor();
+        if ((flags & JSShape.ACCESSOR) != 0) {
+            descriptor.setGetter(getterAt(offset));
+            descriptor.setSetter(setterAt(offset));
+        } else {
+            JSValue value = propertyValues[offset];
+            descriptor.setValue(value != null ? value : JSUndefined.INSTANCE);
+            descriptor.setWritable((flags & JSShape.WRITABLE) != 0);
+        }
+        descriptor.setEnumerable((flags & JSShape.ENUMERABLE) != 0);
+        descriptor.setConfigurable((flags & JSShape.CONFIGURABLE) != 0);
+        return descriptor;
     }
 
     private void ensurePropertyValueCapacity(int requiredCapacity) {
@@ -447,14 +507,11 @@ public non-sealed class JSObject implements JSValue {
             if (propertyKey.isSymbol() || propertyKey.toArrayIndex() >= 0) {
                 return null;
             }
-            PropertyDescriptor descriptor = shape.getDescriptorAt(index);
-            if (descriptor == null) {
+            int flags = shape.getFlagsAt(index);
+            if (!keys && (flags & JSShape.ACCESSOR) != 0) {
                 return null;
             }
-            if (!keys && descriptor.isAccessorDescriptor()) {
-                return null;
-            }
-            if (descriptor.isEnumerable()) {
+            if ((flags & JSShape.ENUMERABLE) != 0) {
                 if (keys) {
                     values[valueCount++] = new JSString(propertyKey.toPropertyString());
                 } else {
@@ -727,12 +784,9 @@ public non-sealed class JSObject implements JSValue {
                     fastPathEligible = false;
                     break;
                 }
-                if (enumerableOnly) {
-                    PropertyDescriptor descriptor = shape.getDescriptorAt(index);
-                    if (descriptor == null || !descriptor.isEnumerable()) {
-                        fastPathEligible = false;
-                        break;
-                    }
+                if (enumerableOnly && (shape.getFlagsAt(index) & JSShape.ENUMERABLE) == 0) {
+                    fastPathEligible = false;
+                    break;
                 }
                 if (fastPathKeys == null) {
                     fastPathKeys = new ArrayList<>(propertyCount);
@@ -759,11 +813,8 @@ public non-sealed class JSObject implements JSValue {
             if (isPrivateSymbolKey(shapeKey)) {
                 continue;
             }
-            if (enumerableOnly) {
-                PropertyDescriptor descriptor = shape.getDescriptorAt(i);
-                if (descriptor == null || !descriptor.isEnumerable()) {
-                    continue;
-                }
+            if (enumerableOnly && (shape.getFlagsAt(i) & JSShape.ENUMERABLE) == 0) {
+                continue;
             }
             long index = shapeKey.toArrayIndex();
             if (index >= 0) {
@@ -827,10 +878,11 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Get the property descriptor for a property.
      * <p>
-     * The returned descriptor is a defensive copy. {@link PropertyDescriptor} is mutable ({@code setValue},
-     * {@code setWritable}, {@code mergeFrom}, ...), so handing out the object's own instance let any caller silently
-     * rewrite a property's attributes — and made the result aliased for shape-backed properties but fresh for dense
-     * array elements, so callers could not tell which they had.
+     * The returned descriptor is the caller's own: a plain object makes it from its storage for the call, and any other
+     * object's is a defensive copy. {@link PropertyDescriptor} is mutable ({@code setValue}, {@code setWritable},
+     * {@code mergeFrom}, ...), so handing out an instance an object keeps let any caller silently rewrite a property's
+     * attributes — and made the result aliased for some properties but fresh for others, so callers could not tell
+     * which they had.
      * <p>
      * Engine internals that only read the flags on a hot path use {@link #getOwnPropertyDescriptorRaw(PropertyKey)}
      * instead. That is the method exotic objects override; this one is the safe public view over it.
@@ -843,19 +895,24 @@ public non-sealed class JSObject implements JSValue {
      *
      * @param key
      *            the property key
-     * @return a copy of the descriptor, or {@code null} when the property does not exist
+     * @return the descriptor, which the caller owns, or {@code null} when the property does not exist
      * @see #getOwnPropertyDescriptorRaw(PropertyKey)
      */
     public final PropertyDescriptor getOwnPropertyDescriptor(PropertyKey key) {
         PropertyDescriptor descriptor = getOwnPropertyDescriptorRaw(key);
-        return descriptor == null ? null : new PropertyDescriptor().copyFrom(descriptor);
+        if (descriptor == null) {
+            return null;
+        }
+        // A plain object's descriptor is made for the call from its storage, so it is the caller's already.
+        return getClass() == JSObject.class ? descriptor : new PropertyDescriptor().copyFrom(descriptor);
     }
 
     /**
-     * Get the object's own property descriptor instance, without copying.
+     * Get the object's own property descriptor, without a defensive copy.
      * <p>
-     * For internal use only. The returned descriptor may be the object's live instance; mutating it changes the
-     * property. Exotic objects override this method rather than {@link #getOwnPropertyDescriptor(PropertyKey)}.
+     * For internal use only. The descriptor of a property in this object's own storage is made for the call from its
+     * shape and its value, so changing it changes nothing; an exotic object's may be an instance it keeps. Exotic
+     * objects override this method rather than {@link #getOwnPropertyDescriptor(PropertyKey)}.
      *
      * @param key
      *            the property key
@@ -925,6 +982,11 @@ public non-sealed class JSObject implements JSValue {
 
     public JSObject getPrototype() {
         return prototype;
+    }
+
+    /** The getter of the accessor property at an offset, whose functions {@link #accessorFunctions} holds. */
+    private JSFunction getterAt(int offset) {
+        return accessorFunctions[offset * 2];
     }
 
     /**
@@ -1043,8 +1105,17 @@ public non-sealed class JSObject implements JSValue {
      * property definition and capacity checks. The keys, descriptors, and values arrays must all have the same length.
      */
     public void initProperties(PropertyKey[] keys, PropertyDescriptor[] descriptors, JSValue[] values) {
-        this.shape = new JSShape(keys, descriptors);
+        JSShape newShape = context.getRootShape();
+        for (int i = 0; i < keys.length; i++) {
+            newShape = newShape.addProperty(keys[i], JSShape.flagsOf(descriptors[i]));
+        }
+        this.shape = newShape;
         this.propertyValues = values;
+        for (int i = 0; i < keys.length; i++) {
+            if (descriptors[i].isAccessorDescriptor()) {
+                setAccessorFunctionsAt(i, descriptors[i].getGetter(), descriptors[i].getSetter());
+            }
+        }
     }
 
     /**
@@ -1180,6 +1251,13 @@ public non-sealed class JSObject implements JSValue {
      * @return true when the property exists and is enumerable
      */
     public final boolean isOwnPropertyEnumerable(PropertyKey key) {
+        if (getClass() == JSObject.class) {
+            // A plain object answers from its shape: no descriptor to build.
+            int offset = getOwnPropertyOffset(key);
+            if (offset >= 0) {
+                return (shape.getFlagsAt(offset) & JSShape.ENUMERABLE) != 0;
+            }
+        }
         PropertyDescriptor descriptor = getOwnPropertyDescriptorRaw(key);
         return descriptor != null && descriptor.isEnumerable();
     }
@@ -1188,12 +1266,7 @@ public non-sealed class JSObject implements JSValue {
         if (key == null || !key.isSymbol()) {
             return false;
         }
-        JSSymbol symbol = key.asSymbol();
-        if (symbol == null) {
-            return false;
-        }
-        String description = symbol.getDescription();
-        return description != null && description.startsWith("#");
+        return key.asSymbol().isPrivateName();
     }
 
     /**
@@ -1240,9 +1313,8 @@ public non-sealed class JSObject implements JSValue {
         // Look in own properties
         int offset = getOwnPropertyOffset(key);
         if (offset >= 0) {
-            PropertyDescriptor desc = shape.getDescriptorAt(offset);
-            if (desc != null && desc.isAccessorDescriptor()) {
-                JSFunction getter = desc.getGetter();
+            if ((shape.getFlagsAt(offset) & JSShape.ACCESSOR) != 0) {
+                JSFunction getter = getterAt(offset);
                 if (getter != null) {
                     JSContext propertyAccessContext = this.context;
                     try {
@@ -1390,19 +1462,7 @@ public non-sealed class JSObject implements JSValue {
     private PropertyDescriptor readOwnPropertyFromStorage(PropertyKey key) {
         int offset = getOwnPropertyOffset(key);
         if (offset >= 0) {
-            PropertyDescriptor desc = shape.getDescriptorAt(offset);
-            // Sync descriptor value with current propertyValues for data properties.
-            // propertyValues[offset] is the source of truth for current values,
-            // while the descriptor may hold a stale value from initialization.
-            if (desc != null && desc.isDataDescriptor()) {
-                if (offset < propertyValues.length && propertyValues[offset] != null) {
-                    JSValue currentValue = propertyValues[offset];
-                    if (desc.getValue() != currentValue) {
-                        desc.setValue(currentValue);
-                    }
-                }
-            }
-            return desc;
+            return descriptorAt(offset);
         }
 
         long arrayIndex = key.toArrayIndex();
@@ -1425,10 +1485,28 @@ public non-sealed class JSObject implements JSValue {
      * than the whole realm graph.
      */
     void releaseProperties() {
-        shape = new JSShape();
+        shape = context.getRootShape();
         propertyValues = JSValue.NO_ARGS;
+        accessorFunctions = null;
         sparseProperties = null;
         prototype = null;
+    }
+
+    /**
+     * Remove the own property at an offset of the shape regardless of its attributes, and compact the shape once enough
+     * properties have been removed (QuickJS: deleted &gt;= 8 and &gt;= prop_count / 2).
+     *
+     * @param offset
+     *            the offset of a live property
+     */
+    protected final void removeShapePropertyAt(int offset) {
+        shape = shape.removeProperty(offset);
+        // Set value to undefined (QuickJS does this)
+        propertyValues[offset] = JSUndefined.INSTANCE;
+        clearAccessorFunctionsAt(offset);
+        if (shape.shouldCompact()) {
+            compactProperties();
+        }
     }
 
     /**
@@ -1475,6 +1553,18 @@ public non-sealed class JSObject implements JSValue {
      */
     public void set(String propertyName, JSValue value) {
         set(PropertyKey.fromString(propertyName), value);
+    }
+
+    private void setAccessorFunctionsAt(int offset, JSFunction getter, JSFunction setter) {
+        int requiredLength = offset * 2 + 2;
+        if (accessorFunctions == null) {
+            accessorFunctions = new JSFunction[Math.max(requiredLength, propertyValues.length * 2)];
+        } else if (accessorFunctions.length < requiredLength) {
+            accessorFunctions = Arrays.copyOf(accessorFunctions,
+                    Math.max(requiredLength, accessorFunctions.length * 2));
+        }
+        accessorFunctions[offset * 2] = getter;
+        accessorFunctions[offset * 2 + 1] = setter;
     }
 
     void setCapturedStackTrace(JSStackTrace stackTrace) {
@@ -1575,13 +1665,13 @@ public non-sealed class JSObject implements JSValue {
         // Check if property already exists
         int offset = getOwnPropertyOffset(key);
         if (offset >= 0) {
-            PropertyDescriptor descriptor = shape.getDescriptorAt(offset);
+            int flags = shape.getFlagsAt(offset);
 
-            if (descriptor != null && descriptor.isAccessorDescriptor()) {
-                return callSetter(key, receiver, descriptor.getSetter(), value, throwOnFailure);
+            if ((flags & JSShape.ACCESSOR) != 0) {
+                return callSetter(key, receiver, setterAt(offset), value, throwOnFailure);
             }
 
-            if (descriptor == null || !descriptor.isWritable() || frozen) {
+            if ((flags & JSShape.WRITABLE) == 0 || frozen) {
                 return failSet(key, throwOnFailure);
             }
 
@@ -1612,11 +1702,11 @@ public non-sealed class JSObject implements JSValue {
             }
             int protoOffset = proto.getOwnPropertyOffset(key);
             if (protoOffset >= 0) {
-                PropertyDescriptor protoDescriptor = proto.shape.getDescriptorAt(protoOffset);
-                if (protoDescriptor != null && protoDescriptor.isAccessorDescriptor()) {
-                    return callSetter(key, receiver, protoDescriptor.getSetter(), value, throwOnFailure);
+                int protoFlags = proto.shape.getFlagsAt(protoOffset);
+                if ((protoFlags & JSShape.ACCESSOR) != 0) {
+                    return callSetter(key, receiver, proto.setterAt(protoOffset), value, throwOnFailure);
                 }
-                if (protoDescriptor != null && !protoDescriptor.isWritable()) {
+                if ((protoFlags & JSShape.WRITABLE) == 0) {
                     return failSet(key, throwOnFailure);
                 }
                 break;
@@ -1706,10 +1796,8 @@ public non-sealed class JSObject implements JSValue {
     public void setPrivatePropertyDirect(PropertyKey key, JSValue value) {
         int offset = getOwnPropertyOffset(key);
         if (offset >= 0) {
-            propertyValues[offset] = value;
-            PropertyDescriptor descriptor = shape.getDescriptorAt(offset);
-            if (descriptor != null && descriptor.isDataDescriptor()) {
-                descriptor.setValue(value);
+            if ((shape.getFlagsAt(offset) & JSShape.ACCESSOR) == 0) {
+                propertyValues[offset] = value;
             }
             return;
         }
@@ -1764,6 +1852,11 @@ public non-sealed class JSObject implements JSValue {
         return SetPrototypeResult.SUCCESS;
     }
 
+    /** The setter of the accessor property at an offset, whose functions {@link #accessorFunctions} holds. */
+    private JSFunction setterAt(int offset) {
+        return accessorFunctions[offset * 2 + 1];
+    }
+
     private boolean setWithPrimitiveReceiver(PropertyKey key, JSValue value, JSValue primitiveReceiver) {
         // Walk the prototype chain of this (the boxed object) looking for setters.
         // Per QuickJS JS_SetPropertyInternal: when this_obj is not an object,
@@ -1779,9 +1872,9 @@ public non-sealed class JSObject implements JSValue {
             }
             int propertyOffset = current.getOwnPropertyOffset(key);
             if (propertyOffset >= 0) {
-                PropertyDescriptor descriptor = current.shape.getDescriptorAt(propertyOffset);
-                if (descriptor != null && descriptor.isAccessorDescriptor()) {
-                    JSFunction setter = descriptor.getSetter();
+                int flags = current.shape.getFlagsAt(propertyOffset);
+                if ((flags & JSShape.ACCESSOR) != 0) {
+                    JSFunction setter = current.setterAt(propertyOffset);
                     if (setter != null) {
                         // Exception identity, not just presence: testing only the flag reported
                         // success whenever an exception was already pending on entry, which
@@ -1794,10 +1887,7 @@ public non-sealed class JSObject implements JSValue {
                     // Accessor without setter
                     return false;
                 }
-                if (descriptor != null && !descriptor.isWritable()) {
-                    return false;
-                }
-                // Writable data property found on prototype - would need to define on receiver,
+                // A data property, writable or not: a writable one would need to be defined on the receiver,
                 // but receiver is not an object, so return false
                 return false;
             }
@@ -1833,6 +1923,27 @@ public non-sealed class JSObject implements JSValue {
         // traverse the prototype chain looking for setters. If a setter is found,
         // call it with the primitive receiver. Otherwise return false.
         return setWithPrimitiveReceiver(key, value, receiver);
+    }
+
+    /**
+     * Give the own property at an offset a complete descriptor's attributes and value or functions.
+     *
+     * @param offset
+     *            the offset of a live property
+     * @param descriptor
+     *            the descriptor, complete
+     */
+    private void storeAt(int offset, PropertyDescriptor descriptor) {
+        int flags = JSShape.flagsOf(descriptor);
+        shape = shape.changeFlags(offset, flags);
+        if ((flags & JSShape.ACCESSOR) != 0) {
+            propertyValues[offset] = JSUndefined.INSTANCE;
+            setAccessorFunctionsAt(offset, descriptor.getGetter(), descriptor.getSetter());
+        } else {
+            clearAccessorFunctionsAt(offset);
+            JSValue value = descriptor.getValue();
+            propertyValues[offset] = value != null ? value : JSUndefined.INSTANCE;
+        }
     }
 
     /**

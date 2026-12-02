@@ -35,7 +35,7 @@ final class ExceptionUnwinder {
      * false (a generator's return completion), a close error is left in {@code pendingException} for the unwinder,
      * replacing the return completion.
      */
-    private static void autoCloseIterator(ExecutionContext execution, JSObject iterator, boolean throwing) {
+    private static void autoCloseIterator(StackFrame execution, JSObject iterator, boolean throwing) {
         VirtualMachine vm = execution.virtualMachine;
         JSContext context = vm.context;
         try {
@@ -79,7 +79,7 @@ final class ExceptionUnwinder {
         }
     }
 
-    private static JSPromise closeAsyncIterator(ExecutionContext execution, JSObject iterator, JSValue completion) {
+    private static JSPromise closeAsyncIterator(StackFrame execution, JSObject iterator, JSValue completion) {
         VirtualMachine vm = execution.virtualMachine;
         JSContext context = vm.context;
         boolean throwing = completion != GENERATOR_RETURN_SIGNAL;
@@ -124,7 +124,7 @@ final class ExceptionUnwinder {
         return continuation;
     }
 
-    static PendingExceptionAction unwind(ExecutionContext executionContext) {
+    static PendingExceptionAction unwind(StackFrame executionContext) {
         VirtualMachine vm = executionContext.virtualMachine;
         if (vm.pendingException == null) {
             return PendingExceptionAction.NONE;
@@ -159,9 +159,8 @@ final class ExceptionUnwinder {
                                 if (continuation != null) {
                                     vm.awaitSuspensionPromise = continuation;
                                     executionContext.sp = vm.valueStack.stackTop;
-                                    vm.saveActiveGeneratorSuspendedExecutionState(executionContext.frame,
-                                            executionContext.pc, vm.valueStack.stack, executionContext.sp,
-                                            executionContext.frameStackBase);
+                                    vm.saveActiveGeneratorSuspendedExecutionState(executionContext, executionContext.pc,
+                                            vm.valueStack.stack, executionContext.sp, executionContext.frameStackBase);
                                     vm.requestOpcodeReturnFromExecute(executionContext, JSUndefined.INSTANCE);
                                     return PendingExceptionAction.RETURN;
                                 }

@@ -1,0 +1,349 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.compilation.parser;
+
+import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.compilation.lexer.Token;
+import com.caoccao.qjs4j.compilation.lexer.TokenType;
+import com.caoccao.qjs4j.core.JSKeyword;
+import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** The expression and binding productions for array and object literals. */
+final class ObjectAndArrayParser extends GrammarProduction {
+    ObjectAndArrayParser(ParserContext context) {
+        super(context);
+    }
+
+    /** Elisions and trailing commas use the same grammar in both forms. */
+    private <T extends Pattern> List<T> parseArrayElements(java.util.function.Function<ObjectAndArrayParser, T> element,
+            TokenType expectedAfterElement) {
+        tokens.expect(TokenType.LBRACKET);
+        List<T> elements = new ArrayList<>();
+        while (!tokens.match(TokenType.RBRACKET) && !tokens.match(TokenType.EOF)) {
+            if (tokens.consumeIf(TokenType.COMMA)) {
+                elements.add(null);
+            } else {
+                elements.add(element.apply(this));
+                if (!tokens.consumeIf(TokenType.COMMA)) {
+                    if (!tokens.match(TokenType.RBRACKET) && !tokens.match(TokenType.EOF)) {
+                        tokens.expect(expectedAfterElement);
+                    }
+                    break;
+                }
+            }
+        }
+        tokens.expect(TokenType.RBRACKET);
+        return elements;
+    }
+
+    ArrayExpression parseArrayExpression() {
+        SourceLocation location = tokens.getLocation();
+        return new ArrayExpression(parseArrayElements(ObjectAndArrayParser::parseExpressionElement, TokenType.RBRACKET),
+                location);
+    }
+
+    private ArrayPattern parseArrayPattern() {
+        SourceLocation location = tokens.getLocation();
+        return new ArrayPattern(parseArrayElements(ObjectAndArrayParser::parseBindingElement, TokenType.COMMA),
+                location);
+    }
+
+    private Pattern parseBindingDefault(Pattern value) {
+        if (!tokens.match(TokenType.ASSIGN)) {
+            return value;
+        }
+        SourceLocation location = tokens.consumeLocation();
+        return new AssignmentPattern(value, parserContext.expressions.parseAssignmentExpression(), location);
+    }
+
+    private Pattern parseBindingElement() {
+        if (tokens.match(TokenType.ELLIPSIS)) {
+            SourceLocation location = tokens.consumeLocation();
+            Pattern argument = parsePattern();
+            if (tokens.match(TokenType.COMMA)) {
+                throw new RuntimeException("Rest element must be last in array pattern at line "
+                        + tokens.current().line() + ", column " + tokens.current().column());
+            }
+            if (!tokens.match(TokenType.RBRACKET)) {
+                tokens.expect(TokenType.RBRACKET);
+            }
+            return new RestElement(argument, location);
+        }
+        return parseBindingDefault(parsePattern());
+    }
+
+    private Expression parseExpressionElement() {
+        if (tokens.match(TokenType.ELLIPSIS)) {
+            SourceLocation location = tokens.consumeLocation();
+            return new SpreadElement(parserContext.expressions.parseAssignmentExpression(), location);
+        }
+        return parserContext.expressions.parseAssignmentExpression();
+    }
+
+    Expression parseObjectExpression() {
+        SourceLocation location = tokens.getLocation();
+        tokens.expect(TokenType.LBRACE);
+
+        List<ObjectExpressionProperty> properties = new ArrayList<>();
+
+        while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
+            // Spread property: {...expr}
+            if (tokens.match(TokenType.ELLIPSIS)) {
+                tokens.advance();
+                Expression argument = parserContext.expressions.parseAssignmentExpression();
+                properties.add(new ObjectExpressionProperty(null, argument, "spread", false, false, false));
+                if (!tokens.consumeIf(TokenType.COMMA)) {
+                    break;
+                }
+                continue;
+            }
+
+            boolean isAsync = false;
+            boolean isGenerator = false;
+
+            // Capture the method start location before any modifiers (async, *)
+            SourceLocation methodStartLocation = tokens.getLocation();
+
+            // Check for 'async' modifier (only if NOT followed by colon, comma, etc.)
+            if (tokens.match(TokenType.ASYNC)) {
+                // Peek ahead to determine if this is a modifier or property name
+                TokenType nextType = tokens.next().type();
+                if (nextType == TokenType.COLON || nextType == TokenType.COMMA || nextType == TokenType.RBRACE
+                        || nextType == TokenType.LPAREN || nextType == TokenType.ASSIGN) {
+                    // { async: value }, { async, ... }, { async }, { async() {} }, { async = x }
+                    // async is a property name, not a modifier
+                } else if (tokens.nextOnSameLine()) {
+                    // async is likely a modifier for method (an escaped async is an IDENTIFIER token, a name)
+                    isAsync = true;
+                    tokens.advance();
+                }
+            }
+
+            // Check for generator *
+            if (tokens.match(TokenType.MUL)) {
+                isGenerator = true;
+                tokens.advance();
+            }
+
+            // Check for getter/setter: get name() {} or set name(v) {}
+            // Similar to parseClassElement logic
+            // An escaped get or set is only a property name.
+            if (!isAsync && !isGenerator && tokens.match(TokenType.IDENTIFIER) && !tokens.current().escaped()) {
+                String name = tokens.current().value();
+                if ((JSKeyword.GET.equals(name) || JSKeyword.SET.equals(name)) && !tokens.nextIs(TokenType.COLON)
+                        && !tokens.nextIs(TokenType.COMMA) && !tokens.nextIs(TokenType.LPAREN)
+                        && !tokens.nextIs(TokenType.RBRACE)) {
+                    String kind = name;
+                    tokens.advance(); // consume 'get' or 'set'
+
+                    // Parse property name after get/set (may be computed)
+                    boolean computed = tokens.match(TokenType.LBRACKET);
+                    Expression key = parserContext.primary.parsePropertyName();
+
+                    FunctionExpression value = parseObjectMethod(kind, methodStartLocation, false, false);
+                    properties.add(new ObjectExpressionProperty(key, value, kind, computed, false, false));
+
+                    if (!tokens.consumeIf(TokenType.COMMA)) {
+                        break;
+                    }
+                    continue;
+                }
+            }
+
+            // If no async/generator prefix, update methodStartLocation to the property name position
+            if (!isAsync && !isGenerator) {
+                methodStartLocation = tokens.getLocation();
+            }
+
+            // Parse property name (can be identifier, string, number, or computed [expr])
+            Token keyToken = tokens.current();
+            boolean computed = tokens.match(TokenType.LBRACKET);
+            Expression key = parserContext.primary.parsePropertyName();
+
+            // Determine if this is a method or regular property
+            if ((isAsync || isGenerator) && !tokens.match(TokenType.LPAREN)) {
+                throw new JSSyntaxErrorException("Unexpected token " + tokens.current().type());
+            }
+            if (tokens.match(TokenType.LPAREN)) {
+                // Method shorthand: name() {} or async name() {} or *name() {} or async *name() {}
+                FunctionExpression value = parseObjectMethod("method", methodStartLocation, isAsync, isGenerator);
+                properties.add(new ObjectExpressionProperty(key, value, "init", computed, false, true));
+            } else if (tokens.match(TokenType.COLON)) {
+                // Regular property: key: value
+                tokens.advance();
+                Expression value = parserContext.expressions.parseAssignmentExpression();
+                properties.add(new ObjectExpressionProperty(key, value, "init", computed, false, false));
+            } else if (!computed && key instanceof Identifier keyId && (tokens.match(TokenType.COMMA)
+                    || tokens.match(TokenType.RBRACE) || tokens.match(TokenType.ASSIGN))) {
+                // Shorthand property: {x} or CoverInitializedName: {x = defaultExpr}
+                // Following QuickJS: the shorthand value is an IdentifierReference,
+                // so yield/await must be valid identifiers in the current context.
+                // Always-reserved words (e.g. this, break, if) can never be IdentifierReferences.
+                if (parserContext.isAlwaysReservedIdentifier(keyId.getName())) {
+                    throw new JSSyntaxErrorException("Unexpected reserved word");
+                }
+                if (parserContext.strictMode && parserContext.isStrictReservedIdentifier(keyId.getName())) {
+                    throw new JSSyntaxErrorException("Unexpected strict mode reserved word");
+                }
+                if (JSKeyword.YIELD.equals(keyId.getName()) && !parserContext.isYieldIdentifierAllowed()) {
+                    throw new JSSyntaxErrorException("Unexpected reserved word");
+                }
+                if (JSKeyword.AWAIT.equals(keyId.getName())
+                        && (parserContext.isAwaitExpressionAllowed() || parserContext.inClassStaticInit)) {
+                    throw new JSSyntaxErrorException("Unexpected reserved word");
+                }
+                // Shorthand value is an IdentifierReference to the variable.
+                // If referencing 'arguments' or 'eval', the enclosing function needs
+                // the implicit arguments binding, same as parseIdentifierReference().
+                if (JSKeyword.ARGUMENTS.equals(keyId.getName()) || JSKeyword.EVAL.equals(keyId.getName())) {
+                    parserContext.needsArguments = true;
+                }
+                Expression value;
+                if (tokens.consumeIf(TokenType.ASSIGN)) {
+                    Expression defaultValue = parserContext.expressions.parseAssignmentExpression();
+                    value = new AssignmentExpression(keyId, AssignmentOperator.ASSIGN, defaultValue,
+                            keyId.getLocation());
+                } else {
+                    value = keyId;
+                }
+                properties.add(new ObjectExpressionProperty(key, value, "init", false, true, false));
+            } else {
+                // Nothing else can follow a property name. Where a shorthand would end (`{ [k] }`, `{ 'a', }`,
+                // `{ 1 = 2 }`) the key is what cannot be there, as V8 reports it; otherwise it is the next token
+                // (`{ a b }`, `{ \u0067et x() {} }`).
+                boolean shorthandPosition = tokens.match(TokenType.COMMA) || tokens.match(TokenType.RBRACE)
+                        || tokens.match(TokenType.ASSIGN);
+                throw new JSSyntaxErrorException(
+                        parserContext.describeUnexpectedToken(shorthandPosition ? keyToken : tokens.current()));
+            }
+
+            if (!tokens.consumeIf(TokenType.COMMA)) {
+                break;
+            }
+        }
+
+        tokens.expect(TokenType.RBRACE);
+        return new ObjectExpression(properties, location);
+    }
+
+    private FunctionExpression parseObjectMethod(String kind, SourceLocation location, boolean async,
+            boolean generator) {
+        boolean saved = parserContext.superPropertyAllowed;
+        parserContext.superPropertyAllowed = true;
+        try {
+            return parserContext.functions.parseMethod(kind, location, async, generator);
+        } finally {
+            parserContext.superPropertyAllowed = saved;
+        }
+    }
+
+    private ObjectPattern parseObjectPattern() {
+        SourceLocation location = tokens.getLocation();
+        tokens.expect(TokenType.LBRACE);
+        List<ObjectPatternProperty> properties = new ArrayList<>();
+        RestElement restElement = null;
+        while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
+            if (!properties.isEmpty() || restElement != null) {
+                tokens.expect(TokenType.COMMA);
+                if (tokens.match(TokenType.RBRACE)) {
+                    break;
+                }
+            }
+            if (tokens.match(TokenType.ELLIPSIS)) {
+                SourceLocation restLoc = tokens.consumeLocation();
+                Pattern restArgument = parsePattern();
+                restElement = new RestElement(restArgument, restLoc);
+                if (!tokens.match(TokenType.RBRACE)) {
+                    throw new JSSyntaxErrorException("Rest element must be last element");
+                }
+                break;
+            }
+            boolean computed = tokens.match(TokenType.LBRACKET);
+            Token propertyNameToken = tokens.current();
+            Expression key = parserContext.primary.parsePropertyName();
+            Pattern value;
+            boolean shorthand = false;
+            if (tokens.consumeIf(TokenType.COLON)) {
+                value = parsePattern();
+            } else if (!computed && key instanceof Identifier keyIdentifier) {
+                validateObjectPatternShorthandIdentifier(keyIdentifier, propertyNameToken);
+                value = keyIdentifier;
+                shorthand = true;
+            } else if (tokens.match(TokenType.RBRACE) || tokens.match(TokenType.COMMA)
+                    || tokens.match(TokenType.ASSIGN)) {
+                // A string, number or computed key where a shorthand would stand: V8 names the key, not what follows.
+                throw tokens.unexpectedToken(propertyNameToken);
+            } else {
+                throw tokens.unexpectedToken();
+            }
+            properties.add(new ObjectPatternProperty(key, parseBindingDefault(value), computed, shorthand));
+        }
+        tokens.expect(TokenType.RBRACE);
+        return new ObjectPattern(properties, restElement, location);
+    }
+
+    Pattern parsePattern() {
+        if (tokens.match(TokenType.LBRACE)) {
+            return parseObjectPattern();
+        } else if (tokens.match(TokenType.LBRACKET)) {
+            return parseArrayPattern();
+        } else {
+            return parserContext.parseIdentifier();
+        }
+    }
+
+    private void validateObjectPatternShorthandIdentifier(Identifier identifier, Token propertyNameToken) {
+        if (identifier == null || propertyNameToken == null) {
+            return;
+        }
+
+        String identifierName = identifier.getName();
+        if (parserContext.isAlwaysReservedIdentifier(identifierName)) {
+            if (propertyNameToken.escaped()) {
+                throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
+            }
+            if (JSKeyword.ENUM.equals(identifierName)) {
+                throw new JSSyntaxErrorException("Unexpected reserved word");
+            }
+            throw new JSSyntaxErrorException("Unexpected token '" + identifierName + "'");
+        }
+        if (parserContext.strictMode && parserContext.isStrictReservedIdentifier(identifierName)) {
+            if (propertyNameToken.escaped()) {
+                throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
+            }
+            throw new JSSyntaxErrorException("Unexpected strict mode reserved word");
+        }
+        if (JSKeyword.AWAIT.equals(identifierName) && !parserContext.isAwaitIdentifierAllowed()) {
+            if (propertyNameToken.escaped()) {
+                throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
+            }
+            throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+        }
+        if (JSKeyword.YIELD.equals(identifierName) && !parserContext.isYieldIdentifierAllowed()) {
+            if (propertyNameToken.escaped()) {
+                throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
+            }
+            if (parserContext.strictMode) {
+                throw new JSSyntaxErrorException("Unexpected strict mode reserved word");
+            }
+            throw new JSSyntaxErrorException("Unexpected identifier 'yield'");
+        }
+    }
+}

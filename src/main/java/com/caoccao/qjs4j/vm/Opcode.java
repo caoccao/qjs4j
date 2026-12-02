@@ -26,13 +26,13 @@ import java.util.Arrays;
  */
 public enum Opcode {
     /** a b -> a+b */
-    ADD(155, 1, 2, 1, NumericOpcodes::handleAdd),
+    ADD(OpcodeCodes.ADD, 1, 2, 1, NumericOpcodes::handleAdd),
     /** this_obj home_obj -> */
     ADD_BRAND(46, 1, 2, 0, OpcodeHandler::handleInvalid),
     /** val -> (add to local variable, u8 loc index) */
     ADD_LOC(146, 2, 1, 0, NumericOpcodes::handleAddLoc),
     /** a b -&gt; a&amp;b (bitwise AND) */
-    AND(171, 1, 2, 1, NumericOpcodes::bitwise),
+    AND(OpcodeCodes.AND, 1, 2, 1, NumericOpcodes::bitwise),
     /** array idx enum_obj -> array idx (append enumerated, update length) */
     APPEND(79, 1, 3, 2, IteratorOpcodes::handleAppend),
     /** func this args -> ret */
@@ -46,11 +46,11 @@ public enum Opcode {
     /** promise -> resolved_val (await expression) */
     AWAIT(137, 1, 1, 1, GeneratorOpcodes::handleAwait),
     /** func args -> ret (npop args not counted) */
-    CALL(34, 3, -1, 1, CallOpcodes::handleCall),
+    CALL(OpcodeCodes.CALL, 3, -1, 1, CallOpcodes::handleCall),
     /** func new.target args -> ret (npop args not counted) */
     CALL_CONSTRUCTOR(33, 3, -1, 1, CallOpcodes::handleCallConstructor),
     /** func receiver args -> ret */
-    CALL_METHOD(36, 3, -1, 1, CallOpcodes::handleCall),
+    CALL_METHOD(OpcodeCodes.CALL_METHOD, 3, -1, 1, CallOpcodes::handleCall),
     /** func -> ret (call with 0 args) */
     CALL0(236, 1, 1, 1, CallOpcodes::handleCall),
     /** func arg -> ret (call with 1 arg) */
@@ -68,11 +68,11 @@ public enum Opcode {
     /** check constructor return value */
     CHECK_CTOR_RETURN(42, 1, 1, 1, OpcodeHandler::handleInvalid),
     /** close over local variable (capture into closure) */
-    CLOSE_LOC(103, 3, 0, 0, BindingOpcodes::handleCloseLoc),
+    CLOSE_LOC(OpcodeCodes.CLOSE_LOC, 3, 0, 0, BindingOpcodes::handleCloseLoc),
     /** target source excludeList -> target source excludeList (u8 mask) */
     COPY_DATA_PROPERTIES(80, 2, 3, 3, OpcodeHandler::handleCopyDataProperties),
     /** val -> val-1 (prefix decrement value) */
-    DEC(140, 1, 1, 1, NumericOpcodes::handleDec),
+    DEC(OpcodeCodes.DEC, 1, 1, 1, NumericOpcodes::handleDec),
     /** decrement local variable in place (u8 loc index) */
     DEC_LOC(144, 2, 0, 0, NumericOpcodes::handleDecLoc),
     /** array idx val -> array idx (define indexed element) */
@@ -82,7 +82,7 @@ public enum Opcode {
     /** name parent ctor -> name ctor proto (class with computed name) */
     DEFINE_CLASS_COMPUTED(84, 6, 3, 3, ClassOpcodes::handleDefineClassComputed),
     /** obj val -> obj (define own property by atom) */
-    DEFINE_FIELD(73, 5, 2, 1, PropertyOpcodes::handleDefineField),
+    DEFINE_FIELD(OpcodeCodes.DEFINE_FIELD, 5, 2, 1, PropertyOpcodes::handleDefineField),
     /** obj func -> obj (define method by atom, u8 flags) */
     DEFINE_METHOD(81, 5, 2, 1, ClassOpcodes::handleDefineMethod),
     /** obj key func -> obj (define method with computed name, u8 flags) */
@@ -96,9 +96,9 @@ public enum Opcode {
     /** a b -> a/b */
     DIV(153, 1, 2, 1, NumericOpcodes::handleDivisionOrRemainder),
     /** a -> */
-    DROP(14, 1, 1, 0, StackOpcodes::drop),
+    DROP(OpcodeCodes.DROP, 1, 1, 0, StackOpcodes::drop),
     /** a -> a a */
-    DUP(17, 1, 1, 2, (op, ctx) -> StackOpcodes.duplicate(ctx, 1, 1)),
+    DUP(OpcodeCodes.DUP, 1, 1, 2, (op, ctx) -> StackOpcodes.duplicate(ctx, 1, 1)),
     /** a b -> a a b */
     DUP1(18, 1, 2, 3, (op, ctx) -> StackOpcodes.duplicate(ctx, 2, 1)),
     /** a b -> a b a b */
@@ -142,15 +142,15 @@ public enum Opcode {
     /** obj prop -> obj prop1 val */
     GET_ARRAY_EL3(69, 1, 2, 3, PropertyOpcodes::handleGetArrayEl3),
     /** obj -> val (get named property by atom) */
-    GET_FIELD(61, 5, 1, 1, PropertyOpcodes::handleGetField),
+    GET_FIELD(OpcodeCodes.GET_FIELD, 5, 1, 1, PropertyOpcodes::handleGetField),
     /** obj -> obj val (get field, keep object) */
-    GET_FIELD2(62, 5, 1, 2, PropertyOpcodes::handleGetField),
+    GET_FIELD2(OpcodeCodes.GET_FIELD2, 5, 1, 2, PropertyOpcodes::handleGetField),
     /** obj -> length (get length property) */
     GET_LENGTH(231, 1, 1, 1, PropertyOpcodes::handleGetLength),
     /** -> val (get local variable by u16 index) */
-    GET_LOC(85, 3, 0, 1, BindingOpcodes::handleGetLoc),
+    GET_LOC(OpcodeCodes.GET_LOC, 3, 0, 1, BindingOpcodes::handleGetLoc),
     /** -> val (get local, throw if uninitialized) */
-    GET_LOC_CHECK(95, 3, 0, 1, BindingOpcodes::handleGetLocCheck),
+    GET_LOC_CHECK(OpcodeCodes.GET_LOC_CHECK, 3, 0, 1, BindingOpcodes::handleGetLocCheck),
     /** -> val (get local this, throw if uninitialized) */
     GET_LOC_CHECKTHIS(99, 3, 0, 1, BindingOpcodes::handleGetLocCheck),
     /** -> val (get local 0) */
@@ -166,17 +166,17 @@ public enum Opcode {
     /** obj prop -> value */
     GET_PRIVATE_FIELD(64, 1, 2, 1, ClassPropertyOpcodes::handlePrivateField),
     /** obj prop -> obj prop val (get reference value) */
-    GET_REF_VALUE(59, 1, 2, 3, BindingOpcodes::handleGetRefValue),
+    GET_REF_VALUE(OpcodeCodes.GET_REF_VALUE, 1, 2, 3, BindingOpcodes::handleGetRefValue),
     /** obj -> super */
     GET_SUPER(53, 1, 1, 1, ClassPropertyOpcodes::handleGetSuper),
     /** this obj prop -> value */
     GET_SUPER_VALUE(71, 1, 3, 1, ClassPropertyOpcodes::handleSuperValue),
     /** throw exception if variable does not exist -> val */
-    GET_VAR(56, 5, 0, 1, BindingOpcodes::handleGetVar),
+    GET_VAR(OpcodeCodes.GET_VAR, 5, 0, 1, BindingOpcodes::handleGetVar),
     /** -> val (get closure variable by u16 index) */
-    GET_VAR_REF(91, 3, 0, 1, BindingOpcodes::handleGetVarRef),
+    GET_VAR_REF(OpcodeCodes.GET_VAR_REF, 3, 0, 1, BindingOpcodes::handleGetVarRef),
     /** -> val (get closure var, throw if uninitialized) */
-    GET_VAR_REF_CHECK(100, 3, 0, 1, BindingOpcodes::handleGetVarRefCheck),
+    GET_VAR_REF_CHECK(OpcodeCodes.GET_VAR_REF_CHECK, 3, 0, 1, BindingOpcodes::handleGetVarRefCheck),
     /** -> val (get closure var 0) */
     GET_VAR_REF0(219, 1, 0, 1, BindingOpcodes::handleGetVarRef),
     /** -> val (get closure var 1) */
@@ -186,25 +186,25 @@ public enum Opcode {
     /** -> val (get closure var 3) */
     GET_VAR_REF3(222, 1, 0, 1, BindingOpcodes::handleGetVarRef),
     /** push undefined if variable does not exist -> val */
-    GET_VAR_UNDEF(55, 5, 0, 1, BindingOpcodes::handleGetVarUndef),
+    GET_VAR_UNDEF(OpcodeCodes.GET_VAR_UNDEF, 5, 0, 1, BindingOpcodes::handleGetVarUndef),
     /** jump to finally block (push return address) */
     GOSUB(108, 5, 0, 0, OpcodeHandler::handleGosub),
     /** unconditional jump (i32 label offset) */
-    GOTO(106, 5, 0, 0, OpcodeHandler::jumpI32),
+    GOTO(OpcodeCodes.GOTO, 5, 0, 0, OpcodeHandler::jumpI32),
     /** unconditional jump (i16 offset) */
     GOTO16(235, 3, 0, 0, OpcodeHandler::jumpCompact),
     /** unconditional jump (i8 offset) */
     GOTO8(234, 2, 0, 0, OpcodeHandler::jumpCompact),
     /** a b -> a>b */
-    GT(163, 1, 2, 1, NumericOpcodes::handleGt),
+    GT(OpcodeCodes.GT, 1, 2, 1, NumericOpcodes::handleGt),
     /** a b -> a>=b */
-    GTE(164, 1, 2, 1, NumericOpcodes::handleGte),
+    GTE(OpcodeCodes.GTE, 1, 2, 1, NumericOpcodes::handleGte),
     /** val -> (branch if false, i32 label offset) */
-    IF_FALSE(104, 5, 1, 0, (op, ctx) -> OpcodeHandler.branchIf(op, ctx, false, false)),
+    IF_FALSE(OpcodeCodes.IF_FALSE, 5, 1, 0, (op, ctx) -> OpcodeHandler.branchIf(op, ctx, false, false)),
     /** val -> (branch if false, i8 offset) */
     IF_FALSE8(232, 2, 1, 0, (op, ctx) -> OpcodeHandler.branchIf(op, ctx, false, true)),
     /** val -> (branch if true, i32 label offset) */
-    IF_TRUE(105, 5, 1, 0, (op, ctx) -> OpcodeHandler.branchIf(op, ctx, true, false)),
+    IF_TRUE(OpcodeCodes.IF_TRUE, 5, 1, 0, (op, ctx) -> OpcodeHandler.branchIf(op, ctx, true, false)),
     /** val -> (branch if true, i8 offset) */
     IF_TRUE8(233, 2, 1, 0, (op, ctx) -> OpcodeHandler.branchIf(op, ctx, true, true)),
     /** specifier options -> promise (dynamic module import) */
@@ -212,7 +212,7 @@ public enum Opcode {
     /** prop obj -> bool (in operator) */
     IN(166, 1, 2, 1, OpcodeHandler::handleIn),
     /** val -> val+1 (prefix increment value) */
-    INC(141, 1, 1, 1, NumericOpcodes::handleInc),
+    INC(OpcodeCodes.INC, 1, 1, 1, NumericOpcodes::handleInc),
     /** increment local variable in place (u8 loc index) */
     INC_LOC(145, 2, 0, 0, NumericOpcodes::handleIncLoc),
     /** initialize constructor this object -> this */
@@ -246,23 +246,23 @@ public enum Opcode {
     /** iter next catch val -> iter next catch result (call next) */
     ITERATOR_NEXT(131, 1, 4, 4, IteratorOpcodes::handleIteratorNext),
     /** val -> !val (logical NOT) */
-    LNOT(148, 1, 1, 1, OpcodeHandler::handleLogicalNot),
+    LNOT(OpcodeCodes.LNOT, 1, 1, 1, OpcodeHandler::handleLogicalNot),
     /** a b -&gt; a&lt;b */
-    LT(161, 1, 2, 1, NumericOpcodes::handleLt),
+    LT(OpcodeCodes.LT, 1, 2, 1, NumericOpcodes::handleLt),
     /** a b -&gt; a&lt;=b */
-    LTE(162, 1, 2, 1, NumericOpcodes::handleLte),
+    LTE(OpcodeCodes.LTE, 1, 2, 1, NumericOpcodes::handleLte),
     /** -> obj prop (make argument reference, atom+u16) */
     MAKE_ARG_REF(119, 7, 0, 2, BindingOpcodes::handleMakeScopedRef),
     /** -> obj prop (make local variable reference, atom+u16) */
     MAKE_LOC_REF(118, 7, 0, 2, BindingOpcodes::handleMakeScopedRef),
     /** -> obj prop (make global variable reference by atom) */
-    MAKE_VAR_REF(121, 5, 0, 2, BindingOpcodes::handleMakeVarRef),
+    MAKE_VAR_REF(OpcodeCodes.MAKE_VAR_REF, 5, 0, 2, BindingOpcodes::handleMakeVarRef),
     /** -> obj prop (make closure var reference, atom+u16) */
     MAKE_VAR_REF_REF(120, 7, 0, 2, BindingOpcodes::handleMakeScopedRef),
     /** a b -> a%b */
     MOD(154, 1, 2, 1, NumericOpcodes::handleDivisionOrRemainder),
     /** a b -> a*b */
-    MUL(152, 1, 2, 1, NumericOpcodes::multiplyOrSubtract),
+    MUL(OpcodeCodes.MUL, 1, 2, 1, NumericOpcodes::multiplyOrSubtract),
     /** val -> -val (unary minus) */
     NEG(138, 1, 1, 1, NumericOpcodes::handleNeg),
     /** a b -> a!=b */
@@ -278,11 +278,11 @@ public enum Opcode {
     /** val -> ~val (bitwise NOT) */
     NOT(147, 1, 1, 1, NumericOpcodes::handleNot),
     /** push null -> null */
-    NULL(7, 1, 0, 1, OpcodeHandler::handleNull),
+    NULL(OpcodeCodes.NULL, 1, 0, 1, OpcodeHandler::handleNull),
     /** create empty object -> obj */
     OBJECT(11, 1, 0, 1, OpcodeHandler::handleObjectNew),
     /** a b -> a|b (bitwise OR) */
-    OR(173, 1, 2, 1, NumericOpcodes::bitwise),
+    OR(OpcodeCodes.OR, 1, 2, 1, NumericOpcodes::bitwise),
     /** obj a b -> a obj b */
     PERM3(24, 1, 3, 3, (op, ctx) -> StackOpcodes.rotateRight(ctx, 2, 1)),
     /** obj prop a b -> a obj prop b */
@@ -294,7 +294,7 @@ public enum Opcode {
     /** val -> val-1 (postfix decrement value) */
     POST_DEC(142, 1, 1, 1, NumericOpcodes::handlePostDec),
     /** val -> val+1 (postfix increment value) */
-    POST_INC(143, 1, 1, 1, NumericOpcodes::handlePostInc),
+    POST_INC(OpcodeCodes.POST_INC, 1, 1, 1, NumericOpcodes::handlePostInc),
     /** a b -> a**b */
     POW(157, 1, 2, 1, NumericOpcodes::handleNumericOperands),
     /** sym obj -> bool (private field existence check) */
@@ -322,26 +322,26 @@ public enum Opcode {
     /** push BigInt from i32 immediate -> bigint */
     PUSH_BIGINT_I32(176, 5, 0, 1, OpcodeHandler::handlePushBigintI32),
     /** push constant from pool -> val */
-    PUSH_CONST(2, 5, 0, 1, OpcodeHandler::handlePushConst),
+    PUSH_CONST(OpcodeCodes.PUSH_CONST, 5, 0, 1, OpcodeHandler::handlePushConst),
     /** -> val (push constant, u8 index) */
     PUSH_CONST8(189, 2, 0, 1, OpcodeHandler::handlePushConst),
     /** -> "" (push empty string) */
     PUSH_EMPTY_STRING(191, 1, 0, 1, OpcodeHandler::handlePushEmptyString),
     /** push false -> false */
-    PUSH_FALSE(9, 1, 0, 1, OpcodeHandler::handlePushFalse),
+    PUSH_FALSE(OpcodeCodes.PUSH_FALSE, 1, 0, 1, OpcodeHandler::handlePushFalse),
     /** -> val (push i16 immediate) */
     PUSH_I16(188, 3, 0, 1, OpcodeHandler::pushCompactInteger),
     /** push i32 immediate -> val */
-    PUSH_I32(1, 5, 0, 1, OpcodeHandler::pushI32),
+    PUSH_I32(OpcodeCodes.PUSH_I32, 5, 0, 1, OpcodeHandler::pushI32),
     /** -> val (push i8 immediate) */
     PUSH_I8(187, 2, 0, 1, OpcodeHandler::pushCompactInteger),
     // SHORT_OPCODES — compact 1-2 byte variants of common operations
     /** -> -1 (push integer -1) */
     PUSH_MINUS1(178, 1, 0, 1, (op, ctx) -> OpcodeHandler.pushSmallInteger(ctx, -1)),
     /** push this value -> this (only at function start) */
-    PUSH_THIS(8, 1, 0, 1, OpcodeHandler::handlePushThis),
+    PUSH_THIS(OpcodeCodes.PUSH_THIS, 1, 0, 1, OpcodeHandler::handlePushThis),
     /** push true -> true */
-    PUSH_TRUE(10, 1, 0, 1, OpcodeHandler::handlePushTrue),
+    PUSH_TRUE(OpcodeCodes.PUSH_TRUE, 1, 0, 1, OpcodeHandler::handlePushTrue),
     /** val -> (put argument) */
     PUT_ARG(89, 3, 1, 0, BindingOpcodes::handlePutArg),
     /** val -> (put argument 0) */
@@ -355,11 +355,11 @@ public enum Opcode {
     /** obj prop val -> (set computed property) */
     PUT_ARRAY_EL(70, 1, 3, 0, PropertyOpcodes::handlePutArrayEl),
     /** obj val -> (set named property by atom) */
-    PUT_FIELD(63, 5, 2, 0, PropertyOpcodes::handlePutField),
+    PUT_FIELD(OpcodeCodes.PUT_FIELD, 5, 2, 0, PropertyOpcodes::handlePutField),
     /** val -> (put local variable) */
-    PUT_LOC(86, 3, 1, 0, BindingOpcodes::handlePutLoc),
+    PUT_LOC(OpcodeCodes.PUT_LOC, 3, 1, 0, BindingOpcodes::handlePutLoc),
     /** val -> (put local, throw if uninitialized) */
-    PUT_LOC_CHECK(96, 3, 1, 0, BindingOpcodes::handlePutLocCheck),
+    PUT_LOC_CHECK(OpcodeCodes.PUT_LOC_CHECK, 3, 1, 0, BindingOpcodes::handlePutLocCheck),
     /** val -> (put local, initialize if needed) */
     PUT_LOC_CHECK_INIT(98, 3, 1, 0, BindingOpcodes::handlePutLocCheckInit),
     /** val -> (put local 0) */
@@ -375,7 +375,7 @@ public enum Opcode {
     /** obj value prop -> */
     PUT_PRIVATE_FIELD(65, 1, 3, 0, ClassPropertyOpcodes::handlePrivateField),
     /** obj prop val -> (put reference value) */
-    PUT_REF_VALUE(60, 1, 3, 0, BindingOpcodes::handlePutRefValue),
+    PUT_REF_VALUE(OpcodeCodes.PUT_REF_VALUE, 1, 3, 0, BindingOpcodes::handlePutRefValue),
     /** this obj prop value -> */
     PUT_SUPER_VALUE(72, 1, 4, 1, ClassPropertyOpcodes::handleSuperValue),
     /** val -> (store to variable) */
@@ -384,9 +384,9 @@ public enum Opcode {
     PUT_VAR_INIT(58, 3, 1, 0, BindingOpcodes::handlePutVarInit),
 
     /** val -> (put closure variable) */
-    PUT_VAR_REF(92, 3, 1, 0, BindingOpcodes::handlePutVarRef),
+    PUT_VAR_REF(OpcodeCodes.PUT_VAR_REF, 3, 1, 0, BindingOpcodes::handlePutVarRef),
     /** val -> (put closure var, throw if uninitialized) */
-    PUT_VAR_REF_CHECK(101, 3, 1, 0, BindingOpcodes::handlePutVarRefCheck),
+    PUT_VAR_REF_CHECK(OpcodeCodes.PUT_VAR_REF_CHECK, 3, 1, 0, BindingOpcodes::handlePutVarRefCheck),
     /** val -> (put closure var, initialize if needed) */
     PUT_VAR_REF_CHECK_INIT(102, 3, 1, 0, BindingOpcodes::handlePutVarRefCheckInit),
     /** val -> (put closure var 0) */
@@ -404,7 +404,7 @@ public enum Opcode {
     /** addr -> (return from finally block) */
     RET(109, 1, 1, 0, OpcodeHandler::handleRet),
     /** val -> */
-    RETURN(40, 1, 1, 0, OpcodeHandler::handleReturn),
+    RETURN(OpcodeCodes.RETURN, 1, 1, 0, OpcodeHandler::handleReturn),
     /** return from async function, resolve promise */
     RETURN_ASYNC(47, 1, 1, 0, OpcodeHandler::handleReturnAsync),
     /** return undefined from function */
@@ -418,7 +418,7 @@ public enum Opcode {
     /** x a b c d -> a b c d x */
     ROT5L(32, 1, 5, 5, (op, ctx) -> StackOpcodes.rotateLeft(ctx, 5)),
     /** a b -> a>>b (signed right shift) */
-    SAR(159, 1, 2, 1, NumericOpcodes::handleSar),
+    SAR(OpcodeCodes.SAR, 1, 2, 1, NumericOpcodes::handleSar),
     /** val -> val (set argument, keep value) */
     SET_ARG(90, 3, 1, 1, BindingOpcodes::handleSetArg),
     /** val -> val (set argument 0) */
@@ -432,11 +432,11 @@ public enum Opcode {
     /** obj func -> obj func (set home object for super) */
     SET_HOME_OBJECT(77, 1, 2, 2, ClassOpcodes::handleSetHomeObject),
     /** val -> val (set local, keep value) */
-    SET_LOC(87, 3, 1, 1, BindingOpcodes::handleSetLoc),
+    SET_LOC(OpcodeCodes.SET_LOC, 3, 1, 1, BindingOpcodes::handleSetLoc),
     /** val -> val (set local with TDZ check) */
-    SET_LOC_CHECK(97, 3, 1, 1, BindingOpcodes::handleSetLocCheck),
+    SET_LOC_CHECK(OpcodeCodes.SET_LOC_CHECK, 3, 1, 1, BindingOpcodes::handleSetLocCheck),
     /** mark local as uninitialized (TDZ) */
-    SET_LOC_UNINITIALIZED(94, 3, 0, 0, BindingOpcodes::handleSetLocUninitialized),
+    SET_LOC_UNINITIALIZED(OpcodeCodes.SET_LOC_UNINITIALIZED, 3, 0, 0, BindingOpcodes::handleSetLocUninitialized),
     /** val -> val (set local 0) */
     SET_LOC0(203, 1, 1, 1, (op, ctx) -> BindingOpcodes.setLocal(ctx, 0)),
     /** val -> val (set local 1) */
@@ -464,19 +464,19 @@ public enum Opcode {
     /** val -> val (set closure var 3) */
     SET_VAR_REF3(230, 1, 1, 1, BindingOpcodes::handleSetVarRef),
     /** a b -&gt; a&lt;&lt;b */
-    SHL(158, 1, 2, 1, NumericOpcodes::handleShl),
+    SHL(OpcodeCodes.SHL, 1, 2, 1, NumericOpcodes::handleShl),
     /** a b -> a>>>b (unsigned right shift) */
     SHR(160, 1, 2, 1, NumericOpcodes::handleShr),
     /** create special object (u8 type) -> obj (only at function start) */
     SPECIAL_OBJECT(12, 2, 0, 1, OpcodeHandler::handleSpecialObject),
     /** a b -> a===b (strict equality) */
-    STRICT_EQ(169, 1, 2, 1, NumericOpcodes::handleStrictEquality),
+    STRICT_EQ(OpcodeCodes.STRICT_EQ, 1, 2, 1, NumericOpcodes::handleStrictEquality),
     /** a b -> a!==b */
-    STRICT_NEQ(170, 1, 2, 1, NumericOpcodes::handleStrictEquality),
+    STRICT_NEQ(OpcodeCodes.STRICT_NEQ, 1, 2, 1, NumericOpcodes::handleStrictEquality),
     /** a b -> a-b */
-    SUB(156, 1, 2, 1, NumericOpcodes::multiplyOrSubtract),
+    SUB(OpcodeCodes.SUB, 1, 2, 1, NumericOpcodes::multiplyOrSubtract),
     /** a b -> b a */
-    SWAP(27, 1, 2, 2, StackOpcodes::swap),
+    SWAP(OpcodeCodes.SWAP, 1, 2, 2, StackOpcodes::swap),
     /** a b c d -> c d a b */
     SWAP2(28, 1, 4, 4, StackOpcodes::swapPair),
     /** func args -> (npop args not counted) */
@@ -498,7 +498,7 @@ public enum Opcode {
     /** val -> bool (typeof === "undefined") */
     TYPEOF_IS_UNDEFINED(242, 1, 1, 1, OpcodeHandler::handleTypeofIsUndefined),
     /** push undefined -> undefined */
-    UNDEFINED(6, 1, 0, 1, OpcodeHandler::handleUndefined),
+    UNDEFINED(OpcodeCodes.UNDEFINED, 1, 0, 1, OpcodeHandler::handleUndefined),
     /** delete variable in with scope (atom, label, u8) */
     WITH_DELETE_VAR(115, 10, 0, 1, OpcodeHandler::handleInvalid),
     /** get reference in with scope (atom, label, u8) */
@@ -510,7 +510,7 @@ public enum Opcode {
     /** put variable in with scope (atom, label, u8) */
     WITH_PUT_VAR(114, 10, 1, 0, OpcodeHandler::handleInvalid),
     /** a b -> a^b (bitwise XOR) */
-    XOR(172, 1, 2, 1, NumericOpcodes::bitwise),
+    XOR(OpcodeCodes.XOR, 1, 2, 1, NumericOpcodes::bitwise),
     /** val -> sent_val resume_kind (yield value) */
     YIELD(134, 1, 1, 2, GeneratorOpcodes::handleYield),
     /** val -> sent_val resume_kind (delegate to iterable) */
@@ -583,6 +583,6 @@ public enum Opcode {
 
     @FunctionalInterface
     public interface Handler {
-        void call(Opcode op, ExecutionContext executionContext);
+        void call(Opcode op, StackFrame executionContext);
     }
 }

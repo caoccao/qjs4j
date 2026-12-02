@@ -43,7 +43,7 @@ final class TaggedTemplateExpressionCompiler {
         if (taggedTemplate.getTag() instanceof MemberExpression memberExpr) {
             // For method calls: obj.method`template`
             // We need to preserve obj as the 'this' value: Stack: -> receiver function
-            CallExpressionCompiler.emitMemberCalleeWithReceiver(compilerContext, memberExpr, false);
+            InvocationCompiler.emitMemberCalleeWithReceiver(compilerContext, memberExpr, false);
 
             // SWAP converts obj/func to func/obj for CallOpcodes.call and locks property chain
             emitter.emitOpcode(Opcode.SWAP);

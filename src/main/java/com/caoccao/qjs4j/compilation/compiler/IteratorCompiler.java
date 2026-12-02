@@ -58,8 +58,7 @@ final class IteratorCompiler {
         emitter.emitGetLocal(doneLocal);
         int exhausted = emitter.emitJump(Opcode.IF_TRUE);
         emitter.emitOpcode(Opcode.ITERATOR_CLOSE);
-        int end = emitter.emitJump(Opcode.GOTO);
-        emitter.patchJumpToHere(exhausted);
+        int end = emitter.beginAlternate(exhausted);
         compilerContext.emitter.emitDrops(3);
         emitter.patchJumpToHere(end);
     }
@@ -74,8 +73,7 @@ final class IteratorCompiler {
         emitter.emitIntOperand(Opcode.FOR_OF_NEXT, 2 + targetDepth);
         int doneJump = emitter.emitJump(Opcode.IF_TRUE);
         emitter.emitArrayElement();
-        emitter.emitOpcode(Opcode.GOTO);
-        emitter.emitU32(loopStart - (emitter.currentOffset() + 4));
+        emitter.emitGoto(loopStart);
         emitter.patchJumpToHere(doneJump);
         emitter.emitOpcode(Opcode.DROP); // final value
         emitter.emitOpcode(Opcode.DROP); // next index

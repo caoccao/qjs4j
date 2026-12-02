@@ -295,7 +295,7 @@ final class CompilerContext {
     CompilerContext newFunctionContext(SourceLocation location) {
         CompilerContext child = newNestedContext(strictMode, privateSymbols);
         child.mayContainDirectEval = mayContainDirectEval && mayContainDirectEvalCall(location);
-        FunctionExpressionCompiler.inheritVisibleWithObjectBindings(this, child);
+        FunctionCompiler.inheritVisibleWithObjectBindings(this, child);
         return child;
     }
 

@@ -17,12 +17,20 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 /**
- * Helper utilities for working with iterators and the iteration protocols. Provides support for for...of loops and
- * other iteration patterns.
+ * The synchronous iteration protocol as the built-ins and spread run it: GetIterator, IteratorStepValue, IterableToList
+ * and IteratorClose.
+ * <p>
+ * Every iterable goes through its {@code Symbol.iterator} method, a string's included, and every step goes through the
+ * {@code next} method read once when the iterator was opened. The engine's own iterators are stepped in Java only when
+ * that {@code next} is the intrinsic one for their kind; see {@link IteratorRecord}.
  */
 public final class JSIteratorHelper {
+    private JSIteratorHelper() {
+    }
 
     /**
      * IteratorClose (ES2024 7.4.6). Calls the iterator's return() method if it exists to signal early termination.
@@ -42,6 +50,32 @@ public final class JSIteratorHelper {
         }
     }
 
+    /**
+     * IteratorClose with a throw completion (ES2024 7.4.6): call the iterator's {@code return()} with the pending
+     * exception set aside, then restore it. Reading {@code return}, a {@code return} that is not callable, and a
+     * {@code return()} that throws all leave the original error in place, as the specification's step 5 does.
+     *
+     * @param context
+     *            the execution context, with the original error pending
+     * @param iterator
+     *            the iterator to close
+     */
+    public static void closeIteratorAfterThrow(JSContext context, JSObject iterator) {
+        JSValue error = context.takePendingException();
+        try {
+            JSValue returnMethod = iterator.get(PropertyKey.RETURN);
+            if (!context.hasPendingException() && JSTypeChecking.isCallable(returnMethod)) {
+                JSCall.call(context, returnMethod, iterator);
+            }
+        } catch (JSException | JSVirtualMachineException e) {
+            // A script error from return(), however it surfaced: the original error wins.
+        }
+        context.clearPendingException();
+        if (error != null) {
+            context.setPendingException(error);
+        }
+    }
+
     public static JSObject createResult(JSContext context, JSValue value, boolean done) {
         JSObject result = context.createJSObject();
         result.set(PropertyKey.VALUE, value);
@@ -50,348 +84,192 @@ public final class JSIteratorHelper {
     }
 
     /**
-     * Execute a for...of loop over an iterable. This is a helper for bytecode that implements for...of loops.
+     * GetIterator(value, sync) (ES2024 7.4.3): read {@code value[Symbol.iterator]} once, call it, and read the
+     * iterator's {@code next} once. A primitive's method is read from its intrinsic prototype with the primitive as the
+     * receiver, as GetV does, so a string is iterated by whatever {@code String.prototype[Symbol.iterator]} is, and no
+     * wrapper is allocated.
      *
      * @param context
-     *            The execution context
-     * @param iterable
-     *            The iterable to loop over
-     * @param callback
-     *            Function to call for each value
+     *            the execution context
+     * @param value
+     *            the value to iterate
+     * @return the iterator record; null with no exception pending when the value has no callable
+     *         {@code Symbol.iterator} method, for the caller to report (see {@link #throwNotIterable}); null with an
+     *         exception pending when reading or calling the method failed or its result is not an object
      */
-    public static void forOf(JSContext context, JSValue iterable, IterationCallback callback) {
-        // Get the iterator
-        JSValue iterator = getIterator(context, iterable);
-        if (iterator == null) {
-            context.throwTypeError("Object is not iterable");
-            return;
-        }
-
-        // Iterate until done
-        boolean normalCompletion = false;
-        try {
-            while (true) {
-                JSObject result = iteratorNext(iterator, context);
-                if (result == null) {
-                    break;
-                }
-
-                // Check if done (pass context to invoke getters)
-                JSValue doneValue = result.get(PropertyKey.DONE);
-                if (context.hasPendingException()) {
-                    break;
-                }
-                boolean done = JSTypeConversions.toBoolean(doneValue) == JSBoolean.TRUE;
-
-                if (done) {
-                    normalCompletion = true;
-                    break;
-                }
-
-                // Get the value and call the callback (pass context to invoke getters)
-                JSValue value = result.get(PropertyKey.VALUE);
-                if (context.hasPendingException()) {
-                    break;
-                }
-                if (!callback.iterate(value)) {
-                    // Callback returned false, break early
-                    break;
-                }
-            }
-        } finally {
-            // IteratorClose: call iterator.return() on abnormal completion (ES2024 7.4.6)
-            // Per spec, if the original completion was a throw, the original error takes
-            // precedence over any error from return(). We save/restore the pending exception
-            // to ensure iterator.return() can execute even when an exception is pending.
-            if (!normalCompletion) {
-                JSValue savedException = context.getPendingException();
-                if (savedException != null) {
-                    context.clearPendingException();
-                }
-                closeIterator(context, iterator);
-                if (savedException != null) {
-                    context.setPendingException(savedException);
-                }
-            }
-        }
-    }
-
-    /**
-     * Get an iterator from an iterable object. Calls the object's [Symbol.iterator] method to get an iterator.
-     *
-     * @param context
-     *            The execution context
-     * @param iterable
-     *            The iterable object
-     * @return An iterator, or null if the object is not iterable
-     */
-    public static JSValue getIterator(JSContext context, JSValue iterable) {
-        if (iterable instanceof JSString jsString) {
-            return JSIterator.stringIterator(context, jsString);
-        }
-        IteratorRecord record = getIteratorRecord(context, iterable);
-        return record != null ? record.iterator() : null;
-    }
-
-    /**
-     * GetIterator with its next method captured once, so iteration does not repeat property access.
-     */
-    public static IteratorRecord getIteratorRecord(JSContext context, JSValue iterable) {
-        JSObject iterableObject;
-        if (iterable instanceof JSObject jsObject) {
-            iterableObject = jsObject;
+    public static IteratorRecord getIterator(JSContext context, JSValue value) {
+        JSValue method;
+        if (value instanceof JSObject object) {
+            method = object.get(PropertyKey.SYMBOL_ITERATOR);
         } else {
-            iterableObject = JSTypeConversions.toObject(context, iterable);
-            if (context.hasPendingException()) {
+            JSObject prototype = context.getPrimitivePrototype(value);
+            if (prototype == null) {
+                // null and undefined
                 return null;
             }
+            method = prototype.get(PropertyKey.SYMBOL_ITERATOR, value);
         }
-
-        if (iterableObject == null) {
+        // A callable proxy is an iterator method as much as a function is.
+        if (context.hasPendingException() || !JSTypeChecking.isCallable(method)) {
             return null;
         }
+        return getIteratorFromMethod(context, value, method);
+    }
 
-        // Get the [Symbol.iterator] method
-        JSValue iteratorMethod = iterableObject.get(PropertyKey.SYMBOL_ITERATOR);
+    /**
+     * GetIteratorFromMethod (ES2024 7.4.2): call an iterator method already read from the value, and read the
+     * iterator's {@code next} once. The {@code next} is not checked here: a step that calls one that is not callable
+     * throws, as the specification and V8 do.
+     *
+     * @param context
+     *            the execution context
+     * @param value
+     *            the iterable, the method's {@code this}
+     * @param method
+     *            the callable {@code Symbol.iterator} method
+     * @return the iterator record, or null with an exception pending
+     */
+    public static IteratorRecord getIteratorFromMethod(JSContext context, JSValue value, JSValue method) {
+        JSValue iterator = JSCall.call(context, method, value);
         if (context.hasPendingException()) {
             return null;
         }
-
-        // A callable proxy is an iterator method, and a next method, as much as a function is.
-        if (!JSTypeChecking.isCallable(iteratorMethod)) {
-            return null;
-        }
-
-        // Call the iterator method to get the iterator
-        JSValue iterator = JSCall.call(context, iteratorMethod, iterable);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!(iterator instanceof JSObject iteratorObj)) {
+        if (!(iterator instanceof JSObject iteratorObject)) {
             return context.rejectTypeError("Result of the Symbol.iterator method is not an object");
         }
-
-        JSValue nextMethod = iteratorObj.get(PropertyKey.NEXT);
-        if (context.hasPendingException() || !JSTypeChecking.isCallable(nextMethod)) {
-            return null;
-        }
-        return new IteratorRecord(iteratorObj, nextMethod);
+        JSValue nextMethod = iteratorObject.get(PropertyKey.NEXT);
+        return context.hasPendingException() ? null : new IteratorRecord(context, iteratorObject, nextMethod);
     }
 
     /**
-     * Check if a value is iterable (has Symbol.iterator).
-     *
-     * @param value
-     *            The value to check
-     * @return true if iterable, false otherwise
-     */
-    public static boolean isIterable(JSValue value) {
-        // Strings are always iterable
-        if (value instanceof JSString) {
-            return true;
-        }
-
-        if (!(value instanceof JSObject obj)) {
-            return false;
-        }
-
-        JSValue iteratorMethod = obj.get(PropertyKey.SYMBOL_ITERATOR);
-        return iteratorMethod instanceof JSFunction;
-    }
-
-    /**
-     * IterableToList ( items ) — ES2024 7.4.7 Strictly follows the spec: calls GetIterator, then repeatedly calls
-     * IteratorStep/IteratorValue, propagating abrupt completions at every step.
+     * IterableToList (ES2024 7.4.11) of a value that must be iterable.
      *
      * @param context
-     *            The execution context
+     *            the execution context
      * @param items
-     *            The iterable value
-     * @return A JSArray of the iterated values, or null if an exception was set
+     *            the iterable
+     * @return the values, or null with an exception pending, V8's TypeError when the value is not iterable
      */
     public static JSArray iterableToList(JSContext context, JSValue items) {
-        // Handle string primitives — strings are iterable
-        if (items instanceof JSString jsString) {
-            JSArray result = context.createJSArray();
-            String s = jsString.value();
-            for (int i = 0; i < s.length(); i++) {
-                result.push(JSString.of(s.charAt(i)));
+        IteratorRecord record = getIterator(context, items);
+        if (record == null) {
+            if (!context.hasPendingException()) {
+                throwNotIterable(context, items);
             }
-            return result;
-        }
-
-        // Step 1-2: GetIterator(items, sync)
-        if (!(items instanceof JSObject itemsObj)) {
-            return context.rejectTypeError("Value is not iterable");
-        }
-
-        // GetMethod(items, @@iterator) — get the Symbol.iterator property
-        JSValue iteratorMethod = itemsObj.get(PropertyKey.SYMBOL_ITERATOR);
-        if (context.hasPendingException()) {
             return null;
         }
-
-        if (iteratorMethod == null || JSTypeChecking.isNullish(iteratorMethod)) {
-            return context.rejectTypeError("object is not iterable");
-        }
-        if (!(iteratorMethod instanceof JSFunction iteratorFunc)) {
-            return context.rejectTypeError("object is not iterable");
-        }
-
-        // Call(method, items) to get the iterator
-        JSValue iterator = iteratorFunc.call(context, items);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!(iterator instanceof JSObject iteratorObj)) {
-            return context.rejectTypeError("iterator must return an object");
-        }
-
-        // GetV(iterator, "next")
-        JSValue nextMethod = iteratorObj.get(PropertyKey.NEXT);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!(nextMethod instanceof JSFunction nextFunc)) {
-            return context.rejectTypeError("iterator next is not a function");
-        }
-
-        // Iterate
-        JSArray result = context.createJSArray();
-        while (true) {
-            // IteratorStep: Call iterator.next()
-            JSValue nextResult = nextFunc.call(context, iterator);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (!(nextResult instanceof JSObject nextResultObj)) {
-                return context.rejectTypeError("iterator result is not an object");
-            }
-
-            // IteratorComplete: Get "done"
-            JSValue doneValue = nextResultObj.get(PropertyKey.DONE);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (JSTypeConversions.toBoolean(doneValue) == JSBoolean.TRUE) {
-                break;
-            }
-
-            // IteratorValue: Get "value"
-            JSValue value = nextResultObj.get(PropertyKey.VALUE);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            result.push(value);
-        }
-        return result;
+        return record.toList(context);
     }
 
     /**
-     * Call next() on an iterator and return the result.
-     *
-     * @param iterator
-     *            The iterator object
-     * @param context
-     *            The execution context
-     * @return The iterator result object with {value, done}
-     */
-    public static JSObject iteratorNext(JSValue iterator, JSContext context) {
-        if (!(iterator instanceof JSObject iteratorObj)) {
-            return null;
-        }
-
-        // Handle JSIterator instances directly
-        if (iterator instanceof JSIterator jsIterator) {
-            return jsIterator.next();
-        }
-
-        // Handle JSGenerator instances directly
-        if (iterator instanceof JSGenerator jsGenerator) {
-            return jsGenerator.next(JSUndefined.INSTANCE);
-        }
-
-        // Generic iterator protocol: call the next() method
-        JSValue nextMethod = iteratorObj.get(PropertyKey.NEXT);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!JSTypeChecking.isCallable(nextMethod)) {
-            return null;
-        }
-
-        JSValue result = JSCall.call(context, nextMethod, iterator);
-        if (context.hasPendingException()) {
-            return null;
-        }
-
-        // Result must be an object per ES2024 7.4.2 IteratorNext step 3
-        if (result instanceof JSObject resultObj) {
-            return resultObj;
-        }
-
-        return context.rejectTypeError("iterator.next() returned a non-object value");
-    }
-
-    /**
-     * Convert a JSIterator to an array.
+     * Throw V8's TypeError for a value a built-in found no callable {@code Symbol.iterator} method on, such as
+     * {@code number 5 is not iterable (cannot read property Symbol(Symbol.iterator))}.
      *
      * @param context
-     *            the context
-     * @param iterator
-     *            The iterator to convert
-     * @return A JSArray containing all values from the iterator
+     *            the execution context
+     * @param value
+     *            the value that is not iterable
+     * @return the error, now pending
      */
-    public static JSArray toArray(JSContext context, JSIterator iterator) {
-        JSArray result = context.createJSArray();
-        while (true) {
-            JSObject iterResult = iterator.next();
-            JSValue doneValue = iterResult.get("done");
-            boolean done = JSTypeConversions.toBoolean(doneValue).isBooleanTrue();
-            if (done) {
-                break;
-            }
-            JSValue value = iterResult.get(PropertyKey.VALUE);
-            result.push(value);
+    public static JSValue throwNotIterable(JSContext context, JSValue value) {
+        return context.throwTypeError(
+                JSCall.describeNonCallable(value) + " is not iterable (cannot read property Symbol(Symbol.iterator))");
+    }
+
+    /**
+     * An Iterator Record (ES2024 7.4.1): an iterator and the {@code next} method read from it once, when it was opened.
+     * <p>
+     * A step calls that {@code next}, so an iterator's own {@code next}, or a replacement on its prototype, is what
+     * runs. Two intrinsics are run without the call, doing what they would do:
+     * <ul>
+     * <li>the {@code next} of the engine's Array, Map, Set or String iterator prototype, on an iterator of its kind: a
+     * step runs the iterator in Java, without building the {@code {value, done}} object the intrinsic would return and
+     * reading it back. That object is fresh and has only data properties, so no script can tell the two apart;</li>
+     * <li>{@code %GeneratorPrototype%.next}, on a generator: a step resumes the generator with {@code undefined}.</li>
+     * </ul>
+     */
+    public static final class IteratorRecord {
+        /** The generator when a step may resume it directly, otherwise null. */
+        private final JSGenerator intrinsicGenerator;
+        /** The iterator when a step may run it in Java, otherwise null. */
+        private final JSIterator intrinsicIterator;
+        private final JSObject iterator;
+        private final JSValue nextMethod;
+
+        IteratorRecord(JSContext context, JSObject iterator, JSValue nextMethod) {
+            this.iterator = iterator;
+            this.nextMethod = nextMethod;
+            intrinsicIterator = iterator instanceof JSIterator engineIterator
+                    && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator) ? engineIterator : null;
+            intrinsicGenerator = iterator instanceof JSGenerator generator
+                    && context.isGeneratorNextIntrinsic(nextMethod) ? generator : null;
         }
-        return result;
-    }
 
-    /**
-     * Convert an iterable to an array.
-     *
-     * @param iterable
-     *            The iterable to convert
-     * @param context
-     *            The execution context
-     * @return A JSArray containing all values from the iterable
-     */
-    public static JSArray toArray(JSContext context, JSValue iterable) {
-        JSArray result = context.createJSArray();
-
-        forOf(context, iterable, (value) -> {
-            result.push(value);
-            return true;
-        });
-
-        return result;
-    }
-
-    /**
-     * Functional interface for iteration callbacks.
-     */
-    @FunctionalInterface
-    public interface IterationCallback {
         /**
-         * Called for each iterated value.
+         * The iterator, for IteratorClose.
          *
-         * @param value
-         *            The current value
-         * @return true to continue iteration, false to break
+         * @return the iterator object
          */
-        boolean iterate(JSValue value);
-    }
+        public JSObject iterator() {
+            return iterator;
+        }
 
-    public record IteratorRecord(JSObject iterator, JSValue nextMethod) {
+        /**
+         * The {@code next} method read when the iterator was opened.
+         *
+         * @return the method, possibly not callable
+         */
+        public JSValue nextMethod() {
+            return nextMethod;
+        }
+
+        /**
+         * IteratorStepValue (ES2024 7.4.8): advance the iterator and read the value. A step that fails does not close
+         * the iterator, as the specification's {@code ?} does not.
+         *
+         * @param context
+         *            the execution context
+         * @return the value; null when the iterator is done, or when the step failed, which a pending exception tells
+         *         apart: {@code next} threw or is not callable, its result is not an object, or reading {@code done} or
+         *         {@code value} threw
+         */
+        public JSValue stepValue(JSContext context) {
+            if (intrinsicIterator != null) {
+                JSIterator.IteratorResult step = intrinsicIterator.step();
+                return step.done || context.hasPendingException() ? null : step.value;
+            }
+            JSValue result = intrinsicGenerator != null
+                    ? intrinsicGenerator.next(JSUndefined.INSTANCE)
+                    : JSCall.call(context, nextMethod, iterator);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            if (!(result instanceof JSObject resultObject)) {
+                return context.rejectTypeError(
+                        "Iterator result " + JSAsyncIterator.describeIteratorResult(result) + " is not an object");
+            }
+            JSValue done = resultObject.get(PropertyKey.DONE);
+            if (context.hasPendingException() || JSTypeConversions.toBoolean(done).isBooleanTrue()) {
+                return null;
+            }
+            JSValue value = resultObject.get(PropertyKey.VALUE);
+            return context.hasPendingException() ? null : value;
+        }
+
+        /**
+         * IteratorToList (ES2024 7.4.12): every remaining value, in order.
+         *
+         * @param context
+         *            the execution context
+         * @return the values, or null with an exception pending
+         */
+        public JSArray toList(JSContext context) {
+            JSArray list = context.createJSArray();
+            JSValue value;
+            while ((value = stepValue(context)) != null) {
+                list.push(value);
+            }
+            return context.hasPendingException() ? null : list;
+        }
     }
 }

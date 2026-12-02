@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.buffer;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSTypeErrorException;
@@ -508,13 +507,6 @@ public sealed abstract class JSTypedArray extends JSObject
             throw new JSRangeErrorException("TypedArray offset out of range");
         }
 
-        if (source instanceof JSIterator iterator) {
-            JSArray array = JSIteratorHelper.toArray(context, iterator);
-            if (!context.hasPendingException()) {
-                setArray(array, offset);
-            }
-            return;
-        }
         if (!(source instanceof JSObject object)) {
             return;
         }
@@ -685,11 +677,13 @@ public sealed abstract class JSTypedArray extends JSObject
      * </p>
      */
     protected static JSValue normalizeConstructorSource(JSContext context, JSValue source) {
-        if (!(source instanceof JSObject sourceObject) || source instanceof JSIterator || source instanceof JSTypedArray
+        if (!(source instanceof JSObject sourceObject) || source instanceof JSTypedArray
                 || source instanceof IJSArrayBuffer) {
             return source;
         }
 
+        // An engine iterator is iterated like any other iterable, through the next its record reads, and the method
+        // read here is the one called: a getter for it runs once.
         JSValue iteratorMethod = sourceObject.get(PropertyKey.SYMBOL_ITERATOR);
         if (context.hasPendingException()) {
             return source;
@@ -697,16 +691,16 @@ public sealed abstract class JSTypedArray extends JSObject
         if (JSTypeChecking.isNullish(iteratorMethod)) {
             return source;
         }
-        if (!(iteratorMethod instanceof JSFunction)) {
-            context.throwTypeError("Symbol.iterator is not a function");
+        if (!JSTypeChecking.isCallable(iteratorMethod)) {
+            context.throwTypeError("TypedArray's constructor requires that the property of the first argument, "
+                    + "items[Symbol.iterator], when exists, be a function");
             return source;
         }
 
-        JSArray iterableValues = JSIteratorHelper.iterableToList(context, source);
-        if (context.hasPendingException() || iterableValues == null) {
-            return source;
-        }
-        return iterableValues;
+        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIteratorFromMethod(context, source,
+                iteratorMethod);
+        JSArray iterableValues = iterator == null ? null : iterator.toList(context);
+        return iterableValues == null ? source : iterableValues;
     }
 
     /**

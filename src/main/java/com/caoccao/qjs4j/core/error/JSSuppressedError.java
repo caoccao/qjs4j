@@ -56,13 +56,9 @@ public final class JSSuppressedError extends JSError {
     public static JSValue create(JSContext context, JSValue... args) {
         // SuppressedError(error, suppressed, message)
         // Step 3: If message is not undefined, convert to string and create "message" property
-        boolean hasMessage = args.length > 2 && !(args[2] instanceof JSUndefined);
-        String messageStr = null;
-        if (hasMessage) {
-            messageStr = JSTypeConversions.toJavaString(context, args[2]);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
+        String messageStr = readMessage(context, args, 2);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
         }
 
         // Create the error object without message (we'll add it manually in the right order)
@@ -70,26 +66,23 @@ public final class JSSuppressedError extends JSError {
 
         // Per spec: property creation order is message, error, suppressed
         // Step 3b: CreateNonEnumerableDataPropertyOrThrow(O, "message", messageString)
-        if (hasMessage) {
-            jsSuppressedError.defineProperty(PropertyKey.MESSAGE, PropertyDescriptor
-                    .dataDescriptor(new JSString(messageStr), PropertyDescriptor.DataState.ConfigurableWritable));
+        if (messageStr != null) {
+            jsSuppressedError.defineProperty(PropertyKey.MESSAGE, new JSString(messageStr),
+                    PropertyDescriptor.DataState.ConfigurableWritable);
         }
 
         // Step 4: CreateNonEnumerableDataPropertyOrThrow(O, "error", error)
         JSValue error = JSValue.argumentOrUndefined(args, 0);
-        jsSuppressedError.defineProperty(PropertyKey.ERROR,
-                PropertyDescriptor.dataDescriptor(error, PropertyDescriptor.DataState.ConfigurableWritable));
+        jsSuppressedError.defineProperty(PropertyKey.ERROR, error, PropertyDescriptor.DataState.ConfigurableWritable);
 
         // Step 5: CreateNonEnumerableDataPropertyOrThrow(O, "suppressed", suppressed)
         JSValue suppressed = JSValue.argumentOrUndefined(args, 1);
-        jsSuppressedError.defineProperty(PropertyKey.SUPPRESSED,
-                PropertyDescriptor.dataDescriptor(suppressed, PropertyDescriptor.DataState.ConfigurableWritable));
+        jsSuppressedError.defineProperty(PropertyKey.SUPPRESSED, suppressed,
+                PropertyDescriptor.DataState.ConfigurableWritable);
 
         // InstallErrorCause(O, options)
-        if (args.length > 3) {
-            if (!JSError.installErrorCause(context, jsSuppressedError, args[3])) {
-                return JSUndefined.INSTANCE;
-            }
+        if (args.length > 3 && !JSError.installErrorCause(context, jsSuppressedError, args[3])) {
+            return JSUndefined.INSTANCE;
         }
 
         JSError.captureStackTraceBelowNewTarget(context, jsSuppressedError);

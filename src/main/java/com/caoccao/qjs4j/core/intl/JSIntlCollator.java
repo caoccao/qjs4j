@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSFunction;
 
@@ -250,6 +251,16 @@ public final class JSIntlCollator extends IntlBoundFunctionObject {
         return tertiary != 0 ? tertiary : result;
     }
 
+    @Override
+    void defineResolvedOptions(JSObject options) {
+        options.createDataProperty(PropertyKey.USAGE, new JSString(getUsage()));
+        options.createDataProperty(PropertyKey.SENSITIVITY, new JSString(getSensitivity()));
+        options.createDataProperty(PropertyKey.IGNORE_PUNCTUATION, JSBoolean.valueOf(getIgnorePunctuation()));
+        options.createDataProperty(PropertyKey.COLLATION, new JSString(getCollation()));
+        options.createDataProperty(PropertyKey.NUMERIC, JSBoolean.valueOf(getNumeric()));
+        options.createDataProperty(PropertyKey.CASE_FIRST, new JSString(getCaseFirst()));
+    }
+
     /**
      * Lowercase without adding accents. Turkic casing handles both precomposed İ and its canonical decomposition, I +
      * dot above. Other locales use the root rules: Lithuanian lowercasing would add a dot to accented I and make Í
@@ -289,6 +300,11 @@ public final class JSIntlCollator extends IntlBoundFunctionObject {
 
     public String getUsage() {
         return usage;
+    }
+
+    @Override
+    String resolvedLocaleTag() {
+        return getResolvedLocaleTag();
     }
 
     public void setBoundCompareFunction(JSFunction boundCompareFunction) {
