@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.number;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.utils.Float16;
 
@@ -400,24 +401,36 @@ public final class MathObject {
     }
 
     /**
-     * Math.sumPrecise(iterable) QuickJS extension.
+     * Math.sumPrecise(items): the exactly rounded sum of an iterable of numbers (TC39 proposal-math-sum). Its
+     * TypeErrors carry V8's text, which names the value as the object its iterator method is read from.
      */
     public static JSValue sumPrecise(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue iterable = JSValue.argumentOrUndefined(args, 0);
-        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, iterable);
+        if (iterable.isNullOrUndefined()) {
+            return context.throwTypeError("Math.sumPrecise called on null or undefined");
+        }
+        JSValue method = JSIteratorHelper.getIteratorMethod(context, iterable);
+        if (method == null) {
+            return context.getPendingException();
+        }
+        if (!JSTypeChecking.isCallable(method)) {
+            JSObject object = JSTypeConversions.toObject(context, iterable);
+            return context.throwTypeError(method.isNullOrUndefined()
+                    ? JSCall.describeValue(object) + " is not iterable"
+                    : IteratorPrototype.notCallableProperty(method, PropertyKey.SYMBOL_ITERATOR, object));
+        }
+        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIteratorFromMethod(context, iterable, method);
         if (iterator == null) {
-            return context.hasPendingException()
-                    ? JSUndefined.INSTANCE
-                    : context.throwTypeError("value is not iterable");
+            return context.getPendingException();
         }
 
         SumPreciseState state = new SumPreciseState();
-        JSValue item;
         // A step that fails leaves the iterator open; a value that is not a number closes it.
-        while ((item = iterator.stepValue(context)) != null) {
-            if (!(item instanceof JSNumber number)) {
-                context.throwTypeError("not a number");
-                JSIteratorHelper.closeIteratorAfterThrow(context, iterator.iterator());
+        while (iterator.advance(context)) {
+            if (!(iterator.value() instanceof JSNumber number)) {
+                context.throwTypeError("Type of 'Iterator value' must be 'number', found '"
+                        + JSTypeChecking.typeof(iterator.value()) + "'");
+                iterator.closeAfterThrow(context);
                 return JSUndefined.INSTANCE;
             }
             state.add(number.value());

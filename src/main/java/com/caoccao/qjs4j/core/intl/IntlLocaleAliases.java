@@ -16,8 +16,255 @@
 
 package com.caoccao.qjs4j.core.intl;
 
-/** CLDR replacements used when canonicalizing Unicode locale identifiers. */
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * CLDR replacements used when canonicalizing Unicode locale identifiers. The larger replacement lists are tables, one
+ * replacement per line: the values it replaces, then their replacement. A lookup is a hash table probe, where a
+ * {@code switch} on a string compiles to a method of several kilobytes that the JIT compiler handles badly.
+ */
 final class IntlLocaleAliases {
+    /** ISO 639-2 and other language codes with a shorter or preferred replacement. */
+    private static final Map<String, String> LANGUAGES = table("""
+            aar aa
+            abk ab
+            afr af
+            aka ak
+            amh am
+            ara ar
+            arg an
+            asm as
+            ava av
+            ave ae
+            aym ay
+            aze az
+            bak ba
+            bam bm
+            bel be
+            ben bn
+            bis bi
+            bod bo
+            bos bs
+            bre br
+            bul bg
+            cat ca
+            ces cs
+            cha ch
+            che ce
+            chu cu
+            chv cv
+            cor kw
+            cos co
+            cre cr
+            cym cy
+            dan da
+            deu de
+            div dv
+            dzo dz
+            ell el
+            eng en
+            epo eo
+            est et
+            eus eu
+            ewe ee
+            fao fo
+            fas fa
+            fij fj
+            fin fi
+            fra fr
+            fry fy
+            ful ff
+            gla gd
+            gle ga
+            glg gl
+            glv gv
+            grn gn
+            guj gu
+            hat ht
+            hau ha
+            hbs srp sh cnr sr
+            heb he
+            her hz
+            hin hi
+            hmo ho
+            hrv hr
+            hun hu
+            hye hy
+            ibo ig
+            ido io
+            iii ii
+            iku iu
+            ile ie
+            ina ia
+            ind id
+            ipk ik
+            isl is
+            ita it
+            jav jw jv
+            jpn ja
+            kal kl
+            kan kn
+            kas ks
+            kat ka
+            kau kr
+            kaz kk
+            khm km
+            kik ki
+            kin rw
+            kir ky
+            kom kv
+            kon kg
+            kor ko
+            kua kj
+            kur ku
+            lao lo
+            lat la
+            lav lv
+            lim li
+            lin ln
+            lit lt
+            ltz lb
+            lub lu
+            lug lg
+            mah mh
+            mal ml
+            mar mr
+            mkd mk
+            mlg mg
+            mlt mt
+            mon mn
+            mri mi
+            msa ms
+            mya my
+            nau na
+            nav nv
+            nbl nr
+            nde nd
+            ndo ng
+            nep ne
+            nld nl
+            nno nn
+            nob nb
+            nor no
+            nya ny
+            oci oc
+            oji oj
+            ori or
+            orm om
+            oss os
+            pan pa
+            pli pi
+            pol pl
+            por pt
+            pus ps
+            que qu
+            roh rm
+            ron mo ro
+            run rn
+            rus ru
+            sag sg
+            san sa
+            sin si
+            slk sk
+            slv sl
+            sme se
+            smo sm
+            sna sn
+            snd sd
+            som so
+            sot st
+            spa es
+            sqi sq
+            srd sc
+            ssw ss
+            sun su
+            swa sw
+            swe sv
+            tah ty
+            tam ta
+            tat tt
+            tel te
+            tgk tg
+            tgl tl
+            tha th
+            tir ti
+            ton to
+            tsn tn
+            tso ts
+            tuk tk
+            tur tr
+            twi tw
+            uig ug
+            ukr uk
+            urd ur
+            uzb uz
+            ven ve
+            vie vi
+            vol vo
+            wln wa
+            wol wo
+            xho xh
+            yid yi
+            yor yo
+            zha za
+            zho cmn zh
+            zul zu
+            tl fil""");
+    /** Deprecated region codes and their replacement. */
+    private static final Map<String, String> REGIONS = table("""
+            DD DE
+            YD YE
+            AN 530 532 CW
+            BU MM
+            CS YU 890 RS
+            TP TL
+            ZR CD
+            200 CZ
+            536 SA
+            582 FM
+            736 SD
+            554 NZ""");
+    /**
+     * The replacement of the former Soviet Union's region code ({@code SU}, {@code 810}) by the locale's language.
+     */
+    private static final Map<String, String> SOVIET_UNION_REGIONS = table("""
+            hy AM
+            ka GE
+            az AZ
+            be BY
+            et EE
+            lv LV
+            lt LT
+            tk TM
+            uk UA
+            uz UZ
+            kk KZ
+            ky KG
+            tg TJ
+            mn MN""");
+    /** Collation strength ({@code ks}) values with a replacement. */
+    private static final Map<String, String> STRENGTHS = table("""
+            primary level1
+            secondary level2
+            tertiary level3
+            quaternary level4
+            identical level5""");
+    /** Subdivision ({@code sd}) and region override ({@code rg}) values with a replacement. */
+    private static final Map<String, String> SUBDIVISIONS = table("""
+            no23 no50
+            cn11 cnbj
+            cz10a cz110
+            fra frg frges
+            lud lucl""");
+    /** Time zone ({@code tz}) values with a replacement. */
+    private static final Map<String, String> TIME_ZONES = table("""
+            cnckg cnsha
+            eire iedub
+            est papty
+            gmt0 gmt
+            uct zulu utc""");
+
     private IntlLocaleAliases() {
     }
 
@@ -30,234 +277,19 @@ final class IntlLocaleAliases {
     }
 
     static String language(String value) {
-        return switch (value) {
-            case "aar" -> "aa";
-            case "abk" -> "ab";
-            case "afr" -> "af";
-            case "aka" -> "ak";
-            case "amh" -> "am";
-            case "ara" -> "ar";
-            case "arg" -> "an";
-            case "asm" -> "as";
-            case "ava" -> "av";
-            case "ave" -> "ae";
-            case "aym" -> "ay";
-            case "aze" -> "az";
-            case "bak" -> "ba";
-            case "bam" -> "bm";
-            case "bel" -> "be";
-            case "ben" -> "bn";
-            case "bis" -> "bi";
-            case "bod" -> "bo";
-            case "bos" -> "bs";
-            case "bre" -> "br";
-            case "bul" -> "bg";
-            case "cat" -> "ca";
-            case "ces" -> "cs";
-            case "cha" -> "ch";
-            case "che" -> "ce";
-            case "chu" -> "cu";
-            case "chv" -> "cv";
-            case "cor" -> "kw";
-            case "cos" -> "co";
-            case "cre" -> "cr";
-            case "cym" -> "cy";
-            case "dan" -> "da";
-            case "deu" -> "de";
-            case "div" -> "dv";
-            case "dzo" -> "dz";
-            case "ell" -> "el";
-            case "eng" -> "en";
-            case "epo" -> "eo";
-            case "est" -> "et";
-            case "eus" -> "eu";
-            case "ewe" -> "ee";
-            case "fao" -> "fo";
-            case "fas" -> "fa";
-            case "fij" -> "fj";
-            case "fin" -> "fi";
-            case "fra" -> "fr";
-            case "fry" -> "fy";
-            case "ful" -> "ff";
-            case "gla" -> "gd";
-            case "gle" -> "ga";
-            case "glg" -> "gl";
-            case "glv" -> "gv";
-            case "grn" -> "gn";
-            case "guj" -> "gu";
-            case "hat" -> "ht";
-            case "hau" -> "ha";
-            case "hbs", "srp", "sh", "cnr" -> "sr";
-            case "heb" -> "he";
-            case "her" -> "hz";
-            case "hin" -> "hi";
-            case "hmo" -> "ho";
-            case "hrv" -> "hr";
-            case "hun" -> "hu";
-            case "hye" -> "hy";
-            case "ibo" -> "ig";
-            case "ido" -> "io";
-            case "iii" -> "ii";
-            case "iku" -> "iu";
-            case "ile" -> "ie";
-            case "ina" -> "ia";
-            case "ind" -> "id";
-            case "ipk" -> "ik";
-            case "isl" -> "is";
-            case "ita" -> "it";
-            case "jav", "jw" -> "jv";
-            case "jpn" -> "ja";
-            case "kal" -> "kl";
-            case "kan" -> "kn";
-            case "kas" -> "ks";
-            case "kat" -> "ka";
-            case "kau" -> "kr";
-            case "kaz" -> "kk";
-            case "khm" -> "km";
-            case "kik" -> "ki";
-            case "kin" -> "rw";
-            case "kir" -> "ky";
-            case "kom" -> "kv";
-            case "kon" -> "kg";
-            case "kor" -> "ko";
-            case "kua" -> "kj";
-            case "kur" -> "ku";
-            case "lao" -> "lo";
-            case "lat" -> "la";
-            case "lav" -> "lv";
-            case "lim" -> "li";
-            case "lin" -> "ln";
-            case "lit" -> "lt";
-            case "ltz" -> "lb";
-            case "lub" -> "lu";
-            case "lug" -> "lg";
-            case "mah" -> "mh";
-            case "mal" -> "ml";
-            case "mar" -> "mr";
-            case "mkd" -> "mk";
-            case "mlg" -> "mg";
-            case "mlt" -> "mt";
-            case "mon" -> "mn";
-            case "mri" -> "mi";
-            case "msa" -> "ms";
-            case "mya" -> "my";
-            case "nau" -> "na";
-            case "nav" -> "nv";
-            case "nbl" -> "nr";
-            case "nde" -> "nd";
-            case "ndo" -> "ng";
-            case "nep" -> "ne";
-            case "nld" -> "nl";
-            case "nno" -> "nn";
-            case "nob" -> "nb";
-            case "nor" -> "no";
-            case "nya" -> "ny";
-            case "oci" -> "oc";
-            case "oji" -> "oj";
-            case "ori" -> "or";
-            case "orm" -> "om";
-            case "oss" -> "os";
-            case "pan" -> "pa";
-            case "pli" -> "pi";
-            case "pol" -> "pl";
-            case "por" -> "pt";
-            case "pus" -> "ps";
-            case "que" -> "qu";
-            case "roh" -> "rm";
-            case "ron", "mo" -> "ro";
-            case "run" -> "rn";
-            case "rus" -> "ru";
-            case "sag" -> "sg";
-            case "san" -> "sa";
-            case "sin" -> "si";
-            case "slk" -> "sk";
-            case "slv" -> "sl";
-            case "sme" -> "se";
-            case "smo" -> "sm";
-            case "sna" -> "sn";
-            case "snd" -> "sd";
-            case "som" -> "so";
-            case "sot" -> "st";
-            case "spa" -> "es";
-            case "sqi" -> "sq";
-            case "srd" -> "sc";
-            case "ssw" -> "ss";
-            case "sun" -> "su";
-            case "swa" -> "sw";
-            case "swe" -> "sv";
-            case "tah" -> "ty";
-            case "tam" -> "ta";
-            case "tat" -> "tt";
-            case "tel" -> "te";
-            case "tgk" -> "tg";
-            case "tgl" -> "tl";
-            case "tha" -> "th";
-            case "tir" -> "ti";
-            case "ton" -> "to";
-            case "tsn" -> "tn";
-            case "tso" -> "ts";
-            case "tuk" -> "tk";
-            case "tur" -> "tr";
-            case "twi" -> "tw";
-            case "uig" -> "ug";
-            case "ukr" -> "uk";
-            case "urd" -> "ur";
-            case "uzb" -> "uz";
-            case "ven" -> "ve";
-            case "vie" -> "vi";
-            case "vol" -> "vo";
-            case "wln" -> "wa";
-            case "wol" -> "wo";
-            case "xho" -> "xh";
-            case "yid" -> "yi";
-            case "yor" -> "yo";
-            case "zha" -> "za";
-            case "zho", "cmn" -> "zh";
-            case "zul" -> "zu";
-            case "tl" -> "fil";
-            default -> value;
-        };
+        return LANGUAGES.getOrDefault(value, value);
     }
 
     static String region(String region, String language, String script) {
         // The former Soviet Union and the Neutral Zone have context-dependent replacements.
         if (region.equals("SU") || region.equals("810")) {
-            return switch (language) {
-                case "hy" -> "AM";
-                case "ka" -> "GE";
-                case "az" -> "AZ";
-                case "be" -> "BY";
-                case "et" -> "EE";
-                case "lv" -> "LV";
-                case "lt" -> "LT";
-                case "tk" -> "TM";
-                case "uk" -> "UA";
-                case "uz" -> "UZ";
-                case "kk" -> "KZ";
-                case "ky" -> "KG";
-                case "tg" -> "TJ";
-                case "mn" -> "MN";
-                default -> regionForScript(script, "RU");
-            };
+            String replacement = SOVIET_UNION_REGIONS.get(language);
+            return replacement != null ? replacement : regionForScript(script, "RU");
         }
         if (region.equals("NT")) {
             return language.equals("az") ? "SA" : regionForScript(script, "SA");
         }
-        return switch (region) {
-            case "DD" -> "DE";
-            case "YD" -> "YE";
-            case "AN", "530", "532" -> "CW";
-            case "BU" -> "MM";
-            case "CS", "YU", "890" -> "RS";
-            case "TP" -> "TL";
-            case "ZR" -> "CD";
-            case "200" -> "CZ";
-            case "536" -> "SA";
-            case "582" -> "FM";
-            case "736" -> "SD";
-            case "554" -> "NZ";
-            default -> region;
-        };
+        return REGIONS.getOrDefault(region, region);
     }
 
     private static String regionForScript(String script, String fallback) {
@@ -278,34 +310,31 @@ final class IntlLocaleAliases {
         };
     }
 
+    /**
+     * Parse a replacement table: each line lists the values it replaces, then their replacement.
+     *
+     * @param lines
+     *            the table
+     * @return the replacement of each value
+     */
+    private static Map<String, String> table(String lines) {
+        Map<String, String> table = new HashMap<>();
+        for (String line : lines.split("\n")) {
+            String[] words = line.trim().split(" +");
+            for (int index = 0; index < words.length - 1; index++) {
+                table.put(words[index], words[words.length - 1]);
+            }
+        }
+        return Map.copyOf(table);
+    }
+
     static String unicodeValue(String key, String value) {
         return switch (key) {
             case "ca" -> calendar(value);
-            case "ks" -> switch (value) {
-                case "primary" -> "level1";
-                case "secondary" -> "level2";
-                case "tertiary" -> "level3";
-                case "quaternary" -> "level4";
-                case "identical" -> "level5";
-                default -> value;
-            };
+            case "ks" -> STRENGTHS.getOrDefault(value, value);
             case "ms" -> value.equals("imperial") ? "uksystem" : value;
-            case "sd", "rg" -> switch (value) {
-                case "no23" -> "no50";
-                case "cn11" -> "cnbj";
-                case "cz10a" -> "cz110";
-                case "fra", "frg" -> "frges";
-                case "lud" -> "lucl";
-                default -> value;
-            };
-            case "tz" -> switch (value) {
-                case "cnckg" -> "cnsha";
-                case "eire" -> "iedub";
-                case "est" -> "papty";
-                case "gmt0" -> "gmt";
-                case "uct", "zulu" -> "utc";
-                default -> value;
-            };
+            case "sd", "rg" -> SUBDIVISIONS.getOrDefault(value, value);
+            case "tz" -> TIME_ZONES.getOrDefault(value, value);
             case "kb", "kc", "kh", "kk", "kn" -> value.equals("yes") || value.equals("true") ? "" : value;
             default -> value;
         };

@@ -24,7 +24,8 @@ public final class StringReplacement {
 
     /**
      * Append a capture to a substitution, refusing to pass the string length limit. "$1" repeated in a replacement
-     * multiplies a capture's length: GetSubstitution used to build such a string until the JVM ran out of memory.
+     * multiplies a capture's length: without the limit GetSubstitution would build such a string until the JVM ran out
+     * of memory.
      *
      * @return false with a pending RangeError when the result would be too long
      */

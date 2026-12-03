@@ -17,20 +17,26 @@
 package com.caoccao.qjs4j.core;
 
 import java.math.BigInteger;
+import java.util.Objects;
 
 /**
  * Represents a JavaScript BigInt value. Uses Java's BigInteger for implementation.
  */
-public record JSBigInt(BigInteger value) implements JSValue {
-
+public final class JSBigInt extends JSValue {
     public static final String NAME = "BigInt";
 
-    public JSBigInt(String value) {
-        this(new BigInteger(value));
+    private final BigInteger value;
+
+    public JSBigInt(BigInteger value) {
+        this.value = value;
     }
 
     public JSBigInt(long value) {
         this(BigInteger.valueOf(value));
+    }
+
+    public JSBigInt(String value) {
+        this(new BigInteger(value));
     }
 
     // Arithmetic operations
@@ -45,6 +51,16 @@ public record JSBigInt(BigInteger value) implements JSValue {
 
     public JSBigInt divide(JSBigInt other) {
         return new JSBigInt(value.divide(other.value));
+    }
+
+    @Override
+    public boolean equals(Object object) {
+        return object instanceof JSBigInt other && Objects.equals(value, other.value);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(value);
     }
 
     public JSBigInt multiply(JSBigInt other) {
@@ -92,6 +108,10 @@ public record JSBigInt(BigInteger value) implements JSValue {
     @Override
     public JSValueType type() {
         return JSValueType.BIGINT;
+    }
+
+    public BigInteger value() {
+        return value;
     }
 
     public JSBigInt xor(JSBigInt other) {

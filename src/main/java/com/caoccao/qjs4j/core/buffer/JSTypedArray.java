@@ -65,7 +65,8 @@ public sealed abstract class JSTypedArray extends JSObject
 
         // Validate and normalize byteOffset
         if (byteOffset < 0 || byteOffset % bytesPerElement != 0) {
-            throw new JSRangeErrorException("TypedArray byteOffset must be aligned");
+            throw new JSRangeErrorException(
+                    "start offset of " + kind.name + " should be a multiple of " + bytesPerElement);
         }
         if (byteOffset > buffer.getByteLength()) {
             throw new JSRangeErrorException("TypedArray byteOffset out of range");
@@ -79,7 +80,8 @@ public sealed abstract class JSTypedArray extends JSObject
             this.trackRab = resizable;
             long remainingBytes = buffer.getByteLength() - byteOffset;
             if (!resizable && remainingBytes % bytesPerElement != 0) {
-                throw new JSRangeErrorException("Buffer byte length must be a multiple of element size");
+                throw new JSRangeErrorException(
+                        "byte length of " + kind.name + " should be a multiple of " + bytesPerElement);
             }
             this.length = remainingBytes / bytesPerElement;
             this.byteLength = remainingBytes;
@@ -715,13 +717,15 @@ public sealed abstract class JSTypedArray extends JSObject
      * ES2024 InitializeTypedArrayFromArrayBuffer steps 2-3: Resolve byteOffset via ToIndex, then check alignment before
      * ToIndex(length). Returns the validated byteOffset, or -1 if a pending exception was set.
      */
-    protected static long resolveAndValidateByteOffset(JSContext context, JSValue value, int bytesPerElement) {
+    protected static long resolveAndValidateByteOffset(JSContext context, JSValue value, int bytesPerElement,
+            String typedArrayName) {
         long byteOffset = toTypedArrayByteOffset(context, value);
         if (context.hasPendingException()) {
             return -1;
         }
         if (bytesPerElement > 1 && byteOffset % bytesPerElement != 0) {
-            context.throwRangeError("start offset of TypedArray should be a multiple of " + bytesPerElement);
+            context.throwRangeError(
+                    "start offset of " + typedArrayName + " should be a multiple of " + bytesPerElement);
             return -1;
         }
         return byteOffset;
@@ -787,7 +791,13 @@ public sealed abstract class JSTypedArray extends JSObject
     }
 
     protected static long toTypedArrayIndex(JSContext context, JSValue value, int bytesPerElement) {
-        return toTypedArrayLength(JSTypeConversions.toIndex(context, value), bytesPerElement);
+        long length;
+        try {
+            length = JSTypeConversions.toIndex(context, value);
+        } catch (JSRangeErrorException notAnIndex) {
+            throw new JSRangeErrorException("Invalid typed array length: " + JSCall.describeValue(value));
+        }
+        return toTypedArrayLength(length, bytesPerElement);
     }
 
     /**
@@ -849,9 +859,4 @@ public sealed abstract class JSTypedArray extends JSObject
         return length;
     }
 
-    protected static void validateTypedArrayBufferNotDetached(IJSArrayBuffer buffer) {
-        if (buffer.isDetached()) {
-            throw new JSTypeErrorException("ArrayBuffer is detached");
-        }
-    }
 }

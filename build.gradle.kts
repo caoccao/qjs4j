@@ -120,9 +120,9 @@ spotless {
 }
 
 // The JDK that runs the tests. Defaults to the compilation toolchain; the CI matrix overrides it
-// with -PtestJavaVersion so each cell actually exercises the engine on that JDK. Pinning both to 17
-// meant the "JDK 21" matrix cell only proved that Gradle could be launched by 21 — the engine still
-// compiled and ran on 17 in both cells.
+// with -PtestJavaVersion so each cell exercises the engine on that JDK. Were both pinned to 17, the
+// "JDK 21" matrix cell would only prove that Gradle can be launched by 21 — the engine would compile
+// and run on 17 in both cells.
 val testJavaVersion = (findProperty("testJavaVersion") as String? ?: Config.Versions.JAVA_VERSION).toInt()
 
 java {
@@ -212,10 +212,10 @@ tasks.register<Test>("performanceTest") {
     // the engine, so this is what the task wants regardless.
     //
     // Setting it here is not by itself enough: the `withType<Test>` block below is configured
-    // second and its assignment wins, which is how a task documented as single-forked started
-    // twelve executors and measured the first benchmark iterations while the Octane workload had
-    // the same machine. That block now leaves this task's value alone, so this is the only place
-    // the number is decided and the outcome no longer depends on configuration order.
+    // second, and were its assignment applied to this task it would win, starting twelve executors
+    // that measure the first benchmark iterations while the Octane workload has the same machine.
+    // That block leaves this task's value alone, so this is the only place the number is decided
+    // and the outcome does not depend on configuration order.
     maxParallelForks = 1
     // No coverage agent. JaCoCo attaches to every Test task, and this one launches JMH, so the
     // benchmark ran instrumented — which is not an equal handicap for both sides of the
@@ -319,10 +319,10 @@ val test262AllowAnyRevision = providers.gradleProperty("test262AllowAnyRevision"
 
 // What a revision has to look like for the pin to mean anything: a full SHA-1 or SHA-256 object
 // name. Not a prefix — an abbreviation is not what the runner compares against, and not the empty
-// string a missing, empty or comment-only file produces. That empty string used to reach the runner
-// as "nothing is pinned", which the runner read as "nothing to enforce": the one file that defines
-// what reproducible means here could disable the guard by going missing. Both ends now refuse, and
-// -Ptest262AllowAnyRevision=true remains the single explicit way to run without a pin.
+// string a missing, empty or comment-only file produces. Were that empty string to reach the runner
+// as "nothing is pinned", the one file that defines what reproducible means here could disable the
+// guard by going missing, so both this script and the runner refuse it, and
+// -Ptest262AllowAnyRevision=true is the single explicit way to run without a pin.
 val test262RevisionPattern = Regex("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
 
 // Register one Test262 selection.
@@ -418,14 +418,11 @@ val packageCoverageFloors = mapOf(
 // individually covered, so none can quietly become dead-but-shipped code again.
 val criticalClassLineFloors = mapOf(
     "com/caoccao/qjs4j/core/JSRuntime" to "0.95",
-    // 0.95, above the 0.90 this used to be. It was briefly lowered to 0.85 for margin, on a guess
-    // that a run reporting fewer covered lines than every other run had lost exec data — which
-    // lowering an assertion does nothing about, while it does let three covered lines quietly stop
-    // being covered. The three that were missing were the rollback around registering a
-    // reservation, unreachable from the public API because nothing in the class can throw between
-    // the charge and the handle; they now have a test that injects a registry that can, and the
-    // class is fully covered. Stricter than it was, with more room. No covered-line count is quoted
-    // here on purpose: the last one went stale on the very commit that added the test.
+    // The class is fully covered, including the rollback around registering a reservation, which the
+    // public API cannot reach because nothing in the class can throw between the charge and the
+    // handle: a test injects a registry that can. A run that reports fewer covered lines has lost
+    // coverage, not exec data, and lowering the floor would let covered lines quietly stop being
+    // covered. No covered-line count is quoted here: it would go stale with the next test.
     "com/caoccao/qjs4j/core/JSMemoryAccounting" to "0.95",
     "com/caoccao/qjs4j/core/JSWeakEntryTable" to "0.85",
     "com/caoccao/qjs4j/exceptions/JSException" to "0.95",

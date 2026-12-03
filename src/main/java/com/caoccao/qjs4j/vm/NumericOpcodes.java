@@ -56,24 +56,24 @@ final class NumericOpcodes {
         }
     }
 
-    static void bitwise(Opcode op, StackFrame executionContext) {
-        JSValue left = executionContext.peek(1);
-        JSValue right = executionContext.peek(0);
+    static void bitwise(Opcode op, StackFrame frame) {
+        JSValue left = frame.peek(1);
+        JSValue right = frame.peek(0);
         if (left instanceof JSNumber a && right instanceof JSNumber b) {
             int result = bitwiseInt(op, JSTypeConversions.toInt32(a.value()), JSTypeConversions.toInt32(b.value()));
-            executionContext.set(1, JSNumber.of(result));
-            executionContext.sp--;
+            frame.set(1, JSNumber.of(result));
+            frame.sp--;
         } else {
-            VirtualMachine vm = executionContext.virtualMachine;
+            VirtualMachine vm = frame.virtualMachine;
             CallStack stack = vm.valueStack;
-            stack.stackTop = executionContext.sp;
+            stack.stackTop = frame.sp;
             stack.pop();
             stack.pop();
             VirtualMachine.NumericPair pair;
             try {
                 pair = vm.numericPair(left, right);
             } catch (JSVirtualMachineException e) {
-                captureVmExceptionAsPending(executionContext, e);
+                captureVmExceptionAsPending(frame, e);
                 pair = null;
             }
             if (pair == null || vm.pendingException != null) {
@@ -91,9 +91,9 @@ final class NumericOpcodes {
                 stack.push(JSNumber.of(bitwiseInt(op, JSTypeConversions.toInt32(vm.context, pair.left()),
                         JSTypeConversions.toInt32(vm.context, pair.right()))));
             }
-            executionContext.sp = stack.stackTop;
+            frame.sp = stack.stackTop;
         }
-        executionContext.advance(op);
+        frame.advance(op);
     }
 
     private static int bitwiseInt(Opcode op, int left, int right) {
@@ -105,42 +105,42 @@ final class NumericOpcodes {
         };
     }
 
-    private static void captureJavaScriptException(StackFrame ctx, JSException exception) {
+    private static void captureJavaScriptException(StackFrame frame, JSException exception) {
         JSValue error = exception.getErrorValue();
         if (error == null) {
             String message = exception.getMessage();
-            error = ctx.virtualMachine.context.throwError("Error", message == null ? "Unhandled exception" : message);
+            error = frame.virtualMachine.context.throwError("Error", message == null ? "Unhandled exception" : message);
         }
-        ctx.setErrorAsPending(error);
+        frame.setErrorAsPending(error);
     }
 
-    private static void captureVmExceptionAsPending(StackFrame executionContext, JSVirtualMachineException e) {
+    private static void captureVmExceptionAsPending(StackFrame frame, JSVirtualMachineException e) {
         JSValue errorValue = e.getJsValue() != null ? e.getJsValue() : e.getJsError();
         if (errorValue != null) {
-            executionContext.virtualMachine.pendingException = errorValue;
+            frame.virtualMachine.pendingException = errorValue;
         } else {
-            executionContext.setErrorAsPending(executionContext.virtualMachine.context
-                    .throwError(e.getMessage() != null ? e.getMessage() : "Unknown error"));
+            frame.setErrorAsPending(
+                    frame.virtualMachine.context.throwError(e.getMessage() != null ? e.getMessage() : "Unknown error"));
         }
     }
 
-    private static void compareRelational(Opcode op, StackFrame ctx, boolean reverse, boolean inclusive) {
-        JSStackValue[] stack = ctx.stack();
-        int sp = ctx.sp;
+    private static void compareRelational(Opcode op, StackFrame frame, boolean reverse, boolean inclusive) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         if (stack[sp - 2] instanceof JSNumber left && stack[sp - 1] instanceof JSNumber right) {
             double x = reverse ? right.value() : left.value();
             double y = reverse ? left.value() : right.value();
             stack[sp - 2] = JSBoolean.valueOf(inclusive ? x >= y : x < y);
-            ctx.sp = sp - 1;
+            frame.sp = sp - 1;
         } else {
-            compareRelationalOperands(ctx, reverse, inclusive);
+            compareRelationalOperands(frame, reverse, inclusive);
         }
-        ctx.advance(op);
+        frame.advance(op);
     }
 
-    private static void compareRelationalOperands(StackFrame executionContext, boolean reverse, boolean negate) {
-        VirtualMachine vm = executionContext.virtualMachine;
-        CallStack operandStack = executionContext.beginStackOpcode();
+    private static void compareRelationalOperands(StackFrame frame, boolean reverse, boolean negate) {
+        VirtualMachine vm = frame.virtualMachine;
+        CallStack operandStack = frame.beginStackOpcode();
         JSValue right = operandStack.pop();
         JSValue left = operandStack.pop();
         try {
@@ -158,7 +158,7 @@ final class NumericOpcodes {
             vm.captureVMException(e);
             operandStack.push(JSUndefined.INSTANCE);
         }
-        executionContext.sp = operandStack.stackTop;
+        frame.sp = operandStack.stackTop;
     }
 
     private static JSNumber divideOrRemainder(Opcode op, JSNumber dividend, JSNumber divisor) {
@@ -177,165 +177,165 @@ final class NumericOpcodes {
         return JSNumber.of(x % y);
     }
 
-    static void handleAbstractEquality(Opcode op, StackFrame executionContext) {
-        int sp = executionContext.sp;
-        JSStackValue[] stack = executionContext.stack();
+    static void handleAbstractEquality(Opcode op, StackFrame frame) {
+        int sp = frame.sp;
+        JSStackValue[] stack = frame.stack();
         if (stack[sp - 2] instanceof JSNumber x && stack[sp - 1] instanceof JSNumber y
-                && !executionContext.virtualMachine.context.hasPendingException()) {
+                && !frame.virtualMachine.context.hasPendingException()) {
             boolean equal = x.value() == y.value();
             stack[sp - 2] = JSBoolean.valueOf(op == Opcode.EQ ? equal : !equal);
-            executionContext.sp = sp - 1;
-            executionContext.advance(op);
+            frame.sp = sp - 1;
+            frame.advance(op);
             return;
         }
 
-        executionContext.beginStackOpcode();
-        JSValue right = executionContext.virtualMachine.valueStack.pop();
-        JSValue left = executionContext.virtualMachine.valueStack.pop();
-        boolean result = JSTypeConversions.abstractEquals(executionContext.virtualMachine.context, left, right);
-        if (executionContext.capturePendingException()) {
-            executionContext.sp = executionContext.virtualMachine.valueStack.stackTop;
+        frame.beginStackOpcode();
+        JSValue right = frame.virtualMachine.valueStack.pop();
+        JSValue left = frame.virtualMachine.valueStack.pop();
+        boolean result = JSTypeConversions.abstractEquals(frame.virtualMachine.context, left, right);
+        if (frame.capturePendingException()) {
+            frame.sp = frame.virtualMachine.valueStack.stackTop;
             return;
         }
-        executionContext.virtualMachine.valueStack.push(JSBoolean.valueOf(op == Opcode.EQ ? result : !result));
-        executionContext.finishStackOpcode(op);
+        frame.virtualMachine.valueStack.push(JSBoolean.valueOf(op == Opcode.EQ ? result : !result));
+        frame.finishStackOpcode(op);
     }
 
-    static void handleAdd(Opcode op, StackFrame executionContext) {
-        int sp = executionContext.sp;
-        JSValue rightValue = executionContext.peek(0);
-        JSValue leftValue = executionContext.peek(1);
+    static void handleAdd(Opcode op, StackFrame frame) {
+        int sp = frame.sp;
+        JSValue rightValue = frame.peek(0);
+        JSValue leftValue = frame.peek(1);
         if (leftValue instanceof JSNumber leftNumber && rightValue instanceof JSNumber rightNumber) {
-            executionContext.set(1, JSNumber.of(leftNumber.value() + rightNumber.value()));
-            executionContext.sp--;
+            frame.set(1, JSNumber.of(leftNumber.value() + rightNumber.value()));
+            frame.sp--;
         } else {
-            executionContext.virtualMachine.valueStack.stackTop = sp;
-            JSValue right = executionContext.virtualMachine.valueStack.pop();
-            JSValue left = executionContext.virtualMachine.valueStack.pop();
+            frame.virtualMachine.valueStack.stackTop = sp;
+            JSValue right = frame.virtualMachine.valueStack.pop();
+            JSValue left = frame.virtualMachine.valueStack.pop();
             try {
-                executionContext.virtualMachine.valueStack.push(executionContext.virtualMachine.addValues(left, right));
-                if (executionContext.capturePendingException()) {
-                    executionContext.virtualMachine.valueStack.pop();
-                    executionContext.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
+                frame.virtualMachine.valueStack.push(frame.virtualMachine.addValues(left, right));
+                if (frame.capturePendingException()) {
+                    frame.virtualMachine.valueStack.pop();
+                    frame.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
                 }
             } catch (JSVirtualMachineException e) {
-                executionContext.virtualMachine.captureVMException(e);
-                executionContext.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
+                frame.virtualMachine.captureVMException(e);
+                frame.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
             } catch (JSException e) {
-                captureJavaScriptException(executionContext, e);
-                executionContext.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
+                captureJavaScriptException(frame, e);
+                frame.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
             } catch (JSErrorException e) {
-                executionContext.setErrorAsPending(executionContext.virtualMachine.context.throwError(e));
-                executionContext.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
+                frame.setErrorAsPending(frame.virtualMachine.context.throwError(e));
+                frame.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
             }
-            executionContext.sp = executionContext.virtualMachine.valueStack.stackTop;
+            frame.sp = frame.virtualMachine.valueStack.stackTop;
         }
-        executionContext.advance(op);
+        frame.advance(op);
     }
 
-    static void handleAddLoc(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int localIndex = executionContext.instructions[pc + 1] & 0xFF;
-        JSValue rightValue = executionContext.pop();
-        JSValue leftValue = executionContext.locals[localIndex];
+    static void handleAddLoc(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int localIndex = frame.instructions[pc + 1] & 0xFF;
+        JSValue rightValue = frame.pop();
+        JSValue leftValue = frame.locals[localIndex];
         try {
-            executionContext.locals[localIndex] = executionContext.virtualMachine.addValues(leftValue, rightValue);
-            executionContext.capturePendingException();
+            frame.locals[localIndex] = frame.virtualMachine.addValues(leftValue, rightValue);
+            frame.capturePendingException();
         } catch (JSVirtualMachineException e) {
-            executionContext.virtualMachine.captureVMException(e);
+            frame.virtualMachine.captureVMException(e);
         } catch (JSException e) {
-            captureJavaScriptException(executionContext, e);
+            captureJavaScriptException(frame, e);
         } catch (JSErrorException e) {
-            executionContext.setErrorAsPending(executionContext.virtualMachine.context.throwError(e));
+            frame.setErrorAsPending(frame.virtualMachine.context.throwError(e));
         }
-        executionContext.pc = pc + op.getSize();
+        frame.pc = pc + op.getSize();
     }
 
-    static void handleDec(Opcode op, StackFrame executionContext) {
-        incrementTop(op, executionContext, -1);
+    static void handleDec(Opcode op, StackFrame frame) {
+        incrementTop(op, frame, -1);
     }
 
-    static void handleDecLoc(Opcode op, StackFrame executionContext) {
-        incrementLocal(op, executionContext, -1);
+    static void handleDecLoc(Opcode op, StackFrame frame) {
+        incrementLocal(op, frame, -1);
     }
 
-    static void handleDivisionOrRemainder(Opcode op, StackFrame executionContext) {
-        int sp = executionContext.sp;
-        JSStackValue[] stack = executionContext.stack();
+    static void handleDivisionOrRemainder(Opcode op, StackFrame frame) {
+        int sp = frame.sp;
+        JSStackValue[] stack = frame.stack();
         if (stack[sp - 2] instanceof JSNumber dividend && stack[sp - 1] instanceof JSNumber divisor
-                && executionContext.virtualMachine.pendingException == null
-                && !executionContext.virtualMachine.context.hasPendingException()) {
+                && frame.virtualMachine.pendingException == null
+                && !frame.virtualMachine.context.hasPendingException()) {
             stack[sp - 2] = divideOrRemainder(op, dividend, divisor);
-            executionContext.sp = sp - 1;
-            executionContext.advance(op);
+            frame.sp = sp - 1;
+            frame.advance(op);
             return;
         }
 
-        handleNumericOperands(op, executionContext);
+        handleNumericOperands(op, frame);
     }
 
-    static void handleGt(Opcode op, StackFrame executionContext) {
-        compareRelational(op, executionContext, true, false);
+    static void handleGt(Opcode op, StackFrame frame) {
+        compareRelational(op, frame, true, false);
     }
 
-    static void handleGte(Opcode op, StackFrame executionContext) {
-        compareRelational(op, executionContext, false, true);
+    static void handleGte(Opcode op, StackFrame frame) {
+        compareRelational(op, frame, false, true);
     }
 
-    static void handleInc(Opcode op, StackFrame executionContext) {
-        incrementTop(op, executionContext, 1);
+    static void handleInc(Opcode op, StackFrame frame) {
+        incrementTop(op, frame, 1);
     }
 
-    static void handleIncLoc(Opcode op, StackFrame executionContext) {
-        incrementLocal(op, executionContext, 1);
+    static void handleIncLoc(Opcode op, StackFrame frame) {
+        incrementLocal(op, frame, 1);
     }
 
-    static void handleLt(Opcode op, StackFrame executionContext) {
-        compareRelational(op, executionContext, false, false);
+    static void handleLt(Opcode op, StackFrame frame) {
+        compareRelational(op, frame, false, false);
     }
 
-    static void handleLte(Opcode op, StackFrame executionContext) {
-        compareRelational(op, executionContext, true, true);
+    static void handleLte(Opcode op, StackFrame frame) {
+        compareRelational(op, frame, true, true);
     }
 
-    static void handleNeg(Opcode op, StackFrame executionContext) {
-        CallStack operandStack = executionContext.beginStackOpcode();
+    static void handleNeg(Opcode op, StackFrame frame) {
+        CallStack operandStack = frame.beginStackOpcode();
         JSValue operand = operandStack.pop();
-        JSValue numeric = executionContext.virtualMachine.toNumericValue(operand);
+        JSValue numeric = frame.virtualMachine.toNumericValue(operand);
         if (numeric instanceof JSBigInt bigInt) {
             operandStack.push(new JSBigInt(bigInt.value().negate()));
         } else {
             operandStack.push(JSNumber.of(-((JSNumber) numeric).value()));
         }
-        executionContext.finishStackOpcode(op);
+        frame.finishStackOpcode(op);
     }
 
-    static void handleNot(Opcode op, StackFrame executionContext) {
-        CallStack operandStack = executionContext.beginStackOpcode();
+    static void handleNot(Opcode op, StackFrame frame) {
+        CallStack operandStack = frame.beginStackOpcode();
         JSValue operand = operandStack.pop();
         JSValue numeric;
         try {
-            numeric = executionContext.virtualMachine.toNumericValue(operand);
+            numeric = frame.virtualMachine.toNumericValue(operand);
         } catch (JSVirtualMachineException e) {
-            captureVmExceptionAsPending(executionContext, e);
+            captureVmExceptionAsPending(frame, e);
             numeric = null;
         }
         if (numeric == null) {
             operandStack.push(JSUndefined.INSTANCE);
-        } else if (executionContext.virtualMachine.pendingException != null) {
+        } else if (frame.virtualMachine.pendingException != null) {
             operandStack.push(JSUndefined.INSTANCE);
         } else if (numeric instanceof JSBigInt bigInt) {
             operandStack.push(new JSBigInt(bigInt.value().not()));
         } else {
-            int result = ~JSTypeConversions.toInt32(executionContext.virtualMachine.context, numeric);
+            int result = ~JSTypeConversions.toInt32(frame.virtualMachine.context, numeric);
             operandStack.push(JSNumber.of(result));
         }
-        executionContext.finishStackOpcode(op);
+        frame.finishStackOpcode(op);
     }
 
-    static void handleNumericOperands(Opcode op, StackFrame executionContext) {
-        VirtualMachine vm = executionContext.virtualMachine;
-        executionContext.beginStackOpcode();
+    static void handleNumericOperands(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        frame.beginStackOpcode();
         JSValue right = vm.valueStack.pop();
         JSValue left = vm.valueStack.pop();
         VirtualMachine.NumericPair pair = vm.numericPair(left, right);
@@ -357,42 +357,42 @@ final class NumericOpcodes {
             }
         }
         vm.valueStack.push(result);
-        executionContext.finishStackOpcode(op);
+        frame.finishStackOpcode(op);
     }
 
-    static void handlePlus(Opcode op, StackFrame executionContext) {
-        CallStack operandStack = executionContext.beginStackOpcode();
+    static void handlePlus(Opcode op, StackFrame frame) {
+        CallStack operandStack = frame.beginStackOpcode();
         JSValue operand = operandStack.pop();
-        JSNumber result = JSTypeConversions.toNumber(executionContext.virtualMachine.context, operand);
-        executionContext.virtualMachine.capturePendingException();
+        JSNumber result = JSTypeConversions.toNumber(frame.virtualMachine.context, operand);
+        frame.virtualMachine.capturePendingException();
         operandStack.push(result);
-        executionContext.finishStackOpcode(op);
+        frame.finishStackOpcode(op);
     }
 
-    static void handlePostDec(Opcode op, StackFrame executionContext) {
-        postIncrement(op, executionContext, -1);
+    static void handlePostDec(Opcode op, StackFrame frame) {
+        postIncrement(op, frame, -1);
     }
 
-    static void handlePostInc(Opcode op, StackFrame executionContext) {
-        postIncrement(op, executionContext, 1);
+    static void handlePostInc(Opcode op, StackFrame frame) {
+        postIncrement(op, frame, 1);
     }
 
-    static void handleSar(Opcode op, StackFrame executionContext) {
-        shiftSigned(op, executionContext, false);
+    static void handleSar(Opcode op, StackFrame frame) {
+        shiftSigned(op, frame, false);
     }
 
-    static void handleShl(Opcode op, StackFrame executionContext) {
-        shiftSigned(op, executionContext, true);
+    static void handleShl(Opcode op, StackFrame frame) {
+        shiftSigned(op, frame, true);
     }
 
-    static void handleShr(Opcode op, StackFrame executionContext) {
-        VirtualMachine vm = executionContext.virtualMachine;
+    static void handleShr(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
         JSStackValue[] stack = vm.valueStack.stack;
-        int sp = executionContext.sp;
+        int sp = frame.sp;
         if (stack[sp - 2] instanceof JSNumber left && stack[sp - 1] instanceof JSNumber right) {
             stack[sp - 2] = unsignedShift(left, right);
-            executionContext.sp = sp - 1;
-            executionContext.advance(op);
+            frame.sp = sp - 1;
+            frame.advance(op);
             return;
         }
 
@@ -406,96 +406,96 @@ final class NumericOpcodes {
         JSValue result = JSUndefined.INSTANCE;
         if (vm.pendingException == null) {
             if (leftNumeric instanceof JSBigInt || rightNumeric instanceof JSBigInt) {
-                executionContext.raiseTypeError("BigInts do not support >>>");
+                frame.raiseTypeError("BigInts do not support >>>");
             } else if (leftNumeric instanceof JSNumber x && rightNumeric instanceof JSNumber y) {
                 result = unsignedShift(x, y);
             }
         }
         vm.valueStack.push(result);
-        executionContext.finishStackOpcode(op);
+        frame.finishStackOpcode(op);
     }
 
-    static void handleStrictEquality(Opcode op, StackFrame executionContext) {
-        CallStack operandStack = executionContext.beginStackOpcode();
+    static void handleStrictEquality(Opcode op, StackFrame frame) {
+        CallStack operandStack = frame.beginStackOpcode();
         JSValue right = operandStack.pop();
         JSValue left = operandStack.pop();
         boolean result = JSTypeConversions.strictEquals(left, right);
         operandStack.push(JSBoolean.valueOf(op == Opcode.STRICT_EQ ? result : !result));
-        executionContext.finishStackOpcode(op);
+        frame.finishStackOpcode(op);
     }
 
-    private static void incrementLocal(Opcode op, StackFrame executionContext, int delta) {
-        int pc = executionContext.pc;
-        int localIndex = executionContext.instructions[pc + 1] & 0xFF;
-        JSValue localValue = executionContext.locals[localIndex];
-        executionContext.locals[localIndex] = executionContext.virtualMachine.incrementValue(localValue, delta);
-        executionContext.pc = pc + op.getSize();
+    private static void incrementLocal(Opcode op, StackFrame frame, int delta) {
+        int pc = frame.pc;
+        int localIndex = frame.instructions[pc + 1] & 0xFF;
+        JSValue localValue = frame.locals[localIndex];
+        frame.locals[localIndex] = frame.virtualMachine.incrementValue(localValue, delta);
+        frame.pc = pc + op.getSize();
     }
 
-    private static void incrementTop(Opcode op, StackFrame executionContext, int delta) {
-        CallStack operandStack = executionContext.beginStackOpcode();
+    private static void incrementTop(Opcode op, StackFrame frame, int delta) {
+        CallStack operandStack = frame.beginStackOpcode();
         JSValue operand = operandStack.pop();
-        operandStack.push(executionContext.virtualMachine.incrementValue(operand, delta));
-        executionContext.finishStackOpcode(op);
+        operandStack.push(frame.virtualMachine.incrementValue(operand, delta));
+        frame.finishStackOpcode(op);
     }
 
-    static void multiplyOrSubtract(Opcode op, StackFrame executionContext) {
-        JSValue rightValue = executionContext.peek(0);
-        JSValue leftValue = executionContext.peek(1);
+    static void multiplyOrSubtract(Opcode op, StackFrame frame) {
+        JSValue rightValue = frame.peek(0);
+        JSValue leftValue = frame.peek(1);
         if (leftValue instanceof JSNumber leftNumber && rightValue instanceof JSNumber rightNumber) {
-            executionContext.set(1,
+            frame.set(1,
                     JSNumber.of(op == Opcode.MUL
                             ? leftNumber.value() * rightNumber.value()
                             : leftNumber.value() - rightNumber.value()));
-            executionContext.sp--;
-            executionContext.advance(op);
+            frame.sp--;
+            frame.advance(op);
             return;
         }
-        handleNumericOperands(op, executionContext);
+        handleNumericOperands(op, frame);
     }
 
-    private static void postIncrement(Opcode op, StackFrame executionContext, int delta) {
-        if (executionContext.peek(0) instanceof JSNumber number) {
-            executionContext.push(JSNumber.of(number.value() + delta));
-            executionContext.advance(op);
+    private static void postIncrement(Opcode op, StackFrame frame, int delta) {
+        if (frame.peek(0) instanceof JSNumber number) {
+            frame.push(JSNumber.of(number.value() + delta));
+            frame.advance(op);
             return;
         }
-        CallStack operandStack = executionContext.beginStackOpcode();
+        CallStack operandStack = frame.beginStackOpcode();
         JSValue operand = operandStack.pop();
-        JSValue oldValue = executionContext.virtualMachine.toNumericValue(operand);
+        JSValue oldValue = frame.virtualMachine.toNumericValue(operand);
         operandStack.push(oldValue);
-        operandStack.push(executionContext.virtualMachine.incrementNumericValue(oldValue, delta));
-        executionContext.finishStackOpcode(op);
+        operandStack.push(frame.virtualMachine.incrementNumericValue(oldValue, delta));
+        frame.finishStackOpcode(op);
     }
 
-    private static void shiftSigned(Opcode op, StackFrame executionContext, boolean leftShift) {
-        int sp = executionContext.sp;
-        JSValue rightValue = executionContext.peek(0);
-        JSValue leftValue = executionContext.peek(1);
+    private static void shiftSigned(Opcode op, StackFrame frame, boolean leftShift) {
+        int sp = frame.sp;
+        JSValue rightValue = frame.peek(0);
+        JSValue leftValue = frame.peek(1);
         if (leftValue instanceof JSNumber leftNumber && rightValue instanceof JSNumber rightNumber) {
             int leftInt = JSTypeConversions.toInt32(leftNumber.value());
             int rightInt = JSTypeConversions.toInt32(rightNumber.value());
-            executionContext.set(1, JSNumber.of(leftShift ? leftInt << rightInt : leftInt >> rightInt));
-            executionContext.sp--;
+            frame.set(1, JSNumber.of(leftShift ? leftInt << rightInt : leftInt >> rightInt));
+            frame.sp--;
         } else {
-            executionContext.virtualMachine.valueStack.stackTop = sp;
-            JSValue right = executionContext.virtualMachine.valueStack.pop();
-            JSValue left = executionContext.virtualMachine.valueStack.pop();
-            VirtualMachine.NumericPair pair = executionContext.virtualMachine.numericPair(left, right);
+            frame.virtualMachine.valueStack.stackTop = sp;
+            JSValue right = frame.virtualMachine.valueStack.pop();
+            JSValue left = frame.virtualMachine.valueStack.pop();
+            VirtualMachine.NumericPair pair = frame.virtualMachine.numericPair(left, right);
             if (pair == null) {
-                executionContext.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
+                frame.virtualMachine.valueStack.push(JSUndefined.INSTANCE);
             } else if (pair.bigInt()) {
-                executionContext.virtualMachine.valueStack.push(executionContext.virtualMachine
-                        .shiftBigInt((JSBigInt) pair.left(), (JSBigInt) pair.right(), leftShift));
+                frame.virtualMachine.valueStack.push(
+                        frame.virtualMachine.shiftBigInt((JSBigInt) pair.left(), (JSBigInt) pair.right(), leftShift));
             } else {
-                int leftInt = JSTypeConversions.toInt32(executionContext.virtualMachine.context, pair.left());
-                int rightInt = JSTypeConversions.toInt32(executionContext.virtualMachine.context, pair.right());
-                executionContext.virtualMachine.valueStack
+                int leftInt = JSTypeConversions.toInt32(frame.virtualMachine.context, pair.left());
+                int rightInt = JSTypeConversions.toInt32(frame.virtualMachine.context, pair.right());
+                frame.virtualMachine.valueStack
                         .push(JSNumber.of(leftShift ? leftInt << rightInt : leftInt >> rightInt));
             }
-            executionContext.sp = executionContext.virtualMachine.valueStack.stackTop;
+            frame.sp = frame.virtualMachine.valueStack.stackTop;
         }
-        executionContext.advance(op);
+        frame.advance(op);
     }
 
     private static JSNumber unsignedShift(JSNumber left, JSNumber right) {

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -63,7 +64,7 @@ final class BuiltinFunctionList {
         void sortedGetters(Consumer<Builder> define) {
             int first = entries.size();
             define.accept(this);
-            entries.subList(first, entries.size()).sort(java.util.Comparator.comparing(entry -> entry.key.asString()));
+            entries.subList(first, entries.size()).sort(Comparator.comparing(entry -> entry.key.asString()));
         }
     }
 

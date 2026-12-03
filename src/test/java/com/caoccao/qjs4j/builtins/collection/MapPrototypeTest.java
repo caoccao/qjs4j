@@ -73,21 +73,6 @@ public class MapPrototypeTest extends BaseJavetTest {
     }
 
     @Test
-    void testBooleanHashCodes() {
-        JSMap.KeyWrapper trueVal1 = new JSMap.KeyWrapper(JSBoolean.TRUE);
-        JSMap.KeyWrapper trueVal2 = new JSMap.KeyWrapper(JSBoolean.TRUE);
-        JSMap.KeyWrapper falseVal = new JSMap.KeyWrapper(JSBoolean.FALSE);
-
-        // Same booleans should have equal hash codes
-        assertThat(trueVal1.equals(trueVal2)).isTrue();
-        assertThat(trueVal1.hashCode()).isEqualTo(trueVal2.hashCode());
-
-        // Different booleans
-        assertThat(trueVal1.equals(falseVal)).isFalse();
-        assertThat(trueVal1.hashCode()).isNotEqualTo(falseVal.hashCode());
-    }
-
-    @Test
     public void testClear() {
         JSMap map = newStringMap();
 
@@ -375,17 +360,6 @@ public class MapPrototypeTest extends BaseJavetTest {
         assertBooleanWithJavet("var m = new Map(); m.set(0, 'val'); m.delete(-0)");
         assertIntegerWithJavet("var m = new Map(); m.set(0, 'val'); m.delete(-0); m.size");
         assertBooleanWithJavet("var m = new Map(); m.set(-0, 'val'); m.delete(0)");
-    }
-
-    @Test
-    void testDifferentNumbersHaveDifferentHashes() {
-        // Different numbers should (likely) have different hash codes
-        JSMap.KeyWrapper one = new JSMap.KeyWrapper(new JSNumber(1.0));
-        JSMap.KeyWrapper two = new JSMap.KeyWrapper(new JSNumber(2.0));
-
-        assertThat(one.equals(two)).isFalse();
-        // While not strictly required, good hash functions should produce different hashes
-        assertThat(one.hashCode()).isNotEqualTo(two.hashCode());
     }
 
     @Test
@@ -887,18 +861,6 @@ public class MapPrototypeTest extends BaseJavetTest {
     }
 
     @Test
-    void testHashCodeConsistency() {
-        // hashCode() should return the same value when called multiple times
-        JSMap.KeyWrapper key = new JSMap.KeyWrapper(new JSNumber(0.0));
-        int hash1 = key.hashCode();
-        int hash2 = key.hashCode();
-        int hash3 = key.hashCode();
-
-        assertThat(hash1).isEqualTo(hash2);
-        assertThat(hash2).isEqualTo(hash3);
-    }
-
-    @Test
     void testHasNaN() {
         // has with NaN
         assertBooleanWithJavet("var m = new Map(); m.set(NaN, 'val'); m.has(NaN)",
@@ -1003,6 +965,21 @@ public class MapPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testKeysCompareBySameValueZero() {
+        assertStringWithJavet("""
+                var nanWithPayload = new Float64Array(new Uint32Array([1, 0x7ff80000]).buffer)[0];
+                var o = {}, s = Symbol('s');
+                var m = new Map([[NaN, 'nan'], [-0, 'zero'], ['1', 'string'], [1, 'number'], [1n, 'bigint'],
+                  [null, 'null'], [undefined, 'undefined'], [true, 'true'], [o, 'object'], [s, 'symbol']]);
+                [m.get(0 / 0), m.get(nanWithPayload), m.get(0), m.get(-0), Object.is([...m.keys()][1], 0),
+                 m.get('' + 1), m.get(1), m.get(BigInt(1)), m.get(null), m.get(undefined), m.get(true), m.get(false),
+                 m.get(o), m.get({}), m.get(s), m.get(Symbol('s')), m.size].join()""",
+                """
+                        var set = new Set([NaN, 0 / 0, -0, 0, 'a', 'b'.replace('b', 'a'), 1n, BigInt(1), null, undefined, {}, {}]);
+                        [set.size, set.has(-0), Object.is([...set][1], 0), set.has(NaN), set.delete(-0), set.has(0), set.size].join()""");
+    }
+
+    @Test
     void testKeysIsNotValues() {
         // Map.prototype.keys and values are DIFFERENT (unlike Set)
         assertBooleanWithJavet("Map.prototype.keys !== Map.prototype.values");
@@ -1065,6 +1042,25 @@ public class MapPrototypeTest extends BaseJavetTest {
                   result += arr[0] + arr[1];
                 }
                 result""");
+    }
+
+    @Test
+    public void testManyEntriesSurviveGrowthAndDeletion() {
+        assertStringWithJavet("""
+                var m = new Map();
+                for (var i = 0; i < 3000; i++) m.set(i % 3 ? i : 'k' + i, i);
+                for (var i = 0; i < 3000; i += 2) m.delete(i % 3 ? i : 'k' + i);
+                for (var i = 0; i < 3000; i += 7) m.set(i + 0.5, -i);
+                var sum = 0;
+                for (var [k, v] of m) sum += v;
+                [m.size, sum, m.has(1), m.has(2), m.get('k3'), m.get('k6'), m.get(7.5),
+                 [...m.keys()].slice(0, 6).join(), [...m.keys()].slice(-3).join()].join()""", """
+                var s = new Set();
+                for (var i = 0; i < 1000; i++) s.add(i);
+                for (var i = 0; i < 1000; i++) if (i % 10) s.delete(i);
+                s.clear();
+                for (var i = 0; i < 20; i++) s.add(-i);
+                [s.size, [...s].join()].join(' ')""");
     }
 
     @Test
@@ -1256,35 +1252,6 @@ public class MapPrototypeTest extends BaseJavetTest {
     }
 
     @Test
-    void testNaNHashCodeEquality() {
-        // Create KeyWrappers for different NaN representations
-        JSMap.KeyWrapper nan1 = new JSMap.KeyWrapper(new JSNumber(Double.NaN));
-        JSMap.KeyWrapper nan2 = new JSMap.KeyWrapper(new JSNumber(0.0 / 0.0));
-        JSMap.KeyWrapper nan3 = new JSMap.KeyWrapper(new JSNumber(Double.longBitsToDouble(0x7ff8000000000001L)));
-
-        // All NaN values should be equal according to SameValueZero
-        assertThat(nan1.equals(nan2)).isTrue();
-        assertThat(nan2.equals(nan3)).isTrue();
-
-        // They MUST have the same hashCode
-        assertThat(nan1.hashCode()).isEqualTo(nan2.hashCode());
-        assertThat(nan2.hashCode()).isEqualTo(nan3.hashCode());
-    }
-
-    @Test
-    void testNaNInRealHashSet() {
-        java.util.HashSet<JSMap.KeyWrapper> set = new java.util.HashSet<>();
-
-        JSMap.KeyWrapper nan1 = new JSMap.KeyWrapper(new JSNumber(Double.NaN));
-        JSMap.KeyWrapper nan2 = new JSMap.KeyWrapper(new JSNumber(0.0 / 0.0));
-
-        assertThat(set.add(nan1)).isTrue();
-        assertThat(set.add(nan2)).isFalse(); // Duplicate
-        assertThat(set.size()).isEqualTo(1);
-        assertThat(set.contains(nan2)).isTrue();
-    }
-
-    @Test
     void testNoDelete() {
         // Control test: no deletion
         assertIntegerWithJavet("""
@@ -1295,39 +1262,6 @@ public class MapPrototypeTest extends BaseJavetTest {
                   count++;
                 });
                 count""");
-    }
-
-    @Test
-    void testNullAndUndefinedHashCodes() {
-        JSMap.KeyWrapper null1 = new JSMap.KeyWrapper(JSNull.INSTANCE);
-        JSMap.KeyWrapper null2 = new JSMap.KeyWrapper(JSNull.INSTANCE);
-        JSMap.KeyWrapper undef1 = new JSMap.KeyWrapper(JSUndefined.INSTANCE);
-        JSMap.KeyWrapper undef2 = new JSMap.KeyWrapper(JSUndefined.INSTANCE);
-
-        // All nulls should have same hash code
-        assertThat(null1.hashCode()).isEqualTo(null2.hashCode());
-
-        // All undefineds should have same hash code
-        assertThat(undef1.hashCode()).isEqualTo(undef2.hashCode());
-
-        // Null and undefined should have different hash codes
-        assertThat(null1.hashCode()).isNotEqualTo(undef1.hashCode());
-    }
-
-    @Test
-    void testObjectHashCodesUseIdentity() {
-        JSObject obj1 = new JSObject(context);
-        JSObject obj2 = new JSObject(context);
-        JSMap.KeyWrapper key1 = new JSMap.KeyWrapper(obj1);
-        JSMap.KeyWrapper key2 = new JSMap.KeyWrapper(obj1); // Same object
-        JSMap.KeyWrapper key3 = new JSMap.KeyWrapper(obj2); // Different object
-
-        // Same object reference should have equal keys
-        assertThat(key1.equals(key2)).isTrue();
-        assertThat(key1.hashCode()).isEqualTo(key2.hashCode());
-
-        // Different objects should not be equal (compared by identity)
-        assertThat(key1.equals(key3)).isFalse();
     }
 
     @Test
@@ -1476,20 +1410,6 @@ public class MapPrototypeTest extends BaseJavetTest {
     }
 
     @Test
-    void testStringHashCodes() {
-        JSMap.KeyWrapper str1 = new JSMap.KeyWrapper(new JSString("test"));
-        JSMap.KeyWrapper str2 = new JSMap.KeyWrapper(new JSString("test"));
-        JSMap.KeyWrapper str3 = new JSMap.KeyWrapper(new JSString("other"));
-
-        // Equal strings should have equal hash codes
-        assertThat(str1.equals(str2)).isTrue();
-        assertThat(str1.hashCode()).isEqualTo(str2.hashCode());
-
-        // Different strings
-        assertThat(str1.equals(str3)).isFalse();
-    }
-
-    @Test
     void testSymbolIteratorIsEntries() {
         // Map[Symbol.iterator] should be same as entries
         assertBooleanWithJavet("Map.prototype[Symbol.iterator] === Map.prototype.entries");
@@ -1550,42 +1470,6 @@ public class MapPrototypeTest extends BaseJavetTest {
                   if(k === 2) m.delete(3);
                 });
                 result""");
-    }
-
-    @Test
-    void testZeroHashCodeEquality() {
-        // Create KeyWrappers for +0 and -0
-        JSMap.KeyWrapper plusZero = new JSMap.KeyWrapper(new JSNumber(0.0));
-        JSMap.KeyWrapper minusZero = new JSMap.KeyWrapper(new JSNumber(-0.0));
-
-        // They should be equal according to SameValueZero
-        assertThat(plusZero.equals(minusZero)).isTrue();
-        assertThat(minusZero.equals(plusZero)).isTrue();
-
-        // CRITICAL: They MUST have the same hashCode for HashMap/HashSet to work
-        assertThat(plusZero.hashCode()).isEqualTo(minusZero.hashCode());
-    }
-
-    @Test
-    void testZeroInRealHashSet() {
-        // This is the real-world test: Does it work in an actual HashSet?
-        java.util.HashSet<JSMap.KeyWrapper> set = new java.util.HashSet<>();
-
-        JSMap.KeyWrapper plusZero = new JSMap.KeyWrapper(new JSNumber(0.0));
-        JSMap.KeyWrapper minusZero = new JSMap.KeyWrapper(new JSNumber(-0.0));
-
-        // Add +0
-        assertThat(set.add(plusZero)).isTrue(); // First add succeeds
-
-        // Try to add -0 - should fail because +0 is already present
-        assertThat(set.add(minusZero)).isFalse(); // Should return false (duplicate)
-
-        // Set should have size 1
-        assertThat(set.size()).isEqualTo(1);
-
-        // Set should contain both +0 and -0 (they're the same)
-        assertThat(set.contains(plusZero)).isTrue();
-        assertThat(set.contains(minusZero)).isTrue();
     }
 
     @Test

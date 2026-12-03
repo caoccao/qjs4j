@@ -184,6 +184,13 @@ final class StatementParser extends GrammarProduction {
         if (expression instanceof ObjectExpression objectExpression && containsCoverInitializedName(objectExpression)) {
             throw new JSSyntaxErrorException("Invalid shorthand property initializer");
         }
+        if (expression instanceof Identifier identifier && JSKeyword.AWAIT.equals(identifier.getName())
+                && !tokens.hasNewlineBefore() && !tokens.match(TokenType.SEMICOLON) && !tokens.match(TokenType.RBRACE)
+                && !tokens.match(TokenType.EOF)) {
+            // `await` followed by an operand where it is an identifier: an await expression outside async code.
+            throw new JSSyntaxErrorException(
+                    "await is only valid in async functions and the top level bodies of modules");
+        }
         parserContext.consumeSemicolon();
         return new ExpressionStatement(expression, location);
     }
@@ -446,7 +453,7 @@ final class StatementParser extends GrammarProduction {
         SourceLocation location = tokens.getLocation();
         // Return is only valid inside function bodies.
         if (parserContext.inClassStaticInit || parserContext.functionNesting == 0) {
-            throw new JSSyntaxErrorException("return not in a function");
+            throw new JSSyntaxErrorException("Illegal return statement");
         }
         tokens.expect(TokenType.RETURN);
 

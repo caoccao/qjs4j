@@ -100,7 +100,7 @@ com.caoccao.qjs4j/
 │                            JSRangeErrorException, JSVirtualMachineException, JSErrorException
 ├── regexp/                ← RegExp engine
 ├── unicode/               ← Unicode data and normalization
-├── utils/                 ← AtomTable, DtoaConverter, Float16
+├── utils/                 ← ByteArrayAccess (bytecode operands), DtoaConverter, Float16, StringEscapes, …
 └── cli/                   ← QuickJSInterpreter (main class), REPL
 ```
 
@@ -181,14 +181,14 @@ later one is reached through a package-private accessor on the context rather th
 - **BytecodeCompiler**: AST → bytecode transformation
 - **BytecodeEmitter**: Bytecode generation and jump patching
 - Compiler tracks context (async function, strict mode, loop depth) to emit appropriate opcodes
-- Delegate pattern splits logic: `ExpressionCompiler`, `StatementCompiler`, `FunctionClassCompiler`, `PatternCompiler`, etc.
+- Delegate pattern splits logic: `ExpressionCompiler`, `StatementCompiler`, `FunctionCompiler`, `ClassExpressionCompiler`, `PatternCompiler`, etc.
 
 #### Built-ins (builtins/)
 Each built-in object has a Constructor + Prototype pair (e.g., `ArrayConstructor`/`ArrayPrototype`), following ES2024 specification.
 
 #### Type System
-- **JSValue**: Base class (sealed hierarchy) — `JSPrimitive` (null, undefined, boolean, number, string, symbol, bigint) and `JSObject` (objects, arrays, functions, typed arrays)
-- **JSFunction**: `JSBytecodeFunction` (compiled), `JSNativeFunction` (Java bindings), `JSAsyncFunction` (promise-returning)
+- **JSValue**: Abstract sealed class with eight subclasses, one per language type — `JSUndefined`, `JSNull`, `JSBoolean`, `JSNumber`, `JSString`, `JSSymbol`, `JSBigInt` and `JSObject` (objects, arrays, functions, typed arrays). It and `JSStackValue`, the operand-stack root, are classes rather than interfaces: from JDK 21 on, C2 does not trust a declared interface type, so storing into an interface-typed value array costs a speculative type check that deoptimizes the interpreter loop
+- **JSFunction**: Abstract sealed subclass of `JSObject` — `JSBytecodeFunction` (compiled code, including async functions and generators), `JSNativeFunction` (Java bindings), `JSBoundFunction`
 
 #### Exception Hierarchy
 ```
@@ -268,7 +268,7 @@ When porting QuickJS C code to Java:
 
 1. **Opcode Mapping**: qjs4j opcodes have QuickJS's numbers (`quickjs-opcode.h`); `Opcode.java` defines the same 244, ten of them reserved and never emitted (see `docs/migration/opcode.md`).
 2. **Stack Signatures**: Preserve the stack effect `(nargs, npop, npush)` from QuickJS.
-3. **Type Conversion**: `JSValue*` → `JSValue`, `JSAtom` (int) → `String` or `Atom`, C unions → sealed classes / `instanceof`.
+3. **Type Conversion**: `JSValue*` → `JSValue`, `JSAtom` (int) → `PropertyKey` for property keys, `String` elsewhere, C unions → sealed classes / `instanceof`.
 4. **Error Handling**: C return codes (`-1`) → throw `JSException` or `JSVirtualMachineException`. QuickJS `JS_ThrowXxx()` → set `pendingException` in context.
 5. **Memory Management**: Java GC replaces manual memory. `JS_FreeValue()`/`JS_DupValue()` not needed.
 

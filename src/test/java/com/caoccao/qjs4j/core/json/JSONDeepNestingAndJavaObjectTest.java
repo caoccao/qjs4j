@@ -26,9 +26,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -124,7 +127,7 @@ public class JSONDeepNestingAndJavaObjectTest extends BaseJavetTest {
         JSValue values = context.eval("""
                 [new Date(0), /x\\/y/gi, new Map([[{ k: 1 }, new Set([[1]])]]), 1n, new Date(NaN),
                   function f() {}, Symbol('s'), new Number(5), new String('s')]""");
-        List<Object> list = new java.util.ArrayList<>((List<?>) values.toJavaObject());
+        List<Object> list = new ArrayList<>((List<?>) values.toJavaObject());
         assertThat(list.get(0)).isInstanceOfSatisfying(ZonedDateTime.class,
                 dateTime -> assertThat(dateTime.toInstant().toEpochMilli()).isZero());
         assertThat(list.get(1)).isEqualTo("/x\\/y/gi");
@@ -276,7 +279,7 @@ public class JSONDeepNestingAndJavaObjectTest extends BaseJavetTest {
         assertThat(cyclicKey.get("self")).isSameAs(cyclicKey);
         assertThat(cyclicKeyMap.get(cyclicKey)).isEqualTo(1);
         assertThat(cyclicKey.equals(cyclicKey)).isTrue();
-        assertThat(cyclicKey).isNotEqualTo(new java.util.LinkedHashMap<>(cyclicKey));
+        assertThat(cyclicKey).isNotEqualTo(new LinkedHashMap<>(cyclicKey));
 
         List<?> results = (List<?>) context.eval("""
                 const array = [];
@@ -293,20 +296,20 @@ public class JSONDeepNestingAndJavaObjectTest extends BaseJavetTest {
         assertThat(cyclicArray.get(0)).isSameAs(cyclicArray);
         assertThat(arraySet.contains(cyclicArray)).isTrue();
         assertThat(cyclicArray.equals(cyclicArray)).isTrue();
-        assertThat(cyclicArray).isNotEqualTo(new java.util.ArrayList<>(cyclicArray));
+        assertThat(cyclicArray).isNotEqualTo(new ArrayList<>(cyclicArray));
         Map<?, ?> setMap = (Map<?, ?>) results.get(1);
         Set<?> cyclicSet = (Set<?>) setMap.keySet().iterator().next();
         assertThat(cyclicSet.contains(cyclicSet)).isTrue();
         assertThat(setMap.get(cyclicSet)).isEqualTo("set");
         assertThat(cyclicSet.equals(cyclicSet)).isTrue();
-        assertThat(cyclicSet).isNotEqualTo(new java.util.LinkedHashSet<>(cyclicSet));
+        assertThat(cyclicSet).isNotEqualTo(new LinkedHashSet<>(cyclicSet));
         Map<?, ?> selfKeyed = (Map<?, ?>) results.get(2);
         assertThat(selfKeyed.get(selfKeyed)).isEqualTo("itself");
         Map<?, ?> reachingMap = (Map<?, ?>) results.get(3);
         assertThat(reachingMap.get(reachingMap.keySet().iterator().next())).isEqualTo("reaches");
     }
 
-    private static Object runOnSmallStack(java.util.concurrent.Callable<Object> callable) throws Exception {
+    private static Object runOnSmallStack(Callable<Object> callable) throws Exception {
         Object[] result = new Object[1];
         Throwable[] failure = new Throwable[1];
         Thread thread = new Thread(null, () -> {

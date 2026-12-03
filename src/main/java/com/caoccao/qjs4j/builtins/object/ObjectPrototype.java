@@ -21,8 +21,6 @@ import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.error.JSError;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 
-import java.util.List;
-
 /**
  * Object prototype methods and constructors. Implements ECMAScript Object built-in methods.
  *
@@ -142,95 +140,6 @@ public final class ObjectPrototype {
         return target;
     }
 
-    /**
-     * Object.create(proto[, propertiesObject]) Creates a new object with the specified prototype.
-     *
-     * @see <a href="https://tc39.es/ecma262/#sec-object.create">ECMAScript Object.create</a>
-     */
-    public static JSValue create(JSContext context, JSValue thisArg, JSValue[] args) {
-        // Get the prototype argument
-        JSValue protoArg = JSValue.argumentOrUndefined(args, 0);
-
-        // Prototype must be null or an object
-        JSObject proto = null;
-        if (protoArg instanceof JSObject obj) {
-            proto = obj;
-        } else if (!(protoArg.isNull())) {
-            return context.throwTypeError("Object prototype may only be an Object or null");
-        }
-
-        // Create new object with the specified prototype
-        JSObject newObj = new JSObject(context, proto);
-
-        // Handle propertiesObject parameter (args[1]) if present
-        if (args.length > 1 && !(args[1].isUndefined())) {
-            if (!(args[1] instanceof JSObject propsObj)) {
-                return context.throwTypeError("Properties must be an object");
-            }
-
-            // Get all own property keys from properties object
-            List<PropertyKey> propKeys = propsObj.getOwnPropertyKeys();
-
-            for (PropertyKey key : propKeys) {
-                // Get the descriptor for this property
-                JSValue descValue = propsObj.get(key);
-                if (!(descValue instanceof JSObject descObj)) {
-                    return context.throwTypeError("Property descriptor must be an object");
-                }
-
-                // Build property descriptor
-                PropertyDescriptor descriptor = new PropertyDescriptor();
-
-                // Check for value
-                JSValue value = descObj.get(PropertyKey.VALUE);
-                if (!(value instanceof JSUndefined)) {
-                    descriptor.setValue(value);
-                }
-
-                // Check for writable
-                JSValue writable = descObj.get(PropertyKey.WRITABLE);
-                if (!(writable instanceof JSUndefined)) {
-                    descriptor.setWritable(JSTypeConversions.toBoolean(writable) == JSBoolean.TRUE);
-                }
-
-                // Check for enumerable
-                JSValue enumerable = descObj.get(PropertyKey.ENUMERABLE);
-                if (!(enumerable instanceof JSUndefined)) {
-                    descriptor.setEnumerable(JSTypeConversions.toBoolean(enumerable) == JSBoolean.TRUE);
-                }
-
-                // Check for configurable
-                JSValue configurable = descObj.get(PropertyKey.CONFIGURABLE);
-                if (!(configurable instanceof JSUndefined)) {
-                    descriptor.setConfigurable(JSTypeConversions.toBoolean(configurable) == JSBoolean.TRUE);
-                }
-
-                // Check for getter
-                JSValue getter = descObj.get(PropertyKey.GET);
-                if (!(getter instanceof JSUndefined)) {
-                    if (!(getter instanceof JSFunction)) {
-                        return context.throwTypeError("Getter must be a function");
-                    }
-                    descriptor.setGetter((JSFunction) getter);
-                }
-
-                // Check for setter
-                JSValue setter = descObj.get(PropertyKey.SET);
-                if (!(setter instanceof JSUndefined)) {
-                    if (!(setter instanceof JSFunction)) {
-                        return context.throwTypeError("Setter must be a function");
-                    }
-                    descriptor.setSetter((JSFunction) setter);
-                }
-
-                // Define the property on the new object
-                newObj.defineProperty(key, descriptor);
-            }
-        }
-
-        return newObj;
-    }
-
     private static JSValue defineAccessor(JSContext context, JSValue thisArg, JSValue[] args, boolean getter) {
         String method = getter ? "__defineGetter__" : "__defineSetter__";
         if (args.length < 2) {
@@ -248,7 +157,9 @@ public final class ObjectPrototype {
         JSValue accessor = args[1];
 
         if (!(accessor instanceof JSFunction function)) {
-            return context.throwTypeError(getter ? "Getter must be a function" : "Setter must be a function");
+            return context.throwTypeError(getter
+                    ? "Object.prototype.__defineGetter__: Expecting function"
+                    : "Object.prototype.__defineSetter__: Expecting function");
         }
 
         JSValue prop = args[0];

@@ -40,8 +40,8 @@ public final class JSMap extends JSKeyedCollection {
     /**
      * Get all entries as an iterable.
      */
-    public Iterable<Map.Entry<KeyWrapper, JSValue>> entries() {
-        List<Map.Entry<KeyWrapper, JSValue>> entries = new ArrayList<>(data.size());
+    public Iterable<Map.Entry<JSValue, JSValue>> entries() {
+        List<Map.Entry<JSValue, JSValue>> entries = new ArrayList<>(data.size());
         var cursor = data.cursor();
         for (var node = cursor.nextEntry(); node != null; node = cursor.nextEntry()) {
             entries.add(Map.entry(node.key(), node.value()));
@@ -52,7 +52,7 @@ public final class JSMap extends JSKeyedCollection {
     /**
      * Get all keys as an iterable.
      */
-    public Iterable<KeyWrapper> keys() {
+    public Iterable<JSValue> keys() {
         return data.keys();
     }
 
@@ -74,7 +74,7 @@ public final class JSMap extends JSKeyedCollection {
      * Get a value from the Map by key.
      */
     public JSValue mapGet(JSValue key) {
-        return data.getOrDefault(KeyWrapper.forCollection(key), JSUndefined.INSTANCE);
+        return data.getOrDefault(key, JSUndefined.INSTANCE);
     }
 
     /**
@@ -88,12 +88,12 @@ public final class JSMap extends JSKeyedCollection {
      * Set a key-value pair in the Map.
      */
     public void mapSet(JSValue key, JSValue value) {
-        data.put(KeyWrapper.forCollection(key), value);
+        data.put(key, value);
     }
 
     public IterationEntry nextIterationEntry(IterationCursor cursor) {
         var node = cursor.cursor.nextEntry();
-        return node == null ? null : new IterationEntry(node.key().value(), node.value());
+        return node == null ? null : new IterationEntry(node.key(), node.value());
     }
 
     @Override
@@ -130,66 +130,5 @@ public final class JSMap extends JSKeyedCollection {
     }
 
     public record IterationEntry(JSValue key, JSValue value) {
-    }
-
-    /**
-     * Wrapper class for Map keys to handle JSValue equality using SameValueZero. SameValueZero is like === except NaN
-     * equals NaN.
-     */
-    public record KeyWrapper(JSValue value) {
-        /** Canonicalize negative zero when storing or looking up a keyed collection entry. */
-        static KeyWrapper forCollection(JSValue value) {
-            return new KeyWrapper(value instanceof JSNumber number && number.value() == 0.0 ? JSNumber.of(0.0) : value);
-        }
-
-        @Override
-        public boolean equals(Object obj) {
-            if (this == obj) {
-                return true;
-            }
-            if (!(obj instanceof KeyWrapper other)) {
-                return false;
-            }
-
-            // SameValueZero algorithm
-            return JSTypeConversions.sameValueZero(this.value, other.value);
-        }
-
-        @Override
-        public int hashCode() {
-            // Must ensure that values that are equal according to sameValueZero
-            // have the same hash code
-            if (value instanceof JSNumber num) {
-                double doubleValue = num.value();
-                // Normalize NaN to a canonical value
-                if (Double.isNaN(doubleValue)) {
-                    return Double.hashCode(Double.NaN);
-                }
-                // Normalize -0.0 to +0.0 for hash code consistency
-                // (SameValueZero treats +0 and -0 as equal)
-                if (doubleValue == 0.0) {
-                    return Double.hashCode(0.0);
-                }
-                return Double.hashCode(doubleValue);
-            }
-            if (value instanceof JSString str) {
-                return str.value().hashCode();
-            }
-            if (value instanceof JSBoolean bool) {
-                return Boolean.hashCode(bool.value());
-            }
-            if (value instanceof JSBigInt bigInt) {
-                return bigInt.value().hashCode();
-            }
-            if (value instanceof JSNull) {
-                return 0; // All null values are the same
-            }
-            if (value instanceof JSUndefined) {
-                return 1; // All undefined values are the same
-            }
-            // For objects and symbols, use identity hash code
-            return System.identityHashCode(value);
-        }
-
     }
 }

@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSFunction;
 
 import java.text.Collator;
 import java.text.Normalizer;
@@ -270,10 +269,6 @@ public final class JSIntlCollator extends IntlBoundFunctionObject {
         return text.toLowerCase(turkic ? locale : Locale.ROOT);
     }
 
-    public JSFunction getBoundCompareFunction() {
-        return boundFunction;
-    }
-
     public String getCaseFirst() {
         return caseFirst;
     }
@@ -305,10 +300,6 @@ public final class JSIntlCollator extends IntlBoundFunctionObject {
     @Override
     String resolvedLocaleTag() {
         return getResolvedLocaleTag();
-    }
-
-    public void setBoundCompareFunction(JSFunction boundCompareFunction) {
-        boundFunction = boundCompareFunction;
     }
 
     /**

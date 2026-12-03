@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.builtins.temporal.plain;
 
-import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
@@ -116,10 +115,6 @@ public final class TemporalPlainMonthDayConstructor {
             return TemporalUtils.finishStringConversion(context, monthDayFromString(context, itemStr.value()), options);
         }
         return TemporalError.INVALID_MONTH_DAY_ARGUMENT.undefined(context);
-    }
-
-    public static JSTemporalPlainMonthDay toTemporalMonthDayObject(JSContext context, JSValue item) {
-        return TemporalReceiver.PLAIN_MONTH_DAY.convert(context, item);
     }
 
 }

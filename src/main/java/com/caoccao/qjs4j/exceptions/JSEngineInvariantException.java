@@ -16,15 +16,17 @@
 
 package com.caoccao.qjs4j.exceptions;
 
+import com.caoccao.qjs4j.core.JSContext;
+
 /**
  * An invariant of the engine itself does not hold: the operand stack underflowed, a slot held an internal marker where
  * a value belongs, or bytecode reached an opcode in a shape the compiler never emits. This is a defect in qjs4j, never
  * a script error.
  * <p>
  * It is deliberately not one of the exceptions that carry a JavaScript completion
- * ({@link com.caoccao.qjs4j.core.JSContext#isJavaScriptCompletion(Throwable)}), so no {@code catch}, promise reaction
- * or rejection path turns it into a value a script can see. The interpreter reports it to the host as a
- * {@link JSTerminationException} whose cause is this exception.
+ * ({@link JSContext#isJavaScriptCompletion(Throwable)}), so no {@code catch}, promise reaction or rejection path turns
+ * it into a value a script can see. The interpreter reports it to the host as a {@link JSTerminationException} whose
+ * cause is this exception.
  */
 public final class JSEngineInvariantException extends RuntimeException {
     /**

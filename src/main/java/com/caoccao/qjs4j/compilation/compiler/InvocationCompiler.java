@@ -63,7 +63,7 @@ final class InvocationCompiler {
             emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_NEW_TARGET);
             emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC);
             emitter.emitOpcode(Opcode.GET_SUPER);
-            ArrayExpressionCompiler.emitArray(compilerContext, callExpr.getArguments());
+            ArrayExpressionCompiler.emitArray(compilerContext, callExpr.getArguments(), true);
             emitter.emitIntOperand(Opcode.APPLY, 1);
             emitter.emitOpcode(Opcode.INIT_CTOR);
             emitPendingPostSuperInitialization(compilerContext);
@@ -117,7 +117,7 @@ final class InvocationCompiler {
 
     private static void emitArguments(CompilerContext ctx, InvocationExpression invocation, boolean spread) {
         if (spread) {
-            ArrayExpressionCompiler.emitArray(ctx, invocation.getArguments());
+            ArrayExpressionCompiler.emitArray(ctx, invocation.getArguments(), true);
         } else {
             for (Expression argument : invocation.getArguments()) {
                 ctx.compileExpression(argument);
@@ -174,8 +174,8 @@ final class InvocationCompiler {
      * A callee that belongs to an optional chain the call does not belong to is one that parentheses ended:
      * {@code (a?.b)()}. When that chain short-circuits, the parentheses evaluate to {@code undefined} and the call is
      * still made — it throws a {@code TypeError} — so the chain is compiled on its own and its short-circuit path
-     * supplies an {@code undefined} receiver beside the {@code undefined} function. The call used to be skipped along
-     * with the chain.
+     * supplies an {@code undefined} receiver beside the {@code undefined} function. The call is not skipped along with
+     * the chain.
      *
      * @param memberExpr
      *            the callee

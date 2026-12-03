@@ -140,9 +140,9 @@ public final class JSArrayBuffer extends JSObject implements IJSArrayBuffer {
      * Reserve capacity, produce the block, and only then bind the reservation to this buffer.
      * <p>
      * The reservation has to be taken before the allocation — refusing after the memory is already committed would
-     * defeat the point — so the failing path has to give it back. It used to reserve and register unconditionally: a
-     * JVM allocation failure left the bytes charged until the half-constructed buffer was collected, and until then a
-     * runtime's ceiling was inflated by an allocation that never happened.
+     * defeat the point — so the failing path has to give it back. Reserving and registering unconditionally would leave
+     * the bytes charged after a JVM allocation failure until the half-constructed buffer was collected, and until then
+     * a runtime's ceiling would be inflated by an allocation that never happened.
      *
      * <p>
      * Package-private so a test can hand it an allocator that fails on demand. Reaching that path through the JVM's own
@@ -243,9 +243,9 @@ public final class JSArrayBuffer extends JSObject implements IJSArrayBuffer {
      * <p>
      * The reservation grows before the copy, so a buffer declared with a large {@code maxByteLength} is charged as it
      * actually grows rather than all at once — and can still be refused when the runtime limit is reached. A failed
-     * copy therefore has to hand the growth back: leaving it charged kept the old buffer alive with a reservation sized
-     * for a block that was never allocated, phantom bytes for the runtime's whole life since nothing later releases
-     * them.
+     * copy therefore has to hand the growth back: leaving it charged would keep the old buffer alive with a reservation
+     * sized for a block that was never allocated, phantom bytes for the runtime's whole life since nothing later
+     * releases them.
      * <p>
      * Package-private for the same reason as {@link #accountBlock}: a test can hand it an allocator that fails on
      * demand instead of asking for more memory than the JVM has.

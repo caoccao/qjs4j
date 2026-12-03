@@ -282,9 +282,9 @@ final class JSONParser {
 
     /**
      * Parse a JSON value without recursion: arrays and objects being filled are kept on an explicit stack, so the
-     * nesting depth costs heap rather than Java stack. The parser used to recurse once per level, and
-     * {@code JSON.parse("[".repeat(100000) + "]".repeat(100000))}, which V8 parses, overflowed into a
-     * {@code RangeError} — or into a raw {@link StackOverflowError} on a thread with a small stack.
+     * nesting depth costs heap rather than Java stack. Recursing once per level would make
+     * {@code JSON.parse("[".repeat(100000) + "]".repeat(100000))}, which V8 parses, overflow into a {@code RangeError}
+     * — or into a raw {@link StackOverflowError} on a thread with a small stack.
      */
     private ParseResult parseValue() {
 

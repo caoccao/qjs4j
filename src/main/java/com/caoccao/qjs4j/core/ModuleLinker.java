@@ -87,13 +87,13 @@ final class ModuleLinker {
     /**
      * Every module a source names, and every export name it asks that module for, read from the engine's own tokens.
      * <p>
-     * This used to be pulled out of the source with string operations — {@code indexOf(" as ")} for a renaming
-     * specifier, {@code isValidIdentifierName} over everything before the first brace for a default binding — which
-     * recognised one particular spelling of each form and quietly ignored the rest. A tab instead of a space around
-     * {@code as}, a line break inside the clause, a comment between the tokens, {@code import d, * as ns from '…'}, or
-     * a string import name ({@code import \{ "a-b" as c \}}) all produced no request at all, so the link check passed
-     * and the dependency ran before the same failure was found. Whether the engine preserved module stage ordering came
-     * down to how the source happened to be formatted.
+     * String operations on the source — {@code indexOf(" as ")} for a renaming specifier, {@code isValidIdentifierName}
+     * over everything before the first brace for a default binding — would recognise one particular spelling of each
+     * form and quietly ignore the rest. A tab instead of a space around {@code as}, a line break inside the clause, a
+     * comment between the tokens, {@code import d, * as ns from '…'}, or a string import name
+     * ({@code import \{ "a-b" as c \}}) would all produce no request at all, so the link check would pass and the
+     * dependency would run before the same failure was found. Whether the engine preserved module stage ordering would
+     * come down to how the source happened to be formatted.
      * <p>
      * Tokens answer all of those the same way the compiler does, and carry positions, which is what lets a failure name
      * where the request was written. {@code export \{ a \} from '…'} asks for a name exactly as an import does and is
@@ -350,10 +350,8 @@ final class ModuleLinker {
         if (currentModule == null || currentModule.reExportBindings().isEmpty()) {
             return;
         }
-        String resolvedTargetSpec;
-        try {
-            resolvedTargetSpec = context.moduleLoader().resolveDynamicImportSpecifier(specifier, filename, specifier);
-        } catch (Exception e) {
+        String resolvedTargetSpec = context.moduleLoader().resolveOrNull(specifier, filename);
+        if (resolvedTargetSpec == null) {
             return;
         }
         JSDynamicImportModule targetModule = context.moduleLoader().cachedModule(resolvedTargetSpec);
@@ -362,14 +360,9 @@ final class ModuleLinker {
         }
         Map<String, String> exportOrigins = currentModule.exportOrigins();
         for (JSDynamicImportModule.ReExportBinding reExport : currentModule.reExportBindings()) {
-            String reExportTargetSpec;
-            try {
-                reExportTargetSpec = context.moduleLoader().resolveDynamicImportSpecifier(reExport.sourceSpecifier(),
-                        currentModule.resolvedSpecifier(), reExport.sourceSpecifier());
-            } catch (Exception e) {
-                continue;
-            }
-            if (!reExportTargetSpec.equals(resolvedTargetSpec)) {
+            String reExportTargetSpec = context.moduleLoader().resolveOrNull(reExport.sourceSpecifier(),
+                    currentModule.resolvedSpecifier());
+            if (!resolvedTargetSpec.equals(reExportTargetSpec)) {
                 continue;
             }
             if (reExport.starExport()) {
@@ -543,12 +536,11 @@ final class ModuleLinker {
          * Check every module one module names, and every name it asks them for, then do the same for everything it
          * reaches.
          * <p>
-         * Every request is decided here, and none is deferred. The pass used to skip a request it could not resolve,
-         * could not read, or that carried a {@code type} attribute, on the grounds that evaluation would report it.
-         * Evaluation does — but evaluation reaches the requests in source order, so by the time it reached the skipped
-         * one it had already run the bodies of the modules named before it. A graph containing an unloadable module
-         * must never begin evaluating, so a request this pass cannot satisfy fails here, at the declaration that made
-         * it.
+         * Every request is decided here, and none is deferred — not even one this pass cannot resolve, cannot read, or
+         * that carries a {@code type} attribute, on the grounds that evaluation would report it. Evaluation does — but
+         * evaluation reaches the requests in source order, so by the time it reached a skipped one it would already
+         * have run the bodies of the modules named before it. A graph containing an unloadable module must never begin
+         * evaluating, so a request this pass cannot satisfy fails here, at the declaration that made it.
          *
          * @param moduleRecord
          *            the module being linked
@@ -636,12 +628,11 @@ final class ModuleLinker {
         /**
          * Build the error for a link failure, positioned at the declaration that caused it.
          * <p>
-         * A {@code SourceLocation} is an offset into <em>some</em> source, and on its own it does not say which. That
-         * is why a failure in a dependency used to carry no location at all: a dependency's offsets attached to a bare
-         * exception would have read as offsets into the text the caller passed to {@code eval}. The exception now
-         * carries the source's name alongside its offsets, so a dependency's position can be reported as what it is —
-         * and the embedder gets one structured diagnostic for a root failure and a transitive one alike, instead of
-         * having to parse coordinates back out of a message.
+         * A {@code SourceLocation} is an offset into <em>some</em> source, and on its own it does not say which: a
+         * dependency's offsets attached to a bare exception would read as offsets into the text the caller passed to
+         * {@code eval}. The exception therefore carries the source's name alongside its offsets, so a dependency's
+         * position can be reported as what it is — and the embedder gets one structured diagnostic for a root failure
+         * and a transitive one alike, instead of having to parse coordinates back out of a message.
          *
          * @param message
          *            what went wrong

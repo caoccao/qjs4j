@@ -21,17 +21,59 @@ import com.caoccao.qjs4j.utils.DtoaConverter;
 /**
  * Represents a JavaScript number value (IEEE 754 double-precision).
  */
-public record JSNumber(double value) implements JSValue {
-    public static final String NAME = "number";
+public final class JSNumber extends JSValue {
+    /**
+     * Shared instances of the integers {@link #CACHE_LOW} to {@link #CACHE_HIGH}, which include the time zone offsets
+     * in minutes that the Date APIs return.
+     */
+    private static final JSNumber[] CACHE;
+
     private static final int CACHE_HIGH = 2048;
-    // Cache common small integers, including timezone offsets returned by Date APIs.
+
     private static final int CACHE_LOW = -2048;
-    private static final JSNumber[] CACHE = new JSNumber[CACHE_HIGH - CACHE_LOW + 1];
+
+    public static final String NAME = "number";
 
     static {
+        CACHE = new JSNumber[CACHE_HIGH - CACHE_LOW + 1];
         for (int i = CACHE_LOW; i <= CACHE_HIGH; i++) {
             CACHE[i - CACHE_LOW] = new JSNumber(i);
         }
+    }
+
+    private final double value;
+
+    public JSNumber(double value) {
+        this.value = value;
+    }
+
+    @Override
+    public boolean equals(Object object) {
+        return object instanceof JSNumber other && Double.compare(value, other.value) == 0;
+    }
+
+    @Override
+    public int hashCode() {
+        return Double.hashCode(value);
+    }
+
+    @Override
+    public Object toJavaObject() {
+        return value;
+    }
+
+    @Override
+    public String toString() {
+        return DtoaConverter.convert(value);
+    }
+
+    @Override
+    public JSValueType type() {
+        return JSValueType.NUMBER;
+    }
+
+    public double value() {
+        return value;
     }
 
     /**
@@ -67,20 +109,5 @@ public record JSNumber(double value) implements JSValue {
             return CACHE[(int) value - CACHE_LOW];
         }
         return new JSNumber(value);
-    }
-
-    @Override
-    public Object toJavaObject() {
-        return value;
-    }
-
-    @Override
-    public String toString() {
-        return DtoaConverter.convert(value);
-    }
-
-    @Override
-    public JSValueType type() {
-        return JSValueType.NUMBER;
     }
 }

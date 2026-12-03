@@ -54,8 +54,8 @@ public final class AtomicsObject implements AutoCloseable {
             .synchronizedMap(new WeakHashMap<>());
     // Atomic access to the backing byte[] goes through ByteArrayAtomics, which keeps the lock-free
     // VarHandle path where the JDK offers it and falls back to a striped lock where it does not.
-    // Calling byteArrayViewVarHandle directly from here is what broke every 16-, 32- and 64-bit
-    // Atomics operation on JDK 25, where those view handles no longer support any atomic mode.
+    // Calling byteArrayViewVarHandle directly from here would break every 16-, 32- and 64-bit
+    // Atomics operation on JDK 25, where those view handles support no atomic mode.
     // Shared thread pool for Atomics.waitAsync() — reuses threads instead of creating one per call.
     // Cached pool: idle threads are terminated after 60s, new threads created on demand.
     private final ExecutorService waitAsyncExecutor = Executors.newCachedThreadPool(r -> {
@@ -66,11 +66,11 @@ public final class AtomicsObject implements AutoCloseable {
     /**
      * Wait lists, keyed by the identity of the data block and then by the byte offset within it.
      * <p>
-     * The key used to be the string {@code System.identityHashCode(bytes) + ":" + offset}. Identity hash codes are not
-     * unique, so two live and unrelated {@code SharedArrayBuffer}s could share a wait list and {@code Atomics.notify}
-     * on one would wake — and count — waiters on the other. The outer map compares the {@code byte[]} itself, which is
-     * identity because arrays do not override {@code equals}; it holds the array weakly so a collected buffer takes its
-     * wait lists with it.
+     * The key is not a string such as {@code System.identityHashCode(bytes) + ":" + offset}. Identity hash codes are
+     * not unique, so two live and unrelated {@code SharedArrayBuffer}s could share a wait list and
+     * {@code Atomics.notify} on one would wake — and count — waiters on the other. The outer map compares the
+     * {@code byte[]} itself, which is identity because arrays do not override {@code equals}; it holds the array weakly
+     * so a collected buffer takes its wait lists with it.
      */
     private final Map<byte[], Map<Integer, WaitList>> waitLists = Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -93,7 +93,7 @@ public final class AtomicsObject implements AutoCloseable {
      * End every {@code Atomics.waitAsync} a runtime started, without touching any other runtime's.
      * <p>
      * Called from {@link JSRuntime#close()}. A cancelled wait settles as {@code "timed-out"} if its promise is still
-     * worth settling, and is dropped otherwise, so an infinite wait no longer pins a daemon thread, a promise and a
+     * worth settling, and is dropped otherwise, so an infinite wait does not pin a daemon thread, a promise and a
      * closed context for the life of the process.
      *
      * @param runtime

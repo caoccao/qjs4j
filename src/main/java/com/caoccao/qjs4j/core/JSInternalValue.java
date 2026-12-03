@@ -16,14 +16,35 @@
 
 package com.caoccao.qjs4j.core;
 
+import java.util.Objects;
+
 /**
  * Internal value wrapper for VM-specific objects that shouldn't be exposed to JavaScript. Used for things like for-in
  * enumerators that need to be on the value stack but aren't accessible from user code.
  */
-public record JSInternalValue(Object value) implements JSStackValue {
+public final class JSInternalValue extends JSStackValue {
+    private final Object value;
+
+    public JSInternalValue(Object value) {
+        this.value = value;
+    }
+
+    @Override
+    public boolean equals(Object object) {
+        return object instanceof JSInternalValue other && Objects.equals(value, other.value);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(value);
+    }
 
     @Override
     public String toString() {
         return "[Internal: " + value.getClass().getSimpleName() + "]";
+    }
+
+    public Object value() {
+        return value;
     }
 }

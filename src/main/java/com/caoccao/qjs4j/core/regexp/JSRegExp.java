@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.regexp;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.regexp.RegExpBytecode;
 import com.caoccao.qjs4j.regexp.RegExpCompiler;
 import com.caoccao.qjs4j.regexp.RegExpEngine;
@@ -166,7 +167,7 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
 
         try {
             return context.createJSRegExp(pattern, flags);
-        } catch (Exception e) {
+        } catch (RegExpCompiler.RegExpSyntaxException | JSSyntaxErrorException e) {
             return context.throwSyntaxError(describeSyntaxError(pattern, flags, e));
         }
     }
@@ -174,7 +175,7 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
     /**
      * V8's message for a pattern or flags the RegExp constructor rejects:
      * {@code Invalid regular expression: /pattern/flags: reason}, or
-     * {@code Invalid flags supplied to RegExp constructor 'flags'}. The flags used to be left out.
+     * {@code Invalid flags supplied to RegExp constructor 'flags'}. Both include the flags.
      *
      * @param pattern
      *            the pattern source

@@ -58,7 +58,7 @@ public final class BigIntPrototype {
                 }
             }
             if (radix < 2 || radix > 36) {
-                return context.throwRangeError("toString() radix must be between 2 and 36");
+                return context.throwRangeError("toString() radix argument must be between 2 and 36");
             }
             return new JSString(jsBigInt.value().toString(radix));
         }).orElseGet(() -> context.throwTypeError("BigInt.prototype.toString requires that 'this' be a BigInt"));

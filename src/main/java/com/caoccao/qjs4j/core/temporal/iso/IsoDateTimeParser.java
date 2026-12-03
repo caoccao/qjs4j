@@ -379,7 +379,8 @@ final class IsoDateTimeParser extends IsoParsingState {
         }
         if ((end == 4 || end == 5 && input.charAt(2) == '-') && hasTwoDigits(input, 0)
                 && hasTwoDigits(input, end - 2)) {
-            return new IsoDate(1972, parseFixedTwoDigits(input, 0), parseFixedTwoDigits(input, end - 2)).isValid();
+            return new IsoDate(IsoDate.REFERENCE_ISO_YEAR, parseFixedTwoDigits(input, 0),
+                    parseFixedTwoDigits(input, end - 2)).isValid();
         }
         if ((end == 6 || end == 7 && input.charAt(4) == '-') && hasTwoDigits(input, 0) && hasTwoDigits(input, 2)
                 && hasTwoDigits(input, end - 2)) {
@@ -442,7 +443,8 @@ final class IsoDateTimeParser extends IsoParsingState {
         int dayStart = start + (extended ? 3 : 2);
         if (hasTwoDigits(input, start) && hasTwoDigits(input, dayStart)
                 && (start == 2 || extended || input.length() == 4 || input.charAt(4) == '[')) {
-            IsoDate date = new IsoDate(1972, parseFixedTwoDigits(input, start), parseFixedTwoDigits(input, dayStart));
+            IsoDate date = new IsoDate(IsoDate.REFERENCE_ISO_YEAR, parseFixedTwoDigits(input, start),
+                    parseFixedTwoDigits(input, dayStart));
             if (!date.isValid() || input.indexOf('\u2212') >= 0) {
                 return TemporalError.INVALID_ISO_DATE.reject(context);
             }
@@ -452,7 +454,7 @@ final class IsoDateTimeParser extends IsoParsingState {
         }
 
         IsoDate date = readPlainDate(context, input, false, false);
-        return date == null ? null : new IsoDate(1972, date.month(), date.day());
+        return date == null ? null : new IsoDate(IsoDate.REFERENCE_ISO_YEAR, date.month(), date.day());
     }
 
     static IsoTime parseTimeString(JSContext context, String input) {

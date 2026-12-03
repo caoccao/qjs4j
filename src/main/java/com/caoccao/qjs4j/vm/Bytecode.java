@@ -40,10 +40,6 @@ public final class Bytecode {
     private DirectEvalScope allLocalsScope;
     private final String[] atomPool;
     /**
-     * The string value of each atom, built on first use by {@code PUSH_ATOM_VALUE}: a JavaScript string is a value, so
-     * one instance per literal serves every evaluation of it.
-     */
-    /**
      * How each call instruction names its callee, by program counter; null when the function makes no named call.
      */
     private Map<Integer, String> callDescriptions;
@@ -202,10 +198,6 @@ public final class Bytecode {
         JSCatchOffset marker = new JSCatchOffset(handlerProgramCounter, isFinally);
         markers[pc] = marker;
         return marker;
-    }
-
-    public JSValue getConstant(int index) {
-        return constantPool[index];
     }
 
     public JSValue[] getConstants() {
@@ -477,11 +469,11 @@ public final class Bytecode {
     }
 
     public int readU16(int offset) {
-        return ByteArrayAccess.readBig16(instructions, offset);
+        return ByteArrayAccess.read16(instructions, offset);
     }
 
     public int readU32(int offset) {
-        return ByteArrayAccess.readBig32(instructions, offset);
+        return ByteArrayAccess.read32(instructions, offset);
     }
 
     public int readU8(int offset) {

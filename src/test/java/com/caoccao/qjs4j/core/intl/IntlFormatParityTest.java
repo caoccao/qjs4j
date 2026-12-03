@@ -308,6 +308,21 @@ public class IntlFormatParityTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNumberFormatReadsStringsAsStringToNumberDoes() {
+        assertStringWithJavet("""
+                var nf = new Intl.NumberFormat('en');
+                ['', ' 12 ', '\\u00a012\\u2028', '1d', '1f', '0x10', '0b11', '-Infinity', '-0', ' -0 ', '1_000',
+                 '12345678901234567890.5', '1e3', '1E-2', '.5', '5.', 'abc', '+7', '1e99999999999']
+                  .map(s => nf.format(s)).join('|')""", """
+                var nf = new Intl.NumberFormat('en');
+                var out = [nf.formatRange('', '2'), nf.formatRange('0x10', '1e2')];
+                for (var pair of [['1', '1f'], ['abc', '2'], ['1', '1d'], [NaN, 2], [1, NaN]]) {
+                  try { out.push(nf.formatRange(pair[0], pair[1])); } catch (e) { out.push(e.name + ': ' + e.message); }
+                }
+                out.join('|')""");
+    }
+
+    @Test
     public void testResolvedOptionsDefineOwnProperties() {
         assertStringWithJavet("""
                 const display = new Intl.DisplayNames('en', { type: 'language' });

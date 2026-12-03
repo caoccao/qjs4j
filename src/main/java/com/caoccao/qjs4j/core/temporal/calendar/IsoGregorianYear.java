@@ -27,6 +27,14 @@ public record IsoGregorianYear(int gregorianYear, int marchDay, boolean leapYear
     private static final int PERSIAN_FALLBACK_MAX_YEAR = 275_139;
     private static final int PERSIAN_FALLBACK_MIN_CORRECTION_DAYS = -61;
     private static final int PERSIAN_FALLBACK_MIN_YEAR = -272_442;
+    /** Leap years counted before the first break year, so that the count lands on the Gregorian calendar's. */
+    private static final int PERSIAN_LEAP_COUNT_AT_FIRST_BREAK = -14;
+    /** Leap years in a full 33-year subcycle: every fourth year, and the fifth at the end of the 33. */
+    private static final int PERSIAN_LEAP_YEARS_PER_SUBCYCLE = 8;
+    /** The length of a leap subcycle in years. */
+    private static final int PERSIAN_SUBCYCLE_YEARS = 33;
+    /** A Persian year starts in March of the Gregorian year this many years later. */
+    private static final int PERSIAN_TO_GREGORIAN_YEAR_OFFSET = 621;
 
     static {
         // Derived here rather than at their declarations, so that sorting the declarations cannot put them before
@@ -35,13 +43,22 @@ public record IsoGregorianYear(int gregorianYear, int marchDay, boolean leapYear
         MIN_SUPPORTED_PERSIAN_YEAR = PERSIAN_BREAKS[0] + 1;
     }
 
+    /**
+     * The Gregorian year a Persian (Solar Hijri) year starts in, the March day of its first day, and whether it is a
+     * leap year, by the 33-year subcycles between the break years of {@link #PERSIAN_BREAKS}: Borkowski's algorithm
+     * ("The Persian calendar for 3000 years", Earth, Moon, and Planets 74, 1996), as {@code jalCal} of jalaali-js.
+     *
+     * @param persianYear
+     *            the Persian year
+     * @return the year's start, or null outside the break table
+     */
     public static IsoGregorianYear createPersian(int persianYear) {
         if (persianYear <= PERSIAN_BREAKS[0] || persianYear >= PERSIAN_BREAKS[PERSIAN_BREAKS.length - 1]) {
             return null;
         }
 
-        int gregorianYear = persianYear + 621;
-        int leapCount = -14;
+        int gregorianYear = persianYear + PERSIAN_TO_GREGORIAN_YEAR_OFFSET;
+        int leapCount = PERSIAN_LEAP_COUNT_AT_FIRST_BREAK;
         int previousBreak = PERSIAN_BREAKS[0];
         int breakYear = 0;
         int jumpLength = 0;
@@ -51,13 +68,15 @@ public record IsoGregorianYear(int gregorianYear, int marchDay, boolean leapYear
             if (persianYear < breakYear) {
                 break;
             }
-            leapCount += (jumpLength / 33) * 8 + (jumpLength % 33) / 4;
+            leapCount += (jumpLength / PERSIAN_SUBCYCLE_YEARS) * PERSIAN_LEAP_YEARS_PER_SUBCYCLE
+                    + (jumpLength % PERSIAN_SUBCYCLE_YEARS) / 4;
             previousBreak = breakYear;
         }
 
         int yearsSinceBreak = persianYear - previousBreak;
-        leapCount += (yearsSinceBreak / 33) * 8 + (yearsSinceBreak % 33 + 3) / 4;
-        if (jumpLength % 33 == 4 && jumpLength - yearsSinceBreak == 4) {
+        leapCount += (yearsSinceBreak / PERSIAN_SUBCYCLE_YEARS) * PERSIAN_LEAP_YEARS_PER_SUBCYCLE
+                + (yearsSinceBreak % PERSIAN_SUBCYCLE_YEARS + 3) / 4;
+        if (jumpLength % PERSIAN_SUBCYCLE_YEARS == 4 && jumpLength - yearsSinceBreak == 4) {
             leapCount++;
         }
 
@@ -65,9 +84,10 @@ public record IsoGregorianYear(int gregorianYear, int marchDay, boolean leapYear
         int marchDay = 20 + leapCount - gregorianLeapCount;
 
         if (jumpLength - yearsSinceBreak < 6) {
-            yearsSinceBreak = yearsSinceBreak - jumpLength + (jumpLength + 4) / 33 * 33;
+            yearsSinceBreak = yearsSinceBreak - jumpLength
+                    + (jumpLength + 4) / PERSIAN_SUBCYCLE_YEARS * PERSIAN_SUBCYCLE_YEARS;
         }
-        int leapRemainder = ((yearsSinceBreak + 1) % 33 - 1) % 4;
+        int leapRemainder = ((yearsSinceBreak + 1) % PERSIAN_SUBCYCLE_YEARS - 1) % 4;
         if (leapRemainder < 0) {
             leapRemainder += 4;
         }

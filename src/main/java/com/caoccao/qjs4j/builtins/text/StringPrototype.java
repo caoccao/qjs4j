@@ -44,7 +44,7 @@ public final class StringPrototype {
         JSString str = toStringCheckObject(context, thisArg);
         String s = str.value();
 
-        // A missing index is undefined, which ToIntegerOrInfinity makes 0: "abc".at() is "a". It used to be undefined.
+        // A missing index is undefined, which ToIntegerOrInfinity makes 0: "abc".at() is "a", not undefined.
         long index = (long) JSTypeConversions.toInteger(context, JSValue.argumentOrUndefined(args, 0));
         int length = s.length();
 
@@ -286,7 +286,7 @@ public final class StringPrototype {
     public static JSValue indexOf(JSContext context, JSValue thisArg, JSValue[] args) {
         String s = toStringCheckObject(context, thisArg).value();
 
-        // A missing search string is undefined, which converts to "undefined"; it used to answer -1.
+        // A missing search string is undefined, which converts to "undefined": "undefined".indexOf() is 0, not -1.
         String searchStr = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
         long position = args.length > 1 ? (long) JSTypeConversions.toInteger(context, args[1]) : 0;
         position = Math.max(0, Math.min(position, s.length()));
@@ -363,7 +363,7 @@ public final class StringPrototype {
     public static JSValue lastIndexOf(JSContext context, JSValue thisArg, JSValue[] args) {
         String s = toStringCheckObject(context, thisArg).value();
 
-        // A missing search string is undefined, which converts to "undefined"; it used to answer -1.
+        // A missing search string is undefined, which converts to "undefined": "undefined".lastIndexOf() is 0, not -1.
         String searchStr = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
         // ES2024 22.1.3.9: If numPos is NaN, let pos be +∞; otherwise let pos be ToIntegerOrInfinity(numPos)
         long position;
@@ -557,7 +557,8 @@ public final class StringPrototype {
         double countDouble = args.length > 0 ? JSTypeConversions.toInteger(context, args[0]) : 0;
 
         if (countDouble < 0 || Double.isInfinite(countDouble)) {
-            return context.throwRangeError("Invalid count value");
+            return context.throwRangeError(
+                    "Invalid count value: " + JSTypeConversions.toJavaString(context, JSNumber.of(countDouble)));
         }
 
         long count = (long) countDouble;
@@ -810,7 +811,7 @@ public final class StringPrototype {
             return JSUndefined.INSTANCE;
         }
         // A RegExp reaches here only when its Symbol.split is undefined or null, and is then a string like any other
-        // object (step 6). It used to be matched as a pattern anyway: /,/ split "a,b" where V8 looks for "/,/".
+        // object (step 6). Matching it as a pattern anyway would make /,/ split "a,b" where V8 looks for "/,/".
         String separator = null;
         if (!(separatorArg instanceof JSUndefined)) {
             separator = JSTypeConversions.toJavaString(context, separatorArg);

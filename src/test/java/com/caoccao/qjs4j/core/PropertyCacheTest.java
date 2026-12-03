@@ -32,6 +32,64 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class PropertyCacheTest extends BaseJavetTest {
     @Test
+    public void testAMegamorphicCacheStepsAsideThenRelearns() {
+        // Twelve layouts at one site: once it has replaced twice the entries it holds, the cache stops recording and
+        // leaves the lookups to the general path, then starts over, so a site whose shapes settle is cached again.
+        PropertyKey key = PropertyKey.fromString("x");
+        PropertyCache readCache = new PropertyCache(key, PropertyCache.Operation.GET);
+        PropertyCache writeCache = new PropertyCache(key, PropertyCache.Operation.PUT);
+        PropertyCache defineCache = new PropertyCache(key, PropertyCache.Operation.DEFINE);
+        JSObject[] objects = new JSObject[12];
+        JSObject[] prefixes = new JSObject[12];
+        for (int i = 0; i < objects.length; i++) {
+            objects[i] = (JSObject) context.eval("({ p" + i + ": 0, x: " + i + " })");
+            prefixes[i] = (JSObject) context.eval("({ q" + i + ": 0 })");
+        }
+        for (int i = 0; i < objects.length; i++) {
+            assertThat(readCache.recordGet(context, objects[i]).toJavaObject()).isEqualTo((double) i);
+            assertThat(writeCache.recordPut(context, objects[i], JSNumber.of(i))).isTrue();
+            assertThat(defineCache.define(context, prefixes[i], JSNumber.of(i))).isTrue();
+        }
+        // Megamorphic: no entry is consulted, and a lookup finds the property without recording it.
+        assertThat(readCache.get(context, objects[11])).isNull();
+        assertThat(readCache.recordGet(context, objects[11]).toJavaObject()).isEqualTo(11.0);
+        assertThat(readCache.get(context, objects[11])).isNull();
+        assertThat(writeCache.put(objects[11], JSNumber.of(1))).isFalse();
+        assertThat(writeCache.recordPut(context, objects[11], JSNumber.of(111))).isTrue();
+        assertThat(objects[11].get(key).toJavaObject()).isEqualTo(111.0);
+        assertThat(writeCache.put(objects[11], JSNumber.of(1))).isFalse();
+        JSObject fresh = (JSObject) context.eval("({ q11: 0 })");
+        assertThat(defineCache.define(context, fresh, JSNumber.of(1))).isTrue();
+        assertThat(fresh.get(key).toJavaObject()).isEqualTo(1.0);
+        // Within the retry interval the cache starts over and records the shape the site meets now.
+        boolean readHit = false;
+        boolean writeHit = false;
+        for (int i = 0; i < 2048 && !(readHit && writeHit); i++) {
+            readHit = readCache.get(context, objects[3]) != null;
+            if (!readHit) {
+                assertThat(readCache.recordGet(context, objects[3]).toJavaObject()).isEqualTo(3.0);
+            }
+            writeHit = writeCache.put(objects[4], JSNumber.of(i));
+            if (!writeHit) {
+                assertThat(writeCache.recordPut(context, objects[4], JSNumber.of(i))).isTrue();
+            }
+        }
+        assertThat(readHit).isTrue();
+        assertThat(writeHit).isTrue();
+        assertStringWithJavet("""
+                var objects = [];
+                for (var i = 0; i < 12; i++) { var o = {}; o['p' + i] = i; o.x = i; o.y = -i; objects.push(o); }
+                function read(o) { return o.x + o.y * 2; }
+                function write(o, v) { o.x = v; }
+                var sum = 0;
+                for (var round = 0; round < 300; round++) {
+                  for (var j = 0; j < objects.length; j++) { write(objects[j], round + j); sum += read(objects[j]); }
+                }
+                for (var round = 0; round < 3000; round++) sum += read(objects[5]);
+                String(sum)""");
+    }
+
+    @Test
     public void testAnotherRealmDoesNotRecord() {
         // The realm that records first owns the cache: another realm finds nothing it can use, and records nothing.
         PropertyKey key = PropertyKey.fromString("value");

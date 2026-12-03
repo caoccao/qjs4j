@@ -70,7 +70,7 @@ public final class QuickJSInterpreter {
     private static String describe(JSException exception) {
         String headline = exception.getMessage();
         JSValue errorValue = exception.getErrorValue();
-        if (errorValue instanceof com.caoccao.qjs4j.core.JSObject errorObject) {
+        if (errorValue instanceof JSObject errorObject) {
             // An error's own stack is an accessor whose first read can run script; its frames are not.
             String frames = errorObject.getContext().getStackFramesForDiagnostics(errorObject);
             if (frames != null) {
@@ -101,7 +101,7 @@ public final class QuickJSInterpreter {
     }
 
     /**
-     * Report the rejections nothing handled. A script whose promise rejected unhandled used to exit 0 and print
+     * Report the rejections nothing handled, so a script whose promise rejected unhandled does not exit 0 and print
      * nothing.
      *
      * @param unhandledRejections
@@ -138,8 +138,8 @@ public final class QuickJSInterpreter {
      */
     static int run(String[] args, Consumer<JSRuntime> runtimeInitializer) {
         if (args.length == 0) {
-            // try-with-resources: the interactive mode used to leak its runtime, whose queues and
-            // registries then stayed live until the process ended.
+            // try-with-resources: the interactive mode closes its runtime, whose queues and
+            // registries would otherwise stay live until the process ended.
             try (REPL repl = new REPL()) {
                 repl.run();
             }
@@ -197,8 +197,8 @@ public final class QuickJSInterpreter {
             }
         }
 
-        // try-with-resources: neither the runtime nor the context used to be closed, despite both
-        // being AutoCloseable.
+        // try-with-resources: the runtime and the context are both AutoCloseable, and both are
+        // closed when the script is done.
         // The interpreter is a local tool running the user's own scripts, so it loads modules from
         // anywhere the user can read, as node does. A runtime has no module access unless given it.
         try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setModuleLoader(new JSFileSystemModuleLoader()));
@@ -237,7 +237,7 @@ public final class QuickJSInterpreter {
             return EXIT_FAILURE;
         } catch (RuntimeException | Error e) {
             // An Error (an OutOfMemoryError, or a StackOverflowError from code the engine does not
-            // guard) used to escape as a JVM stack dump; report it like any other failure instead.
+            // guard) is reported like any other failure rather than escaping as a JVM stack dump.
             System.err.println("qjs4j: " + e);
             return EXIT_FAILURE;
         }

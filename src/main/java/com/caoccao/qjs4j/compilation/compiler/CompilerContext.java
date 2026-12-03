@@ -18,12 +18,14 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.ASTNode;
 import com.caoccao.qjs4j.compilation.ast.Expression;
+import com.caoccao.qjs4j.compilation.ast.Program;
 import com.caoccao.qjs4j.compilation.ast.Statement;
 import com.caoccao.qjs4j.compilation.ast.Pattern;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Bytecode;
@@ -38,9 +40,16 @@ import java.util.*;
  * loop, and with-object logic is delegated to dedicated managers.
  */
 final class CompilerContext {
+    /** {@link #objectPatternSource} of a parameter's pattern. */
+    static final String PARAMETER_PATTERN_SOURCE = "%s";
     final Deque<TryStatementCompiler.FinallyHandler> activeFinallyHandlers;
     final Set<String> annexBFunctionNames;
     final Map<String, Integer> annexBFunctionScopeLocals;
+    /**
+     * V8's TypeError for the array pattern about to be compiled when its value is not iterable, named by the
+     * initializer or right-hand side that gives it; null for a nested pattern, whose value no expression names.
+     */
+    String arrayPatternNotIterable;
     /** See {@link BytecodeCompiler#setBlockedAnnexBFunctionNames(Set)}; only the program's context reads it. */
     Set<String> blockedAnnexBFunctionNames = Set.of();
     final CaptureResolver captureResolver;
@@ -52,12 +61,7 @@ final class CompilerContext {
     boolean classFieldEvalContext;
     String classInnerNameToCapture;
     JSContext context;
-    /**
-     * Whether the code being compiled may contain a sloppy direct {@code eval}, which can declare a binding that
-     * shadows an assignment target while the right-hand side runs; such code keeps reference semantics for assignments.
-     * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
-     */
-    /** See {@link com.caoccao.qjs4j.compilation.ast.Program#getDirectEvalCallOffsets()}. */
+    /** See {@link Program#getDirectEvalCallOffsets()}. */
     int[] directEvalCallOffsets;
     boolean emitTailCalls;
     final BytecodeEmitter emitter;
@@ -84,6 +88,11 @@ final class CompilerContext {
     boolean isInGeneratorFunction;
     boolean isLastInProgram;
     final LoopManager loopManager;
+    /**
+     * Whether the code being compiled may contain a sloppy direct {@code eval}, which can declare a binding that
+     * shadows an assignment target while the right-hand side runs; such code keeps reference semantics for assignments.
+     * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
+     */
     boolean mayContainDirectEval;
     /**
      * The script's top-level {@code var}, function and class names, which {@code delete} cannot remove. Only the
@@ -91,6 +100,12 @@ final class CompilerContext {
      * read it, so every context of one compilation shares the program's set instead of copying it.
      */
     Set<String> nonDeletableGlobalBindings;
+    /**
+     * What gives the value of the object pattern about to be compiled, for V8's TypeError when the value is null or
+     * undefined: the initializer or right-hand side, as {@link CallPrinter} names it; {@link #PARAMETER_PATTERN_SOURCE}
+     * for a parameter, which V8 names by its value; null for a nested pattern, whose value no expression names.
+     */
+    String objectPatternSource;
     /**
      * The jumps to the end of the optional chain being compiled, or null outside one: QuickJS's
      * {@code optional_chaining_label}. Every {@code ?.} that finds a nullish value jumps there with {@code undefined}
@@ -118,7 +133,7 @@ final class CompilerContext {
      * inner one. It held the inner one, so the outer binding silently disappeared from anything compiled there. A set
      * rather than a list because membership is the only question asked of it.
      *
-     * @see com.caoccao.qjs4j.core.JSBytecodeFunction#getInheritedParameterScopeFunctionNames()
+     * @see JSBytecodeFunction#getInheritedParameterScopeFunctionNames()
      */
     Set<String> parameterScopeFunctionNames = Set.of();
     Runnable pendingPostSuperInitialization;
@@ -270,9 +285,9 @@ final class CompilerContext {
 
     /**
      * Whether calls in tail position may be compiled as tail calls: the runtime's
-     * {@link com.caoccao.qjs4j.core.JSRuntimeOptions#isProperTailCalls()}. Without a context there are no runtime
-     * options, and the default applies: no proper tail calls. (Such a compilation then fails at the function itself;
-     * see {@link #requireRealm(String, ASTNode)}.)
+     * {@link JSRuntimeOptions#isProperTailCalls()}. Without a context there are no runtime options, and the default
+     * applies: no proper tail calls. (Such a compilation then fails at the function itself; see
+     * {@link #requireRealm(String, ASTNode)}.)
      */
     boolean isProperTailCallsEnabled() {
         return context != null && context.getRuntime().getOptions().isProperTailCalls();
@@ -280,8 +295,8 @@ final class CompilerContext {
 
     /**
      * Whether the source range of {@code location} may contain a direct {@code eval} call: one of the parser's
-     * {@link com.caoccao.qjs4j.compilation.ast.Program#getDirectEvalCallOffsets() direct eval call offsets} lies in it.
-     * An unknown range, or a program whose calls are unknown, may.
+     * {@link Program#getDirectEvalCallOffsets() direct eval call offsets} lies in it. An unknown range, or a program
+     * whose calls are unknown, may.
      *
      * @param location
      *            the range, or null

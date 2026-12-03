@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * compile with a loop too.</li>
  * <li>Genuinely nested source — parentheses, ternaries, member chains — which V8 also refuses, with
  * {@code RangeError: Maximum call stack size exceeded}. That is now what qjs4j reports, catchably, instead of a
- * {@code java.lang.StackOverflowError} escaping {@code JSContext.eval()}.</li>
+ * {@link StackOverflowError} escaping {@code JSContext.eval()}.</li>
  * </ul>
  */
 public class DeepSourceCompilationTest extends BaseJavetTest {

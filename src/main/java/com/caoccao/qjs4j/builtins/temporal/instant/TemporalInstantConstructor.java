@@ -158,7 +158,4 @@ public final class TemporalInstantConstructor {
         return JSTemporalInstant.create(context, epochNs);
     }
 
-    public static JSTemporalInstant toTemporalInstantObject(JSContext context, JSValue item) {
-        return TemporalReceiver.INSTANT.convert(context, item);
-    }
 }

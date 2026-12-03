@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.utils;
 
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /**
@@ -100,21 +98,10 @@ public final class DynamicBuffer {
     }
 
     /**
-     * Append a string encoded as UTF-8.
-     */
-    public void appendString(String str) {
-        if (str != null && !str.isEmpty()) {
-            byte[] bytes = str.getBytes(StandardCharsets.UTF_8);
-            append(bytes);
-        }
-    }
-
-    /**
      * Append an unsigned 16-bit value (little-endian).
      * <p>
-     * A value outside {@code 0..65535} is a caller bug, not data: the old behaviour of writing the low two bytes of
-     * whatever arrived is what turned a 65,538-byte RegExp payload into a declared length of 2, with no diagnostic
-     * anywhere.
+     * A value outside {@code 0..65535} is a caller bug, not data: writing the low two bytes of whatever arrived would
+     * turn a 65,538-byte RegExp payload into a declared length of 2, with no diagnostic anywhere.
      *
      * @param value
      *            the value to append
@@ -126,7 +113,7 @@ public final class DynamicBuffer {
             throw new IllegalArgumentException("Value does not fit in an unsigned 16-bit field: " + value);
         }
         ensureCapacity(size + 2);
-        ByteArrayAccess.writeLittle16(buffer, size, value);
+        ByteArrayAccess.write16(buffer, size, value);
         size += Short.BYTES;
     }
 
@@ -171,12 +158,12 @@ public final class DynamicBuffer {
     /**
      * Ensure the buffer has enough capacity for the required size, growing by doubling.
      * <p>
-     * Growth failure <strong>throws</strong>. It used to set an {@code error} flag and make every later append a silent
-     * no-op, and {@code RegExpCompiler.compile()} never read the flag: under memory pressure it appended a final
-     * {@code MATCH} that was also ignored and returned the truncated bytes as a valid program, so the symptom surfaced
-     * later as a wrong match or an opcode error with nothing left to say the allocation had failed.
+     * Growth failure <strong>throws</strong>. An {@code error} flag that made every later append a silent no-op would
+     * rely on every caller to read it: under memory pressure {@code RegExpCompiler.compile()} would append a final
+     * {@code MATCH} that was also ignored and return the truncated bytes as a valid program, so the symptom would
+     * surface later as a wrong match or an opcode error with nothing left to say the allocation had failed.
      * <p>
-     * An {@code OutOfMemoryError} is not caught either. Converting one into a flag is what turned a fatal, diagnosable
+     * An {@code OutOfMemoryError} is not caught either. Converting one into a flag would turn a fatal, diagnosable
      * condition into corrupt output.
      *
      * @param required
@@ -197,13 +184,6 @@ public final class DynamicBuffer {
         long doubled = (long) buffer.length * 2L;
         int newCapacity = (int) Math.min(Math.max(doubled, requiredCapacity), maxCapacity);
         buffer = Arrays.copyOf(buffer, newCapacity);
-    }
-
-    /**
-     * Get the internal buffer (for advanced use only). Note: The returned array may be larger than size().
-     */
-    byte[] getInternalBuffer() {
-        return buffer;
     }
 
     /**
@@ -268,7 +248,7 @@ public final class DynamicBuffer {
         if (position < 0 || (long) position + 4L > size) {
             throw new IndexOutOfBoundsException("Invalid position");
         }
-        ByteArrayAccess.writeLittle32(buffer, position, value);
+        ByteArrayAccess.write32(buffer, position, value);
     }
 
     /**
@@ -295,13 +275,6 @@ public final class DynamicBuffer {
         return Arrays.copyOf(buffer, size);
     }
 
-    /**
-     * Get a ByteBuffer view of the contents (read-only).
-     */
-    public ByteBuffer toByteBuffer() {
-        return ByteBuffer.wrap(buffer, 0, size).asReadOnlyBuffer();
-    }
-
     @Override
     public String toString() {
         return "DynamicBuffer{size=" + size + ", capacity=" + buffer.length + "}";
@@ -318,7 +291,7 @@ public final class DynamicBuffer {
     }
 
     private void writeU32(long value) {
-        ByteArrayAccess.writeLittle32(buffer, size, (int) value);
+        ByteArrayAccess.write32(buffer, size, (int) value);
         size += Integer.BYTES;
     }
 }

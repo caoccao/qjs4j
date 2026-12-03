@@ -28,8 +28,8 @@ import java.util.List;
  * Represents a JavaScript Promise object. Based on ES2020 Promise specification (simplified). Promises represent the
  * eventual result of an asynchronous operation.
  * <p>
- * A promise is confined to its context's thread, like the rest of the engine, so its state needs no lock. It used to
- * lock on every operation because {@code Atomics.waitAsync} settled its promise from a helper thread; that thread now
+ * A promise is confined to its context's thread, like the rest of the engine, so its state needs no lock. Even
+ * {@code Atomics.waitAsync}, which waits on a helper thread, does not settle its promise from there: the helper thread
  * enqueues a job that settles it on the context's thread (EnqueueResolveInAgentJob), and enqueueing a microtask is the
  * one cross-thread operation the engine supports.
  */
@@ -84,23 +84,11 @@ public final class JSPromise extends JSObject {
         }
     }
 
-    /** Forward settlement in a reaction job without resolving the value a second time. */
-    public void forwardTo(JSContext context, JSPromise target, String onFulfill, String onReject) {
-        observe(context, target.fulfillHandler(context, onFulfill), target.rejectHandler(context, onReject));
-    }
-
     /**
      * Fulfill the promise with a value. ES2020 25.6.1.4
      */
     public void fulfill(JSValue value) {
         settle(PromiseState.FULFILLED, value);
-    }
-
-    public JSNativeFunction fulfillHandler(JSContext context, String name) {
-        return new JSNativeFunction(context, name, 1, (childContext, thisArg, args) -> {
-            fulfill(JSValue.argumentOrUndefined(args, 0));
-            return JSUndefined.INSTANCE;
-        });
     }
 
     /**
@@ -330,8 +318,8 @@ public final class JSPromise extends JSObject {
     /**
      * HostPromiseRejectionTracker: report a rejection event to the host's promise reject callback, if one is installed.
      * <p>
-     * The callback used to be invoked only when an {@code await} found a rejected promise — which is exactly the case
-     * where a handler exists — and never for a rejection that nothing handled.
+     * The callback hears of a rejection that nothing handles, not only of an {@code await} finding a rejected promise —
+     * which is exactly the case where a handler exists.
      */
     private void trackRejection(PromiseRejectEvent event) {
         IJSPromiseRejectCallback callback = context.getPromiseRejectCallback();

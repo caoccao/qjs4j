@@ -39,6 +39,12 @@ public final class FunctionExpression extends Expression implements OrdinaryFunc
     }
 
     @Override
+    boolean containsSuspension(SyntaxQuery kind) {
+        // A function suspends nothing around it, and is itself a closure.
+        return kind == SyntaxQuery.CLOSURE;
+    }
+
+    @Override
     public BlockStatement getBody() {
         return body;
     }

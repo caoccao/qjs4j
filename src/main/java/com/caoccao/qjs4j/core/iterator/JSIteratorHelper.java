@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.exceptions.JSException;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 /**
  * The synchronous iteration protocol as the built-ins and spread run it: GetIterator, IteratorStepValue, IterableToList
@@ -33,42 +31,84 @@ public final class JSIteratorHelper {
     }
 
     /**
-     * IteratorClose (ES2024 7.4.6). Calls the iterator's return() method if it exists to signal early termination.
+     * IteratorClose for a completion that is not a throw, worded as a built-in reports it; see
+     * {@link #close(JSContext, JSObject, CloseWording)}.
      *
      * @param context
-     *            The execution context
+     *            the execution context, with no exception pending
      * @param iterator
-     *            The iterator to close
+     *            the iterator to close
+     * @return true when the iterator closed; false with an exception pending
      */
-    public static void closeIterator(JSContext context, JSValue iterator) {
-        if (!(iterator instanceof JSObject iteratorObj)) {
-            return;
-        }
-        JSValue returnMethod = iteratorObj.get(PropertyKey.RETURN);
-        if (returnMethod instanceof JSFunction returnFunc) {
-            returnFunc.call(context, iterator);
-        }
+    public static boolean close(JSContext context, JSObject iterator) {
+        return close(context, iterator, CloseWording.BUILT_IN);
     }
 
     /**
-     * IteratorClose with a throw completion (ES2024 7.4.6): call the iterator's {@code return()} with the pending
-     * exception set aside, then restore it. Reading {@code return}, a {@code return} that is not callable, and a
-     * {@code return()} that throws all leave the original error in place, as the specification's step 5 does.
+     * IteratorClose(iteratorRecord, completion) (ES2024 7.4.10) for a completion that is not a throw: a normal
+     * completion, or the return completion of an iterator helper's {@code return()}. A {@code return} that is
+     * {@code undefined} or {@code null} closes nothing; otherwise it must be callable, and its result an object.
      *
      * @param context
-     *            the execution context, with the original error pending
+     *            the execution context, with no exception pending
+     * @param iterator
+     *            the iterator to close
+     * @param wording
+     *            how a result that is not an object is reported
+     * @return true when the iterator closed; false with an exception pending: reading {@code return} threw,
+     *         {@code return} is not callable, {@code return()} threw, or its result is not an object
+     */
+    public static boolean close(JSContext context, JSObject iterator, CloseWording wording) {
+        JSValue result;
+        try {
+            JSValue method = iterator.get(PropertyKey.RETURN);
+            if (context.hasPendingException()) {
+                return false;
+            }
+            if (method instanceof JSUndefined || method instanceof JSNull) {
+                return true;
+            }
+            if (!JSTypeChecking.isCallable(method)) {
+                context.throwTypeError(JSCall.describeNonCallable(method) + " is not a function");
+                return false;
+            }
+            result = JSCall.call(context, method, iterator);
+        } catch (RuntimeException exception) {
+            // A script error that left a bytecode return() as a Java exception; an engine defect is rethrown.
+            context.setPendingException(context.takeRejectionReason(exception));
+            return false;
+        }
+        if (context.hasPendingException()) {
+            return false;
+        }
+        if (!(result instanceof JSObject)) {
+            context.throwTypeError(wording.notAnObject(result));
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * IteratorClose(iteratorRecord, completion) (ES2024 7.4.10) for a throw completion: the pending error is set aside
+     * while {@code return()} runs and is pending again afterwards, whatever {@code return()} did. Reading
+     * {@code return}, a {@code return} that is not callable, a {@code return()} that throws and a result that is not an
+     * object all leave the original error in place, as the specification's step 5 does. An engine defect is not a
+     * script error and propagates.
+     *
+     * @param context
+     *            the execution context, with the original error pending; with none, nothing is pending afterwards
      * @param iterator
      *            the iterator to close
      */
-    public static void closeIteratorAfterThrow(JSContext context, JSObject iterator) {
+    public static void closeAfterThrow(JSContext context, JSObject iterator) {
         JSValue error = context.takePendingException();
         try {
-            JSValue returnMethod = iterator.get(PropertyKey.RETURN);
-            if (!context.hasPendingException() && JSTypeChecking.isCallable(returnMethod)) {
-                JSCall.call(context, returnMethod, iterator);
+            JSValue method = iterator.get(PropertyKey.RETURN);
+            if (!context.hasPendingException() && JSTypeChecking.isCallable(method)) {
+                JSCall.call(context, method, iterator);
             }
-        } catch (JSException | JSVirtualMachineException e) {
-            // A script error from return(), however it surfaced: the original error wins.
+        } catch (RuntimeException exception) {
+            context.takeRejectionReason(exception);
         }
         context.clearPendingException();
         if (error != null) {
@@ -84,36 +124,43 @@ public final class JSIteratorHelper {
     }
 
     /**
-     * GetIterator(value, sync) (ES2024 7.4.3): read {@code value[Symbol.iterator]} once, call it, and read the
-     * iterator's {@code next} once. A primitive's method is read from its intrinsic prototype with the primitive as the
-     * receiver, as GetV does, so a string is iterated by whatever {@code String.prototype[Symbol.iterator]} is, and no
-     * wrapper is allocated.
+     * GetIterator(value, sync) (ES2024 7.4.3): read {@code value[Symbol.iterator]} once (see
+     * {@link #getIteratorMethod}), call it, and read the iterator's {@code next} once.
      *
      * @param context
      *            the execution context
      * @param value
      *            the value to iterate
-     * @return the iterator record; null with no exception pending when the value has no callable
-     *         {@code Symbol.iterator} method, for the caller to report (see {@link #throwNotIterable}); null with an
-     *         exception pending when reading or calling the method failed or its result is not an object
+     * @return the iterator record, or null with an exception pending: V8's TypeError when the value has no callable
+     *         {@code Symbol.iterator} method (see {@link #throwNotIterable}), or what reading or calling the method
+     *         threw, or the TypeError for a result that is not an object
      */
     public static IteratorRecord getIterator(JSContext context, JSValue value) {
-        JSValue method;
-        if (value instanceof JSObject object) {
-            method = object.get(PropertyKey.SYMBOL_ITERATOR);
-        } else {
-            JSObject prototype = context.getPrimitivePrototype(value);
-            if (prototype == null) {
-                // null and undefined
-                return null;
-            }
-            method = prototype.get(PropertyKey.SYMBOL_ITERATOR, value);
+        JSValue method = getIteratorMethod(context, value);
+        if (method == null) {
+            return null;
         }
         // A callable proxy is an iterator method as much as a function is.
-        if (context.hasPendingException() || !JSTypeChecking.isCallable(method)) {
+        if (!JSTypeChecking.isCallable(method)) {
+            throwNotIterable(context, value);
             return null;
         }
         return getIteratorFromMethod(context, value, method);
+    }
+
+    /**
+     * GetIteratorDirect (ES2024 7.4.4): an iterator record for an object that is already an iterator, with its
+     * {@code next} read once.
+     *
+     * @param context
+     *            the execution context
+     * @param iterator
+     *            the iterator
+     * @return the iterator record, or null with an exception pending when reading {@code next} threw
+     */
+    public static IteratorRecord getIteratorDirect(JSContext context, JSObject iterator) {
+        JSValue nextMethod = iterator.get(PropertyKey.NEXT);
+        return context.hasPendingException() ? null : new IteratorRecord(context, iterator, nextMethod);
     }
 
     /**
@@ -142,6 +189,33 @@ public final class JSIteratorHelper {
     }
 
     /**
+     * The value's {@code Symbol.iterator} property, read once and not checked: the first step of GetIterator, for a
+     * caller that words its own TypeError for a value that has no callable method. A primitive's is read from its
+     * intrinsic prototype with the primitive as the receiver, as GetV does, so a string is iterated by whatever
+     * {@code String.prototype[Symbol.iterator]} is, and no wrapper is allocated.
+     *
+     * @param context
+     *            the execution context
+     * @param value
+     *            the value to iterate
+     * @return the property's value, {@code undefined} for {@code null} and {@code undefined}; null with an exception
+     *         pending when the read threw
+     */
+    public static JSValue getIteratorMethod(JSContext context, JSValue value) {
+        JSValue method;
+        if (value instanceof JSObject object) {
+            method = object.get(PropertyKey.SYMBOL_ITERATOR);
+        } else {
+            JSObject prototype = context.getPrimitivePrototype(value);
+            if (prototype == null) {
+                return JSUndefined.INSTANCE;
+            }
+            method = prototype.get(PropertyKey.SYMBOL_ITERATOR, value);
+        }
+        return context.hasPendingException() ? null : method;
+    }
+
+    /**
      * IterableToList (ES2024 7.4.11) of a value that must be iterable.
      *
      * @param context
@@ -152,13 +226,7 @@ public final class JSIteratorHelper {
      */
     public static JSArray iterableToList(JSContext context, JSValue items) {
         IteratorRecord record = getIterator(context, items);
-        if (record == null) {
-            if (!context.hasPendingException()) {
-                throwNotIterable(context, items);
-            }
-            return null;
-        }
-        return record.toList(context);
+        return record == null ? null : record.toList(context);
     }
 
     /**
@@ -174,6 +242,28 @@ public final class JSIteratorHelper {
     public static JSValue throwNotIterable(JSContext context, JSValue value) {
         return context.throwTypeError(
                 JSCall.describeNonCallable(value) + " is not iterable (cannot read property Symbol(Symbol.iterator))");
+    }
+
+    /**
+     * The wording of IteratorClose's TypeError for a {@code return()} result that is not an object. V8 words it by what
+     * closes the iterator, and a script that matches on a message sees V8's text.
+     */
+    public enum CloseWording {
+        /**
+         * A built-in, such as a Set method or an iterator helper: {@code return called on non-object}.
+         */
+        BUILT_IN,
+        /**
+         * A statement or expression, such as {@code for-of}, destructuring or {@code yield*}:
+         * {@code Iterator result 1 is not an object}.
+         */
+        STATEMENT;
+
+        String notAnObject(JSValue result) {
+            return this == STATEMENT
+                    ? "Iterator result " + JSAsyncIterator.describeIteratorResult(result) + " is not an object"
+                    : "return called on non-object";
+        }
     }
 
     /**
@@ -195,6 +285,7 @@ public final class JSIteratorHelper {
         private final JSIterator intrinsicIterator;
         private final JSObject iterator;
         private final JSValue nextMethod;
+        private JSValue value = JSUndefined.INSTANCE;
 
         IteratorRecord(JSContext context, JSObject iterator, JSValue nextMethod) {
             this.iterator = iterator;
@@ -203,6 +294,77 @@ public final class JSIteratorHelper {
                     && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator) ? engineIterator : null;
             intrinsicGenerator = iterator instanceof JSGenerator generator
                     && context.isGeneratorNextIntrinsic(nextMethod) ? generator : null;
+        }
+
+        /**
+         * IteratorStepValue (ES2024 7.4.8): advance the iterator and read the value, which {@link #value()} then gives.
+         * A step that fails does not close the iterator, as the specification's {@code ?} does not. A script error from
+         * a bytecode {@code next} that left it as a Java exception is pending afterwards, like any other; an engine
+         * defect propagates.
+         *
+         * @param context
+         *            the execution context
+         * @return true with a value; false when the iterator is done, or when the step failed, which a pending
+         *         exception tells apart: {@code next} threw or is not callable, its result is not an object, or reading
+         *         {@code done} or {@code value} threw
+         */
+        public boolean advance(JSContext context) {
+            try {
+                if (intrinsicIterator != null) {
+                    JSIterator.IteratorResult step = intrinsicIterator.step();
+                    if (step.done || context.hasPendingException()) {
+                        return false;
+                    }
+                    value = step.value;
+                    return true;
+                }
+                JSValue result = intrinsicGenerator != null
+                        ? intrinsicGenerator.next(JSUndefined.INSTANCE)
+                        : JSCall.call(context, nextMethod, iterator);
+                if (context.hasPendingException()) {
+                    return false;
+                }
+                if (!(result instanceof JSObject resultObject)) {
+                    context.throwTypeError(
+                            "Iterator result " + JSAsyncIterator.describeIteratorResult(result) + " is not an object");
+                    return false;
+                }
+                JSValue done = resultObject.get(PropertyKey.DONE);
+                if (context.hasPendingException() || JSTypeConversions.toBoolean(done).isBooleanTrue()) {
+                    return false;
+                }
+                JSValue stepValue = resultObject.get(PropertyKey.VALUE);
+                if (context.hasPendingException()) {
+                    return false;
+                }
+                value = stepValue;
+                return true;
+            } catch (RuntimeException exception) {
+                context.setPendingException(context.takeRejectionReason(exception));
+                return false;
+            }
+        }
+
+        /**
+         * IteratorClose with a completion that is not a throw, worded as a built-in reports it; see
+         * {@link JSIteratorHelper#close(JSContext, JSObject, CloseWording)}.
+         *
+         * @param context
+         *            the execution context, with no exception pending
+         * @return true when the iterator closed; false with an exception pending
+         */
+        public boolean close(JSContext context) {
+            return JSIteratorHelper.close(context, iterator);
+        }
+
+        /**
+         * IteratorClose with a throw completion; see {@link JSIteratorHelper#closeAfterThrow(JSContext, JSObject)}.
+         *
+         * @param context
+         *            the execution context, with the original error pending
+         */
+        public void closeAfterThrow(JSContext context) {
+            JSIteratorHelper.closeAfterThrow(context, iterator);
         }
 
         /**
@@ -224,39 +386,6 @@ public final class JSIteratorHelper {
         }
 
         /**
-         * IteratorStepValue (ES2024 7.4.8): advance the iterator and read the value. A step that fails does not close
-         * the iterator, as the specification's {@code ?} does not.
-         *
-         * @param context
-         *            the execution context
-         * @return the value; null when the iterator is done, or when the step failed, which a pending exception tells
-         *         apart: {@code next} threw or is not callable, its result is not an object, or reading {@code done} or
-         *         {@code value} threw
-         */
-        public JSValue stepValue(JSContext context) {
-            if (intrinsicIterator != null) {
-                JSIterator.IteratorResult step = intrinsicIterator.step();
-                return step.done || context.hasPendingException() ? null : step.value;
-            }
-            JSValue result = intrinsicGenerator != null
-                    ? intrinsicGenerator.next(JSUndefined.INSTANCE)
-                    : JSCall.call(context, nextMethod, iterator);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (!(result instanceof JSObject resultObject)) {
-                return context.rejectTypeError(
-                        "Iterator result " + JSAsyncIterator.describeIteratorResult(result) + " is not an object");
-            }
-            JSValue done = resultObject.get(PropertyKey.DONE);
-            if (context.hasPendingException() || JSTypeConversions.toBoolean(done).isBooleanTrue()) {
-                return null;
-            }
-            JSValue value = resultObject.get(PropertyKey.VALUE);
-            return context.hasPendingException() ? null : value;
-        }
-
-        /**
          * IteratorToList (ES2024 7.4.12): every remaining value, in order.
          *
          * @param context
@@ -265,11 +394,19 @@ public final class JSIteratorHelper {
          */
         public JSArray toList(JSContext context) {
             JSArray list = context.createJSArray();
-            JSValue value;
-            while ((value = stepValue(context)) != null) {
+            while (advance(context)) {
                 list.push(value);
             }
             return context.hasPendingException() ? null : list;
+        }
+
+        /**
+         * The value of the last step that {@link #advance(JSContext)} reported.
+         *
+         * @return the value
+         */
+        public JSValue value() {
+            return value;
         }
     }
 }

@@ -187,8 +187,8 @@ public final class JSConsole {
     }
 
     /**
-     * Print one formatted line, unless formatting threw: the exception propagates and nothing is printed, as in Node. A
-     * partial line, or an empty one, used to be printed first.
+     * Print one formatted line, unless formatting threw: the exception propagates and nothing is printed, as in Node —
+     * not even a partial line or an empty one.
      */
     private void printLine(PrintStream stream, JSContext context, JSValue[] args) {
         String line = formatArguments(context, args);

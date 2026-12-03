@@ -647,24 +647,9 @@ public final class JSGlobalObject {
                 new JSNativeFunction(context, "[Symbol.iterator]", 0, (childContext, thisArg, args) -> thisArg),
                 PropertyDescriptor.DataState.ConfigurableWritable);
 
-        // Iterator.prototype[Symbol.dispose] - calls this.return() per explicit-resource-management spec
         iteratorPrototype.defineProperty(PropertyKey.SYMBOL_DISPOSE,
-                new JSNativeFunction(context, "[Symbol.dispose]", 0, (childContext, thisArg, args) -> {
-                    if (!(thisArg instanceof JSObject thisObject)) {
-                        return childContext.throwTypeError("not an object");
-                    }
-                    JSValue returnMethod = thisObject.get(PropertyKey.RETURN);
-                    if (childContext.hasPendingException()) {
-                        return childContext.getPendingException();
-                    }
-                    if (JSTypeChecking.isNullish(returnMethod)) {
-                        return JSUndefined.INSTANCE;
-                    }
-                    if (!(returnMethod instanceof JSFunction returnFunction)) {
-                        return childContext.throwTypeError("not a function");
-                    }
-                    return returnFunction.call(childContext, thisObject);
-                }), PropertyDescriptor.DataState.ConfigurableWritable);
+                new JSNativeFunction(context, "[Symbol.dispose]", 0, IteratorPrototype::dispose),
+                PropertyDescriptor.DataState.ConfigurableWritable);
 
         JSNativeFunction iteratorConstructor = new JSNativeFunction(context, JSIterator.NAME, 0,
                 IteratorConstructor::call, true, true);

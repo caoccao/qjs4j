@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.date;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSStackFrame;
 
 import java.time.*;
 import java.time.format.DateTimeFormatter;
@@ -42,10 +41,6 @@ public final class JSDate extends JSObject {
     private static final int[] MONTH_DAYS = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     public static final String NAME = "Date";
     private static final ZoneRules SYSTEM_ZONE_RULES = ZoneId.systemDefault().getRules();
-    public static final DateTimeFormatter TO_STRING_FORMATTER_LONG = DateTimeFormatter
-            .ofPattern("EEE MMM dd yyyy HH:mm:ss 'GMT'Z (zzzz)", Locale.ENGLISH);
-    public static final DateTimeFormatter TO_STRING_FORMATTER_SHORT = DateTimeFormatter
-            .ofPattern("EEE MMM dd yyyy HH:mm:ss 'GMT'Z (z)", Locale.ENGLISH);
     /**
      * The full, DST-aware zone name, such as "Central European Standard Time"; formatters are immutable and shared.
      */
@@ -158,14 +153,6 @@ public final class JSDate extends JSObject {
         return 365 + (y % 4 == 0 ? 1 : 0) - (y % 100 == 0 ? 1 : 0) + (y % 400 == 0 ? 1 : 0);
     }
 
-    public static String formatToString(JSContext context, ZonedDateTime zdt) {
-        JSStackFrame stackFrame = context.getCurrentStackFrame();
-        DateTimeFormatter formatter = stackFrame != null && !"<eval>".equals(stackFrame.filename())
-                ? TO_STRING_FORMATTER_LONG
-                : TO_STRING_FORMATTER_SHORT;
-        return zdt.format(formatter);
-    }
-
     public static int getDateFields(double timeValue, double[] fields, boolean isLocal, boolean force) {
         long d;
         long days;
@@ -231,8 +218,8 @@ public final class JSDate extends JSObject {
     /**
      * LocalTZA(t, false): the offset of a local wall-clock time, in seconds.
      * <p>
-     * The offset used to be looked up with the wall-clock value taken as a UTC instant, so a time in the spring-forward
-     * gap got the offset after the transition and a time in the autumn overlap resolved to its second occurrence. The
+     * Looking the offset up with the wall-clock value taken as a UTC instant would give a time in the spring-forward
+     * gap the offset after the transition and resolve a time in the autumn overlap to its second occurrence. The
      * specification and V8 use the offset before the transition in both cases, which is what
      * {@link ZoneRules#getOffset(LocalDateTime)} returns.
      *

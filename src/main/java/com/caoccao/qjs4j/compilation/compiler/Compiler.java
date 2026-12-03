@@ -237,7 +237,7 @@ public final class Compiler {
      * The parser and the bytecode compiler are recursive descent, so source nested deeper than the Java stack allows
      * (thousands of parentheses, ternaries or {@code if} statements) overflows it. V8 reports the same input as a
      * {@code RangeError: Maximum call stack size exceeded} at parse time; a raw {@link StackOverflowError} is not an
-     * {@link Exception}, so it used to escape every engine catch and terminate the embedder's thread.
+     * {@link Exception}, so left alone it would escape every engine catch and terminate the embedder's thread.
      */
     private static JSRangeErrorException createStackOverflowException() {
         return new JSRangeErrorException(MAXIMUM_CALL_STACK_SIZE_EXCEEDED);

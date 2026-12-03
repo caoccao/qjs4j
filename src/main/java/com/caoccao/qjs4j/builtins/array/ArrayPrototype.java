@@ -389,7 +389,7 @@ public final class ArrayPrototype {
             return PromiseConstructor.callCallable(context, joinValue, thisArg, JSValue.NO_ARGS);
         }
         // Step 3: a non-callable join, undefined included, falls back to Object.prototype.toString. An array with
-        // join set to undefined used to be joined anyway.
+        // join set to undefined is not joined.
         return ObjectPrototype.toString(context, thisArg, args);
     }
 

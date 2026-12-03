@@ -494,7 +494,7 @@ public final class TemporalTimeZone {
      */
     public static BigInteger utcDateTimeToEpochNs(IsoDate date, IsoTime time, BigInteger offsetNanoseconds) {
         long epochDay = date.toEpochDay();
-        BigInteger dayNs = BigInteger.valueOf(epochDay).multiply(BigInteger.valueOf(86_400_000_000_000L));
+        BigInteger dayNs = BigInteger.valueOf(epochDay).multiply(TemporalConstants.BI_DAY_NANOSECONDS);
         BigInteger timeNs = BigInteger.valueOf(time.totalNanoseconds());
         return dayNs.add(timeNs).subtract(offsetNanoseconds);
     }

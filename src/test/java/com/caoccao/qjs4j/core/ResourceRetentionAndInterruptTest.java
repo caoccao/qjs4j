@@ -10,6 +10,8 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -58,7 +60,7 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
         JSArray strings = (JSArray) context.eval("Array.from({ length: 200000 }, (_, i) => 's' + i)");
         JSArray copy = context.createJSArray();
         JSValue[] sorted = new JSValue[200_000];
-        java.util.Arrays.fill(sorted, JSNumber.of(1));
+        Arrays.fill(sorted, JSNumber.of(1));
         context.getRuntime().requestInterrupt();
         try {
             assertThatThrownBy(reversed::reverseDense).isInstanceOf(JSTerminationException.class)
@@ -171,7 +173,7 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
         JSIntlSegments segments = (JSIntlSegments) context.eval("new Intl.Segmenter('en').segment('x'.repeat(20000))");
         var rangesField = JSIntlSegments.class.getDeclaredField("segmentRanges");
         rangesField.setAccessible(true);
-        var ranges = (java.util.List<?>) rangesField.get(segments);
+        var ranges = (List<?>) rangesField.get(segments);
         assertThat(ranges).isEmpty();
         segments.containing(context, JSNumber.of(0));
         assertThat(ranges).hasSize(1);

@@ -402,7 +402,7 @@ final class RegExpStringOperations {
 
             if (position >= nextSourcePosition) {
                 // The result is bounded like every other string, so an oversized replacement is a RangeError rather
-                // than the OutOfMemoryError this used to catch and report as a catchable InternalError.
+                // than an OutOfMemoryError, which would have to be caught and reported as a catchable InternalError.
                 if (accumulated.exceedsMaxLength((long) position - nextSourcePosition + replacement.length())) {
                     return context.getPendingException();
                 }

@@ -84,6 +84,11 @@ public final class JSNativeFunction extends JSFunction {
         return name;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Whether a function this one calls sees its caller through it, for the legacy {@code caller} accessor: true for
      * the built-ins that only forward a call, {@code Function.prototype.call} and {@code apply}, {@code Reflect.apply}

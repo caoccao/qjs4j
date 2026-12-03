@@ -20,6 +20,8 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -51,7 +53,7 @@ public class JSONObjectTest extends BaseJavetTest {
         JSFunction identity = new JSNativeFunction(context, "reviver", 2, (ctx, receiver, args) -> args[1]);
         JSONParser tracked = new JSONParser(context, text, identity);
         tracked.parse();
-        assertThat((java.util.Map<?, ?>) sources.get(tracked)).isNotEmpty();
+        assertThat((Map<?, ?>) sources.get(tracked)).isNotEmpty();
     }
 
     private JSValue parse(JSValue... args) {

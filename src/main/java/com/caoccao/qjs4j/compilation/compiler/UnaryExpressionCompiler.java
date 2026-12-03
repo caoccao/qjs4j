@@ -176,6 +176,40 @@ final class UnaryExpressionCompiler {
         });
     }
 
+    /**
+     * Compile {@code x++}, {@code x--}, {@code ++x} or {@code --x} whose value nobody reads, as an expression
+     * statement's or a for loop's update is: the prefix and postfix forms then do the same, with no copy of the value
+     * kept. A local outside every temporal dead zone of this function, in the first 256 slots, is updated in place by
+     * {@code INC_LOC} or {@code DEC_LOC}, as QuickJS does.
+     * <p>
+     * Stack: (empty) -> (empty) when it returns true; nothing is emitted when it returns false
+     *
+     * @return true when compiled; false when the expression is not an update of a binding the compiler resolved to a
+     *         slot, for the caller to compile it and drop its value
+     */
+    static boolean compileUpdateForEffect(CompilerContext compilerContext, UnaryExpression unaryExpr) {
+        UnaryExpression.UnaryOperator operator = unaryExpr.getOperator();
+        if (operator != UnaryExpression.UnaryOperator.INC && operator != UnaryExpression.UnaryOperator.DEC
+                || !(unaryExpr.getOperand() instanceof Identifier id)
+                || compilerContext.withObjectManager.hasVisibleWithObject()) {
+            return false;
+        }
+        var slot = compilerContext.captureResolver.resolveSlot(id.getName());
+        if (slot == null || slot.functionName() || slot.immutable()) {
+            return false;
+        }
+        boolean increment = operator == UnaryExpression.UnaryOperator.INC;
+        BytecodeEmitter emitter = compilerContext.emitter;
+        if (slot.isLocal() && slot.index() <= 0xFF && !compilerContext.tdzLocals.contains(id.getName())) {
+            emitter.emitOpcodeU8(increment ? Opcode.INC_LOC : Opcode.DEC_LOC, slot.index());
+            return true;
+        }
+        compilerContext.compileExpression(id);
+        emitter.emitOpcode(increment ? Opcode.INC : Opcode.DEC);
+        emitter.emitOpcodeU16(slot.isLocal() ? Opcode.PUT_LOC : Opcode.PUT_VAR_REF, slot.index());
+        return true;
+    }
+
     private static void updateIdentifier(CompilerContext compilerContext, Identifier id, Opcode update,
             boolean isPrefix) {
         BytecodeEmitter emitter = compilerContext.emitter;

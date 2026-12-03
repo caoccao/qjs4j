@@ -147,6 +147,9 @@ final class FunctionParametersCompiler {
             if (!(pattern instanceof Identifier)) {
                 functionContext.emitter.emitSourcePosition(pattern.getLocation());
                 functionContext.emitter.emitGetLocal(slots[i]);
+                if (pattern instanceof ObjectPattern) {
+                    functionContext.objectPatternSource = CompilerContext.PARAMETER_PATTERN_SOURCE;
+                }
                 functionContext.compilePattern(pattern);
             }
         }

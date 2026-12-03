@@ -18,25 +18,21 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.buffer.*;
 import com.caoccao.qjs4j.core.collection.*;
-import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.iterator.JSAsyncGenerator;
-import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
-import com.caoccao.qjs4j.core.iterator.JSGenerator;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
 
 import java.util.Optional;
 
 /**
- * Base sealed interface for all JavaScript values. Implements the value representation using sealed interfaces for type
- * safety. Note: JSFunction extends JSObject, so it's not listed here separately.
+ * Base class of all JavaScript values. The hierarchy is sealed: the eight permitted classes are the language types, and
+ * every object, including every function, is a {@link JSObject}. It is a class rather than an interface for the reason
+ * given on {@link JSStackValue}.
  */
-public sealed interface JSValue extends JSStackValue
+public abstract sealed class JSValue extends JSStackValue
         permits JSUndefined, JSNull, JSBoolean, JSNumber, JSString, JSObject, JSSymbol, JSBigInt {
 
-    JSValue[] NO_ARGS = new JSValue[0];
+    public static final JSValue[] NO_ARGS = new JSValue[0];
 
     private <T extends JSValue> Optional<T> as(Class<T> type) {
         return type.isInstance(this) ? Optional.of(type.cast(this)) : Optional.empty();
@@ -47,7 +43,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSArray if this value is an array, empty otherwise
      */
-    default Optional<JSArray> asArray() {
+    public Optional<JSArray> asArray() {
         return as(JSArray.class);
     }
 
@@ -56,26 +52,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSArrayBuffer if this value is an ArrayBuffer, empty otherwise
      */
-    default Optional<JSArrayBuffer> asArrayBuffer() {
+    public Optional<JSArrayBuffer> asArrayBuffer() {
         return as(JSArrayBuffer.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSAsyncGenerator.
-     *
-     * @return Optional containing the JSAsyncGenerator if this value is an async generator, empty otherwise
-     */
-    default Optional<JSAsyncGenerator> asAsyncGenerator() {
-        return as(JSAsyncGenerator.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSAsyncIterator.
-     *
-     * @return Optional containing the JSAsyncIterator if this value is an async iterator, empty otherwise
-     */
-    default Optional<JSAsyncIterator> asAsyncIterator() {
-        return as(JSAsyncIterator.class);
     }
 
     /**
@@ -83,7 +61,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSBigInt if this value is a BigInt, empty otherwise
      */
-    default Optional<JSBigInt> asBigInt() {
+    public Optional<JSBigInt> asBigInt() {
         return as(JSBigInt.class);
     }
 
@@ -92,7 +70,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSBigIntObject if this value is a BigInt object, empty otherwise
      */
-    default Optional<JSBigIntObject> asBigIntObject() {
+    public Optional<JSBigIntObject> asBigIntObject() {
         return as(JSBigIntObject.class);
     }
 
@@ -101,7 +79,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSBigInt if this value is a BigInt or BigInt object, empty otherwise
      */
-    default Optional<JSBigInt> asBigIntWithDownCast() {
+    public Optional<JSBigInt> asBigIntWithDownCast() {
         return asPrimitive(JSBigInt.class, JSBigIntObject.class);
     }
 
@@ -110,17 +88,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSBoolean if this value is a boolean, empty otherwise
      */
-    default Optional<JSBoolean> asBoolean() {
+    public Optional<JSBoolean> asBoolean() {
         return as(JSBoolean.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSBooleanObject.
-     *
-     * @return Optional containing the JSBooleanObject if this value is a Boolean object, empty otherwise
-     */
-    default Optional<JSBooleanObject> asBooleanObject() {
-        return as(JSBooleanObject.class);
     }
 
     /**
@@ -128,7 +97,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSBoolean if this value is a boolean or Boolean object, empty otherwise
      */
-    default Optional<JSBoolean> asBooleanWithDownCast() {
+    public Optional<JSBoolean> asBooleanWithDownCast() {
         return asPrimitive(JSBoolean.class, JSBooleanObject.class);
     }
 
@@ -137,26 +106,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSBoundFunction if this value is a bound function, empty otherwise
      */
-    default Optional<JSBoundFunction> asBoundFunction() {
+    public Optional<JSBoundFunction> asBoundFunction() {
         return as(JSBoundFunction.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSBytecodeFunction.
-     *
-     * @return Optional containing the JSBytecodeFunction if this value is a bytecode function, empty otherwise
-     */
-    default Optional<JSBytecodeFunction> asBytecodeFunction() {
-        return as(JSBytecodeFunction.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSFinalizationRegistry.
-     *
-     * @return Optional containing the JSFinalizationRegistry if this value is a FinalizationRegistry, empty otherwise
-     */
-    default Optional<JSFinalizationRegistry> asFinalizationRegistry() {
-        return as(JSFinalizationRegistry.class);
     }
 
     /**
@@ -164,7 +115,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSFloat16Array if this value is a Float16Array, empty otherwise
      */
-    default Optional<JSFloat16Array> asFloat16Array() {
+    public Optional<JSFloat16Array> asFloat16Array() {
         return as(JSFloat16Array.class);
     }
 
@@ -173,17 +124,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSFloat32Array if this value is a Float32Array, empty otherwise
      */
-    default Optional<JSFloat32Array> asFloat32Array() {
+    public Optional<JSFloat32Array> asFloat32Array() {
         return as(JSFloat32Array.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSFloat64Array.
-     *
-     * @return Optional containing the JSFloat64Array if this value is a Float64Array, empty otherwise
-     */
-    default Optional<JSFloat64Array> asFloat64Array() {
-        return as(JSFloat64Array.class);
     }
 
     /**
@@ -191,44 +133,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSFunction if this value is a function, empty otherwise
      */
-    default Optional<JSFunction> asFunction() {
+    public Optional<JSFunction> asFunction() {
         return as(JSFunction.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSGenerator.
-     *
-     * @return Optional containing the JSGenerator if this value is a generator, empty otherwise
-     */
-    default Optional<JSGenerator> asGenerator() {
-        return as(JSGenerator.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSInt16Array.
-     *
-     * @return Optional containing the JSInt16Array if this value is an Int16Array, empty otherwise
-     */
-    default Optional<JSInt16Array> asInt16Array() {
-        return as(JSInt16Array.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSInt32Array.
-     *
-     * @return Optional containing the JSInt32Array if this value is an Int32Array, empty otherwise
-     */
-    default Optional<JSInt32Array> asInt32Array() {
-        return as(JSInt32Array.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSInt8Array.
-     *
-     * @return Optional containing the JSInt8Array if this value is an Int8Array, empty otherwise
-     */
-    default Optional<JSInt8Array> asInt8Array() {
-        return as(JSInt8Array.class);
     }
 
     /**
@@ -236,7 +142,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSIterator if this value is an iterator, empty otherwise
      */
-    default Optional<JSIterator> asIterator() {
+    public Optional<JSIterator> asIterator() {
         return as(JSIterator.class);
     }
 
@@ -245,26 +151,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSMap if this value is a Map, empty otherwise
      */
-    default Optional<JSMap> asMap() {
+    public Optional<JSMap> asMap() {
         return as(JSMap.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSNativeFunction.
-     *
-     * @return Optional containing the JSNativeFunction if this value is a native function, empty otherwise
-     */
-    default Optional<JSNativeFunction> asNativeFunction() {
-        return as(JSNativeFunction.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSNull.
-     *
-     * @return Optional containing the JSNull if this value is null, empty otherwise
-     */
-    default Optional<JSNull> asNull() {
-        return as(JSNull.class);
     }
 
     /**
@@ -272,17 +160,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSNumber if this value is a number, empty otherwise
      */
-    default Optional<JSNumber> asNumber() {
+    public Optional<JSNumber> asNumber() {
         return as(JSNumber.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSNumberObject.
-     *
-     * @return Optional containing the JSNumberObject if this value is a Number object, empty otherwise
-     */
-    default Optional<JSNumberObject> asNumberObject() {
-        return as(JSNumberObject.class);
     }
 
     /**
@@ -290,7 +169,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSNumber if this value is a number or Number object, empty otherwise
      */
-    default Optional<JSNumber> asNumberWithDownCast() {
+    public Optional<JSNumber> asNumberWithDownCast() {
         return asPrimitive(JSNumber.class, JSNumberObject.class);
     }
 
@@ -299,7 +178,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSObject if this value is an object, empty otherwise
      */
-    default Optional<JSObject> asObject() {
+    public Optional<JSObject> asObject() {
         return as(JSObject.class);
     }
 
@@ -313,44 +192,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSPromise if this value is a Promise, empty otherwise
      */
-    default Optional<JSPromise> asPromise() {
+    public Optional<JSPromise> asPromise() {
         return as(JSPromise.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSProxy.
-     *
-     * @return Optional containing the JSProxy if this value is a Proxy, empty otherwise
-     */
-    default Optional<JSProxy> asProxy() {
-        return as(JSProxy.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSRegExp.
-     *
-     * @return Optional containing the JSRegExp if this value is a RegExp, empty otherwise
-     */
-    default Optional<JSRegExp> asRegExp() {
-        return as(JSRegExp.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSSet.
-     *
-     * @return Optional containing the JSSet if this value is a Set, empty otherwise
-     */
-    default Optional<JSSet> asSet() {
-        return as(JSSet.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSSharedArrayBuffer.
-     *
-     * @return Optional containing the JSSharedArrayBuffer if this value is a SharedArrayBuffer, empty otherwise
-     */
-    default Optional<JSSharedArrayBuffer> asSharedArrayBuffer() {
-        return as(JSSharedArrayBuffer.class);
     }
 
     /**
@@ -358,17 +201,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSString if this value is a string, empty otherwise
      */
-    default Optional<JSString> asString() {
+    public Optional<JSString> asString() {
         return as(JSString.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSStringObject.
-     *
-     * @return Optional containing the JSStringObject if this value is a String object, empty otherwise
-     */
-    default Optional<JSStringObject> asStringObject() {
-        return as(JSStringObject.class);
     }
 
     /**
@@ -376,7 +210,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSString if this value is a string or String object, empty otherwise
      */
-    default Optional<JSString> asStringWithDownCast() {
+    public Optional<JSString> asStringWithDownCast() {
         return asPrimitive(JSString.class, JSStringObject.class);
     }
 
@@ -385,17 +219,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSSymbol if this value is a symbol, empty otherwise
      */
-    default Optional<JSSymbol> asSymbol() {
+    public Optional<JSSymbol> asSymbol() {
         return as(JSSymbol.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSSymbolObject.
-     *
-     * @return Optional containing the JSSymbolObject if this value is a Symbol object, empty otherwise
-     */
-    default Optional<JSSymbolObject> asSymbolObject() {
-        return as(JSSymbolObject.class);
     }
 
     /**
@@ -403,89 +228,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return Optional containing the JSSymbol if this value is a symbol or Symbol object, empty otherwise
      */
-    default Optional<JSSymbol> asSymbolWithDownCast() {
+    public Optional<JSSymbol> asSymbolWithDownCast() {
         return asPrimitive(JSSymbol.class, JSSymbolObject.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSTypedArray.
-     *
-     * @return Optional containing the JSTypedArray if this value is a TypedArray, empty otherwise
-     */
-    default Optional<JSTypedArray> asTypedArray() {
-        return as(JSTypedArray.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSUint16Array.
-     *
-     * @return Optional containing the JSUint16Array if this value is a Uint16Array, empty otherwise
-     */
-    default Optional<JSUint16Array> asUint16Array() {
-        return as(JSUint16Array.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSUint32Array.
-     *
-     * @return Optional containing the JSUint32Array if this value is a Uint32Array, empty otherwise
-     */
-    default Optional<JSUint32Array> asUint32Array() {
-        return as(JSUint32Array.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSUint8Array.
-     *
-     * @return Optional containing the JSUint8Array if this value is a Uint8Array, empty otherwise
-     */
-    default Optional<JSUint8Array> asUint8Array() {
-        return as(JSUint8Array.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSUint8ClampedArray.
-     *
-     * @return Optional containing the JSUint8ClampedArray if this value is a Uint8ClampedArray, empty otherwise
-     */
-    default Optional<JSUint8ClampedArray> asUint8ClampedArray() {
-        return as(JSUint8ClampedArray.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSUndefined.
-     *
-     * @return Optional containing the JSUndefined if this value is undefined, empty otherwise
-     */
-    default Optional<JSUndefined> asUndefined() {
-        return as(JSUndefined.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSWeakMap.
-     *
-     * @return Optional containing the JSWeakMap if this value is a WeakMap, empty otherwise
-     */
-    default Optional<JSWeakMap> asWeakMap() {
-        return as(JSWeakMap.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSWeakRef.
-     *
-     * @return Optional containing the JSWeakRef if this value is a WeakRef, empty otherwise
-     */
-    default Optional<JSWeakRef> asWeakRef() {
-        return as(JSWeakRef.class);
-    }
-
-    /**
-     * Attempt to cast this value to JSWeakSet.
-     *
-     * @return Optional containing the JSWeakSet if this value is a WeakSet, empty otherwise
-     */
-    default Optional<JSWeakSet> asWeakSet() {
-        return as(JSWeakSet.class);
     }
 
     /**
@@ -493,35 +237,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is an array, false otherwise
      */
-    default boolean isArray() {
+    public boolean isArray() {
         return this instanceof JSArray;
-    }
-
-    /**
-     * Check if this value is an ArrayBuffer.
-     *
-     * @return true if this value is an ArrayBuffer, false otherwise
-     */
-    default boolean isArrayBuffer() {
-        return this instanceof JSArrayBuffer;
-    }
-
-    /**
-     * Check if this value is an async generator.
-     *
-     * @return true if this value is an async generator, false otherwise
-     */
-    default boolean isAsyncGenerator() {
-        return this instanceof JSAsyncGenerator;
-    }
-
-    /**
-     * Check if this value is an async iterator.
-     *
-     * @return true if this value is an async iterator, false otherwise
-     */
-    default boolean isAsyncIterator() {
-        return this instanceof JSAsyncIterator;
     }
 
     /**
@@ -529,11 +246,11 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a BigInt, false otherwise
      */
-    default boolean isBigInt() {
+    public boolean isBigInt() {
         return JSTypeChecking.isBigInt(this);
     }
 
-    default boolean isBigIntObject() {
+    public boolean isBigIntObject() {
         return this instanceof JSBigIntObject;
     }
 
@@ -542,26 +259,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a boolean, false otherwise
      */
-    default boolean isBoolean() {
+    public boolean isBoolean() {
         return JSTypeChecking.isBoolean(this);
-    }
-
-    /**
-     * Check if this value is the boolean false.
-     *
-     * @return true if this value is the boolean false, false otherwise
-     */
-    default boolean isBooleanFalse() {
-        return this == JSBoolean.FALSE;
-    }
-
-    /**
-     * Check if this value is a Boolean object.
-     *
-     * @return true if this value is a Boolean object, false otherwise
-     */
-    default boolean isBooleanObject() {
-        return this instanceof JSBooleanObject;
     }
 
     /**
@@ -569,44 +268,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is the boolean true, false otherwise
      */
-    default boolean isBooleanTrue() {
+    public boolean isBooleanTrue() {
         return this == JSBoolean.TRUE;
-    }
-
-    /**
-     * Check if this value is a bound function.
-     *
-     * @return true if this value is a bound function, false otherwise
-     */
-    default boolean isBoundFunction() {
-        return this instanceof JSBoundFunction;
-    }
-
-    /**
-     * Check if this value is a bytecode function.
-     *
-     * @return true if this value is a bytecode function, false otherwise
-     */
-    default boolean isBytecodeFunction() {
-        return this instanceof JSBytecodeFunction;
-    }
-
-    /**
-     * Check if this value is a DataView.
-     *
-     * @return true if this value is a DataView, false otherwise
-     */
-    default boolean isDataView() {
-        return this instanceof JSDataView;
-    }
-
-    /**
-     * Check if this value is a Date.
-     *
-     * @return true if this value is a Date, false otherwise
-     */
-    default boolean isDate() {
-        return this instanceof JSDate;
     }
 
     /**
@@ -614,17 +277,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is an Error, false otherwise
      */
-    default boolean isError() {
+    public boolean isError() {
         return this instanceof JSError;
-    }
-
-    /**
-     * Check if this value is a FinalizationRegistry.
-     *
-     * @return true if this value is a FinalizationRegistry, false otherwise
-     */
-    default boolean isFinalizationRegistry() {
-        return this instanceof JSFinalizationRegistry;
     }
 
     /**
@@ -632,7 +286,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a Float16Array, false otherwise
      */
-    default boolean isFloat16Array() {
+    public boolean isFloat16Array() {
         return this instanceof JSFloat16Array;
     }
 
@@ -641,17 +295,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a Float32Array, false otherwise
      */
-    default boolean isFloat32Array() {
+    public boolean isFloat32Array() {
         return this instanceof JSFloat32Array;
-    }
-
-    /**
-     * Check if this value is a Float64Array.
-     *
-     * @return true if this value is a Float64Array, false otherwise
-     */
-    default boolean isFloat64Array() {
-        return this instanceof JSFloat64Array;
     }
 
     /**
@@ -659,44 +304,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a function, false otherwise
      */
-    default boolean isFunction() {
+    public boolean isFunction() {
         return this instanceof JSFunction;
-    }
-
-    /**
-     * Check if this value is a generator.
-     *
-     * @return true if this value is a generator, false otherwise
-     */
-    default boolean isGenerator() {
-        return this instanceof JSGenerator;
-    }
-
-    /**
-     * Check if this value is an Int16Array.
-     *
-     * @return true if this value is an Int16Array, false otherwise
-     */
-    default boolean isInt16Array() {
-        return this instanceof JSInt16Array;
-    }
-
-    /**
-     * Check if this value is an Int32Array.
-     *
-     * @return true if this value is an Int32Array, false otherwise
-     */
-    default boolean isInt32Array() {
-        return this instanceof JSInt32Array;
-    }
-
-    /**
-     * Check if this value is an Int8Array.
-     *
-     * @return true if this value is an Int8Array, false otherwise
-     */
-    default boolean isInt8Array() {
-        return this instanceof JSInt8Array;
     }
 
     /**
@@ -704,26 +313,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is an iterator, false otherwise
      */
-    default boolean isIterator() {
+    public boolean isIterator() {
         return this instanceof JSIterator;
-    }
-
-    /**
-     * Check if this value is a Map.
-     *
-     * @return true if this value is a Map, false otherwise
-     */
-    default boolean isMap() {
-        return this instanceof JSMap;
-    }
-
-    /**
-     * Check if this value is a native function.
-     *
-     * @return true if this value is a native function, false otherwise
-     */
-    default boolean isNativeFunction() {
-        return this instanceof JSNativeFunction;
     }
 
     /**
@@ -731,7 +322,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is null, false otherwise
      */
-    default boolean isNull() {
+    public boolean isNull() {
         return JSTypeChecking.isNull(this);
     }
 
@@ -740,7 +331,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is null or undefined, false otherwise
      */
-    default boolean isNullOrUndefined() {
+    public boolean isNullOrUndefined() {
         return isNull() || isUndefined();
     }
 
@@ -749,7 +340,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a number, false otherwise
      */
-    default boolean isNumber() {
+    public boolean isNumber() {
         return JSTypeChecking.isNumber(this);
     }
 
@@ -758,7 +349,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a Number object, false otherwise
      */
-    default boolean isNumberObject() {
+    public boolean isNumberObject() {
         return this instanceof JSNumberObject;
     }
 
@@ -767,17 +358,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is an object, false otherwise
      */
-    default boolean isObject() {
+    public boolean isObject() {
         return JSTypeChecking.isObject(this);
-    }
-
-    /**
-     * Check if this value is a Promise.
-     *
-     * @return true if this value is a Promise, false otherwise
-     */
-    default boolean isPromise() {
-        return this instanceof JSPromise;
     }
 
     /**
@@ -785,35 +367,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a Proxy, false otherwise
      */
-    default boolean isProxy() {
+    public boolean isProxy() {
         return this instanceof JSProxy;
-    }
-
-    /**
-     * Check if this value is a RegExp.
-     *
-     * @return true if this value is a RegExp, false otherwise
-     */
-    default boolean isRegExp() {
-        return this instanceof JSRegExp;
-    }
-
-    /**
-     * Check if this value is a Set.
-     *
-     * @return true if this value is a Set, false otherwise
-     */
-    default boolean isSet() {
-        return this instanceof JSSet;
-    }
-
-    /**
-     * Check if this value is a SharedArrayBuffer.
-     *
-     * @return true if this value is a SharedArrayBuffer, false otherwise
-     */
-    default boolean isSharedArrayBuffer() {
-        return this instanceof JSSharedArrayBuffer;
     }
 
     /**
@@ -821,7 +376,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a string, false otherwise
      */
-    default boolean isString() {
+    public boolean isString() {
         return JSTypeChecking.isString(this);
     }
 
@@ -830,7 +385,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a String object, false otherwise
      */
-    default boolean isStringObject() {
+    public boolean isStringObject() {
         return this instanceof JSStringObject;
     }
 
@@ -839,7 +394,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a symbol, false otherwise
      */
-    default boolean isSymbol() {
+    public boolean isSymbol() {
         return JSTypeChecking.isSymbol(this);
     }
 
@@ -848,7 +403,7 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a Symbol object, false otherwise
      */
-    default boolean isSymbolObject() {
+    public boolean isSymbolObject() {
         return this instanceof JSSymbolObject;
     }
 
@@ -857,44 +412,8 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is a TypedArray, false otherwise
      */
-    default boolean isTypedArray() {
+    public boolean isTypedArray() {
         return this instanceof JSTypedArray;
-    }
-
-    /**
-     * Check if this value is a Uint16Array.
-     *
-     * @return true if this value is a Uint16Array, false otherwise
-     */
-    default boolean isUint16Array() {
-        return this instanceof JSUint16Array;
-    }
-
-    /**
-     * Check if this value is a Uint32Array.
-     *
-     * @return true if this value is a Uint32Array, false otherwise
-     */
-    default boolean isUint32Array() {
-        return this instanceof JSUint32Array;
-    }
-
-    /**
-     * Check if this value is a Uint8Array.
-     *
-     * @return true if this value is a Uint8Array, false otherwise
-     */
-    default boolean isUint8Array() {
-        return this instanceof JSUint8Array;
-    }
-
-    /**
-     * Check if this value is a Uint8ClampedArray.
-     *
-     * @return true if this value is a Uint8ClampedArray, false otherwise
-     */
-    default boolean isUint8ClampedArray() {
-        return this instanceof JSUint8ClampedArray;
     }
 
     /**
@@ -902,49 +421,22 @@ public sealed interface JSValue extends JSStackValue
      *
      * @return true if this value is undefined, false otherwise
      */
-    default boolean isUndefined() {
+    public boolean isUndefined() {
         return JSTypeChecking.isUndefined(this);
-    }
-
-    /**
-     * Check if this value is a WeakMap.
-     *
-     * @return true if this value is a WeakMap, false otherwise
-     */
-    default boolean isWeakMap() {
-        return this instanceof JSWeakMap;
-    }
-
-    /**
-     * Check if this value is a WeakRef.
-     *
-     * @return true if this value is a WeakRef, false otherwise
-     */
-    default boolean isWeakRef() {
-        return this instanceof JSWeakRef;
-    }
-
-    /**
-     * Check if this value is a WeakSet.
-     *
-     * @return true if this value is a WeakSet, false otherwise
-     */
-    default boolean isWeakSet() {
-        return this instanceof JSWeakSet;
     }
 
     /**
      * Convert to Java object representation.
      */
-    Object toJavaObject();
+    public abstract Object toJavaObject();
 
     /**
      * Get the type of this value.
      */
-    JSValueType type();
+    public abstract JSValueType type();
 
     /** Read a native function argument, treating an omitted argument as JavaScript undefined. */
-    static JSValue argumentOrUndefined(JSValue[] arguments, int index) {
+    public static JSValue argumentOrUndefined(JSValue[] arguments, int index) {
         return index >= 0 && index < arguments.length ? arguments[index] : JSUndefined.INSTANCE;
     }
 }

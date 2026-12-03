@@ -20,6 +20,8 @@ import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -42,8 +44,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class ModuleSourceTransformerTest extends BaseTest {
     @Test
     public void testCollectingImportBindingsReadsNamesAsValues() {
-        Set<String> bindingNames = new java.util.HashSet<>();
-        Map<String, ModuleSourceTransformer.ImportBinding> importedBindings = new java.util.HashMap<>();
+        Set<String> bindingNames = new HashSet<>();
+        Map<String, ModuleSourceTransformer.ImportBinding> importedBindings = new HashMap<>();
         transformer().collectImportBindings("import { x as \\u0079 } from './d\\u0065p.mjs';", bindingNames,
                 importedBindings);
         // The local binding is called `y`, because that is the name module code writes to reach it.
@@ -56,8 +58,8 @@ public class ModuleSourceTransformerTest extends BaseTest {
 
     @Test
     public void testCollectingImportBindingsRecordsANamespaceBinding() {
-        Set<String> bindingNames = new java.util.HashSet<>();
-        Map<String, ModuleSourceTransformer.ImportBinding> importedBindings = new java.util.HashMap<>();
+        Set<String> bindingNames = new HashSet<>();
+        Map<String, ModuleSourceTransformer.ImportBinding> importedBindings = new HashMap<>();
         transformer().collectImportBindings("import * as ns from './dep.mjs';", bindingNames, importedBindings);
         assertThat(bindingNames).containsExactly("ns");
         assertThat(importedBindings.get("ns").importedName())

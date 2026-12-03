@@ -29,6 +29,7 @@ import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.unicode.UnicodePropertyResolver;
 import com.caoccao.qjs4j.vm.VirtualMachine;
@@ -274,9 +275,9 @@ public final class JSContext implements AutoCloseable {
         clearCallStack();
         clearPendingException();
         clearErrorStackTrace();
-        // State that close() used to leave behind: pending promise reactions were abandoned with
-        // no callback, and the realm's binding tables, iterator prototypes, finalization
-        // registries, eval overlays and import.meta cache all stayed reachable through the
+        // State that would otherwise outlive close(): pending promise reactions would be abandoned
+        // with no callback, and the realm's binding tables, iterator prototypes, finalization
+        // registries, eval overlays and import.meta cache would all stay reachable through the
         // context object.
         microtaskQueue.clear();
         globalLexicalScope.clear();
@@ -365,7 +366,7 @@ public final class JSContext implements AutoCloseable {
      * @param length
      *            Initial length of the array; must be in {@code [0, 2^32 - 1]}
      * @return A new JSArray instance with prototype set
-     * @throws com.caoccao.qjs4j.exceptions.JSRangeErrorException
+     * @throws JSRangeErrorException
      *             when {@code length} is not a valid ECMAScript array length
      */
     public JSArray createJSArray(long length) {
@@ -381,7 +382,7 @@ public final class JSContext implements AutoCloseable {
      * @param capacity
      *            Initial capacity of the array
      * @return A new JSArray instance with prototype set
-     * @throws com.caoccao.qjs4j.exceptions.JSRangeErrorException
+     * @throws JSRangeErrorException
      *             when {@code length} is not a valid ECMAScript array length
      */
     public JSArray createJSArray(long length, int capacity) {
@@ -1281,6 +1282,19 @@ public final class JSContext implements AutoCloseable {
         return rootShape;
     }
 
+    /**
+     * The realm whose code is running: the context the runtime records for the running code, or this one when none is
+     * recorded. Strictness belongs to the code that performs an operation, and the errors that code's operations raise
+     * belong to its realm, so a failed assignment or {@code delete} on an object of another realm asks this context,
+     * not the object's own, whether to throw, and throws in it.
+     *
+     * @return the running realm
+     */
+    public JSContext getRunningContext() {
+        JSContext running = runtime.getCurrentExecutingContext();
+        return running != null ? running : this;
+    }
+
     public JSRuntime getRuntime() {
         return runtime;
     }
@@ -1686,8 +1700,8 @@ public final class JSContext implements AutoCloseable {
             callback.onMicrotaskFailure(failure);
             return;
         }
-        // Never silent. A JSException used to be left to the promise reject callback, but a failure
-        // escaping a microtask is not a promise rejection, so that callback no longer sees it.
+        // Never silent. A JSException is not left to the promise reject callback: a failure
+        // escaping a microtask is not a promise rejection, so that callback never sees it.
         System.getLogger(JSContext.class.getName()).log(System.Logger.Level.WARNING, "Unhandled failure in microtask",
                 failure);
     }
@@ -1735,9 +1749,9 @@ public final class JSContext implements AutoCloseable {
     /**
      * Fail fast when an operation is attempted on a closed context.
      * <p>
-     * {@code close()} used to set no flag at all, so {@code close()} followed by {@code eval()} silently worked and
-     * masked lifecycle bugs in embedder code. This is one of the few places a raw Java exception is right: it is
-     * embedder API misuse, not a JavaScript error.
+     * Without this check, {@code close()} followed by {@code eval()} would silently work and mask lifecycle bugs in
+     * embedder code. This is one of the few places a raw Java exception is right: it is embedder API misuse, not a
+     * JavaScript error.
      *
      * @throws IllegalStateException
      *             when this context is closed
@@ -2085,7 +2099,6 @@ public final class JSContext implements AutoCloseable {
         globalLexicalScope.writeBinding(name, value);
     }
 
-    /** Recover the JavaScript rejection reason when asynchronous execution fails. */
     /**
      * Whether a Java exception carries a JavaScript completion: a {@link JSException}, a
      * {@link JSVirtualMachineException} or a {@link JSErrorException}. Anything else that escapes engine code — a

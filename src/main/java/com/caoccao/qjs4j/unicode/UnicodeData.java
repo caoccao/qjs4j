@@ -80,13 +80,6 @@ public final class UnicodeData {
         }
     }
 
-    /**
-     * Combine high and low surrogates into a codepoint.
-     */
-    public static int fromSurrogates(int high, int low) {
-        return 0x10000 + 0x400 * (high - 0xD800) + (low - 0xDC00);
-    }
-
     static boolean isCodePointInRanges(int[] ranges, int codePoint) {
         int low = 0;
         int high = (ranges.length / 2) - 1;
@@ -113,16 +106,6 @@ public final class UnicodeData {
             return (ASCII_CTYPE_BITS[codePoint] & UNICODE_C_DIGIT) != 0;
         }
         return Character.isDigit(codePoint);
-    }
-
-    /**
-     * Check if character is a hex digit.
-     */
-    public static boolean isHexDigit(int codePoint) {
-        if (codePoint < 256) {
-            return (ASCII_CTYPE_BITS[codePoint] & UNICODE_C_XDIGIT) != 0;
-        }
-        return false;
     }
 
     /**

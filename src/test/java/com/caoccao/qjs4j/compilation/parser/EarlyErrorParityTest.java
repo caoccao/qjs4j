@@ -97,6 +97,10 @@ public class EarlyErrorParityTest extends BaseJavetTest {
                         ['var a = { b: 1 }; a..b', 'a..', '`${}`', '`${ }`', 'var a; [...a,] = []', 'var a; [...a, `[`] = []', 'var a; [...a] = [1, 2]; a.length',
                           'var a = {}; [...a[`[`]] = [1, 2]; JSON.stringify(a)']
                           .map(code => { try { return String(eval(code)); } catch (e) { return e.name; } }).join(' | ')""");
+        // A rest element in a binding pattern cannot be followed by a comma either: the parser raised a Java
+        // RuntimeException, which reached the host as an engine failure.
+        assertErrorWithJavet("var [...a, b] = [1, 2]", "let [...a,] = []", "for (const [...a, b] of []) ;",
+                "function f([...a, b]) {}", "try {} catch ([...a, b]) {}");
     }
 
     @Test

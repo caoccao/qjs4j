@@ -39,8 +39,6 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
         long milliseconds, long microseconds, long nanoseconds) {
     public static final TemporalDuration ZERO = new TemporalDuration(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     private static final long FLOAT64_SAFE_INTEGER_MAX = 9_007_199_254_740_991L;
-    private static final BigInteger NS_MAX_INSTANT = new BigInteger("8640000000000000000000");
-    private static final BigInteger NS_MIN_INSTANT = new BigInteger("-8640000000000000000000");
 
     public static TemporalDuration createBalance(BigInteger totalNanoseconds, TemporalUnit largestUnit) {
         long factor = largestUnit.getNanosecondFactor();
@@ -132,7 +130,8 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
 
         BigInteger timeNanoseconds = timeNanoseconds();
         BigInteger endEpochNanoseconds = intermediateEpochNanoseconds.add(timeNanoseconds);
-        if (endEpochNanoseconds.compareTo(NS_MIN_INSTANT) < 0 || endEpochNanoseconds.compareTo(NS_MAX_INSTANT) > 0) {
+        if (endEpochNanoseconds.compareTo(TemporalConstants.MIN_INSTANT_NANOSECONDS) < 0
+                || endEpochNanoseconds.compareTo(TemporalConstants.MAX_INSTANT_NANOSECONDS) > 0) {
             return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
         }
 

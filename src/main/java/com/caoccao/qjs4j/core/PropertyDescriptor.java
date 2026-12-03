@@ -459,11 +459,8 @@ public final class PropertyDescriptor {
             return false;
         }
         if (!(value instanceof JSUndefined) && !JSTypeChecking.isCallable(value)) {
-            String message = getter ? "Getter must be a function" : "Setter must be a function";
-            if (describeInvalidAccessor) {
-                message += ": " + JSTypeConversions.toJavaString(context, value);
-            }
-            context.throwTypeError(message);
+            context.throwTypeError((getter ? "Getter must be a function: " : "Setter must be a function: ")
+                    + JSCall.describeValue(value));
             return false;
         }
         JSFunction function = value instanceof JSFunction fn ? fn : null;
@@ -504,7 +501,7 @@ public final class PropertyDescriptor {
         if (descriptorObject.has(PropertyKey.GET)) {
             JSValue get = descriptorObject.get(PropertyKey.GET);
             if (!(get instanceof JSUndefined) && !(get instanceof JSFunction)) {
-                return context.rejectTypeError(reflect ? "invalid getter" : "Getter must be a function");
+                return context.rejectTypeError("Getter must be a function: " + JSCall.describeValue(get));
             }
             descriptor.setGetter(get instanceof JSFunction getter ? getter : null);
         }
@@ -512,7 +509,7 @@ public final class PropertyDescriptor {
         if (descriptorObject.has(PropertyKey.SET)) {
             JSValue set = descriptorObject.get(PropertyKey.SET);
             if (!(set instanceof JSUndefined) && !(set instanceof JSFunction)) {
-                return context.rejectTypeError(reflect ? "invalid setter" : "Setter must be a function");
+                return context.rejectTypeError("Setter must be a function: " + JSCall.describeValue(set));
             }
             descriptor.setSetter(set instanceof JSFunction setter ? setter : null);
         }

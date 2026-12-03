@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core.intl;
 import com.caoccao.qjs4j.core.*;
 
 import java.util.Currency;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -117,7 +118,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
         if (code.contains("_")) {
             return context.rejectRangeError("invalid calendar code for DisplayNames: " + code);
         }
-        String lowerCode = code.toLowerCase(java.util.Locale.ROOT);
+        String lowerCode = code.toLowerCase(Locale.ROOT);
         if (KNOWN_CALENDARS.contains(lowerCode)) {
             // Return display name for known calendars (using code as display name)
             return new JSString(code);
@@ -130,10 +131,10 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
             return context.rejectRangeError("invalid currency code for DisplayNames: " + code);
         }
         try {
-            Currency currency = Currency.getInstance(code.toUpperCase(java.util.Locale.ROOT));
+            Currency currency = Currency.getInstance(code.toUpperCase(Locale.ROOT));
             String displayName = currency.getDisplayName(locale);
             if (displayName.isEmpty()) {
-                displayName = code.toUpperCase(java.util.Locale.ROOT);
+                displayName = code.toUpperCase(Locale.ROOT);
             }
             // Valid currency code → always return display name (even if it equals code)
             return new JSString(displayName);
@@ -166,7 +167,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
         if (!REGION_SUBTAG.matcher(code).matches()) {
             return context.rejectRangeError("invalid region code for DisplayNames: " + code);
         }
-        String upperCode = code.toUpperCase(java.util.Locale.ROOT);
+        String upperCode = code.toUpperCase(Locale.ROOT);
         Locale regionLocale = new Locale.Builder().setRegion(upperCode).build();
         String displayName = regionLocale.getDisplayCountry(locale);
         return displayNameOrFallback(displayName, upperCode, code);
@@ -176,8 +177,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
         if (!SCRIPT_SUBTAG.matcher(code).matches()) {
             return context.rejectRangeError("invalid script code for DisplayNames: " + code);
         }
-        String titleCode = code.substring(0, 1).toUpperCase(java.util.Locale.ROOT)
-                + code.substring(1).toLowerCase(java.util.Locale.ROOT);
+        String titleCode = code.substring(0, 1).toUpperCase(Locale.ROOT) + code.substring(1).toLowerCase(Locale.ROOT);
         Locale scriptLocale = new Locale.Builder().setScript(titleCode).build();
         String displayName = scriptLocale.getDisplayScript(locale);
         return displayNameOrFallback(displayName, titleCode, code);
@@ -239,11 +239,11 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
         }
 
         // Optional variant subtags
-        Set<String> seenVariants = new java.util.HashSet<>();
+        Set<String> seenVariants = new HashSet<>();
         while (index < parts.length) {
             String part = parts[index];
             if (VARIANT_SUBTAG.matcher(part).matches()) {
-                String normalized = part.toLowerCase(java.util.Locale.ROOT);
+                String normalized = part.toLowerCase(Locale.ROOT);
                 if (!seenVariants.add(normalized)) {
                     return false; // Duplicate variant
                 }

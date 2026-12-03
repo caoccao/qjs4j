@@ -40,10 +40,10 @@ import java.util.List;
  * <strong>How a dead collection lets go of its values.</strong> An entry is itself the weak reference to its
  * collection, registered with the owning {@link JSRuntime}'s queue. When the collection is collected the entry is
  * enqueued, and the next weak-collection operation on that runtime — or {@link JSRuntime#gc()} — clears its value. That
- * covers the case pruning on access could not: entries used to be dropped only when something touched the <em>same</em>
- * key's table, so a short-lived {@code WeakMap} could leave a large value graph attached to a long-lived key with
- * nothing that would ever collect it. Draining a queue the runtime owns reaches every dead entry in the runtime,
- * whichever key it sits on.
+ * covers the case pruning on access cannot: pruning on access drops entries only when something touches the
+ * <em>same</em> key's table, so a short-lived {@code WeakMap} could leave a large value graph attached to a long-lived
+ * key with nothing that would ever collect it. Draining a queue the runtime owns reaches every dead entry in the
+ * runtime, whichever key it sits on.
  * <p>
  * Draining happens on the thread that is using the engine, which is what keeps this class — like everything else
  * reachable from a {@link JSContext} — free of any synchronisation and free of a background thread reaching into it.

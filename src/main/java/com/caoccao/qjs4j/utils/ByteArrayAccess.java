@@ -20,48 +20,70 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 
-/** Unaligned byte-array operands. VM bytecode is big-endian and RegExp bytecode is little-endian. */
+/**
+ * Unaligned 16- and 32-bit values in a byte array, little-endian: the operands of VM and RegExp bytecode, and the
+ * elements {@code Atomics} reads and writes in an array buffer. One order for every internal format, the one QuickJS's
+ * bytecode has on the hosts it runs on, so an operand reads the same whichever format it is in, and the hosts Java runs
+ * on read it without swapping bytes.
+ */
 public final class ByteArrayAccess {
-    private static final VarHandle BIG_INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
-    private static final VarHandle BIG_SHORT = MethodHandles.byteArrayViewVarHandle(short[].class,
-            ByteOrder.BIG_ENDIAN);
-    private static final VarHandle LITTLE_INT = MethodHandles.byteArrayViewVarHandle(int[].class,
-            ByteOrder.LITTLE_ENDIAN);
-    private static final VarHandle LITTLE_SHORT = MethodHandles.byteArrayViewVarHandle(short[].class,
-            ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
 
     private ByteArrayAccess() {
     }
 
-    public static int readBig16(byte[] bytes, int offset) {
-        return Short.toUnsignedInt((short) BIG_SHORT.get(bytes, offset));
+    /**
+     * Read an unsigned 16-bit value.
+     *
+     * @param bytes
+     *            the bytes
+     * @param offset
+     *            the offset of its first byte
+     * @return the value, from 0 to 65535
+     */
+    public static int read16(byte[] bytes, int offset) {
+        return Short.toUnsignedInt((short) SHORT.get(bytes, offset));
     }
 
-    public static int readBig32(byte[] bytes, int offset) {
-        return (int) BIG_INT.get(bytes, offset);
+    /**
+     * Read a 32-bit value.
+     *
+     * @param bytes
+     *            the bytes
+     * @param offset
+     *            the offset of its first byte
+     * @return the value
+     */
+    public static int read32(byte[] bytes, int offset) {
+        return (int) INT.get(bytes, offset);
     }
 
-    public static int readLittle16(byte[] bytes, int offset) {
-        return Short.toUnsignedInt((short) LITTLE_SHORT.get(bytes, offset));
+    /**
+     * Write the low 16 bits of a value.
+     *
+     * @param bytes
+     *            the bytes
+     * @param offset
+     *            the offset of its first byte
+     * @param value
+     *            the value
+     */
+    public static void write16(byte[] bytes, int offset, int value) {
+        SHORT.set(bytes, offset, (short) value);
     }
 
-    public static int readLittle32(byte[] bytes, int offset) {
-        return (int) LITTLE_INT.get(bytes, offset);
-    }
-
-    public static void writeBig16(byte[] bytes, int offset, int value) {
-        BIG_SHORT.set(bytes, offset, (short) value);
-    }
-
-    public static void writeBig32(byte[] bytes, int offset, int value) {
-        BIG_INT.set(bytes, offset, value);
-    }
-
-    public static void writeLittle16(byte[] bytes, int offset, int value) {
-        LITTLE_SHORT.set(bytes, offset, (short) value);
-    }
-
-    public static void writeLittle32(byte[] bytes, int offset, int value) {
-        LITTLE_INT.set(bytes, offset, value);
+    /**
+     * Write a 32-bit value.
+     *
+     * @param bytes
+     *            the bytes
+     * @param offset
+     *            the offset of its first byte
+     * @param value
+     *            the value
+     */
+    public static void write32(byte[] bytes, int offset, int value) {
+        INT.set(bytes, offset, value);
     }
 }

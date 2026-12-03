@@ -88,8 +88,7 @@ public record CharacterClass(boolean inverted, int[] ranges) {
 
         for (CharacterClass cc : classes) {
             if (cc.inverted) {
-                // Union with inverted classes is complex, not implemented yet. The `anyInverted`
-                // flag that used to be set here was never read: the throw made it unreachable.
+                // Union with inverted classes is complex, not implemented yet.
                 throw new UnsupportedOperationException("Union with inverted classes not yet supported");
             }
             ranges.addAll(cc.ranges);

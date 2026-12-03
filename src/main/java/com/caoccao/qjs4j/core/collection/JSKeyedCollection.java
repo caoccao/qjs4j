@@ -40,7 +40,7 @@ public abstract sealed class JSKeyedCollection extends JSObject permits JSMap, J
             if (entry == null) {
                 return JSUndefined.INSTANCE;
             }
-            JSCall.call(context, callback, receiver, new JSValue[]{entry.value(), entry.key().value(), this});
+            JSCall.call(context, callback, receiver, new JSValue[]{entry.value(), entry.key(), this});
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

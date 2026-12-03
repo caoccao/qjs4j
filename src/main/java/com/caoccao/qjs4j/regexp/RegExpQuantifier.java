@@ -159,8 +159,8 @@ record RegExpQuantifier(int min, int max) {
             int prefixLength = RegExpOpcode.SAVE_RESET.getLength();
             byte[] newAtomCode = new byte[prefixLength + atomCode.length];
             newAtomCode[0] = (byte) RegExpOpcode.SAVE_RESET.getCode();
-            ByteArrayAccess.writeLittle16(newAtomCode, 1, captureCountBeforeAtom);
-            ByteArrayAccess.writeLittle16(newAtomCode, 3, captureCount - 1);
+            ByteArrayAccess.write16(newAtomCode, 1, captureCountBeforeAtom);
+            ByteArrayAccess.write16(newAtomCode, 3, captureCount - 1);
             System.arraycopy(atomCode, 0, newAtomCode, prefixLength, atomCode.length);
             atomCode = newAtomCode;
             atomSize = atomCode.length;

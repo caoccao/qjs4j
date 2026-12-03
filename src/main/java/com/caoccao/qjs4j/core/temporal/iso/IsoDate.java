@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.temporal.iso;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalOverflow;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
@@ -31,12 +30,35 @@ import java.time.DateTimeException;
  */
 public record IsoDate(int year, int month, int day) implements Comparable<IsoDate> {
 
-    public static final IsoDate MAX_SUPPORTED = new IsoDate(275760, 9, 13);
-    public static final IsoDate MIN_SUPPORTED = new IsoDate(-271821, 4, 19);
+    /** The last year Temporal supports: the year of the latest date, 275760-09-13. */
+    public static final int MAX_SUPPORTED_YEAR = 275760;
+    /**
+     * The ISO year a month and day are placed in when no year is given: 1972, the first leap year after 1970, so that
+     * February 29 has a date.
+     */
+    public static final int REFERENCE_ISO_YEAR = 1972;
+    /** The first year Temporal supports: the year of the earliest date, -271821-04-19. */
+    public static final int MIN_SUPPORTED_YEAR = -271821;
+    /** The latest date Temporal supports, 10^8 days after the epoch. */
+    public static final IsoDate MAX_SUPPORTED = new IsoDate(MAX_SUPPORTED_YEAR, 9, 13);
+    /** The epoch day of {@link #MAX_SUPPORTED}. */
+    public static final long MAX_SUPPORTED_EPOCH_DAY;
+    /** The earliest date Temporal supports, a day before the earliest instant's date. */
+    public static final IsoDate MIN_SUPPORTED = new IsoDate(MIN_SUPPORTED_YEAR, 4, 19);
+    /** The epoch day of {@link #MIN_SUPPORTED}. */
+    public static final long MIN_SUPPORTED_EPOCH_DAY;
+    /** The date of the earliest instant, 10^8 days before the epoch. */
+    public static final IsoDate MIN_SUPPORTED_INSTANT_DATE = new IsoDate(MIN_SUPPORTED_YEAR, 4, 20);
     private static final int[] DAYS_IN_MONTH = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    private static final long MAX_SUPPORTED_EPOCH_DAY = new IsoDate(275760, 9, 13).toEpochDay();
-    private static final long MIN_SUPPORTED_EPOCH_DAY = new IsoDate(-271821, 4, 19).toEpochDay();
-    private static final long MIN_SUPPORTED_INSTANT_EPOCH_DAY = new IsoDate(-271821, 4, 20).toEpochDay();
+    private static final long MIN_SUPPORTED_INSTANT_EPOCH_DAY;
+
+    static {
+        // Initialized here rather than at their declarations, so that sorting the declarations cannot put one before
+        // a field it reads.
+        MAX_SUPPORTED_EPOCH_DAY = MAX_SUPPORTED.toEpochDay();
+        MIN_SUPPORTED_EPOCH_DAY = MIN_SUPPORTED.toEpochDay();
+        MIN_SUPPORTED_INSTANT_EPOCH_DAY = MIN_SUPPORTED_INSTANT_DATE.toEpochDay();
+    }
 
     public static IsoDate calendarDateToIsoDate(JSContext context, TemporalCalendarId calendarId, int calendarYear,
             Integer monthFromProperty, String monthCodeFromProperty, int dayFromProperty, String overflow) {
@@ -258,8 +280,7 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
         } catch (ArithmeticException arithmeticException) {
             return TemporalError.INVALID_ISO_DATE.reject(context);
         }
-        if (resultEpochDay < TemporalConstants.MIN_SUPPORTED_EPOCH_DAY
-                || resultEpochDay > TemporalConstants.MAX_SUPPORTED_EPOCH_DAY) {
+        if (resultEpochDay < MIN_SUPPORTED_EPOCH_DAY || resultEpochDay > MAX_SUPPORTED_EPOCH_DAY) {
             return TemporalError.INVALID_ISO_DATE.reject(context);
         }
         return createFromEpochDay(resultEpochDay);
@@ -517,8 +538,9 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
     }
 
     public static IsoDate fromSupportedEpochDay(long epochDay) {
-        return epochDay < TemporalConstants.MIN_SUPPORTED_EPOCH_DAY
-                || epochDay > TemporalConstants.MAX_SUPPORTED_EPOCH_DAY ? null : createFromEpochDay(epochDay);
+        return epochDay < MIN_SUPPORTED_EPOCH_DAY || epochDay > MAX_SUPPORTED_EPOCH_DAY
+                ? null
+                : createFromEpochDay(epochDay);
     }
 
     private static long firstIsoWeekStart(int year) {
@@ -553,12 +575,12 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
         if (month < 1 || month > 12) {
             return false;
         }
-        if (year < -271821 || year > 275760) {
+        if (year < MIN_SUPPORTED_YEAR || year > MAX_SUPPORTED_YEAR) {
             return false;
         }
-        if (year == -271821 && month < 4) {
+        if (year == MIN_SUPPORTED_YEAR && month < MIN_SUPPORTED.month()) {
             return false;
         }
-        return year != 275760 || month <= 9;
+        return year != MAX_SUPPORTED_YEAR || month <= MAX_SUPPORTED.month();
     }
 }

@@ -148,9 +148,9 @@ final class IntlDurationUnitFormat {
     }
 
     /**
-     * Format a number with an English time unit, choosing the plural and display width as CLDR does. Unit formatting
-     * used to print the singular unit identifier for every count and width ("30 minute" where V8 prints "30 minutes",
-     * "30 min" or "30m").
+     * Format a number with an English time unit, choosing the plural and display width as CLDR does. Printing the
+     * singular unit identifier for every count and width would give "30 minute" where V8 prints "30 minutes", "30 min"
+     * or "30m".
      *
      * @param numberPart
      *            the formatted number

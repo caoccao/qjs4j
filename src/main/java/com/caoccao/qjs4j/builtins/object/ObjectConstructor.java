@@ -572,7 +572,7 @@ public final class ObjectConstructor {
         JSObject.SetPrototypeResult result = obj.setPrototypeChecked(proto);
         if (result != JSObject.SetPrototypeResult.SUCCESS) {
             String msg = result == JSObject.SetPrototypeResult.NOT_EXTENSIBLE
-                    ? "object is not extensible"
+                    ? JSCall.describeValue(obj) + " is not extensible"
                     : "circular prototype chain";
             return context.throwTypeError(msg);
         }

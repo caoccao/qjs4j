@@ -25,11 +25,11 @@ import java.util.function.BiFunction;
  * Represents a JavaScript Error object. Base class for all JavaScript error types.
  * <p>
  * <strong>Identity, not value.</strong> This class deliberately does not override {@code equals} or {@code hashCode}.
- * It used to, over its own guest-visible {@code name} and {@code message} properties, which broke three things at once:
- * two distinct errors with the same message collapsed into one entry in any Java collection holding {@link JSObject}s,
- * an error's hash changed when a script assigned to {@code message}, and computing that hash invoked whatever accessor
- * the script had installed. ECMAScript objects compare by identity; every {@code JSObject} subclass must leave
- * {@code equals} and {@code hashCode} alone.
+ * Overriding them over its own guest-visible {@code name} and {@code message} properties would break three things at
+ * once: two distinct errors with the same message would collapse into one entry in any Java collection holding
+ * {@link JSObject}s, an error's hash would change when a script assigned to {@code message}, and computing that hash
+ * would invoke whatever accessor the script had installed. ECMAScript objects compare by identity; every
+ * {@code JSObject} subclass must leave {@code equals} and {@code hashCode} alone.
  */
 public sealed class JSError extends JSObject permits JSAggregateError, JSRangeError, JSReferenceError, JSSyntaxError,
         JSTypeError, JSEvalError, JSURIError, JSSuppressedError {

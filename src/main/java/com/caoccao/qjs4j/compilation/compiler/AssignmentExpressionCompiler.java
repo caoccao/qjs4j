@@ -85,8 +85,8 @@ final class AssignmentExpressionCompiler {
      * Assign to a local or captured binding directly, as QuickJS's {@code optimize_scope_make_ref} rewrites
      * {@code scope_make_ref ... put_ref_value} into {@code get_loc ... set_loc}.
      * <p>
-     * Every assignment to a local used to build a reference object — a {@code JSObject} with an accessor property
-     * backed by two new native functions — and go through {@code GET_REF_VALUE}/{@code PUT_REF_VALUE}. Without a direct
+     * Such an assignment builds no reference object — a {@code JSObject} with an accessor property backed by two new
+     * native functions — and does not go through {@code GET_REF_VALUE}/{@code PUT_REF_VALUE}. Without a direct
      * {@code eval} or a {@code with} in scope, a binding the compiler resolved to a slot cannot be redirected while the
      * right-hand side runs, so the slot is read and written in place; the {@code _CHECK} forms keep the temporal dead
      * zone: a compound assignment fails reading, a plain one fails writing, after the right-hand side, as the
@@ -96,12 +96,42 @@ final class AssignmentExpressionCompiler {
      * Stack: value
      */
     private static void compileDirectBindingAssignment(CompilerContext compilerContext, AssignmentExpression assignExpr,
-            String name, CaptureResolver.CaptureSource slot) {
+            String name, CaptureResolver.CaptureSource slot, boolean keepValue) {
+        // A local whose name no lexical binding of this function has is a var or a parameter, which has no temporal
+        // dead zone: as a read of it is, the assignment is unchecked. A captured binding is always checked.
+        boolean checked = !slot.isLocal() || compilerContext.tdzLocals.contains(name);
         if (assignExpr.getOperator() != AssignmentOperator.ASSIGN) {
-            slot.emitRead(compilerContext.emitter, true);
+            slot.emitRead(compilerContext.emitter, checked);
         }
         compileAssignmentValue(compilerContext, assignExpr, name);
-        slot.emitCheckedStore(compilerContext.emitter, true, true);
+        slot.emitCheckedStore(compilerContext.emitter, keepValue, checked);
+    }
+
+    /**
+     * Compile an assignment whose value nobody reads, as an expression statement's is: an assignment to a binding the
+     * compiler resolved to a slot then stores without keeping a copy of the value ({@code PUT_LOC}, not {@code SET_LOC}
+     * and {@code DROP}).
+     * <p>
+     * Stack: (empty) -> (empty) when it returns true; nothing is emitted when it returns false
+     *
+     * @return true when compiled; false when the assignment is of another kind, for the caller to compile it and drop
+     *         its value
+     */
+    static boolean compileForEffect(CompilerContext compilerContext, AssignmentExpression assignExpr) {
+        AssignmentOperator operator = assignExpr.getOperator();
+        if (operator == AssignmentOperator.LOGICAL_AND_ASSIGN || operator == AssignmentOperator.LOGICAL_OR_ASSIGN
+                || operator == AssignmentOperator.NULLISH_ASSIGN
+                || !(assignExpr.getLeft() instanceof Identifier identifier)) {
+            return false;
+        }
+        String name = identifier.getName();
+        var slot = compilerContext.captureResolver.resolveSlot(name);
+        if (slot == null || slot.functionName() || slot.immutable() || compilerContext.mayContainDirectEval
+                || compilerContext.withObjectManager.hasVisibleWithObject()) {
+            return false;
+        }
+        compileDirectBindingAssignment(compilerContext, assignExpr, name, slot, false);
+        return true;
     }
 
     private static void compileIdentifierAssignmentExpression(CompilerContext compilerContext,
@@ -132,7 +162,7 @@ final class AssignmentExpressionCompiler {
         }
         if (slot != null && !compilerContext.mayContainDirectEval
                 && !compilerContext.withObjectManager.hasVisibleWithObject()) {
-            compileDirectBindingAssignment(compilerContext, assignExpr, name, slot);
+            compileDirectBindingAssignment(compilerContext, assignExpr, name, slot, true);
             return;
         }
 

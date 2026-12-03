@@ -67,7 +67,8 @@ public final class JSReflectObject {
      */
     public static JSValue construct(JSContext context, JSValue thisArg, JSValue[] args) {
         if (args.length == 0 || !JSTypeChecking.isConstructor(args[0])) {
-            return context.throwTypeError("Reflect.construct called on non-constructor");
+            return context.throwTypeError(
+                    JSCall.describeValue(JSValue.argumentOrUndefined(args, 0)) + " is not a constructor");
         }
 
         JSValue arrayArg = JSValue.argumentOrUndefined(args, 1);

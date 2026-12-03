@@ -75,6 +75,11 @@ public final class JSNumberObject extends JSPrimitiveObject<JSNumber> {
     }
 
     @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
+    @Override
     public String toString() {
         return value.toString();
     }

@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
@@ -30,26 +31,26 @@ final class GeneratorOpcodes {
     private GeneratorOpcodes() {
     }
 
-    private static JSObject callDelegateMethod(StackFrame executionContext, JSObject iterator, JSValue method,
-            JSValue argument, String nonCallableMessage) {
+    private static JSObject callDelegateMethod(StackFrame frame, JSObject iterator, JSValue method, JSValue argument,
+            String nonCallableMessage) {
         if (!JSTypeChecking.isCallable(method)) {
-            executionContext.raiseTypeError(nonCallableMessage);
+            frame.raiseTypeError(nonCallableMessage);
             return null;
         }
-        return callForResult(executionContext, iterator, method, executionContext.virtualMachine.singleArg(argument),
+        return callForResult(frame, iterator, method, frame.virtualMachine.singleArg(argument),
                 "iterator must return an object");
     }
 
-    private static JSObject callForResult(StackFrame executionContext, JSObject iterator, JSValue method,
-            JSValue[] args, String errorMessage) {
-        JSValue result = JSCall.call(executionContext.virtualMachine.context, method, iterator, args);
-        if (executionContext.capturePendingException()) {
+    private static JSObject callForResult(StackFrame frame, JSObject iterator, JSValue method, JSValue[] args,
+            String errorMessage) {
+        JSValue result = JSCall.call(frame.virtualMachine.context, method, iterator, args);
+        if (frame.capturePendingException()) {
             return null;
         }
         if (result instanceof JSObject object) {
             return object;
         }
-        executionContext.raiseTypeError(errorMessage);
+        frame.raiseTypeError(errorMessage);
         return null;
     }
 
@@ -58,18 +59,18 @@ final class GeneratorOpcodes {
      * (AsyncGeneratorYield). The generator resumes with the received value and its kind, 0 for next, 1 for return and 2
      * for throw, and the compiled loop delegates the request. Stack: value -> received kind
      */
-    static void handleAsyncYieldStar(Opcode op, StackFrame executionContext) {
-        VirtualMachine vm = executionContext.virtualMachine;
-        executionContext.beginStackOpcode();
+    static void handleAsyncYieldStar(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        frame.beginStackOpcode();
         JSValue value = vm.valueStack.pop();
         vm.yieldResult = new YieldResult(YieldResult.Type.ASYNC_YIELD_STAR, value);
-        executionContext.finishStackOpcode(op);
-        suspendGenerator(executionContext, value);
+        frame.finishStackOpcode(op);
+        suspendGenerator(frame, value);
     }
 
-    static void handleAwait(Opcode op, StackFrame executionContext) {
-        VirtualMachine vm = executionContext.virtualMachine;
-        CallStack operandStack = executionContext.beginStackOpcode();
+    static void handleAwait(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        CallStack operandStack = frame.beginStackOpcode();
         JSValue value = operandStack.pop();
 
         // PromiseResolve(%Promise%, value): reading `constructor` can throw, and only a promise of the intrinsic
@@ -77,7 +78,7 @@ final class GeneratorOpcodes {
         JSPromise promise = JSPromise.promiseResolve(vm.context, value);
         if (promise == null) {
             vm.pendingException = vm.context.getPendingException();
-            executionContext.finishStackOpcode(op);
+            frame.finishStackOpcode(op);
             return;
         }
 
@@ -106,30 +107,30 @@ final class GeneratorOpcodes {
                 throw new JSEngineInvariantException("Promise did not settle after processing microtasks");
             }
         }
-        executionContext.finishStackOpcode(op);
+        frame.finishStackOpcode(op);
         if (vm.awaitSuspensionPromise != null) {
-            suspendGenerator(executionContext, JSUndefined.INSTANCE);
+            suspendGenerator(frame, JSUndefined.INSTANCE);
         }
     }
 
-    static void handleInitialYield(Opcode op, StackFrame executionContext) {
-        VirtualMachine vm = executionContext.virtualMachine;
-        executionContext.beginStackOpcode();
+    static void handleInitialYield(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        frame.beginStackOpcode();
         // Initial yield - generator is being created
         // Per ES spec, parameter defaults are evaluated before INITIAL_YIELD,
         // so errors during parameter initialization are thrown during the generator function call.
         // Signal suspension at INITIAL_YIELD.
         vm.yieldResult = INITIAL_YIELD;
-        executionContext.finishStackOpcode(op);
+        frame.finishStackOpcode(op);
         // Save suspended execution state so the generator resumes after INITIAL_YIELD
         // instead of re-executing from the start (which would re-run parameter
         // destructuring, causing side effects like double iterator close).
-        suspendGenerator(executionContext, JSUndefined.INSTANCE);
+        suspendGenerator(frame, JSUndefined.INSTANCE);
     }
 
-    static void handleYield(Opcode op, StackFrame executionContext) {
-        VirtualMachine vm = executionContext.virtualMachine;
-        CallStack operandStack = executionContext.beginStackOpcode();
+    static void handleYield(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        CallStack operandStack = frame.beginStackOpcode();
         // A RETURN resume record pending at this yield forces a return through the finally handlers.
         JSGeneratorState.ResumeRecord resumeRecord = vm.currentGeneratorResumeRecord();
         if (resumeRecord != null && resumeRecord.kind() == JSGeneratorState.ResumeKind.RETURN) {
@@ -149,16 +150,16 @@ final class GeneratorOpcodes {
             // Push the value back so it can be returned
             operandStack.push(value);
         }
-        executionContext.finishStackOpcode(op);
+        frame.finishStackOpcode(op);
         if (vm.yieldResult != null) {
-            JSValue returnValue = executionContext.pop();
-            suspendGenerator(executionContext, returnValue);
+            JSValue returnValue = frame.pop();
+            suspendGenerator(frame, returnValue);
         }
     }
 
-    static void handleYieldStar(Opcode op, StackFrame executionContext) {
-        VirtualMachine vm = executionContext.virtualMachine;
-        CallStack operandStack = executionContext.beginStackOpcode();
+    static void handleYieldStar(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        CallStack operandStack = frame.beginStackOpcode();
         try {
 
             // Check for RETURN/THROW resume (yield* delegation protocol per ES2024 27.5.3.3)
@@ -168,7 +169,7 @@ final class GeneratorOpcodes {
                     : null;
             boolean reuseDelegateIterator = resumeRecord != null && lastYieldResult != null
                     && lastYieldResult.isYieldStar() && lastYieldResult.delegateIterator() != null
-                    && lastYieldResult.delegationProgramCounter() == executionContext.pc;
+                    && lastYieldResult.delegationProgramCounter() == frame.pc;
 
             JSObject iteratorObj;
             JSValue nextMethod;
@@ -183,106 +184,101 @@ final class GeneratorOpcodes {
                 } else {
                     iterableObj = vm.toObject(iterable);
                     if (iterableObj == null) {
-                        executionContext.raiseTypeError("Object is not iterable");
+                        frame.raiseTypeError("Object is not iterable");
                         return;
                     }
                 }
 
                 // Get Symbol.iterator method
                 JSValue iteratorMethod = iterableObj.get(PropertyKey.SYMBOL_ITERATOR);
-                if (executionContext.capturePendingException()) {
+                if (frame.capturePendingException()) {
                     return;
                 }
                 if (!JSTypeChecking.isCallable(iteratorMethod)) {
-                    executionContext.raiseTypeError("Object is not iterable");
+                    frame.raiseTypeError("Object is not iterable");
                     return;
                 }
 
                 // Call Symbol.iterator to get the iterator
                 JSValue iterator = JSCall.call(vm.context, iteratorMethod, iterable);
                 if (!(iterator instanceof JSObject iteratorObject)) {
-                    executionContext.raiseTypeError("Result of the Symbol.iterator method is not an object");
+                    frame.raiseTypeError("Result of the Symbol.iterator method is not an object");
                     return;
                 }
                 iteratorObj = iteratorObject;
                 // GetIterator reads next once; every step of the delegation calls that method.
                 nextMethod = iteratorObj.get(PropertyKey.NEXT);
-                if (executionContext.capturePendingException()) {
+                if (frame.capturePendingException()) {
                     return;
                 }
             }
 
-            if (!resumeDelegate(executionContext, iteratorObj, nextMethod, resumeRecord)) {
+            if (!resumeDelegate(frame, iteratorObj, nextMethod, resumeRecord)) {
                 return;
             }
             if (vm.yieldResult != null) {
-                executionContext.sp = operandStack.stackTop;
-                JSValue returnValue = executionContext.pop();
+                frame.sp = operandStack.stackTop;
+                JSValue returnValue = frame.pop();
                 // Resume at the same YIELD_STAR opcode until delegation completes.
-                suspendGenerator(executionContext, returnValue);
+                suspendGenerator(frame, returnValue);
                 return;
             }
-            executionContext.finishStackOpcode(op);
+            frame.finishStackOpcode(op);
         } catch (JSVirtualMachineException exception) {
             vm.captureVMException(exception);
-            executionContext.finishStackOpcode(op);
+            frame.finishStackOpcode(op);
         }
     }
 
-    private static boolean pushDelegateValue(StackFrame execution, JSObject result) {
+    private static boolean pushDelegateValue(StackFrame frame, JSObject result) {
         JSValue value = result.get(PropertyKey.VALUE);
-        if (execution.capturePendingException()) {
+        if (frame.capturePendingException()) {
             return false;
         }
-        execution.virtualMachine.valueStack.push(value);
+        frame.virtualMachine.valueStack.push(value);
         return true;
     }
 
-    private static boolean resumeAbruptDelegate(StackFrame executionContext, JSObject iterator, JSValue nextMethod,
+    private static boolean resumeAbruptDelegate(StackFrame frame, JSObject iterator, JSValue nextMethod,
             JSGeneratorState.ResumeRecord record) {
-        VirtualMachine vm = executionContext.virtualMachine;
+        VirtualMachine vm = frame.virtualMachine;
         boolean returning = record.kind() == JSGeneratorState.ResumeKind.RETURN;
         vm.generatorResumeIndex++;
         JSValue method = iterator.get(returning ? PropertyKey.RETURN : PropertyKey.THROW);
-        if (executionContext.capturePendingException()) {
+        if (frame.capturePendingException()) {
             return false;
         }
         JSValue value = record.value();
         if (!method.isNullOrUndefined()) {
-            JSObject result = callDelegateMethod(executionContext, iterator, method, value,
+            JSObject result = callDelegateMethod(frame, iterator, method, value,
                     returning ? "iterator return is not a function" : "iterator throw is not a function");
             if (result == null) {
                 return false;
             }
             JSValue done = result.get(PropertyKey.DONE);
-            if (executionContext.capturePendingException()) {
+            if (frame.capturePendingException()) {
                 return false;
             }
             if (!JSTypeChecking.isTruthy(done)) {
-                yieldDelegateResult(executionContext, iterator, nextMethod, result);
+                yieldDelegateResult(frame, iterator, nextMethod, result);
                 return true;
             }
             value = result.get(PropertyKey.VALUE);
-            if (executionContext.capturePendingException()) {
+            if (frame.capturePendingException()) {
                 return false;
             }
         } else if (!returning) {
-            JSValue close = iterator.get(PropertyKey.RETURN);
-            if (executionContext.capturePendingException()) {
+            // IteratorClose with a normal completion, then the TypeError for the missing throw method.
+            if (!JSIteratorHelper.close(vm.context, iterator, JSIteratorHelper.CloseWording.STATEMENT)) {
+                frame.capturePendingException();
                 return false;
             }
-            if (JSTypeChecking.isCallable(close)) {
-                JSCall.call(vm.context, close, iterator);
-                if (executionContext.capturePendingException()) {
-                    return false;
-                }
-            }
-            executionContext.raiseTypeError("The iterator does not provide a 'throw' method.");
+            frame.raiseTypeError("The iterator does not provide a 'throw' method.");
             return false;
         }
         if (returning) {
-            startGeneratorReturnCompletion(executionContext, value);
-            executionContext.finishStackOpcode(Opcode.YIELD_STAR);
+            startGeneratorReturnCompletion(frame, value);
+            frame.finishStackOpcode(Opcode.YIELD_STAR);
             return false;
         }
         vm.valueStack.push(value);
@@ -290,14 +286,14 @@ final class GeneratorOpcodes {
     }
 
     /** Perform the current next, return, or throw step of a sync generator's yield* delegation. */
-    private static boolean resumeDelegate(StackFrame execution, JSObject iterator, JSValue next,
+    private static boolean resumeDelegate(StackFrame frame, JSObject iterator, JSValue next,
             JSGeneratorState.ResumeRecord record) {
         if (record != null && record.kind() != JSGeneratorState.ResumeKind.NEXT) {
-            return resumeAbruptDelegate(execution, iterator, next, record);
+            return resumeAbruptDelegate(frame, iterator, next, record);
         }
-        VirtualMachine vm = execution.virtualMachine;
+        VirtualMachine vm = frame.virtualMachine;
         if (!JSTypeChecking.isCallable(next)) {
-            execution.raiseTypeError(JSCall.describeNonCallable(next) + " is not a function");
+            frame.raiseTypeError(JSCall.describeNonCallable(next) + " is not a function");
             return false;
         }
         JSValue argument = JSUndefined.INSTANCE;
@@ -305,41 +301,39 @@ final class GeneratorOpcodes {
             vm.generatorResumeIndex++;
             argument = record.value();
         }
-        JSObject result = callForResult(execution, iterator, next, new JSValue[]{argument},
+        JSObject result = callForResult(frame, iterator, next, new JSValue[]{argument},
                 "Iterator result must be an object");
         if (result == null) {
             return false;
         }
         JSValue done = result.get(PropertyKey.DONE);
-        if (execution.capturePendingException()) {
+        if (frame.capturePendingException()) {
             return false;
         }
         if (JSTypeChecking.isTruthy(done)) {
-            return pushDelegateValue(execution, result);
+            return pushDelegateValue(frame, result);
         }
-        yieldDelegateResult(execution, iterator, next, result);
+        yieldDelegateResult(frame, iterator, next, result);
         return true;
     }
 
-    private static void startGeneratorReturnCompletion(StackFrame executionContext, JSValue returnValue) {
-        executionContext.virtualMachine.generatorReturnValue = returnValue;
-        executionContext.virtualMachine.pendingException = VirtualMachine.GENERATOR_RETURN_SIGNAL;
-        executionContext.virtualMachine.context.setPendingException(VirtualMachine.GENERATOR_RETURN_SIGNAL);
+    private static void startGeneratorReturnCompletion(StackFrame frame, JSValue returnValue) {
+        frame.virtualMachine.generatorReturnValue = returnValue;
+        frame.virtualMachine.pendingException = VirtualMachine.GENERATOR_RETURN_SIGNAL;
+        frame.virtualMachine.context.setPendingException(VirtualMachine.GENERATOR_RETURN_SIGNAL);
     }
 
-    private static void suspendGenerator(StackFrame executionContext, JSValue value) {
-        VirtualMachine vm = executionContext.virtualMachine;
-        vm.saveActiveGeneratorSuspendedExecutionState(executionContext, executionContext.pc, vm.valueStack.stack,
-                executionContext.sp, executionContext.frameStackBase);
-        vm.requestOpcodeReturnFromExecute(executionContext, value);
+    private static void suspendGenerator(StackFrame frame, JSValue value) {
+        VirtualMachine vm = frame.virtualMachine;
+        vm.saveActiveGeneratorSuspendedExecutionState(frame, frame.pc, vm.valueStack.stack, frame.sp,
+                frame.frameStackBase);
+        vm.requestOpcodeReturnFromExecute(frame, value);
     }
 
     /** Yield a sync delegate's result object as it is, and resume at the same YIELD_STAR. */
-    private static void yieldDelegateResult(StackFrame executionContext, JSObject iterator, JSValue nextMethod,
-            JSObject result) {
-        VirtualMachine vm = executionContext.virtualMachine;
-        vm.yieldResult = new YieldResult(YieldResult.Type.YIELD_STAR, result, iterator, nextMethod,
-                executionContext.pc);
+    private static void yieldDelegateResult(StackFrame frame, JSObject iterator, JSValue nextMethod, JSObject result) {
+        VirtualMachine vm = frame.virtualMachine;
+        vm.yieldResult = new YieldResult(YieldResult.Type.YIELD_STAR, result, iterator, nextMethod, frame.pc);
         vm.valueStack.push(result);
     }
 }

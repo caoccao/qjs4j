@@ -74,16 +74,11 @@ final class ModuleImportDeclaration {
         if (kind == Kind.DEFERRED_NAMESPACE) {
             return;
         }
-        try {
-            String resolved = context.moduleLoader().resolveDynamicImportSpecifier(specifier, filename, specifier);
-            JSDynamicImportModule record = context.moduleLoader().cachedModule(resolved);
-            if (record != null && record.status() == JSDynamicImportModule.Status.EVALUATED_ERROR) {
-                throw new JSException(record.evaluationError());
-            }
-        } catch (JSException e) {
-            throw e;
-        } catch (Exception ignored) {
-            // Resolution failures are handled by the loader.
+        // A specifier that resolves to no module is reported by the import itself.
+        String resolved = context.moduleLoader().resolveOrNull(specifier, filename);
+        JSDynamicImportModule record = resolved != null ? context.moduleLoader().cachedModule(resolved) : null;
+        if (record != null && record.status() == JSDynamicImportModule.Status.EVALUATED_ERROR) {
+            throw new JSException(record.evaluationError());
         }
     }
 
@@ -91,10 +86,8 @@ final class ModuleImportDeclaration {
         if (kind != Kind.BINDINGS || "text".equals(type) || "bytes".equals(type)) {
             return;
         }
-        String resolved;
-        try {
-            resolved = context.moduleLoader().resolveDynamicImportSpecifier(specifier, filename, specifier);
-        } catch (Exception ignored) {
+        String resolved = context.moduleLoader().resolveOrNull(specifier, filename);
+        if (resolved == null) {
             return;
         }
         JSDynamicImportModule record = context.moduleLoader().cachedModule(resolved);

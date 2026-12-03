@@ -213,11 +213,6 @@ public final class JSImportNamespaceObject extends JSModuleNamespace {
 
     // ES2024 10.4.6.8 [[Set]]: Always returns false for module namespace objects.
     // ES2024 10.4.6.8 [[Set]]: Always returns false for module namespace objects.
-    public void unregisterExportName(String exportName) {
-        if (exportName != null && !exportName.isEmpty()) {
-            exportNames.remove(exportName);
-        }
-    }
 
     private boolean validateExportDefine(PropertyKey key, PropertyDescriptor descriptor) {
         if (!descriptor.acceptsDataAttributes(PropertyDescriptor.DataState.EnumerableWritable)) {

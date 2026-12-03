@@ -75,6 +75,11 @@ public final class JSBooleanObject extends JSPrimitiveObject<JSBoolean> {
     }
 
     @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
+    @Override
     public String toString() {
         return Boolean.toString(value.value());
     }

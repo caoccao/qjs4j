@@ -24,8 +24,6 @@ import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
-import java.nio.file.Path;
-
 import java.util.*;
 import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
@@ -39,7 +37,7 @@ import java.util.regex.Pattern;
  * This is the textual half of module support, kept together so it can be read — and tested — without the loader, the
  * linker or the realm around it. Almost everything here is a function from strings and tokens to strings and tokens;
  * the only realm state it touches is the context it reports syntax errors through, the compiler it validates source
- * with, and two callbacks it needs to name a generated binding and to recognise a module importing itself.
+ * with, and the module loader whose cache size names a generated binding.
  * <p>
  * The transform itself is documented on {@link #parseDynamicImportModuleSource}, including what it still gets wrong and
  * why the fix is real module records rather than better scanning. QuickJS does this differently —
@@ -57,12 +55,12 @@ final class ModuleSourceTransformer {
     /**
      * An ECMAScript {@code IdentifierName}, as a regular-expression fragment.
      * <p>
-     * The module transformer used to re-extract binding names with {@code [A-Za-z_$][A-Za-z0-9_$]*}, which is not the
+     * The module transformer does not re-extract binding names with {@code [A-Za-z_$][A-Za-z0-9_$]*}, which is not the
      * identifier grammar the lexer three files away accepts. {@code café} and {@code módulo} are ordinary identifiers;
-     * so is {@code \\u0078}, which <em>is</em> {@code x}. The parser took all of them and the transformer did not, so
-     * valid source was handed to one component that accepted it and another that assigned it different semantics — a
-     * module exporting {@code café} reported no such export, and a namespace bound to {@code módulo} was not defined
-     * when the module body ran.
+     * so is {@code \\u0078}, which <em>is</em> {@code x}. The parser takes all of them; a transformer that did not
+     * would hand valid source to one component that accepted it and another that assigned it different semantics — a
+     * module exporting {@code café} would report no such export, and a namespace bound to {@code módulo} would not be
+     * defined when the module body ran.
      * <p>
      * Deliberately a little wider than the real grammar: whatever this matches is decoded by
      * {@link ModuleSourceText#decodeIdentifierEscapes(String)} and then checked against the Unicode tables by
@@ -399,31 +397,6 @@ final class ModuleSourceTransformer {
                 || defaultClause.startsWith("class");
     }
 
-    boolean isSelfImportBinding(ImportBinding importBinding, String moduleSpecifier) {
-        if (importBinding == null || importBinding.sourceSpecifier() == null
-                || importBinding.sourceSpecifier().isEmpty()) {
-            return false;
-        }
-        try {
-            String resolvedImportSpecifier = context.moduleLoader().resolveDynamicImportSpecifier(
-                    importBinding.sourceSpecifier(), moduleSpecifier, importBinding.sourceSpecifier());
-            Path resolvedImportPath = Path.of(resolvedImportSpecifier).normalize().toAbsolutePath();
-            Path modulePath = Path.of(moduleSpecifier).normalize().toAbsolutePath();
-            String resolvedImportPathString = resolvedImportPath.toString();
-            String modulePathString = modulePath.toString();
-            if (resolvedImportPathString.equals(modulePathString)) {
-                return true;
-            }
-            return resolvedImportPathString.equalsIgnoreCase(modulePathString);
-        } catch (JSException ignored) {
-            context.clearPendingException();
-            return false;
-        } catch (Exception ignored) {
-            context.clearPendingException();
-            return false;
-        }
-    }
-
     boolean isStaticImportLine(String trimmedLine) {
         if (trimmedLine == null || !trimmedLine.startsWith("import")) {
             return false;
@@ -521,18 +494,18 @@ final class ModuleSourceTransformer {
      * <strong>This is a line-based textual transformer, not a parser.</strong> It splits the source on {@code \n},
      * classifies each line, and splices generated JavaScript into the result.
      * <p>
-     * <em>Which</em> text it classifies is no longer decided by how the source is formatted.
+     * <em>Which</em> text it classifies is not decided by how the source is formatted.
      * {@link #normalizeModuleDeclarationLines(String)} tokenises the source first and puts every top-level declaration
      * on its own lines, {@link ModuleSourceScan#defaultExportExtents()} asks the parser where an {@code export default}
      * expression ends, and both binding names and string literals are read as the values the lexer says they are rather
      * than as the characters that spell them. So a declaration sharing a line with other code, a regular expression
-     * literal containing a quote, a Unicode or escaped identifier, and a string export name are all handled — those
-     * were once documented here as unsupported, and are covered by {@code JSModuleSourceTransformTest},
-     * {@code JSModuleDefaultExportExtentTest} and {@code JSModuleIdentifierSpellingTest}.
+     * literal containing a quote, a Unicode or escaped identifier, and a string export name are all handled, and are
+     * covered by {@code JSModuleSourceTransformTest}, {@code JSModuleDefaultExportExtentTest} and
+     * {@code JSModuleIdentifierSpellingTest}.
      * <p>
      * Live imports are installed in persistent module environments inherited by closures. Generated local metadata and
      * private namespace bindings are hidden from direct eval, and the loader validates import attributes. Retaining
-     * import/export AST nodes would further simplify the textual transform, but runtime bindings no longer depend on
+     * import/export AST nodes would further simplify the textual transform, but runtime bindings do not depend on
      * temporary global properties. Correct-behavior regressions live in JSModuleEnvironmentTest.
      * <p>
      * Loading and linking are separate from evaluation: see {@link #requireModuleGraphLinks(String, String)}. Every
@@ -642,8 +615,7 @@ final class ModuleSourceTransformer {
         }
         // No SourceLocation: the transformer works on rewritten text, and offsets into that name
         // no character of the source anybody wrote. Naming the module is the part that can be made
-        // true, and it is the part an embedder with a graph of them actually needs — the message
-        // used to identify neither the module nor the position.
+        // true, and it is the part an embedder with a graph of them actually needs.
         JSError error = context
                 .throwSyntaxError("Unsupported module syntax: " + description + " is not a valid identifier"
                         + (moduleSpecifier == null ? "" : " in module '" + moduleSpecifier + "'"));

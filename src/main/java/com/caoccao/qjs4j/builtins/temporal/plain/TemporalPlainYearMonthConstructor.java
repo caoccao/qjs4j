@@ -98,10 +98,6 @@ public final class TemporalPlainYearMonthConstructor {
         return TemporalError.INVALID_YEAR_ARGUMENT.undefined(context);
     }
 
-    public static JSTemporalPlainYearMonth toTemporalYearMonthObject(JSContext context, JSValue item) {
-        return TemporalReceiver.PLAIN_YEAR_MONTH.convert(context, item);
-    }
-
     static JSValue yearMonthFromString(JSContext context, String input) {
         IsoDate parsedYearMonthDate = IsoDate.parseYearMonthString(context, input);
         if (parsedYearMonthDate == null) {

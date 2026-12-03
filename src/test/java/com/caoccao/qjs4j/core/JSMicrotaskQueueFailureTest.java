@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.error.JSError;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.Timeout;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,7 +51,7 @@ public class JSMicrotaskQueueFailureTest extends BaseTest {
         JSError error = context.throwTypeError("logged from microtask");
         context.clearPendingException();
         context.enqueueMicrotask(() -> {
-            throw new com.caoccao.qjs4j.exceptions.JSException(error);
+            throw new JSException(error);
         });
         context.processMicrotasks();
 
@@ -69,7 +71,7 @@ public class JSMicrotaskQueueFailureTest extends BaseTest {
         JSError error = context.throwTypeError("from microtask");
         context.clearPendingException();
         context.enqueueMicrotask(() -> {
-            throw new com.caoccao.qjs4j.exceptions.JSException(error);
+            throw new JSException(error);
         });
         context.processMicrotasks();
 
@@ -188,9 +190,10 @@ public class JSMicrotaskQueueFailureTest extends BaseTest {
     @Timeout(60)
     public void testSelfReEnqueueingMicrotaskIsInterruptible() throws InterruptedException {
         try (JSRuntime runtime = new JSRuntime(); JSContext loopingContext = runtime.createContext()) {
+            CountDownLatch looping = new CountDownLatch(1);
             Thread interrupter = new Thread(() -> {
                 try {
-                    Thread.sleep(300);
+                    looping.await();
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }
@@ -198,8 +201,10 @@ public class JSMicrotaskQueueFailureTest extends BaseTest {
             });
             interrupter.start();
             try {
-                // Without an interrupt check in the drain loop this never returns.
+                // Without an interrupt check in the drain loop this never returns. The interrupt is requested once
+                // the drain is running, so it can only be observed by the loop.
                 assertThatThrownBy(() -> {
+                    loopingContext.enqueueMicrotask(looping::countDown);
                     enqueueForever(loopingContext);
                     loopingContext.processMicrotasks();
                 }).isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");

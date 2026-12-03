@@ -19,11 +19,18 @@ package com.caoccao.qjs4j.compilation.lexer;
 import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
+import java.util.Set;
+
 /**
  * Locates template delimiters without treating braces inside strings, comments, regexes, or nested templates as
  * substitutions.
  */
 public final class LexerTemplateScanner {
+    /** The keywords after which a slash starts a regexp rather than a division. */
+    private static final Set<String> KEYWORDS_BEFORE_EXPRESSION = Set.of(JSKeyword.RETURN, JSKeyword.THROW,
+            JSKeyword.CASE, JSKeyword.DELETE, JSKeyword.VOID, JSKeyword.TYPEOF, JSKeyword.INSTANCEOF, JSKeyword.IN,
+            JSKeyword.OF, JSKeyword.NEW, JSKeyword.DO, JSKeyword.ELSE, JSKeyword.YIELD, JSKeyword.AWAIT);
+
     private LexerTemplateScanner() {
     }
 
@@ -131,13 +138,7 @@ public final class LexerTemplateScanner {
                     position++;
                 }
                 String identifier = templateStr.substring(start, position);
-                regexAllowed = switch (identifier) {
-                    case JSKeyword.RETURN, JSKeyword.THROW, JSKeyword.CASE, JSKeyword.DELETE, JSKeyword.VOID,
-                            JSKeyword.TYPEOF, JSKeyword.INSTANCEOF, JSKeyword.IN, JSKeyword.OF, JSKeyword.NEW,
-                            JSKeyword.DO, JSKeyword.ELSE, JSKeyword.YIELD, JSKeyword.AWAIT ->
-                        true;
-                    default -> false;
-                };
+                regexAllowed = KEYWORDS_BEFORE_EXPRESSION.contains(identifier);
                 continue;
             }
 
@@ -285,7 +286,8 @@ public final class LexerTemplateScanner {
             index = nextDelimiter(source, expressionEnd(source, index + 2) + 1);
         }
         if (index == source.length()) {
-            throw new JSSyntaxErrorException("Invalid or unexpected token");
+            // The source ends inside the template, which V8 reports as the end it did not expect.
+            throw new JSSyntaxErrorException("Unexpected end of input");
         }
         return index;
     }

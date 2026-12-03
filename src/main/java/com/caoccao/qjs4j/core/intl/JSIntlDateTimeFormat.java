@@ -31,6 +31,7 @@ import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 
 /**
  * Intl.DateTimeFormat instance object. Stores all resolved options per ECMA-402.
@@ -310,18 +311,6 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
         return dateStyle;
     }
 
-    public String getDayOption() {
-        return dateFields.day();
-    }
-
-    public String getDayPeriodOption() {
-        return timeFields.dayPeriod();
-    }
-
-    public String getEraOption() {
-        return dateFields.era();
-    }
-
     public Integer getFractionalSecondDigits() {
         return fractionalSecondDigits;
     }
@@ -334,24 +323,8 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
         return hourCycleForInstant;
     }
 
-    public String getHourOption() {
-        return timeFields.hour();
-    }
-
-    public String getMinuteOption() {
-        return timeFields.minute();
-    }
-
-    public String getMonthOption() {
-        return dateFields.month();
-    }
-
     public String getNumberingSystem() {
         return numberingSystem;
-    }
-
-    public String getSecondOption() {
-        return timeFields.second();
     }
 
     public FormatStyle getTimeStyle() {
@@ -364,14 +337,6 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
 
     public String getTimeZoneNameOption() {
         return timeZoneNameOption;
-    }
-
-    public String getWeekdayOption() {
-        return dateFields.weekday();
-    }
-
-    public String getYearOption() {
-        return dateFields.year();
     }
 
     public boolean hasDefaultDateComponents() {
@@ -495,16 +460,16 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
         if (timeZone != null) {
             try {
                 return ZoneId.of(timeZone);
-            } catch (Exception e) {
-                // Try ZoneId.SHORT_IDS for abbreviated timezone names (EST, MST, HST, etc.)
-                try {
-                    return ZoneId.of(timeZone, ZoneId.SHORT_IDS);
-                } catch (Exception e2) {
-                    // Fall back to java.util.TimeZone which knows more aliases
-                    java.util.TimeZone tz = java.util.TimeZone.getTimeZone(timeZone);
-                    if (!"GMT".equals(tz.getID()) || "GMT".equalsIgnoreCase(timeZone)) {
-                        return tz.toZoneId();
-                    }
+            } catch (DateTimeException e) {
+                // An abbreviation, such as PST, that ZoneId.SHORT_IDS maps to a region.
+                String region = ZoneId.SHORT_IDS.get(timeZone);
+                if (region != null) {
+                    return ZoneId.of(region);
+                }
+                // TimeZone knows more aliases, and answers GMT for one it does not know.
+                TimeZone tz = TimeZone.getTimeZone(timeZone);
+                if (!"GMT".equals(tz.getID()) || "GMT".equalsIgnoreCase(timeZone)) {
+                    return tz.toZoneId();
                 }
             }
         }

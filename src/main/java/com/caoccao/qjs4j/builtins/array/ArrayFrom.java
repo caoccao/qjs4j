@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
-import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
@@ -111,25 +110,26 @@ final class ArrayFrom {
             if (iterator == null) {
                 return context.getPendingException();
             }
-            JSObject iteratorObject = iterator.iterator();
-
             long k = 0;
             while (true) {
                 context.checkExecutionInterrupt();
-                JSValue mappedValue = iterator.stepValue(context);
-                if (mappedValue == null) {
+                if (!iterator.advance(context)) {
                     if (context.hasPendingException()) {
                         return context.getPendingException();
                     }
                     break;
                 }
                 try {
-                    mappedValue = map(context, mapFn, mapThisArg, mappedValue, k);
-                    if (context.hasPendingException() || !define(context, targetArray, k, mappedValue)) {
-                        return iteratorCloseAndRestoreException(context, iteratorObject, context.getPendingException());
+                    JSValue mappedValue = map(context, mapFn, mapThisArg, iterator.value(), k);
+                    if (!context.hasPendingException()) {
+                        define(context, targetArray, k, mappedValue);
                     }
                 } catch (RuntimeException e) {
-                    return iteratorCloseAndRestoreException(context, iteratorObject, context.takeRejectionReason(e));
+                    context.setPendingException(context.takeRejectionReason(e));
+                }
+                if (context.hasPendingException()) {
+                    iterator.closeAfterThrow(context);
+                    return context.getPendingException();
                 }
                 k++;
             }
@@ -145,18 +145,6 @@ final class ArrayFrom {
             return context.getPendingException();
         }
         return finish(context, target, length);
-    }
-
-    private static JSValue iteratorCloseAndRestoreException(JSContext context, JSObject iteratorObject,
-            JSValue originalException) {
-        context.clearPendingException();
-        JSValue returnMethod = iteratorObject.get(PropertyKey.RETURN);
-        if (!context.hasPendingException() && JSTypeChecking.isCallable(returnMethod)) {
-            PromiseConstructor.callCallable(context, returnMethod, iteratorObject, JSValue.NO_ARGS);
-        }
-        context.clearPendingException();
-        context.setPendingException(originalException);
-        return originalException;
     }
 
     /** GetMethod(object, key): the callable, a callable proxy included, or null when absent or after an error. */

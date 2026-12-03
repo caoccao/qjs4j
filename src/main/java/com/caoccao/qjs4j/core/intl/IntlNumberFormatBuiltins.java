@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.core.intl;
 import com.caoccao.qjs4j.core.*;
 import static com.caoccao.qjs4j.core.intl.IntlNumberOptions.*;
 
-import java.math.BigDecimal;
 import java.util.*;
 
 /**
@@ -262,8 +261,11 @@ final class IntlNumberFormatBuiltins {
         if (startValue instanceof JSUndefined || endValue instanceof JSUndefined) {
             return context.throwTypeError("start and end must not be undefined");
         }
-        if (isNaNRangeNumberValue(context, startValue) || isNaNRangeNumberValue(context, endValue)) {
-            return context.throwRangeError("start or end is NaN");
+        if (isNaNRangeNumberValue(context, startValue)) {
+            return context.throwRangeError("Invalid start : " + JSCall.describeValue(startValue));
+        }
+        if (isNaNRangeNumberValue(context, endValue)) {
+            return context.throwRangeError("Invalid end : " + JSCall.describeValue(endValue));
         }
         String startFormatted = formatIntlNumberValue(context, numberFormat, startValue);
         if (context.hasPendingException()) {
@@ -337,21 +339,10 @@ final class IntlNumberFormatBuiltins {
             return false;
         }
         if (value instanceof JSString jsString) {
-            String text = jsString.value().trim();
-            if (text.isEmpty()) {
-                return false;
-            }
-            try {
-                new BigDecimal(text);
-                return false;
-            } catch (RuntimeException ignored) {
-                try {
-                    double parsed = Double.parseDouble(text);
-                    return Double.isNaN(parsed);
-                } catch (RuntimeException parseError) {
-                    return true;
-                }
-            }
+            String text = JSIntlNumberFormat.trimEcmaWhitespace(jsString.value());
+            // StringToNumber reads what is not a decimal literal: "" is 0, "Infinity" and "0x10" are numbers.
+            return JSIntlNumberFormat.parseDecimalLiteral(text) == null
+                    && Double.isNaN(JSTypeConversions.toDouble(context, new JSString(text)));
         }
         double numericValue = JSTypeConversions.toDouble(context, value);
         return !context.hasPendingException() && Double.isNaN(numericValue);

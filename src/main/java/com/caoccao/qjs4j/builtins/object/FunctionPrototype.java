@@ -234,7 +234,8 @@ public final class FunctionPrototype {
 
         // Step 5: If Type(P) is not Object, throw TypeError.
         if (!(prototypeValue instanceof JSObject constructorPrototype)) {
-            return context.throwTypeError("Function has non-object prototype in instanceof check");
+            return context.throwTypeError("Function has non-object prototype '" + JSCall.describeValue(prototypeValue)
+                    + "' in instanceof check");
         }
 
         // Step 7: Repeat - walk prototype chain

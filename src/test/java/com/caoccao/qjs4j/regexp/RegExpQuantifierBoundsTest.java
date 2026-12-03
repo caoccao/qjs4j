@@ -1,6 +1,7 @@
 package com.caoccao.qjs4j.regexp;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.unicode.UnicodePropertyResolver;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -13,8 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RegExpQuantifierBoundsTest extends BaseJavetTest {
     @Test
     void largeBoundsUseCompactBytecode() {
-        RegExpBytecode bytecode = new RegExpCompiler(new com.caoccao.qjs4j.unicode.UnicodePropertyResolver())
-                .compile("a{1000000}", "");
+        RegExpBytecode bytecode = new RegExpCompiler(new UnicodePropertyResolver()).compile("a{1000000}", "");
         assertThat(bytecode.instructions().length).isLessThan(100);
     }
 
@@ -35,7 +35,7 @@ class RegExpQuantifierBoundsTest extends BaseJavetTest {
     void mandatoryRepetitionsOfAnEmptyAtomEmitNothing() {
         // (?:) emits no instructions, so its repetitions are not copied one by one: the pattern compiles to the same
         // bytecode whatever the count, and matches as V8 does.
-        RegExpCompiler compiler = new RegExpCompiler(new com.caoccao.qjs4j.unicode.UnicodePropertyResolver());
+        RegExpCompiler compiler = new RegExpCompiler(new UnicodePropertyResolver());
         byte[] once = compiler.compile("x(?:)y", "").instructions();
         assertThat(compiler.compile("x(?:){2000000000}y", "").instructions()).isEqualTo(once);
         assertThat(compiler.compile("x(?:){2000000000}?y", "").instructions()).isEqualTo(once);
@@ -54,10 +54,10 @@ class RegExpQuantifierBoundsTest extends BaseJavetTest {
                 [re.test('a'), re.test('a'.repeat(5000)), Date.now() - start < 5000].join()""", """
                 JSON.stringify([/^(?:(?:ab{3}){2}c){2}$/.test('abbbabbbcabbbabbbc'), /^(?:a{2}){3}$/.test('aaaaaa'),
                   /^(?:a{2}){3}$/.test('aaaaa'), /(?:(?:a{100}){100}){10}/.test('a'.repeat(100000)),
-                  /(?:(?:a{100}){100}){10}/.test('a'.repeat(99999))])""", """
+                  /^(?:(?:a{100}){100}){10}/.test('a'.repeat(99999))])""", """
                 var m = /^(?:(x)|y){6000}(z{2})$/.exec('xy'.repeat(3000) + 'zz');
                 JSON.stringify([m[1], m[2], /^(?:(x)|y){6000}$/.exec('x'.repeat(5999) + 'y')[1]])""");
-        RegExpBytecode bytecode = new RegExpCompiler(new com.caoccao.qjs4j.unicode.UnicodePropertyResolver())
+        RegExpBytecode bytecode = new RegExpCompiler(new UnicodePropertyResolver())
                 .compile("(?:(?:a{4096}){4096}){4096}", "");
         assertThat(bytecode.instructions().length).isLessThan(64 * 1024);
     }
@@ -69,8 +69,7 @@ class RegExpQuantifierBoundsTest extends BaseJavetTest {
         assertStringWithJavet("""
                 var re = new RegExp('^' + 'a{4096}'.repeat(100) + '$');
                 [re.test('a'.repeat(409600)), re.test('a'.repeat(409599))].join()""");
-        RegExpBytecode bytecode = new RegExpCompiler(new com.caoccao.qjs4j.unicode.UnicodePropertyResolver())
-                .compile("a{4096}".repeat(100), "");
+        RegExpBytecode bytecode = new RegExpCompiler(new UnicodePropertyResolver()).compile("a{4096}".repeat(100), "");
         assertThat(bytecode.instructions().length).isLessThan(512 * 1024);
     }
 }

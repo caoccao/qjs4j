@@ -293,7 +293,7 @@ final class RegExpCharacterClass {
                 return new RegExpUnicodeSet(result.codePointRanges(), result.sequences(), null);
             }
         }
-        throw new RegExpSyntaxException("unknown unicode property name");
+        throw new RegExpSyntaxException("Invalid property name");
     }
 
     private static String readPropertyIdentifier(RegExpCompilation context) {
@@ -342,7 +342,7 @@ final class RegExpCharacterClass {
                 }
                 return ranges;
             }
-            throw new RegExpSyntaxException("unknown unicode property name");
+            throw new RegExpSyntaxException("Invalid property name");
         }
 
         // Try General Category first (bare name like \p{Lu} or \p{Letter})

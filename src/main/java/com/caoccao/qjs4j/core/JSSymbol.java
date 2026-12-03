@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Represents a JavaScript Symbol value. Includes well-known symbols.
  */
-public final class JSSymbol implements JSValue {
+public final class JSSymbol extends JSValue {
     public static final JSSymbol ASYNC_DISPOSE = new JSSymbol("Symbol.asyncDispose", JSSymbol.WELL_KNOWN_ID_START + 14);
     public static final JSSymbol ASYNC_ITERATOR = new JSSymbol("Symbol.asyncIterator",
             JSSymbol.WELL_KNOWN_ID_START + 1);

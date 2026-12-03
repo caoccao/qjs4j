@@ -110,6 +110,13 @@ final class VariableDeclarationCompiler {
                 compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
             }
             // Assign to pattern (handles Identifier, ObjectPattern, ArrayPattern)
+            if (declarator.getId() instanceof ArrayPattern && declarator.getInit() != null) {
+                compilerContext.arrayPatternNotIterable = CallPrinter.describeNotIterable(declarator.getInit());
+            } else if (declarator.getId() instanceof ObjectPattern) {
+                compilerContext.objectPatternSource = declarator.getInit() != null
+                        ? CallPrinter.describeSource(declarator.getInit())
+                        : "undefined";
+            }
             if (varDecl.getKind() == VariableKind.VAR) {
                 PatternCompiler.compileVarPatternAssignment(compilerContext, declarator.getId());
             } else {

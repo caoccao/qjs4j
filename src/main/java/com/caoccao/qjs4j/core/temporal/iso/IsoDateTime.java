@@ -37,9 +37,8 @@ import java.util.List;
 public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoDateTime> {
     public static final IsoDateTime MAX_SUPPORTED = new IsoDateTime(IsoDate.MAX_SUPPORTED,
             new IsoTime(23, 59, 59, 999, 999, 999));
-    public static final IsoDateTime MIN_SUPPORTED = new IsoDateTime(new IsoDate(-271821, 4, 20), IsoTime.MIDNIGHT);
-    private static final BigInteger NS_MAX_INSTANT = new BigInteger("8640000000000000000000");
-    private static final BigInteger NS_MIN_INSTANT = new BigInteger("-8640000000000000000000");
+    public static final IsoDateTime MIN_SUPPORTED = new IsoDateTime(IsoDate.MIN_SUPPORTED_INSTANT_DATE,
+            IsoTime.MIDNIGHT);
 
     public static IsoDateTime createByEpochNs(BigInteger epochNanoseconds) {
         Instant instant = TemporalTimeZone.toJavaInstant(epochNanoseconds);
@@ -62,10 +61,6 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
         IsoTime isoTime = new IsoTime(localDateTime.getHour(), localDateTime.getMinute(), localDateTime.getSecond(),
                 millisecond, microsecond, nanosecond);
         return new IsoDateTime(isoDate, isoTime);
-    }
-
-    public static IsoDateTime createFromZonedDateTime(ZonedDateTime zonedDateTime) {
-        return createFromLocalDateTime(zonedDateTime.toLocalDateTime());
     }
 
     public static BigInteger zonedLocalDateTimeToEpochNanoseconds(JSContext context,
@@ -140,8 +135,8 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
             return null;
         }
         BigInteger resultEpochNanoseconds = startEpochNanoseconds.add(nanoseconds);
-        if (resultEpochNanoseconds.compareTo(NS_MIN_INSTANT) < 0
-                || resultEpochNanoseconds.compareTo(NS_MAX_INSTANT) > 0) {
+        if (resultEpochNanoseconds.compareTo(TemporalConstants.MIN_INSTANT_NANOSECONDS) < 0
+                || resultEpochNanoseconds.compareTo(TemporalConstants.MAX_INSTANT_NANOSECONDS) > 0) {
             return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
         }
         IsoDateTime isoDateTime = IsoDateTime.createFromEpochNsAndTimeZoneId(resultEpochNanoseconds,
@@ -252,12 +247,6 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
     public LocalDateTime toLocalDateTime() {
         return LocalDateTime.of(date.year(), date.month(), date.day(), time.hour(), time.minute(), time.second(),
                 time.totalNanosecondsWithinSecond());
-    }
-
-    public LocalDateTime toLocalDateTimeWithClampedSecond() {
-        IsoTime clampedTime = time.clampSecondToValidRange();
-        return LocalDateTime.of(date.year(), date.month(), date.day(), clampedTime.hour(), clampedTime.minute(),
-                clampedTime.second(), clampedTime.totalNanosecondsWithinSecond());
     }
 
     @Override

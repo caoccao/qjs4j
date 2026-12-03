@@ -262,8 +262,8 @@ public final class ShadowRealmPrototype {
         JSContext shadowContext = shadowRealm.getShadowContext();
 
         try {
-            // Through the host's module loader, like every other import: this used to read the path
-            // with java.nio.file.Files, so importValue reached any file the process could read.
+            // Through the host's module loader, like every other import: reading the path with
+            // the JDK's Files would let importValue reach any file the process could read.
             IJSModuleLoader moduleLoader = callerContext.getRuntime().getOptions().getModuleLoader();
             String resolvedSpecifier = moduleLoader != null
                     ? moduleLoader.resolve(specifier, getReferrerFilename(callerContext))

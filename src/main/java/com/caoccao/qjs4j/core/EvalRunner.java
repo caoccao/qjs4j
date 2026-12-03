@@ -153,9 +153,6 @@ final class EvalRunner {
         } catch (JSErrorException e) {
             activation.evalError = context.throwError(e);
             return null;
-        } catch (Exception e) {
-            activation.evalError = context.throwError("Execution error: " + e.getMessage());
-            return null;
         } catch (StackOverflowError e) {
             // Backstop for recursion outside a bytecode frame (the VM converts its own): without it
             // the Error escaped every catch (Exception) on the way out and reached the embedder raw.

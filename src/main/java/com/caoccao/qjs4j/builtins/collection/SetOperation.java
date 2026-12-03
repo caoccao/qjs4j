@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.collection.JSSet;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 /** Set composition methods, including observable access to the other set-like object's methods. */
 enum SetOperation {
@@ -61,15 +62,15 @@ enum SetOperation {
             // Difference iterates its snapshot. Intersection observes mutations of the receiver.
             return visitOwnKeys(context, this == DIFFERENCE ? result : set, other, result);
         }
-        IteratorRecord keys = getKeysIteratorRecord(context, other);
+        JSIteratorHelper.IteratorRecord keys = getKeysIteratorRecord(context, other);
         if (keys == null) {
             return JSUndefined.INSTANCE;
         }
-        while (keys.advance(context)) {
+        while (advance(context, keys)) {
             if (this == DIFFERENCE) {
-                result.setDelete(keys.value);
-            } else if (set.setHas(keys.value)) {
-                result.setAdd(keys.value);
+                result.setDelete(keys.value());
+            } else if (set.setHas(keys.value())) {
+                result.setAdd(keys.value());
             }
         }
         return context.hasPendingException() ? JSUndefined.INSTANCE : result;
@@ -78,13 +79,13 @@ enum SetOperation {
     private JSValue merge(JSContext context, JSSet set, SetRecord record) {
         // GetKeysIterator before copying SetData.
         // The iterator's next getter may modify the set.
-        IteratorRecord iteratorRecord = getKeysIteratorRecord(context, record);
+        JSIteratorHelper.IteratorRecord iteratorRecord = getKeysIteratorRecord(context, record);
         if (iteratorRecord == null) {
             return JSUndefined.INSTANCE;
         }
         JSSet newSet = copySet(context, set);
-        while (iteratorRecord.advance(context)) {
-            JSValue value = iteratorRecord.value;
+        while (advance(context, iteratorRecord)) {
+            JSValue value = iteratorRecord.value();
             if (this == SYMMETRIC_DIFFERENCE && set.setHas(value)) {
                 newSet.setDelete(value);
             } else {
@@ -124,32 +125,31 @@ enum SetOperation {
         }
     }
 
+    /**
+     * Step the other set's keys iterator, polling the host interrupt first, since each step may run no script.
+     *
+     * @return true with a value; false when done or failed, which a pending exception tells apart
+     */
+    private static boolean advance(JSContext context, JSIteratorHelper.IteratorRecord iteratorRecord) {
+        context.checkExecutionInterrupt();
+        return iteratorRecord.advance(context);
+    }
+
     private static JSValue checkOtherKeys(JSContext context, JSSet set, SetRecord record, boolean expectPresent) {
-        IteratorRecord iteratorRecord = getKeysIteratorRecord(context, record);
+        JSIteratorHelper.IteratorRecord iteratorRecord = getKeysIteratorRecord(context, record);
         if (iteratorRecord == null) {
             return JSUndefined.INSTANCE;
         }
-        while (iteratorRecord.advance(context)) {
-            if (set.setHas(iteratorRecord.value) != expectPresent) {
-                closeIterator(context, iteratorRecord.iteratorObject);
-                return JSBoolean.FALSE;
+        while (advance(context, iteratorRecord)) {
+            if (set.setHas(iteratorRecord.value()) != expectPresent) {
+                // IteratorClose with a normal completion: a return() that fails replaces the result.
+                return iteratorRecord.close(context) ? JSBoolean.FALSE : JSUndefined.INSTANCE;
             }
         }
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
         return JSBoolean.TRUE;
-    }
-
-    private static void closeIterator(JSContext context, JSObject iteratorObject) {
-        JSValue returnMethod = iteratorObject.get(PropertyKey.RETURN);
-        if (context.hasPendingException()) {
-            return;
-        }
-        if (!JSTypeChecking.isCallable(returnMethod)) {
-            return;
-        }
-        JSCall.call(context, returnMethod, iteratorObject);
     }
 
     private static JSSet copySet(JSContext context, JSSet sourceSet) {
@@ -166,7 +166,8 @@ enum SetOperation {
         return newSet;
     }
 
-    private static IteratorRecord getKeysIteratorRecord(JSContext context, SetRecord setRecord) {
+    /** GetKeysIterator: call the set-like's keys, and read the iterator's next once, which must be callable. */
+    private static JSIteratorHelper.IteratorRecord getKeysIteratorRecord(JSContext context, SetRecord setRecord) {
         JSValue iteratorValue = JSCall.call(context, setRecord.keysFunction, setRecord.objectValue);
         if (context.hasPendingException()) {
             return null;
@@ -174,15 +175,11 @@ enum SetOperation {
         if (!(iteratorValue instanceof JSObject iteratorObject)) {
             return context.rejectTypeError("Iterator is not an object");
         }
-        // Cache the next method per ES2024 GetIteratorDirect
-        JSValue nextMethod = iteratorObject.get(PropertyKey.NEXT);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!JSTypeChecking.isCallable(nextMethod)) {
+        JSIteratorHelper.IteratorRecord iteratorRecord = JSIteratorHelper.getIteratorDirect(context, iteratorObject);
+        if (iteratorRecord != null && !JSTypeChecking.isCallable(iteratorRecord.nextMethod())) {
             return context.rejectTypeError("Iterator next is not a function");
         }
-        return new IteratorRecord(iteratorObject, nextMethod);
+        return iteratorRecord;
     }
 
     private static JSValue getMethod(JSContext context, JSObject object, PropertyKey key) {
@@ -239,34 +236,6 @@ enum SetOperation {
         return new SetRecord(value, size, hasValue, keysValue);
     }
 
-    private static final class IteratorRecord {
-        private final JSObject iteratorObject;
-        private final JSValue nextFunction;
-        private JSValue value;
-
-        IteratorRecord(JSObject iteratorObject, JSValue nextFunction) {
-            this.iteratorObject = iteratorObject;
-            this.nextFunction = nextFunction;
-        }
-
-        boolean advance(JSContext context) {
-            context.checkExecutionInterrupt();
-            JSValue next = JSCall.call(context, nextFunction, iteratorObject);
-            if (context.hasPendingException()) {
-                return false;
-            }
-            if (!(next instanceof JSObject result)) {
-                context.throwTypeError("Iterator result must be an object");
-                return false;
-            }
-            JSValue done = result.get(PropertyKey.DONE);
-            if (context.hasPendingException() || JSTypeConversions.toBoolean(done).isBooleanTrue()) {
-                return false;
-            }
-            value = result.get(PropertyKey.VALUE);
-            return !context.hasPendingException();
-        }
-    }
     private record SetRecord(JSValue objectValue, long size, JSValue hasFunction, JSValue keysFunction) {
     }
 }

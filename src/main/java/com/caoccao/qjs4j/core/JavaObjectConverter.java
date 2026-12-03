@@ -21,22 +21,22 @@ import com.caoccao.qjs4j.core.collection.JSSet;
 import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 
+import java.time.ZonedDateTime;
 import java.util.*;
 
 /**
  * {@link JSValue#toJavaObject()} for an object graph: without recursion, and with every object converted once.
  * <p>
- * Objects and arrays used to convert themselves recursively, so a cycle ({@code c.self = c}) or a deep nest overflowed
+ * Objects and arrays do not convert themselves recursively: a cycle ({@code c.self = c}) or a deep nest would overflow
  * the Java stack with a raw {@link StackOverflowError} — a public API with no VM frame around it to turn that into a
- * {@code RangeError}. Dates, maps, sets and regular expressions also came out as empty maps. Here the graph is read
- * from a work list first, every object once, and the Java containers are created and filled afterwards, so a revisit
- * yields the same Java object and the depth costs heap rather than stack.
+ * {@code RangeError}. Here the graph is read from a work list first, every object once, and the Java containers are
+ * created and filled afterwards, so a revisit yields the same Java object and the depth costs heap rather than stack.
  * <ul>
- * <li>array → {@link List}, integral numbers as {@link Integer}/{@link Long} as before</li>
- * <li>object → {@link LinkedHashMap} of string keys, entries whose value converts to null left out as before</li>
+ * <li>array → {@link List}, integral numbers as {@link Integer}/{@link Long}</li>
+ * <li>object → {@link LinkedHashMap} of string keys, entries whose value converts to null left out</li>
  * <li>{@code Map} → {@link LinkedHashMap}, {@code Set} → {@link LinkedHashSet}, integral numbers as for arrays</li>
- * <li>{@code Date} → {@link java.time.ZonedDateTime} in the system time zone, as Javet converts it, or null for an
- * invalid date</li>
+ * <li>{@code Date} → {@link ZonedDateTime} in the system time zone, as Javet converts it, or null for an invalid
+ * date</li>
  * <li>{@code RegExp} → its {@code /source/flags} text</li>
  * <li>any other object whose class converts itself (functions, primitive wrappers) → its own conversion</li>
  * </ul>
@@ -45,10 +45,10 @@ import java.util.*;
  * complete before it is inserted: maps and sets are populated last, each after every container its keys reach. A key
  * converts to a container whose {@code hashCode} and {@code equals} keep the {@link List}, {@link Set} or {@link Map}
  * contract but walk its contents with a work list, so a key of any depth hashes on any stack; the collections' own
- * recursive methods overflowed a small stack a few hundred levels down. A key whose contents lead into a cycle cannot
- * be hashed by value at all — its hash code would never finish — so it converts to a container that hashes and compares
- * by identity, the way JavaScript compares object keys. A cyclic key used to throw a raw {@link StackOverflowError},
- * and a key inserted before its own contents were complete could not be found afterwards.
+ * recursive methods would overflow a small stack a few hundred levels down. A key whose contents lead into a cycle
+ * cannot be hashed by value at all — its hash code would never finish, and the attempt would throw a raw
+ * {@link StackOverflowError} — so it converts to a container that hashes and compares by identity, the way JavaScript
+ * compares object keys. A key inserted before its own contents were complete would not be found afterwards.
  */
 final class JavaObjectConverter {
     /**
@@ -313,13 +313,13 @@ final class JavaObjectConverter {
                 addValue(node, value);
             }
         } else if (node.kind == Kind.MAP) {
-            for (Map.Entry<JSMap.KeyWrapper, JSValue> entry : ((JSMap) object).entries()) {
-                addMember(node, node.mapKeys, entry.getKey().value());
+            for (Map.Entry<JSValue, JSValue> entry : ((JSMap) object).entries()) {
+                addMember(node, node.mapKeys, entry.getKey());
                 addValue(node, entry.getValue());
             }
         } else {
-            for (JSMap.KeyWrapper element : ((JSSet) object).values()) {
-                addMember(node, node.values, element.value());
+            for (JSValue element : ((JSSet) object).values()) {
+                addMember(node, node.values, element);
             }
         }
     }

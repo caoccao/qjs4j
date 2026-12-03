@@ -72,11 +72,11 @@ final class UriCodec {
             }
 
             if (k + 2 >= length) {
-                return context.throwURIError("expecting hex digit");
+                return context.throwURIError("URI malformed");
             }
             int decodedByte = hexByte(encodedString, k);
             if (decodedByte < 0) {
-                return context.throwURIError("expecting hex digit");
+                return context.throwURIError("URI malformed");
             }
             int percentIndex = k;
             k += 3;
@@ -107,27 +107,27 @@ final class UriCodec {
                 minCodePoint = 0x10000;
                 codePoint = decodedByte & 0x07;
             } else {
-                return context.throwURIError("malformed UTF-8");
+                return context.throwURIError("URI malformed");
             }
 
             for (int i = 0; i < continuationCount; i++) {
                 if (k + 2 >= length || encodedString.charAt(k) != '%') {
-                    return context.throwURIError("expecting %");
+                    return context.throwURIError("URI malformed");
                 }
                 int continuationByte = hexByte(encodedString, k);
                 if (continuationByte < 0) {
-                    return context.throwURIError("expecting hex digit");
+                    return context.throwURIError("URI malformed");
                 }
                 k += 3;
                 if ((continuationByte & 0xC0) != 0x80) {
-                    return context.throwURIError("malformed UTF-8");
+                    return context.throwURIError("URI malformed");
                 }
                 codePoint = (codePoint << 6) | (continuationByte & 0x3F);
             }
 
             if (codePoint < minCodePoint || codePoint > Character.MAX_CODE_POINT
                     || (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE)) {
-                return context.throwURIError("malformed UTF-8");
+                return context.throwURIError("URI malformed");
             }
             result.appendCodePoint(codePoint);
         }
@@ -153,16 +153,16 @@ final class UriCodec {
                 result.append(inputString, 0, k);
             }
             if (ch >= Character.MIN_LOW_SURROGATE && ch <= Character.MAX_LOW_SURROGATE) {
-                return context.throwURIError("invalid character");
+                return context.throwURIError("URI malformed");
             }
             k++;
             if (ch >= Character.MIN_HIGH_SURROGATE && ch <= Character.MAX_HIGH_SURROGATE) {
                 if (k >= length) {
-                    return context.throwURIError("expecting surrogate pair");
+                    return context.throwURIError("URI malformed");
                 }
                 char c1 = inputString.charAt(k++);
                 if (c1 < Character.MIN_LOW_SURROGATE || c1 > Character.MAX_LOW_SURROGATE) {
-                    return context.throwURIError("expecting surrogate pair");
+                    return context.throwURIError("URI malformed");
                 }
                 c = Character.toCodePoint(ch, c1);
             }

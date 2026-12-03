@@ -71,7 +71,6 @@ public final class PropertyKey {
     public static final PropertyKey INDICES = fromString("indices");
     public static final PropertyKey INPUT = fromString("input");
     public static final PropertyKey ITERATOR = fromString("iterator");
-    public static final PropertyKey ITERATOR_CAP = fromString("Iterator");
     public static final PropertyKey KEYS = fromString("keys");
     public static final PropertyKey LANGUAGE = fromString("language");
     public static final PropertyKey LANGUAGE_DISPLAY = fromString("languageDisplay");

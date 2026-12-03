@@ -22,8 +22,8 @@ import java.math.BigInteger;
 import java.util.Set;
 
 /**
- * Centralized constants for the Temporal implementation. Eliminates duplication of nanosecond conversion factors, epoch
- * day boundaries, calendar epoch offsets, and solar day subdivisions across temporal files.
+ * Constants of the Temporal implementation: nanosecond conversion factors, the instant range, and calendar epoch
+ * offsets. The supported date range is on {@link IsoDate}.
  */
 public final class TemporalConstants {
 
@@ -48,26 +48,22 @@ public final class TemporalConstants {
      * The largest absolute time a duration may hold: 2^53 seconds minus one nanosecond.
      */
     public static final BigInteger MAX_ABSOLUTE_TIME_NANOSECONDS;
+    /** The latest instant, 10^8 days after the epoch, in nanoseconds: 8.64 * 10^21. */
+    public static final BigInteger MAX_INSTANT_NANOSECONDS;
     /**
      * The largest {@code roundingIncrement}, 10^9 (Temporal's maximum, which equals one second in nanoseconds).
      */
     public static final long MAX_ROUNDING_INCREMENT = 1_000_000_000L;
-    public static final long MAX_SUPPORTED_EPOCH_DAY = new IsoDate(275760, 9, 13).toEpochDay();
 
     public static final long MICROSECOND_NANOSECONDS = 1_000L;
     public static final long MILLISECOND_NANOSECONDS = 1_000_000L;
 
-    public static final long MIN_SUPPORTED_EPOCH_DAY = new IsoDate(-271821, 4, 19).toEpochDay();
+    /** The earliest instant, 10^8 days before the epoch, in nanoseconds. */
+    public static final BigInteger MIN_INSTANT_NANOSECONDS;
 
     public static final long MINUTE_NANOSECONDS = 60_000_000_000L;
     public static final long SECOND_NANOSECONDS = 1_000_000_000L;
-    public static final long SOLAR_DAY_HOURS = 24L;
-    public static final long SOLAR_DAY_MICROSECONDS = 86_400_000_000L;
-    public static final long SOLAR_DAY_MILLISECONDS = 86_400_000L;
 
-    public static final long SOLAR_DAY_MINUTES = 1_440L;
-
-    public static final long SOLAR_DAY_SECONDS = 86_400L;
     public static final Set<Integer> UMALQURA_KNOWN_LEAP_YEARS_1390_TO_1469 = Set.of(1390, 1392, 1397, 1399, 1403, 1405,
             1406, 1411, 1412, 1414, 1418, 1420, 1425, 1426, 1428, 1433, 1435, 1439, 1441, 1443, 1447, 1448, 1451, 1454,
             1455, 1457, 1462, 1463, 1467, 1469);
@@ -78,6 +74,8 @@ public final class TemporalConstants {
         BI_WEEK_NANOSECONDS = BI_DAY_NANOSECONDS.multiply(BigInteger.valueOf(7L));
         MAX_ABSOLUTE_TIME_NANOSECONDS = BigInteger.valueOf(9_007_199_254_740_992L).multiply(BI_SECOND_NANOSECONDS)
                 .subtract(BigInteger.ONE);
+        MAX_INSTANT_NANOSECONDS = BigInteger.valueOf(100_000_000L).multiply(BI_DAY_NANOSECONDS);
+        MIN_INSTANT_NANOSECONDS = MAX_INSTANT_NANOSECONDS.negate();
     }
 
     private TemporalConstants() {

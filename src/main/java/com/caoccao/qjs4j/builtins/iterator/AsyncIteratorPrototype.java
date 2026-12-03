@@ -56,8 +56,9 @@ public final class AsyncIteratorPrototype {
             resultPromise.fulfill(JSUndefined.INSTANCE);
             return resultPromise;
         }
-        if (!(returnMethodValue instanceof JSFunction returnFunction)) {
-            JSValue exception = context.throwTypeError("iterator return is not a function");
+        if (!JSTypeChecking.isCallable(returnMethodValue)) {
+            JSValue exception = context.throwTypeError(
+                    IteratorPrototype.notCallableProperty(returnMethodValue, PropertyKey.RETURN, iteratorObject));
             context.clearAllPendingExceptions();
             resultPromise.reject(exception);
             return resultPromise;
@@ -65,7 +66,7 @@ public final class AsyncIteratorPrototype {
 
         JSValue returnResult;
         try {
-            returnResult = returnFunction.call(context, iteratorObject, JSUndefined.INSTANCE);
+            returnResult = JSCall.call(context, returnMethodValue, iteratorObject, JSUndefined.INSTANCE);
         } catch (JSException e) {
             resultPromise.reject(e.getErrorValue());
             return resultPromise;

@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.JSContext;
 
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
@@ -187,7 +188,7 @@ public final class JSIntlLocale extends IntlLocaleObject {
             }
             String variant = variantStart < 0
                     ? ""
-                    : String.join("-", java.util.Arrays.copyOfRange(parts, variantStart, parts.length));
+                    : String.join("-", Arrays.copyOfRange(parts, variantStart, parts.length));
             return new LanguageId(base, script, region, variant);
         }
     }

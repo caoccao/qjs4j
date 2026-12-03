@@ -28,11 +28,17 @@ final class ArrayExpressionCompiler {
     }
 
     static void compile(CompilerContext context, ArrayExpression expression) {
-        emitArray(context, expression.getElements());
+        emitArray(context, expression.getElements(), false);
     }
 
-    /** Array literals and spread argument lists use the same index-tracking instructions. */
-    static void emitArray(CompilerContext context, List<Expression> elements) {
+    /**
+     * Array literals and spread argument lists use the same index-tracking instructions. A spread that finds a value
+     * not iterable reports V8's message: the expression in an array literal, a fixed text in an argument list.
+     *
+     * @param arguments
+     *            whether the elements are a call's arguments
+     */
+    static void emitArray(CompilerContext context, List<Expression> elements, boolean arguments) {
         BytecodeEmitter emitter = context.emitter;
         emitter.emitIntOperand(Opcode.ARRAY_FROM, 0);
         int leadingHoles = 0;
@@ -56,6 +62,9 @@ final class ArrayExpressionCompiler {
                 } else if (element instanceof SpreadElement spread) {
                     context.compileExpression(spread.getArgument());
                     emitter.emitSourcePosition(spread.getArgument().getLocation());
+                    emitter.emitCallDescription(arguments
+                            ? "Spread syntax requires ...iterable[Symbol.iterator] to be a function"
+                            : CallPrinter.describeNotIterable(spread.getArgument()));
                     emitter.emitOpcode(Opcode.APPEND);
                 } else {
                     context.compileExpression(element);

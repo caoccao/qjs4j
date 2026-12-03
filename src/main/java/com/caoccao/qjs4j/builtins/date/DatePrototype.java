@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.error.JSStackFrame;
 import com.caoccao.qjs4j.core.intl.JSIntlDateTimeFormat;
+import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 
 import java.math.BigInteger;
 
@@ -42,7 +43,6 @@ public final class DatePrototype {
     private static final int FORMAT_TO_STRING = 1;
     private static final int FORMAT_UTC = 0;
     private static final String MONTH_NAMES = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    private static final BigInteger NANOSECONDS_PER_MILLISECOND = BigInteger.valueOf(1_000_000L);
     private static final int PART_ALL = 3;
     private static final int PART_DATE = 1;
     private static final int PART_TIME = 2;
@@ -140,7 +140,7 @@ public final class DatePrototype {
         int result = JSDate.getDateFields(date.getTimeValue(), fields, (format & 1) == 1, false);
         if (result == 0) {
             if (format == FORMAT_ISO) {
-                return context.throwRangeError("Date value is NaN");
+                return context.throwRangeError("Invalid time value");
             }
             return new JSString("Invalid Date");
         }
@@ -316,26 +316,6 @@ public final class DatePrototype {
         return MONTH_NAMES.substring(offset, offset + 3);
     }
 
-    private static JSValue ordinaryToPrimitive(JSContext context, JSObject object, boolean stringHint) {
-        String[] methodNames = stringHint ? new String[]{"toString", "valueOf"} : new String[]{"valueOf", "toString"};
-        for (String methodName : methodNames) {
-            JSValue method = object.get(PropertyKey.fromString(methodName));
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
-            if (method instanceof JSFunction function) {
-                JSValue result = function.call(context, object);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
-                }
-                if (JSTypeConversions.isPrimitive(result)) {
-                    return result;
-                }
-            }
-        }
-        return context.throwTypeError("toPrimitive");
-    }
-
     private static JSDate requireDate(JSContext context, JSValue thisArg, String method) {
         if (thisArg instanceof JSDate date) {
             return date;
@@ -497,8 +477,8 @@ public final class DatePrototype {
             return context.throwTypeError("invalid hint");
         }
         return switch (hintString.value()) {
-            case "number" -> ordinaryToPrimitive(context, obj, false);
-            case "string", "default" -> ordinaryToPrimitive(context, obj, true);
+            case "number" -> JSTypeConversions.ordinaryToPrimitive(context, obj, false);
+            case "string", "default" -> JSTypeConversions.ordinaryToPrimitive(context, obj, true);
             default -> context.throwTypeError("invalid hint");
         };
     }
@@ -586,7 +566,8 @@ public final class DatePrototype {
         }
 
         long epochMilliseconds = (long) timeValue;
-        BigInteger epochNanoseconds = BigInteger.valueOf(epochMilliseconds).multiply(NANOSECONDS_PER_MILLISECOND);
+        BigInteger epochNanoseconds = BigInteger.valueOf(epochMilliseconds)
+                .multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS);
         return JSTemporalInstant.create(context, epochNanoseconds);
     }
 

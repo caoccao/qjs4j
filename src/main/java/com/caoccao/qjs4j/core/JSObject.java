@@ -35,7 +35,19 @@ import java.util.*;
  * accessor property beside them - An object that deletes or reconfigures a property moves to a shape of its own, and
  * property deletion compacts it when a threshold is reached - Sparse properties (numeric indices) stored separately
  */
-public non-sealed class JSObject implements JSValue {
+public non-sealed class JSObject extends JSValue {
+    /** {@link #objectFlags} bit: an Array exotic object, as QuickJS {@code class_id == JS_CLASS_ARRAY}. */
+    static final byte ARRAY_OBJECT = 1;
+    /** {@link #objectFlags} bit: the VM has already transferred the realm prototype onto this bytecode constant. */
+    static final byte CONSTANT_PROTOTYPE_INITIALIZED = 1 << 1;
+    /**
+     * {@link #objectFlags} bit: every property is non-configurable and non-writable, and the object is not extensible.
+     */
+    static final byte FROZEN = 1 << 2;
+    /** {@link #objectFlags} bit: the [[IsHTMLDDA]] internal slot (Annex B test262 host object). */
+    static final byte HTML_DDA = 1 << 3;
+    /** {@link #objectFlags} bit: an immutable prototype exotic object, whose [[SetPrototypeOf]] rejects any change. */
+    static final byte IMMUTABLE_PROTOTYPE = 1 << 4;
     private static final int INITIAL_PROPERTY_VALUE_CAPACITY = 4;
     private static final PropertyKey LEGACY_ARGUMENTS_KEY = PropertyKey.fromString(JSKeyword.ARGUMENTS);
     private static final PropertyKey LEGACY_CALLER_KEY = PropertyKey.fromString("caller");
@@ -45,40 +57,36 @@ public non-sealed class JSObject implements JSValue {
      * The walks are recursive so that a {@link JSProxy} anywhere in the chain still gets its traps invoked, which means
      * this bound is only meaningful if the Java stack can hold that many frames. It cannot hold 10,000: measured
      * against this engine, a plain property read overflows at ~8,000 frames on the default stack and at ~2,000 on a 512
-     * KB stack, so the old value was never the binding limit and a deep chain died with a {@code StackOverflowError}
-     * instead. 1,000 is comfortably reachable on a 512 KB stack and is far beyond any real prototype chain.
+     * KB stack, so a bound of 10,000 would never be the binding limit and a deep chain would die with a
+     * {@code StackOverflowError} instead. 1,000 is comfortably reachable on a 512 KB stack and is far beyond any real
+     * prototype chain.
      */
     private static final int MAX_PROTOTYPE_DEPTH = 1000;
     public static final String NAME = "Object";
+    /** {@link #objectFlags} bit: [[Extensible]] is false. */
+    static final byte NOT_EXTENSIBLE = 1 << 5;
+    /** {@link #objectFlags} bit: every property is non-configurable and the object is not extensible. */
+    static final byte SEALED = 1 << 6;
     /**
      * The getter and setter of each accessor property, at twice its offset and the slot after; null until the object
      * has an accessor property. A shape holds only each property's attributes, so the functions live in the object, as
      * the values of data properties do.
      */
     private JSFunction[] accessorFunctions;
-    protected boolean arrayObject; // Equivalent to QuickJS class_id == JS_CLASS_ARRAY
-    private JSStackTrace capturedStackTrace;
-    protected boolean constantPrototypeInitialized; // Internal slot: realm prototype already transferred
     protected JSConstructorType constructorType; // Internal slot for [[Constructor]] type (not accessible from JS)
     protected final JSContext context;
-    protected boolean extensible = true;
-    protected boolean frozen = false;
-    protected boolean htmlDDA; // Internal slot for [IsHTMLDDA] (Annex B test262 host object)
-    protected boolean immutablePrototype; // Internal slot for [[SetPrototypeOf]] immutable prototype exotic objects
-    protected JSValue primitiveValue; // Internal slot for [[PrimitiveValue]] (not accessible from JS)
+    /**
+     * The object's one-bit states, as in QuickJS's {@code JSObject} bit fields: {@link #ARRAY_OBJECT},
+     * {@link #CONSTANT_PROTOTYPE_INITIALIZED}, {@link #FROZEN}, {@link #HTML_DDA}, {@link #IMMUTABLE_PROTOTYPE},
+     * {@link #NOT_EXTENSIBLE} and {@link #SEALED}. Every bit is clear on a new object.
+     */
+    byte objectFlags;
     protected JSValue[] propertyValues;
     protected JSObject prototype;
-    protected boolean sealed = false;
+    /** The slots few objects use; null until one of them is set. */
+    private RareSlots rareSlots;
     protected JSShape shape;
     protected Map<Integer, JSValue> sparseProperties; // For array indices
-    private boolean superConstructorCalled; // Tracks whether super() has been called in derived constructor
-    /**
-     * {@code WeakMap}/{@code WeakSet} entries naming this object as their key. Created on first use, so an object that
-     * is never a weak-collection key costs one null reference.
-     *
-     * @see JSWeakEntryTable
-     */
-    private JSWeakEntryTable weakEntryTable;
 
     /**
      * Create an empty object with no prototype. It starts with its realm's empty shape.
@@ -260,7 +268,7 @@ public non-sealed class JSObject implements JSValue {
      * not extensible and the property does not already exist.
      */
     public boolean defineProperty(PropertyKey key, PropertyDescriptor descriptor) {
-        if (!extensible && !hasOwnProperty(key)) {
+        if ((objectFlags & NOT_EXTENSIBLE) != 0 && !hasOwnProperty(key)) {
             return false;
         }
 
@@ -389,7 +397,7 @@ public non-sealed class JSObject implements JSValue {
      * @return true when the property is gone afterwards
      */
     public boolean delete(PropertyKey key) {
-        return delete(key, context.isStrictMode());
+        return delete(key, context.getRunningContext().isStrictMode());
     }
 
     /**
@@ -408,10 +416,10 @@ public non-sealed class JSObject implements JSValue {
         if (arrayIndex >= 0 && arrayIndex <= Integer.MAX_VALUE && sparseProperties != null) {
             int sparseIndex = (int) arrayIndex;
             if (sparseProperties.containsKey(sparseIndex)) {
-                if (sealed || frozen) {
+                if ((objectFlags & (SEALED | FROZEN)) != 0) {
                     if (strictMode) {
-                        context.throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
-                                + getObjectDescriptionForError(true));
+                        context.getRunningContext().throwTypeError("Cannot delete property '" + key.toPropertyString()
+                                + "' of " + getObjectDescriptionForError(true));
                     }
                     return false;
                 }
@@ -428,9 +436,9 @@ public non-sealed class JSObject implements JSValue {
         }
 
         // Cannot delete an existing own property from sealed or frozen objects.
-        if (sealed || frozen) {
+        if ((objectFlags & (SEALED | FROZEN)) != 0) {
             if (strictMode) {
-                context.throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
+                context.getRunningContext().throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
                         + getObjectDescriptionForError(true));
             }
             return false;
@@ -564,12 +572,12 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Java equality on an ECMAScript object is identity, and is {@code final} so it stays that way.
      * <p>
-     * {@link JSError} used to override this over its own guest-visible {@code name} and {@code message}. Every Java
-     * collection in the engine that holds objects — weak collections, prototype-walk guards, the {@code for}-{@code in}
-     * visited set, the VM's exhausted-iterator set — silently acquired value semantics for that one subclass, so two
-     * distinct errors with the same message became one entry, and computing a hash ran whatever accessor a script had
-     * installed on {@code message}. Sealing the contract here means a future subclass cannot reintroduce that by
-     * accident: an override is a compile error rather than a behaviour change.
+     * An override over guest-visible state, such as a {@link JSError}'s {@code name} and {@code message}, would
+     * silently give every Java collection in the engine that holds objects — weak collections, prototype-walk guards,
+     * the {@code for}-{@code in} visited set, the VM's exhausted-iterator set — value semantics for that one subclass,
+     * so two distinct errors with the same message would become one entry, and computing a hash would run whatever
+     * accessor a script had installed on {@code message}. Sealing the contract here means no subclass can introduce
+     * that by accident: an override is a compile error rather than a behaviour change.
      *
      * @param other
      *            the object to compare with
@@ -580,8 +588,22 @@ public non-sealed class JSObject implements JSValue {
         return this == other;
     }
 
+    /**
+     * Fail an assignment that would add a property to an object that is not extensible, with V8's wording.
+     *
+     * @return false
+     */
+    private boolean failAddProperty(PropertyKey key, boolean throwOnFailure) {
+        JSContext running = context.getRunningContext();
+        if (throwOnFailure && running.isStrictMode()) {
+            running.throwTypeError("Cannot add property " + key.toPropertyString() + ", object is not extensible");
+        }
+        return false;
+    }
+
     private boolean failSet(PropertyKey key, boolean throwOnFailure) {
-        if (throwOnFailure && context.isStrictMode()) {
+        JSContext running = context.getRunningContext();
+        if (throwOnFailure && running.isStrictMode()) {
             // Direct eval resolves identifiers through properties the engine puts on the global for
             // the duration of the call, so an immutable binding — a `const`, a class name, a named
             // function expression's own name — is a non-writable property while eval runs. Writing
@@ -589,18 +611,18 @@ public non-sealed class JSObject implements JSValue {
             // property write named an object the script never mentioned.
             if (context.isInBareVariableAssignment() && key.isString()
                     && context.hasEvalOverlayBinding(key.asString())) {
-                context.throwTypeError("Assignment to constant variable.");
+                running.throwTypeError("Assignment to constant variable.");
                 return false;
             }
-            context.throwTypeError("Cannot assign to read only property '" + key.toPropertyString() + "' of "
+            running.throwTypeError("Cannot assign to read only property '" + key.toPropertyString() + "' of "
                     + getObjectDescriptionForError(false));
         }
         return false;
     }
 
     /**
-     * Fail an assignment to an accessor property that has no setter, with V8's wording; it used to be reported as a
-     * write to a read-only property.
+     * Fail an assignment to an accessor property that has no setter, with V8's wording, which names the missing setter
+     * rather than reporting a write to a read-only property.
      *
      * @param key
      *            the property key
@@ -611,8 +633,9 @@ public non-sealed class JSObject implements JSValue {
      * @return false
      */
     private boolean failSetWithoutSetter(PropertyKey key, JSObject receiver, boolean throwOnFailure) {
-        if (throwOnFailure && context.isStrictMode()) {
-            context.throwTypeError("Cannot set property " + key.toPropertyString() + " of "
+        JSContext running = context.getRunningContext();
+        if (throwOnFailure && running.isStrictMode()) {
+            running.throwTypeError("Cannot set property " + key.toPropertyString() + " of "
                     + receiver.getObjectDescriptionForError(true) + " which has only a getter");
         }
         return false;
@@ -648,9 +671,9 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Freeze this object: SetIntegrityLevel(O, frozen) ES2024 7.3.16, exactly what {@code Object.freeze} does.
      * <p>
-     * This used to set three flags and leave every property descriptor writable and configurable, so an object frozen
-     * from Java was in a state no script can produce: assignment failed, {@code Object.defineProperty} succeeded, and
-     * {@code Object.isFrozen} said no.
+     * Setting the object's flags alone would leave every property descriptor writable and configurable, so an object
+     * frozen from Java would be in a state no script can produce: assignment failing, {@code Object.defineProperty}
+     * succeeding, and {@code Object.isFrozen} saying no.
      *
      * @return true when the object is frozen; false with a pending {@code TypeError}, or with the exception a proxy
      *         trap threw
@@ -704,7 +727,7 @@ public non-sealed class JSObject implements JSValue {
         if (tag instanceof JSString tagString && !tagString.value().isEmpty()) {
             return tagString.value();
         }
-        if (arrayObject || this instanceof JSArray) {
+        if ((objectFlags & ARRAY_OBJECT) != 0 || this instanceof JSArray) {
             return JSArray.NAME;
         }
         if (this instanceof JSTypedArray typedArray) {
@@ -741,7 +764,8 @@ public non-sealed class JSObject implements JSValue {
     }
 
     JSStackTrace getCapturedStackTrace() {
-        return capturedStackTrace;
+        RareSlots slots = rareSlots;
+        return slots != null ? slots.capturedStackTrace : null;
     }
 
     /**
@@ -995,13 +1019,13 @@ public non-sealed class JSObject implements JSValue {
             return -1;
         }
         if (key.isIndex()) {
-            return shape.getPropertyOffsetByIndexKey(key.toPropertyString());
+            return shape.getPropertyOffsetByRawKey(key.toPropertyString());
         }
         int index = key.toIndex();
         if (index < 0) {
             return -1;
         }
-        return shape.getPropertyOffsetByIndexKey(index);
+        return shape.getPropertyOffsetByRawKey(index);
     }
 
     protected PropertyKey getOwnShapeKey(PropertyKey key) {
@@ -1013,20 +1037,21 @@ public non-sealed class JSObject implements JSValue {
         }
         if (key.isIndex()) {
             String propertyName = key.toPropertyString();
-            return shape.getPropertyOffsetByIndexKey(propertyName) >= 0 ? PropertyKey.fromString(propertyName) : null;
+            return shape.getPropertyOffsetByRawKey(propertyName) >= 0 ? PropertyKey.fromString(propertyName) : null;
         }
         int index = key.toIndex();
         if (index < 0) {
             return null;
         }
-        return shape.getPropertyOffsetByIndexKey(index) >= 0 ? PropertyKey.fromIndex(index) : null;
+        return shape.getPropertyOffsetByRawKey(index) >= 0 ? PropertyKey.fromIndex(index) : null;
     }
 
     /**
      * Get the [[PrimitiveValue]] internal slot. This is for internal use only - not accessible from JavaScript.
      */
     public JSValue getPrimitiveValue() {
-        return primitiveValue;
+        RareSlots slots = rareSlots;
+        return slots != null ? slots.primitiveValue : null;
     }
 
     public JSObject getPrototype() {
@@ -1119,6 +1144,20 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /**
+     * Whether an inline cache may remember where this object keeps a named property: whether every named property,
+     * other than an array index, {@code length}, {@code caller} and {@code arguments}, is an ordinary data or accessor
+     * property in its shape, found without running anything. A plain object answers true and every other class false,
+     * unless it says otherwise; a class that does must be final, or a subclass with exotic properties would inherit the
+     * answer.
+     *
+     * @return true when the inline caches may serve this object
+     * @see PropertyCache
+     */
+    protected boolean hasOrdinaryNamedProperties() {
+        return getClass() == JSObject.class;
+    }
+
+    /**
      * Check if object has an own property by key.
      */
     public boolean hasOwnProperty(PropertyKey key) {
@@ -1186,43 +1225,42 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /**
-     * Check if this object is extensible. ES5.1 15.2.3.13
+     * Whether this object is an Array exotic object (QuickJS {@code class_id == JS_CLASS_ARRAY}).
      */
     public boolean isArrayObject() {
-        return arrayObject;
+        return (objectFlags & ARRAY_OBJECT) != 0;
     }
 
     /**
      * Whether the VM has already transferred the realm prototype onto this bytecode constant object. For internal use
      * only - not accessible from JavaScript.
      * <p>
-     * The VM used to track this in a per-VM {@code Set<JSObject>} that was never pruned, so every array literal, regexp
-     * literal and tagged-template object ever evaluated stayed reachable — along with everything it transitively
-     * referenced — for the lifetime of the VM. Keeping the bit on the object itself removes the side table, and the
-     * entry dies with the object.
+     * The bit lives on the object rather than in a per-VM {@code Set<JSObject>}, which nothing would prune: every array
+     * literal, regexp literal and tagged-template object ever evaluated would stay reachable — along with everything it
+     * transitively referenced — for the lifetime of the VM. On the object, the entry dies with the object.
      *
      * @return true when the prototype has already been transferred
      */
     public boolean isConstantPrototypeInitialized() {
-        return constantPrototypeInitialized;
+        return (objectFlags & CONSTANT_PROTOTYPE_INITIALIZED) != 0;
     }
 
     public boolean isExtensible() {
-        return extensible;
+        return (objectFlags & NOT_EXTENSIBLE) == 0;
     }
 
     /**
      * Check if this object is frozen.
      */
     public boolean isFrozen() {
-        return frozen;
+        return (objectFlags & FROZEN) != 0;
     }
 
     /**
      * Check if this object has the [IsHTMLDDA] internal slot set.
      */
     public boolean isHTMLDDA() {
-        return htmlDDA;
+        return (objectFlags & HTML_DDA) != 0;
     }
 
     /**
@@ -1322,11 +1360,7 @@ public non-sealed class JSObject implements JSValue {
      * Check if this object is sealed.
      */
     public boolean isSealed() {
-        return sealed;
-    }
-
-    public boolean isSuperConstructorCalled() {
-        return superConstructorCalled;
+        return (objectFlags & SEALED) != 0;
     }
 
     /**
@@ -1352,7 +1386,7 @@ public non-sealed class JSObject implements JSValue {
                 }
             }
         }
-        if (primitiveValue instanceof JSString string) {
+        if (rareSlots != null && rareSlots.primitiveValue instanceof JSString string) {
             long index = key.toArrayIndex();
             if (index >= 0 && index < string.length()) {
                 return JSString.of(string.value().charAt((int) index));
@@ -1423,15 +1457,11 @@ public non-sealed class JSObject implements JSValue {
      * @return true when this call performed the transition, false when it was already set
      */
     public boolean markConstantPrototypeInitialized() {
-        if (constantPrototypeInitialized) {
+        if ((objectFlags & CONSTANT_PROTOTYPE_INITIALIZED) != 0) {
             return false;
         }
-        constantPrototypeInitialized = true;
+        objectFlags |= CONSTANT_PROTOTYPE_INITIALIZED;
         return true;
-    }
-
-    public void markSuperConstructorCalled() {
-        this.superConstructorCalled = true;
     }
 
     /**
@@ -1457,7 +1487,7 @@ public non-sealed class JSObject implements JSValue {
      * Prevent new properties from being added to this object. ES5.1 15.2.3.10
      */
     public void preventExtensions() {
-        extensible = false;
+        objectFlags |= NOT_EXTENSIBLE;
     }
 
     /**
@@ -1466,6 +1496,15 @@ public non-sealed class JSObject implements JSValue {
     public boolean preventExtensionsWithResult() {
         preventExtensions();
         return true;
+    }
+
+    private RareSlots rareSlots() {
+        RareSlots slots = rareSlots;
+        if (slots == null) {
+            slots = new RareSlots();
+            rareSlots = slots;
+        }
+        return slots;
     }
 
     /**
@@ -1587,7 +1626,7 @@ public non-sealed class JSObject implements JSValue {
     }
 
     void setCapturedStackTrace(JSStackTrace stackTrace) {
-        capturedStackTrace = stackTrace;
+        rareSlots().capturedStackTrace = stackTrace;
     }
 
     /**
@@ -1601,7 +1640,7 @@ public non-sealed class JSObject implements JSValue {
      * Set the [IsHTMLDDA] internal slot.
      */
     public void setHTMLDDA(boolean htmlDDA) {
-        this.htmlDDA = htmlDDA;
+        objectFlags = (byte) (htmlDDA ? objectFlags | HTML_DDA : objectFlags & ~HTML_DDA);
     }
 
     /**
@@ -1609,7 +1648,7 @@ public non-sealed class JSObject implements JSValue {
      * false unless the new prototype is the same as the current one. Used for Object.prototype.
      */
     public void setImmutablePrototype() {
-        immutablePrototype = true;
+        objectFlags |= IMMUTABLE_PROTOTYPE;
     }
 
     /**
@@ -1673,10 +1712,7 @@ public non-sealed class JSObject implements JSValue {
                 return false;
             }
         }
-        sealed = true;
-        if (frozenLevel) {
-            frozen = true;
-        }
+        objectFlags |= frozenLevel ? SEALED | FROZEN : SEALED;
         return true;
     }
 
@@ -1690,7 +1726,7 @@ public non-sealed class JSObject implements JSValue {
                 return callSetter(key, receiver, setterAt(offset), value, throwOnFailure);
             }
 
-            if ((flags & JSShape.WRITABLE) == 0 || frozen) {
+            if ((flags & JSShape.WRITABLE) == 0 || (objectFlags & FROZEN) != 0) {
                 return failSet(key, throwOnFailure);
             }
 
@@ -1744,12 +1780,8 @@ public non-sealed class JSObject implements JSValue {
         // property, and only an array index could live outside the shape, so step 2c's descriptor lookup can only
         // answer "none". Go straight to CreateDataProperty.
         if (receiver == this && getClass() == JSObject.class && key.toArrayIndex() < 0) {
-            if (!extensible) {
-                if (throwOnFailure && context.isStrictMode()) {
-                    context.throwTypeError(
-                            "Cannot add property " + key.toPropertyString() + ", object is not extensible");
-                }
-                return false;
+            if ((objectFlags & NOT_EXTENSIBLE) != 0) {
+                return failAddProperty(key, throwOnFailure);
             }
             return defineProperty(key, value, PropertyDescriptor.DataState.All);
         }
@@ -1786,17 +1818,11 @@ public non-sealed class JSObject implements JSValue {
         }
 
         // Step 2e: CreateDataProperty(Receiver, P, V).
-        // Check the extensible field directly rather than calling the virtual
-        // isExtensible() method, because for Proxy receivers that would
-        // trigger an isExtensible trap not required by the spec here.
-        // For normal objects the field is authoritative; for proxies the
-        // wrapper field is always true so the defineProperty trap handles
-        // extensibility validation instead.
-        if (!receiver.extensible) {
-            if (throwOnFailure && context.isStrictMode()) {
-                context.throwTypeError("Cannot add property " + key.toPropertyString() + ", object is not extensible");
-            }
-            return false;
+        // Read the flag rather than the virtual isExtensible(), which on a Proxy receiver would run an isExtensible
+        // trap the specification does not call here. For an ordinary object the flag is authoritative; a proxy's own
+        // flag stays clear, so its defineProperty trap does the extensibility check instead.
+        if ((receiver.objectFlags & NOT_EXTENSIBLE) != 0) {
+            return failAddProperty(key, throwOnFailure);
         }
         return receiver.createDataProperty(key, value);
     }
@@ -1805,7 +1831,7 @@ public non-sealed class JSObject implements JSValue {
      * Set the [[PrimitiveValue]] internal slot. This is for internal use only - not accessible from JavaScript.
      */
     public void setPrimitiveValue(JSValue value) {
-        this.primitiveValue = value;
+        rareSlots().primitiveValue = value;
     }
 
     /**
@@ -1852,12 +1878,12 @@ public non-sealed class JSObject implements JSValue {
         }
 
         // Immutable prototype exotic objects (e.g., Object.prototype) always reject
-        if (this.immutablePrototype) {
+        if ((objectFlags & IMMUTABLE_PROTOTYPE) != 0) {
             return SetPrototypeResult.NOT_EXTENSIBLE;
         }
 
         // Non-extensible objects cannot have their prototype changed
-        if (!this.extensible) {
+        if ((objectFlags & NOT_EXTENSIBLE) != 0) {
             return SetPrototypeResult.NOT_EXTENSIBLE;
         }
 
@@ -1968,10 +1994,9 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Throw the TypeError V8 throws when DefinePropertyOrThrow on this object fails without an exception of its own.
      * <p>
-     * {@code Object.defineProperty} used to say "object is not extensible" for every failure, including a redefinition
-     * of a non-configurable property on an extensible object, where the reason given was untrue; and
-     * {@code Object.defineProperties} said "Cannot redefine property" for every failure, including an addition to a
-     * non-extensible object.
+     * The message follows the actual reason: "object is not extensible" only for an addition to a non-extensible
+     * object, and "Cannot redefine property" only for a redefinition of an existing property. One fixed message for
+     * every failure would give an untrue reason for the other case.
      *
      * @param context
      *            the context of the running code, whose realm the TypeError is created in; this object may belong to
@@ -2039,10 +2064,17 @@ public non-sealed class JSObject implements JSValue {
      * @see JSWeakEntryTable
      */
     final JSWeakEntryTable weakEntries(boolean create) {
-        if (weakEntryTable == null && create) {
-            weakEntryTable = new JSWeakEntryTable();
+        RareSlots slots = rareSlots;
+        if (slots == null) {
+            if (!create) {
+                return null;
+            }
+            slots = rareSlots();
         }
-        return weakEntryTable;
+        if (slots.weakEntryTable == null && create) {
+            slots.weakEntryTable = new JSWeakEntryTable();
+        }
+        return slots.weakEntryTable;
     }
 
     static StackFrame findInnermostFrameForFunction(JSContext propertyAccessContext, JSFunction currentFunction) {
@@ -2127,6 +2159,19 @@ public non-sealed class JSObject implements JSValue {
             }
         }
         return false;
+    }
+
+    /**
+     * The slots only a few objects use, held out of line so that every other object is a reference smaller for each:
+     * the stack trace captured on an error object, the [[PrimitiveValue]] of a wrapper object, and the
+     * {@code WeakMap}/{@code WeakSet} entries naming the object as their key.
+     *
+     * @see JSWeakEntryTable
+     */
+    private static final class RareSlots {
+        private JSStackTrace capturedStackTrace;
+        private JSValue primitiveValue;
+        private JSWeakEntryTable weakEntryTable;
     }
 
     public enum SetPrototypeResult {

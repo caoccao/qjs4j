@@ -34,7 +34,7 @@ public final class CallStack {
     private static final int INITIAL_STACK_SIZE = 8192;
     /**
      * Maximum number of operand slots across all active frames: the runtime's
-     * {@link com.caoccao.qjs4j.core.JSRuntimeOptions#getMaxOperandStackSize()}.
+     * {@link JSRuntimeOptions#getMaxOperandStackSize()}.
      * <p>
      * Exhausting it is what a script sees as call-stack exhaustion, so it is reported as
      * {@code RangeError: Maximum call stack size exceeded} — the same error V8 raises and the same error the VM's own
@@ -210,8 +210,10 @@ public final class CallStack {
         if (top < 0 || top > stack.length) {
             throw new JSEngineInvariantException("Invalid stack top: " + top + " (capacity " + stack.length + ")");
         }
-        if (top < stackTop) {
-            Arrays.fill(stack, top, stackTop, null);
+        // A loop, not Arrays.fill: a call from Java returns here every time, usually vacating one or two slots, and a
+        // loop this small is always inlined where a call to Arrays.fill may not be.
+        for (int index = top; index < stackTop; index++) {
+            stack[index] = null;
         }
         this.stackTop = top;
     }

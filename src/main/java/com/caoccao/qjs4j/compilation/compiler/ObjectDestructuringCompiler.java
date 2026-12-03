@@ -88,7 +88,12 @@ final class ObjectDestructuringCompiler {
     static void compile(CompilerContext context, ObjectPattern pattern) {
         BytecodeEmitter emitter = context.emitter;
         boolean hasRest = pattern.getRestElement() != null;
-        emitter.emitRequireObjectCoercible();
+        String source = context.objectPatternSource;
+        context.objectPatternSource = null;
+        emitter.emitOpcode(Opcode.DUP);
+        emitter.emitCallDescription(CallPrinter.describeNotDestructurable(pattern, source));
+        emitter.emitOpcode(Opcode.TO_OBJECT);
+        emitter.emitOpcode(Opcode.DROP);
         boolean hasExclusions = hasRest && !pattern.getProperties().isEmpty();
         if (hasExclusions) {
             emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_NULL_PROTOTYPE);

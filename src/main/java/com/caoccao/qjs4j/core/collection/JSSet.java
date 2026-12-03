@@ -47,8 +47,8 @@ public final class JSSet extends JSKeyedCollection {
      * Add a value to the Set.
      */
     public void setAdd(JSValue value) {
-        JSMap.KeyWrapper key = JSMap.KeyWrapper.forCollection(value);
-        data.putIfAbsent(key, key.value());
+        JSValue key = OrderedHashTable.normalizeKey(value);
+        data.putIfAbsent(key, key);
     }
 
     /**
@@ -80,7 +80,7 @@ public final class JSSet extends JSKeyedCollection {
     /**
      * Get all values as an iterable.
      */
-    public Iterable<JSMap.KeyWrapper> values() {
+    public Iterable<JSValue> values() {
         return data.keys();
     }
 

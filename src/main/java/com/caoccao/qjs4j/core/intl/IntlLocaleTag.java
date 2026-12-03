@@ -401,7 +401,7 @@ final class IntlLocaleTag {
         validateBcp47Structure(normalizedTag);
         try {
             return new Locale.Builder().setLanguageTag(normalizedTag).build();
-        } catch (java.util.IllformedLocaleException e) {
+        } catch (IllformedLocaleException e) {
             throw new IllegalArgumentException("Invalid language tag: " + localeTag, e);
         }
     }

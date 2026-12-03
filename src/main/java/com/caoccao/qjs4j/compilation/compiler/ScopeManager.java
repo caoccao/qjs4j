@@ -101,7 +101,7 @@ final class ScopeManager implements Iterable<CompilerScope> {
     }
 
     String findLocalNameByIndex(int index) {
-        return scopes.stream().map(scope -> scope.getLocalNamesByIndex().get(index)).filter(java.util.Objects::nonNull)
+        return scopes.stream().map(scope -> scope.getLocalNamesByIndex().get(index)).filter(Objects::nonNull)
                 .findFirst().orElse(null);
     }
 

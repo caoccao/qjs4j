@@ -68,14 +68,9 @@ final class AsyncFromSyncIterator {
         if (iterator == null) {
             return;
         }
+        // IteratorClose with a throw completion preserves the original rejection; an engine failure propagates.
         try {
-            JSValue method = iterator.get(PropertyKey.RETURN);
-            if (!context.hasPendingException() && !method.isNullOrUndefined()) {
-                JSCall.call(context, method, iterator);
-            }
-        } catch (RuntimeException e) {
-            // IteratorClose with a throw completion preserves the original rejection; an engine failure propagates.
-            context.takeRejectionReason(e);
+            JSIteratorHelper.closeAfterThrow(context, iterator);
         } finally {
             context.clearAllPendingExceptions();
         }
@@ -163,23 +158,8 @@ final class AsyncFromSyncIterator {
         if (method.isNullOrUndefined()) {
             // IteratorClose with a normal completion: an error getting or calling return(), or a result that is not
             // an object, rejects instead of the missing-method TypeError.
-            try {
-                JSValue close = syncIterator.get(PropertyKey.RETURN);
-                if (context.hasPendingException()) {
-                    return JSAsyncIterator.rejectPendingException(context);
-                }
-                if (!close.isNullOrUndefined()) {
-                    JSValue closeResult = JSCall.call(context, close, syncIterator);
-                    if (context.hasPendingException()) {
-                        return JSAsyncIterator.rejectPendingException(context);
-                    }
-                    if (!(closeResult instanceof JSObject)) {
-                        return JSAsyncIterator.rejectTypeError(context, "Iterator result "
-                                + JSAsyncIterator.describeIteratorResult(closeResult) + " is not an object");
-                    }
-                }
-            } catch (RuntimeException e) {
-                return JSAsyncIterator.createRejectedPromise(context, context.takeRejectionReason(e));
+            if (!JSIteratorHelper.close(context, syncIterator, JSIteratorHelper.CloseWording.STATEMENT)) {
+                return JSAsyncIterator.rejectPendingException(context);
             }
             return JSAsyncIterator.rejectTypeError(context, "The iterator does not provide a 'throw' method.");
         }

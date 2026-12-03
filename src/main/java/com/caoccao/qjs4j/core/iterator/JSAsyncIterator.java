@@ -19,8 +19,6 @@ package com.caoccao.qjs4j.core.iterator;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 
-import java.util.Iterator;
-
 /**
  * Represents an async iterator in JavaScript. Based on ES2018 async iteration protocol.
  * <p>
@@ -322,83 +320,6 @@ public class JSAsyncIterator extends JSObject {
                 }
                 JSValue value = array.get(index++);
                 return createIteratorResultPromise(context, value, false);
-            }
-        }, context);
-    }
-
-    /**
-     * Create an async iterator from a Java Iterable. Useful for wrapping Java collections.
-     *
-     * @param iterable
-     *            The Java iterable
-     * @param context
-     *            The execution context
-     * @return An async iterator
-     */
-    public static JSAsyncIterator fromIterable(Iterable<JSValue> iterable, JSContext context) {
-        Iterator<JSValue> javaIterator = iterable.iterator();
-        return new JSAsyncIterator(() -> {
-            if (!javaIterator.hasNext()) {
-                return createIteratorResultPromise(context, JSUndefined.INSTANCE, true);
-            }
-            JSValue value = javaIterator.next();
-            return createIteratorResultPromise(context, value, false);
-        }, context);
-    }
-
-    /**
-     * Create an async iterator from a regular iterator. Per ES spec CreateAsyncFromSyncIterator: values from the sync
-     * iterator are resolved via PromiseResolve before being placed in the iterator result. This means promise values
-     * are awaited/unwrapped.
-     *
-     * @param iterator
-     *            The synchronous iterator
-     * @param context
-     *            The execution context
-     * @return An async iterator
-     */
-    public static JSAsyncIterator fromIterator(JSIterator iterator, JSContext context) {
-        return wrap(context, iterator, () -> {
-            // Per ES spec: IfAbruptRejectPromise - catch sync iterator next() exceptions
-            JSObject result;
-            try {
-                result = iterator.next();
-            } catch (RuntimeException e) {
-                return createRejectedPromise(context, context.takeRejectionReason(e));
-            }
-            if (context.hasPendingException()) {
-                return rejectPendingException(context);
-            }
-            JSValue value = result.get(PropertyKey.VALUE);
-            JSValue doneValue = result.get("done");
-            boolean done = doneValue instanceof JSBoolean && ((JSBoolean) doneValue).value();
-            return createAsyncFromSyncResultPromise(context, value, done);
-        });
-    }
-
-    /**
-     * Create an async iterator that produces values from a promise. When the promise resolves, yields the value once
-     * and then completes.
-     *
-     * @param context
-     *            The execution context
-     * @param promise
-     *            The promise to await
-     * @return An async iterator
-     */
-    public static JSAsyncIterator fromPromise(JSContext context, JSPromise promise) {
-        return new JSAsyncIterator(new AsyncIteratorFunction() {
-            private boolean consumed = false;
-
-            @Override
-            public JSPromise next() {
-                if (consumed) {
-                    return createIteratorResultPromise(context, JSUndefined.INSTANCE, true);
-                }
-                consumed = true;
-
-                // Return a promise that waits for the input promise
-                return awaitIteratorValue(context, promise);
             }
         }, context);
     }

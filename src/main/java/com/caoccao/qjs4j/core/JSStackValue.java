@@ -17,8 +17,13 @@
 package com.caoccao.qjs4j.core;
 
 /**
- * Base interface for values that can be stored on the VM stack. This includes both JavaScript values (JSValue) and
- * internal VM markers (like CatchOffset).
+ * Base class of the values the VM stores on its operand stack: JavaScript values ({@link JSValue}) and internal markers
+ * ({@link JSCatchOffset}, {@link JSInternalValue}).
+ * <p>
+ * The roots of the value hierarchy are classes, not interfaces, because the operand stack, locals, arguments and
+ * property values are arrays of them. From JDK 21 on, C2 does not trust a declared interface type, so every store into
+ * an interface-typed array needs a run-time type check that speculates on the stored class and deoptimizes when a new
+ * class arrives. With a class as the element type, a store needs no check.
  */
-public sealed interface JSStackValue permits JSValue, JSCatchOffset, JSInternalValue {
+public abstract sealed class JSStackValue permits JSValue, JSCatchOffset, JSInternalValue {
 }

@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -364,11 +365,37 @@ public class Test262RunnerOutcomeTest {
                 () -> new InterruptedRun(runner.run(), Thread.currentThread().isInterrupted()));
         Thread thread = new Thread(task, "test262-runner");
         thread.start();
-        Thread.sleep(500);
+        // Interrupt once a worker is running a test's script, so the interrupt reaches a run in progress: a worker that
+        // is still being set up can stop before any wait for it expires.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (thread.isAlive() && !isWorkerRunningScript(runner) && System.nanoTime() - deadline < 0) {
+            Thread.sleep(1);
+        }
         thread.interrupt();
         thread.join(120_000);
         assertThat(thread.isAlive()).isFalse();
         return task.get();
+    }
+
+    /**
+     * Whether a worker thread of one runner is inside the interpreter, running a test's script.
+     *
+     * @param runner
+     *            the runner whose workers to look at
+     * @return true when one is
+     */
+    private static boolean isWorkerRunningScript(Test262Runner runner) {
+        for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
+            if (entry.getKey().getName().startsWith(runner.workerThreadNamePrefix())) {
+                for (StackTraceElement element : entry.getValue()) {
+                    // The interpreter is package-private, so it is named rather than referenced.
+                    if (element.getClassName().equals("com.caoccao.qjs4j.vm.Interpreter")) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /**

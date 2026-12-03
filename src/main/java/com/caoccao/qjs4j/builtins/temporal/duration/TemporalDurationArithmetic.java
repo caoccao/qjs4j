@@ -30,6 +30,7 @@ import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundOptions;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeComputation;
 
+import java.math.MathContext;
 import java.time.LocalDateTime;
 import java.math.BigInteger;
 import java.math.BigDecimal;
@@ -258,7 +259,7 @@ final class TemporalDurationArithmetic {
             return normalizedNumerator.doubleValue();
         }
         BigDecimal quotient = new BigDecimal(normalizedNumerator).divide(new BigDecimal(normalizedDivisor),
-                java.math.MathContext.DECIMAL128);
+                MathContext.DECIMAL128);
         return quotient.doubleValue();
     }
 
@@ -640,7 +641,7 @@ final class TemporalDurationArithmetic {
                 boundaryDateTime.equals(startDateTime) && zoned ? relativeToOption.epochNanoseconds() : null,
                 nextBoundaryDateTime, null, relativeToOption).abs();
         BigDecimal fraction = new BigDecimal(remainderNanoseconds).divide(new BigDecimal(intervalNanoseconds),
-                java.math.MathContext.DECIMAL128);
+                MathContext.DECIMAL128);
         BigDecimal total = BigDecimal.valueOf(wholeUnits);
         if (direction < 0) {
             total = total.subtract(fraction);

@@ -1202,10 +1202,10 @@ public class ArrayPrototypeTest extends BaseJavetTest {
                 .isEqualTo("[object Object]");
 
         // Edge case: toString on null
-        assertPendingTypeError(toStringMethod.call(new JSNull()), "Cannot convert undefined or null to object");
+        assertPendingTypeError(toStringMethod.call(JSNull.INSTANCE), "Cannot convert undefined or null to object");
 
         // Edge case: toString on undefined
-        assertPendingTypeError(toStringMethod.call(new JSUndefined()), "Cannot convert undefined or null to object");
+        assertPendingTypeError(toStringMethod.call(JSUndefined.INSTANCE), "Cannot convert undefined or null to object");
     }
 
     @Test

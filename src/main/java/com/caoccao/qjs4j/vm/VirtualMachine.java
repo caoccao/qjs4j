@@ -58,6 +58,13 @@ public final class VirtualMachine {
      */
     static final int INTERRUPT_CHECK_INTERVAL = 0xFFFF;
     /**
+     * The furthest an execution deadline can be: half the range of {@link System#nanoTime()} differences, about 146
+     * years, so that the deadline reading cannot wrap past the readings before it.
+     */
+    static final long MAX_EXECUTION_DEADLINE_MILLIS = Long.MAX_VALUE / 2 / 1_000_000L;
+    /** The {@link #executionDeadlineNanoTime} of a VM without a deadline. */
+    static final long NO_EXECUTION_DEADLINE = Long.MIN_VALUE;
+    /**
      * Calls with at most this many arguments borrow {@link #smallArgsBuffer} instead of allocating an argument array.
      */
     static final int SMALL_ARGS_BUFFER_SIZE = 8;
@@ -67,8 +74,11 @@ public final class VirtualMachine {
     JSPromise awaitSuspensionPromise;
     final JSContext context;
     StackFrame currentFrame;
-    long executionDeadline; // 0 = no deadline
-    long executionDeadlineNanos; // 0 = no deadline
+    /**
+     * The {@link System#nanoTime()} reading at which {@link #checkExecutionInterrupt()} ends the evaluation, or
+     * {@link #NO_EXECUTION_DEADLINE}.
+     */
+    long executionDeadlineNanoTime = NO_EXECUTION_DEADLINE;
     JSValue[] forOfTempValues;
     int generatorResumeIndex;
     List<JSGeneratorState.ResumeRecord> generatorResumeRecords;
@@ -278,6 +288,17 @@ public final class VirtualMachine {
         }
     }
 
+    /**
+     * Take the error a store into an object left pending. A failed assignment in strict code raises its TypeError in
+     * the running realm, which is this VM's ({@link JSContext#getRunningContext()}), so it is taken from there as it
+     * is. An error an object of another realm raised from its own internals, such as an array's
+     * {@code RangeError: Invalid array length}, is pending in that realm; the engine creates such an error in the
+     * running realm, as V8 does, so it is created again here by name and message. No script error reaches the other
+     * realm's slot: a setter's or a trap's error is pending where the call left it, in the running realm.
+     *
+     * @param sourceContext
+     *            the realm of the object stored into
+     */
     void capturePendingExceptionFromContext(JSContext sourceContext) {
         if (sourceContext != null && sourceContext != context && sourceContext.hasPendingException()) {
             JSValue sourceException = sourceContext.takePendingException();
@@ -318,7 +339,8 @@ public final class VirtualMachine {
      *             when the deadline has passed or the host asked to interrupt
      */
     public void checkExecutionInterrupt() {
-        if (executionDeadline != 0 && System.nanoTime() >= executionDeadlineNanos) {
+        // nanoTime readings are compared by difference: they may be negative, and may wrap.
+        if (executionDeadlineNanoTime != NO_EXECUTION_DEADLINE && System.nanoTime() - executionDeadlineNanoTime >= 0) {
             throw new JSTerminationException("execution timeout");
         }
         if (context.getRuntime().shouldInterrupt()) {
@@ -820,7 +842,7 @@ public final class VirtualMachine {
     }
 
     /**
-     * Execute a generator function with state management. Resumes from saved state if generator was previously yielded.
+     * Execute a generator function with state management. Resumes from the saved state when the generator has yielded.
      */
     public JSValue executeGenerator(JSGeneratorState state) {
         JSBytecodeFunction function = state.getFunction();
@@ -1015,8 +1037,8 @@ public final class VirtualMachine {
             throw new JSVirtualMachineException("instanceof check failed");
         }
         if (!(prototypeValue instanceof JSObject constructorPrototype)) {
-            throw new JSVirtualMachineException(
-                    context.throwTypeError("Function has non-object prototype in instanceof check"));
+            throw new JSVirtualMachineException(context.throwTypeError("Function has non-object prototype '"
+                    + JSCall.describeValue(prototypeValue) + "' in instanceof check"));
         }
 
         JSObject currentPrototype = object.getPrototype();
@@ -1263,17 +1285,21 @@ public final class VirtualMachine {
     }
 
     /**
-     * Set an execution deadline for the VM. After this time, the VM will throw an interrupt exception. Set to 0 to
-     * clear the deadline.
+     * Set an execution deadline for the VM: once it passes, {@link #checkExecutionInterrupt()} ends the evaluation with
+     * a {@link JSTerminationException}. The deadline is converted to a {@link System#nanoTime()} reading, so a change
+     * to the wall clock afterwards does not move it; a deadline more than {@link #MAX_EXECUTION_DEADLINE_MILLIS} away
+     * is that far away.
+     *
+     * @param deadlineMs
+     *            the deadline in {@link System#currentTimeMillis()} milliseconds, or 0 to clear it
      */
     public void setExecutionDeadline(long deadlineMs) {
-        this.executionDeadline = deadlineMs;
         if (deadlineMs == 0) {
-            this.executionDeadlineNanos = 0;
+            executionDeadlineNanoTime = NO_EXECUTION_DEADLINE;
         } else {
-            long nowMs = System.currentTimeMillis();
-            long remainingMs = Math.max(0, deadlineMs - nowMs);
-            this.executionDeadlineNanos = System.nanoTime() + remainingMs * 1_000_000L;
+            long remainingMs = Math.min(MAX_EXECUTION_DEADLINE_MILLIS,
+                    Math.max(0, deadlineMs - System.currentTimeMillis()));
+            executionDeadlineNanoTime = System.nanoTime() + remainingMs * 1_000_000L;
         }
         this.interruptCounter = INTERRUPT_CHECK_INTERVAL;
     }
@@ -1339,7 +1365,7 @@ public final class VirtualMachine {
     }
 
     JSValue throwMixedBigIntTypeError() {
-        pendingException = context.throwTypeError("Cannot mix BigInt and other types");
+        pendingException = context.throwTypeError("Cannot mix BigInt and other types, use explicit conversions");
         return JSUndefined.INSTANCE;
     }
 
@@ -1350,8 +1376,8 @@ public final class VirtualMachine {
     /**
      * Raise the temporal-dead-zone ReferenceError, naming the variable when it is known.
      * <p>
-     * The message used to be {@code "variable is uninitialized"} — it named nothing, so a TDZ error in a large function
-     * gave the developer nothing to go on, even though the local variable names are in the bytecode. The wording now
+     * A message that names nothing, such as {@code "variable is uninitialized"}, would give the developer nothing to go
+     * on for a TDZ error in a large function, even though the local variable names are in the bytecode. The wording
      * matches V8's, which the engine is tested against.
      *
      * @param variableName
@@ -1506,9 +1532,9 @@ public final class VirtualMachine {
      * Read an own data property as a string without invoking any accessor or Proxy trap.
      * <p>
      * {@code getOwnPropertyDescriptor} is virtual, and {@link JSProxy} overrides it with the
-     * {@code getOwnPropertyDescriptor} trap, so this read used to re-enter guest code for a thrown Proxy — during
-     * exception unwinding, which is exactly what this path exists to avoid. {@code getOwnDataPropertyForDiagnostics} is
-     * {@code final} and reads physical storage only.
+     * {@code getOwnPropertyDescriptor} trap, so reading through it would re-enter guest code for a thrown Proxy —
+     * during exception unwinding, which is exactly what this path exists to avoid.
+     * {@code getOwnDataPropertyForDiagnostics} is {@code final} and reads physical storage only.
      *
      * @param object
      *            the object to read from

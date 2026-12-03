@@ -99,6 +99,14 @@ public class JSArrayBufferDirectApiTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAViewAtAMisalignedOffsetIsARangeError() {
+        // The embedding API reports the misalignment as V8 words it for the constructor.
+        JSArrayBuffer buffer = context.createJSArrayBuffer(8);
+        assertThatThrownBy(() -> context.createJSUint16Array(buffer, 1, 2)).isInstanceOf(JSRangeErrorException.class)
+                .hasMessageContaining("start offset of Uint16Array should be a multiple of 2");
+    }
+
+    @Test
     public void testResizeOnDetachedBufferRaisesTypeError() {
         JSArrayBuffer buffer = resizableBuffer(8, 16);
         buffer.detach();

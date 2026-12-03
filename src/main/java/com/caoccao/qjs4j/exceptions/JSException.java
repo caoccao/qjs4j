@@ -111,8 +111,8 @@ public class JSException extends RuntimeException {
         if (error instanceof JSObject errorObj) {
             // A JSError takes the same physical-storage path as any other thrown object; only its
             // default name differs, and getErrorName() is a per-class constant that runs nothing.
-            // The old fast path called JSError.getMessage(), which is an ordinary
-            // get(PropertyKey.MESSAGE) — so a guest could replace `message` with an accessor and
+            // A fast path through JSError.getMessage() would be wrong: it is an ordinary
+            // get(PropertyKey.MESSAGE), so a guest could replace `message` with an accessor and
             // have it run while the engine was already unwinding an exception, which is exactly
             // what the rest of this method exists to prevent.
             String defaultName = error instanceof JSError jsError ? jsError.getErrorName() : "Error";
@@ -131,11 +131,10 @@ public class JSException extends RuntimeException {
     /**
      * Read a data property as a string, without invoking any accessor or Proxy trap.
      * <p>
-     * {@code getOwnPropertyDescriptor} is virtual, and on a {@link com.caoccao.qjs4j.core.JSProxy} the override
-     * <em>is</em> the {@code getOwnPropertyDescriptor} trap — so reading {@code name} and {@code message} that way
-     * still re-entered guest code for a thrown Proxy, four times per reported exception.
-     * {@code findDataPropertyForDiagnostics} is {@code final} and resolves to physical storage, which is the only read
-     * in the engine that provably runs nothing.
+     * {@code getOwnPropertyDescriptor} is virtual, and on a {@link JSProxy} the override <em>is</em> the
+     * {@code getOwnPropertyDescriptor} trap — so reading {@code name} and {@code message} that way still re-entered
+     * guest code for a thrown Proxy, four times per reported exception. {@code findDataPropertyForDiagnostics} is
+     * {@code final} and resolves to physical storage, which is the only read in the engine that provably runs nothing.
      *
      * @param errorObj
      *            the object to read from

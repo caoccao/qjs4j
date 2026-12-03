@@ -21,6 +21,8 @@ import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalTimeZone;
 
+import java.time.DateTimeException;
+
 public record TemporalInstantToStringOptions(TemporalFractionalSecondDigitsOption fractionalSecondDigitsOption,
         TemporalRoundingMode roundingMode, TemporalUnit smallestUnit,
         String timeZoneId) implements TemporalTimePrecision {
@@ -66,7 +68,7 @@ public record TemporalInstantToStringOptions(TemporalFractionalSecondDigitsOptio
         if (timeZoneId != null) {
             try {
                 TemporalTimeZone.resolveTimeZone(timeZoneId);
-            } catch (Exception invalidTimeZoneException) {
+            } catch (DateTimeException invalidTimeZoneException) {
                 return context.rejectRangeError("Temporal error: Invalid time zone: " + timeZoneId);
             }
         }

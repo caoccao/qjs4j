@@ -26,11 +26,20 @@ import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * Intl.NumberFormat instance object.
  */
 public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
+    /**
+     * A decimal literal: an optional sign, digits with an optional fraction, and an optional exponent of at most nine
+     * digits, which {@link BigDecimal} reads exactly. A longer exponent is left to {@code StringToNumber}, which gives
+     * an infinity or zero where {@link BigDecimal} would overflow its scale.
+     */
+    private static final Pattern DECIMAL_LITERAL = Pattern
+            .compile("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d{1,9})?");
+
     private static final BigDecimal DECIMAL_ONE_HALF = new BigDecimal("0.5");
     private static final CompactScale[] ENGLISH_SCALES = {new CompactScale(1_000_000, "M", " million"),
             new CompactScale(1_000, "K", " thousand")};
@@ -547,7 +556,8 @@ public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
         if ("currency".equals(style) && "accounting".equals(currencySign)) {
             try {
                 return new Locale.Builder().setLocale(locale).setUnicodeLocaleKeyword("cf", "account").build();
-            } catch (RuntimeException ignored) {
+            } catch (IllformedLocaleException ignored) {
+                // A legacy Java locale, such as ja_JP_JP, that a Locale.Builder does not accept.
                 return locale;
             }
         }
@@ -723,20 +733,24 @@ public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
         return formatFinite(BigDecimal.valueOf(value), value < 0 || isOriginalNegativeZero(value));
     }
 
+    /**
+     * Format a string as ToIntlMathematicalValue reads it: a decimal literal exactly, beyond a double's precision, and
+     * anything else as {@code StringToNumber} does, so {@code ""} is 0 and {@code "1d"} is NaN.
+     *
+     * @param stringValue
+     *            the string, or null for NaN
+     * @return the formatted number
+     */
     public String format(String stringValue) {
         if (stringValue == null) {
             return format(Double.NaN);
         }
-        try {
-            BigDecimal original = new BigDecimal(stringValue.trim());
-            return formatFinite(original, stringValue.startsWith("-") || original.signum() < 0);
-        } catch (RuntimeException e) {
-            try {
-                return format(Double.parseDouble(stringValue));
-            } catch (RuntimeException ignored) {
-                return format(Double.NaN);
-            }
+        String text = trimEcmaWhitespace(stringValue);
+        BigDecimal original = parseDecimalLiteral(text);
+        if (original == null) {
+            return format(JSTypeConversions.toDouble(context, new JSString(text)));
         }
+        return formatFinite(original, text.startsWith("-") || original.signum() < 0);
     }
 
     private String formatCompactNumber(BigDecimal absoluteValue, boolean displayNegative, boolean groupingEnabled,
@@ -992,10 +1006,6 @@ public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
         return unitDisplay;
     }
 
-    public boolean getUseGrouping() {
-        return !"false".equals(useGroupingMode);
-    }
-
     public String getUseGroupingMode() {
         return useGroupingMode;
     }
@@ -1228,6 +1238,38 @@ public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
             return maximumFractionDigits >= maximumSignificantDigits;
         }
         return false;
+    }
+
+    /**
+     * The exact value of a string that is a decimal literal (StrUnsignedDecimalLiteral without {@code Infinity}, with
+     * an optional sign), as ToIntlMathematicalValue reads it.
+     *
+     * @param text
+     *            the string, without surrounding white space
+     * @return the value, or null when the string is not a decimal literal, for {@code StringToNumber} to read
+     */
+    static BigDecimal parseDecimalLiteral(String text) {
+        return DECIMAL_LITERAL.matcher(text).matches() ? new BigDecimal(text) : null;
+    }
+
+    /**
+     * The string without the ECMAScript white space and line terminators around it, which {@code StringToNumber}
+     * ignores and {@link String#trim()} does not all recognize.
+     *
+     * @param text
+     *            the string
+     * @return the trimmed string
+     */
+    static String trimEcmaWhitespace(String text) {
+        int start = 0;
+        int end = text.length();
+        while (start < end && JSTypeConversions.isEcmaWhitespace(text.charAt(start))) {
+            start++;
+        }
+        while (end > start && JSTypeConversions.isEcmaWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(start, end);
     }
 
     private record CompactScale(BigDecimal divisor, CompactSpec shortForm, CompactSpec longForm) {

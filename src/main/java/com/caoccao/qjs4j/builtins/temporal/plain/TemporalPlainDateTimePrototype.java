@@ -54,82 +54,14 @@ public final class TemporalPlainDateTimePrototype {
         return ARITHMETIC.shift(context, thisArg, args, 1);
     }
 
-    public static JSValue calendarId(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.calendarId(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue day(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue dayOfWeek(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY_OF_WEEK.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue dayOfYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY_OF_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue daysInMonth(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAYS_IN_MONTH.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue daysInWeek(JSContext context, JSValue thisArg, JSValue[] args) {
         return TemporalDateProperty.daysInWeek(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue daysInYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAYS_IN_YEAR.read(context, thisArg, RECEIVER);
     }
 
     public static JSValue equals(JSContext context, JSValue thisArg, JSValue[] args) {
         return RECEIVER.equalTo(context, thisArg, args,
                 (left, right) -> left.getIsoDateTime().compareTo(right.getIsoDateTime()) == 0
                         && left.getCalendarId() == right.getCalendarId());
-    }
-
-    public static JSValue era(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.ERA.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue eraYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.ERA_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue hour(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.HOUR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue inLeapYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.IN_LEAP_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue microsecond(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.MICROSECOND.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue millisecond(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.MILLISECOND.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue minute(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.MINUTE.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue month(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTH.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue monthCode(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTH_CODE.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue monthsInYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTHS_IN_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue nanosecond(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.NANOSECOND.read(context, thisArg, RECEIVER);
     }
 
     public static JSValue round(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -148,10 +80,6 @@ public final class TemporalPlainDateTimePrototype {
         }
 
         return JSTemporalPlainDateTime.create(context, rounded, plainDateTime.getCalendarId());
-    }
-
-    public static JSValue second(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.SECOND.read(context, thisArg, RECEIVER);
     }
 
     public static JSValue since(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -275,10 +203,6 @@ public final class TemporalPlainDateTimePrototype {
         return RECEIVER.rejectValueOf(context);
     }
 
-    public static JSValue weekOfYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.WEEK_OF_YEAR.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
         return RECEIVER.withFields(context, thisArg, args, TemporalError.MISSING_PARTIAL_FIELDS.message(),
                 TemporalPlainDateTimePrototype::withFields);
@@ -340,11 +264,4 @@ public final class TemporalPlainDateTimePrototype {
                 plainDateTime.getCalendarId());
     }
 
-    public static JSValue year(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue yearOfWeek(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.YEAR_OF_WEEK.read(context, thisArg, RECEIVER);
-    }
 }

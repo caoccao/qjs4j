@@ -104,7 +104,7 @@ public enum TypedArrayKind {
         if (source instanceof IJSArrayBuffer buffer) {
             long offset = args.length < 2
                     ? 0
-                    : JSTypedArray.resolveAndValidateByteOffset(context, args[1], bytesPerElement);
+                    : JSTypedArray.resolveAndValidateByteOffset(context, args[1], bytesPerElement, name);
             if (context.hasPendingException()) {
                 return null;
             }

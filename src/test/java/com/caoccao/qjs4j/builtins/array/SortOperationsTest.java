@@ -2,6 +2,8 @@ package com.caoccao.qjs4j.builtins.array;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import org.junit.jupiter.api.Test;
+
+import java.util.Locale;
 import static org.assertj.core.api.Assertions.assertThat;
 class SortOperationsTest extends BaseJavetTest {
     @Test
@@ -31,17 +33,15 @@ class SortOperationsTest extends BaseJavetTest {
                 var sorted = words.slice().sort((a, b) => a.localeCompare(b));
                 [sorted.join(), 'a'.localeCompare('b'), 'a'.localeCompare('a'), 'b'.localeCompare('a', 'en'),
                   'a'.localeCompare('A', undefined, { sensitivity: 'base' })].join()""");
-        java.util.Locale original = java.util.Locale.getDefault();
+        Locale original = Locale.getDefault();
         try {
             context.eval("'a'.localeCompare('b')");
             JSValue first = context.getDefaultLocaleCompareCollator(original);
             assertThat(first).isNotNull();
             context.eval("'c'.localeCompare('d')");
             assertThat(context.getDefaultLocaleCompareCollator(original)).isSameAs(first);
-            java.util.Locale other = original.equals(java.util.Locale.GERMANY)
-                    ? java.util.Locale.FRANCE
-                    : java.util.Locale.GERMANY;
-            java.util.Locale.setDefault(other);
+            Locale other = original.equals(Locale.GERMANY) ? Locale.FRANCE : Locale.GERMANY;
+            Locale.setDefault(other);
             assertThat(context.getDefaultLocaleCompareCollator(other)).isNull();
             assertThat(context.eval("'a'.localeCompare('b')").toString()).isEqualTo("-1");
             assertThat(context.getDefaultLocaleCompareCollator(other)).isNotNull().isNotSameAs(first);
@@ -49,7 +49,7 @@ class SortOperationsTest extends BaseJavetTest {
             context.close();
             assertThat(context.getDefaultLocaleCompareCollator(other)).isNull();
         } finally {
-            java.util.Locale.setDefault(original);
+            Locale.setDefault(original);
         }
     }
 

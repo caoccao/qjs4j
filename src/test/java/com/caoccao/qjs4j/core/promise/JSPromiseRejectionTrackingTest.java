@@ -22,7 +22,9 @@ import com.caoccao.qjs4j.core.*;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -87,7 +89,7 @@ public class JSPromiseRejectionTrackingTest extends BaseJavetTest {
     public void testAYieldedRejectedPromiseIsHandledByTheYield() {
         // A rejected promise an async generator yields is consumed by the yield; it must not stay
         // reported as unhandled.
-        java.util.Map<JSPromise, JSValue> unhandled = new java.util.LinkedHashMap<>();
+        Map<JSPromise, JSValue> unhandled = new LinkedHashMap<>();
         context.setPromiseRejectCallback((event, promise, reason) -> {
             if (event == PromiseRejectEvent.PromiseRejectWithNoHandler) {
                 unhandled.put(promise, reason);

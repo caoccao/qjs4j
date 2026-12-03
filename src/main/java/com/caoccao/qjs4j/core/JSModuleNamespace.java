@@ -39,8 +39,9 @@ abstract sealed class JSModuleNamespace extends JSObject permits JSImportNamespa
 
     @Override
     public final boolean setWithReceiverAndException(PropertyKey key, JSValue value, JSObject receiver) {
-        if (context.isStrictMode()) {
-            context.throwTypeError(
+        JSContext running = context.getRunningContext();
+        if (running.isStrictMode()) {
+            running.throwTypeError(
                     "Cannot assign to read only property '" + key.toPropertyString() + "' of [object Module]");
         }
         return false;

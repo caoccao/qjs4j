@@ -1,8 +1,13 @@
 package com.caoccao.qjs4j.core.buffer;
 
+import com.caoccao.qjs4j.utils.ByteArrayAtomics;
 import org.junit.jupiter.api.Test;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import static org.assertj.core.api.Assertions.*;
 
 class JSByteBufferTest {
@@ -16,12 +21,12 @@ class JSByteBufferTest {
         byte[] page = buffer.arrayAt(index);
         int offset = buffer.arrayOffsetAt(index);
         whileWriting(() -> {
-            com.caoccao.qjs4j.utils.ByteArrayAtomics.setVolatileLong(page, offset, first);
+            ByteArrayAtomics.setVolatileLong(page, offset, first);
             buffer.putLong(index, second);
         }, () -> {
             for (int i = 0; i < 100000; i++) {
                 assertThat(buffer.getLong(index)).isIn(first, second);
-                assertThat(com.caoccao.qjs4j.utils.ByteArrayAtomics.getVolatileLong(page, offset)).isIn(first, second);
+                assertThat(ByteArrayAtomics.getVolatileLong(page, offset)).isIn(first, second);
             }
         });
     }
@@ -200,7 +205,7 @@ class JSByteBufferTest {
         JSByteBuffer source = JSByteBuffer.allocate(size);
         JSByteBuffer target = JSByteBuffer.allocate(size);
         byte[] ones = new byte[JSByteBuffer.PAGE_SIZE];
-        java.util.Arrays.fill(ones, (byte) 1);
+        Arrays.fill(ones, (byte) 1);
         for (long offset = 0; offset < size; offset += ones.length) {
             int count = (int) Math.min(ones.length, size - offset);
             source.position(offset).put(ones, 0, count);
@@ -218,8 +223,8 @@ class JSByteBufferTest {
     }
 
     private static void whileWriting(Runnable write, Runnable assertions) throws InterruptedException {
-        var started = new java.util.concurrent.CountDownLatch(1);
-        var running = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var started = new CountDownLatch(1);
+        var running = new AtomicBoolean(true);
         Thread writer = new Thread(() -> {
             started.countDown();
             while (running.get()) {
@@ -228,7 +233,7 @@ class JSByteBufferTest {
         });
         writer.start();
         try {
-            assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
             assertions.run();
         } finally {
             running.set(false);

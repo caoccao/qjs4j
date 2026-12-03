@@ -27,6 +27,7 @@ final class OpcodeCodes {
     static final int CALL_METHOD = 36;
     static final int CLOSE_LOC = 103;
     static final int DEC = 140;
+    static final int DEC_LOC = 144;
     static final int DEFINE_FIELD = 73;
     static final int DROP = 14;
     static final int DUP = 17;
@@ -45,6 +46,7 @@ final class OpcodeCodes {
     static final int IF_FALSE = 104;
     static final int IF_TRUE = 105;
     static final int INC = 141;
+    static final int INC_LOC = 145;
     static final int LNOT = 148;
     static final int LT = 161;
     static final int LTE = 162;
@@ -70,6 +72,14 @@ final class OpcodeCodes {
     static final int SET_LOC_CHECK = 97;
     static final int SET_LOC_UNINITIALIZED = 94;
     static final int SHL = 158;
+    /**
+     * The size of an instruction with a four-byte operand, such as {@code PUSH_I32}, {@code GOTO} or a field access.
+     */
+    static final int SIZE_I32 = 5;
+    /** The size of an instruction with a two-byte operand, such as {@code GET_LOC} or {@code CALL}. */
+    static final int SIZE_U16 = 3;
+    /** The size of an instruction with a one-byte operand, such as {@code INC_LOC}. */
+    static final int SIZE_U8 = 2;
     static final int STRICT_EQ = 169;
     static final int STRICT_NEQ = 170;
     static final int SUB = 156;

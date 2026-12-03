@@ -351,11 +351,10 @@ public final class JSTypeChecking {
     /**
      * Follow a chain of {@code Proxy} targets — and optionally bound-function targets — to the value at the end of it.
      * <p>
-     * Iterative, and with no depth cutoff. Classification used to recurse with a limit of 1,000 and then answer
-     * {@code false}, so wrapping a function in 1,002 proxies changed its {@code typeof} from {@code "function"} to
-     * {@code "object"} and made it unconstructable: a valid object's ECMAScript type depended on how many times it had
-     * been wrapped. A target is fixed when its {@code Proxy} is created, so the walk cannot see a chain change under
-     * it.
+     * Iterative, and with no depth cutoff. A recursion limit of 1,000 that then answered {@code false} would change the
+     * {@code typeof} of a function wrapped in 1,002 proxies from {@code "function"} to {@code "object"} and make it
+     * unconstructable: a valid object's ECMAScript type would depend on how many times it had been wrapped. A target is
+     * fixed when its {@code Proxy} is created, so the walk cannot see a chain change under it.
      * <p>
      * Termination does not rely on the chain being acyclic. The {@code Proxy} constructor cannot build a cycle — the
      * target must already exist — but the raw embedder API is not bound by that, so Floyd's algorithm runs alongside

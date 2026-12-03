@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.core.intl;
 
 import java.lang.reflect.*;
+import java.time.DateTimeException;
+import java.time.ZonedDateTime;
 import java.time.chrono.*;
 import java.time.format.*;
 import java.util.*;
@@ -225,9 +227,8 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
 
     /**
      * Build the date portion of a component pattern from the locale's CLDR skeleton pattern, the way ICU's
-     * DateTimePatternGenerator does: numeric day and month keep the width the locale prefers ("dd/MM/y" for en-GB,
-     * where the short date style used to be shrunk to "d/M/y") unless 2-digit is requested, and text fields take the
-     * requested width.
+     * DateTimePatternGenerator does: numeric day and month keep the width the locale prefers ("dd/MM/y" for en-GB's
+     * short date style, not a shrunk "d/M/y") unless 2-digit is requested, and text fields take the requested width.
      *
      * @return the pattern, or null when the skeleton lookup is unavailable or does not apply
      */
@@ -464,7 +465,7 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
             this.text = text;
         }
 
-        String format(java.time.ZonedDateTime value, Locale locale, Chronology chronology) {
+        String format(ZonedDateTime value, Locale locale, Chronology chronology) {
             DateTimeFormatter local = formatter;
             if (local == null) {
                 local = DateTimeFormatter.ofPattern(text, locale);
@@ -475,7 +476,7 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
             }
             try {
                 return local.format(value);
-            } catch (java.time.DateTimeException ignored) {
+            } catch (DateTimeException ignored) {
                 return DateTimeFormatter.ofPattern(text, locale).format(value);
             }
         }

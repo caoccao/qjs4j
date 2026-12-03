@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core.console;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * {@code console.log} substitutes format specifiers and prints {@code -0} as Node does.
@@ -72,6 +73,23 @@ public class JSConsoleFormatTest extends ConsoleOutputTestBase {
     }
 
     @Test
+    public void testMapsAndSetsPrintTheirEntries() {
+        assertOutput("console.log(new Map([[1, 'a'], ['k', [1]], [-0, { x: 1 }]]))",
+                "Map(3) { 1 => \"a\", \"k\" => [ 1 ], 0 => { x: 1 } }\n");
+        assertOutput("console.log(new Set([1, 'x', -0, NaN]))", "Set(4) { 1, \"x\", 0, NaN }\n");
+        StringBuilder entries = new StringBuilder();
+        StringBuilder elements = new StringBuilder();
+        for (int i = 0; i < 100; i++) {
+            entries.append(i).append(" => ").append(i).append(", ");
+            elements.append(i).append(", ");
+        }
+        assertOutput("var m = new Map(); for (var i = 0; i < 102; i++) m.set(i, i); console.log(m)",
+                "Map(102) { " + entries + "... 2 more items }\n");
+        assertOutput("var s = new Set(); for (var i = 0; i < 101; i++) s.add(i); console.log(s)",
+                "Set(101) { " + elements + "... 1 more item }\n");
+    }
+
+    @Test
     public void testMoreSpecifiersAsNodePrintsThem() {
         assertOutput("console.log('', 1)", " 1\n");
         assertOutput("console.log('%s %s', 10n, Symbol('s'))", "10n Symbol(s)\n");
@@ -105,8 +123,7 @@ public class JSConsoleFormatTest extends ConsoleOutputTestBase {
         assertOutput("console.log('%o', [])", "[ [length]: 0 ]\n");
         assertOutput("console.log('%s', { toString: 1 })", "{ toString: 1 }\n");
         // A throwing toString propagates out of console.log, as in Node.
-        org.assertj.core.api.Assertions
-                .assertThatThrownBy(() -> log("console.log('%s', { toString() { throw new Error('ts') } })"))
+        assertThatThrownBy(() -> log("console.log('%s', { toString() { throw new Error('ts') } })"))
                 .hasMessageContaining("ts");
     }
 
@@ -118,7 +135,7 @@ public class JSConsoleFormatTest extends ConsoleOutputTestBase {
                 "console.error('%s', { toString() { throw new Error('s') } })"}) {
             outStream.reset();
             errStream.reset();
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> context.eval(code)).hasMessageContaining("Error");
+            assertThatThrownBy(() -> context.eval(code)).hasMessageContaining("Error");
             assertThat(outStream.size() + errStream.size()).as(code).isZero();
         }
     }

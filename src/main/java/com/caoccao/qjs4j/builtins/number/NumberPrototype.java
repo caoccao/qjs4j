@@ -124,8 +124,8 @@ public final class NumberPrototype {
 
     /**
      * Number.prototype.toLocaleString() ECMA-402 15.4.1: format through {@code Intl.NumberFormat}, with the default
-     * locale and options when none are given. A call without arguments used to return {@code toString()}, so
-     * {@code (1234567.891).toLocaleString()} had no grouping separators.
+     * locale and options when none are given. A call without arguments does not fall back to {@code toString()}, which
+     * would leave {@code (1234567.891).toLocaleString()} without grouping separators.
      */
     public static JSValue toLocaleString(JSContext context, JSValue thisArg, JSValue[] args) {
         return thisArg.asNumberWithDownCast().map(jsNumber -> {
@@ -185,7 +185,7 @@ public final class NumberPrototype {
                 return JSUndefined.INSTANCE;
             }
             if (radix < 2 || radix > 36) {
-                return context.throwRangeError("toString() radix must be between 2 and 36");
+                return context.throwRangeError("toString() radix argument must be between 2 and 36");
             }
             if (Double.isNaN(value)) {
                 return new JSString("NaN");

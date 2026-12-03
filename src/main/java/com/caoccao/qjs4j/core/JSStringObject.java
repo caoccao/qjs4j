@@ -189,6 +189,11 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
         return value;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Override hasOwnProperty for String exotic [[HasProperty]] semantics. Character indices within the string bounds
      * are own properties.

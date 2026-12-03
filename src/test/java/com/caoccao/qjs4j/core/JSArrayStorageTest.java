@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -57,8 +58,7 @@ public class JSArrayStorageTest extends BaseJavetTest {
         JSValue last = context.eval("var a = new Array(50000); a.fill(7, 49999); a");
         assertThat(storageOf(last, "doubleArray")).isInstanceOfSatisfying(double[].class,
                 doubles -> assertThat(doubles.length).isLessThan(50000));
-        assertThat(sparseOf(last)).isInstanceOfSatisfying(java.util.Map.class,
-                map -> assertThat(map.size()).isEqualTo(1));
+        assertThat(sparseOf(last)).isInstanceOfSatisfying(Map.class, map -> assertThat(map.size()).isEqualTo(1));
         // A fill from the start, one whose first index is next to the capacity, and one that writes most of the
         // slots it adds are dense.
         for (String script : new String[]{"new Array(50000).fill(7)", "new Array(50000).fill(7, 12000)",
@@ -75,6 +75,28 @@ public class JSArrayStorageTest extends BaseJavetTest {
                 var d = new Array(50000).fill('s', 40000, 40002);
                 JSON.stringify([a.length, Object.keys(a), a[49998], a[49999], b[11999], b[12000], b[49999],
                   c[29999], c[30000], c[999999], Object.keys(d), d[40001], d[40002]])""");
+    }
+
+    @Test
+    public void testPopRemovesAnElementPastTheIntRange() {
+        JSArray array = context.createJSArray();
+        array.set(4_294_967_294L, new JSString("last"));
+        assertThat(array.pop().toString()).isEqualTo("last");
+        assertThat(array.getLength()).isEqualTo(4_294_967_294L);
+        assertThat(array.has(PropertyKey.fromString("4294967294"))).isFalse();
+    }
+
+    @Test
+    public void testPushReportsANonExtensibleArray() {
+        JSArray array = context.createJSArray();
+        array.push(JSNumber.of(1));
+        array.preventExtensions();
+        array.push(JSNumber.of(2));
+        assertThat(context.hasPendingException()).isTrue();
+        assertThat(context.getPendingException().toString())
+                .contains("Cannot add property 1, object is not extensible");
+        context.clearPendingException();
+        assertThat(array.getLength()).isEqualTo(1);
     }
 
     @Test

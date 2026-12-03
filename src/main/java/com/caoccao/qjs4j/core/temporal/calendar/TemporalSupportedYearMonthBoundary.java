@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.temporal.calendar;
 
+import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
+
 public record TemporalSupportedYearMonthBoundary(int minimumYear, int minimumMonth, int maximumYear, int maximumMonth) {
 
     public static TemporalSupportedYearMonthBoundary forCalendar(TemporalCalendarId calendarId) {
@@ -24,7 +26,8 @@ public record TemporalSupportedYearMonthBoundary(int minimumYear, int minimumMon
             case COPTIC -> new TemporalSupportedYearMonthBoundary(-272099, 4, 275471, 6);
             case ETHIOAA -> new TemporalSupportedYearMonthBoundary(-266323, 4, 281247, 6);
             case ETHIOPIC -> new TemporalSupportedYearMonthBoundary(-271823, 4, 275747, 6);
-            case GREGORY, JAPANESE -> new TemporalSupportedYearMonthBoundary(-271821, 4, 275760, 9);
+            case GREGORY, JAPANESE -> new TemporalSupportedYearMonthBoundary(IsoDate.MIN_SUPPORTED_YEAR,
+                    IsoDate.MIN_SUPPORTED.month(), IsoDate.MAX_SUPPORTED_YEAR, IsoDate.MAX_SUPPORTED.month());
             case HEBREW -> new TemporalSupportedYearMonthBoundary(-268058, 12, 279517, 10);
             case INDIAN -> new TemporalSupportedYearMonthBoundary(-271899, 2, 275682, 7);
             case ISLAMIC_CIVIL, ISLAMIC_TBLA, ISLAMIC_UMALQURA ->

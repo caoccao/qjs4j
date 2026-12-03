@@ -26,16 +26,41 @@ package com.caoccao.qjs4j.core;
  * <p>
  * This is an internal VM type, not a JavaScript value.
  */
-public record JSCatchOffset(int offset, boolean isFinally, boolean isIteratorCloseMarker) implements JSStackValue {
+public final class JSCatchOffset extends JSStackValue {
     /**
      * The marker of a {@code for await} loop. {@code ITERATOR_CLOSE} only removes such a loop's iterator: the compiler
      * calls its {@code return()} and awaits the result itself, as AsyncIteratorClose requires.
      */
     public static final JSCatchOffset ASYNC_ITERATOR_CLOSE_MARKER = new JSCatchOffset(1, false, true);
+
     public static final JSCatchOffset ITERATOR_CLOSE_MARKER = new JSCatchOffset(0, false, true);
+
+    private final boolean isFinally;
+
+    private final boolean isIteratorCloseMarker;
+
+    private final int offset;
 
     public JSCatchOffset(int offset, boolean isFinally) {
         this(offset, isFinally, false);
+    }
+
+    public JSCatchOffset(int offset, boolean isFinally, boolean isIteratorCloseMarker) {
+        this.offset = offset;
+        this.isFinally = isFinally;
+        this.isIteratorCloseMarker = isIteratorCloseMarker;
+    }
+
+    @Override
+    public boolean equals(Object object) {
+        return object instanceof JSCatchOffset other && offset == other.offset && isFinally == other.isFinally
+                && isIteratorCloseMarker == other.isIteratorCloseMarker;
+    }
+
+    @Override
+    public int hashCode() {
+        return 31 * (31 * Integer.hashCode(offset) + Boolean.hashCode(isFinally))
+                + Boolean.hashCode(isIteratorCloseMarker);
     }
 
     /**
@@ -45,6 +70,18 @@ public record JSCatchOffset(int offset, boolean isFinally, boolean isIteratorClo
      */
     public boolean isAsyncIteratorCloseMarker() {
         return equals(ASYNC_ITERATOR_CLOSE_MARKER);
+    }
+
+    public boolean isFinally() {
+        return isFinally;
+    }
+
+    public boolean isIteratorCloseMarker() {
+        return isIteratorCloseMarker;
+    }
+
+    public int offset() {
+        return offset;
     }
 
     @Override

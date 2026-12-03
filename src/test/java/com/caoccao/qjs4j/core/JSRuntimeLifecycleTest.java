@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -85,7 +86,7 @@ public class JSRuntimeLifecycleTest extends BaseTest {
         int createdAcrossRounds = 0;
         for (int round = 0; round < RACE_ROUNDS; round++) {
             JSRuntime runtime = new JSRuntime();
-            List<JSSymbol> created = java.util.Collections.synchronizedList(new ArrayList<>());
+            List<JSSymbol> created = Collections.synchronizedList(new ArrayList<>());
             raceClose(runtime, "symbol-producer", (producer, attempt) -> created
                     .add(runtime.getOrCreateGlobalSymbol("key-" + (producer * 100_000 + attempt))));
             for (JSSymbol symbol : created) {
@@ -128,7 +129,7 @@ public class JSRuntimeLifecycleTest extends BaseTest {
         for (int round = 0; round < 20; round++) {
             JSRuntime runtime = new JSRuntime();
             CountDownLatch start = new CountDownLatch(1);
-            List<JSContext> createdContexts = java.util.Collections.synchronizedList(new ArrayList<>());
+            List<JSContext> createdContexts = Collections.synchronizedList(new ArrayList<>());
             Thread producer = new Thread(() -> {
                 try {
                     start.await();

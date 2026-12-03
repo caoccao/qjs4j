@@ -26,6 +26,7 @@ import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Paths;
 import java.util.*;
@@ -503,10 +504,10 @@ final class ModuleLoader {
             // deferred imports can rethrow the same error object (per spec).
             moduleRecord.failEvaluation(jsException.getErrorValue());
             throw jsException;
-        } catch (Exception exception) {
+        } catch (RuntimeException exception) {
             dynamicImportModuleCache.remove(moduleCacheKey);
-            throw new JSException(
-                    context.throwError(exception.getMessage() != null ? exception.getMessage() : "Module load error"));
+            // A script error carried by a VM or engine exception keeps its value; an engine defect is rethrown.
+            throw new JSException(context.takeRejectionReason(exception));
         }
     }
 
@@ -726,9 +727,9 @@ final class ModuleLoader {
     /**
      * Resolve a specifier to a module key through the host's module loader.
      * <p>
-     * The engine used to resolve every specifier to a path and read it with {@code java.nio.file.Files}, so any script
-     * could read any file the process could — {@code import('/etc/hosts', { with: { type: 'text' } })} returned its
-     * contents — and the embedder had no way to intercept or refuse it.
+     * The engine does not resolve a specifier to a path and read it with {@link Files} itself: any script could then
+     * read any file the process could — {@code import('/etc/hosts', { with: { type: 'text' } })} would return its
+     * contents — and the embedder would have no way to intercept or refuse it.
      *
      * @param specifier
      *            the specifier as written
@@ -741,12 +742,27 @@ final class ModuleLoader {
      *             a {@code TypeError} when the module cannot be found, or no loader is installed
      */
     String resolveDynamicImportSpecifier(String specifier, String referrerFilename, String errorSpecifier) {
-        IJSModuleLoader moduleLoader = context.getRuntime().getOptions().getModuleLoader();
-        String resolvedSpecifier = moduleLoader != null ? moduleLoader.resolve(specifier, referrerFilename) : null;
+        String resolvedSpecifier = resolveOrNull(specifier, referrerFilename);
         if (resolvedSpecifier == null) {
             throw new JSException(context.throwTypeError("Cannot find module '" + errorSpecifier + "'"));
         }
         return resolvedSpecifier;
+    }
+
+    /**
+     * The key the host's module loader resolves a specifier to, for a scan that looks ahead at imports and leaves a
+     * specifier that resolves to nothing for the import itself to report. An exception from the host's loader is not a
+     * script error and propagates.
+     *
+     * @param specifier
+     *            the specifier as written
+     * @param referrerFilename
+     *            the importing module's key, or null
+     * @return the key, or null when the loader resolves the specifier to no module or there is no loader
+     */
+    String resolveOrNull(String specifier, String referrerFilename) {
+        IJSModuleLoader moduleLoader = context.getRuntime().getOptions().getModuleLoader();
+        return moduleLoader != null ? moduleLoader.resolve(specifier, referrerFilename) : null;
     }
 
 }

@@ -23,6 +23,8 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.ref.WeakReference;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -297,8 +299,8 @@ public class JSMemoryAccountingTest extends BaseTest {
         JSMemoryAccounting accounting = new JSMemoryAccounting(JSMemoryAccounting.UNLIMITED);
         int threadCount = 8;
         int roundsPerThread = 500;
-        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicLong lowestObserved = new java.util.concurrent.atomic.AtomicLong();
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicLong lowestObserved = new AtomicLong();
         List<Thread> threads = new ArrayList<>();
         for (int threadIndex = 0; threadIndex < threadCount; threadIndex++) {
             Thread thread = new Thread(() -> {

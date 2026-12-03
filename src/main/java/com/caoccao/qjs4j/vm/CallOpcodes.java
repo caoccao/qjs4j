@@ -28,10 +28,10 @@ final class CallOpcodes {
     private CallOpcodes() {
     }
 
-    private static void call(StackFrame executionContext, int argCount, boolean directEvalSyntax) {
-        VirtualMachine virtualMachine = executionContext.virtualMachine;
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    private static void call(StackFrame frame, int argCount, boolean directEvalSyntax) {
+        VirtualMachine virtualMachine = frame.virtualMachine;
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
 
         // Stack layout (bottom to top): method, receiver, arg1, arg2, ...
         // Peek at callee to decide buffer strategy (callee is below receiver and args)
@@ -58,10 +58,10 @@ final class CallOpcodes {
         JSValue callee = (JSValue) stack[--sp];
 
         virtualMachine.valueStack.stackTop = sp;
-        JSValue result = invoke(executionContext, callee, receiver, args, argCount, directEvalSyntax);
+        JSValue result = invoke(frame, callee, receiver, args, argCount, directEvalSyntax);
         // Calling script may reallocate the stack.
         virtualMachine.valueStack.stack[sp] = result;
-        executionContext.sp = sp + 1;
+        frame.sp = sp + 1;
         virtualMachine.valueStack.stackTop = sp + 1;
     }
 
@@ -73,7 +73,7 @@ final class CallOpcodes {
      * <p>
      * Stack: func receiver args -&gt; (the caller stores the result in the callee's slot)
      *
-     * @param executionContext
+     * @param frame
      *            the calling frame, with its operand stack depth published
      * @param function
      *            the callee
@@ -81,9 +81,9 @@ final class CallOpcodes {
      *            the number of arguments
      * @return the result, or undefined with an exception pending
      */
-    static JSValue callBytecode(StackFrame executionContext, JSBytecodeFunction function, int argumentCount) {
-        VirtualMachine virtualMachine = executionContext.virtualMachine;
-        int firstArgument = executionContext.sp - argumentCount;
+    static JSValue callBytecode(StackFrame frame, JSBytecodeFunction function, int argumentCount) {
+        VirtualMachine virtualMachine = frame.virtualMachine;
+        int firstArgument = frame.sp - argumentCount;
         JSValue[] args = virtualMachine.borrowArgsBuffer(argumentCount);
         copyArguments(virtualMachine.valueStack.stack, firstArgument, args, argumentCount);
         JSValue receiver = (JSValue) virtualMachine.valueStack.stack[firstArgument - 1];
@@ -118,8 +118,8 @@ final class CallOpcodes {
      * How the TypeError a call or {@code new} with an unusable callee raises names it: as the compiler named the callee
      * ({@code o.a.b is not a function}), or, for a literal callee, by its value.
      */
-    private static String describeCallee(StackFrame executionContext, JSValue callee) {
-        String description = executionContext.bytecode.getCallDescription(executionContext.pc);
+    private static String describeCallee(StackFrame frame, JSValue callee) {
+        String description = frame.bytecode.getCallDescription(frame.pc);
         if (description != null) {
             return description;
         }
@@ -139,11 +139,11 @@ final class CallOpcodes {
         return JSUndefined.INSTANCE;
     }
 
-    static void handleApply(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int isConstructorCall = executionContext.operandU16();
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    static void handleApply(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int isConstructorCall = frame.operandU16();
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         JSValue argsArrayValue = (JSValue) stack[--sp];
         JSValue functionValue = (JSValue) stack[--sp];
         JSValue thisArgValue = (JSValue) stack[--sp];
@@ -151,82 +151,82 @@ final class CallOpcodes {
         JSValue result;
         try {
             if (isConstructorCall != 0) {
-                // A `new` with spread arguments names its callee; a super(...) call leaves the check to construct.
-                String description = executionContext.bytecode.getCallDescription(pc);
-                if (description != null && !JSTypeChecking.isConstructor(functionValue)) {
-                    executionContext.raiseTypeError(description + " is not a constructor");
-                    executionContext.finishWithResult(op, sp, JSUndefined.INSTANCE);
+                // A `new` with spread arguments names its callee; a super(...) call has no description, and names the
+                // super constructor and the class, as V8 does.
+                String description = frame.bytecode.getCallDescription(pc);
+                if (!JSTypeChecking.isConstructor(functionValue)) {
+                    frame.raiseTypeError(description != null
+                            ? description + " is not a constructor"
+                            : notSuperConstructor(frame, functionValue));
+                    frame.finishWithResult(op, sp, JSUndefined.INSTANCE);
                     return;
                 }
                 JSValue constructorNewTarget = thisArgValue;
                 if (constructorNewTarget.isNullOrUndefined()) {
                     constructorNewTarget = functionValue;
                 }
-                result = JSReflectObject.construct(executionContext.virtualMachine.context, JSUndefined.INSTANCE,
+                result = JSReflectObject.construct(frame.virtualMachine.context, JSUndefined.INSTANCE,
                         new JSValue[]{functionValue, argsArrayValue, constructorNewTarget});
             } else {
-                JSValue[] applyArgs = executionContext.virtualMachine.buildApplyArguments(argsArrayValue, true);
+                JSValue[] applyArgs = frame.virtualMachine.buildApplyArguments(argsArrayValue, true);
                 if (applyArgs == null) {
-                    executionContext.virtualMachine.pendingException = executionContext.virtualMachine.context
-                            .getPendingException();
-                    executionContext.finishWithResult(op, sp, JSUndefined.INSTANCE);
+                    frame.virtualMachine.pendingException = frame.virtualMachine.context.getPendingException();
+                    frame.finishWithResult(op, sp, JSUndefined.INSTANCE);
                     return;
                 }
                 if (functionValue instanceof JSProxy proxyFunction) {
-                    result = executionContext.virtualMachine.proxyApply(proxyFunction, thisArgValue, applyArgs);
+                    result = frame.virtualMachine.proxyApply(proxyFunction, thisArgValue, applyArgs);
                 } else if (functionValue instanceof JSFunction applyFunction) {
-                    result = applyFunction.call(executionContext.virtualMachine.context, thisArgValue, applyArgs);
+                    result = applyFunction.call(frame.virtualMachine.context, thisArgValue, applyArgs);
                 } else {
-                    executionContext
-                            .raiseTypeError(describeCallee(executionContext, functionValue) + " is not a function");
-                    executionContext.finishWithResult(op, sp, JSUndefined.INSTANCE);
+                    frame.raiseTypeError(describeCallee(frame, functionValue) + " is not a function");
+                    frame.finishWithResult(op, sp, JSUndefined.INSTANCE);
                     return;
                 }
             }
         } catch (JSVirtualMachineException exception) {
-            executionContext.virtualMachine.captureVMException(exception);
-            executionContext.finishWithResult(op, sp, JSUndefined.INSTANCE);
+            frame.virtualMachine.captureVMException(exception);
+            frame.finishWithResult(op, sp, JSUndefined.INSTANCE);
             return;
         }
 
-        executionContext.finishWithResult(op, sp, callResult(executionContext.virtualMachine, result));
+        frame.finishWithResult(op, sp, callResult(frame.virtualMachine, result));
     }
 
-    static void handleApplyEval(Opcode op, StackFrame executionContext) {
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    static void handleApplyEval(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         JSValue argsArrayValue = (JSValue) stack[--sp];
         JSValue callee = (JSValue) stack[--sp];
 
         // Building the arguments can run getters, which can replace the backing array: push through the checked path.
-        JSValue[] applyArgs = executionContext.virtualMachine.buildApplyArguments(argsArrayValue, true);
-        executionContext.sp = sp;
+        JSValue[] applyArgs = frame.virtualMachine.buildApplyArguments(argsArrayValue, true);
+        frame.sp = sp;
         if (applyArgs == null) {
-            executionContext.virtualMachine.pendingException = executionContext.virtualMachine.context
-                    .getPendingException();
-            executionContext.push(JSUndefined.INSTANCE);
+            frame.virtualMachine.pendingException = frame.virtualMachine.context.getPendingException();
+            frame.push(JSUndefined.INSTANCE);
         } else {
-            executionContext.push(callee);
+            frame.push(callee);
             for (JSValue applyArg : applyArgs) {
-                executionContext.push(applyArg);
+                frame.push(applyArg);
             }
-            call(executionContext, applyArgs.length, true);
+            call(frame, applyArgs.length, true);
         }
-        executionContext.advance(op);
+        frame.advance(op);
     }
 
-    static void handleCall(Opcode op, StackFrame executionContext) {
-        int argumentCount = executionContext.indexOperand(op, Opcode.CALL0);
-        call(executionContext, argumentCount, false);
-        executionContext.advance(op);
+    static void handleCall(Opcode op, StackFrame frame) {
+        int argumentCount = frame.indexOperand(op, Opcode.CALL0);
+        call(frame, argumentCount, false);
+        frame.advance(op);
     }
 
-    static void handleCallConstructor(Opcode op, StackFrame executionContext) {
-        int argumentCount = executionContext.operandU16();
-        VirtualMachine virtualMachine = executionContext.virtualMachine;
+    static void handleCallConstructor(Opcode op, StackFrame frame) {
+        int argumentCount = frame.operandU16();
+        VirtualMachine virtualMachine = frame.virtualMachine;
         JSContext context = virtualMachine.context;
         JSStackValue[] stack = virtualMachine.valueStack.stack;
-        int sp = executionContext.sp;
+        int sp = frame.sp;
 
         // Pop arguments (constructors pass args to native/bytecode functions that rely on args.length)
         JSValue[] args = argumentCount == 0 ? JSValue.NO_ARGS : new JSValue[argumentCount];
@@ -253,7 +253,7 @@ final class CallOpcodes {
         } else if (constructor instanceof JSFunction jsFunction) {
             // Check if the function is constructable
             if (!JSTypeChecking.isConstructor(jsFunction)) {
-                String description = executionContext.bytecode.getCallDescription(executionContext.pc);
+                String description = frame.bytecode.getCallDescription(frame.pc);
                 context.throwTypeError(
                         (description != null ? description : jsFunction.getName()) + " is not a constructor");
                 virtualMachine.pendingException = context.getPendingException();
@@ -274,39 +274,39 @@ final class CallOpcodes {
                 }
             }
         } else {
-            context.throwTypeError(describeCallee(executionContext, constructor) + " is not a constructor");
+            context.throwTypeError(describeCallee(frame, constructor) + " is not a constructor");
             virtualMachine.pendingException = context.getPendingException();
         }
-        executionContext.finishWithResult(op, sp, constructed);
+        frame.finishWithResult(op, sp, constructed);
     }
 
-    static void handleEval(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int argumentCount = executionContext.operandU16();
-        int evalFlags = executionContext.bytecode.readU16(pc + 3);
+    static void handleEval(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int argumentCount = frame.operandU16();
+        int evalFlags = frame.bytecode.readU16(pc + 3);
         boolean inClassFieldInitializer = (evalFlags & BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER) != 0;
         int tailFlag = evalFlags & BytecodeOperands.EVAL_FLAG_TAIL_CALL;
 
         // Schedule class field eval flag before the eval function is called
         if (inClassFieldInitializer) {
-            executionContext.virtualMachine.context.scheduleClassFieldEvalCall();
+            frame.virtualMachine.context.scheduleClassFieldEvalCall();
         }
 
         if (tailFlag != 0) {
-            tailCall(op, executionContext, argumentCount, true);
+            tailCall(op, frame, argumentCount, true);
             return;
         }
-        call(executionContext, argumentCount, true);
-        executionContext.pc = pc + op.getSize();
+        call(frame, argumentCount, true);
+        frame.pc = pc + op.getSize();
     }
 
-    static void handleTailCall(Opcode op, StackFrame ctx) {
-        tailCall(op, ctx, ctx.operandU16(), false);
+    static void handleTailCall(Opcode op, StackFrame frame) {
+        tailCall(op, frame, frame.operandU16(), false);
     }
 
-    private static JSValue invoke(StackFrame executionContext, JSValue callee, JSValue receiver, JSValue[] args,
-            int argCount, boolean directEvalSyntax) {
-        VirtualMachine vm = executionContext.virtualMachine;
+    private static JSValue invoke(StackFrame frame, JSValue callee, JSValue receiver, JSValue[] args, int argCount,
+            boolean directEvalSyntax) {
+        VirtualMachine vm = frame.virtualMachine;
         if (callee instanceof JSNativeFunction nativeFunction) {
             return invokeNative(vm, nativeFunction, receiver, args, directEvalSyntax);
         }
@@ -316,7 +316,7 @@ final class CallOpcodes {
         if (callee instanceof JSFunction function) {
             return invokeFunction(vm, function, receiver, args, argCount);
         }
-        executionContext.raiseTypeError(describeCallee(executionContext, callee) + " is not a function");
+        frame.raiseTypeError(describeCallee(frame, callee) + " is not a function");
         return JSUndefined.INSTANCE;
     }
 
@@ -420,28 +420,47 @@ final class CallOpcodes {
         }
     }
 
-    private static void tailCall(Opcode op, StackFrame ctx, int count, boolean directEval) {
-        VirtualMachine vm = ctx.virtualMachine;
-        JSValue callee = ctx.peek(count + (directEval ? 0 : 1));
+    /**
+     * V8's TypeError for a {@code super(...)} call whose super constructor is not a constructor:
+     * {@code Super constructor null of A is not a constructor}. The super constructor of a class that extends null is
+     * %Function.prototype%, which V8 names {@code null}.
+     */
+    private static String notSuperConstructor(StackFrame frame, JSValue superConstructor) {
+        JSContext context = frame.virtualMachine.context;
+        String superName = superConstructor == context.getIntrinsicPrototypeByName(JSFunction.NAME)
+                ? "null"
+                : JSCall.describeValue(superConstructor);
+        JSFunction activeFunction = frame.getFunction();
+        String className = activeFunction != null && !activeFunction.getName().isEmpty()
+                ? activeFunction.getName()
+                : "anonymous class";
+        return "Super constructor " + superName + " of " + className + " is not a constructor";
+    }
+
+    private static void tailCall(Opcode op, StackFrame frame, int count, boolean directEval) {
+        VirtualMachine vm = frame.virtualMachine;
+        JSValue callee = frame.peek(count + (directEval ? 0 : 1));
         if (callee instanceof JSBytecodeFunction function && !function.isClassConstructor() && !function.isAsync()
                 && !function.isGenerator()) {
             JSValue[] args = vm.borrowArgsBuffer(count);
-            int firstArgument = ctx.sp - count;
+            int firstArgument = frame.sp - count;
             copyArguments(vm.valueStack.stack, firstArgument, args, count);
             vm.valueStack.stackTop = firstArgument - (directEval ? 1 : 2);
-            JSValue receiver = directEval ? JSUndefined.INSTANCE : tailReceiver(vm.context, function, ctx.peek(count));
+            JSValue receiver = directEval
+                    ? JSUndefined.INSTANCE
+                    : tailReceiver(vm.context, function, frame.peek(count));
             vm.tailCallPending = new VirtualMachine.TailCallRequest(function, receiver, args, count);
         } else {
-            call(ctx, count, directEval);
+            call(frame, count, directEval);
             if (directEval && vm.pendingException != null) {
-                ctx.advance(op);
+                frame.advance(op);
                 return;
             }
-            ctx.returnValue = ctx.pop();
+            frame.returnValue = frame.pop();
         }
-        vm.lastConstructorThisArg = ctx.getThisArg();
-        vm.finalizeExecuteReturn(ctx);
-        ctx.opcodeRequestedReturn = true;
+        vm.lastConstructorThisArg = frame.getThisArg();
+        vm.finalizeExecuteReturn(frame);
+        frame.opcodeRequestedReturn = true;
     }
 
     private static JSValue tailReceiver(JSContext context, JSBytecodeFunction function, JSValue receiver) {

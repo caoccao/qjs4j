@@ -36,10 +36,10 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 /**
  * Every module is located and read through the host's {@link IJSModuleLoader}, and a runtime without one loads nothing.
  * <p>
- * The engine used to resolve every specifier to a path and read it with {@code java.nio.file.Files}. Any script could
- * therefore read any file the process could — {@code import('/etc/hosts', { with: { type: 'text' } })} returned its
- * contents, {@code 'bytes'} returned its raw bytes — and an embedder had no hook to intercept, confine or refuse it.
- * These cases are embedder-API tests: V8 has no file system of its own to compare against, which is the point.
+ * The engine used to resolve every specifier to a path and read it with {@link Files}. Any script could therefore read
+ * any file the process could — {@code import('/etc/hosts', { with: { type: 'text' } })} returned its contents,
+ * {@code 'bytes'} returned its raw bytes — and an embedder had no hook to intercept, confine or refuse it. These cases
+ * are embedder-API tests: V8 has no file system of its own to compare against, which is the point.
  */
 public class JSModuleLoaderHookTest extends ModuleFileTest {
     @TempDir
@@ -245,7 +245,7 @@ public class JSModuleLoaderHookTest extends ModuleFileTest {
     public void testAStackOverflowInsideTheLoaderIsARangeError() {
         // The eval pipeline's backstop: recursion that overflows outside both the compiler and a
         // bytecode frame — here, in host code the engine calls while linking — used to escape
-        // JSContext.eval() as a raw java.lang.StackOverflowError.
+        // JSContext.eval() as a raw StackOverflowError.
         IJSModuleLoader overflowingLoader = new IJSModuleLoader() {
             @Override
             public byte[] load(String key) {

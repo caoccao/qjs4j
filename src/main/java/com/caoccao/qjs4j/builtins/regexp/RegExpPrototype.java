@@ -266,13 +266,6 @@ public final class RegExpPrototype {
         return JSNull.INSTANCE;
     }
 
-    /**
-     * get RegExp.prototype.dotAll ES2020 21.2.5.6
-     */
-    public static JSValue getDotAll(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.DOT_ALL.read(context, thisArg, false);
-    }
-
     public static JSValue getDotAllAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
         return RegExpFlag.DOT_ALL.read(context, thisArg, true);
     }
@@ -312,13 +305,6 @@ public final class RegExpPrototype {
 
     public static JSValue getGlobalAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
         return RegExpFlag.GLOBAL.read(context, thisArg, true);
-    }
-
-    /**
-     * get RegExp.prototype.hasIndices ES2022
-     */
-    public static JSValue getHasIndices(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.HAS_INDICES.read(context, thisArg, false);
     }
 
     public static JSValue getHasIndicesAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -371,33 +357,12 @@ public final class RegExpPrototype {
         return new JSString(escapeRegExpSourcePattern(regexp.getPattern()));
     }
 
-    /**
-     * get RegExp.prototype.sticky ES2020 21.2.5.12
-     */
-    public static JSValue getSticky(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.STICKY.read(context, thisArg, false);
-    }
-
     public static JSValue getStickyAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
         return RegExpFlag.STICKY.read(context, thisArg, true);
     }
 
-    /**
-     * get RegExp.prototype.unicode ES2020 21.2.5.15
-     */
-    public static JSValue getUnicode(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.UNICODE.read(context, thisArg, false);
-    }
-
     public static JSValue getUnicodeAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
         return RegExpFlag.UNICODE.read(context, thisArg, true);
-    }
-
-    /**
-     * get RegExp.prototype.unicodeSets ES2024
-     */
-    public static JSValue getUnicodeSets(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.UNICODE_SETS.read(context, thisArg, false);
     }
 
     public static JSValue getUnicodeSetsAccessor(JSContext context, JSValue thisArg, JSValue[] args) {

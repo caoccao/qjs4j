@@ -41,8 +41,7 @@ public final class JSGeneratorState {
     private final JSBytecodeFunction function;
     // Execution state preserved across yields. Full preservation (program counter, operand stack,
     // locals) is implemented — see saveSuspendedExecutionState / getSuspendedProgramCounter, which
-    // VirtualMachine.createExecutionContext restores from. The stale TODO that used to sit here
-    // sent readers looking for work that was already done.
+    // VirtualMachine.createExecutionContext restores from.
     private boolean isCompleted;
     private YieldResult lastYieldResult;
     private ResumeKind pendingResumeKind;

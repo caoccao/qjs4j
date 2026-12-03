@@ -41,13 +41,31 @@ import java.util.function.Function;
  * Shared utilities for Temporal types.
  */
 public final class TemporalUtils {
-    private static final LocalDate MAXIMUM_TEMPORAL_DATE = LocalDate.of(275760, 9, 13);
-    private static final LocalDateTime MAXIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(275760, 9, 13, 23, 59, 59,
-            999_999_999);
-    private static final LocalDate MINIMUM_TEMPORAL_DATE = LocalDate.of(-271821, 4, 19);
-    private static final LocalDateTime MINIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(-271821, 4, 20, 0, 0, 0, 0);
-    private static final BigInteger NS_MAX_INSTANT = new BigInteger("8640000000000000000000");
-    private static final BigInteger NS_MIN_INSTANT = new BigInteger("-8640000000000000000000");
+    /** BeTUTaKPaT, 15 hours 589 parts. */
+    private static final long HEBREW_BETUTAKPAT_PARTS = 15L * 1080L + 589L;
+    /**
+     * Hours, then parts, into its day of the molad of the Hebrew epoch's Tishri: BaHaRaD, day 2, 5 hours, 204 parts.
+     */
+    private static final long HEBREW_EPOCH_MOLAD_HOURS = 5L;
+    private static final long HEBREW_EPOCH_MOLAD_PARTS = 204L;
+    /** Postponement thresholds in parts of the day of the molad: GaTaRaD, 9 hours 204 parts. */
+    private static final long HEBREW_GATARAD_PARTS = 9L * 1080L + 204L;
+    /** Molad zaken: a molad at or after noon, 18 hours from the start of the Hebrew day at 6 p.m. */
+    private static final long HEBREW_MOLAD_ZAKEN_PARTS = 18L * 1080L;
+    /** The parts of a mean synodic month beyond 29 days and 12 hours. */
+    private static final long HEBREW_MONTH_EXCESS_PARTS = 793L;
+    /** Months in a 19-year Metonic cycle. */
+    private static final long HEBREW_MONTHS_PER_CYCLE = 235L;
+    /** Parts (halakim) in an hour. */
+    private static final long HEBREW_PARTS_PER_HOUR = 1080L;
+    /** Years in a Metonic cycle. */
+    private static final long HEBREW_YEARS_PER_CYCLE = 19L;
+    private static final LocalDate MAXIMUM_TEMPORAL_DATE = LocalDate.of(IsoDate.MAX_SUPPORTED_YEAR, 9, 13);
+    private static final LocalDateTime MAXIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(IsoDate.MAX_SUPPORTED_YEAR, 9, 13,
+            23, 59, 59, 999_999_999);
+    private static final LocalDate MINIMUM_TEMPORAL_DATE = LocalDate.of(IsoDate.MIN_SUPPORTED_YEAR, 4, 19);
+    private static final LocalDateTime MINIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(IsoDate.MIN_SUPPORTED_YEAR, 4, 20,
+            0, 0, 0, 0);
 
     private TemporalUtils() {
     }
@@ -264,17 +282,35 @@ public final class TemporalUtils {
         return context.getIntrinsicPrototypeByName("Temporal." + type.toPropertyString());
     }
 
+    /**
+     * The days from the Hebrew epoch to the first day of a Hebrew year: the molad (mean conjunction) of its Tishri,
+     * counted in hours and parts from the epoch's molad, then moved by the four postponement rules (dehiyyot). This is
+     * {@code hebrew-calendar-elapsed-days} of Reingold and Dershowitz, <em>Calendrical Calculations</em>, chapter 8.
+     *
+     * @param hebrewYear
+     *            the Hebrew year
+     * @return the days elapsed before it, counting the epoch's first day as 1
+     */
     public static long hebrewElapsedDays(long hebrewYear) {
-        long monthsElapsed = Math.floorDiv(235L * hebrewYear - 234L, 19L);
-        long partsElapsed = 204L + 793L * floorMod(monthsElapsed, 1080L);
-        long hoursElapsed = 5L + 12L * monthsElapsed + 793L * Math.floorDiv(monthsElapsed, 1080L)
-                + Math.floorDiv(partsElapsed, 1080L);
-        long conjunctionParts = 1080L * floorMod(hoursElapsed, 24L) + floorMod(partsElapsed, 1080L);
+        // Months before the year: 235 months in each 19-year cycle, the leap years falling where (235y - 234) / 19
+        // crosses an integer.
+        long monthsElapsed = Math.floorDiv(HEBREW_MONTHS_PER_CYCLE * hebrewYear - (HEBREW_MONTHS_PER_CYCLE - 1L),
+                HEBREW_YEARS_PER_CYCLE);
+        // A month is 29 days, 12 hours and 793 parts; the epoch's molad fell 5 hours and 204 parts into its day.
+        long partsElapsed = HEBREW_EPOCH_MOLAD_PARTS
+                + HEBREW_MONTH_EXCESS_PARTS * floorMod(monthsElapsed, HEBREW_PARTS_PER_HOUR);
+        long hoursElapsed = HEBREW_EPOCH_MOLAD_HOURS + 12L * monthsElapsed
+                + HEBREW_MONTH_EXCESS_PARTS * Math.floorDiv(monthsElapsed, HEBREW_PARTS_PER_HOUR)
+                + Math.floorDiv(partsElapsed, HEBREW_PARTS_PER_HOUR);
+        long conjunctionParts = HEBREW_PARTS_PER_HOUR * floorMod(hoursElapsed, 24L)
+                + floorMod(partsElapsed, HEBREW_PARTS_PER_HOUR);
         long dayNumber = 1L + 29L * monthsElapsed + Math.floorDiv(hoursElapsed, 24L);
 
-        boolean shouldPostpone = conjunctionParts >= 19_440L
-                || (!isHebrewLeapYear(hebrewYear) && floorMod(dayNumber, 7L) == 2L && conjunctionParts >= 9_924L)
-                || (isHebrewLeapYear(hebrewYear - 1L) && floorMod(dayNumber, 7L) == 1L && conjunctionParts >= 16_789L);
+        boolean shouldPostpone = conjunctionParts >= HEBREW_MOLAD_ZAKEN_PARTS
+                || (!isHebrewLeapYear(hebrewYear) && floorMod(dayNumber, 7L) == 2L
+                        && conjunctionParts >= HEBREW_GATARAD_PARTS)
+                || (isHebrewLeapYear(hebrewYear - 1L) && floorMod(dayNumber, 7L) == 1L
+                        && conjunctionParts >= HEBREW_BETUTAKPAT_PARTS);
         if (shouldPostpone) {
             dayNumber++;
         }
@@ -348,7 +384,8 @@ public final class TemporalUtils {
     }
 
     public static boolean isValidEpochNanoseconds(BigInteger epochNanoseconds) {
-        return epochNanoseconds.compareTo(NS_MIN_INSTANT) >= 0 && epochNanoseconds.compareTo(NS_MAX_INSTANT) <= 0;
+        return epochNanoseconds.compareTo(TemporalConstants.MIN_INSTANT_NANOSECONDS) >= 0
+                && epochNanoseconds.compareTo(TemporalConstants.MAX_INSTANT_NANOSECONDS) <= 0;
     }
 
     /**
@@ -405,13 +442,6 @@ public final class TemporalUtils {
         return index >= args.length || args[index] instanceof JSUndefined
                 ? defaultValue
                 : toIntegerThrowOnInfinity(context, args[index]);
-    }
-
-    /** An options bag whose overflow value has already been validated. */
-    public static JSObject overflowOptions(JSContext context, String overflow) {
-        JSObject options = new JSObject(context);
-        options.set(PropertyKey.fromString("overflow"), new JSString(overflow));
-        return options;
     }
 
     public static int parseOffsetSecondsFromTimeZoneId(String timeZoneId) {

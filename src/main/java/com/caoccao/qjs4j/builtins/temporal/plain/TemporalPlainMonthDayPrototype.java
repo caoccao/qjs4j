@@ -38,10 +38,6 @@ public final class TemporalPlainMonthDayPrototype {
     private TemporalPlainMonthDayPrototype() {
     }
 
-    public static JSValue calendarId(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.calendarId(context, thisArg, RECEIVER);
-    }
-
     private static void copyFieldIfPresent(JSContext context, JSObject sourceObject, JSObject targetObject,
             String fieldName) {
         JSValue fieldValue = sourceObject.get(PropertyKey.fromString(fieldName));
@@ -53,16 +49,8 @@ public final class TemporalPlainMonthDayPrototype {
         }
     }
 
-    public static JSValue day(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue equals(JSContext context, JSValue thisArg, JSValue[] args) {
         return RECEIVER.equalTo(context, thisArg, args, JSTemporalCalendarDate::sameDate);
-    }
-
-    public static JSValue monthCode(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTH_CODE.read(context, thisArg, RECEIVER);
     }
 
     private static JSObject monthDayFields(JSContext context, JSTemporalPlainMonthDay plainMonthDay) {

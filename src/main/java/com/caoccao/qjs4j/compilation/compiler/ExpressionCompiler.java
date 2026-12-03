@@ -74,6 +74,31 @@ final class ExpressionCompiler {
         }
     }
 
+    /**
+     * Compile an expression whose value nobody reads, as an expression statement's or a for loop's update and
+     * initializer are. An assignment or an increment of a binding the compiler resolved to a slot stores without
+     * keeping a copy of the value, and each element of a comma expression is compiled the same way; any other
+     * expression is compiled and its value dropped.
+     * <p>
+     * Stack: (empty) -> (empty)
+     */
+    static void compileForEffect(CompilerContext compilerContext, Expression expr) {
+        if (expr instanceof AssignmentExpression assignment
+                && AssignmentExpressionCompiler.compileForEffect(compilerContext, assignment)
+                || expr instanceof UnaryExpression unary
+                        && UnaryExpressionCompiler.compileUpdateForEffect(compilerContext, unary)) {
+            return;
+        }
+        if (expr instanceof SequenceExpression sequence) {
+            for (Expression element : sequence.getExpressions()) {
+                compileForEffect(compilerContext, element);
+            }
+            return;
+        }
+        compilerContext.compileExpression(expr);
+        compilerContext.emitter.emitOpcode(Opcode.DROP);
+    }
+
     static void compileNamed(CompilerContext compilerContext, Expression value, String name) {
         compile(compilerContext, value);
         if (value.isAnonymousFunction()) {

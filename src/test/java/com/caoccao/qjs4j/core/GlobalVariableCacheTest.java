@@ -34,6 +34,22 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class GlobalVariableCacheTest extends BaseJavetTest {
     @Test
+    public void testAFunctionWhoseEvalDeclaresVariablesResolvesGlobalsByName() {
+        // A sloppy direct eval may declare a binding that shadows a global, so the function's global references are
+        // resolved by name rather than through the cache.
+        assertStringWithJavet("""
+                var g1 = 0;
+                function f() {
+                  eval('var local = 1');
+                  g1 = 2;
+                  g1 += 3;
+                  g1++;
+                  return [typeof g1, g1, typeof local].join();
+                }
+                [f(), g1].join(' ')""");
+    }
+
+    @Test
     public void testAssignmentToReadOnlyGlobal() {
         // A read-only property is left to the general assignment: silently ignored in sloppy code, a TypeError in
         // strict code.

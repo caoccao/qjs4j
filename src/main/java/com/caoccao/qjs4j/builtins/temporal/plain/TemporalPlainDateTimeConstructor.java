@@ -204,8 +204,4 @@ public final class TemporalPlainDateTimeConstructor {
         return TemporalError.INVALID_DATE_TIME_ARGUMENT.undefined(context);
     }
 
-    public static JSTemporalPlainDateTime toTemporalDateTimeObject(JSContext context, JSValue item) {
-        return TemporalReceiver.PLAIN_DATE_TIME.convert(context, item);
-    }
-
 }

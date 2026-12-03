@@ -126,8 +126,8 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
      * twice, and none that is also var-declared — by a {@code var} anywhere in the body outside nested functions, or by
      * a top-level function declaration.
      * <p>
-     * Only module and script top levels and blocks used to be checked, so {@code function f() { let x; var x; }} was
-     * accepted and the {@code var} silently won.
+     * Checking only module and script top levels and blocks would accept {@code function f() { let x; var x; }} and let
+     * the {@code var} silently win.
      *
      * @param statements
      *            the body's statements

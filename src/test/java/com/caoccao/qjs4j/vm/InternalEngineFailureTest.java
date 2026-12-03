@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.PropertyKey;
+import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +41,38 @@ public class InternalEngineFailureTest extends BaseTest {
                 new JSNativeFunction(context, "hostBug", 0, (callContext, thisArg, args) -> {
                     throw new NullPointerException("host defect");
                 }));
+    }
+
+    @Test
+    public void testAFailureInABuiltInsCallbackIsNotCatchable() {
+        // A built-in that runs script on an iterable's elements passes a Java exception on; it does not become the
+        // error the iterator is closed with.
+        for (String code : new String[]{
+                "try { Object.fromEntries([Object.defineProperty({}, 0, { get: hostBug })]) } catch (e) { 'caught' }",
+                "try { Object.groupBy([1], hostBug) } catch (e) { 'caught' }",
+                "try { Map.groupBy([1], hostBug) } catch (e) { 'caught' }",
+                "try { Iterator.from([1]).take({ valueOf: hostBug }) } catch (e) { 'caught' }",
+                "try { Iterator.from([1]).drop({ valueOf: hostBug }) } catch (e) { 'caught' }"}) {
+            resetContext();
+            installFailingHostFunction();
+            assertThatThrownBy(() -> context.eval(code)).as(code).isInstanceOf(JSTerminationException.class)
+                    .hasCauseInstanceOf(NullPointerException.class);
+        }
+    }
+
+    @Test
+    public void testAFailureInAConversionMethodIsNotCatchable() {
+        // ToPrimitive turned a Java exception from valueOf, toString or Symbol.toPrimitive into a catchable Error with
+        // the Java message.
+        for (String code : new String[]{"try { +({ valueOf: hostBug }) } catch (e) { 'caught ' + e.message }",
+                "try { `${{ toString: hostBug }}` } catch (e) { 'caught ' + e.message }",
+                "try { ({ [Symbol.toPrimitive]: hostBug }) == 1 } catch (e) { 'caught ' + e.message }",
+                "try { new Date(2020, 0)[Symbol.toPrimitive].call({ valueOf: hostBug }, 'number') } catch (e) { 'caught' }"}) {
+            resetContext();
+            installFailingHostFunction();
+            assertThatThrownBy(() -> context.eval(code)).as(code).isInstanceOf(JSTerminationException.class)
+                    .hasCauseInstanceOf(NullPointerException.class);
+        }
     }
 
     @Test
@@ -79,6 +112,36 @@ public class InternalEngineFailureTest extends BaseTest {
     }
 
     @Test
+    public void testAFailureInAnIteratorsReturnIsNotSwallowed() {
+        // Closing an iterator after a throw discards a script error from return(), and discarded a Java exception as
+        // well: the defect disappeared and the script saw only the original error.
+        for (String code : new String[]{"""
+                var it = { [Symbol.iterator]() { return this; }, next() { return { done: false, value: 1 }; },
+                  return: hostBug };
+                try { new Map(it) } catch (e) { 'caught ' + e.name }""", """
+                var it = { [Symbol.iterator]() { return this; }, next() { return { done: false, value: 1 }; },
+                  return: hostBug };
+                Set.prototype.add = function () { throw new EvalError('add'); };
+                try { new Set(it) } catch (e) { 'caught ' + e.name }""", """
+                var it = { [Symbol.iterator]() { return this; }, next() { return { done: false, value: 1 }; },
+                  return: hostBug };
+                try { Object.fromEntries(it) } catch (e) { 'caught ' + e.name }""",
+                """
+                        var it = { [Symbol.iterator]() { return this; }, next() { return { done: false, value: 1 }; },
+                          return: hostBug };
+                        try { Iterator.from(it).map(() => { throw new EvalError('map'); }).next() } catch (e) { 'caught ' + e.name }""",
+                """
+                        var it = { [Symbol.iterator]() { return this; }, next() { return { done: false, value: 1 }; },
+                          return: hostBug };
+                        try { for (var x of it) throw new EvalError('body'); } catch (e) { 'caught ' + e.name }"""}) {
+            resetContext();
+            installFailingHostFunction();
+            assertThatThrownBy(() -> context.eval(code)).as(code).isInstanceOf(JSTerminationException.class)
+                    .hasCauseInstanceOf(NullPointerException.class);
+        }
+    }
+
+    @Test
     public void testAFailureInsideAPromiseReactionIsNotCatchable() {
         installFailingHostFunction();
         // eval drains the microtask queue before it returns.
@@ -92,5 +155,22 @@ public class InternalEngineFailureTest extends BaseTest {
     public void testAJavaScriptStringCannotBeNull() {
         assertThatThrownBy(() -> new JSString(null)).isInstanceOf(NullPointerException.class)
                 .hasMessage("A JavaScript string cannot be null");
+    }
+
+    @Test
+    public void testAScriptErrorFromAHostFunctionIsCatchable() {
+        // A host function may report a script error by throwing JSException: a built-in that runs it on an iterable's
+        // elements closes the iterator and the script catches the error.
+        for (String code : new String[]{
+                "try { Object.fromEntries([Object.defineProperty({}, 0, { get: hostError })]) } catch (e) { e.message }",
+                "try { Object.groupBy([1], hostError) } catch (e) { e.message }",
+                "try { Iterator.from([1]).take({ valueOf: hostError }) } catch (e) { e.message }"}) {
+            resetContext();
+            context.getGlobalObject().set(PropertyKey.fromString("hostError"),
+                    new JSNativeFunction(context, "hostError", 0, (callContext, thisArg, args) -> {
+                        throw new JSException(callContext.throwTypeError("host error"));
+                    }));
+            assertThat(context.eval(code).toString()).as(code).isEqualTo("host error");
+        }
     }
 }

@@ -62,6 +62,15 @@ public final class JSDisposeCapability extends JSObject {
         super(context, prototype);
     }
 
+    /**
+     * A dispose capability adds nothing to how a property is read, and the methods its scope's code reads are on its
+     * prototype.
+     */
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     private static JSValue add(JSContext context, JSValue thisArg, JSValue[] args, boolean async) {
         JSDisposeCapability scope = require(context, thisArg);
         if (scope == null) {

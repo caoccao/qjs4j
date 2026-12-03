@@ -19,8 +19,11 @@ package com.caoccao.qjs4j.core;
 /**
  * Represents the JavaScript null value.
  */
-public record JSNull() implements JSValue {
+public final class JSNull extends JSValue {
     public static final JSNull INSTANCE = new JSNull();
+
+    private JSNull() {
+    }
 
     @Override
     public Object toJavaObject() {

@@ -62,8 +62,8 @@ final class JSErrorReporter {
      * Capture the stack and attach it to an error as V8 does: an own, non-enumerable {@code stack} accessor whose value
      * is assembled on first read.
      * <p>
-     * Every frame used to report line 1, the string had no {@code Name: message} first line, and the eval pipeline's
-     * bookkeeping frames were appended to it as {@code at <eval>}.
+     * Each frame reports its own line, the string opens with a {@code Name: message} line, and the eval pipeline's
+     * bookkeeping frames are not appended to it as {@code at <eval>}.
      *
      * @param error
      *            the error, or any object {@code Error.captureStackTrace} is applied to

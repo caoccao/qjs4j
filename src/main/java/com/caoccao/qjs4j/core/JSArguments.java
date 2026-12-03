@@ -208,13 +208,6 @@ public final class JSArguments extends JSObject {
         return super.get(key);
     }
 
-    /**
-     * Get the argument values array.
-     */
-    public JSValue[] getArgumentValues() {
-        return argumentValues;
-    }
-
     private JSValue getMappedValue(int index) {
         if (parameterVarRefs == null || index < 0 || index >= parameterVarRefs.length) {
             return JSUndefined.INSTANCE;

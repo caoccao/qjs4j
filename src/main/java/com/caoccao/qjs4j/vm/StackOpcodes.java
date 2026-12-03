@@ -23,14 +23,14 @@ final class StackOpcodes {
     private StackOpcodes() {
     }
 
-    static void drop(Opcode op, StackFrame executionContext) {
-        executionContext.sp--;
-        executionContext.pc++;
+    static void drop(Opcode op, StackFrame frame) {
+        frame.sp--;
+        frame.pc++;
     }
 
-    static void duplicate(StackFrame ctx, int depth, int count) {
-        JSStackValue[] stack = ctx.stackWithRoom(count);
-        int sp = ctx.sp;
+    static void duplicate(StackFrame frame, int depth, int count) {
+        JSStackValue[] stack = frame.stackWithRoom(count);
+        int sp = frame.sp;
         int first = sp - depth;
         stack[sp] = stack[first];
         if (count >= 2) {
@@ -39,41 +39,41 @@ final class StackOpcodes {
         if (count == 3) {
             stack[sp + 2] = stack[first + 2];
         }
-        ctx.sp = sp + count;
-        ctx.pc++;
+        frame.sp = sp + count;
+        frame.pc++;
     }
 
-    static void insertTop(StackFrame ctx, int depth) {
-        JSStackValue[] stack = ctx.stackWithRoom(1);
-        int first = ctx.sp - depth;
-        JSStackValue top = stack[ctx.sp - 1];
+    static void insertTop(StackFrame frame, int depth) {
+        JSStackValue[] stack = frame.stackWithRoom(1);
+        int first = frame.sp - depth;
+        JSStackValue top = stack[frame.sp - 1];
         System.arraycopy(stack, first, stack, first + 1, depth);
         stack[first] = top;
-        ctx.sp++;
-        ctx.pc++;
+        frame.sp++;
+        frame.pc++;
     }
 
-    static void nip(Opcode op, StackFrame executionContext) {
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    static void nip(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         stack[sp - 2] = stack[sp - 1];
-        executionContext.sp = sp - 1;
-        executionContext.pc++;
+        frame.sp = sp - 1;
+        frame.pc++;
     }
 
-    static void rotateLeft(StackFrame ctx, int depth) {
-        JSStackValue[] stack = ctx.stack();
-        int first = ctx.sp - depth;
+    static void rotateLeft(StackFrame frame, int depth) {
+        JSStackValue[] stack = frame.stack();
+        int first = frame.sp - depth;
         JSStackValue bottom = stack[first];
         System.arraycopy(stack, first + 1, stack, first, depth - 1);
-        stack[ctx.sp - 1] = bottom;
-        ctx.pc++;
+        stack[frame.sp - 1] = bottom;
+        frame.pc++;
     }
 
     /** PERM rotates the operands below the top, ROT3R includes the top. */
-    static void rotateRight(StackFrame ctx, int width, int topOffset) {
-        JSStackValue[] stack = ctx.stack();
-        int first = ctx.sp - topOffset - width;
+    static void rotateRight(StackFrame frame, int width, int topOffset) {
+        JSStackValue[] stack = frame.stack();
+        int first = frame.sp - topOffset - width;
         JSStackValue top = stack[first + width - 1];
         if (width == 4) {
             stack[first + 3] = stack[first + 2];
@@ -83,27 +83,27 @@ final class StackOpcodes {
         }
         stack[first + 1] = stack[first];
         stack[first] = top;
-        ctx.pc++;
+        frame.pc++;
     }
 
-    static void swap(Opcode op, StackFrame executionContext) {
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    static void swap(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         JSStackValue temporaryValue = stack[sp - 1];
         stack[sp - 1] = stack[sp - 2];
         stack[sp - 2] = temporaryValue;
-        executionContext.pc++;
+        frame.pc++;
     }
 
-    static void swapPair(Opcode op, StackFrame executionContext) {
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    static void swapPair(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         JSStackValue firstPairLeft = stack[sp - 4];
         JSStackValue firstPairRight = stack[sp - 3];
         stack[sp - 4] = stack[sp - 2];
         stack[sp - 3] = stack[sp - 1];
         stack[sp - 2] = firstPairLeft;
         stack[sp - 1] = firstPairRight;
-        executionContext.pc++;
+        frame.pc++;
     }
 }

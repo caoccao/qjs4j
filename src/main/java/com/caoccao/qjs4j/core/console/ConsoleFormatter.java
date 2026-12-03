@@ -92,8 +92,7 @@ final class ConsoleFormatter {
     /**
      * Format console arguments as Node's {@code util.format} does: a first argument that is a string may contain
      * {@code %s %d %i %f %j %o %O %c %%}, each taking the next argument; the arguments left over follow, separated by
-     * spaces, strings as they are and anything else inspected. The format string used to be printed verbatim with every
-     * argument after it.
+     * spaces, strings as they are and anything else inspected.
      *
      * @param args
      *            the console arguments
@@ -239,12 +238,12 @@ final class ConsoleFormatter {
             return "[Map]";
         }
         List<String> items = new ArrayList<>();
-        for (Map.Entry<JSMap.KeyWrapper, JSValue> entry : map.entries()) {
+        for (Map.Entry<JSValue, JSValue> entry : map.entries()) {
             if (items.size() >= MAX_PRINT_ITEM_COUNT) {
                 items.add(formatMoreItems(size - items.size()));
                 break;
             }
-            String key = formatValue(entry.getKey().value(), false, depth + 1);
+            String key = formatValue(entry.getKey(), false, depth + 1);
             String value = formatValue(entry.getValue(), false, depth + 1);
             items.add(key + " => " + value);
         }
@@ -382,12 +381,12 @@ final class ConsoleFormatter {
             return "[Set]";
         }
         List<String> items = new ArrayList<>();
-        for (JSMap.KeyWrapper wrapper : set.values()) {
+        for (JSValue element : set.values()) {
             if (items.size() >= MAX_PRINT_ITEM_COUNT) {
                 items.add(formatMoreItems(size - items.size()));
                 break;
             }
-            items.add(formatValue(wrapper.value(), false, depth + 1));
+            items.add(formatValue(element, false, depth + 1));
         }
         return "Set(" + size + ") " + braces(items);
     }

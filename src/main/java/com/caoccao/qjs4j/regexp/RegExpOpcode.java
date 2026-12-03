@@ -156,23 +156,6 @@ public enum RegExpOpcode {
     }
 
     /**
-     * Check if this is a case-insensitive variant.
-     */
-    public boolean isCaseInsensitive() {
-        return this == CHAR_I || this == CHAR32_I || this == RANGE_I || this == RANGE32_I || this == WORD_BOUNDARY_I
-                || this == NOT_WORD_BOUNDARY_I || this == BACK_REFERENCE_I || this == BACKWARD_BACK_REFERENCE_I;
-    }
-
-    /**
-     * Check if this opcode has variable length.
-     */
-    public boolean isVariableLength() {
-        return this == BACK_REFERENCE || this == BACK_REFERENCE_I || this == BACKWARD_BACK_REFERENCE
-                || this == BACKWARD_BACK_REFERENCE_I || this == RANGE || this == RANGE_I || this == RANGE32
-                || this == RANGE32_I;
-    }
-
-    /**
      * Get opcode by code value.
      */
     public static RegExpOpcode fromCode(int code) {

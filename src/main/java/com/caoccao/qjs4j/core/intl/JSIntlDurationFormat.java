@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core.intl;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
+import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -310,7 +311,8 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
                 ns = ns.add(new BigDecimal(seconds).toBigInteger().multiply(BigInteger.valueOf(1_000_000_000L)));
                 // fallthrough
             case 6 :
-                ns = ns.add(new BigDecimal(milliseconds).toBigInteger().multiply(BigInteger.valueOf(1_000_000L)));
+                ns = ns.add(new BigDecimal(milliseconds).toBigInteger()
+                        .multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS));
                 // fallthrough
             case 3 :
                 ns = ns.add(new BigDecimal(microseconds).toBigInteger().multiply(BigInteger.valueOf(1_000L)));
@@ -323,18 +325,9 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
     }
 
     /**
-     * Format a BigDecimal number for precise fractional seconds.
-     */
-    public static String formatBigDecimalNumber(BigDecimal value, int minimumIntegerDigits, int minimumFractionDigits,
-            int maximumFractionDigits, boolean useGrouping, boolean truncate, Locale locale) {
-        return IntlDurationUnitFormat.createNumberFormat(minimumIntegerDigits, minimumFractionDigits,
-                maximumFractionDigits, useGrouping, truncate, locale).format(value);
-    }
-
-    /**
-     * Format a number with an English time unit, choosing the plural and display width as CLDR does. Unit formatting
-     * used to print the singular unit identifier for every count and width ("30 minute" where V8 prints "30 minutes",
-     * "30 min" or "30m").
+     * Format a number with an English time unit, choosing the plural and display width as CLDR does. Printing the
+     * singular unit identifier for every count and width would give "30 minute" where V8 prints "30 minutes", "30 min"
+     * or "30m".
      *
      * @param numberPart
      *            the formatted number
@@ -368,51 +361,6 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
             }
         }
         return parts;
-    }
-
-    /**
-     * Format a BigDecimal for numeric/2-digit style.
-     */
-    public static String formatNumericBigDecimal(BigDecimal value, boolean is2Digit, boolean suppressSign,
-            int minFractionDigits, int maxFractionDigits, boolean truncate, Locale locale) {
-        return new IntlDurationUnitFormat(locale, null, null, is2Digit, minFractionDigits, maxFractionDigits, truncate)
-                .format(0, value, suppressSign);
-    }
-
-    /**
-     * Format a number for numeric/2-digit style with options for sign suppression.
-     */
-    public static String formatNumericValue(double value, boolean is2Digit, boolean suppressSign, int minFractionDigits,
-            int maxFractionDigits, boolean truncate, Locale locale) {
-        return new IntlDurationUnitFormat(locale, null, null, is2Digit, minFractionDigits, maxFractionDigits, truncate)
-                .format(value, null, suppressSign);
-    }
-
-    /**
-     * Format a plain number (numeric/2-digit style) matching Intl.NumberFormat default output.
-     */
-    public static String formatPlainNumber(double value, int minimumIntegerDigits, int minimumFractionDigits,
-            int maximumFractionDigits, boolean useGrouping, boolean truncate, Locale locale) {
-        return IntlDurationUnitFormat.createNumberFormat(minimumIntegerDigits, minimumFractionDigits,
-                maximumFractionDigits, useGrouping, truncate, locale).format(value);
-    }
-
-    /**
-     * Format a BigDecimal value to parts for numeric style (used for fractional seconds).
-     */
-    public static List<FormatPart> formatToPartsBigDecimal(BigDecimal value, boolean is2Digit, boolean suppressSign,
-            int minFractionDigits, int maxFractionDigits, boolean truncate, Locale locale) {
-        return new IntlDurationUnitFormat(locale, null, null, is2Digit, minFractionDigits, maxFractionDigits, truncate)
-                .parts(0, value, suppressSign);
-    }
-
-    /**
-     * Format a value to parts for numeric/2-digit style.
-     */
-    public static List<FormatPart> formatToPartsNumeric(double value, boolean is2Digit, boolean suppressSign,
-            int minFractionDigits, int maxFractionDigits, boolean truncate, Locale locale) {
-        return new IntlDurationUnitFormat(locale, null, null, is2Digit, minFractionDigits, maxFractionDigits, truncate)
-                .parts(value, null, suppressSign);
     }
 
     public static List<FormatPart> formatToPartsWithUnit(BigDecimal value, String singularUnit, String unitDisplay,
@@ -543,7 +491,8 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
         BigInteger BILLION = BigInteger.valueOf(1_000_000_000L);
         BigInteger normalizedNanos = bdDays.multiply(BigInteger.valueOf(86400L))
                 .add(bdHours.multiply(BigInteger.valueOf(3600L))).add(bdMinutes.multiply(BigInteger.valueOf(60L)))
-                .add(bdSeconds).multiply(BILLION).add(bdMilliseconds.multiply(BigInteger.valueOf(1_000_000L)))
+                .add(bdSeconds).multiply(BILLION)
+                .add(bdMilliseconds.multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS))
                 .add(bdMicroseconds.multiply(BigInteger.valueOf(1_000L))).add(bdNanoseconds);
 
         // limit = 2^53 * 10^9

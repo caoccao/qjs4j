@@ -16,9 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
-
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 /**
@@ -48,12 +47,18 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * none of its receivers match, and its accesses take the general path. An entry is immutable once made, so a reader on
  * another thread sees each one whole.
  * <p>
- * Only objects whose named properties are ordinary are cached: plain objects, arrays, functions and the primitive
- * wrappers, for a name that is not an array index, {@code length}, {@code caller} or {@code arguments}, each of which
- * some of them answer for themselves. Only data properties are cached; a read that would run a getter, or anything else
- * the cache does not know, goes to the interpreter's general path.
+ * Only objects whose named properties are ordinary are cached ({@link JSObject#hasOrdinaryNamedProperties()}): plain
+ * objects, arrays, functions and the primitive wrappers, for a name that is not an array index, {@code length},
+ * {@code caller} or {@code arguments}, each of which some of them answer for themselves. Only data properties are
+ * cached; a read that would run a getter, or anything else the cache does not know, goes to the interpreter's general
+ * path.
  */
 public final class PropertyCache {
+    /**
+     * The lookups a megamorphic cache leaves to the general path before it starts over, empty, to learn the shapes the
+     * site meets now.
+     */
+    private static final int LOOKUPS_PER_MEGAMORPHIC_RETRY = 1024;
     /**
      * Past {@link #MAX_UNRECORDED_MISSES}, the lookups a cache skips for each one it still tries.
      */
@@ -63,17 +68,31 @@ public final class PropertyCache {
     /** The most receiver shapes a cache tells apart: past it the oldest entry gives way. */
     private static final int MAX_ENTRIES = 4;
     /**
+     * Entries a cache may replace before it is megamorphic: a site that meets more shapes than it holds would otherwise
+     * scan every entry, miss, and record a new one on almost every lookup, which costs more than no cache.
+     */
+    private static final int MAX_EVICTIONS = MAX_ENTRIES * 2;
+    /**
      * Lookups a cache may fail to record before it backs off: a site that meets proxies or getters, say, then goes
      * straight to the general path, trying a lookup only once in {@link #LOOKUPS_PER_RETRY}, rather than repeating a
      * lookup that cannot succeed. A lookup that records starts the count again, so the misses of one instruction do not
      * stop another instruction that reads the same name from being cached.
      */
     private static final int MAX_UNRECORDED_MISSES = 16;
+    private static final Entry[] NO_ENTRIES = new Entry[0];
     private static final AtomicReferenceFieldUpdater<PropertyCache, JSContext> OWNER = AtomicReferenceFieldUpdater
             .newUpdater(PropertyCache.class, JSContext.class, "owner");
     private final boolean cacheable;
     private final Entry[] entries;
+    private int evictions;
     private final PropertyKey key;
+    /**
+     * Whether the site has met more shapes than the cache holds: its lookups then skip the entries and look the
+     * property up without recording it, which allocates nothing, until {@link #LOOKUPS_PER_MEGAMORPHIC_RETRY} of them
+     * have passed. Written only by the owner's thread; another thread that reads a stale value scans the entries or
+     * skips them, either of which is correct.
+     */
+    private boolean megamorphic;
     private int nextEntry;
     private final Operation operation;
     /**
@@ -102,6 +121,9 @@ public final class PropertyCache {
 
     private void addEntry(Entry entry) {
         unrecordedMisses = 0;
+        if (entries[nextEntry] != null && ++evictions >= MAX_EVICTIONS) {
+            megamorphic = true;
+        }
         entries[nextEntry] = entry;
         nextEntry = (nextEntry + 1) % MAX_ENTRIES;
     }
@@ -111,32 +133,38 @@ public final class PropertyCache {
         int offset = object.getOwnPropertyOffset(key);
         if (offset >= 0) {
             int flags = shape.getFlagsAt(offset);
-            if ((flags & (JSShape.ACCESSOR | JSShape.WRITABLE)) != JSShape.WRITABLE || object.frozen) {
+            if ((flags & (JSShape.ACCESSOR | JSShape.WRITABLE)) != JSShape.WRITABLE
+                    || (object.objectFlags & JSObject.FROZEN) != 0) {
                 return false;
             }
             object.propertyValues[offset] = value;
-            addEntry(new Entry(JSObject.class, shape, shape.getVersion(), null, 0, offset, null, null));
+            record(megamorphic
+                    ? null
+                    : new Entry(JSObject.class, shape, shape.getVersion(), null, 0, offset, null, null));
             return true;
         }
-        if (!object.extensible || !shape.isShared()) {
+        if ((object.objectFlags & JSObject.NOT_EXTENSIBLE) != 0 || !shape.isShared()) {
             return false;
         }
         // An inherited property of the name decides the assignment: only a writable data property lets the receiver
         // add its own, and the cache leaves even that to the general path.
-        JSObject[] chain = new JSObject[MAX_CHAIN_LENGTH];
+        JSObject[] chain = megamorphic ? null : new JSObject[MAX_CHAIN_LENGTH];
         int chainLength = 0;
         for (JSObject prototype = object.prototype; prototype != null; prototype = prototype.prototype) {
-            if (chainLength == MAX_CHAIN_LENGTH || !isCacheableClass(prototype.getClass())
+            if (chainLength == MAX_CHAIN_LENGTH || !prototype.hasOrdinaryNamedProperties()
                     || prototype.getOwnPropertyOffset(key) >= 0) {
                 return false;
             }
-            chain[chainLength++] = prototype;
+            if (chain != null) {
+                chain[chainLength] = prototype;
+            }
+            chainLength++;
         }
         object.addOwnDataProperty(key, value, JSShape.DEFAULT_DATA);
-        if (object.shape.isShared()) {
-            addEntry(new Entry(JSObject.class, shape, 0, chain, chainLength, object.shape.getPropertyCount() - 1,
-                    object.shape, null));
-        }
+        record(chain == null || !object.shape.isShared()
+                ? null
+                : new Entry(JSObject.class, shape, 0, chain, chainLength, object.shape.getPropertyCount() - 1,
+                        object.shape, null));
         return true;
     }
 
@@ -159,11 +187,12 @@ public final class PropertyCache {
      * @return true when defined; false when the general definition must run, or the cache does not serve definitions
      */
     public boolean define(JSContext context, JSObject object, JSValue value) {
-        if (operation != Operation.DEFINE || object.getClass() != JSObject.class || !object.extensible) {
+        if (operation != Operation.DEFINE || object.getClass() != JSObject.class
+                || (object.objectFlags & JSObject.NOT_EXTENSIBLE) != 0) {
             return false;
         }
         JSShape shape = object.shape;
-        for (Entry entry : entries) {
+        for (Entry entry : megamorphic ? NO_ENTRIES : entries) {
             // A shared shape never changes, so the shape alone shows the property is absent.
             if (entry != null && entry.shape == shape) {
                 object.addOwnDataProperty(entry.newShape, value);
@@ -178,10 +207,10 @@ public final class PropertyCache {
             return false;
         }
         object.addOwnDataProperty(key, value, JSShape.DEFAULT_DATA);
-        if (object.shape.isShared()) {
-            addEntry(new Entry(JSObject.class, shape, 0, null, 0, object.shape.getPropertyCount() - 1, object.shape,
-                    null));
-        }
+        record(megamorphic || !object.shape.isShared()
+                ? null
+                : new Entry(JSObject.class, shape, 0, null, 0, object.shape.getPropertyCount() - 1, object.shape,
+                        null));
         return true;
     }
 
@@ -195,7 +224,7 @@ public final class PropertyCache {
      * @return the value, or null when the general read must run, or the cache does not serve reads
      */
     public JSValue get(JSContext context, JSValue receiver) {
-        if (operation != Operation.GET) {
+        if (operation != Operation.GET || megamorphic) {
             return null;
         }
         JSObject start;
@@ -255,13 +284,17 @@ public final class PropertyCache {
             depth = 1;
         }
         while (true) {
-            if (!isCacheableClass(holder.getClass())) {
+            if (!holder.hasOrdinaryNamedProperties()) {
                 return null;
             }
             int offset = holder.getOwnPropertyOffset(key);
             if (offset >= 0) {
                 if ((holder.shape.getFlagsAt(offset) & JSShape.ACCESSOR) != 0) {
                     return null;
+                }
+                if (megamorphic) {
+                    record(null);
+                    return holder.propertyValues[offset];
                 }
                 JSObject[] chain = null;
                 if (depth > 0) {
@@ -300,7 +333,7 @@ public final class PropertyCache {
      * @return true when assigned; false when the general assignment must run, or the cache does not serve assignments
      */
     public boolean put(JSObject object, JSValue value) {
-        if (operation != Operation.PUT || object.getClass() != JSObject.class) {
+        if (operation != Operation.PUT || megamorphic || object.getClass() != JSObject.class) {
             return false;
         }
         JSShape shape = object.shape;
@@ -310,13 +343,28 @@ public final class PropertyCache {
                     object.propertyValues[entry.offset] = value;
                     return true;
                 }
-                if (object.extensible && entry.isChainUnchanged(object)) {
+                if ((object.objectFlags & JSObject.NOT_EXTENSIBLE) == 0 && entry.isChainUnchanged(object)) {
                     object.addOwnDataProperty(entry.newShape, value);
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    /**
+     * Remember a lookup that succeeded: as an entry, when the cache made one, and in any case as a success that starts
+     * the count of misses again.
+     *
+     * @param entry
+     *            the entry, or null when the lookup is not to be recorded
+     */
+    private void record(Entry entry) {
+        if (entry == null) {
+            unrecordedMisses = 0;
+        } else {
+            addEntry(entry);
+        }
     }
 
     /**
@@ -369,21 +417,17 @@ public final class PropertyCache {
     }
 
     /**
-     * Whether to look the property up to record it: within the budget of misses, always; past it, once in
-     * {@link #LOOKUPS_PER_RETRY} lookups.
+     * Whether to look the property up: within the budget of misses, always; past it, once in {@link #LOOKUPS_PER_RETRY}
+     * lookups. A megamorphic cache looks up without recording, and every {@link #LOOKUPS_PER_MEGAMORPHIC_RETRY} lookups
+     * starts over, empty, because the shapes the site meets may have settled since.
      */
     private boolean triesRecording() {
+        if (megamorphic && (++skippedLookups & (LOOKUPS_PER_MEGAMORPHIC_RETRY - 1)) == 0) {
+            Arrays.fill(entries, null);
+            evictions = 0;
+            megamorphic = false;
+        }
         return unrecordedMisses < MAX_UNRECORDED_MISSES || (++skippedLookups & (LOOKUPS_PER_RETRY - 1)) == 0;
-    }
-
-    /**
-     * Whether the cache may remember where objects of the class keep a named property. A dispose capability qualifies:
-     * it adds nothing to how a property is read, and the methods its scope's code reads are on its prototype.
-     */
-    private static boolean isCacheableClass(Class<?> type) {
-        return type == JSObject.class || type == JSArray.class || type == JSNativeFunction.class
-                || type == JSBytecodeFunction.class || type == JSStringObject.class || type == JSNumberObject.class
-                || type == JSBooleanObject.class || type == JSDisposeCapability.class;
     }
 
     /**

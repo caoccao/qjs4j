@@ -76,7 +76,7 @@ public final class BigIntConstructor {
             String strValue = str.value().trim();
             JSBigInt parsed = JSTypeConversions.stringToBigInt(strValue);
             if (parsed == null) {
-                return context.throwSyntaxError("Cannot convert string to BigInt: " + strValue);
+                return context.throwSyntaxError("Cannot convert " + strValue + " to a BigInt");
             }
             return parsed;
         } else if (arg instanceof JSBoolean bool) {

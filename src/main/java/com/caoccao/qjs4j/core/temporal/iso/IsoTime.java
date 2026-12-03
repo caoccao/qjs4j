@@ -20,8 +20,6 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 
-import java.util.Locale;
-
 /**
  * Represents an ISO 8601 time with hour, minute, second, millisecond, microsecond, and nanosecond components.
  */
@@ -89,18 +87,6 @@ public record IsoTime(int hour, int minute, int second, int millisecond, int mic
             return Integer.compare(microsecond, otherIsoTime.microsecond);
         }
         return Integer.compare(nanosecond, otherIsoTime.nanosecond);
-    }
-
-    /**
-     * Formats the fractional seconds part (ms, us, ns) to the given number of digits. Returns empty string if
-     * {@code digits <= 0}.
-     */
-    public String formatFractionalPart(int digits) {
-        if (digits <= 0) {
-            return "";
-        }
-        String nineDigits = String.format(Locale.ROOT, "%03d%03d%03d", millisecond, microsecond, nanosecond);
-        return nineDigits.substring(0, digits);
     }
 
     /**

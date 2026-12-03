@@ -41,10 +41,6 @@ public class TemporalPropertyBag {
         return context.hasPendingException() ? null : TemporalCalendarId.createFromCalendarValue(context, calendar);
     }
 
-    public boolean hasDefined(String name) {
-        return hasDefinedByKey(PropertyKey.fromString(name));
-    }
-
     public boolean hasDefinedByKey(PropertyKey name) {
         JSValue field = valueByKey(name);
         return field != null && !(field instanceof JSUndefined);
@@ -76,10 +72,6 @@ public class TemporalPropertyBag {
         }
         long result = TemporalUtils.toLongIfIntegral(context, value);
         return context.hasPendingException() ? null : (int) result;
-    }
-
-    public int integralOrZero(String name) {
-        return integralOrZeroByKey(PropertyKey.fromString(name));
     }
 
     public int integralOrZeroByKey(PropertyKey name) {
