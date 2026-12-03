@@ -39,10 +39,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        # The build declares a Java 17 toolchain, so Gradle always compiles against 17. The tests
-        # run on the matrix JDK via -PtestJavaVersion, so this matrix is genuine runtime coverage
-        # of the engine on both LTS releases, not just proof that Gradle can be launched by them.
-        java: [ '17', '21' ]
+        # Gradle compiles with JDK 17 and runs tests on the matrix JDK via -PtestJavaVersion.
+        java: [ '17', '21', '25' ]
     # Keep the existing check names while investigating stalls on Windows Server 2025.
     runs-on: ${{ matrix.os == 'windows-latest' && 'windows-2022' || matrix.os }}
     # Successful builds take 4–6 minutes. Bound stalls so a failed runner cannot
