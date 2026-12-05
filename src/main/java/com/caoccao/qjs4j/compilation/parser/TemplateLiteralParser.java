@@ -34,7 +34,7 @@ final class TemplateLiteralParser extends GrammarProduction {
 
     Expression parseTemplateExpression(String template, SourceLocation substitutionLocation, int start, int end) {
         Lexer expressionLexer = Lexer.forTemplateSubstitution(template, substitutionLocation, start, end);
-        if (expressionLexer.getSource().isBlank()) {
+        if (expressionLexer.getSource().codePoints().allMatch(Character::isWhitespace)) {
             throw new JSSyntaxErrorException("Empty template expression");
         }
 

@@ -1,0 +1,67 @@
+name: Android ART smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      api-level:
+        description: Android API level (29 = Android 10, 34 = Android 14)
+        type: choice
+        options: ['29', '34']
+        default: '29'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      ANDROID_TEST_API: ${{ inputs.api-level }}
+      ANDROID_MIN_API: '29'
+      ANDROID_COMPILE_API: '35'
+      ANDROID_SOURCE_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          gradle-version: '9.9.2'
+
+      - name: Build Java engine and compile to DEX
+        shell: bash
+        run: |
+          gradle jar --console=plain
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'build-tools;35.0.0' "platforms;android-$ANDROID_COMPILE_API"
+          bash scripts/android/build-smoke.sh
+
+      - name: Enable KVM access
+        run: sudo chmod a+rw /dev/kvm
+
+      - name: Run Java embedder on Android ART
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ inputs.api-level }}
+          arch: x86_64
+          target: google_apis
+          script: bash scripts/android/run-smoke.sh
+
+      - name: Upload ART diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-art-api-${{ inputs.api-level }}
+          path: |
+            build/android-smoke/art.log
+            build/android-smoke/build-info.txt
+            build/android-smoke/desugar-rules.pro
+          if-no-files-found: ignore

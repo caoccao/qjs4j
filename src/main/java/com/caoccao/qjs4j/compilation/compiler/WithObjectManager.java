@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.JSBytecodeFunction;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 
@@ -42,7 +43,7 @@ final class WithObjectManager {
 
     List<Integer> getActiveLocals() {
         if (withObjectLocalStack.isEmpty()) {
-            return List.of();
+            return Collections.emptyList();
         }
         return new ArrayList<>(withObjectLocalStack);
     }
@@ -53,7 +54,7 @@ final class WithObjectManager {
 
     List<String> getVisibleBindingNamesForNestedFunction(ScopeManager scopeManager) {
         if (withObjectLocalStack.isEmpty() && inheritedBindingNames.isEmpty()) {
-            return List.of();
+            return Collections.emptyList();
         }
         List<String> names = new ArrayList<>();
         for (Integer localIndex : withObjectLocalStack) {
