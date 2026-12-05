@@ -90,20 +90,20 @@ public final class JSArguments extends JSObject {
         this.parameterVarRefs = mappedVarRefs;
 
         // Set length property (writable, non-enumerable, configurable per ES spec)
-        defineProperty(PropertyKey.LENGTH, JSNumber.of(argumentValues.length),
-                PropertyDescriptor.DataState.ConfigurableWritable);
+        defineProperty(JSPropertyKey.LENGTH, JSNumber.of(argumentValues.length),
+                JSPropertyDescriptor.DataState.ConfigurableWritable);
 
         // Set indexed properties for each argument
         for (int i = 0; i < argumentValues.length; i++) {
             if (mappedVarRefs != null && i < mappedVarRefs.length && mappedVarRefs[i] != null) {
                 mappedIndices.add(i);
-                PropertyDescriptor argDesc = PropertyDescriptor.dataDescriptor(argumentValues[i],
-                        PropertyDescriptor.DataState.All);
-                defineProperty(PropertyKey.fromIndex(i), argDesc);
+                JSPropertyDescriptor argDesc = JSPropertyDescriptor.dataDescriptor(argumentValues[i],
+                        JSPropertyDescriptor.DataState.All);
+                defineProperty(JSPropertyKey.fromIndex(i), argDesc);
             } else {
-                PropertyDescriptor argDesc = PropertyDescriptor.dataDescriptor(argumentValues[i],
-                        PropertyDescriptor.DataState.All);
-                defineProperty(PropertyKey.fromIndex(i), argDesc);
+                JSPropertyDescriptor argDesc = JSPropertyDescriptor.dataDescriptor(argumentValues[i],
+                        JSPropertyDescriptor.DataState.All);
+                defineProperty(JSPropertyKey.fromIndex(i), argDesc);
             }
         }
 
@@ -121,17 +121,17 @@ public final class JSArguments extends JSObject {
             }
 
             // Define callee as accessor with thrower for both get and set
-            PropertyDescriptor calleeDesc = PropertyDescriptor.accessorDescriptor(thrower, // getter throws
+            JSPropertyDescriptor calleeDesc = JSPropertyDescriptor.accessorDescriptor(thrower, // getter throws
                     thrower, // setter throws
-                    PropertyDescriptor.AccessorState.None);
-            defineProperty(PropertyKey.CALLEE, calleeDesc);
+                    JSPropertyDescriptor.AccessorState.None);
+            defineProperty(JSPropertyKey.CALLEE, calleeDesc);
 
             // Note: arguments.caller is NOT defined in strict mode (returns undefined when accessed)
             // This matches V8 behavior where arguments.caller is always undefined
         } else {
             // In non-strict mode, callee is a data property referencing the function
             if (callee != null) {
-                defineProperty(PropertyKey.CALLEE, callee, PropertyDescriptor.DataState.ConfigurableWritable);
+                defineProperty(JSPropertyKey.CALLEE, callee, JSPropertyDescriptor.DataState.ConfigurableWritable);
             }
 
             // Note: arguments.caller is NOT defined (returns undefined when accessed)
@@ -142,7 +142,8 @@ public final class JSArguments extends JSObject {
         // the intrinsic, not whatever Array.prototype[Symbol.iterator] or the global Symbol hold now.
         JSObject arrayValues = context.getArrayPrototypeValuesIntrinsic();
         if (arrayValues != null) {
-            defineProperty(PropertyKey.SYMBOL_ITERATOR, arrayValues, PropertyDescriptor.DataState.ConfigurableWritable);
+            defineProperty(JSPropertyKey.SYMBOL_ITERATOR, arrayValues,
+                    JSPropertyDescriptor.DataState.ConfigurableWritable);
         }
     }
 
@@ -154,13 +155,13 @@ public final class JSArguments extends JSObject {
      * writable:false
      */
     @Override
-    public boolean defineProperty(PropertyKey key, PropertyDescriptor descriptor) {
+    public boolean defineProperty(JSPropertyKey key, JSPropertyDescriptor descriptor) {
         int index = key.toIndex();
         boolean isMapped = isMappedIndex(index, key);
 
-        PropertyDescriptor descriptorForDefine = descriptor;
+        JSPropertyDescriptor descriptorForDefine = descriptor;
         if (isMapped && !descriptor.isAccessorDescriptor() && !descriptor.hasValue()) {
-            descriptorForDefine = new PropertyDescriptor().copyFrom(descriptor);
+            descriptorForDefine = new JSPropertyDescriptor().copyFrom(descriptor);
             descriptorForDefine.setValue(getMappedValue(index));
         }
 
@@ -188,7 +189,7 @@ public final class JSArguments extends JSObject {
     }
 
     @Override
-    public boolean delete(PropertyKey key, boolean throwOnFailure) {
+    public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
         boolean deleted = super.delete(key, throwOnFailure);
         if (deleted) {
             int index = key.toIndex();
@@ -200,19 +201,12 @@ public final class JSArguments extends JSObject {
     }
 
     @Override
-    public JSValue get(PropertyKey key) {
+    public JSValue get(JSPropertyKey key) {
         int index = key.toIndex();
         if (isMappedIndex(index, key)) {
             return getMappedValue(index);
         }
         return super.get(key);
-    }
-
-    /**
-     * Get the argument values array.
-     */
-    public JSValue[] getArgumentValues() {
-        return argumentValues;
     }
 
     private JSValue getMappedValue(int index) {
@@ -228,8 +222,8 @@ public final class JSArguments extends JSObject {
     }
 
     @Override
-    protected PropertyDescriptor getOwnPropertyDescriptorRaw(PropertyKey key) {
-        PropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
+    protected JSPropertyDescriptor getOwnPropertyDescriptorRaw(JSPropertyKey key) {
+        JSPropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
         int index = key.toIndex();
         if (descriptor != null && isMappedIndex(index, key)) {
             descriptor.setValue(getMappedValue(index));
@@ -238,7 +232,7 @@ public final class JSArguments extends JSObject {
         return descriptor;
     }
 
-    private boolean isMappedIndex(int index, PropertyKey key) {
+    private boolean isMappedIndex(int index, JSPropertyKey key) {
         if (index < 0 || !mappedIndices.contains(index)) {
             return false;
         }
@@ -257,7 +251,7 @@ public final class JSArguments extends JSObject {
      * descriptor AND the underlying argumentValues array to keep them in sync.
      */
     @Override
-    public void set(PropertyKey key, JSValue value) {
+    public void set(JSPropertyKey key, JSValue value) {
         // First, call the parent implementation to handle the property descriptor
         super.set(key, value);
 

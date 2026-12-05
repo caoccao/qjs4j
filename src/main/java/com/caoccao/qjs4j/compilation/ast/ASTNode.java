@@ -35,7 +35,19 @@ public abstract sealed class ASTNode
         return SyntaxQuery.AWAIT.in(this);
     }
 
-    /** Leaves and function boundaries do not suspend the enclosing evaluation. */
+    /**
+     * Whether this code can capture a binding: a closure or a direct eval anywhere in it, nested functions included.
+     *
+     * @return true when a binding declared around this code may outlive an iteration of it
+     */
+    public final boolean containsClosure() {
+        return SyntaxQuery.CLOSURE.in(this);
+    }
+
+    /**
+     * Whether this node contains what the query asks for. Leaves and function boundaries do not suspend the enclosing
+     * evaluation; a function boundary is itself a closure.
+     */
     boolean containsSuspension(SyntaxQuery kind) {
         return false;
     }
@@ -51,6 +63,11 @@ public abstract sealed class ASTNode
     enum SyntaxQuery {
         /** An await expression, a for-await-of loop or an await using declaration. */
         AWAIT(1),
+        /**
+         * Code that can capture a binding: a function, an arrow function, a class, or a direct eval, which can create
+         * any of them.
+         */
+        CLOSURE(64),
         /** Direct eval that can introduce a var arguments binding. */
         DIRECT_EVAL_VAR_ARGUMENTS(16),
         /** A yield expression. */

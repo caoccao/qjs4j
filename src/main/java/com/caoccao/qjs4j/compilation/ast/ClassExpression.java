@@ -36,7 +36,8 @@ public final class ClassExpression extends Expression {
 
     @Override
     boolean containsSuspension(SyntaxQuery kind) {
-        return kind.in(superClass) || kind.in(body);
+        // Every class has a constructor, a closure.
+        return kind == SyntaxQuery.CLOSURE || kind.in(superClass) || kind.in(body);
     }
 
     public List<ClassElement> getBody() {

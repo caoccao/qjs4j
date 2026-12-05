@@ -18,9 +18,8 @@ package com.caoccao.qjs4j.compilation.parser;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.ast.UnaryExpression.UnaryOperator;
-import com.caoccao.qjs4j.compilation.lexer.Token;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.compilation.lexer.TokenType;
-import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.regexp.RegExpLiteralValue;
 
@@ -141,6 +140,62 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return new SpreadElement(argument, location);
     }
 
+    /** {@code import.meta}, {@code import.defer(specifier)} or {@code import(specifier, options)}. */
+    private Expression parseImportExpression(SourceLocation location) {
+        tokens.requireUnescapedToken("Unexpected token IMPORT");
+        tokens.advance(); // consume 'import'
+        if (tokens.match(TokenType.DOT)) {
+            if (tokens.nextIs(TokenType.IDENTIFIER) && "meta".equals(tokens.next().value())
+                    && !tokens.next().escaped()) {
+                if (!parserContext.moduleMode) {
+                    throw new JSSyntaxErrorException("Cannot use 'import.meta' outside a module");
+                }
+                // import.meta
+                tokens.advance(); // consume '.'
+                tokens.advance(); // consume 'meta'
+                return new Identifier("import.meta", location);
+            } else if (tokens.nextIs(TokenType.IDENTIFIER) && "defer".equals(tokens.next().value())
+                    && !tokens.next().escaped()) {
+                // import.defer(specifier)
+                tokens.advance(); // consume '.'
+                tokens.advance(); // consume 'defer'
+                tokens.expect(TokenType.LPAREN);
+                Expression source = parserContext.expressions.parseAssignmentExpression();
+                tokens.expect(TokenType.RPAREN);
+                return new ImportExpression(source, null, true, location);
+            } else {
+                throw new JSSyntaxErrorException("The only valid meta property for import is 'import.meta'");
+            }
+        } else if (tokens.consumeIf(TokenType.LPAREN)) {
+            boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
+            parserContext.inOperatorAllowed = true;
+            try {
+                Expression source = parserContext.expressions.parseAssignmentExpression();
+                Expression options = null;
+                if (tokens.consumeIf(TokenType.COMMA)) {
+                    if (!tokens.match(TokenType.RPAREN)) {
+                        options = parserContext.expressions.parseAssignmentExpression();
+                        if (tokens.consumeIf(TokenType.COMMA)) {
+                        }
+                    }
+                }
+                tokens.expect(TokenType.RPAREN);
+                return new ImportExpression(source, options, location);
+            } finally {
+                parserContext.inOperatorAllowed = savedInOperatorAllowed;
+            }
+        } else {
+            throw new JSSyntaxErrorException("Unexpected token " + tokens.current().type());
+        }
+    }
+
+    /** {@code true}, {@code false} or {@code null}, which may not be written with an escape. */
+    private Expression parseKeywordLiteral(Object value, SourceLocation location) {
+        tokens.requireUnescapedToken("Keyword must not contain escaped characters");
+        tokens.advance();
+        return new Literal(value, location);
+    }
+
     Expression parseMemberExpression() {
         if (tokens.match(TokenType.NEW)) {
             SourceLocation location = tokens.getLocation();
@@ -235,6 +290,21 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return createMemberExpression(base, parseMemberPropertyName(), false, false, location);
     }
 
+    /** A number literal, which strict code may not write as a legacy octal. */
+    private Expression parseNumberToken(SourceLocation location) {
+        String value = tokens.current().value();
+        // In strict mode, legacy octal (010, 07) and non-octal decimal (08, 09)
+        // literals are forbidden. These start with '0' followed by a digit.
+        if (parserContext.strictMode && value.length() > 1 && value.charAt(0) == '0') {
+            char second = value.charAt(1);
+            if (second >= '0' && second <= '9') {
+                throw new JSSyntaxErrorException("Octal literals are not allowed in strict mode.");
+            }
+        }
+        tokens.advance();
+        return parseNumericLiteral(value, location, false);
+    }
+
     private Expression parseOptionalLink(Expression base) {
         SourceLocation location = tokens.consumeLocation();
         if (tokens.match(TokenType.LPAREN)) {
@@ -246,6 +316,99 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             return createMemberExpression(base, property, true, true, location);
         }
         return createMemberExpression(base, parseMemberPropertyName(), false, true, location);
+    }
+
+    /** A parenthesized expression, or an arrow function's parameter list, which it covers. */
+    private Expression parseParenthesized(SourceLocation location) {
+        tokens.advance();
+
+        if (tokens.consumeIf(TokenType.RPAREN)) {
+            // `()` is only an arrow function's empty parameter list; as an expression it is an error.
+            requireArrowAfterCoverParameters("Unexpected token ')'");
+            return new ArrayExpression(new ArrayList<>(), location);
+        }
+
+        if (tokens.match(TokenType.IDENTIFIER) || tokens.match(TokenType.ELLIPSIS)) {
+            if (tokens.match(TokenType.ELLIPSIS)) {
+                SpreadElement rest = parseCoverRestElement();
+                tokens.expect(TokenType.RPAREN);
+                requireArrowAfterCoverParameters("Unexpected token '...'");
+                return new ArrayExpression(List.of(rest), location);
+            }
+
+            {
+                boolean savedIn = parserContext.inOperatorAllowed;
+                parserContext.inOperatorAllowed = true;
+                Expression firstExpr = parserContext.expressions.parseAssignmentExpression();
+
+                if (!tokens.match(TokenType.COMMA)) {
+                    // Single expression in parens
+                    parserContext.inOperatorAllowed = savedIn;
+                    tokens.expect(TokenType.RPAREN);
+                    // An expression that starts with an identifier is never itself parenthesized, so
+                    // ((a)) => 1 is caught below, where the inner parentheses are parsed.
+                    parserContext.markParenthesizedExpression(firstExpr);
+                    return firstExpr;
+                }
+
+                // Multiple expressions - may contain rest element for arrow params
+                List<Expression> elements = new ArrayList<>();
+                elements.add(firstExpr);
+                boolean trailingComma = false;
+
+                while (tokens.consumeIf(TokenType.COMMA)) {
+
+                    if (tokens.match(TokenType.RPAREN)) {
+                        // Trailing comma
+                        trailingComma = true;
+                        break;
+                    }
+
+                    if (tokens.match(TokenType.ELLIPSIS)) {
+                        // Rest/spread: (expr, ...rest) for arrow params
+                        SpreadElement rest = parseCoverRestElement();
+                        elements.add(rest);
+                        break;
+                    }
+
+                    elements.add(parserContext.expressions.parseAssignmentExpression());
+                }
+
+                parserContext.inOperatorAllowed = savedIn;
+                tokens.expect(TokenType.RPAREN);
+
+                // A rest element or a trailing comma makes this an arrow parameter list and nothing else.
+                boolean hasSpread = elements.get(elements.size() - 1) instanceof SpreadElement;
+                if (hasSpread) {
+                    requireArrowAfterCoverParameters("Unexpected token '...'");
+                } else if (trailingComma) {
+                    requireArrowAfterCoverParameters("Unexpected token ')'");
+                }
+
+                if (elements.size() == 1) {
+                    return elements.get(0);
+                }
+
+                if (hasSpread) {
+                    return new ArrayExpression(elements, location);
+                }
+
+                // Otherwise, regular sequence expression
+                return new SequenceExpression(elements, location);
+            }
+        } else {
+            boolean savedIn = parserContext.inOperatorAllowed;
+            parserContext.inOperatorAllowed = true;
+            Expression expr = parserContext.expressions.parseExpression();
+            parserContext.inOperatorAllowed = savedIn;
+            tokens.expect(TokenType.RPAREN);
+            if (parserContext.isParenthesizedExpression(expr) && tokens.match(TokenType.ARROW)) {
+                // ((a)) => 1: a parameter cannot be parenthesized.
+                throw new JSSyntaxErrorException("Invalid destructuring assignment target");
+            }
+            parserContext.markParenthesizedExpression(expr);
+            return expr;
+        }
     }
 
     Expression parsePostfixExpression() {
@@ -307,154 +470,25 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         SourceLocation location = tokens.getLocation();
 
         return switch (tokens.current().type()) {
-            case NUMBER -> {
-                String value = tokens.current().value();
-                // In strict mode, legacy octal (010, 07) and non-octal decimal (08, 09)
-                // literals are forbidden. These start with '0' followed by a digit.
-                if (parserContext.strictMode && value.length() > 1 && value.charAt(0) == '0') {
-                    char second = value.charAt(1);
-                    if (second >= '0' && second <= '9') {
-                        throw new JSSyntaxErrorException("Octal literals are not allowed in strict mode.");
-                    }
-                }
-                tokens.advance();
-                yield parseNumericLiteral(value, location, false);
-            }
+            case NUMBER -> parseNumberToken(location);
             case BIGINT -> parseNumericLiteral(tokens.consumeValue(), location, true);
             case STRING -> new Literal(tokens.consumeValue(), location);
-            case REGEX -> {
-                String value = tokens.consumeValue();
-                yield new Literal(new RegExpLiteralValue(value), location);
-            }
+            case REGEX -> new Literal(new RegExpLiteralValue(tokens.consumeValue()), location);
             case TEMPLATE -> parserContext.templates.parseTemplateLiteral(false);
-            case TRUE -> {
-                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
-                tokens.advance();
-                yield new Literal(true, location);
-            }
-            case FALSE -> {
-                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
-                tokens.advance();
-                yield new Literal(false, location);
-            }
-            case NULL -> {
-                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
-                tokens.advance();
-                yield new Literal(null, location);
-            }
+            case TRUE -> parseKeywordLiteral(true, location);
+            case FALSE -> parseKeywordLiteral(false, location);
+            case NULL -> parseKeywordLiteral(null, location);
             case IDENTIFIER, AS, ASYNC, AWAIT, YIELD, FROM, OF, LET -> parserContext.parseIdentifier();
-            case PRIVATE_NAME -> {
-                String name = tokens.current().value();
-                String fieldName = name.substring(1);
-                if (!parserContext.isPrivateNameAccessible(fieldName)) {
-                    throw ParserContext.undeclaredPrivateName(fieldName);
-                }
-                // A private name begins an expression only as the left operand of `in`, which the relational parser
-                // takes before it gets here: `(#x in o)` is a brand check, `(#x) in o` and `#x + 1` are errors.
-                throw new JSSyntaxErrorException("Unexpected identifier '" + name + "'");
-            }
+            case PRIVATE_NAME -> throw privateNameOutsideIn();
             case THIS -> {
                 tokens.advance();
                 yield new Identifier(JSKeyword.THIS, location);
             }
-            case LPAREN -> {
-                tokens.advance();
-
-                if (tokens.consumeIf(TokenType.RPAREN)) {
-                    // `()` is only an arrow function's empty parameter list; as an expression it is an error. It
-                    // used to evaluate to an empty array.
-                    requireArrowAfterCoverParameters("Unexpected token ')'");
-                    yield new ArrayExpression(new ArrayList<>(), location);
-                }
-
-                if (tokens.match(TokenType.IDENTIFIER) || tokens.match(TokenType.ELLIPSIS)) {
-                    if (tokens.match(TokenType.ELLIPSIS)) {
-                        SpreadElement rest = parseCoverRestElement();
-                        tokens.expect(TokenType.RPAREN);
-                        requireArrowAfterCoverParameters("Unexpected token '...'");
-                        yield new ArrayExpression(List.of(rest), location);
-                    }
-
-                    {
-                        boolean savedIn = parserContext.inOperatorAllowed;
-                        parserContext.inOperatorAllowed = true;
-                        Expression firstExpr = parserContext.expressions.parseAssignmentExpression();
-
-                        if (!tokens.match(TokenType.COMMA)) {
-                            // Single expression in parens
-                            parserContext.inOperatorAllowed = savedIn;
-                            tokens.expect(TokenType.RPAREN);
-                            // An expression that starts with an identifier is never itself parenthesized, so
-                            // ((a)) => 1 is caught below, where the inner parentheses are parsed.
-                            parserContext.markParenthesizedExpression(firstExpr);
-                            yield firstExpr;
-                        }
-
-                        // Multiple expressions - may contain rest element for arrow params
-                        List<Expression> elements = new ArrayList<>();
-                        elements.add(firstExpr);
-                        boolean trailingComma = false;
-
-                        while (tokens.consumeIf(TokenType.COMMA)) {
-
-                            if (tokens.match(TokenType.RPAREN)) {
-                                // Trailing comma
-                                trailingComma = true;
-                                break;
-                            }
-
-                            if (tokens.match(TokenType.ELLIPSIS)) {
-                                // Rest/spread: (expr, ...rest) for arrow params
-                                SpreadElement rest = parseCoverRestElement();
-                                elements.add(rest);
-                                break;
-                            }
-
-                            elements.add(parserContext.expressions.parseAssignmentExpression());
-                        }
-
-                        parserContext.inOperatorAllowed = savedIn;
-                        tokens.expect(TokenType.RPAREN);
-
-                        // A rest element or a trailing comma makes this an arrow parameter list and nothing else.
-                        boolean hasSpread = elements.get(elements.size() - 1) instanceof SpreadElement;
-                        if (hasSpread) {
-                            requireArrowAfterCoverParameters("Unexpected token '...'");
-                        } else if (trailingComma) {
-                            requireArrowAfterCoverParameters("Unexpected token ')'");
-                        }
-
-                        if (elements.size() == 1) {
-                            yield elements.get(0);
-                        }
-
-                        if (hasSpread) {
-                            yield new ArrayExpression(elements, location);
-                        }
-
-                        // Otherwise, regular sequence expression
-                        yield new SequenceExpression(elements, location);
-                    }
-                } else {
-                    boolean savedIn = parserContext.inOperatorAllowed;
-                    parserContext.inOperatorAllowed = true;
-                    Expression expr = parserContext.expressions.parseExpression();
-                    parserContext.inOperatorAllowed = savedIn;
-                    tokens.expect(TokenType.RPAREN);
-                    if (parserContext.isParenthesizedExpression(expr) && tokens.match(TokenType.ARROW)) {
-                        // ((a)) => 1: a parameter cannot be parenthesized.
-                        throw new JSSyntaxErrorException("Invalid destructuring assignment target");
-                    }
-                    parserContext.markParenthesizedExpression(expr);
-                    yield expr;
-                }
-            }
+            case LPAREN -> parseParenthesized(location);
             case DIV, DIV_ASSIGN -> {
-                // When '/' or '/=' appears in expression position (e.g. after a block's '}'),
-                // the lexer may have incorrectly tokenized it as division. Re-scan as regex.
-                // This mirrors QuickJS's js_parse_unary() TOK_DIV_ASSIGN / '/' handling.
-                Token regexToken = tokens.rescanAsRegex();
-                String value = regexToken.value();
+                // When '/' or '/=' appears in expression position (e.g. after a block's '}'), the lexer has tokenized
+                // it as division: it is scanned again as a regexp, as QuickJS's js_parse_unary() does.
+                String value = tokens.rescanAsRegex().value();
                 tokens.advance();
                 yield new Literal(new RegExpLiteralValue(value), location);
             }
@@ -470,67 +504,8 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 }
                 yield parserContext.classes().parseClassExpression();
             }
-            case IMPORT -> {
-                tokens.requireUnescapedToken("Unexpected token IMPORT");
-                tokens.advance(); // consume 'import'
-                if (tokens.match(TokenType.DOT)) {
-                    if (tokens.nextIs(TokenType.IDENTIFIER) && "meta".equals(tokens.next().value())
-                            && !tokens.next().escaped()) {
-                        if (!parserContext.moduleMode) {
-                            throw new JSSyntaxErrorException("Cannot use 'import.meta' outside a module");
-                        }
-                        // import.meta
-                        tokens.advance(); // consume '.'
-                        tokens.advance(); // consume 'meta'
-                        yield new Identifier("import.meta", location);
-                    } else if (tokens.nextIs(TokenType.IDENTIFIER) && "defer".equals(tokens.next().value())
-                            && !tokens.next().escaped()) {
-                        // import.defer(specifier)
-                        tokens.advance(); // consume '.'
-                        tokens.advance(); // consume 'defer'
-                        tokens.expect(TokenType.LPAREN);
-                        Expression source = parserContext.expressions.parseAssignmentExpression();
-                        tokens.expect(TokenType.RPAREN);
-                        yield new ImportExpression(source, null, true, location);
-                    } else {
-                        throw new JSSyntaxErrorException("The only valid meta property for import is 'import.meta'");
-                    }
-                } else if (tokens.consumeIf(TokenType.LPAREN)) {
-                    boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
-                    parserContext.inOperatorAllowed = true;
-                    try {
-                        Expression source = parserContext.expressions.parseAssignmentExpression();
-                        Expression options = null;
-                        if (tokens.consumeIf(TokenType.COMMA)) {
-                            if (!tokens.match(TokenType.RPAREN)) {
-                                options = parserContext.expressions.parseAssignmentExpression();
-                                if (tokens.consumeIf(TokenType.COMMA)) {
-                                }
-                            }
-                        }
-                        tokens.expect(TokenType.RPAREN);
-                        yield new ImportExpression(source, options, location);
-                    } finally {
-                        parserContext.inOperatorAllowed = savedInOperatorAllowed;
-                    }
-                } else {
-                    throw new JSSyntaxErrorException("Unexpected token " + tokens.current().type());
-                }
-            }
-            case SUPER -> {
-                tokens.advance();
-                if (tokens.match(TokenType.LPAREN)) {
-                    if (parserContext.inDerivedConstructor) {
-                        yield new Identifier(JSKeyword.SUPER, location);
-                    }
-                    throw new JSSyntaxErrorException("'super' keyword unexpected here");
-                }
-                if (parserContext.superPropertyAllowed
-                        && (tokens.match(TokenType.DOT) || tokens.match(TokenType.LBRACKET))) {
-                    yield new Identifier(JSKeyword.SUPER, location);
-                }
-                throw new JSSyntaxErrorException("'super' keyword unexpected here");
-            }
+            case IMPORT -> parseImportExpression(location);
+            case SUPER -> parseSuper(location);
             default -> throw tokens.unexpectedToken();
         };
     }
@@ -562,6 +537,21 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             }
             default -> throw new JSSyntaxErrorException("Unexpected end of input");
         };
+    }
+
+    /** {@code super} as a call in a derived constructor or as the base of a property access. */
+    private Expression parseSuper(SourceLocation location) {
+        tokens.advance();
+        if (tokens.match(TokenType.LPAREN)) {
+            if (parserContext.inDerivedConstructor) {
+                return new Identifier(JSKeyword.SUPER, location);
+            }
+            throw new JSSyntaxErrorException("'super' keyword unexpected here");
+        }
+        if (parserContext.superPropertyAllowed && (tokens.match(TokenType.DOT) || tokens.match(TokenType.LBRACKET))) {
+            return new Identifier(JSKeyword.SUPER, location);
+        }
+        throw new JSSyntaxErrorException("'super' keyword unexpected here");
     }
 
     private Expression parseTaggedTemplate(Expression tag) {
@@ -654,6 +644,21 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         }
 
         return parsePostfixExpression();
+    }
+
+    /**
+     * A private name begins an expression only as the left operand of {@code in}, which the relational parser takes
+     * before it gets here: {@code (#x in o)} is a brand check, {@code (#x) in o} and {@code #x + 1} are errors.
+     *
+     * @return the error to throw
+     */
+    private JSSyntaxErrorException privateNameOutsideIn() {
+        String name = tokens.current().value();
+        String fieldName = name.substring(1);
+        if (!parserContext.isPrivateNameAccessible(fieldName)) {
+            return ParserContext.undeclaredPrivateName(fieldName);
+        }
+        return new JSSyntaxErrorException("Unexpected identifier '" + name + "'");
     }
 
     /**

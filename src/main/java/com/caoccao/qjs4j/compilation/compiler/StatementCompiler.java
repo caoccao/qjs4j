@@ -92,6 +92,10 @@ final class StatementCompiler {
 
     private static void compileExpressionStatement(CompilerContext compilerContext, Expression expr) {
         BytecodeEmitter emitter = compilerContext.emitter;
+        if (compilerContext.evalReturnLocalIndex < 0 && !compilerContext.isLastInProgram) {
+            ExpressionCompiler.compileForEffect(compilerContext, expr);
+            return;
+        }
         compilerContext.compileExpression(expr);
         if (compilerContext.evalReturnLocalIndex >= 0) {
             emitter.emitPutLocal(compilerContext.evalReturnLocalIndex);

@@ -99,6 +99,13 @@ public class InterpreterInterruptTest extends OpcodeTest {
             context.getVirtualMachine().setExecutionDeadline(0);
         }
         assertNumberValue(execute(emitter, 0), 7);
+        // A deadline too far away to express in nanoseconds is far away, not already past.
+        context.getVirtualMachine().setExecutionDeadline(Long.MAX_VALUE);
+        try {
+            assertNumberValue(execute(emitter, 0), 7);
+        } finally {
+            context.getVirtualMachine().setExecutionDeadline(0);
+        }
     }
 
     @Test

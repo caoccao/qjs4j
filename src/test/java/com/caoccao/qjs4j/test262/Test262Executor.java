@@ -19,9 +19,6 @@ package com.caoccao.qjs4j.test262;
 import com.caoccao.qjs4j.builtins.buffer.AtomicsObject;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSArrayBuffer;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.module.JSFileSystemModuleLoader;
 import com.caoccao.qjs4j.exceptions.*;
 import com.caoccao.qjs4j.test262.harness.HarnessLoader;
 
@@ -85,8 +82,9 @@ public class Test262Executor {
      */
     private void captureHarnessErrorPrototype(JSContext context) {
         harnessErrorPrototype.remove();
-        if (context.getGlobalObject().get(PropertyKey.fromString(TEST262_ERROR)) instanceof JSObject harnessConstructor
-                && harnessConstructor.get(PropertyKey.fromString("prototype")) instanceof JSObject harnessPrototype) {
+        if (context.getGlobalObject()
+                .get(JSPropertyKey.fromString(TEST262_ERROR)) instanceof JSObject harnessConstructor
+                && harnessConstructor.get(JSPropertyKey.fromString("prototype")) instanceof JSObject harnessPrototype) {
             harnessErrorPrototype.set(harnessPrototype);
         }
     }
@@ -122,7 +120,7 @@ public class Test262Executor {
      */
     private String describeAsyncFailure(JSValue doneValue) {
         if (doneValue instanceof JSObject errorObject) {
-            JSValue message = errorObject.get(PropertyKey.MESSAGE);
+            JSValue message = errorObject.get(JSPropertyKey.MESSAGE);
             if (message != null && !(message instanceof JSUndefined)) {
                 return message.toString();
             }

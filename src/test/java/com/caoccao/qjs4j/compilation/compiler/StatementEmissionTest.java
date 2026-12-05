@@ -1,0 +1,137 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.compilation.compiler;
+
+import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.vm.Opcode;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * What the compiler emits for returns, loop heads and statements whose value nobody reads, and that what it leaves out
+ * was not needed: a {@code return} with nothing to unwind returns its value directly, a loop whose body creates no
+ * closure copies no binding per iteration, and an assignment or {@code x++} in statement position keeps no copy of the
+ * value. Each behaviour is compared with V8.
+ */
+public class StatementEmissionTest extends BaseJavetTest {
+    private Bytecode compileFirstFunction(String source) {
+        JSBytecodeFunction program = new Compiler(source, "emission.js").setContext(resetContext()).compile(false)
+                .function();
+        for (JSValue constant : program.getBytecode().getConstants()) {
+            if (constant instanceof JSBytecodeFunction function) {
+                return function.getBytecode();
+            }
+        }
+        throw new AssertionError("no function in " + source);
+    }
+
+    private List<Opcode> opcodes(String source) {
+        Bytecode bytecode = compileFirstFunction(source);
+        byte[] code = bytecode.getInstructions();
+        List<Opcode> opcodes = new ArrayList<>();
+        for (int pc = 0; pc < code.length;) {
+            Opcode opcode = Opcode.fromInt(code[pc] & 0xFF);
+            opcodes.add(opcode);
+            pc += Math.max(1, opcode.getSize());
+        }
+        return opcodes;
+    }
+
+    @Test
+    public void testALoopCopiesItsBindingsOnlyWhenAClosureCanKeepThem() {
+        assertThat(opcodes("function f(n) { var s = 0; for (let i = 0; i < n; i++) { s += i; } return s; }"))
+                .doesNotContain(Opcode.CLOSE_LOC);
+        assertThat(opcodes("function f(a) { var s = 0; for (const x of a) { s += x; } return s; }"))
+                .doesNotContain(Opcode.CLOSE_LOC);
+        assertThat(opcodes("function f(n) { var fs = []; for (let i = 0; i < n; i++) fs.push(() => i); return fs; }"))
+                .contains(Opcode.CLOSE_LOC);
+        assertThat(opcodes("function f(n) { var r; for (let i = 0; i < n; i++) r = eval('i'); return r; }"))
+                .contains(Opcode.CLOSE_LOC);
+        assertStringWithJavet("""
+                var fs = [];
+                for (let i = 0; i < 3; i++) fs.push(() => i);
+                for (let i = 0, g = () => i; i < 2; i++) fs.push(g);
+                for (const x of [5, 6]) fs.push(function () { return x; });
+                for (let k in { a: 1, b: 2 }) fs.push(class { static k = k; }.k === k ? () => k : null);
+                var fromEval = [];
+                for (let i = 0; i < 2; i++) fromEval.push(eval('() => i'));
+                fs.concat(fromEval).map(f => f()).join()""", """
+                var s = 0;
+                for (let i = 0; i < 5; i++) { s += i; }
+                for (const x of [1, 2]) { s += x; }
+                String(s)""");
+    }
+
+    @Test
+    public void testAReturnWithNothingToUnwindReturnsItsValueDirectly() {
+        Bytecode simple = compileFirstFunction("function f(x) { if (x) return 1; return x + 1; }");
+        assertThat(simple.getLocalVarNames()).containsExactly("x");
+        assertThat(opcodes("function f(x) { if (x) return 1; return x + 1; }")).doesNotContain(Opcode.PUT_LOC);
+        // A finally block, a using declaration and an open iterator still keep the value aside while they run.
+        assertThat(compileFirstFunction("function f() { try { return 1; } finally { g(); } }").getLocalVarNames())
+                .anyMatch(name -> name.startsWith("#return_value_"));
+        assertStringWithJavet("""
+                var log = [];
+                function f(x) { if (x) return 'early'; return 'late'; }
+                function g() { try { return 'try'; } finally { log.push('finally'); } }
+                function h() { for (const x of [1, 2]) { if (x) return x; } }
+                function k() { using r = { [Symbol.dispose]() { log.push('disposed'); } }; return 'using'; }
+                async function a() { return 'async'; }
+                function* gen() { return 'generator'; }
+                a().then(v => log.push(v));
+                [f(1), f(0), g(), h(), k(), gen().next().value].concat(log).join()""", """
+                class Base { constructor() { return { from: 'base' }; } }
+                class Derived extends Base { constructor() { super(); return; } }
+                JSON.stringify(new Derived())""");
+        assertErrorWithJavet("""
+                class Base {}
+                class Derived extends Base { constructor() { return 1; } }
+                new Derived()""");
+    }
+
+    @Test
+    public void testStatementsKeepNoCopyOfAValueNobodyReads() {
+        assertThat(opcodes("function f(n) { var s = 0; s = s + n; s += 2; return s; }")).doesNotContain(Opcode.SET_LOC,
+                Opcode.SET_LOC_CHECK, Opcode.DROP);
+        assertThat(opcodes("function f() { var i = 0; i++; ++i; i--; --i; return i; }"))
+                .doesNotContain(Opcode.POST_INC, Opcode.POST_DEC, Opcode.DROP).contains(Opcode.INC_LOC, Opcode.DEC_LOC);
+        // A binding that may be in its temporal dead zone keeps its checks.
+        assertThat(opcodes("function f() { x = 1; x++; let x = 0; return x; }")).contains(Opcode.PUT_LOC_CHECK)
+                .doesNotContain(Opcode.INC_LOC);
+        assertStringWithJavet("""
+                var i = 0, s = 'a', b = 1n, o = { valueOf() { return 41; } }, u;
+                i++; ++i; i--; --i; i += 5;
+                s++; b++; b--; b--; o++; u++;
+                var j = 10;
+                for (var k = 0; k < 3; k++, j--) {}
+                [i, s, String(b), o, u, j, k].join()""", """
+                function f() { var c = 0; function g() { c++; c += 2; } g(); g(); return c; }
+                String(f())""", """
+                var r = [];
+                (function () { let a = 1; a++; a = a * 3; r.push(a); })();
+                r.join()""");
+        assertErrorWithJavet("x = 1; let x = 0;", "x++; let x = 0;", "(function () { x++; let x = 0; })()",
+                "(function () { x += 1; let x = 0; })()", "const c = 1; c++;", "const c = 1; c = 2;");
+    }
+}

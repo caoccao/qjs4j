@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * {@code getOwnPropertyDescriptor} must not hand out the object's live descriptor.
  * <p>
- * {@link PropertyDescriptor} is mutable, so returning the internal instance let any caller silently rewrite a
+ * {@link JSPropertyDescriptor} is mutable, so returning the internal instance let any caller silently rewrite a
  * property's attributes. It also made the result aliased for shape-backed properties but fresh for dense array
  * elements, so a caller could not tell which it had.
  */
@@ -35,8 +35,8 @@ public class JSPropertyDescriptorAliasingTest extends BaseJavetTest {
         context.eval("""
                 globalThis.probe = {};
                 Object.defineProperty(probe, 'x', { get() { return 7 }, configurable: true });""");
-        JSObject probe = (JSObject) context.getGlobalObject().get(PropertyKey.fromString("probe"));
-        PropertyDescriptor descriptor = probe.getOwnPropertyDescriptor(PropertyKey.fromString("x"));
+        JSObject probe = (JSObject) context.getGlobalObject().get(JSPropertyKey.fromString("probe"));
+        JSPropertyDescriptor descriptor = probe.getOwnPropertyDescriptor(JSPropertyKey.fromString("x"));
 
         assertThat(descriptor.isAccessorDescriptor()).isTrue();
         assertThat(descriptor.getGetter()).isNotNull();
@@ -84,29 +84,29 @@ public class JSPropertyDescriptorAliasingTest extends BaseJavetTest {
     @Test
     public void testDescriptorStillReflectsTheCurrentValue() {
         JSObject object = context.createJSObject();
-        object.set(PropertyKey.fromString("a"), JSNumber.of(1));
-        assertThat(object.getOwnPropertyDescriptor(PropertyKey.fromString("a")).getValue()).isEqualTo(JSNumber.of(1));
-        object.set(PropertyKey.fromString("a"), JSNumber.of(2));
-        assertThat(object.getOwnPropertyDescriptor(PropertyKey.fromString("a")).getValue())
+        object.set(JSPropertyKey.fromString("a"), JSNumber.of(1));
+        assertThat(object.getOwnPropertyDescriptor(JSPropertyKey.fromString("a")).getValue()).isEqualTo(JSNumber.of(1));
+        object.set(JSPropertyKey.fromString("a"), JSNumber.of(2));
+        assertThat(object.getOwnPropertyDescriptor(JSPropertyKey.fromString("a")).getValue())
                 .as("the copy must be taken after the value is synced, not before").isEqualTo(JSNumber.of(2));
     }
 
     @Test
     public void testMissingPropertyStillReturnsNull() {
-        assertThat(context.createJSObject().getOwnPropertyDescriptor(PropertyKey.fromString("absent"))).isNull();
+        assertThat(context.createJSObject().getOwnPropertyDescriptor(JSPropertyKey.fromString("absent"))).isNull();
     }
 
     @Test
     public void testMutatingADenseArrayElementDescriptorDoesNotAffectTheArray() {
         JSArray array = context.createJSArray();
         array.set(0, JSNumber.of(1));
-        PropertyDescriptor descriptor = array.getOwnPropertyDescriptor(PropertyKey.fromIndex(0));
+        JSPropertyDescriptor descriptor = array.getOwnPropertyDescriptor(JSPropertyKey.fromIndex(0));
         descriptor.setValue(new JSString("tampered"));
         descriptor.setWritable(false);
         descriptor.setEnumerable(false);
 
         assertThat(array.get(0)).isEqualTo(JSNumber.of(1));
-        PropertyDescriptor fresh = array.getOwnPropertyDescriptor(PropertyKey.fromIndex(0));
+        JSPropertyDescriptor fresh = array.getOwnPropertyDescriptor(JSPropertyKey.fromIndex(0));
         assertThat(fresh.getValue()).isEqualTo(JSNumber.of(1));
         assertThat(fresh.isWritable()).isTrue();
         assertThat(fresh.isEnumerable()).isTrue();
@@ -115,18 +115,18 @@ public class JSPropertyDescriptorAliasingTest extends BaseJavetTest {
     @Test
     public void testMutatingAReturnedDescriptorDoesNotChangeTheObject() {
         JSObject object = context.createJSObject();
-        object.defineProperty(PropertyKey.fromString("locked"), new JSString("original"),
-                PropertyDescriptor.DataState.EnumerableConfigurable);
+        object.defineProperty(JSPropertyKey.fromString("locked"), new JSString("original"),
+                JSPropertyDescriptor.DataState.EnumerableConfigurable);
 
-        PropertyDescriptor descriptor = object.getOwnPropertyDescriptor(PropertyKey.fromString("locked"));
+        JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(JSPropertyKey.fromString("locked"));
         assertThat(descriptor.isWritable()).isFalse();
         descriptor.setWritable(true);
         descriptor.setValue(new JSString("tampered"));
 
-        PropertyDescriptor fresh = object.getOwnPropertyDescriptor(PropertyKey.fromString("locked"));
+        JSPropertyDescriptor fresh = object.getOwnPropertyDescriptor(JSPropertyKey.fromString("locked"));
         assertThat(fresh.isWritable()).as("attributes must not be rewritable through the copy").isFalse();
         assertThat(fresh.getValue().toString()).isEqualTo("original");
-        assertThat(object.get(PropertyKey.fromString("locked")).toString()).isEqualTo("original");
+        assertThat(object.get(JSPropertyKey.fromString("locked")).toString()).isEqualTo("original");
     }
 
     @Test
@@ -158,22 +158,22 @@ public class JSPropertyDescriptorAliasingTest extends BaseJavetTest {
 
     @Test
     public void testPartialDescriptorsMatchOnlyTheirSpecifiedAttributes() {
-        PropertyDescriptor unspecified = new PropertyDescriptor();
-        PropertyDescriptor accessor = new PropertyDescriptor();
+        JSPropertyDescriptor unspecified = new JSPropertyDescriptor();
+        JSPropertyDescriptor accessor = new JSPropertyDescriptor();
         accessor.setGetter(null); // An explicitly undefined getter is still an accessor.
-        for (PropertyDescriptor.DataState state : PropertyDescriptor.DataState.values()) {
+        for (JSPropertyDescriptor.DataState state : JSPropertyDescriptor.DataState.values()) {
             assertThat(unspecified.acceptsDataAttributes(state)).isTrue();
             assertThat(accessor.acceptsDataAttributes(state)).isFalse();
             for (boolean attribute : new boolean[]{false, true}) {
-                PropertyDescriptor configurable = new PropertyDescriptor();
+                JSPropertyDescriptor configurable = new JSPropertyDescriptor();
                 configurable.setConfigurable(attribute);
                 assertThat(configurable.acceptsDataAttributes(state)).isEqualTo(attribute == state.isConfigurable());
 
-                PropertyDescriptor enumerable = new PropertyDescriptor();
+                JSPropertyDescriptor enumerable = new JSPropertyDescriptor();
                 enumerable.setEnumerable(attribute);
                 assertThat(enumerable.acceptsDataAttributes(state)).isEqualTo(attribute == state.isEnumerable());
 
-                PropertyDescriptor writable = new PropertyDescriptor();
+                JSPropertyDescriptor writable = new JSPropertyDescriptor();
                 writable.setWritable(attribute);
                 assertThat(writable.acceptsDataAttributes(state)).isEqualTo(attribute == state.isWritable());
             }
@@ -183,9 +183,9 @@ public class JSPropertyDescriptorAliasingTest extends BaseJavetTest {
     @Test
     public void testTwoCallsReturnIndependentDescriptors() {
         JSObject object = context.createJSObject();
-        object.set(PropertyKey.fromString("a"), JSNumber.of(1));
-        PropertyDescriptor first = object.getOwnPropertyDescriptor(PropertyKey.fromString("a"));
-        PropertyDescriptor second = object.getOwnPropertyDescriptor(PropertyKey.fromString("a"));
+        object.set(JSPropertyKey.fromString("a"), JSNumber.of(1));
+        JSPropertyDescriptor first = object.getOwnPropertyDescriptor(JSPropertyKey.fromString("a"));
+        JSPropertyDescriptor second = object.getOwnPropertyDescriptor(JSPropertyKey.fromString("a"));
         assertThat(first).isNotSameAs(second);
         first.setValue(new JSString("tampered"));
         assertThat(second.getValue()).isEqualTo(JSNumber.of(1));

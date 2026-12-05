@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
 import org.junit.jupiter.api.Test;
 
 import java.util.function.Function;
@@ -984,7 +983,7 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         context.transferPrototype(arr, JSArray.NAME);
 
         // Get Symbol.iterator
-        PropertyKey iteratorKey = PropertyKey.SYMBOL_ITERATOR;
+        JSPropertyKey iteratorKey = JSPropertyKey.SYMBOL_ITERATOR;
         JSValue iteratorFn = arr.get(iteratorKey);
         assertThat(iteratorFn).isNotNull();
         assertThat(iteratorFn.isFunction()).isTrue();
@@ -1202,10 +1201,10 @@ public class ArrayPrototypeTest extends BaseJavetTest {
                 .isEqualTo("[object Object]");
 
         // Edge case: toString on null
-        assertPendingTypeError(toStringMethod.call(new JSNull()), "Cannot convert undefined or null to object");
+        assertPendingTypeError(toStringMethod.call(JSNull.INSTANCE), "Cannot convert undefined or null to object");
 
         // Edge case: toString on undefined
-        assertPendingTypeError(toStringMethod.call(new JSUndefined()), "Cannot convert undefined or null to object");
+        assertPendingTypeError(toStringMethod.call(JSUndefined.INSTANCE), "Cannot convert undefined or null to object");
     }
 
     @Test

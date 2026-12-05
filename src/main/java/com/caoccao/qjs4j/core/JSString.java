@@ -23,11 +23,12 @@ import java.util.Objects;
  * Represents a JavaScript string value. Supports atom indexing for interned strings.
  * <p>
  * A long concatenation is kept as a rope — a node over its two halves — and flattened into one Java {@link String} the
- * first time its characters are needed, as QuickJS does. Every concatenation used to copy both operands, so building a
- * string with {@code s += 'x'} in a loop was quadratic: 200,000 appends took 38 times as long as in QuickJS. The length
- * of a rope is known without flattening it, so a loop that reads {@code s.length} as it appends stays linear too.
+ * first time its characters are needed, as QuickJS does. Copying both operands on every concatenation would make
+ * building a string with {@code s += 'x'} in a loop quadratic: 200,000 appends take 38 times as long as in QuickJS. The
+ * length of a rope is known without flattening it, so a loop that reads {@code s.length} as it appends stays linear
+ * too.
  */
-public final class JSString implements JSValue {
+public final class JSString extends JSValue {
     public static final JSString EMPTY = new JSString("");
     /**
      * Maximum length of a JavaScript string, in UTF-16 code units.

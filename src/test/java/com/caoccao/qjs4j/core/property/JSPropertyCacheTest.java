@@ -1,0 +1,289 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.core.property;
+
+import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.ReclamationCheck;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.vm.Bytecode;
+import org.junit.jupiter.api.Test;
+
+import java.lang.ref.WeakReference;
+import java.util.Arrays;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The inline caches of named property reads, assignments and object literal definitions: each answer has to stay what
+ * the general lookup gives as the objects and their prototypes change.
+ */
+public class JSPropertyCacheTest extends BaseJavetTest {
+    @Test
+    public void testAMegamorphicCacheStepsAsideThenRelearns() {
+        // Twelve layouts at one site: once it has replaced twice the entries it holds, the cache stops recording and
+        // leaves the lookups to the general path, then starts over, so a site whose shapes settle is cached again.
+        JSPropertyKey key = JSPropertyKey.fromString("x");
+        JSPropertyCache readCache = new JSPropertyCache(key, JSPropertyCache.Operation.GET);
+        JSPropertyCache writeCache = new JSPropertyCache(key, JSPropertyCache.Operation.PUT);
+        JSPropertyCache defineCache = new JSPropertyCache(key, JSPropertyCache.Operation.DEFINE);
+        JSObject[] objects = new JSObject[12];
+        JSObject[] prefixes = new JSObject[12];
+        for (int i = 0; i < objects.length; i++) {
+            objects[i] = (JSObject) context.eval("({ p" + i + ": 0, x: " + i + " })");
+            prefixes[i] = (JSObject) context.eval("({ q" + i + ": 0 })");
+        }
+        for (int i = 0; i < objects.length; i++) {
+            assertThat(readCache.recordGet(context, objects[i]).toJavaObject()).isEqualTo((double) i);
+            assertThat(writeCache.recordPut(context, objects[i], JSNumber.of(i))).isTrue();
+            assertThat(defineCache.define(context, prefixes[i], JSNumber.of(i))).isTrue();
+        }
+        // Megamorphic: no entry is consulted, and a lookup finds the property without recording it.
+        assertThat(readCache.get(context, objects[11])).isNull();
+        assertThat(readCache.recordGet(context, objects[11]).toJavaObject()).isEqualTo(11.0);
+        assertThat(readCache.get(context, objects[11])).isNull();
+        assertThat(writeCache.put(objects[11], JSNumber.of(1))).isFalse();
+        assertThat(writeCache.recordPut(context, objects[11], JSNumber.of(111))).isTrue();
+        assertThat(objects[11].get(key).toJavaObject()).isEqualTo(111.0);
+        assertThat(writeCache.put(objects[11], JSNumber.of(1))).isFalse();
+        JSObject fresh = (JSObject) context.eval("({ q11: 0 })");
+        assertThat(defineCache.define(context, fresh, JSNumber.of(1))).isTrue();
+        assertThat(fresh.get(key).toJavaObject()).isEqualTo(1.0);
+        // Within the retry interval the cache starts over and records the shape the site meets now.
+        boolean readHit = false;
+        boolean writeHit = false;
+        for (int i = 0; i < 2048 && !(readHit && writeHit); i++) {
+            readHit = readCache.get(context, objects[3]) != null;
+            if (!readHit) {
+                assertThat(readCache.recordGet(context, objects[3]).toJavaObject()).isEqualTo(3.0);
+            }
+            writeHit = writeCache.put(objects[4], JSNumber.of(i));
+            if (!writeHit) {
+                assertThat(writeCache.recordPut(context, objects[4], JSNumber.of(i))).isTrue();
+            }
+        }
+        assertThat(readHit).isTrue();
+        assertThat(writeHit).isTrue();
+        assertStringWithJavet("""
+                var objects = [];
+                for (var i = 0; i < 12; i++) { var o = {}; o['p' + i] = i; o.x = i; o.y = -i; objects.push(o); }
+                function read(o) { return o.x + o.y * 2; }
+                function write(o, v) { o.x = v; }
+                var sum = 0;
+                for (var round = 0; round < 300; round++) {
+                  for (var j = 0; j < objects.length; j++) { write(objects[j], round + j); sum += read(objects[j]); }
+                }
+                for (var round = 0; round < 3000; round++) sum += read(objects[5]);
+                String(sum)""");
+    }
+
+    @Test
+    public void testAnotherRealmDoesNotRecord() {
+        // The realm that records first owns the cache: another realm finds nothing it can use, and records nothing.
+        JSPropertyKey key = JSPropertyKey.fromString("value");
+        JSPropertyCache readCache = new JSPropertyCache(key, JSPropertyCache.Operation.GET);
+        JSPropertyCache writeCache = new JSPropertyCache(key, JSPropertyCache.Operation.PUT);
+        JSPropertyCache defineCache = new JSPropertyCache(key, JSPropertyCache.Operation.DEFINE);
+        JSObject own = (JSObject) context.eval("({ value: 1 })");
+        assertThat(readCache.recordGet(context, own).toJavaObject()).isEqualTo(1.0);
+        assertThat(writeCache.recordPut(context, own, JSNumber.of(2))).isTrue();
+        assertThat(defineCache.define(context, context.createJSObject(), JSNumber.of(3))).isTrue();
+        try (JSRuntime otherRuntime = new JSRuntime(); JSContext other = otherRuntime.createContext()) {
+            JSObject foreign = (JSObject) other.eval("({ value: 'other' })");
+            assertThat(readCache.get(other, foreign)).isNull();
+            assertThat(readCache.recordGet(other, foreign)).isNull();
+            assertThat(writeCache.put(foreign, JSNumber.of(4))).isFalse();
+            assertThat(writeCache.recordPut(other, foreign, JSNumber.of(4))).isFalse();
+            assertThat(defineCache.define(other, other.createJSObject(), JSNumber.of(5))).isFalse();
+            assertThat(foreign.get(key).toJavaObject()).isEqualTo("other");
+        }
+        assertThat(readCache.get(context, own).toJavaObject()).isEqualTo(2.0);
+    }
+
+    @Test
+    public void testAssignmentCacheFollowsPrototypeChanges() {
+        assertStringWithJavet("""
+                (() => {
+                  const base = {};
+                  const make = () => Object.create(base);
+                  const assign = (o, v) => { o.value = v; return o; };
+                  const before = assign(make(), 1).value;
+                  Object.defineProperty(base, 'value', { set(v) { this.seen = v; }, configurable: true });
+                  const viaSetter = assign(make(), 2);
+                  delete base.value;
+                  Object.defineProperty(base, 'value', { value: 0, writable: false, configurable: true });
+                  let readOnly;
+                  try {
+                    readOnly = String(assign(make(), 3).value);
+                  } catch (e) {
+                    readOnly = e.name;
+                  }
+                  return [before, viaSetter.seen, Object.hasOwn(viaSetter, 'value'), readOnly].join();
+                })()""", """
+                (() => {
+                  const assign = (o, v) => { o.x = v; return o; };
+                  const frozen = Object.freeze({ x: 1 });
+                  const sealed = Object.preventExtensions({});
+                  const results = [assign({ x: 0 }, 5).x];
+                  for (const target of [frozen, sealed]) {
+                    try {
+                      results.push(String(assign(target, 9).x));
+                    } catch (e) {
+                      results.push(e.name);
+                    }
+                  }
+                  return results.join();
+                })()""");
+    }
+
+    @Test
+    public void testCacheDoesNotKeepAPrototypeAlive() throws InterruptedException {
+        // The read recorded the prototype it inherited the property from; once nothing else refers to it, it goes.
+        context.eval("function readTag(o) { return o.tag; }");
+        JSObject prototype = (JSObject) context.eval("({ tag: 'inherited' })");
+        WeakReference<JSObject> reference = new WeakReference<>(prototype);
+        context.getGlobalObject().set("temporaryPrototype", prototype);
+        assertThat(context.eval("readTag(Object.create(temporaryPrototype))").toJavaObject()).isEqualTo("inherited");
+        context.eval("delete globalThis.temporaryPrototype");
+        prototype = null;
+        // A call as deep as the one the prototype was an argument of, which reuses the operand stack slots it held.
+        assertThat(context.eval("readTag({ tag: 'own' }, 0, 0, 0)").toJavaObject()).isEqualTo("own");
+        assertThat(ReclamationCheck.isReclaimed(reference)).as("the cache kept the prototype alive").isTrue();
+        // The entry whose prototype went matches nothing, and the read records the new chain.
+        assertThat(context.eval("readTag(Object.create({ tag: 'again' }))").toJavaObject()).isEqualTo("again");
+    }
+
+    @Test
+    public void testCacheServesOnlyItsOperation() {
+        // What a read recorded proves only that the property can be read: a cache for reads never assigns it.
+        JSObject fixed = (JSObject) context.eval("Object.defineProperty({}, 'value', { value: 1, enumerable: true })");
+        JSPropertyKey key = JSPropertyKey.fromString("value");
+        JSPropertyCache readCache = new JSPropertyCache(key, JSPropertyCache.Operation.GET);
+        assertThat(readCache.recordGet(context, fixed).toJavaObject()).isEqualTo(1.0);
+        assertThat(readCache.get(context, fixed).toJavaObject()).isEqualTo(1.0);
+        assertThat(readCache.put(fixed, JSNumber.of(2))).isFalse();
+        assertThat(readCache.recordPut(context, fixed, JSNumber.of(2))).isFalse();
+        assertThat(readCache.define(context, context.createJSObject(), JSNumber.of(2))).isFalse();
+        assertThat(fixed.get(key).toJavaObject()).isEqualTo(1.0);
+
+        JSObject open = (JSObject) context.eval("({ value: 1 })");
+        JSPropertyCache writeCache = new JSPropertyCache(key, JSPropertyCache.Operation.PUT);
+        assertThat(writeCache.recordPut(context, open, JSNumber.of(2))).isTrue();
+        assertThat(writeCache.put(open, JSNumber.of(3))).isTrue();
+        assertThat(writeCache.get(context, open)).isNull();
+        assertThat(writeCache.recordGet(context, open)).isNull();
+        assertThat(open.get(key).toJavaObject()).isEqualTo(3.0);
+
+        JSPropertyCache defineCache = new JSPropertyCache(key, JSPropertyCache.Operation.DEFINE);
+        assertThat(defineCache.define(context, context.createJSObject(), JSNumber.of(4))).isTrue();
+        assertThat(defineCache.put(open, JSNumber.of(4))).isFalse();
+        assertThat(defineCache.get(context, open)).isNull();
+    }
+
+    @Test
+    public void testDefinitionOnObjectsTheCacheLeavesAlone() {
+        // A class field is defined on whatever the constructor returns: an array, or an object that stopped growing.
+        assertStringWithJavet("""
+                (() => {
+                  class Fielded extends Array { tag = 'field'; }
+                  const list = new Fielded();
+                  class Closed {
+                    constructor() { return Object.preventExtensions({}); }
+                  }
+                  class Late extends Closed { tag = 'late'; }
+                  let late;
+                  try {
+                    new Late();
+                    late = 'defined';
+                  } catch (e) {
+                    late = e.name;
+                  }
+                  return list.tag + ' ' + Array.isArray(list) + ' ' + late;
+                })()""", """
+                (() => {
+                  const make = (v) => ({ a: v, b: v + 1, a2: v + 2 });
+                  const objects = [make(1), make(2), { ...make(3), a: 9 }];
+                  return objects.map((o) => Object.keys(o).join('') + o.a).join(' ');
+                })()""");
+    }
+
+    @Test
+    public void testMissesAtOneInstructionDoNotDisableAnother() {
+        // Two reads of one name share its cache. The first meets only getters, whose misses use up the cache's budget
+        // before the second runs at all; the second, which meets plain objects, is cached all the same: past the
+        // budget the cache still tries one lookup in so many, and one that records starts the count again.
+        context.eval("""
+                function read(withGetter, plain) {
+                  return withGetter !== null ? withGetter.value : plain.value;
+                }
+                for (let i = 0; i < 40; i++) {
+                  read({ get value() { return 1; } }, null);
+                }
+                for (let i = 0; i < 200; i++) {
+                  read(null, { value: 2 });
+                }""");
+        Bytecode bytecode = ((JSBytecodeFunction) context.eval("read")).getBytecode();
+        JSPropertyCache cache = bytecode.getGetFieldCache(Arrays.asList(bytecode.getAtoms()).indexOf("value"));
+        JSObject plain = (JSObject) context.eval("({ value: 3 })");
+        assertThat(cache.get(context, plain).toJavaObject()).isEqualTo(3.0);
+    }
+
+    @Test
+    public void testReadCacheFollowsPrototypeChanges() {
+        assertIntegerWithJavet("""
+                (() => {
+                  function Base() {}
+                  Base.prototype.m = 1;
+                  const o = new Base();
+                  const read = (x) => x.m;
+                  const first = read(o);
+                  Base.prototype.n = 2;
+                  const second = read(o);
+                  Base.prototype.m = 10;
+                  const third = read(o);
+                  Object.setPrototypeOf(o, { m: 100 });
+                  return first + second + third + read(o);
+                })()""");
+        assertStringWithJavet("""
+                (() => {
+                  const read = (x) => x.describe();
+                  String.prototype.describe = function () { return 'string ' + this.length; };
+                  Number.prototype.describe = function () { return 'number ' + this; };
+                  Boolean.prototype.describe = function () { return 'boolean ' + this; };
+                  const results = ['abc', 42, true].map(read);
+                  delete String.prototype.describe;
+                  delete Number.prototype.describe;
+                  delete Boolean.prototype.describe;
+                  return results.join();
+                })()""", """
+                (() => {
+                  const read = (x) => x.value;
+                  const proxy = new Proxy({}, { get: () => 'trap' });
+                  const getter = { get value() { return 'getter'; } };
+                  const results = [];
+                  for (let i = 0; i < 20; i++) {
+                    results.push(read(i % 2 ? proxy : getter));
+                  }
+                  results.push(read({ value: 'plain' }));
+                  return results.slice(-3).join();
+                })()""");
+    }
+}

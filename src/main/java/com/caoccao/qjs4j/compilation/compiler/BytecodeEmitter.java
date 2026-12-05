@@ -16,15 +16,16 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.utils.ByteArrayAccess;
-import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.DirectEvalScope;
 import com.caoccao.qjs4j.vm.Opcode;
 
+import java.io.ByteArrayOutputStream;
 import java.util.*;
 
 /**
@@ -44,10 +45,10 @@ public final class BytecodeEmitter {
     /**
      * Growable code buffer, written and patched in place.
      * <p>
-     * This used to be a {@link java.io.ByteArrayOutputStream}, which offers no way to overwrite an already-written
-     * byte: every {@link #patchJump(int, int)} and {@link #markCatchAsFinally(int)} had to copy the whole buffer out,
-     * edit it, reset the stream and copy it back. Compiling a function with <em>J</em> jumps over <em>N</em> bytes of
-     * code cost O(J&middot;N) in raw array copying, and every {@code if}, loop, {@code &&}, {@code ||}, {@code ?:},
+     * Not a {@link ByteArrayOutputStream}, which offers no way to overwrite an already-written byte: every
+     * {@link #patchJump(int, int)} and {@link #markCatchAsFinally(int)} would have to copy the whole buffer out, edit
+     * it, reset the stream and copy it back. Compiling a function with <em>J</em> jumps over <em>N</em> bytes of code
+     * would cost O(J&middot;N) in raw array copying, and every {@code if}, loop, {@code &&}, {@code ||}, {@code ?:},
      * {@code try} and {@code switch} emits at least one patch.
      */
     private byte[] code;
@@ -358,9 +359,9 @@ public final class BytecodeEmitter {
     /**
      * Record the source position of the instructions emitted from here on, for stack traces.
      * <p>
-     * Stack traces used to give every frame line 1, because nothing mapped a program counter back to the source. A
-     * position recorded at the current offset replaces one already recorded there, and one equal to the position in
-     * effect is not recorded again, so the table stays as small as the code allows.
+     * The recorded positions are what map a program counter back to the source; without them every frame of a stack
+     * trace would report line 1. A position recorded at the current offset replaces one already recorded there, and one
+     * equal to the position in effect is not recorded again, so the table stays as small as the code allows.
      *
      * @param location
      *            the source position, or null to keep the one in effect
@@ -402,20 +403,20 @@ public final class BytecodeEmitter {
     }
 
     /**
-     * Emit an unsigned 16-bit value (big-endian).
+     * Emit an unsigned 16-bit value (little-endian, see {@link ByteArrayAccess}).
      */
     public void emitU16(int value) {
         ensureCodeCapacity(2);
-        ByteArrayAccess.writeBig16(code, codeSize, value);
+        ByteArrayAccess.write16(code, codeSize, value);
         codeSize += 2;
     }
 
     /**
-     * Emit an unsigned 32-bit value (big-endian).
+     * Emit a 32-bit value (little-endian, see {@link ByteArrayAccess}).
      */
     public void emitU32(int value) {
         ensureCodeCapacity(4);
-        ByteArrayAccess.writeBig32(code, codeSize, value);
+        ByteArrayAccess.write32(code, codeSize, value);
         codeSize += 4;
     }
 
@@ -473,20 +474,20 @@ public final class BytecodeEmitter {
     }
 
     /**
-     * Mark a previously patched CATCH jump offset as a finally handler by setting bit 31 of the I32 offset. The VM uses
+     * Mark an already patched CATCH jump offset as a finally handler by setting bit 31 of the I32 offset. The VM uses
      * this flag to distinguish try-catch from try-finally handlers during generator return unwinding.
      */
     public void markCatchAsFinally(int offset) {
-        code[offset] |= (byte) 0x80;
+        ByteArrayAccess.write32(code, offset, ByteArrayAccess.read32(code, offset) | Integer.MIN_VALUE);
     }
 
     /**
-     * Patch a previously emitted jump instruction with the target offset.
+     * Patch an already emitted jump instruction with the target offset.
      */
     public void patchJump(int offset, int target) {
         int jumpDistance = target - (offset + 4);
 
-        ByteArrayAccess.writeBig32(code, offset, jumpDistance);
+        ByteArrayAccess.write32(code, offset, jumpDistance);
     }
 
     void patchJumps(Iterable<Integer> offsets, int target) {

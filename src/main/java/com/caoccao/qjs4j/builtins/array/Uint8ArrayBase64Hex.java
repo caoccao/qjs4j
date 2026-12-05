@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSUint8Array;
 import com.caoccao.qjs4j.utils.AsciiHex;
 
 import java.util.Arrays;
@@ -92,8 +91,8 @@ public final class Uint8ArrayBase64Hex {
             return context.throwSyntaxError(result.error);
         }
         JSObject counts = context.createJSObject();
-        counts.set(PropertyKey.fromString("read"), JSNumber.of(result.read));
-        counts.set(PropertyKey.fromString("written"), JSNumber.of(result.bytes.length));
+        counts.set(JSPropertyKey.fromString("read"), JSNumber.of(result.read));
+        counts.set(JSPropertyKey.fromString("written"), JSNumber.of(result.bytes.length));
         return counts;
     }
 
@@ -327,7 +326,7 @@ public final class Uint8ArrayBase64Hex {
         if (context.hasPendingException() || optionsObj == null) {
             return false;
         }
-        JSValue omitPaddingValue = optionsObj.get(PropertyKey.fromString("omitPadding"));
+        JSValue omitPaddingValue = optionsObj.get(JSPropertyKey.fromString("omitPadding"));
         if (context.hasPendingException()) {
             return false;
         }
@@ -343,7 +342,7 @@ public final class Uint8ArrayBase64Hex {
         if (context.hasPendingException() || optionsObj == null) {
             return null;
         }
-        JSValue raw = optionsObj.get(PropertyKey.fromString(key));
+        JSValue raw = optionsObj.get(JSPropertyKey.fromString(key));
         if (context.hasPendingException()) {
             return null;
         }

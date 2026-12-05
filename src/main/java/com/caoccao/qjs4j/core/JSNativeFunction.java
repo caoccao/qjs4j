@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -55,7 +54,7 @@ public final class JSNativeFunction extends JSFunction {
 
         // Native functions have a prototype property only if they are constructors
         if (isConstructor) {
-            initializeConstructorPrototype(PropertyDescriptor.DataState.ConfigurableWritable);
+            initializeConstructorPrototype(JSPropertyDescriptor.DataState.ConfigurableWritable);
         }
     }
 
@@ -84,6 +83,11 @@ public final class JSNativeFunction extends JSFunction {
         return name;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Whether a function this one calls sees its caller through it, for the legacy {@code caller} accessor: true for
      * the built-ins that only forward a call, {@code Function.prototype.call} and {@code apply}, {@code Reflect.apply}
@@ -100,7 +104,7 @@ public final class JSNativeFunction extends JSFunction {
         return isConstructor;
     }
 
-    void markCallerTransparent() {
+    public void markCallerTransparent() {
         callerTransparent = true;
     }
 
@@ -153,8 +157,8 @@ public final class JSNativeFunction extends JSFunction {
         }
     }
 
-    static JSValue callInRealm(JSContext context, JSContext callbackContext, JSNativeCallback callback, JSValue thisArg,
-            JSValue[] args) {
+    public static JSValue callInRealm(JSContext context, JSContext callbackContext, JSNativeCallback callback,
+            JSValue thisArg, JSValue[] args) {
         context.getVirtualMachine().checkExecutionInterrupt();
         if (callbackContext != context && callbackContext != null) {
             return callInOtherRealm(context, callbackContext, callback, thisArg, args);

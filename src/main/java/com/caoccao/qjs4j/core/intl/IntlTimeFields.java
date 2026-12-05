@@ -16,26 +16,25 @@
 
 package com.caoccao.qjs4j.core.intl;
 
-import com.caoccao.qjs4j.core.PropertyKey;
-
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 
 /** The time component widths of an Intl.DateTimeFormat. */
-record IntlTimeFields(String dayPeriod, String hour, String minute, String second) {
+public record IntlTimeFields(String dayPeriod, String hour, String minute, String second) {
 
     static IntlTimeFields read(JSContext context, JSObject options) {
-        return new IntlTimeFields(IntlFormatOptions.readTextWidth(context, options, PropertyKey.DAY_PERIOD),
-                IntlFormatOptions.readNumericWidth(context, options, PropertyKey.HOUR),
-                IntlFormatOptions.readNumericWidth(context, options, PropertyKey.MINUTE),
-                IntlFormatOptions.readNumericWidth(context, options, PropertyKey.SECOND));
+        return new IntlTimeFields(IntlFormatOptions.readTextWidth(context, options, JSPropertyKey.DAY_PERIOD),
+                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.HOUR),
+                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.MINUTE),
+                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.SECOND));
     }
 
-    boolean specified() {
+    public boolean specified() {
         return dayPeriod != null || hour != null || minute != null || second != null;
     }
 
-    void defineOptions(JSObject options) {
+    public void defineOptions(JSObject options) {
         IntlBuiltins.defineStringOption(options, "dayPeriod", dayPeriod);
         IntlBuiltins.defineStringOption(options, "hour", hour);
         IntlBuiltins.defineStringOption(options, "minute", minute);

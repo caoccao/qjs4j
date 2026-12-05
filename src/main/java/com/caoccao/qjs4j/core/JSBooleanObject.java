@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.boxed.JSPrimitiveObject;
+
 /**
  * Represents a JavaScript Boolean object (wrapper) as opposed to a boolean primitive.
  * <p>
@@ -72,6 +74,11 @@ public final class JSBooleanObject extends JSPrimitiveObject<JSBoolean> {
      */
     public JSBoolean getValue() {
         return value;
+    }
+
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
     }
 
     @Override

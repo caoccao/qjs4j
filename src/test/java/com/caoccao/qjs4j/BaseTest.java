@@ -17,23 +17,19 @@
 package com.caoccao.qjs4j;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.module.JSFileSystemModuleLoader;
-import com.caoccao.qjs4j.core.promise.IJSPromiseRejectCallback;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSException;
-
-import java.util.concurrent.CountDownLatch;
-
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import com.caoccao.qjs4j.exceptions.JSTerminationException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public abstract class BaseTest {
     protected JSContext context;
@@ -291,6 +287,28 @@ public abstract class BaseTest {
             arguments[i] = new JSNumber(values[i]);
         }
         return arguments;
+    }
+
+    protected static Object runOnSmallStack(Callable<Object> callable) throws Exception {
+        Object[] result = new Object[1];
+        Throwable[] failure = new Throwable[1];
+        Thread thread = new Thread(null, () -> {
+            try {
+                result[0] = callable.call();
+            } catch (Throwable e) {
+                failure[0] = e;
+            }
+        }, "small-stack", 256 * 1024);
+        thread.start();
+        thread.join();
+        if (failure[0] instanceof Error error) {
+            // A StackOverflowError, or a failed assertion.
+            throw error;
+        }
+        if (failure[0] != null) {
+            throw (Exception) failure[0];
+        }
+        return result[0];
     }
 
     protected static JSValue[] stringArgs(String... strings) {

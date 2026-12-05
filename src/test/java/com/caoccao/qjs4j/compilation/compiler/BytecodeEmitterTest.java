@@ -23,19 +23,17 @@ import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.vm.Bytecode;
 import com.caoccao.qjs4j.vm.Opcode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.nio.ByteBuffer;
-import org.junit.jupiter.api.Timeout;
+import java.nio.ByteOrder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * {@link BytecodeEmitter} writes and patches its code buffer in place.
- * <p>
- * It used to be backed by a {@code ByteArrayOutputStream}, which cannot overwrite a byte already written: every jump
- * patch copied the whole buffer out, edited it, reset the stream and copied it back, so compiling a function with
- * <em>J</em> jumps over <em>N</em> bytes cost O(J&middot;N). Atom emission separately did a linear pool scan per atom,
- * costing O(A&sup2;).
+ * {@link BytecodeEmitter} writes and patches its code buffer in place, so compiling a function with <em>J</em> jumps
+ * over <em>N</em> bytes costs O(J + N), and finds a repeated atom or constant without scanning its pool. Operands are
+ * little-endian.
  */
 public class BytecodeEmitterTest extends BaseTest {
 
@@ -59,8 +57,8 @@ public class BytecodeEmitterTest extends BaseTest {
         assertThat(emitter.getCodeSize()).isEqualTo(7);
 
         Bytecode bytecode = emitter.build(0);
-        assertThat(bytecode.getInstructions()).containsExactly((byte) 0x11, (byte) 0x22, (byte) 0x33, (byte) 0x44,
-                (byte) 0x55, (byte) 0x66, (byte) 0x77);
+        assertThat(bytecode.getInstructions()).containsExactly((byte) 0x11, (byte) 0x33, (byte) 0x22, (byte) 0x77,
+                (byte) 0x66, (byte) 0x55, (byte) 0x44);
     }
 
     @Test
@@ -128,8 +126,8 @@ public class BytecodeEmitterTest extends BaseTest {
         emitter.emitU32(0x01020304);
         emitter.emitU32(0x0A0B0C0D);
         emitter.markCatchAsFinally(4);
-        assertThat(emitter.getCode()).containsExactly((byte) 0x01, (byte) 0x02, (byte) 0x03, (byte) 0x04, (byte) 0x8A,
-                (byte) 0x0B, (byte) 0x0C, (byte) 0x0D);
+        assertThat(emitter.getCode()).containsExactly((byte) 0x04, (byte) 0x03, (byte) 0x02, (byte) 0x01, (byte) 0x0D,
+                (byte) 0x0C, (byte) 0x0B, (byte) 0x8A);
     }
 
     @Test
@@ -140,8 +138,8 @@ public class BytecodeEmitterTest extends BaseTest {
         int jumpPosition = emitter.emitJump(Opcode.GOTO);
         emitter.patchJump(jumpPosition, loopStart);
 
-        assertThat(ByteBuffer.wrap(emitter.getCode()).getInt(jumpPosition)).isEqualTo(loopStart - (jumpPosition + 4))
-                .isNegative();
+        assertThat(ByteBuffer.wrap(emitter.getCode()).order(ByteOrder.LITTLE_ENDIAN).getInt(jumpPosition))
+                .isEqualTo(loopStart - (jumpPosition + 4)).isNegative();
     }
 
     @Test
@@ -156,7 +154,8 @@ public class BytecodeEmitterTest extends BaseTest {
 
         assertThat(emitter.getCodeSize()).as("patching must not change the code size").isEqualTo(sizeBeforePatch);
         byte[] code = emitter.getCode();
-        assertThat(ByteBuffer.wrap(code).getInt(jumpPosition)).isEqualTo(sizeBeforePatch - (jumpPosition + 4));
+        assertThat(ByteBuffer.wrap(code).order(ByteOrder.LITTLE_ENDIAN).getInt(jumpPosition))
+                .isEqualTo(sizeBeforePatch - (jumpPosition + 4));
         assertThat(code[0]).as("bytes before the patch are untouched").isEqualTo((byte) 0x01);
         assertThat(code[sizeBeforePatch - 1]).as("bytes after the patch are untouched").isEqualTo((byte) 0x02);
     }
@@ -168,8 +167,8 @@ public class BytecodeEmitterTest extends BaseTest {
         emitter.emitIntOperand(Opcode.CALL, 0xCAFE);
         emitter.emitIntOperand(Opcode.PUSH_I32, -2);
         assertThat(emitter.getCode()).containsExactly((byte) Opcode.SPECIAL_OBJECT.getCode(), (byte) 0xAB,
-                (byte) Opcode.CALL.getCode(), (byte) 0xCA, (byte) 0xFE, (byte) Opcode.PUSH_I32.getCode(), (byte) 0xFF,
-                (byte) 0xFF, (byte) 0xFF, (byte) 0xFE);
+                (byte) Opcode.CALL.getCode(), (byte) 0xFE, (byte) 0xCA, (byte) Opcode.PUSH_I32.getCode(), (byte) 0xFE,
+                (byte) 0xFF, (byte) 0xFF, (byte) 0xFF);
     }
 
     @Test

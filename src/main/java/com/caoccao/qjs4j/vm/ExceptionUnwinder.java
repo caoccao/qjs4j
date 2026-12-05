@@ -17,12 +17,13 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.value.JSCatchOffset;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.*;
+import com.caoccao.qjs4j.vm.VirtualMachine.PendingExceptionAction;
 
 import static com.caoccao.qjs4j.vm.VirtualMachine.GENERATOR_RETURN_SIGNAL;
-import com.caoccao.qjs4j.vm.VirtualMachine.PendingExceptionAction;
 
 /** Routes abrupt completions through iterator, catch and finally markers on the operand stack. */
 final class ExceptionUnwinder {
@@ -35,28 +36,13 @@ final class ExceptionUnwinder {
      * false (a generator's return completion), a close error is left in {@code pendingException} for the unwinder,
      * replacing the return completion.
      */
-    private static void autoCloseIterator(StackFrame execution, JSObject iterator, boolean throwing) {
-        VirtualMachine vm = execution.virtualMachine;
+    private static void autoCloseIterator(StackFrame frame, JSObject iterator, boolean throwing) {
+        VirtualMachine vm = frame.virtualMachine;
         JSContext context = vm.context;
-        try {
-            JSValue method = iterator.get(PropertyKey.RETURN);
-            if (captureCloseError(vm, throwing) || method.isNullOrUndefined()) {
-                return;
-            }
-            if (method instanceof JSFunction function) {
-                JSValue result = function.call(context, iterator);
-                if (!captureCloseError(vm, throwing) && !throwing && !(result instanceof JSObject)) {
-                    vm.pendingException = context.throwTypeError("iterator result is not an object");
-                }
-            } else if (!throwing) {
-                vm.pendingException = context.throwTypeError("iterator return is not a function");
-            }
-        } catch (JSVirtualMachineException error) {
-            captureCloseException(vm, throwing, error);
-        } catch (JSException | JSErrorException error) {
-            // A native return() that throws: the same completion rules as a script one.
-            context.setPendingException(context.takeRejectionReason(error));
-            captureCloseError(vm, throwing);
+        if (throwing) {
+            JSIteratorHelper.closeAfterThrow(context, iterator);
+        } else if (!JSIteratorHelper.close(context, iterator, JSIteratorHelper.CloseWording.STATEMENT)) {
+            vm.pendingException = context.takePendingException();
         }
     }
 
@@ -79,13 +65,13 @@ final class ExceptionUnwinder {
         }
     }
 
-    private static JSPromise closeAsyncIterator(StackFrame execution, JSObject iterator, JSValue completion) {
-        VirtualMachine vm = execution.virtualMachine;
+    private static JSPromise closeAsyncIterator(StackFrame frame, JSObject iterator, JSValue completion) {
+        VirtualMachine vm = frame.virtualMachine;
         JSContext context = vm.context;
         boolean throwing = completion != GENERATOR_RETURN_SIGNAL;
         JSValue closeResult;
         try {
-            JSValue method = iterator.get(PropertyKey.RETURN);
+            JSValue method = iterator.get(JSPropertyKey.RETURN);
             if (captureCloseError(vm, throwing)) {
                 return null;
             }
@@ -124,8 +110,8 @@ final class ExceptionUnwinder {
         return continuation;
     }
 
-    static PendingExceptionAction unwind(StackFrame executionContext) {
-        VirtualMachine vm = executionContext.virtualMachine;
+    static PendingExceptionAction unwind(StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
         if (vm.pendingException == null) {
             return PendingExceptionAction.NONE;
         }
@@ -135,7 +121,7 @@ final class ExceptionUnwinder {
         vm.context.clearPendingException();
 
         boolean foundHandler = false;
-        while (vm.valueStack.stackTop > executionContext.frameStackBase) {
+        while (vm.valueStack.stackTop > frame.frameStackBase) {
             JSStackValue stackValue = vm.valueStack.stack[--vm.valueStack.stackTop];
             if (stackValue instanceof JSCatchOffset catchOffset) {
                 if (catchOffset.isIteratorCloseMarker()) {
@@ -144,7 +130,7 @@ final class ExceptionUnwinder {
                     // [iter, next]. Pop next method, then close iterator.
                     boolean iteratorDone = vm.valueStack.stack[--vm.valueStack.stackTop] == IteratorOpcodes.ITERATOR_DONE;
                     int iterIdx = vm.valueStack.stackTop - 1;
-                    if (iterIdx >= executionContext.frameStackBase) {
+                    if (iterIdx >= frame.frameStackBase) {
                         JSValue iteratorValue = (JSValue) vm.valueStack.stack[iterIdx];
                         vm.valueStack.stackTop--; // pop iter
                         if (!iteratorDone) {
@@ -155,17 +141,17 @@ final class ExceptionUnwinder {
                             // ordinary exception the catch handlers below may take.
                             if (catchOffset.isAsyncIteratorCloseMarker() && vm.awaitSuspensionEnabled
                                     && vm.activeGeneratorState != null) {
-                                JSPromise continuation = closeAsyncIterator(executionContext, iteratorObj, exception);
+                                JSPromise continuation = closeAsyncIterator(frame, iteratorObj, exception);
                                 if (continuation != null) {
                                     vm.awaitSuspensionPromise = continuation;
-                                    executionContext.sp = vm.valueStack.stackTop;
-                                    vm.saveActiveGeneratorSuspendedExecutionState(executionContext, executionContext.pc,
-                                            vm.valueStack.stack, executionContext.sp, executionContext.frameStackBase);
-                                    vm.requestOpcodeReturnFromExecute(executionContext, JSUndefined.INSTANCE);
+                                    frame.sp = vm.valueStack.stackTop;
+                                    vm.saveActiveGeneratorSuspendedExecutionState(frame, frame.pc, vm.valueStack.stack,
+                                            frame.sp, frame.frameStackBase);
+                                    vm.requestOpcodeReturnFromExecute(frame, JSUndefined.INSTANCE);
                                     return PendingExceptionAction.RETURN;
                                 }
                             } else {
-                                autoCloseIterator(executionContext, iteratorObj, exception != GENERATOR_RETURN_SIGNAL);
+                                autoCloseIterator(frame, iteratorObj, exception != GENERATOR_RETURN_SIGNAL);
                             }
                             if (vm.pendingException != null) {
                                 exception = vm.pendingException;
@@ -182,26 +168,26 @@ final class ExceptionUnwinder {
                     continue;
                 }
                 vm.valueStack.pushStackValue(exception);
-                executionContext.pc = catchOffset.offset();
+                frame.pc = catchOffset.offset();
                 foundHandler = true;
                 vm.context.clearPendingException();
                 break;
             }
         }
-        executionContext.sp = vm.valueStack.stackTop;
+        frame.sp = vm.valueStack.stackTop;
 
         if (foundHandler) {
             return PendingExceptionAction.CONTINUE;
         }
 
         if (exception == GENERATOR_RETURN_SIGNAL) {
-            vm.finalizeExecuteReturn(executionContext);
+            vm.finalizeExecuteReturn(frame);
             vm.context.clearPendingException();
-            executionContext.returnValue = vm.generatorReturnValue;
+            frame.returnValue = vm.generatorReturnValue;
             return PendingExceptionAction.RETURN;
         }
 
-        vm.finalizeExecuteReturn(executionContext);
+        vm.finalizeExecuteReturn(frame);
         if (exception instanceof JSError jsError) {
             String vmMessage = jsError.getVmMessage();
             if (vmMessage != null && !vmMessage.isEmpty()) {
@@ -209,7 +195,7 @@ final class ExceptionUnwinder {
             }
             throw new JSVirtualMachineException(jsError);
         }
-        String exceptionMessage = executionContext.virtualMachine.safeExceptionToString(exception);
+        String exceptionMessage = frame.virtualMachine.safeExceptionToString(exception);
         throw new JSVirtualMachineException("Unhandled exception: " + exceptionMessage, exception);
     }
 }

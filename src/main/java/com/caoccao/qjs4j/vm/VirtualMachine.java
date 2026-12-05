@@ -17,12 +17,9 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.error.JSStackFrame;
+import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
@@ -58,6 +55,13 @@ public final class VirtualMachine {
      */
     static final int INTERRUPT_CHECK_INTERVAL = 0xFFFF;
     /**
+     * The furthest an execution deadline can be: half the range of {@link System#nanoTime()} differences, about 146
+     * years, so that the deadline reading cannot wrap past the readings before it.
+     */
+    static final long MAX_EXECUTION_DEADLINE_MILLIS = Long.MAX_VALUE / 2 / 1_000_000L;
+    /** The {@link #executionDeadlineNanoTime} of a VM without a deadline. */
+    static final long NO_EXECUTION_DEADLINE = Long.MIN_VALUE;
+    /**
      * Calls with at most this many arguments borrow {@link #smallArgsBuffer} instead of allocating an argument array.
      */
     static final int SMALL_ARGS_BUFFER_SIZE = 8;
@@ -67,8 +71,11 @@ public final class VirtualMachine {
     JSPromise awaitSuspensionPromise;
     final JSContext context;
     StackFrame currentFrame;
-    long executionDeadline; // 0 = no deadline
-    long executionDeadlineNanos; // 0 = no deadline
+    /**
+     * The {@link System#nanoTime()} reading at which {@link #checkExecutionInterrupt()} ends the evaluation, or
+     * {@link #NO_EXECUTION_DEADLINE}.
+     */
+    long executionDeadlineNanoTime = NO_EXECUTION_DEADLINE;
     JSValue[] forOfTempValues;
     int generatorResumeIndex;
     List<JSGeneratorState.ResumeRecord> generatorResumeRecords;
@@ -278,6 +285,17 @@ public final class VirtualMachine {
         }
     }
 
+    /**
+     * Take the error a store into an object left pending. A failed assignment in strict code raises its TypeError in
+     * the running realm, which is this VM's ({@link JSContext#getRunningContext()}), so it is taken from there as it
+     * is. An error an object of another realm raised from its own internals, such as an array's
+     * {@code RangeError: Invalid array length}, is pending in that realm; the engine creates such an error in the
+     * running realm, as V8 does, so it is created again here by name and message. No script error reaches the other
+     * realm's slot: a setter's or a trap's error is pending where the call left it, in the running realm.
+     *
+     * @param sourceContext
+     *            the realm of the object stored into
+     */
     void capturePendingExceptionFromContext(JSContext sourceContext) {
         if (sourceContext != null && sourceContext != context && sourceContext.hasPendingException()) {
             JSValue sourceException = sourceContext.takePendingException();
@@ -318,7 +336,8 @@ public final class VirtualMachine {
      *             when the deadline has passed or the host asked to interrupt
      */
     public void checkExecutionInterrupt() {
-        if (executionDeadline != 0 && System.nanoTime() >= executionDeadlineNanos) {
+        // nanoTime readings are compared by difference: they may be negative, and may wrap.
+        if (executionDeadlineNanoTime != NO_EXECUTION_DEADLINE && System.nanoTime() - executionDeadlineNanoTime >= 0) {
             throw new JSTerminationException("execution timeout");
         }
         if (context.getRuntime().shouldInterrupt()) {
@@ -441,25 +460,25 @@ public final class VirtualMachine {
             return;
         }
 
-        Set<PropertyKey> excludedKeys = null;
+        Set<JSPropertyKey> excludedKeys = null;
         if (excludeListValue instanceof JSArray excludeArray) {
             excludedKeys = new HashSet<>();
             for (int i = 0; i < excludeArray.getLength(); i++) {
-                excludedKeys.add(PropertyKey.fromValue(context, excludeArray.get(i)));
+                excludedKeys.add(JSPropertyKey.fromValue(context, excludeArray.get(i)));
             }
         } else if (excludeListValue instanceof JSObject excludeObject) {
             excludedKeys = new HashSet<>();
             Collections.addAll(excludedKeys, excludeObject.ownPropertyKeys());
         } else if (excludeListValue != null && !excludeListValue.isNullOrUndefined()) {
             excludedKeys = new HashSet<>();
-            excludedKeys.add(PropertyKey.fromValue(context, excludeListValue));
+            excludedKeys.add(JSPropertyKey.fromValue(context, excludeListValue));
         }
 
-        for (PropertyKey key : sourceObject.getOwnPropertyKeys()) {
+        for (JSPropertyKey key : sourceObject.getOwnPropertyKeys()) {
             if (isExcludedPropertyKey(excludedKeys, key)) {
                 continue;
             }
-            PropertyDescriptor descriptor = sourceObject.getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor descriptor = sourceObject.getOwnPropertyDescriptor(key);
             if (descriptor == null || !descriptor.isEnumerable()) {
                 continue;
             }
@@ -516,7 +535,7 @@ public final class VirtualMachine {
     JSObject createReferenceObject(Opcode makeRefOpcode, int refIndex, String atomName) {
         StackFrame capturedFrame = currentFrame;
         JSObject referenceObject = new JSObject(context);
-        PropertyKey key = PropertyKey.fromString(atomName);
+        JSPropertyKey key = JSPropertyKey.fromString(atomName);
 
         JSNativeFunction getter = new JSNativeFunction(context, "get " + atomName, 0,
                 (childContext, thisArg, args) -> readReferenceValue(capturedFrame, makeRefOpcode, refIndex), false);
@@ -527,7 +546,7 @@ public final class VirtualMachine {
         }, false);
 
         referenceObject.defineProperty(key,
-                PropertyDescriptor.accessorDescriptor(getter, setter, PropertyDescriptor.AccessorState.All));
+                JSPropertyDescriptor.accessorDescriptor(getter, setter, JSPropertyDescriptor.AccessorState.All));
         return referenceObject;
     }
 
@@ -624,8 +643,8 @@ public final class VirtualMachine {
         }
 
         // Template objects may contain nested constant objects (e.g. template.raw array).
-        for (PropertyKey key : object.getOwnPropertyKeys()) {
-            PropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
+        for (JSPropertyKey key : object.getOwnPropertyKeys()) {
+            JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
             if (descriptor == null || !descriptor.hasValue()) {
                 continue;
             }
@@ -820,7 +839,7 @@ public final class VirtualMachine {
     }
 
     /**
-     * Execute a generator function with state management. Resumes from saved state if generator was previously yielded.
+     * Execute a generator function with state management. Resumes from the saved state when the generator has yielded.
      */
     public JSValue executeGenerator(JSGeneratorState state) {
         JSBytecodeFunction function = state.getFunction();
@@ -906,7 +925,7 @@ public final class VirtualMachine {
         if (keyValue instanceof JSSymbol symbol) {
             return symbolName(symbol);
         }
-        PropertyKey key = PropertyKey.fromValue(context, keyValue);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, keyValue);
         if (key.isSymbol()) {
             return symbolName(key.asSymbol());
         }
@@ -956,7 +975,7 @@ public final class VirtualMachine {
         };
     }
 
-    private boolean isExcludedPropertyKey(Set<PropertyKey> excludedKeys, PropertyKey key) {
+    private boolean isExcludedPropertyKey(Set<JSPropertyKey> excludedKeys, JSPropertyKey key) {
         if (excludedKeys == null || excludedKeys.isEmpty()) {
             return false;
         }
@@ -967,10 +986,10 @@ public final class VirtualMachine {
         if (canonicalIndex < 0 || canonicalIndex > Integer.MAX_VALUE) {
             return false;
         }
-        if (excludedKeys.contains(PropertyKey.fromIndex((int) canonicalIndex))) {
+        if (excludedKeys.contains(JSPropertyKey.fromIndex((int) canonicalIndex))) {
             return true;
         }
-        return excludedKeys.contains(PropertyKey.fromIndexString(canonicalIndex));
+        return excludedKeys.contains(JSPropertyKey.fromIndexString(canonicalIndex));
     }
 
     boolean isUninitialized(JSValue value) {
@@ -1006,7 +1025,7 @@ public final class VirtualMachine {
             return false;
         }
 
-        JSValue prototypeValue = constructorObject.get(PropertyKey.PROTOTYPE);
+        JSValue prototypeValue = constructorObject.get(JSPropertyKey.PROTOTYPE);
         if (context.hasPendingException()) {
             JSValue pendingException = context.getPendingException();
             if (pendingException instanceof JSError jsError) {
@@ -1015,8 +1034,8 @@ public final class VirtualMachine {
             throw new JSVirtualMachineException("instanceof check failed");
         }
         if (!(prototypeValue instanceof JSObject constructorPrototype)) {
-            throw new JSVirtualMachineException(
-                    context.throwTypeError("Function has non-object prototype in instanceof check"));
+            throw new JSVirtualMachineException(context.throwTypeError("Function has non-object prototype '"
+                    + JSCall.describeValue(prototypeValue) + "' in instanceof check"));
         }
 
         JSObject currentPrototype = object.getPrototype();
@@ -1230,11 +1249,11 @@ public final class VirtualMachine {
             return exception.toString();
         }
 
-        String message = ownDataPropertyAsString(exceptionObj, PropertyKey.MESSAGE);
+        String message = ownDataPropertyAsString(exceptionObj, JSPropertyKey.MESSAGE);
         if (message != null) {
             return message;
         }
-        String name = ownDataPropertyAsString(exceptionObj, PropertyKey.NAME);
+        String name = ownDataPropertyAsString(exceptionObj, JSPropertyKey.NAME);
         if (name != null) {
             return name;
         }
@@ -1263,17 +1282,21 @@ public final class VirtualMachine {
     }
 
     /**
-     * Set an execution deadline for the VM. After this time, the VM will throw an interrupt exception. Set to 0 to
-     * clear the deadline.
+     * Set an execution deadline for the VM: once it passes, {@link #checkExecutionInterrupt()} ends the evaluation with
+     * a {@link JSTerminationException}. The deadline is converted to a {@link System#nanoTime()} reading, so a change
+     * to the wall clock afterwards does not move it; a deadline more than {@link #MAX_EXECUTION_DEADLINE_MILLIS} away
+     * is that far away.
+     *
+     * @param deadlineMs
+     *            the deadline in {@link System#currentTimeMillis()} milliseconds, or 0 to clear it
      */
     public void setExecutionDeadline(long deadlineMs) {
-        this.executionDeadline = deadlineMs;
         if (deadlineMs == 0) {
-            this.executionDeadlineNanos = 0;
+            executionDeadlineNanoTime = NO_EXECUTION_DEADLINE;
         } else {
-            long nowMs = System.currentTimeMillis();
-            long remainingMs = Math.max(0, deadlineMs - nowMs);
-            this.executionDeadlineNanos = System.nanoTime() + remainingMs * 1_000_000L;
+            long remainingMs = Math.min(MAX_EXECUTION_DEADLINE_MILLIS,
+                    Math.max(0, deadlineMs - System.currentTimeMillis()));
+            executionDeadlineNanoTime = System.nanoTime() + remainingMs * 1_000_000L;
         }
         this.interruptCounter = INTERRUPT_CHECK_INTERVAL;
     }
@@ -1283,10 +1306,10 @@ public final class VirtualMachine {
             return;
         }
         if (objectValue instanceof JSNativeFunction) {
-            object.defineProperty(PropertyKey.NAME, nameValue, PropertyDescriptor.DataState.Configurable);
+            object.defineProperty(JSPropertyKey.NAME, nameValue, JSPropertyDescriptor.DataState.Configurable);
             return;
         }
-        PropertyDescriptor existingNameDescriptor = object.getOwnPropertyDescriptor(PropertyKey.NAME);
+        JSPropertyDescriptor existingNameDescriptor = object.getOwnPropertyDescriptor(JSPropertyKey.NAME);
         if (existingNameDescriptor != null) {
             // Match QuickJS js_object_has_name():
             // - accessor or non-data descriptors count as already named
@@ -1304,7 +1327,7 @@ public final class VirtualMachine {
                 return;
             }
         }
-        object.defineProperty(PropertyKey.NAME, nameValue, PropertyDescriptor.DataState.Configurable);
+        object.defineProperty(JSPropertyKey.NAME, nameValue, JSPropertyDescriptor.DataState.Configurable);
     }
 
     JSValue shiftBigInt(JSBigInt value, JSBigInt shiftCount, boolean leftShiftOperator) {
@@ -1339,7 +1362,7 @@ public final class VirtualMachine {
     }
 
     JSValue throwMixedBigIntTypeError() {
-        pendingException = context.throwTypeError("Cannot mix BigInt and other types");
+        pendingException = context.throwTypeError("Cannot mix BigInt and other types, use explicit conversions");
         return JSUndefined.INSTANCE;
     }
 
@@ -1350,8 +1373,8 @@ public final class VirtualMachine {
     /**
      * Raise the temporal-dead-zone ReferenceError, naming the variable when it is known.
      * <p>
-     * The message used to be {@code "variable is uninitialized"} — it named nothing, so a TDZ error in a large function
-     * gave the developer nothing to go on, even though the local variable names are in the bytecode. The wording now
+     * A message that names nothing, such as {@code "variable is uninitialized"}, would give the developer nothing to go
+     * on for a TDZ error in a large function, even though the local variable names are in the bytecode. The wording
      * matches V8's, which the engine is tested against.
      *
      * @param variableName
@@ -1393,7 +1416,7 @@ public final class VirtualMachine {
      * Convert a runtime value to an ECMAScript property key value (string or symbol).
      */
     JSValue toPropertyKeyValue(JSValue rawKey) {
-        PropertyKey key = PropertyKey.fromValue(context, rawKey);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, rawKey);
         if (key.isSymbol()) {
             return key.asSymbol();
         }
@@ -1506,9 +1529,9 @@ public final class VirtualMachine {
      * Read an own data property as a string without invoking any accessor or Proxy trap.
      * <p>
      * {@code getOwnPropertyDescriptor} is virtual, and {@link JSProxy} overrides it with the
-     * {@code getOwnPropertyDescriptor} trap, so this read used to re-enter guest code for a thrown Proxy — during
-     * exception unwinding, which is exactly what this path exists to avoid. {@code getOwnDataPropertyForDiagnostics} is
-     * {@code final} and reads physical storage only.
+     * {@code getOwnPropertyDescriptor} trap, so reading through it would re-enter guest code for a thrown Proxy —
+     * during exception unwinding, which is exactly what this path exists to avoid.
+     * {@code getOwnDataPropertyForDiagnostics} is {@code final} and reads physical storage only.
      *
      * @param object
      *            the object to read from
@@ -1517,7 +1540,7 @@ public final class VirtualMachine {
      * @return the property rendered as a string, or {@code null} when it is absent, is an accessor, or belongs to a
      *         Proxy
      */
-    private static String ownDataPropertyAsString(JSObject object, PropertyKey key) {
+    private static String ownDataPropertyAsString(JSObject object, JSPropertyKey key) {
         JSValue value = object.getOwnDataPropertyForDiagnostics(key);
         if (value instanceof JSString stringValue) {
             return stringValue.value();

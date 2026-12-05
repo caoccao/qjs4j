@@ -85,18 +85,14 @@ public record RegExpBytecode(byte[] instructions, int flags, int captureCount, i
      * Read a 16-bit unsigned value from bytecode (little-endian).
      */
     static int readU16(byte[] bc, int offset) {
-        return ByteArrayAccess.readLittle16(bc, offset);
+        return ByteArrayAccess.read16(bc, offset);
     }
 
     /**
      * Read a 32-bit unsigned value from bytecode (little-endian).
      */
     static int readU32(byte[] bc, int offset) {
-        return ByteArrayAccess.readLittle32(bc, offset);
-    }
-
-    public boolean hasNamedGroups() {
-        return (flags & FLAG_NAMED_GROUPS) != 0;
+        return ByteArrayAccess.read32(bc, offset);
     }
 
     public boolean hasUnicodeSets() {

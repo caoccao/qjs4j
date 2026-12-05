@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.test262.harness.HarnessLoader;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Paths;
+import java.util.HashSet;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,7 +38,7 @@ public class Test262ExecutorNegativeTest {
 
     private Test262TestCase negativeCase(String code, String phase, String type, String... extraFlags) {
         Test262TestCase testCase = new Test262TestCase(Paths.get("synthetic/negative.js"));
-        Set<String> flags = new java.util.HashSet<>(Set.of("raw"));
+        Set<String> flags = new HashSet<>(Set.of("raw"));
         flags.addAll(Set.of(extraFlags));
         testCase.setFlags(flags);
         testCase.setCode(code);

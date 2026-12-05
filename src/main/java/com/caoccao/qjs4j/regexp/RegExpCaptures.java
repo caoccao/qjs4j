@@ -26,9 +26,9 @@ final class RegExpCaptures {
      * Maximum number of capture groups in one pattern, counting group 0: V8's limit, 32,767 explicit groups. Capture
      * indices are encoded in two bytes.
      * <p>
-     * The limit was QuickJS's 255, set by its one-byte encoding, so a pattern with 255 groups that V8 compiles was a
-     * {@code SyntaxError}. A capture count no longer sets an unbounded cost: each saved backtrack state grows by two
-     * ints per capture, and the backtrack store is capped at 64 MB, past which a match is a {@code RangeError}.
+     * QuickJS's limit of 255, set by its one-byte encoding, would make a pattern with 255 groups that V8 compiles a
+     * {@code SyntaxError}. A large capture count does not set an unbounded cost: each saved backtrack state grows by
+     * two ints per capture, and the backtrack store is capped at 64 MB, past which a match is a {@code RangeError}.
      */
     private static final int CAPTURE_COUNT_MAX = 32_768;
     private int count = 1; // Capture zero is the entire match.

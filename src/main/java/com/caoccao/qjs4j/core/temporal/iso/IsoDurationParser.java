@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.core.temporal.iso;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 
 import static com.caoccao.qjs4j.core.temporal.TemporalConstants.*;
 import static com.caoccao.qjs4j.core.temporal.iso.IsoParsingState.*;

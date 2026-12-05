@@ -26,8 +26,14 @@ final class ForLoopCompiler {
     private ForLoopCompiler() {
     }
 
+    /**
+     * Give the next iteration fresh copies of the loop head's lexical bindings (CreatePerIterationEnvironment). Only a
+     * closure, or a direct eval that can create one, can keep an iteration's binding alive, so a loop that contains
+     * neither has nothing to copy, as QuickJS emits {@code close_loc} only for a captured variable.
+     */
     private static void closeIterationBindings(CompilerContext context, ForStatement loop) {
-        if (loop.getInit() instanceof VariableDeclaration declaration && declaration.getKind() != VariableKind.VAR) {
+        if (loop.getInit() instanceof VariableDeclaration declaration && declaration.getKind() != VariableKind.VAR
+                && loop.containsClosure()) {
             PatternCompiler.emitCloseLocForPattern(context, declaration);
         }
     }
@@ -113,13 +119,9 @@ final class ForLoopCompiler {
                 }
                 VariableDeclarationCompiler.compile(compilerContext, varDecl);
                 compilerContext.popState();
-            } else if (forStmt.getInit() instanceof Expression expr) {
-                compilerContext.compileExpression(expr);
-                compilerContext.emitter.emitOpcode(Opcode.DROP);
             } else if (forStmt.getInit() instanceof ExpressionStatement exprStmt) {
                 compilerContext.emitter.emitSourcePosition(exprStmt.getLocation());
-                compilerContext.compileExpression(exprStmt.getExpression());
-                compilerContext.emitter.emitOpcode(Opcode.DROP);
+                ExpressionCompiler.compileForEffect(compilerContext, exprStmt.getExpression());
             }
         }
 
@@ -142,8 +144,7 @@ final class ForLoopCompiler {
         int updateStart = compilerContext.emitter.currentOffset();
 
         if (forStmt.getUpdate() != null) {
-            compilerContext.compileExpression(forStmt.getUpdate());
-            compilerContext.emitter.emitOpcode(Opcode.DROP);
+            ExpressionCompiler.compileForEffect(compilerContext, forStmt.getUpdate());
         }
 
         compilerContext.emitter.emitGoto(loopStart);
@@ -176,7 +177,8 @@ final class ForLoopCompiler {
             PatternCompiler.compileForOfValueAssignment(compilerContext, pattern, !lexical);
         }
         StatementCompiler.compileNestedStatement(compilerContext, statement.getBody());
-        if (lexical) {
+        // Each iteration's binding is fresh; only a closure can keep the previous one alive.
+        if (lexical && statement.containsClosure()) {
             PatternCompiler.emitCloseLocForPattern(compilerContext, pattern);
         }
     }
@@ -404,6 +406,9 @@ final class ForLoopCompiler {
             emitter.emitOpcode(Opcode.FOR_IN_START);
         } else {
             emitter.emitSourcePosition(statement.getRight().getLocation());
+            if (!statement.isAsync()) {
+                emitter.emitCallDescription(CallPrinter.describeNotIterable(statement.getRight()));
+            }
             emitter.emitOpcode(statement.isAsync() ? Opcode.FOR_AWAIT_OF_START : Opcode.FOR_OF_START);
         }
     }

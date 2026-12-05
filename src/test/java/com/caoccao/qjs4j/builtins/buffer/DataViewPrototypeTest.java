@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
 import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.Test;
 

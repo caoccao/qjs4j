@@ -17,6 +17,10 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
+import com.caoccao.qjs4j.core.eval.JSEvalOverlayBinding;
+import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 
 /** Bytecode access to frame locals, arguments, captured variables, and named bindings. */
 final class BindingOpcodes {
@@ -30,11 +34,11 @@ final class BindingOpcodes {
         return stackFrame.removeDynamicVarBinding(variableName);
     }
 
-    private static StackFrame findDynamicVarBindingFrame(StackFrame executionContext, String variableName) {
-        if (variableName == null || executionContext == null) {
+    private static StackFrame findDynamicVarBindingFrame(StackFrame activeFrame, String variableName) {
+        if (variableName == null || activeFrame == null) {
             return null;
         }
-        StackFrame currentFrame = executionContext;
+        StackFrame currentFrame = activeFrame;
         if (currentFrame.hasDynamicVarBinding(variableName)) {
             return currentFrame;
         }
@@ -66,12 +70,12 @@ final class BindingOpcodes {
      * them there. A function eval code created looks its free names up here once that eval has returned, or while an
      * eval it is not in runs; any other function only while an eval runs.
      */
-    private static LexicalBinding findLexicalBinding(StackFrame executionContext, String variableName) {
-        JSBytecodeFunction function = (JSBytecodeFunction) executionContext.getFunction();
+    private static LexicalBinding findLexicalBinding(StackFrame activeFrame, String variableName) {
+        JSBytecodeFunction function = (JSBytecodeFunction) activeFrame.getFunction();
         if (!function.isEvalDynamicScopeLookupEnabled()) {
             return null;
         }
-        JSContext context = executionContext.virtualMachine.context;
+        JSContext context = activeFrame.virtualMachine.context;
         JSEvalEnvironment environment = function.getEvalEnvironment();
         if (environment == null
                 ? !context.hasEvalOverlayFrames() || context.hasEvalOverlayBinding(variableName)
@@ -139,8 +143,8 @@ final class BindingOpcodes {
      * answers {@code typeof x === 'undefined'}. The running frame and the caller of direct-eval code are both running
      * bytecode.
      */
-    private static VarRef findLexicalClosureVarRef(StackFrame executionContext, String variableName) {
-        StackFrame frame = executionContext;
+    private static VarRef findLexicalClosureVarRef(StackFrame activeFrame, String variableName) {
+        StackFrame frame = activeFrame;
         while (true) {
             JSBytecodeFunction function = (JSBytecodeFunction) frame.getFunction();
             VarRef[] closureVarRefs = function.getVarRefs();
@@ -162,156 +166,156 @@ final class BindingOpcodes {
     /**
      * {@code GET_ARG0}..{@code GET_ARG3} and {@code GET_ARG}, with the index and instruction size of each form fixed.
      */
-    static void getArgument(StackFrame executionContext, int argumentIndex, int instructionSize) {
-        executionContext.push(executionContext.virtualMachine.getArgumentValue(argumentIndex));
-        executionContext.pc += instructionSize;
+    static void getArgument(StackFrame frame, int argumentIndex, int instructionSize) {
+        frame.push(frame.virtualMachine.getArgumentValue(argumentIndex));
+        frame.pc += instructionSize;
     }
 
     /**
      * {@code GET_LOC0}..{@code GET_LOC3}: push a local whose index the opcode itself encodes. Each compact form has its
      * own handler, so none decodes an operand width at run time. Stack: -> value
      */
-    static void getLocal(StackFrame executionContext, int localIndex) {
-        executionContext.push(executionContext.locals[localIndex]);
-        executionContext.pc++;
+    static void getLocal(StackFrame frame, int localIndex) {
+        frame.push(frame.locals[localIndex]);
+        frame.pc++;
     }
 
-    static void handleCloseLoc(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int localIndex = executionContext.operandU16();
-        executionContext.closeLocal(localIndex);
-        executionContext.pc = pc + op.getSize();
+    static void handleCloseLoc(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int localIndex = frame.operandU16();
+        frame.closeLocal(localIndex);
+        frame.pc = pc + op.getSize();
     }
 
-    static void handleDeleteVar(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        String variableName = executionContext.bytecode.readAtom(pc + 1);
+    static void handleDeleteVar(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        String variableName = frame.bytecode.readAtom(pc + 1);
         boolean deleted;
-        JSContext context = executionContext.virtualMachine.context;
+        JSContext context = frame.virtualMachine.context;
         LexicalBinding lexicalBinding;
-        StackFrame dynamicBindingFrame = findDynamicVarBindingFrame(executionContext, variableName);
+        StackFrame dynamicBindingFrame = findDynamicVarBindingFrame(frame, variableName);
         if (dynamicBindingFrame != null) {
             deleted = deleteDynamicVarBinding(dynamicBindingFrame, variableName);
             if (deleted && context.hasEvalOverlayFrames() && context.hasEvalOverlayBinding(variableName)) {
                 JSObject globalObject = context.getGlobalObject();
-                PropertyKey variableKey = PropertyKey.fromString(variableName);
+                JSPropertyKey variableKey = JSPropertyKey.fromString(variableName);
                 globalObject.delete(variableKey);
-                executionContext.capturePendingException();
+                frame.capturePendingException();
             }
-        } else if ((lexicalBinding = findLexicalBinding(executionContext, variableName)) != null) {
+        } else if ((lexicalBinding = findLexicalBinding(frame, variableName)) != null) {
             // The bindings of enclosing functions are never deletable; a with statement's object's property may be.
             deleted = lexicalBinding.withObject() != null
-                    && lexicalBinding.withObject().delete(PropertyKey.fromString(variableName));
+                    && lexicalBinding.withObject().delete(JSPropertyKey.fromString(variableName));
         } else if (context.hasGlobalLexicalBinding(variableName)) {
             // Global lexical bindings are never deletable.
             deleted = false;
         } else {
-            deleted = context.getGlobalObject().delete(PropertyKey.fromString(variableName));
+            deleted = context.getGlobalObject().delete(JSPropertyKey.fromString(variableName));
         }
-        executionContext.push(JSBoolean.valueOf(deleted));
-        executionContext.pc = pc + op.getSize();
+        frame.push(JSBoolean.valueOf(deleted));
+        frame.pc = pc + op.getSize();
     }
 
-    static void handleGetArg(Opcode op, StackFrame executionContext) {
-        getArgument(executionContext, executionContext.operandU16(), 3);
+    static void handleGetArg(Opcode op, StackFrame frame) {
+        getArgument(frame, frame.operandU16(), 3);
     }
 
     /** {@code GET_LOC} with a 16-bit index. Stack: -> value */
-    static void handleGetLoc(Opcode op, StackFrame executionContext) {
-        executionContext.push(executionContext.locals[executionContext.operandU16()]);
-        executionContext.pc += 3;
+    static void handleGetLoc(Opcode op, StackFrame frame) {
+        frame.push(frame.locals[frame.operandU16()]);
+        frame.pc += 3;
     }
 
     /** {@code GET_LOC8} with an 8-bit index. Stack: -> value */
-    static void handleGetLoc8(Opcode op, StackFrame executionContext) {
-        executionContext.push(executionContext.locals[executionContext.operandU8()]);
-        executionContext.pc += 2;
+    static void handleGetLoc8(Opcode op, StackFrame frame) {
+        frame.push(frame.locals[frame.operandU8()]);
+        frame.pc += 2;
     }
 
-    static void handleGetLocCheck(Opcode op, StackFrame executionContext) {
-        int localIndex = executionContext.operandU16();
-        JSValue localValue = executionContext.getLocals()[localIndex];
-        if (executionContext.virtualMachine.isUninitialized(localValue)) {
-            executionContext.virtualMachine.throwVariableUninitializedReferenceError(
-                    VirtualMachine.localVariableName(executionContext, localIndex));
+    static void handleGetLocCheck(Opcode op, StackFrame frame) {
+        int localIndex = frame.operandU16();
+        JSValue localValue = frame.getLocals()[localIndex];
+        if (frame.virtualMachine.isUninitialized(localValue)) {
+            frame.virtualMachine
+                    .throwVariableUninitializedReferenceError(VirtualMachine.localVariableName(frame, localIndex));
         }
-        executionContext.push(localValue);
-        executionContext.advance(op);
+        frame.push(localValue);
+        frame.advance(op);
     }
 
     /** Stack: receiver property -> receiver property value. A getter can run, so the value is pushed after it. */
-    static void handleGetRefValue(Opcode op, StackFrame executionContext) {
-        JSValue property = executionContext.peek(0);
-        JSValue receiver = executionContext.peek(1);
-        executionContext.push(readReference(executionContext, receiver, property));
-        executionContext.advance(op);
+    static void handleGetRefValue(Opcode op, StackFrame frame) {
+        JSValue property = frame.peek(0);
+        JSValue receiver = frame.peek(1);
+        frame.push(readReference(frame, receiver, property));
+        frame.advance(op);
     }
 
-    static void handleGetVar(Opcode op, StackFrame executionContext) {
-        handleGetVar(op, executionContext, false);
+    static void handleGetVar(Opcode op, StackFrame frame) {
+        handleGetVar(op, frame, false);
     }
 
     /**
      * Stack: ... -> ..., value. Both opcodes resolve the same binding kinds; GET_VAR_UNDEF permits an absent name for
      * typeof, but still rejects an uninitialized lexical binding.
      */
-    private static void handleGetVar(Opcode op, StackFrame executionContext, boolean allowMissing) {
+    private static void handleGetVar(Opcode op, StackFrame frame, boolean allowMissing) {
         // The operand is always an atom; closure variables have their own opcodes (GET_VAR_REF*).
-        int atomIndex = executionContext.operandI32();
-        Bytecode bytecode = executionContext.bytecode;
-        JSValue value = readVariable(executionContext, bytecode.getAtom(atomIndex),
-                bytecode.getCachedPropertyKey(atomIndex), allowMissing);
-        executionContext.push(value);
-        executionContext.advance(op);
+        int atomIndex = frame.operandI32();
+        Bytecode bytecode = frame.bytecode;
+        JSValue value = readVariable(frame, bytecode.getAtom(atomIndex), bytecode.getCachedPropertyKey(atomIndex),
+                allowMissing);
+        frame.push(value);
+        frame.advance(op);
     }
 
-    static void handleGetVarRef(Opcode op, StackFrame executionContext) {
-        int varRefIndex = executionContext.indexOperand(op, Opcode.GET_VAR_REF0);
-        executionContext.push(readVarRefValue(executionContext, varRefIndex));
-        executionContext.advance(op);
+    static void handleGetVarRef(Opcode op, StackFrame frame) {
+        int varRefIndex = frame.indexOperand(op, Opcode.GET_VAR_REF0);
+        frame.push(readVarRefValue(frame, varRefIndex));
+        frame.advance(op);
     }
 
-    static void handleGetVarRefCheck(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int varRefIndex = executionContext.operandU16();
-        JSValue value = readVarRefValue(executionContext, varRefIndex);
-        if (executionContext.virtualMachine.isUninitialized(value)) {
-            executionContext.virtualMachine.throwVariableUninitializedReferenceError();
+    static void handleGetVarRefCheck(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int varRefIndex = frame.operandU16();
+        JSValue value = readVarRefValue(frame, varRefIndex);
+        if (frame.virtualMachine.isUninitialized(value)) {
+            frame.virtualMachine.throwVariableUninitializedReferenceError();
         }
-        executionContext.push(value);
-        executionContext.pc = pc + op.getSize();
+        frame.push(value);
+        frame.pc = pc + op.getSize();
     }
 
-    static void handleGetVarUndef(Opcode op, StackFrame executionContext) {
-        handleGetVar(op, executionContext, true);
+    static void handleGetVarUndef(Opcode op, StackFrame frame) {
+        handleGetVar(op, frame, true);
     }
 
-    static void handleMakeScopedRef(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int atomIndex = executionContext.operandI32();
-        int refIndex = executionContext.bytecode.readU16(pc + 5);
-        String atomName = executionContext.bytecode.getAtom(atomIndex);
-        JSObject referenceObject = executionContext.virtualMachine.createReferenceObject(op, refIndex, atomName);
-        executionContext.push(referenceObject);
-        executionContext.push(new JSString(atomName));
-        executionContext.pc = pc + op.getSize();
+    static void handleMakeScopedRef(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int atomIndex = frame.operandI32();
+        int refIndex = frame.bytecode.readU16(pc + 5);
+        String atomName = frame.bytecode.getAtom(atomIndex);
+        JSObject referenceObject = frame.virtualMachine.createReferenceObject(op, refIndex, atomName);
+        frame.push(referenceObject);
+        frame.push(new JSString(atomName));
+        frame.pc = pc + op.getSize();
     }
 
-    static void handleMakeVarRef(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        String atomName = executionContext.bytecode.readAtom(pc + 1);
-        JSContext context = executionContext.virtualMachine.context;
-        PropertyKey key = PropertyKey.fromString(atomName);
+    static void handleMakeVarRef(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        String atomName = frame.bytecode.readAtom(pc + 1);
+        JSContext context = frame.virtualMachine.context;
+        JSPropertyKey key = JSPropertyKey.fromString(atomName);
         JSValue baseObject;
-        JSModuleEnvironment moduleEnvironment = executionContext.getFunction().getModuleEnvironment();
-        JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(executionContext, atomName);
+        JSModuleEnvironment moduleEnvironment = frame.getFunction().getModuleEnvironment();
+        JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(frame, atomName);
         LexicalBinding lexicalBinding;
-        if (findDynamicVarBindingFrame(executionContext, atomName) != null) {
+        if (findDynamicVarBindingFrame(frame, atomName) != null) {
             baseObject = context.getGlobalObject();
         } else if (overlayBinding != null && (overlayBinding.isDisplaced() || context.getGlobalObject().has(key))) {
             // Inside the eval, a caller binding shadows an import of the same name, as it does for reads.
             baseObject = overlayBinding.referenceBase();
-        } else if ((lexicalBinding = findLexicalBinding(executionContext, atomName)) != null) {
+        } else if ((lexicalBinding = findLexicalBinding(frame, atomName)) != null) {
             // Reading and writing the reference find the binding again, as they do a dynamic one; a with statement's
             // object is the reference's base.
             baseObject = lexicalBinding.withObject() != null ? lexicalBinding.withObject() : context.getGlobalObject();
@@ -325,107 +329,106 @@ final class BindingOpcodes {
         } else {
             baseObject = JSUndefined.INSTANCE;
         }
-        executionContext.push(baseObject);
-        executionContext.push(new JSString(atomName));
-        executionContext.pc = pc + op.getSize();
+        frame.push(baseObject);
+        frame.push(new JSString(atomName));
+        frame.pc = pc + op.getSize();
     }
 
-    static void handlePutArg(Opcode op, StackFrame executionContext) {
-        int argumentIndex = executionContext.indexOperand(op, Opcode.PUT_ARG0);
-        JSValue argumentValue = executionContext.pop();
-        executionContext.virtualMachine.setArgumentValue(argumentIndex, argumentValue);
-        executionContext.advance(op);
+    static void handlePutArg(Opcode op, StackFrame frame) {
+        int argumentIndex = frame.indexOperand(op, Opcode.PUT_ARG0);
+        JSValue argumentValue = frame.pop();
+        frame.virtualMachine.setArgumentValue(argumentIndex, argumentValue);
+        frame.advance(op);
     }
 
     /** {@code PUT_LOC} with a 16-bit index. Stack: value -> */
-    static void handlePutLoc(Opcode op, StackFrame executionContext) {
-        executionContext.locals[executionContext.operandU16()] = executionContext.pop();
-        executionContext.pc += 3;
+    static void handlePutLoc(Opcode op, StackFrame frame) {
+        frame.locals[frame.operandU16()] = frame.pop();
+        frame.pc += 3;
     }
 
     /** {@code PUT_LOC8} with an 8-bit index. Stack: value -> */
-    static void handlePutLoc8(Opcode op, StackFrame executionContext) {
-        executionContext.locals[executionContext.operandU8()] = executionContext.pop();
-        executionContext.pc += 2;
+    static void handlePutLoc8(Opcode op, StackFrame frame) {
+        frame.locals[frame.operandU8()] = frame.pop();
+        frame.pc += 2;
     }
 
-    static void handlePutLocCheck(Opcode op, StackFrame executionContext) {
-        writeCheckedLocal(op, executionContext, true);
+    static void handlePutLocCheck(Opcode op, StackFrame frame) {
+        writeCheckedLocal(op, frame, true);
     }
 
-    static void handlePutLocCheckInit(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int localIndex = executionContext.operandU16();
-        JSValue[] localValues = executionContext.getLocals();
-        if (!executionContext.virtualMachine.isUninitialized(localValues[localIndex])) {
-            executionContext.raiseReferenceError("'this' can be initialized only once");
+    static void handlePutLocCheckInit(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int localIndex = frame.operandU16();
+        JSValue[] localValues = frame.getLocals();
+        if (!frame.virtualMachine.isUninitialized(localValues[localIndex])) {
+            frame.raiseReferenceError("'this' can be initialized only once");
             return;
         }
-        localValues[localIndex] = executionContext.pop();
-        executionContext.pc = pc + op.getSize();
+        localValues[localIndex] = frame.pop();
+        frame.pc = pc + op.getSize();
     }
 
-    static void handlePutRefValue(Opcode op, StackFrame executionContext) {
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    static void handlePutRefValue(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         JSValue setValue = (JSValue) stack[--sp];
         JSValue propertyValue = (JSValue) stack[--sp];
         JSValue objectValue = (JSValue) stack[--sp];
-        JSContext context = executionContext.virtualMachine.context;
-        PropertyKey key = PropertyKey.fromValue(executionContext.virtualMachine.context, propertyValue);
+        JSContext context = frame.virtualMachine.context;
+        JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, propertyValue);
         String variableName = key != null && key.isString() ? key.asString() : null;
 
         if (variableName != null && objectValue.isUndefined()) {
-            if (writeDynamicReference(executionContext, variableName, key, setValue)) {
-                executionContext.finishOpcode(op, sp);
+            if (writeDynamicReference(frame, variableName, key, setValue)) {
+                frame.finishOpcode(op, sp);
                 return;
             }
         }
 
         if (objectValue.isUndefined()) {
-            if (executionContext.virtualMachine.context.isStrictMode()) {
-                undefinedReference(executionContext.virtualMachine, key);
-                executionContext.finishOpcode(op, sp);
+            if (frame.virtualMachine.context.isStrictMode()) {
+                undefinedReference(frame.virtualMachine, key);
+                frame.finishOpcode(op, sp);
                 return;
             }
-            objectValue = executionContext.virtualMachine.context.getGlobalObject();
+            objectValue = frame.virtualMachine.context.getGlobalObject();
         }
 
-        JSObject targetObject = executionContext.virtualMachine.toObject(objectValue);
+        JSObject targetObject = frame.virtualMachine.toObject(objectValue);
         if (targetObject == null) {
-            executionContext.virtualMachine.pendingException = executionContext.virtualMachine.context
+            frame.virtualMachine.pendingException = frame.virtualMachine.context
                     .throwTypeError("value has no property");
-            executionContext.finishOpcode(op, sp);
+            frame.finishOpcode(op, sp);
             return;
         }
 
         if (targetObject == context.getGlobalObject() && variableName != null) {
-            if (writeDynamicReference(executionContext, variableName, key, setValue)) {
-                executionContext.finishOpcode(op, sp);
+            if (writeDynamicReference(frame, variableName, key, setValue)) {
+                frame.finishOpcode(op, sp);
                 return;
             }
             if (variableName != null && context.hasGlobalLexicalBinding(variableName)) {
                 if (!context.isGlobalLexicalBindingInitialized(variableName)) {
-                    executionContext.virtualMachine.pendingException = context
+                    frame.virtualMachine.pendingException = context
                             .throwReferenceError("Cannot access '" + variableName + "' before initialization");
-                    executionContext.finishOpcode(op, sp);
+                    frame.finishOpcode(op, sp);
                     return;
                 }
                 if (context.hasGlobalConstDeclaration(variableName)) {
-                    executionContext.virtualMachine.pendingException = context
-                            .throwTypeError("Assignment to constant variable.");
-                    executionContext.finishOpcode(op, sp);
+                    frame.virtualMachine.pendingException = context.throwTypeError("Assignment to constant variable.");
+                    frame.finishOpcode(op, sp);
                     return;
                 }
                 context.writeGlobalLexicalBinding(variableName, setValue);
-                executionContext.finishOpcode(op, sp);
+                frame.finishOpcode(op, sp);
                 return;
             }
         }
 
-        if (!targetObject.has(key) && executionContext.virtualMachine.context.isStrictMode()) {
-            undefinedReference(executionContext.virtualMachine, key);
-            executionContext.finishOpcode(op, sp);
+        if (!targetObject.has(key) && frame.virtualMachine.context.isStrictMode()) {
+            undefinedReference(frame.virtualMachine, key);
+            frame.finishOpcode(op, sp);
             return;
         }
 
@@ -436,85 +439,83 @@ final class BindingOpcodes {
         }
         try {
             if (targetObject instanceof JSProxy proxy) {
-                proxy.proxySet(executionContext.virtualMachine.context, key, setValue);
+                proxy.proxySet(frame.virtualMachine.context, key, setValue);
             } else {
                 targetObject.set(key, setValue);
             }
         } finally {
             context.setInBareVariableAssignment(false);
         }
-        executionContext.virtualMachine.capturePendingExceptionFromContext(targetObject.getContext());
-        executionContext.finishOpcode(op, sp);
+        frame.virtualMachine.capturePendingExceptionFromContext(targetObject.getContext());
+        frame.finishOpcode(op, sp);
     }
 
-    static void handlePutVar(Opcode op, StackFrame executionContext) {
+    static void handlePutVar(Opcode op, StackFrame frame) {
         // The operand is always an atom; closure variables have their own opcodes (PUT_VAR_REF*).
-        int pc = executionContext.pc;
-        int atomIndex = executionContext.operandI32();
-        String variableName = executionContext.bytecode.getAtom(atomIndex);
-        JSValue value = executionContext.pop();
-        JSContext context = executionContext.virtualMachine.context;
-        StackFrame dynamicBindingFrame = findDynamicVarBindingFrame(executionContext, variableName);
+        int pc = frame.pc;
+        int atomIndex = frame.operandI32();
+        String variableName = frame.bytecode.getAtom(atomIndex);
+        JSValue value = frame.pop();
+        JSContext context = frame.virtualMachine.context;
+        StackFrame dynamicBindingFrame = findDynamicVarBindingFrame(frame, variableName);
         if (dynamicBindingFrame != null) {
             dynamicBindingFrame.setDynamicVarBinding(variableName, value);
             if (context.hasEvalOverlayFrames() && context.hasEvalOverlayBinding(variableName)) {
                 JSObject globalObject = context.getGlobalObject();
-                PropertyKey variableKey = executionContext.bytecode.getCachedPropertyKey(atomIndex);
+                JSPropertyKey variableKey = frame.bytecode.getCachedPropertyKey(atomIndex);
                 globalObject.set(variableKey, value);
-                executionContext.capturePendingException();
+                frame.capturePendingException();
             }
-            executionContext.pc = pc + op.getSize();
+            frame.pc = pc + op.getSize();
             return;
         }
-        PropertyKey variableKey = executionContext.bytecode.getCachedPropertyKey(atomIndex);
+        JSPropertyKey variableKey = frame.bytecode.getCachedPropertyKey(atomIndex);
         JSObject globalObject = context.getGlobalObject();
-        JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(executionContext, variableName);
+        JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(frame, variableName);
         if (overlayBinding != null && (overlayBinding.isDisplaced() || globalObject.has(variableKey))) {
             // Inside the eval, the caller's binding comes before the module's imports, in the order reads resolve
             // them: a local that shadows an import takes the assignment instead of the import rejecting it.
             overlayBinding.set(value);
-            executionContext.capturePendingException();
-            executionContext.pc = pc + op.getSize();
+            frame.capturePendingException();
+            frame.pc = pc + op.getSize();
             return;
         }
-        LexicalBinding lexicalBinding = findLexicalBinding(executionContext, variableName);
+        LexicalBinding lexicalBinding = findLexicalBinding(frame, variableName);
         if (lexicalBinding != null) {
-            lexicalBinding.set(executionContext.virtualMachine, variableName, value);
-            executionContext.pc = pc + op.getSize();
+            lexicalBinding.set(frame.virtualMachine, variableName, value);
+            frame.pc = pc + op.getSize();
             return;
         }
-        JSModuleEnvironment moduleEnvironment = executionContext.getFunction().getModuleEnvironment();
+        JSModuleEnvironment moduleEnvironment = frame.getFunction().getModuleEnvironment();
         if (moduleEnvironment != null && moduleEnvironment.has(variableName)) {
-            executionContext.virtualMachine.pendingException = context
-                    .throwTypeError("Assignment to constant variable.");
-            executionContext.pc = pc + op.getSize();
+            frame.virtualMachine.pendingException = context.throwTypeError("Assignment to constant variable.");
+            frame.pc = pc + op.getSize();
             return;
         }
         JSValue lexicalValue = context.lookupGlobalLexicalBinding(variableName);
         if (lexicalValue != null) {
             if (!JSContext.isUninitializedGlobalLexicalBinding(lexicalValue)
                     && context.hasGlobalConstDeclaration(variableName)) {
-                executionContext.virtualMachine.pendingException = context
-                        .throwTypeError("Assignment to constant variable.");
-                executionContext.pc = pc + op.getSize();
+                frame.virtualMachine.pendingException = context.throwTypeError("Assignment to constant variable.");
+                frame.pc = pc + op.getSize();
                 return;
             }
             context.writeGlobalLexicalBinding(variableName, value);
-            executionContext.pc = pc + op.getSize();
+            frame.pc = pc + op.getSize();
             return;
         }
         if (context.consumeGlobalFunctionBindingInitialization(variableName)) {
-            PropertyDescriptor functionDescriptor = new PropertyDescriptor();
+            JSPropertyDescriptor functionDescriptor = new JSPropertyDescriptor();
             functionDescriptor.setValue(value);
-            PropertyDescriptor existingDescriptor = globalObject.getOwnPropertyDescriptor(variableKey);
+            JSPropertyDescriptor existingDescriptor = globalObject.getOwnPropertyDescriptor(variableKey);
             if (existingDescriptor == null || existingDescriptor.isConfigurable()) {
                 functionDescriptor.setWritable(true);
                 functionDescriptor.setEnumerable(true);
                 functionDescriptor.setConfigurable(context.isActiveGlobalFunctionBindingConfigurable());
             }
             globalObject.defineProperty(variableKey, functionDescriptor);
-            executionContext.capturePendingException();
-            executionContext.pc = pc + op.getSize();
+            frame.capturePendingException();
+            frame.pc = pc + op.getSize();
             return;
         }
         if (overlayBinding == null && context.hasEvalOverlayBinding(variableName)) {
@@ -522,13 +523,12 @@ final class BindingOpcodes {
             // run meanwhile initializes the global property beneath. A binding the code sees, even one eval code has
             // deleted, is not beneath: an Annex B function of the eval code makes it again.
             context.setGlobalHiddenByEvalOverlay(variableName, value);
-            executionContext.pc = pc + op.getSize();
+            frame.pc = pc + op.getSize();
             return;
         }
         if (context.isStrictMode() && !globalObject.has(variableKey)) {
-            executionContext.virtualMachine.pendingException = context
-                    .throwReferenceError(variableName + " is not defined");
-            executionContext.pc = pc + op.getSize();
+            frame.virtualMachine.pendingException = context.throwReferenceError(variableName + " is not defined");
+            frame.pc = pc + op.getSize();
             return;
         }
         // Set flag so import overlay setters can detect bare variable assignment
@@ -538,84 +538,84 @@ final class BindingOpcodes {
         } finally {
             context.setInBareVariableAssignment(false);
         }
-        executionContext.capturePendingException();
-        executionContext.pc = pc + op.getSize();
+        frame.capturePendingException();
+        frame.pc = pc + op.getSize();
     }
 
-    static void handlePutVarInit(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int varRefIndex = executionContext.operandU16();
-        JSValue value = executionContext.pop();
-        executionContext.setVarRef(varRefIndex, value);
-        executionContext.pc = pc + op.getSize();
+    static void handlePutVarInit(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int varRefIndex = frame.operandU16();
+        JSValue value = frame.pop();
+        frame.setVarRef(varRefIndex, value);
+        frame.pc = pc + op.getSize();
     }
 
-    static void handlePutVarRef(Opcode op, StackFrame executionContext) {
-        int varRefIndex = executionContext.indexOperand(op, Opcode.PUT_VAR_REF0);
-        JSValue value = executionContext.pop();
-        writeVarRefValue(executionContext, varRefIndex, value);
-        executionContext.advance(op);
+    static void handlePutVarRef(Opcode op, StackFrame frame) {
+        int varRefIndex = frame.indexOperand(op, Opcode.PUT_VAR_REF0);
+        JSValue value = frame.pop();
+        writeVarRefValue(frame, varRefIndex, value);
+        frame.advance(op);
     }
 
-    static void handlePutVarRefCheck(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int varRefIndex = executionContext.operandU16();
-        JSValue currentValue = readVarRefValue(executionContext, varRefIndex);
-        if (executionContext.virtualMachine.isUninitialized(currentValue)) {
-            executionContext.virtualMachine.throwVariableUninitializedReferenceError();
+    static void handlePutVarRefCheck(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int varRefIndex = frame.operandU16();
+        JSValue currentValue = readVarRefValue(frame, varRefIndex);
+        if (frame.virtualMachine.isUninitialized(currentValue)) {
+            frame.virtualMachine.throwVariableUninitializedReferenceError();
         }
-        writeVarRefValue(executionContext, varRefIndex, executionContext.pop());
-        executionContext.pc = pc + op.getSize();
+        writeVarRefValue(frame, varRefIndex, frame.pop());
+        frame.pc = pc + op.getSize();
     }
 
-    static void handlePutVarRefCheckInit(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int varRefIndex = executionContext.operandU16();
-        JSValue currentValue = readVarRefValue(executionContext, varRefIndex);
-        if (!executionContext.virtualMachine.isUninitialized(currentValue)) {
-            executionContext.raiseReferenceError("variable is already initialized");
+    static void handlePutVarRefCheckInit(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int varRefIndex = frame.operandU16();
+        JSValue currentValue = readVarRefValue(frame, varRefIndex);
+        if (!frame.virtualMachine.isUninitialized(currentValue)) {
+            frame.raiseReferenceError("variable is already initialized");
             return;
         }
-        writeVarRefValue(executionContext, varRefIndex, executionContext.pop());
-        executionContext.pc = pc + op.getSize();
+        writeVarRefValue(frame, varRefIndex, frame.pop());
+        frame.pc = pc + op.getSize();
     }
 
-    static void handleSetArg(Opcode op, StackFrame executionContext) {
-        int argumentIndex = executionContext.indexOperand(op, Opcode.SET_ARG0);
-        executionContext.virtualMachine.setArgumentValue(argumentIndex, executionContext.peek(0));
-        executionContext.advance(op);
+    static void handleSetArg(Opcode op, StackFrame frame) {
+        int argumentIndex = frame.indexOperand(op, Opcode.SET_ARG0);
+        frame.virtualMachine.setArgumentValue(argumentIndex, frame.peek(0));
+        frame.advance(op);
     }
 
     /** {@code SET_LOC} with a 16-bit index. Stack: value -> value */
-    static void handleSetLoc(Opcode op, StackFrame executionContext) {
-        executionContext.locals[executionContext.operandU16()] = executionContext.peek(0);
-        executionContext.pc += 3;
+    static void handleSetLoc(Opcode op, StackFrame frame) {
+        frame.locals[frame.operandU16()] = frame.peek(0);
+        frame.pc += 3;
     }
 
     /** {@code SET_LOC8} with an 8-bit index. Stack: value -> value */
-    static void handleSetLoc8(Opcode op, StackFrame executionContext) {
-        executionContext.locals[executionContext.operandU8()] = executionContext.peek(0);
-        executionContext.pc += 2;
+    static void handleSetLoc8(Opcode op, StackFrame frame) {
+        frame.locals[frame.operandU8()] = frame.peek(0);
+        frame.pc += 2;
     }
 
-    static void handleSetLocCheck(Opcode op, StackFrame executionContext) {
-        writeCheckedLocal(op, executionContext, false);
+    static void handleSetLocCheck(Opcode op, StackFrame frame) {
+        writeCheckedLocal(op, frame, false);
     }
 
-    static void handleSetLocUninitialized(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        int localIndex = executionContext.operandU16();
+    static void handleSetLocUninitialized(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int localIndex = frame.operandU16();
         // Entering the scope that declares this binding again — a loop body's next iteration — starts a new
         // binding; closures from the previous entry keep the old one.
-        executionContext.detachLocalVarRef(localIndex);
-        executionContext.getLocals()[localIndex] = VirtualMachine.UNINITIALIZED_MARKER;
-        executionContext.pc = pc + op.getSize();
+        frame.detachLocalVarRef(localIndex);
+        frame.getLocals()[localIndex] = VirtualMachine.UNINITIALIZED_MARKER;
+        frame.pc = pc + op.getSize();
     }
 
-    static void handleSetVarRef(Opcode op, StackFrame executionContext) {
-        int varRefIndex = executionContext.indexOperand(op, Opcode.SET_VAR_REF0);
-        executionContext.setVarRef(varRefIndex, executionContext.peek(0));
-        executionContext.advance(op);
+    static void handleSetVarRef(Opcode op, StackFrame frame) {
+        int varRefIndex = frame.indexOperand(op, Opcode.SET_VAR_REF0);
+        frame.setVarRef(varRefIndex, frame.peek(0));
+        frame.advance(op);
     }
 
     /**
@@ -623,11 +623,11 @@ final class BindingOpcodes {
      * block it (ES2024 Object Environment Records, HasBinding).
      */
     private static boolean hasWithBinding(JSObject withObject, String name) {
-        PropertyKey key = PropertyKey.fromString(name);
+        JSPropertyKey key = JSPropertyKey.fromString(name);
         if (!withObject.has(key)) {
             return false;
         }
-        return !(withObject.get(PropertyKey.fromSymbol(JSSymbol.UNSCOPABLES)) instanceof JSObject unscopables
+        return !(withObject.get(JSPropertyKey.fromSymbol(JSSymbol.UNSCOPABLES)) instanceof JSObject unscopables
                 && JSTypeChecking.isTruthy(unscopables.get(key)));
     }
 
@@ -657,21 +657,21 @@ final class BindingOpcodes {
     }
 
     /** {@code PUT_LOC0}..{@code PUT_LOC3}. Stack: value -> */
-    static void putLocal(StackFrame executionContext, int localIndex) {
-        executionContext.locals[localIndex] = executionContext.pop();
-        executionContext.pc++;
+    static void putLocal(StackFrame frame, int localIndex) {
+        frame.locals[localIndex] = frame.pop();
+        frame.pc++;
     }
 
-    private static JSValue readNamedBindingValue(StackFrame executionContext, String variableName, JSValue value) {
+    private static JSValue readNamedBindingValue(StackFrame frame, String variableName, JSValue value) {
         return value == VirtualMachine.UNINITIALIZED_MARKER
-                ? uninitializedReference(executionContext.virtualMachine, variableName)
+                ? uninitializedReference(frame.virtualMachine, variableName)
                 : value;
     }
 
-    private static JSValue readReference(StackFrame executionContext, JSValue receiver, JSValue property) {
-        VirtualMachine vm = executionContext.virtualMachine;
+    private static JSValue readReference(StackFrame activeFrame, JSValue receiver, JSValue property) {
+        VirtualMachine vm = activeFrame.virtualMachine;
         JSContext context = vm.context;
-        PropertyKey key = PropertyKey.fromValue(context, property);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, property);
         String name = key != null && key.isString() ? key.asString() : null;
         boolean unresolved = receiver.isUndefined();
         JSObject object = unresolved ? null : vm.toObject(receiver);
@@ -680,14 +680,14 @@ final class BindingOpcodes {
             return JSUndefined.INSTANCE;
         }
         if (name != null && (unresolved || object == context.getGlobalObject())) {
-            StackFrame frame = findDynamicVarBindingFrame(executionContext, name);
+            StackFrame frame = findDynamicVarBindingFrame(activeFrame, name);
             if (frame != null) {
                 JSValue value = frame.getDynamicVarBinding(name);
                 return value != null ? value : JSUndefined.INSTANCE;
             }
-            LexicalBinding lexicalBinding = findLexicalBinding(executionContext, name);
+            LexicalBinding lexicalBinding = findLexicalBinding(activeFrame, name);
             if (lexicalBinding != null) {
-                return readNamedBindingValue(executionContext, name, lexicalBinding.get(name));
+                return readNamedBindingValue(activeFrame, name, lexicalBinding.get(name));
             }
             JSValue lexicalValue = unresolved ? null : context.lookupGlobalLexicalBinding(name);
             if (lexicalValue != null) {
@@ -703,9 +703,9 @@ final class BindingOpcodes {
         return object.get(key);
     }
 
-    private static JSValue readVariable(StackFrame executionContext, String variableName, PropertyKey propertyKey,
+    private static JSValue readVariable(StackFrame frame, String variableName, JSPropertyKey propertyKey,
             boolean allowMissing) {
-        StackFrame dynamicBindingFrame = findDynamicVarBindingFrame(executionContext, variableName);
+        StackFrame dynamicBindingFrame = findDynamicVarBindingFrame(frame, variableName);
         if (dynamicBindingFrame != null) {
             JSValue variableValue = dynamicBindingFrame.getDynamicVarBinding(variableName);
             return variableValue != null ? variableValue : JSUndefined.INSTANCE;
@@ -716,36 +716,36 @@ final class BindingOpcodes {
         // outer binding beat a nearer one of the same name — a function expression named `n` nested
         // in the default initializer of another named `n` saw the outer function, not itself.
         // GET_VAR_UNDEF retains its closure-first lookup when that scan is enabled.
-        if (shouldScanClosureVarRefsForGetVar(executionContext)
-                && (allowMissing || !executionContext.virtualMachine.context.hasEvalOverlayBinding(variableName))) {
+        if (shouldScanClosureVarRefsForGetVar(frame)
+                && (allowMissing || !frame.virtualMachine.context.hasEvalOverlayBinding(variableName))) {
             // Check the closure VarRefs the running code can see lexically, so that eval() inside class
             // member functions can resolve the class inner name binding.
-            VarRef closureVarRef = findLexicalClosureVarRef(executionContext, variableName);
+            VarRef closureVarRef = findLexicalClosureVarRef(frame, variableName);
             if (closureVarRef != null) {
-                return readNamedBindingValue(executionContext, variableName, closureVarRef.get());
+                return readNamedBindingValue(frame, variableName, closureVarRef.get());
             }
         }
-        JSContext context = executionContext.virtualMachine.context;
+        JSContext context = frame.virtualMachine.context;
         JSObject globalObject = context.getGlobalObject();
-        JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(executionContext, variableName);
+        JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(frame, variableName);
         if (overlayBinding != null) {
             JSValue overlayValue = overlayBinding.get();
             if (overlayValue != null) {
-                return readNamedBindingValue(executionContext, variableName, overlayValue);
+                return readNamedBindingValue(frame, variableName, overlayValue);
             }
         }
-        LexicalBinding lexicalBinding = findLexicalBinding(executionContext, variableName);
+        LexicalBinding lexicalBinding = findLexicalBinding(frame, variableName);
         if (lexicalBinding != null) {
-            return readNamedBindingValue(executionContext, variableName, lexicalBinding.get(variableName));
+            return readNamedBindingValue(frame, variableName, lexicalBinding.get(variableName));
         }
-        JSModuleEnvironment moduleEnvironment = executionContext.getFunction().getModuleEnvironment();
+        JSModuleEnvironment moduleEnvironment = frame.getFunction().getModuleEnvironment();
         if (moduleEnvironment != null && moduleEnvironment.has(variableName)) {
             return moduleEnvironment.get(variableName);
         }
         JSValue lexicalValue = context.lookupGlobalLexicalBinding(variableName);
         if (lexicalValue != null) {
             return JSContext.isUninitializedGlobalLexicalBinding(lexicalValue)
-                    ? uninitializedReference(executionContext.virtualMachine, variableName)
+                    ? uninitializedReference(frame.virtualMachine, variableName)
                     : lexicalValue;
         }
         JSValue variableValue;
@@ -761,30 +761,29 @@ final class BindingOpcodes {
             variableValue = globalObject.get(propertyKey);
             hasProperty = !(variableValue instanceof JSUndefined) || globalObject.has(propertyKey);
         }
-        if (!hasProperty && !shouldScanClosureVarRefsForGetVar(executionContext)) {
-            VarRef closureVarRef = findLexicalClosureVarRef(executionContext, variableName);
+        if (!hasProperty && !shouldScanClosureVarRefsForGetVar(frame)) {
+            VarRef closureVarRef = findLexicalClosureVarRef(frame, variableName);
             if (closureVarRef != null) {
-                return readNamedBindingValue(executionContext, variableName, closureVarRef.get());
+                return readNamedBindingValue(frame, variableName, closureVarRef.get());
             }
         }
         if (!hasProperty && !allowMissing) {
-            executionContext.virtualMachine.pendingException = context
-                    .throwReferenceError(variableName + " is not defined");
+            frame.virtualMachine.pendingException = context.throwReferenceError(variableName + " is not defined");
             return JSUndefined.INSTANCE;
         }
         return variableValue;
     }
 
-    private static JSValue readVarRefValue(StackFrame executionContext, int varRefIndex) {
+    private static JSValue readVarRefValue(StackFrame frame, int varRefIndex) {
         String capturedVarName = null;
-        if (executionContext.getFunction() instanceof JSBytecodeFunction bytecodeFunction) {
+        if (frame.getFunction() instanceof JSBytecodeFunction bytecodeFunction) {
             capturedVarName = bytecodeFunction.getCapturedVarName(varRefIndex);
         }
-        if (capturedVarName != null && executionContext.hasDynamicVarBinding(capturedVarName)) {
-            JSValue dynamicValue = executionContext.getDynamicVarBinding(capturedVarName);
+        if (capturedVarName != null && frame.hasDynamicVarBinding(capturedVarName)) {
+            JSValue dynamicValue = frame.getDynamicVarBinding(capturedVarName);
             return dynamicValue != null ? dynamicValue : JSUndefined.INSTANCE;
         }
-        return executionContext.getVarRef(varRefIndex);
+        return frame.getVarRef(varRefIndex);
     }
 
     /**
@@ -795,26 +794,24 @@ final class BindingOpcodes {
      * function created in an outer eval reads the outer caller's binding even while an inner eval's overlay holds the
      * global property for a local of its own.
      */
-    private static JSEvalOverlayBinding resolveVisibleEvalOverlayBinding(StackFrame executionContext, String name) {
-        JSFunction function = executionContext != null ? executionContext.getFunction() : null;
+    private static JSEvalOverlayBinding resolveVisibleEvalOverlayBinding(StackFrame frame, String name) {
+        JSFunction function = frame != null ? frame.getFunction() : null;
         JSEvalEnvironment environment = function != null ? function.getEvalEnvironment() : null;
-        return environment == null
-                ? null
-                : executionContext.virtualMachine.context.resolveEvalOverlayBinding(name, environment);
+        return environment == null ? null : frame.virtualMachine.context.resolveEvalOverlayBinding(name, environment);
     }
 
     /** {@code SET_LOC0}..{@code SET_LOC3}. Stack: value -> value */
-    static void setLocal(StackFrame executionContext, int localIndex) {
-        executionContext.locals[localIndex] = executionContext.peek(0);
-        executionContext.pc++;
+    static void setLocal(StackFrame frame, int localIndex) {
+        frame.locals[localIndex] = frame.peek(0);
+        frame.pc++;
     }
 
-    private static boolean shouldScanClosureVarRefsForGetVar(StackFrame executionContext) {
-        JSContext context = executionContext.virtualMachine.context;
+    private static boolean shouldScanClosureVarRefsForGetVar(StackFrame frame) {
+        JSContext context = frame.virtualMachine.context;
         if (context.hasEvalOverlayFrames()) {
             return true;
         } else {
-            JSFunction currentFunction = executionContext != null ? executionContext.getFunction() : null;
+            JSFunction currentFunction = frame != null ? frame.getFunction() : null;
             if (currentFunction instanceof JSBytecodeFunction currentBytecodeFunction) {
                 return currentBytecodeFunction.isEvalDynamicScopeLookupEnabled();
             } else {
@@ -823,7 +820,7 @@ final class BindingOpcodes {
         }
     }
 
-    private static void undefinedReference(VirtualMachine vm, PropertyKey key) {
+    private static void undefinedReference(VirtualMachine vm, JSPropertyKey key) {
         String name = key != null ? key.toPropertyString() : "variable";
         vm.pendingException = vm.context.throwReferenceError(name + " is not defined");
     }
@@ -833,48 +830,48 @@ final class BindingOpcodes {
         return JSUndefined.INSTANCE;
     }
 
-    private static void writeCheckedLocal(Opcode op, StackFrame executionContext, boolean pop) {
-        int pc = executionContext.pc;
-        int localIndex = executionContext.operandU16();
-        JSValue[] localValues = executionContext.getLocals();
-        if (executionContext.virtualMachine.isUninitialized(localValues[localIndex])) {
-            executionContext.virtualMachine.throwVariableUninitializedReferenceError(
-                    VirtualMachine.localVariableName(executionContext, localIndex));
+    private static void writeCheckedLocal(Opcode op, StackFrame frame, boolean pop) {
+        int pc = frame.pc;
+        int localIndex = frame.operandU16();
+        JSValue[] localValues = frame.getLocals();
+        if (frame.virtualMachine.isUninitialized(localValues[localIndex])) {
+            frame.virtualMachine
+                    .throwVariableUninitializedReferenceError(VirtualMachine.localVariableName(frame, localIndex));
         }
-        localValues[localIndex] = pop ? executionContext.pop() : executionContext.peek(0);
-        executionContext.pc = pc + op.getSize();
+        localValues[localIndex] = pop ? frame.pop() : frame.peek(0);
+        frame.pc = pc + op.getSize();
     }
 
-    private static boolean writeDynamicReference(StackFrame executionContext, String name, PropertyKey key,
+    private static boolean writeDynamicReference(StackFrame activeFrame, String name, JSPropertyKey key,
             JSValue value) {
-        StackFrame frame = findDynamicVarBindingFrame(executionContext, name);
+        StackFrame frame = findDynamicVarBindingFrame(activeFrame, name);
         if (frame == null) {
-            LexicalBinding lexicalBinding = findLexicalBinding(executionContext, name);
+            LexicalBinding lexicalBinding = findLexicalBinding(activeFrame, name);
             if (lexicalBinding == null) {
                 return false;
             }
-            lexicalBinding.set(executionContext.virtualMachine, name, value);
+            lexicalBinding.set(activeFrame.virtualMachine, name, value);
             return true;
         }
         frame.setDynamicVarBinding(name, value);
-        JSContext context = executionContext.virtualMachine.context;
+        JSContext context = activeFrame.virtualMachine.context;
         if (context.hasEvalOverlayFrames() && context.hasEvalOverlayBinding(name)) {
             context.getGlobalObject().set(key, value);
-            executionContext.capturePendingException();
+            activeFrame.capturePendingException();
         }
         return true;
     }
 
-    private static void writeVarRefValue(StackFrame executionContext, int varRefIndex, JSValue value) {
+    private static void writeVarRefValue(StackFrame frame, int varRefIndex, JSValue value) {
         String capturedVarName = null;
-        if (executionContext.getFunction() instanceof JSBytecodeFunction bytecodeFunction) {
+        if (frame.getFunction() instanceof JSBytecodeFunction bytecodeFunction) {
             capturedVarName = bytecodeFunction.getCapturedVarName(varRefIndex);
         }
-        if (capturedVarName != null && executionContext.hasDynamicVarBinding(capturedVarName)) {
-            executionContext.setDynamicVarBinding(capturedVarName, value);
+        if (capturedVarName != null && frame.hasDynamicVarBinding(capturedVarName)) {
+            frame.setDynamicVarBinding(capturedVarName, value);
             return;
         }
-        executionContext.setVarRef(varRefIndex, value);
+        frame.setVarRef(varRefIndex, value);
     }
 
     /**
@@ -897,7 +894,7 @@ final class BindingOpcodes {
             boolean constantCallerBinding, JSObject withObject) {
         JSValue get(String name) {
             if (withObject != null) {
-                return withObject.get(PropertyKey.fromString(name));
+                return withObject.get(JSPropertyKey.fromString(name));
             } else if (callerBinding != null) {
                 return callerBinding.get();
             } else if (localIndex >= 0) {
@@ -913,7 +910,7 @@ final class BindingOpcodes {
          */
         void set(VirtualMachine vm, String name, JSValue value) {
             if (withObject != null) {
-                withObject.set(PropertyKey.fromString(name), value);
+                withObject.set(JSPropertyKey.fromString(name), value);
                 return;
             }
             if (VirtualMachine.isUninitializedMarker(get(name))) {

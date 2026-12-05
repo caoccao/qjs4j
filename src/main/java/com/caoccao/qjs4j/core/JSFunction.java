@@ -16,6 +16,9 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
+import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
+
 /**
  * Abstract base class for JavaScript function types. In JavaScript, functions are objects, so JSFunction extends
  * JSObject.
@@ -53,7 +56,7 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
         return evalOrigin;
     }
 
-    protected JSContext getHomeContext() {
+    public JSContext getHomeContext() {
         return homeContext;
     }
 
@@ -83,20 +86,13 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
         return homeContext != null ? homeContext : getContext();
     }
 
-    final void initializeConstructorPrototype(PropertyDescriptor.DataState attributes) {
-        JSObject functionPrototype = new JSObject(context);
-        functionPrototype.definePropertyInternal(PropertyKey.CONSTRUCTOR,
-                PropertyDescriptor.dataDescriptor(this, PropertyDescriptor.DataState.ConfigurableWritable));
-        definePropertyInternal(PropertyKey.PROTOTYPE, PropertyDescriptor.dataDescriptor(functionPrototype, attributes));
-    }
-
     /** Installs the initial own properties, in ECMAScript order, on a newly allocated function. */
     final void initializeNameAndLength(String functionName, JSNumber functionLength) {
         // Both descriptors are already complete and these slots have no existing attributes to merge.
-        definePropertyInternal(PropertyKey.LENGTH,
-                PropertyDescriptor.dataDescriptor(functionLength, PropertyDescriptor.DataState.Configurable));
-        definePropertyInternal(PropertyKey.NAME, PropertyDescriptor.dataDescriptor(new JSString(functionName),
-                PropertyDescriptor.DataState.Configurable));
+        definePropertyInternal(JSPropertyKey.LENGTH,
+                JSPropertyDescriptor.dataDescriptor(functionLength, JSPropertyDescriptor.DataState.Configurable));
+        definePropertyInternal(JSPropertyKey.NAME, JSPropertyDescriptor.dataDescriptor(new JSString(functionName),
+                JSPropertyDescriptor.DataState.Configurable));
     }
 
     /**
@@ -119,12 +115,12 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
                     // Set up the function's own "prototype" property:
                     // Each async generator function gets a prototype object
                     // that inherits from AsyncGenerator.prototype (writable, not configurable)
-                    JSValue asyncGenProto = asyncGeneratorFunctionPrototype.get(PropertyKey.PROTOTYPE);
+                    JSValue asyncGenProto = asyncGeneratorFunctionPrototype.get(JSPropertyKey.PROTOTYPE);
                     if (asyncGenProto instanceof JSObject asyncGenProtoObj) {
                         JSObject funcPrototype = new JSObject(context);
                         funcPrototype.setPrototype(asyncGenProtoObj);
-                        this.defineProperty(PropertyKey.PROTOTYPE, funcPrototype,
-                                PropertyDescriptor.DataState.Writable);
+                        this.defineProperty(JSPropertyKey.PROTOTYPE, funcPrototype,
+                                JSPropertyDescriptor.DataState.Writable);
                     }
                     return;
                 }
@@ -137,12 +133,12 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
                     // Set up the function's own "prototype" property:
                     // In QuickJS, each generator function gets a prototype object
                     // that inherits from Generator.prototype (writable, not configurable)
-                    JSValue genProto = generatorFunctionPrototype.get(PropertyKey.PROTOTYPE);
+                    JSValue genProto = generatorFunctionPrototype.get(JSPropertyKey.PROTOTYPE);
                     if (genProto instanceof JSObject genProtoObj) {
                         JSObject funcPrototype = new JSObject(context);
                         funcPrototype.setPrototype(genProtoObj);
-                        this.defineProperty(PropertyKey.PROTOTYPE, funcPrototype,
-                                PropertyDescriptor.DataState.Writable);
+                        this.defineProperty(JSPropertyKey.PROTOTYPE, funcPrototype,
+                                JSPropertyDescriptor.DataState.Writable);
                     }
                     return;
                 }
@@ -159,7 +155,7 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
         // JSBytecodeFunction creates .prototype with new JSObject() which has [[Prototype]] = null,
         // because the context is not available at construction time.
         if (this instanceof JSBytecodeFunction) {
-            JSValue protoVal = this.get(PropertyKey.PROTOTYPE);
+            JSValue protoVal = this.get(JSPropertyKey.PROTOTYPE);
             if (protoVal instanceof JSObject protoObj && protoObj.getPrototype() == null) {
                 context.transferPrototype(protoObj, JSObject.NAME);
             }

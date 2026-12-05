@@ -45,14 +45,6 @@ public record YieldResult(Type type, JSValue value, JSObject delegateIterator, J
         return type == Type.ASYNC_YIELD_STAR;
     }
 
-    public boolean isInitialYield() {
-        return type == Type.INITIAL_YIELD;
-    }
-
-    public boolean isYield() {
-        return type == Type.YIELD || type == Type.INITIAL_YIELD;
-    }
-
     public boolean isYieldStar() {
         return type == Type.YIELD_STAR;
     }

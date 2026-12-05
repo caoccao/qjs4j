@@ -239,7 +239,7 @@ final class CompilerScope {
     }
 
     /**
-     * Rebind {@code name} to a brand new slot and hide the slot it used to name.
+     * Rebind {@code name} to a brand new slot, hiding the slot it named until now.
      * <p>
      * This models one environment shadowing another inside a single compiled scope: code emitted before the call keeps
      * referring to the old slot by index, while everything compiled afterwards resolves the name to the new slot. The

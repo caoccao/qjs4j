@@ -42,7 +42,7 @@ public class JSTerminationSignalTest extends BaseTest {
         JSNativeFunction abort = new JSNativeFunction(context, "abort", 0, (ctx, thisArg, args) -> {
             throw new JSTerminationException("host abort");
         });
-        context.getGlobalObject().set(PropertyKey.fromString("abort"), abort);
+        context.getGlobalObject().set(JSPropertyKey.fromString("abort"), abort);
     }
 
     @Test
@@ -52,7 +52,7 @@ public class JSTerminationSignalTest extends BaseTest {
         // catchable, or making termination an Error would have made every host throw fatal.
         JSNativeFunction fail = new JSNativeFunction(context, "fail", 0,
                 (ctx, thisArg, args) -> ctx.throwTypeError("host failure"));
-        context.getGlobalObject().set(PropertyKey.fromString("fail"), fail);
+        context.getGlobalObject().set(JSPropertyKey.fromString("fail"), fail);
         assertEvalText("try { fail() } catch (e) { e.name + ': ' + e.message }", "TypeError: host failure");
     }
 
@@ -61,7 +61,7 @@ public class JSTerminationSignalTest extends BaseTest {
     public void testAnOrdinaryHostErrorStillRejectsAPromise() {
         JSNativeFunction fail = new JSNativeFunction(context, "fail", 0,
                 (ctx, thisArg, args) -> ctx.throwTypeError("host failure"));
-        context.getGlobalObject().set(PropertyKey.fromString("fail"), fail);
+        context.getGlobalObject().set(JSPropertyKey.fromString("fail"), fail);
         assertEvalText("""
                 globalThis.outcome = 'PENDING';
                 new Promise(() => fail()).catch((e) => { globalThis.outcome = e.name });

@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.boxed.JSPrimitiveObject;
+
 /**
  * Represents a JavaScript Number object (wrapper) as opposed to a number primitive.
  * <p>
@@ -72,6 +74,11 @@ public final class JSNumberObject extends JSPrimitiveObject<JSNumber> {
      */
     public JSNumber getValue() {
         return value;
+    }
+
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
     }
 
     @Override

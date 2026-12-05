@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.boxed.JSPrimitiveObject;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -62,8 +64,8 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
     public JSStringObject(JSContext context, JSString value) {
         super(context, value);
         // String objects have a non-writable, non-enumerable, non-configurable length property
-        defineProperty(PropertyKey.LENGTH,
-                PropertyDescriptor.dataDescriptor(JSNumber.of(value.length()), PropertyDescriptor.DataState.None));
+        defineProperty(JSPropertyKey.LENGTH,
+                JSPropertyDescriptor.dataDescriptor(JSNumber.of(value.length()), JSPropertyDescriptor.DataState.None));
     }
 
     /**
@@ -77,7 +79,7 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
     }
 
     @Override
-    public boolean delete(PropertyKey key, boolean throwOnFailure) {
+    public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
         JSContext context = this.context;
         int index = key.toIndex();
         boolean isCharacterIndex = index >= 0 && index < value.length();
@@ -96,15 +98,15 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      * enumerable index properties for each character.
      */
     @Override
-    public PropertyKey[] enumerableKeys() {
+    public JSPropertyKey[] enumerableKeys() {
         int len = value.value().length();
-        PropertyKey[] superKeys = super.enumerableKeys();
-        List<PropertyKey> keys = new ArrayList<>(len + superKeys.length);
+        JSPropertyKey[] superKeys = super.enumerableKeys();
+        List<JSPropertyKey> keys = new ArrayList<>(len + superKeys.length);
         for (int i = 0; i < len; i++) {
-            keys.add(PropertyKey.fromString(String.valueOf(i)));
+            keys.add(JSPropertyKey.fromString(String.valueOf(i)));
         }
         Collections.addAll(keys, superKeys);
-        return keys.toArray(new PropertyKey[0]);
+        return keys.toArray(new JSPropertyKey[0]);
     }
 
     /**
@@ -133,7 +135,7 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      */
     @Override
     public JSValue get(String propertyName) {
-        int index = PropertyKey.fromString(propertyName).toIndex();
+        int index = JSPropertyKey.fromString(propertyName).toIndex();
         if (index >= 0 && index < value.value().length()) {
             return JSString.of(value.value().charAt(index));
         }
@@ -153,11 +155,11 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      * @return the property descriptor
      */
     @Override
-    protected PropertyDescriptor getOwnPropertyDescriptorRaw(PropertyKey key) {
+    protected JSPropertyDescriptor getOwnPropertyDescriptorRaw(JSPropertyKey key) {
         int charIndex = key.toIndex();
         if (charIndex >= 0 && charIndex < value.value().length()) {
             JSValue charValue = JSString.of(value.value().charAt(charIndex));
-            return PropertyDescriptor.dataDescriptor(charValue, PropertyDescriptor.DataState.Enumerable);
+            return JSPropertyDescriptor.dataDescriptor(charValue, JSPropertyDescriptor.DataState.Enumerable);
         }
 
         // For non-indexed properties, use default behavior
@@ -169,12 +171,12 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      * 0..length-1 are listed first in ascending order, followed by any other own property keys from the parent.
      */
     @Override
-    public List<PropertyKey> getOwnPropertyKeys() {
+    public List<JSPropertyKey> getOwnPropertyKeys() {
         int len = value.value().length();
-        List<PropertyKey> superKeys = super.getOwnPropertyKeys();
-        List<PropertyKey> keys = new ArrayList<>(len + superKeys.size());
+        List<JSPropertyKey> superKeys = super.getOwnPropertyKeys();
+        List<JSPropertyKey> keys = new ArrayList<>(len + superKeys.size());
         for (int i = 0; i < len; i++) {
-            keys.add(PropertyKey.fromString(String.valueOf(i)));
+            keys.add(JSPropertyKey.fromString(String.valueOf(i)));
         }
         keys.addAll(superKeys);
         return keys;
@@ -189,12 +191,17 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
         return value;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Override hasOwnProperty for String exotic [[HasProperty]] semantics. Character indices within the string bounds
      * are own properties.
      */
     @Override
-    public boolean hasOwnProperty(PropertyKey key) {
+    public boolean hasOwnProperty(JSPropertyKey key) {
         int charIndex = key.toIndex();
         if (charIndex >= 0 && charIndex < value.value().length()) {
             return true;
@@ -207,7 +214,7 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      * String exotic objects have non-writable character index own properties, so Set must fail for those keys.
      */
     @Override
-    public void set(PropertyKey key, JSValue val) {
+    public void set(JSPropertyKey key, JSValue val) {
         int charIndex = key.toIndex();
         if (charIndex >= 0 && charIndex < value.value().length()) {
             // Character indices are non-writable, non-configurable own properties
@@ -223,7 +230,7 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      * have non-writable character index own properties, so [[Set]] must return false for those keys.
      */
     @Override
-    public boolean setWithResult(PropertyKey key, JSValue value) {
+    public boolean setWithResult(JSPropertyKey key, JSValue value) {
         int charIndex = key.toIndex();
         if (charIndex >= 0 && charIndex < this.value.value().length()) {
             return false;

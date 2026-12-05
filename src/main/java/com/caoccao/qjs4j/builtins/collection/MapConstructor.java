@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSMap;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 /**
@@ -58,9 +57,7 @@ public final class MapConstructor {
         JSValue items = JSValue.argumentOrUndefined(args, 0);
         JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, items);
         if (iterator == null) {
-            return context.hasPendingException()
-                    ? JSUndefined.INSTANCE
-                    : JSIteratorHelper.throwNotIterable(context, items);
+            return context.getPendingException();
         }
 
         JSMap groups = context.createJSMap();
@@ -68,18 +65,18 @@ public final class MapConstructor {
         while (true) {
             if (index >= NumberPrototype.MAX_SAFE_INTEGER) {
                 context.throwTypeError("too many elements");
-                JSIteratorHelper.closeIteratorAfterThrow(context, iterator.iterator());
+                iterator.closeAfterThrow(context);
                 return JSUndefined.INSTANCE;
             }
 
             // A step that fails leaves the iterator open.
-            JSValue value = iterator.stepValue(context);
-            if (value == null) {
+            if (!iterator.advance(context)) {
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
                 break;
             }
+            JSValue value = iterator.value();
 
             JSValue key;
             try {
@@ -90,7 +87,7 @@ public final class MapConstructor {
                 key = null;
             }
             if (context.hasPendingException()) {
-                JSIteratorHelper.closeIteratorAfterThrow(context, iterator.iterator());
+                iterator.closeAfterThrow(context);
                 return JSUndefined.INSTANCE;
             }
 

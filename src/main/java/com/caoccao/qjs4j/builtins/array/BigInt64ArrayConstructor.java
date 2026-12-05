@@ -16,9 +16,9 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
+import com.caoccao.qjs4j.core.JSBigInt64Array;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.buffer.JSBigInt64Array;
 
 public final class BigInt64ArrayConstructor {
     private BigInt64ArrayConstructor() {

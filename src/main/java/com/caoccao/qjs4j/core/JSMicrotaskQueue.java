@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 
 import java.util.ArrayDeque;
 
@@ -79,17 +79,17 @@ public final class JSMicrotaskQueue {
     /**
      * Report a failure that escaped a microtask.
      * <p>
-     * Every failure is recorded on the context and handed to the microtask failure callback: previously, with no
-     * callback installed, every exception from a microtask disappeared without trace — a throwing {@code .then()}
-     * handler, a {@code JSVirtualMachineException}, or a {@link NullPointerException} from an engine defect.
+     * Every failure is recorded on the context and handed to the microtask failure callback, or logged when none is
+     * installed, so no exception from a microtask disappears without trace — a throwing {@code .then()} handler, a
+     * {@code JSVirtualMachineException}, or a {@link NullPointerException} from an engine defect.
      * <p>
      * A failure escaping a microtask is not a promise rejection — a promise rejected with no handler is reported by
-     * {@link JSPromise} itself, with the promise — so it no longer goes to the promise reject callback, where it used
-     * to arrive with a {@code null} promise.
+     * {@link JSPromise} itself, with the promise — so it does not go to the promise reject callback, where it would
+     * arrive with a {@code null} promise.
      * <p>
-     * A {@link com.caoccao.qjs4j.exceptions.JSTerminationException} never reaches here: it is an {@link Error}, and the
-     * drain catches only {@link RuntimeException} and {@link StackOverflowError}, so termination ends the drain and
-     * propagates to the embedder.
+     * A {@link JSTerminationException} never reaches here: it is an {@link Error}, and the drain catches only
+     * {@link RuntimeException} and {@link StackOverflowError}, so termination ends the drain and propagates to the
+     * embedder.
      *
      * @param failure
      *            the exception that escaped the microtask
@@ -125,8 +125,8 @@ public final class JSMicrotaskQueue {
      * <p>
      * Microtasks can enqueue more microtasks, so this runs until the queue is empty. A microtask that keeps
      * re-enqueueing itself would otherwise loop forever, so the host interrupt and the execution deadline are polled
-     * every {@link #INTERRUPT_CHECK_INTERVAL} microtasks; both raise a
-     * {@link com.caoccao.qjs4j.exceptions.JSTerminationException} that ends the drain.
+     * every {@link #INTERRUPT_CHECK_INTERVAL} microtasks; both raise a {@link JSTerminationException} that ends the
+     * drain.
      * <p>
      * A nested call returns immediately and drains nothing. That is deliberate rather than a partial drain: the outer
      * loop still owns the queue and continues past whatever the nested call would have run, so the queue is fully

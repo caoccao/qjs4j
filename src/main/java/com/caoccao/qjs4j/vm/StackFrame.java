@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.GlobalVariableCache;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -33,6 +35,12 @@ import java.util.Map;
 public final class StackFrame {
     private static final VarRef[] EMPTY_VARREFS = new VarRef[0];
 
+    /** {@link #freeNameScope}: the function's free names resolve in the global scope alone. */
+    private static final byte FREE_NAMES_GLOBAL = 1;
+    /** {@link #freeNameScope}: a module, an eval or a dynamic scope may bind a free name first. */
+    private static final byte FREE_NAMES_SCOPED = 2;
+    /** {@link #freeNameScope}: not worked out yet. */
+    private static final byte FREE_NAMES_UNKNOWN = 0;
     final JSValue[] arguments;
     /** The function's bytecode; null in the frame of a native function. */
     final Bytecode bytecode;
@@ -60,6 +68,8 @@ public final class StackFrame {
      * Operand stack depth at which the current activation's operands start: the caller's depth when it began.
      */
     int frameStackBase;
+    /** {@link #resolvesFreeNamesGlobally()}, once worked out: one of the {@code FREE_NAMES_*} values. */
+    private byte freeNameScope;
     private final JSFunction function;
     /**
      * The global variable cache of the last reference {@code MAKE_VAR_REF} made to a global variable, which the
@@ -334,9 +344,10 @@ public final class StackFrame {
      * again: closures created during the earlier entry keep the binding they captured, with its value, and closures
      * created now share a fresh one.
      * <p>
-     * Only a loop head's bindings used to be closed between iterations, so every {@code let}, {@code const} or class
-     * declared inside a loop body was one binding for the whole loop:
-     * {@code for (let i = 0; i < 3; i++) { const k = i; fs.push(() => k) }} made three closures that all returned 2.
+     * Closing only a loop head's bindings between iterations would make every {@code let}, {@code const} or class
+     * declared inside a loop body one binding for the whole loop:
+     * {@code for (let i = 0; i < 3; i++) { const k = i; fs.push(() => k) }} would make three closures that all return
+     * 2.
      *
      * @param index
      *            the local slot index
@@ -714,6 +725,23 @@ public final class StackFrame {
             return false;
         }
         return dynamicVarBindings.remove(name) != null;
+    }
+
+    /**
+     * Whether the function's free names resolve in the global scope alone, which the global variable caches need: a
+     * property of the function, worked out at the activation's first global access rather than when it starts, since
+     * most activations, a comparator's or a callback's, make none.
+     *
+     * @return true when a free name is a global binding or nothing
+     */
+    boolean resolvesFreeNamesGlobally() {
+        byte scope = freeNameScope;
+        if (scope == FREE_NAMES_UNKNOWN) {
+            scope = function instanceof JSBytecodeFunction bytecodeFunction
+                    && bytecodeFunction.resolvesFreeNamesGlobally() ? FREE_NAMES_GLOBAL : FREE_NAMES_SCOPED;
+            freeNameScope = scope;
+        }
+        return scope == FREE_NAMES_GLOBAL;
     }
 
     /**

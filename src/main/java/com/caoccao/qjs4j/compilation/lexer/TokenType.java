@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.lexer;
 
-import com.caoccao.qjs4j.core.JSKeyword;
-
 import java.util.HashMap;
 import java.util.Map;
 

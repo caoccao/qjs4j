@@ -31,17 +31,17 @@ final class RegExpMatcher {
     /**
      * Ints per entry on the backtrack stack: {@code pc}, {@code pos}, {@code stateOffset}.
      * <p>
-     * The captures and registers used to live inline in every entry, so one backtrack point cost
-     * {@code 3 + 2 * captureCount + 16} ints — 84 bytes for a group-less pattern, against the 4 bytes of a V8 slot.
-     * Test262's {@code property-escapes} tests match a greedy {@code +} against every code point in Unicode, ~1.11
-     * million backtrack points, which at 84 bytes each is ~93 MiB: above V8's whole 64 MiB budget, for a pattern V8
-     * matches comfortably. Saved state now lives in {@link #stateData} and is written only when it actually changes, so
-     * an entry is 12 bytes and the budget buys a comparable amount of backtracking to V8's.
+     * Saved state lives in {@link #stateData} and is written only when it actually changes, so an entry is 12 bytes and
+     * the budget buys a comparable amount of backtracking to V8's. Captures and registers held inline in every entry,
+     * sized for 16 registers, would cost {@code 3 + 2 * captureCount + 16} ints per backtrack point — 84 bytes for a
+     * group-less pattern, against the 4 bytes of a V8 slot. Test262's {@code property-escapes} tests match a greedy
+     * {@code +} against every code point in Unicode, ~1.11 million backtrack points, which at 84 bytes each is ~93 MiB:
+     * above V8's whole 64 MiB budget, for a pattern V8 matches comfortably.
      * <p>
-     * The state itself was also always sized for 16 registers. Almost no pattern allocates any — only the zero-advance
-     * check does — so the compiler now reports the real count and a state is {@code 2 * captureCount + registerCount}
-     * ints. Together the two changes are what let {@code /^([\s\S])+$/u}, which dirties state on every iteration and so
-     * cannot share a saved copy, match the same subject V8 matches.
+     * A state is {@code 2 * captureCount + registerCount} ints, with the real register count the compiler reports
+     * rather than a fixed 16: almost no pattern allocates any registers — only the zero-advance check does. Together
+     * the compact entry and the sized state are what let {@code /^([\s\S])+$/u}, which dirties state on every iteration
+     * and so cannot share a saved copy, match the same subject V8 matches.
      */
     private static final int BACKTRACK_ENTRY_SIZE = 3;
     private static final int INITIAL_BACKTRACK_ENTRIES = 64;
@@ -222,59 +222,60 @@ final class RegExpMatcher {
 
         while (true) {
             match : while (pc < end) {
-                RegExpOpcode op = RegExpOpcode.fromCode(bc[pc] & 0xFF);
+                int op = bc[pc] & 0xFF;
 
                 switch (op) {
-                    case CHAR, CHAR_I -> {
-                        if (!matchChar(readU16(bc, pc + 1), op == RegExpOpcode.CHAR_I)) {
+                    case RegExpOpcodeCodes.CHAR, RegExpOpcodeCodes.CHAR_I -> {
+                        if (!matchChar(readU16(bc, pc + 1), op == RegExpOpcodeCodes.CHAR_I)) {
                             break match;
                         }
                         pc += 3;
                     }
-                    case CHAR32, CHAR32_I -> {
-                        if (!matchChar(readU32(bc, pc + 1), op == RegExpOpcode.CHAR32_I)) {
+                    case RegExpOpcodeCodes.CHAR32, RegExpOpcodeCodes.CHAR32_I -> {
+                        if (!matchChar(readU32(bc, pc + 1), op == RegExpOpcodeCodes.CHAR32_I)) {
                             break match;
                         }
                         pc += 5;
                     }
 
-                    case DOT -> {
+                    case RegExpOpcodeCodes.DOT -> {
                         if (!matchDot()) {
                             break match;
                         }
                         pc += 1;
                     }
 
-                    case ANY -> {
+                    case RegExpOpcodeCodes.ANY -> {
                         if (!matchAny()) {
                             break match;
                         }
                         pc += 1;
                     }
 
-                    case LINE_START, LINE_START_M -> {
-                        if (!matchLineStart(op == RegExpOpcode.LINE_START_M)) {
+                    case RegExpOpcodeCodes.LINE_START, RegExpOpcodeCodes.LINE_START_M -> {
+                        if (!matchLineStart(op == RegExpOpcodeCodes.LINE_START_M)) {
                             break match;
                         }
                         pc += 1;
                     }
 
-                    case LINE_END, LINE_END_M -> {
-                        if (!matchLineEnd(op == RegExpOpcode.LINE_END_M)) {
+                    case RegExpOpcodeCodes.LINE_END, RegExpOpcodeCodes.LINE_END_M -> {
+                        if (!matchLineEnd(op == RegExpOpcodeCodes.LINE_END_M)) {
                             break match;
                         }
                         pc += 1;
                     }
 
-                    case MATCH -> {
+                    case RegExpOpcodeCodes.MATCH -> {
                         return true;
                     }
 
-                    case LOOKAHEAD, LOOKBEHIND, NEGATIVE_LOOKAHEAD, NEGATIVE_LOOKBEHIND -> {
+                    case RegExpOpcodeCodes.LOOKAHEAD, RegExpOpcodeCodes.LOOKBEHIND,
+                            RegExpOpcodeCodes.NEGATIVE_LOOKAHEAD, RegExpOpcodeCodes.NEGATIVE_LOOKBEHIND -> {
                         int len = readU32(bc, pc + 1);
                         RegExpMatcher assertion = executeAssertion(pc + 5, len, end);
-                        boolean negative = op == RegExpOpcode.NEGATIVE_LOOKAHEAD
-                                || op == RegExpOpcode.NEGATIVE_LOOKBEHIND;
+                        boolean negative = op == RegExpOpcodeCodes.NEGATIVE_LOOKAHEAD
+                                || op == RegExpOpcodeCodes.NEGATIVE_LOOKBEHIND;
                         if ((assertion != null) == negative) {
                             break match;
                         }
@@ -284,95 +285,98 @@ final class RegExpMatcher {
                         pc += 5 + len;
                     }
 
-                    case LOOKAHEAD_MATCH, NEGATIVE_LOOKAHEAD_MATCH, LOOKBEHIND_MATCH, NEGATIVE_LOOKBEHIND_MATCH -> {
+                    case RegExpOpcodeCodes.LOOKAHEAD_MATCH, RegExpOpcodeCodes.NEGATIVE_LOOKAHEAD_MATCH,
+                            RegExpOpcodeCodes.LOOKBEHIND_MATCH, RegExpOpcodeCodes.NEGATIVE_LOOKBEHIND_MATCH -> {
                         return true;
                     }
 
-                    case SAVE_START -> {
+                    case RegExpOpcodeCodes.SAVE_START -> {
                         int captureIndex = readU16(bc, pc + 1);
                         saveStart(captureIndex);
                         pc += 3;
                     }
 
-                    case SAVE_END -> {
+                    case RegExpOpcodeCodes.SAVE_END -> {
                         int captureIndex = readU16(bc, pc + 1);
                         saveEnd(captureIndex);
                         pc += 3;
                     }
 
-                    case RANGE, RANGE_I, NOT_RANGE, NOT_RANGE_I -> {
+                    case RegExpOpcodeCodes.RANGE, RegExpOpcodeCodes.RANGE_I, RegExpOpcodeCodes.NOT_RANGE,
+                            RegExpOpcodeCodes.NOT_RANGE_I -> {
                         // The size of a large Unicode class can exceed 16 bits.
                         int length = readU32(bc, pc + 1);
-                        boolean ignoreCase = op == RegExpOpcode.RANGE_I || op == RegExpOpcode.NOT_RANGE_I;
-                        boolean negated = op == RegExpOpcode.NOT_RANGE || op == RegExpOpcode.NOT_RANGE_I;
+                        boolean ignoreCase = op == RegExpOpcodeCodes.RANGE_I || op == RegExpOpcodeCodes.NOT_RANGE_I;
+                        boolean negated = op == RegExpOpcodeCodes.NOT_RANGE || op == RegExpOpcodeCodes.NOT_RANGE_I;
                         if (!matchRange(bc, pc + 5, ignoreCase, negated)) {
                             break match;
                         }
                         pc += 5 + length;
                     }
-                    case SPACE, NOT_SPACE -> {
-                        if (!matchSpace(op == RegExpOpcode.NOT_SPACE)) {
+                    case RegExpOpcodeCodes.SPACE, RegExpOpcodeCodes.NOT_SPACE -> {
+                        if (!matchSpace(op == RegExpOpcodeCodes.NOT_SPACE)) {
                             break match;
                         }
                         pc++;
                     }
-                    case BACK_REFERENCE, BACK_REFERENCE_I, BACKWARD_BACK_REFERENCE, BACKWARD_BACK_REFERENCE_I -> {
-                        boolean backward = op == RegExpOpcode.BACKWARD_BACK_REFERENCE
-                                || op == RegExpOpcode.BACKWARD_BACK_REFERENCE_I;
-                        boolean folded = op == RegExpOpcode.BACK_REFERENCE_I
-                                || op == RegExpOpcode.BACKWARD_BACK_REFERENCE_I;
+                    case RegExpOpcodeCodes.BACK_REFERENCE, RegExpOpcodeCodes.BACK_REFERENCE_I,
+                            RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE, RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE_I -> {
+                        boolean backward = op == RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE
+                                || op == RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE_I;
+                        boolean folded = op == RegExpOpcodeCodes.BACK_REFERENCE_I
+                                || op == RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE_I;
                         if (!matchBackReference(readU16(bc, pc + 1), folded, backward)) {
                             break match;
                         }
                         pc += 3;
                     }
 
-                    case GOTO -> {
+                    case RegExpOpcodeCodes.GOTO -> {
                         int offset = readU32(bc, pc + 1);
                         pc += 5 + offset;
                     }
 
-                    case WORD_BOUNDARY, WORD_BOUNDARY_I -> {
-                        if (!matchWordBoundary(op == RegExpOpcode.WORD_BOUNDARY_I)) {
+                    case RegExpOpcodeCodes.WORD_BOUNDARY, RegExpOpcodeCodes.WORD_BOUNDARY_I -> {
+                        if (!matchWordBoundary(op == RegExpOpcodeCodes.WORD_BOUNDARY_I)) {
                             break match;
                         }
                         pc += 1;
                     }
 
-                    case NOT_WORD_BOUNDARY, NOT_WORD_BOUNDARY_I -> {
-                        if (!matchNotWordBoundary(op == RegExpOpcode.NOT_WORD_BOUNDARY_I)) {
+                    case RegExpOpcodeCodes.NOT_WORD_BOUNDARY, RegExpOpcodeCodes.NOT_WORD_BOUNDARY_I -> {
+                        if (!matchNotWordBoundary(op == RegExpOpcodeCodes.NOT_WORD_BOUNDARY_I)) {
                             break match;
                         }
                         pc += 1;
                     }
 
-                    case SPLIT_GOTO_FIRST -> {
+                    case RegExpOpcodeCodes.SPLIT_GOTO_FIRST -> {
                         int offset = readU32(bc, pc + 1);
                         pushBacktrack(pc + 5);
                         pc = pc + 5 + offset;
                     }
 
-                    case SPLIT_NEXT_FIRST -> {
+                    case RegExpOpcodeCodes.SPLIT_NEXT_FIRST -> {
                         int offset = readU32(bc, pc + 1);
                         pushBacktrack(pc + 5 + offset);
                         pc += 5;
                     }
 
-                    case SET_I32 -> {
+                    case RegExpOpcodeCodes.SET_I32 -> {
                         int register = bc[pc + 1] & 0xFF;
                         stateDirty = true;
                         registers[register] = readU32(bc, pc + 2);
                         pc += 6;
                     }
 
-                    case LOOP -> {
+                    case RegExpOpcodeCodes.LOOP -> {
                         int register = bc[pc + 1] & 0xFF;
                         stateDirty = true;
                         pc += --registers[register] != 0 ? 6 + readU32(bc, pc + 2) : 6;
                         pollInterrupt();
                     }
 
-                    case SET_CHAR_POS -> {
+                    case RegExpOpcodeCodes.SET_CHAR_POS -> {
                         int regIdx = bc[pc + 1] & 0xFF;
                         if (regIdx < registers.length) {
                             stateDirty = true;
@@ -381,7 +385,7 @@ final class RegExpMatcher {
                         pc += 2;
                     }
 
-                    case CHECK_ADVANCE -> {
+                    case RegExpOpcodeCodes.CHECK_ADVANCE -> {
                         int regIdx = bc[pc + 1] & 0xFF;
                         if (regIdx < registers.length && registers[regIdx] == pos) {
                             break match;
@@ -389,14 +393,14 @@ final class RegExpMatcher {
                         pc += 2;
                     }
 
-                    case PREV -> {
+                    case RegExpOpcodeCodes.PREV -> {
                         if (!movePrevious()) {
                             break match;
                         }
                         pc += 1;
                     }
 
-                    case SAVE_RESET -> {
+                    case RegExpOpcodeCodes.SAVE_RESET -> {
                         int startCapture = readU16(bc, pc + 1);
                         int endCapture = readU16(bc, pc + 3);
                         stateDirty = true;
@@ -682,8 +686,8 @@ final class RegExpMatcher {
         // The popped entry no longer owns a slot in the saved-state store. Retain only the
         // states referenced by entries that remain on the stack. Offsets are non-decreasing —
         // an entry either appends a state or reuses the previous entry's — so the final entry
-        // also references the final live state. Keeping the popped entry's state here leaked
-        // one state on every pop/push cycle and made a shallow alternation accumulate saved
+        // also references the final live state. Keeping the popped entry's state here would leak
+        // one state on every pop/push cycle and make a shallow alternation accumulate saved
         // states for the whole match.
         if (backtrackTop == 0) {
             stateTop = 0;

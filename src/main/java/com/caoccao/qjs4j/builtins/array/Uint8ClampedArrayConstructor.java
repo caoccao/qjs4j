@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSUint8ClampedArray;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.buffer.JSUint8ClampedArray;
 
 public final class Uint8ClampedArrayConstructor {
     private Uint8ClampedArrayConstructor() {

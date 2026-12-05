@@ -19,7 +19,7 @@ package com.caoccao.qjs4j.core.intl;
 import java.util.*;
 
 /** BCP 47 and Unicode locale identifier validation, alias resolution and extension parsing for Intl. */
-final class IntlLocaleTag {
+public final class IntlLocaleTag {
     private IntlLocaleTag() {
     }
 
@@ -401,7 +401,7 @@ final class IntlLocaleTag {
         validateBcp47Structure(normalizedTag);
         try {
             return new Locale.Builder().setLanguageTag(normalizedTag).build();
-        } catch (java.util.IllformedLocaleException e) {
+        } catch (IllformedLocaleException e) {
             throw new IllegalArgumentException("Invalid language tag: " + localeTag, e);
         }
     }
@@ -453,7 +453,7 @@ final class IntlLocaleTag {
      * Strip all extensions (-u-..., -x-..., etc.) from a locale tag, returning just the language-script-region-variant
      * part.
      */
-    static String stripExtensions(String tag) {
+    public static String stripExtensions(String tag) {
         if (tag.length() == 1 || tag.length() > 1 && tag.charAt(1) == '-') {
             return "";
         }

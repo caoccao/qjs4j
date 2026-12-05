@@ -78,8 +78,8 @@ public class JSPrototypeChainWalkTest extends BaseJavetTest {
     public void testCyclicPrototypeChainRaisesRangeErrorForGet() {
         JSObject first = cyclicPrototype();
 
-        assertThatThrownBy(() -> first.get(PropertyKey.fromString("missing"))).isInstanceOf(JSRangeErrorException.class)
-                .hasMessageContaining("Cyclic prototype chain");
+        assertThatThrownBy(() -> first.get(JSPropertyKey.fromString("missing")))
+                .isInstanceOf(JSRangeErrorException.class).hasMessageContaining("Cyclic prototype chain");
     }
 
     @Test
@@ -89,8 +89,8 @@ public class JSPrototypeChainWalkTest extends BaseJavetTest {
         // reachable. It used to recurse until the Java stack was exhausted.
         JSObject first = cyclicPrototype();
 
-        assertThatThrownBy(() -> first.has(PropertyKey.fromString("missing"))).isInstanceOf(JSRangeErrorException.class)
-                .hasMessageContaining("Cyclic prototype chain");
+        assertThatThrownBy(() -> first.has(JSPropertyKey.fromString("missing")))
+                .isInstanceOf(JSRangeErrorException.class).hasMessageContaining("Cyclic prototype chain");
     }
 
     @Test
@@ -153,15 +153,15 @@ public class JSPrototypeChainWalkTest extends BaseJavetTest {
         // 5,000 links is far past the old 1,000-link cutoff and far past what the Java stack would
         // hold if the walk still recursed per link.
         JSObject base = context.createJSObject();
-        base.set(PropertyKey.fromString("found"), new JSString("value"));
+        base.set(JSPropertyKey.fromString("found"), new JSString("value"));
         JSObject deep = base;
         for (int index = 0; index < 5000; index++) {
             JSObject child = context.createJSObject();
             child.setPrototype(deep);
             deep = child;
         }
-        PropertyKey missing = PropertyKey.fromString("missing");
-        PropertyKey found = PropertyKey.fromString("found");
+        JSPropertyKey missing = JSPropertyKey.fromString("missing");
+        JSPropertyKey found = JSPropertyKey.fromString("found");
         assertThat(deep.get(found)).isEqualTo(new JSString("value"));
         assertThat(deep.has(found)).isTrue();
         assertThat(deep.get(missing)).isEqualTo(JSUndefined.INSTANCE);
@@ -171,12 +171,12 @@ public class JSPrototypeChainWalkTest extends BaseJavetTest {
     @Test
     public void testInheritedPropertyIsFoundThroughTheChain() {
         JSObject base = context.createJSObject();
-        base.set(PropertyKey.fromString("inherited"), new JSString("from base"));
+        base.set(JSPropertyKey.fromString("inherited"), new JSString("from base"));
         JSObject derived = context.createJSObject();
         derived.setPrototype(base);
 
-        assertThat(derived.has(PropertyKey.fromString("inherited"))).isTrue();
-        assertThat(derived.get(PropertyKey.fromString("inherited")).toString()).isEqualTo("from base");
+        assertThat(derived.has(JSPropertyKey.fromString("inherited"))).isTrue();
+        assertThat(derived.get(JSPropertyKey.fromString("inherited")).toString()).isEqualTo("from base");
     }
 
     @Test
@@ -223,11 +223,11 @@ public class JSPrototypeChainWalkTest extends BaseJavetTest {
     @Test
     public void testShallowPrototypeChainsAreUnaffected() {
         JSObject shallow = buildChain(100);
-        shallow.set(PropertyKey.fromString("own"), JSNumber.of(1));
-        assertThat(shallow.get(PropertyKey.fromString("own"))).isEqualTo(JSNumber.of(1));
-        assertThat(shallow.has(PropertyKey.fromString("own"))).isTrue();
-        assertThat(shallow.has(PropertyKey.fromString("missing"))).isFalse();
-        assertThat(shallow.get(PropertyKey.fromString("missing"))).isEqualTo(JSUndefined.INSTANCE);
+        shallow.set(JSPropertyKey.fromString("own"), JSNumber.of(1));
+        assertThat(shallow.get(JSPropertyKey.fromString("own"))).isEqualTo(JSNumber.of(1));
+        assertThat(shallow.has(JSPropertyKey.fromString("own"))).isTrue();
+        assertThat(shallow.has(JSPropertyKey.fromString("missing"))).isFalse();
+        assertThat(shallow.get(JSPropertyKey.fromString("missing"))).isEqualTo(JSUndefined.INSTANCE);
     }
 
     @Test

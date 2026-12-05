@@ -17,9 +17,7 @@
 package com.caoccao.qjs4j.builtins.promise;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSAggregateError;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.exceptions.JSException;
 
 import static com.caoccao.qjs4j.builtins.promise.PromiseConstructor.*;
 
@@ -48,7 +46,8 @@ enum PromiseCombinator {
             return JSUndefined.INSTANCE;
         }
 
-        JSValue promiseResolve = getCallableProperty(context, thisArg, PropertyKey.RESOLVE, " resolve is not callable");
+        JSValue promiseResolve = getCallableProperty(context, thisArg, JSPropertyKey.RESOLVE,
+                " resolve is not callable");
         if (promiseResolve == null) {
             return promiseCapability.rejectPending(context);
         }
@@ -63,24 +62,17 @@ enum PromiseCombinator {
     private JSValue combineIterable(JSContext context, JSValue thisArg, JSValue iterable,
             PromiseCapability promiseCapability, JSValue promiseResolve) {
         JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, iterable);
-        if (context.hasPendingException()) {
-            return promiseCapability.rejectPending(context);
-        }
         if (iterator == null) {
-            JSIteratorHelper.throwNotIterable(context, iterable);
             return promiseCapability.rejectPending(context);
         }
-        JSObject iteratorObject = iterator.iterator();
-
         // Race passes the capability functions through and never collects element values.
         CombinatorResults results = this == RACE ? null : new CombinatorResults(context, this, promiseCapability);
         int index = 0;
         while (true) {
-            JSValue nextValue = nextPromiseIteratorValue(context, iterator);
-            if (context.hasPendingException()) {
-                return promiseCapability.rejectPending(context);
-            }
-            if (nextValue == null) {
+            if (!iterator.advance(context)) {
+                if (context.hasPendingException()) {
+                    return promiseCapability.rejectPending(context);
+                }
                 if (results != null && --results.remaining == 0) {
                     return results.finish(context, false);
                 }
@@ -88,21 +80,19 @@ enum PromiseCombinator {
             }
 
             if (results != null) {
+                // The engine's own array, not yet visible to script: the write cannot fail.
                 results.values.set(index, JSUndefined.INSTANCE);
-                if (context.hasPendingException()) {
-                    return closeIteratorAndRejectAbruptPromise(context, iteratorObject, promiseCapability);
-                }
             }
 
-            JSValue nextPromise = callCallable(context, promiseResolve, thisArg, new JSValue[]{nextValue});
+            JSValue nextPromise = callCallable(context, promiseResolve, thisArg, new JSValue[]{iterator.value()});
             if (context.hasPendingException()) {
-                return closeIteratorAndRejectAbruptPromise(context, iteratorObject, promiseCapability);
+                return closeIteratorAndRejectAbruptPromise(context, iterator, promiseCapability);
             }
 
-            JSValue thenMethod = getCallableProperty(context, nextPromise, PropertyKey.THEN,
+            JSValue thenMethod = getCallableProperty(context, nextPromise, JSPropertyKey.THEN,
                     " resolve result then is not callable");
             if (thenMethod == null) {
-                return closeIteratorAndRejectAbruptPromise(context, iteratorObject, promiseCapability);
+                return closeIteratorAndRejectAbruptPromise(context, iterator, promiseCapability);
             }
 
             JSValue[] handlers = results == null
@@ -110,7 +100,7 @@ enum PromiseCombinator {
                     : results.handlers(context, index++);
             callCallable(context, thenMethod, nextPromise, handlers);
             if (context.hasPendingException()) {
-                return closeIteratorAndRejectAbruptPromise(context, iteratorObject, promiseCapability);
+                return closeIteratorAndRejectAbruptPromise(context, iterator, promiseCapability);
             }
         }
     }
@@ -128,7 +118,7 @@ enum PromiseCombinator {
         }
 
         JSObject resultObject = context.createJSObject();
-        PropertyKey[] propertyKeys = dictionaryObject.enumerableKeys();
+        JSPropertyKey[] propertyKeys = dictionaryObject.enumerableKeys();
 
         int[] remainingCount = {propertyKeys.length};
 
@@ -137,8 +127,8 @@ enum PromiseCombinator {
             return promiseCapability.promise();
         }
 
-        for (PropertyKey key : propertyKeys) {
-            PropertyKey resultKey = PropertyKey.fromString(key.toString());
+        for (JSPropertyKey key : propertyKeys) {
+            JSPropertyKey resultKey = JSPropertyKey.fromString(key.toString());
             JSValue value = dictionaryObject.get(resultKey);
             JSValue nextPromise = callCallable(context, promiseResolve, thisArg, new JSValue[]{value});
             if (context.hasPendingException()) {
@@ -150,7 +140,7 @@ enum PromiseCombinator {
             JSNativeFunction onRejected = keyedElementHandler(context, promiseCapability, resultObject, resultKey,
                     remainingCount, false);
 
-            JSValue thenFn = callGet(context, nextPromise, PropertyKey.THEN);
+            JSValue thenFn = callGet(context, nextPromise, JSPropertyKey.THEN);
             if (context.hasPendingException()) {
                 return promiseCapability.rejectPending(context);
             }
@@ -163,7 +153,7 @@ enum PromiseCombinator {
         return promiseCapability.promise();
     }
 
-    private JSValue getCallableProperty(JSContext context, JSValue object, PropertyKey key, String error) {
+    private JSValue getCallableProperty(JSContext context, JSValue object, JSPropertyKey key, String error) {
         JSValue value = callGet(context, object, key);
         if (context.hasPendingException()) {
             return null;
@@ -175,7 +165,7 @@ enum PromiseCombinator {
     }
 
     private JSNativeFunction keyedElementHandler(JSContext context, PromiseCapability capability, JSObject result,
-            PropertyKey key, int[] remaining, boolean fulfilled) {
+            JSPropertyKey key, int[] remaining, boolean fulfilled) {
         return createBuiltinFunction(context, "", 1, (childContext, thisArg, args) -> {
             JSValue value = JSValue.argumentOrUndefined(args, 0);
             if (!fulfilled && this == ALL_KEYED) {
@@ -190,43 +180,17 @@ enum PromiseCombinator {
         });
     }
 
-    private static JSValue closeIteratorAndRejectAbruptPromise(JSContext context, JSObject iteratorObject,
-            PromiseCapability promiseCapability) {
-        JSValue pendingError = context.takePendingException();
-        try {
-            JSIteratorHelper.closeIterator(context, iteratorObject);
-        } catch (JSException e) {
-            if (!context.hasPendingException()) {
-                context.setPendingException(e.getErrorValue());
-            }
-        } catch (RuntimeException e) {
-            // A close that fails does not replace the abrupt completion; an engine defect still propagates.
-            context.takeRejectionReason(e);
-        }
-        if (context.hasPendingException()) {
-            context.clearPendingException();
-        }
-        context.setPendingException(pendingError);
+    private static JSValue closeIteratorAndRejectAbruptPromise(JSContext context,
+            JSIteratorHelper.IteratorRecord iterator, PromiseCapability promiseCapability) {
+        // IfAbruptRejectPromise after IteratorClose with the throw completion, which a failing return() cannot replace.
+        iterator.closeAfterThrow(context);
         return promiseCapability.rejectPending(context);
-    }
-
-    /**
-     * IteratorStepValue, with a step that throws past the native boundary captured as the pending exception: null once
-     * the iterator is done or after a failure, which a pending exception tells apart.
-     */
-    private static JSValue nextPromiseIteratorValue(JSContext context, JSIteratorHelper.IteratorRecord iterator) {
-        try {
-            return iterator.stepValue(context);
-        } catch (RuntimeException exception) {
-            captureException(context, exception);
-            return null;
-        }
     }
 
     private static JSObject settledResult(JSContext context, JSValue value, boolean fulfilled) {
         JSObject result = context.createJSObject();
-        result.set(PropertyKey.STATUS, new JSString(fulfilled ? "fulfilled" : "rejected"));
-        result.set(fulfilled ? PropertyKey.VALUE : PropertyKey.REASON, value);
+        result.set(JSPropertyKey.STATUS, new JSString(fulfilled ? "fulfilled" : "rejected"));
+        result.set(fulfilled ? JSPropertyKey.VALUE : JSPropertyKey.REASON, value);
         return result;
     }
 

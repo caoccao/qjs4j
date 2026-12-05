@@ -17,9 +17,7 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-
-import com.caoccao.qjs4j.core.iterator.JSAsyncGenerator.AsyncGeneratorRequestKind;
+import com.caoccao.qjs4j.core.JSAsyncGenerator.AsyncGeneratorRequestKind;
 
 /**
  * Drives one bytecode async generator through its suspended awaits and yields. A {@code yield*} is compiled into the

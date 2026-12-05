@@ -81,34 +81,6 @@ public final class UnicodeNormalization {
     }
 
     /**
-     * Normalize to NFC (Canonical Composition). This is the most common normalization form.
-     */
-    public static String toNFC(String input) {
-        return normalize(input, Form.NFC);
-    }
-
-    /**
-     * Normalize to NFD (Canonical Decomposition).
-     */
-    public static String toNFD(String input) {
-        return normalize(input, Form.NFD);
-    }
-
-    /**
-     * Normalize to NFKC (Compatibility Composition).
-     */
-    public static String toNFKC(String input) {
-        return normalize(input, Form.NFKC);
-    }
-
-    /**
-     * Normalize to NFKD (Compatibility Decomposition).
-     */
-    public static String toNFKD(String input) {
-        return normalize(input, Form.NFKD);
-    }
-
-    /**
      * Unicode normalization forms.
      */
     public enum Form {

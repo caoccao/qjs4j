@@ -424,7 +424,8 @@ These opcodes are used during compilation and removed before final bytecode:
 
 For each implemented opcode:
 1. Add unit test in `OpcodeTest.java`
-2. Add VM execution test in `VirtualMachineTest.java`
+2. Add an execution test in `InterpreterTest.java`, or in the priority suite the opcode belongs to
+   (`HighPriorityOpcodeTest.java`, `MediumPriorityOpcodeTest.java`, `LowPriorityOpcodeTest.java`)
 3. Add integration test in relevant feature test
 4. Verify against QuickJS behavior
 5. Add to Test262 coverage
@@ -434,4 +435,4 @@ For each implemented opcode:
 - QuickJS Source: `../quickjs/quickjs-opcode.h`
 - QuickJS VM: `../quickjs/quickjs.c` (bytecode interpreter)
 - qjs4j Opcode Enum: `src/main/java/com/caoccao/qjs4j/vm/Opcode.java`
-- qjs4j VM: `src/main/java/com/caoccao/qjs4j/vm/VirtualMachine.java`
+- qjs4j VM: `src/main/java/com/caoccao/qjs4j/vm/VirtualMachine.java` (activations) and `src/main/java/com/caoccao/qjs4j/vm/Interpreter.java` (dispatch loop)

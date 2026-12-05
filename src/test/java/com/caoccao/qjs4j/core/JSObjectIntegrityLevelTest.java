@@ -33,12 +33,12 @@ public class JSObjectIntegrityLevelTest extends BaseJavetTest {
 
     private JSObject createObject() {
         JSObject object = context.createJSObject();
-        object.set(PropertyKey.fromString("x"), JSNumber.of(1));
+        object.set(JSPropertyKey.fromString("x"), JSNumber.of(1));
         return object;
     }
 
     private String evalWith(JSObject object, String code) {
-        context.getGlobalObject().set(PropertyKey.fromString("o"), object);
+        context.getGlobalObject().set(JSPropertyKey.fromString("o"), object);
         return context.eval(code).toString();
     }
 

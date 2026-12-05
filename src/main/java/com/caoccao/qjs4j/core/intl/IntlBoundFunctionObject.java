@@ -21,14 +21,14 @@ import com.caoccao.qjs4j.core.*;
 import java.util.Locale;
 
 /** An Intl object whose prototype getter creates one bound function per receiver. */
-abstract class IntlBoundFunctionObject extends IntlServiceObject {
-    JSFunction boundFunction;
+public abstract class IntlBoundFunctionObject extends IntlServiceObject {
+    protected JSFunction boundFunction;
 
-    IntlBoundFunctionObject(JSContext context, Locale locale) {
+    protected IntlBoundFunctionObject(JSContext context, Locale locale) {
         super(context, locale);
     }
 
-    final JSFunction getOrCreateBoundFunction(JSContext context, int length, JSNativeCallback operation) {
+    public final JSFunction getOrCreateBoundFunction(JSContext context, int length, JSNativeCallback operation) {
         if (boundFunction == null) {
             JSNativeFunction function = new JSNativeFunction(context, "", length,
                     (activeContext, ignored, args) -> operation.call(activeContext, this, args));

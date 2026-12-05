@@ -17,8 +17,9 @@
 package com.caoccao.qjs4j.core.temporal;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSError;
 import com.caoccao.qjs4j.core.JSUndefined;
-import com.caoccao.qjs4j.core.error.JSError;
+
 import java.util.function.BiFunction;
 
 /** Shared Temporal validation failures and their abrupt-completion return values. */

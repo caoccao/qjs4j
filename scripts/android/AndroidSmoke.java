@@ -31,27 +31,19 @@ public final class AndroidSmoke {
 
     private static void checkByteArrayAccess() {
         byte[] bytes = new byte[5];
-        ByteArrayAccess.writeBig32(bytes, 1, 0x89ABCDEF);
-        if (ByteArrayAccess.readBig32(bytes, 1) != 0x89ABCDEF
-                || ByteArrayAccess.readLittle32(bytes, 1) != 0xEFCDAB89) {
-            throw new AssertionError("Big-endian 32-bit write or unaligned read failed");
+        ByteArrayAccess.write32(bytes, 1, 0x89ABCDEF);
+        if (ByteArrayAccess.read32(bytes, 1) != 0x89ABCDEF
+                || bytes[1] != (byte) 0xEF || bytes[4] != (byte) 0x89) {
+            throw new AssertionError("Little-endian 32-bit write or unaligned read failed");
         }
-        ByteArrayAccess.writeLittle32(bytes, 1, 0x89ABCDEF);
-        if (ByteArrayAccess.readBig32(bytes, 1) != 0xEFCDAB89) {
-            throw new AssertionError("Little-endian 32-bit write failed");
-        }
-        ByteArrayAccess.writeBig16(bytes, 1, 0x89AB);
-        if (ByteArrayAccess.readBig16(bytes, 1) != 0x89AB
-                || ByteArrayAccess.readLittle16(bytes, 1) != 0xAB89) {
-            throw new AssertionError("Big-endian 16-bit write or unaligned read failed");
-        }
-        ByteArrayAccess.writeLittle16(bytes, 1, 0x89AB);
-        if (ByteArrayAccess.readBig16(bytes, 1) != 0xAB89) {
-            throw new AssertionError("Little-endian 16-bit write failed");
+        ByteArrayAccess.write16(bytes, 1, 0x89AB);
+        if (ByteArrayAccess.read16(bytes, 1) != 0x89AB
+                || bytes[1] != (byte) 0xAB || bytes[2] != (byte) 0x89) {
+            throw new AssertionError("Little-endian 16-bit write or unaligned read failed");
         }
         byte[] expectedBytes = bytes.clone();
         try {
-            ByteArrayAccess.writeBig32(bytes, 2, 0);
+            ByteArrayAccess.write32(bytes, 2, 0);
             throw new AssertionError("Out-of-range write succeeded");
         } catch (IndexOutOfBoundsException expected) {
             if (!java.util.Arrays.equals(bytes, expectedBytes)) {

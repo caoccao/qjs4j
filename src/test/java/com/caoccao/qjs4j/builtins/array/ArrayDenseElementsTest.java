@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSString;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -173,8 +174,8 @@ public class ArrayDenseElementsTest extends BaseJavetTest {
     @Test
     public void testIndicesOutsideTheArrayIndexRangeAreProperties() {
         JSArray array = (JSArray) context.eval("[1, 2]");
-        array.set(-1, new com.caoccao.qjs4j.core.JSString("minus"));
-        array.set(4_294_967_295L, new com.caoccao.qjs4j.core.JSString("max"));
+        array.set(-1, new JSString("minus"));
+        array.set(4_294_967_295L, new JSString("max"));
         assertThat(array.getLength()).isEqualTo(2);
         assertThat(array.get("-1").toString()).isEqualTo("minus");
         assertThat(array.get("4294967295").toString()).isEqualTo("max");

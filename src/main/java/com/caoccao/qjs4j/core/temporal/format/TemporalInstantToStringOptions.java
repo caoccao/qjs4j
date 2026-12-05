@@ -17,9 +17,11 @@
 package com.caoccao.qjs4j.core.temporal.format;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalTimeZone;
+
+import java.time.DateTimeException;
 
 public record TemporalInstantToStringOptions(TemporalFractionalSecondDigitsOption fractionalSecondDigitsOption,
         TemporalRoundingMode roundingMode, TemporalUnit smallestUnit,
@@ -42,7 +44,7 @@ public record TemporalInstantToStringOptions(TemporalFractionalSecondDigitsOptio
         if (options == null) {
             return null;
         }
-        JSValue timeZoneValue = optionsObject.get(PropertyKey.TIME_ZONE);
+        JSValue timeZoneValue = optionsObject.get(JSPropertyKey.TIME_ZONE);
         if (context.hasPendingException()) {
             return null;
         }
@@ -66,7 +68,7 @@ public record TemporalInstantToStringOptions(TemporalFractionalSecondDigitsOptio
         if (timeZoneId != null) {
             try {
                 TemporalTimeZone.resolveTimeZone(timeZoneId);
-            } catch (Exception invalidTimeZoneException) {
+            } catch (DateTimeException invalidTimeZoneException) {
                 return context.rejectRangeError("Temporal error: Invalid time zone: " + timeZoneId);
             }
         }

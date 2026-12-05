@@ -16,10 +16,10 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.iterator.AsyncGeneratorExecution;
-import com.caoccao.qjs4j.core.iterator.JSGenerator;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
-import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.vm.Bytecode;
 import com.caoccao.qjs4j.vm.DirectEvalScope;
 import com.caoccao.qjs4j.vm.StackFrame;
@@ -47,7 +47,9 @@ public final class JSBytecodeFunction extends JSFunction {
      * strict code.
      */
     public static final String FUNCTION_NAME_VAR_LOCAL_PREFIX = "#function_name_var_";
+
     public static final String NAME = JSFunction.NAME;
+
     /**
      * The prefix of the local that holds the object of a {@code with} statement, followed by the number of with objects
      * visible where the statement is, in the function and the functions enclosing it.
@@ -108,7 +110,6 @@ public final class JSBytecodeFunction extends JSFunction {
     private String sourceCode;
     private final boolean strict;
     private VarRef[] varRefs;
-
     /**
      * Create a bytecode function with full configuration.
      */
@@ -145,10 +146,10 @@ public final class JSBytecodeFunction extends JSFunction {
         // Every function (except arrow functions) has a prototype property
         if (prototype != null) {
             // Class constructor: prototype is {writable: false, enumerable: false, configurable: false}
-            this.defineProperty(PropertyKey.PROTOTYPE, prototype, PropertyDescriptor.DataState.None);
+            this.defineProperty(JSPropertyKey.PROTOTYPE, prototype, JSPropertyDescriptor.DataState.None);
         } else if (isConstructor) {
             // User-defined function constructor: prototype is {writable: true, enumerable: false, configurable: false}
-            initializeConstructorPrototype(PropertyDescriptor.DataState.Writable);
+            initializeConstructorPrototype(JSPropertyDescriptor.DataState.Writable);
         }
     }
 
@@ -184,9 +185,9 @@ public final class JSBytecodeFunction extends JSFunction {
      * @return the promise of the body's completion: fulfilled with its value, or rejected with its error
      */
     public JSPromise callAsyncBody(JSContext context, JSValue thisArg) {
-        JSContext executionContext = getHomeContext() != null ? getHomeContext() : context;
-        JSPromise promise = executionContext.createJSPromise();
-        new AsyncFunctionActivation(executionContext, new JSGeneratorState(this, thisArg, JSValue.NO_ARGS), promise)
+        JSContext functionRealm = getHomeContext() != null ? getHomeContext() : context;
+        JSPromise promise = functionRealm.createJSPromise();
+        new AsyncFunctionActivation(functionRealm, new JSGeneratorState(this, thisArg, JSValue.NO_ARGS), promise)
                 .resume();
         return promise;
     }
@@ -194,37 +195,37 @@ public final class JSBytecodeFunction extends JSFunction {
     private JSValue callInternal(JSContext context, JSValue thisArg, JSValue[] args, int argCount) {
         // Per ES spec, each function has a [[Realm]] internal slot. When called cross-realm,
         // the function should execute in its own realm, not the caller's realm.
-        JSContext executionContext = getHomeContext() != null
+        JSContext functionRealm = getHomeContext() != null
                 ? getHomeContext()
                 : (context != null ? context : getContext());
 
         if (classConstructor) {
             // The TypeError is created in the function's realm, and is pending in the caller's context, where a caller
             // of another realm looks for it.
-            JSValue error = executionContext
+            JSValue error = functionRealm
                     .throwTypeError("Class constructor " + getName() + " cannot be invoked without 'new'");
-            if (context != null && context != executionContext) {
-                executionContext.clearPendingException();
+            if (context != null && context != functionRealm) {
+                functionRealm.clearPendingException();
                 context.setPendingException(error);
             }
             return error;
         }
 
-        thisArg = getCallReceiver(executionContext, thisArg);
+        thisArg = getCallReceiver(functionRealm, thisArg);
 
         if (isGenerator) {
-            return startGenerator(executionContext, thisArg, args);
+            return startGenerator(functionRealm, thisArg, args);
         }
 
         // An async function's promise and body belong to its own realm, as a generator's do.
         if (isAsync) {
-            JSPromise promise = executionContext.createJSPromise();
-            new AsyncFunctionActivation(executionContext, new JSGeneratorState(this, thisArg, args), promise).resume();
+            JSPromise promise = functionRealm.createJSPromise();
+            new AsyncFunctionActivation(functionRealm, new JSGeneratorState(this, thisArg, args), promise).resume();
             return promise;
         }
 
         // For non-async functions, execute normally and let exceptions propagate
-        return executionContext.getVirtualMachine().execute(this, thisArg, args, argCount, getCallNewTarget());
+        return functionRealm.getVirtualMachine().execute(this, thisArg, args, argCount, getCallNewTarget());
     }
 
     public JSBytecodeFunction copyTemplateWithRemappedPrivateSymbols(IdentityHashMap<JSSymbol, JSSymbol> symbolRemap) {
@@ -321,13 +322,13 @@ public final class JSBytecodeFunction extends JSFunction {
      * the caller's receiver, which sloppy code sees as the global object when it is null or undefined and as its
      * wrapper object when it is a primitive.
      *
-     * @param executionContext
+     * @param functionRealm
      *            the realm the function runs in
      * @param thisArg
      *            the receiver the caller passed
      * @return the value
      */
-    public JSValue getCallReceiver(JSContext executionContext, JSValue thisArg) {
+    public JSValue getCallReceiver(JSContext functionRealm, JSValue thisArg) {
         // Arrow functions use the lexically captured this, ignoring the provided thisArg
         if (isArrow && capturedThisArg != null) {
             thisArg = capturedThisArg;
@@ -335,10 +336,10 @@ public final class JSBytecodeFunction extends JSFunction {
         // OrdinaryCallBindThis: in non-strict mode, coerce this value
         if (!strict && !(thisArg instanceof JSObject)) {
             if (JSTypeChecking.isNullish(thisArg)) {
-                return executionContext.getGlobalObject();
+                return functionRealm.getGlobalObject();
             }
             // Auto-box primitives to wrapper objects (String, Number, Boolean, etc.)
-            return JSTypeConversions.toObject(executionContext, thisArg);
+            return JSTypeConversions.toObject(functionRealm, thisArg);
         }
         return thisArg;
     }
@@ -403,14 +404,6 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public JSValue[] getClosureVars() {
         return closureVars;
-    }
-
-    /**
-     * Get the constructor's prototype property (for constructor calls / new). Note: This is different from
-     * getPrototype() which returns the internal [[Prototype]].
-     */
-    public JSObject getConstructorPrototype() {
-        return prototype;
     }
 
     /**
@@ -509,6 +502,11 @@ public final class JSBytecodeFunction extends JSFunction {
 
     public boolean hasArgumentsParameterBinding() {
         return hasArgumentsParameterBinding;
+    }
+
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
     }
 
     /**
@@ -688,7 +686,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * {@link JSObject}, whose lookup every object runs.
      */
     @Override
-    protected JSValue lookupOwnForGet(PropertyKey key, JSValue receiver) {
+    protected JSValue lookupOwnForGet(JSPropertyKey key, JSValue receiver) {
         JSValue own = super.lookupOwnForGet(key, receiver);
         if (own != null) {
             return own;
@@ -901,23 +899,23 @@ public final class JSBytecodeFunction extends JSFunction {
         this.sourceCode = sourceCode;
     }
 
-    private JSObject startGenerator(JSContext executionContext, JSValue thisArg, JSValue[] args) {
+    private JSObject startGenerator(JSContext functionRealm, JSValue thisArg, JSValue[] args) {
         // Both kinds execute through INITIAL_YIELD so parameter errors surface at the call site.
         JSGeneratorState state = new JSGeneratorState(this, thisArg, args);
-        executionContext.getVirtualMachine().executeGenerator(state);
-        JSGenerator driver = new JSGenerator(executionContext, state);
-        JSObject generator = isAsync ? AsyncGeneratorExecution.create(executionContext, state, driver) : driver;
-        JSValue prototype = get(PropertyKey.PROTOTYPE);
+        functionRealm.getVirtualMachine().executeGenerator(state);
+        JSGenerator driver = new JSGenerator(functionRealm, state);
+        JSObject generator = isAsync ? AsyncGeneratorExecution.create(functionRealm, state, driver) : driver;
+        JSValue prototype = get(JSPropertyKey.PROTOTYPE);
         if (prototype instanceof JSObject object) {
             generator.setPrototype(object);
-        } else if (isAsync && executionContext.getAsyncGeneratorPrototype() != null) {
-            generator.setPrototype(executionContext.getAsyncGeneratorPrototype());
+        } else if (isAsync && functionRealm.getAsyncGeneratorPrototype() != null) {
+            generator.setPrototype(functionRealm.getAsyncGeneratorPrototype());
         } else {
             JSObject functionPrototype = isAsync
-                    ? executionContext.getAsyncGeneratorFunctionPrototype()
-                    : executionContext.getGeneratorFunctionPrototype();
+                    ? functionRealm.getAsyncGeneratorFunctionPrototype()
+                    : functionRealm.getGeneratorFunctionPrototype();
             if (functionPrototype != null
-                    && functionPrototype.get(PropertyKey.PROTOTYPE) instanceof JSObject fallback) {
+                    && functionPrototype.get(JSPropertyKey.PROTOTYPE) instanceof JSObject fallback) {
                 generator.setPrototype(fallback);
             }
         }
@@ -954,6 +952,37 @@ public final class JSBytecodeFunction extends JSFunction {
     @Override
     public JSValueType type() {
         return JSValueType.FUNCTION;
+    }
+
+    private static StackFrame findInnermostFrameForFunction(JSContext propertyAccessContext,
+            JSFunction currentFunction) {
+        StackFrame currentFrame = propertyAccessContext.getVirtualMachine().getCurrentFrame();
+        while (currentFrame != null) {
+            if (currentFrame.getFunction() == currentFunction) {
+                return currentFrame;
+            }
+            currentFrame = currentFrame.getCaller();
+        }
+        return null;
+    }
+
+    private static boolean shouldSkipLegacyCallerFrame(StackFrame stackFrame) {
+        JSFunction stackFunction = stackFrame.getFunction();
+        if (stackFunction instanceof JSNativeFunction nativeFunction) {
+            String functionName = nativeFunction.getName();
+            return JSKeyword.EVAL.equals(functionName);
+        }
+        if (stackFunction instanceof JSBytecodeFunction bytecodeFunction) {
+            String functionName = bytecodeFunction.getName();
+            if ("<eval>".equals(functionName)) {
+                return true;
+            } else {
+                String importMetaFilename = bytecodeFunction.getImportMetaFilename();
+                return importMetaFilename != null && !importMetaFilename.isEmpty()
+                        && importMetaFilename.equals(functionName);
+            }
+        }
+        return false;
     }
 
     /**

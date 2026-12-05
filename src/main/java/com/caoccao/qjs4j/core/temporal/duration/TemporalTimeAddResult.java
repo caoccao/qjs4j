@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.core.temporal.duration;
 
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 
 public record TemporalTimeAddResult(IsoTime time, long dayCarry) {
 }

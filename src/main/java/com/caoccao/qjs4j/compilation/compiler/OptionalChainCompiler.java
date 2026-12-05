@@ -32,9 +32,9 @@ final class OptionalChainCompiler {
      * <p>
      * Each {@code ?.} that finds a nullish value jumps to the end of the chain with {@code undefined}, so the links
      * after it — member accesses, calls and their arguments — are skipped together, while a link after an ordinary call
-     * or member access still sees whatever that produced. Each link used to be compiled with a null check of its own,
-     * which treated an {@code undefined} returned by {@code f?.()} as if the chain had short-circuited, and a
-     * short-circuited call in tail position skipped the {@code return} after it.
+     * or member access still sees whatever that produced. Compiling each link with a null check of its own would treat
+     * an {@code undefined} returned by {@code f?.()} as if the chain had short-circuited, and make a short-circuited
+     * call in tail position skip the {@code return} after it.
      *
      * @param body
      *            emits the chain; Stack: -> value

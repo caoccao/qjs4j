@@ -17,10 +17,10 @@
 package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSArrayBuffer;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSDataView;
 import com.caoccao.qjs4j.core.JSNumber;
-import com.caoccao.qjs4j.core.buffer.JSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import org.junit.jupiter.api.Test;

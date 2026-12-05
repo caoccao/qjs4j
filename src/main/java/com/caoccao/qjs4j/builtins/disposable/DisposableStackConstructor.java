@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.disposable;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSDisposableStack;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
 
 /**
  * Implementation of DisposableStack constructor.

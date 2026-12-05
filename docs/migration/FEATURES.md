@@ -490,7 +490,7 @@ This document provides a comprehensive list of all JavaScript features implement
   - ✅ Parser: Full support for parsing private fields, methods, getters/setters in classes
   - ✅ Parser Tests: ClassParserTest with comprehensive test coverage
   - ✅ Compiler: Symbol creation, field initialization, and access compilation implemented
-  - ✅ Runtime: PropertyKey.fromSymbol() for symbol-based storage, all opcodes implemented in VM
+  - ✅ Runtime: JSPropertyKey.fromSymbol() for symbol-based storage, all opcodes implemented in VM
   - ✅ Static private fields: `static #field` initialization and access
   - ✅ Private methods: `#method()` and `static #method()` with private symbol-based access
   - ✅ PRIVATE_IN operator: `#field in obj` for private brand / field presence checks

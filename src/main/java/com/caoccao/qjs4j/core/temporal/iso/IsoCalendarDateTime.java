@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.core.temporal.iso;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 
 public record IsoCalendarDateTime(IsoDate date, IsoTime time, TemporalCalendarId calendar) {

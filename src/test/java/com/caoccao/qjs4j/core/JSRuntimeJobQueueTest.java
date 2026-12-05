@@ -35,12 +35,13 @@ public class JSRuntimeJobQueueTest {
     public void testProcessMicrotasksSettlesWhatRunJobsLeaves() {
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
             context.enqueueMicrotask(
-                    () -> context.getGlobalObject().set(PropertyKey.fromString("microtaskRan"), JSBoolean.TRUE));
+                    () -> context.getGlobalObject().set(JSPropertyKey.fromString("microtaskRan"), JSBoolean.TRUE));
             runtime.runJobs();
             context.processMicrotasks();
 
             assertThat(context.getMicrotaskQueue().hasPendingMicrotasks()).isFalse();
-            assertThat(context.getGlobalObject().get(PropertyKey.fromString("microtaskRan"))).isEqualTo(JSBoolean.TRUE);
+            assertThat(context.getGlobalObject().get(JSPropertyKey.fromString("microtaskRan")))
+                    .isEqualTo(JSBoolean.TRUE);
         }
     }
 
@@ -61,7 +62,7 @@ public class JSRuntimeJobQueueTest {
             runtime.enqueueJob(() -> hostJobRan[0] = true);
             // enqueueMicrotask directly: eval() drains the queue itself before returning.
             context.enqueueMicrotask(
-                    () -> context.getGlobalObject().set(PropertyKey.fromString("microtaskRan"), JSBoolean.TRUE));
+                    () -> context.getGlobalObject().set(JSPropertyKey.fromString("microtaskRan"), JSBoolean.TRUE));
 
             assertThat(runtime.hasPendingJobs()).isTrue();
             assertThat(runtime.runJobs()).isEqualTo(1);
@@ -70,7 +71,7 @@ public class JSRuntimeJobQueueTest {
             assertThat(runtime.hasPendingJobs()).isFalse();
             assertThat(context.getMicrotaskQueue().hasPendingMicrotasks())
                     .as("runJobs() must not drain a context's microtask queue").isTrue();
-            assertThat(context.getGlobalObject().get(PropertyKey.fromString("microtaskRan")))
+            assertThat(context.getGlobalObject().get(JSPropertyKey.fromString("microtaskRan")))
                     .isEqualTo(JSUndefined.INSTANCE);
         }
     }

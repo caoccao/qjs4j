@@ -9,8 +9,10 @@ JavaScript operations:
   which compiles hot code to machine code.
 
 Every number below was measured on **2 December 2026** on the machine described in
-[Test environment](#test-environment). Numbers from other machines, operating systems or versions
-will differ. Run the same benchmark yourself as described in [Reproducing](#reproducing).
+[Test environment](#test-environment), except those of
+[Warm-up, JIT behaviour and memory](#warm-up-jit-behaviour-and-memory), measured on 3 December
+2026 on the same machine. Numbers from other machines, operating systems or versions will differ.
+Run the same benchmark yourself as described in [Reproducing](#reproducing).
 
 ## Summary
 
@@ -48,6 +50,13 @@ as long as QuickJS.
   its previous time, and a `using` in an async function 0.69; `await using` takes about the same.
   QuickJS has no `using`, so these are not among the 84 operations;
   [`using` declarations](#using-declarations) shows the change and its effect.
+- **qjs4j starts faster and runs faster after the fixes of code review 04.** On JDK 21 and 25 the
+  first round of five common workloads takes 0.56 and 0.53 of its previous time, and a million
+  method calls in a fresh JVM about a quarter; the 84 operations take 0.85, 0.88 and 0.82 of their
+  previous time on JDK 17, 21 and 25, and a live context keeps 356 KB instead of 649 KB.
+  `sort` with a comparator, now V8's TimSort, is the one operation that reads slower on one JDK.
+  [Warm-up, JIT behaviour and memory](#warm-up-jit-behaviour-and-memory) shows the change and its
+  effect.
 
 ## Test environment
 
@@ -520,6 +529,117 @@ took 1.20–1.24 times as long. A single run of a whole suite can land in a slow
 compilation of the interpreter loop, so treat these as indications, not rankings. Measure the JDK
 if a specific workload matters.
 
+## Warm-up, JIT behaviour and memory
+
+The comparison tables above measure steady state, after HotSpot has compiled the interpreter. This
+section measures what they leave out: how long the first rounds of work take in a freshly started
+JVM on JDK 17, 21 and 25, the JIT behaviour behind that, and the heap that a context and small
+objects keep. It compares qjs4j with itself: the build of `977ad3c5` (**before**) against the code
+with the fixes of code review 04 (**after**), on the machine in [Test
+environment](#test-environment) on 3 December 2026, with the 1-minute load average between 8 and 30.
+
+### Time to first result
+
+[`warm-up.js`](../src/test/resources/performance/warm-up.js) runs five workloads, each as a series
+of rounds, in one fresh JVM (`-Xmx2g -Xss8m`) and prints the time of every round. Each build ran it
+five times on each JDK, alternating which build ran first. The table gives the median over the runs
+of the first round, and of the sum of all rounds, in milliseconds:
+
+| Workload | JDK 17, first round | JDK 17, all rounds | JDK 21, first round | JDK 21, all rounds | JDK 25, first round | JDK 25, all rounds |
+|---|--:|--:|--:|--:|--:|--:|
+| Recursive `fib(25)`, 30 rounds | 91 → 70 | 1,074 → 929 | 166 → 66 | 1,084 → 986 | 160 → 67 | 1,133 → 937 |
+| `for...in` over 1,000 keys, 100 times a round, 30 rounds | 76 → 76 | 583 → 532 | 87 → 79 | 1,022 → 504 | 85 → 69 | 819 → 500 |
+| Throw and catch an `Error`, 50,000 times a round, 30 rounds | 69 → 61 | 632 → 632 | 85 → 68 | 927 → 733 | 85 → 61 | 890 → 584 |
+| A method call, 1,000,000 times a round, 12 rounds | 385 → 261 | 2,524 → 2,459 | 922 → 253 | 3,093 → 2,475 | 766 → 215 | 3,162 → 2,115 |
+| `new` of a class and a method call, 300,000 times a round, 12 rounds | 262 → 278 | 1,361 → 1,143 | 363 → 244 | 1,417 → 1,114 | 367 → 221 | 1,777 → 1,207 |
+
+The first round of a workload is what a short-lived script sees. It takes 0.87 of its previous time
+on JDK 17, 0.56 on JDK 21 and 0.53 on JDK 25 (geometric means over the five workloads), and all
+rounds together take 0.92, 0.74 and 0.68. The newer the JDK, the larger the gain, because most of it
+is the end of a deoptimization cycle that only JDK 21 and later go through, described below. A
+million method calls in the first round take 0.27–0.28 of their previous time on JDK 21 and 25. On
+JDK 17 the first round of `new` and a method call took 1.06 of its previous time (0.98 in an earlier
+five-run measurement), and its first five rounds 0.83.
+
+### What changed underneath
+
+- **No type checks that throw compiled code away.** The operand stack and the local variables are
+  arrays of `JSStackValue` and `JSValue`, which were interfaces and are now abstract classes. From
+  JDK 21 on, C2 no longer trusts a declared interface type, so every store into those arrays carried
+  a speculative type check, and the first store of a value class the check had not seen discarded
+  the compiled interpreter loop, which then had to be compiled again. Over five workloads on JDK 21
+  that happened 76 times before and does not happen now (80 times and none on JDK 25; JDK 17 had
+  none). `InterpreterDeoptimizationTest`, part of `./gradlew slowRegressionTest`, fails if it comes
+  back.
+- **A smaller dispatch method.** `Interpreter.run` is 2,570 bytecode bytes instead of 4,005: cases
+  that differ only in a constant share one body, and paths that rarely run are separate methods.
+  Over the workloads above, C2 spends about 850 ms instead of about 1,230 ms compiling on JDK 21,
+  the code it produces is 59 KB instead of 74 KB, and the loop is deoptimized 4–6 times instead of
+  10–14.
+- **Less bytecode to run.** The compiler no longer emits a return temporary, a loop's per-iteration
+  copy of its bindings or a `SET_LOC` + `DROP` pair where nothing needs them, and `i++` as a
+  statement is one instruction. The 84 benchmarks compile to 17,005 bytes instead of 19,111 (5,547
+  instructions instead of 6,404), and the Octane test suite to 156,961 instead of 163,836. A
+  counting loop runs 14 instructions per iteration instead of 19.
+
+### Steady state
+
+The 84 operations of [Results](#results), run as in [Comparing two builds](#comparing-two-builds):
+two runs of each build on each JDK, alternating which ran first. The ratio is the time after divided
+by the time before; below 1.00 the operation got faster:
+
+| JDK | Time relative to before, geometric mean | Faster by more than 3% | Slower by more than 3% |
+|---|--:|--:|--:|
+| Corretto 17.0.16 | 0.85 | 70 of 84 | 4 |
+| Corretto 21.0.9 | 0.88 | 67 of 84 | 4 |
+| Corretto 25.0.1 | 0.82 | 76 of 84 | 4 |
+
+- **The largest gains are in the operations the interpreter runs inline.** On JDK 17, building a
+  `Set` from an array takes 0.55 of its previous time, a closure variable read and write 0.61, an
+  indexed write 0.69, a property write 0.71, a property read over four shapes 0.72, and `in` and an
+  indexed read 0.73. The loop iteration that every per-element benchmark includes takes 0.72 of its
+  previous time on JDK 21 and 0.65 on JDK 25, so every small operation above gains from it.
+- **`sort` with a comparator takes 1.04 of its previous time on JDK 17, 1.01 on JDK 21 and 1.19 on
+  JDK 25 in these runs.** The sort is now V8's TimSort, so the comparator is called in V8's order
+  and `n - 1` times on sorted or reversed input, where the previous merge sort called it 1.86
+  million times to sort 200,000 sorted numbers. On the benchmark's input, a permutation in short
+  descending runs, it makes 8,536 calls against 8,405. Measured alone, six runs of each build, the
+  same benchmark takes 0.96 of its previous time on JDK 17 and JDK 25, and 0.98 on JDK 21 by the
+  fastest runs: the JDK 25 difference appears only after the other 83 operations have run in the
+  same JVM.
+- **The other operations that read slower** are `Map` iteration, `indexOf` and rest parameters on
+  JDK 17 (1.04–1.06), typed-array element access, rest parameters and `Date` formatting on JDK 21
+  (1.04–1.06), and spreading an array or a `Set` on JDK 25 (1.09–1.11). None of them is slower on
+  all three JDKs, and spread is 0.86–0.92 of its previous time on JDK 17 and 21. Rest parameters
+  measured alone, five runs of each build on JDK 17, took 0.93 of their previous time.
+
+### Memory
+
+Heap retained after a full collection, measured from a Java embedding on JDK 17 with 200,000 items
+of each kind:
+
+| Item | Before | After |
+|---|--:|--:|
+| A live context with nothing in it | 649 KB | 356 KB |
+| `{}` | 74 B | 58 B |
+| `{x, y, z}` / an instance of a class with two fields | 130 B / 130 B | 114 B / 115 B |
+| An object given 8 property names of its own | 1,382 B | 981 B |
+| `JSON.parse` of an object with 8 such names | 1,327 B | 926 B |
+| `[]` | 211 B | 115 B |
+| `[i, i, i]` | 211 B | 195 B |
+| A `Map` entry with a number key | 125 B | 85 B |
+| A `Set` entry with a string | 181 B | 141 B |
+
+- A context keeps less because a shape builds the hash index of its property names only once it has
+  been searched several times. Most shapes are intermediate ones, made while an object is being
+  built, and are searched once or never.
+- Every object is 16 bytes smaller: its boolean states share one byte, and three slots that few
+  objects use (a captured stack trace, a wrapper's primitive value, the entries of weak collections
+  that use it as a key) live in a side object made when one of them is first set.
+- An empty array allocates no storage until its first element.
+- `Map` and `Set` keep each entry in one node of their own hash table, with no wrapper object for
+  the key, and a lookup allocates nothing.
+
 ## Reproducing
 
 The runner is a Gradle task. It needs `../quickjs/qjs` for the QuickJS column and skips it, with a
@@ -613,15 +733,66 @@ The `await using` row is from ten runs of each build with `--filter='await using
 added, in a directory of its own. The comparison over the 84 operations runs
 `src/test/resources/performance/common-operations.js` the same way, four runs of each build.
 
+### Warm-up
+
+[Warm-up, JIT behaviour and memory](#warm-up-jit-behaviour-and-memory) runs
+[`warm-up.js`](../src/test/resources/performance/warm-up.js) once per JVM, so that every run
+starts cold. With the build to compare against in a worktree as in
+[Comparing two builds](#comparing-two-builds), here `977ad3c5`, and the JDK to measure on the
+path:
+
+```bash
+mkdir -p build/warm-up
+order="before after"
+for run in 1 2 3 4 5; do
+  for build in $order; do
+    if [ "$build" = before ]; then classes=../qjs4j-977ad3c5/build/classes/java/main
+    else classes=build/classes/java/main; fi
+    java -Xmx2g -Xss8m -cp "$classes" com.caoccao.qjs4j.cli.QuickJSInterpreter \
+      src/test/resources/performance/warm-up.js > "build/warm-up/$build-$run.txt"
+  done
+  order=$(echo $order | awk '{ print $2, $1 }')
+done
+```
+
+This prints, for each workload and build, the median over the runs of the first round and of the
+sum of all rounds:
+
+```bash
+python3 - build/warm-up/*.txt <<'EOF'
+import collections, statistics, sys
+first, total = collections.defaultdict(list), collections.defaultdict(list)
+for path in sys.argv[1:]:
+    build = path.rsplit('/', 1)[-1].split('-')[0]
+    for line in open(path):
+        name, rounds = line.rstrip('\n').split('\t')
+        times = [int(t) for t in rounds.split()]
+        first[name, build].append(times[0])
+        total[name, build].append(sum(times))
+for name in dict.fromkeys(name for name, _ in first):
+    print(f"{name}\t{statistics.median(first[name, 'before']):.0f} -> "
+          f"{statistics.median(first[name, 'after']):.0f} ms\t"
+          f"{statistics.median(total[name, 'before']):.0f} -> "
+          f"{statistics.median(total[name, 'after']):.0f} ms")
+EOF
+```
+
+The steady-state comparison in the same section runs
+`src/test/resources/performance/common-operations.js` as in
+[Comparing two builds](#comparing-two-builds): four runs of each build on JDK 17, two on JDK 21
+and two on JDK 25.
+
 ## Limitations
 
 - **These are microbenchmarks.** Each isolates one operation in a hot loop. A real application
   mixes them and also pays for parsing and compiling, memory use and garbage-collection pauses.
   None of those is measured here, except `eval` compiling a small expression.
-- **Only steady state is measured.** Every number is taken after warm-up. A freshly started JVM
-  runs qjs4j's interpreter in HotSpot's own bytecode interpreter until the JIT compiles it, and
-  V8 starts every function in Ignition. Short-lived scripts see neither engine at the speeds
-  above.
+- **The comparison tables measure steady state only.** Every number in them is taken after
+  warm-up. A freshly started JVM runs qjs4j's interpreter in HotSpot's own bytecode interpreter
+  until the JIT compiles it, and V8 starts every function in Ignition. Short-lived scripts see
+  neither engine at the speeds above.
+  [Warm-up, JIT behaviour and memory](#warm-up-jit-behaviour-and-memory) measures the first
+  rounds of five workloads, for qjs4j alone.
 - **One machine.** The results come from one ARM64 Mac. Other processors, operating systems,
   JDKs and compiler flags for QuickJS will shift the numbers, and can shift some ratios.
 - **The V8 column is V8 alone.** No host call happens inside a timed loop, so the cost of

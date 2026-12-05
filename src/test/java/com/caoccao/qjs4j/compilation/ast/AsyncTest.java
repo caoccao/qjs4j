@@ -17,7 +17,7 @@
 package com.caoccao.qjs4j.compilation.ast;
 
 import com.caoccao.qjs4j.BaseJavetTest;
-import com.caoccao.qjs4j.core.promise.PromiseRejectEvent;
+import com.caoccao.qjs4j.core.JSPromiseRejectEvent;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -367,7 +367,7 @@ public class AsyncTest extends BaseJavetTest {
     void testAwaitRejectedPromise() {
         // Promise.reject(...) has no handler when it is created; the await then attaches one. The
         // await itself used to be reported as the unhandled rejection.
-        List<PromiseRejectEvent> events = new ArrayList<>();
+        List<JSPromiseRejectEvent> events = new ArrayList<>();
         context.setPromiseRejectCallback((event, promise, result) -> events.add(event));
         assertStringWithJavet("""
                 async function test() {
@@ -381,9 +381,9 @@ public class AsyncTest extends BaseJavetTest {
                 test();""");
         context.setPromiseRejectCallback(null);
         // Once for the sloppy run and once for the strict one.
-        assertThat(events).containsExactly(PromiseRejectEvent.PromiseRejectWithNoHandler,
-                PromiseRejectEvent.PromiseHandlerAddedAfterReject, PromiseRejectEvent.PromiseRejectWithNoHandler,
-                PromiseRejectEvent.PromiseHandlerAddedAfterReject);
+        assertThat(events).containsExactly(JSPromiseRejectEvent.PromiseRejectWithNoHandler,
+                JSPromiseRejectEvent.PromiseHandlerAddedAfterReject, JSPromiseRejectEvent.PromiseRejectWithNoHandler,
+                JSPromiseRejectEvent.PromiseHandlerAddedAfterReject);
     }
 
     @Test

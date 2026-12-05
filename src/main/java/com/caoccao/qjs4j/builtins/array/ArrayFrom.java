@@ -16,9 +16,9 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
-import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 /** Constructing and populating arrays from iterables and array-like objects. */
 final class ArrayFrom {
@@ -44,7 +44,7 @@ final class ArrayFrom {
             JSValue thisArg, boolean typedTarget) {
         for (long i = 0; i < length; i++) {
             context.checkExecutionInterrupt();
-            PropertyKey key = PropertyKey.fromIndexString(i);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(i);
             JSValue value = source.get(key);
             if (context.hasPendingException()) {
                 return false;
@@ -66,7 +66,7 @@ final class ArrayFrom {
     }
 
     static boolean define(JSContext context, JSObject target, long index, JSValue value) {
-        PropertyKey key = PropertyKey.fromIndexString(index);
+        JSPropertyKey key = JSPropertyKey.fromIndexString(index);
         if (!target.createDataProperty(key, value) && !context.hasPendingException()) {
             target.throwDefinePropertyFailure(context, key);
         }
@@ -74,7 +74,7 @@ final class ArrayFrom {
     }
 
     private static JSValue finish(JSContext context, JSObject target, long length) {
-        if (!target.setWithResult(PropertyKey.LENGTH, JSNumber.of(length)) && !context.hasPendingException()) {
+        if (!target.setWithResult(JSPropertyKey.LENGTH, JSNumber.of(length)) && !context.hasPendingException()) {
             return context.throwTypeError("Cannot set property length of result object");
         }
         return context.hasPendingException() ? context.getPendingException() : target;
@@ -95,7 +95,7 @@ final class ArrayFrom {
         if (itemsObject == null || context.hasPendingException()) {
             return context.getPendingException();
         }
-        JSValue iteratorFunction = iteratorMethod(context, itemsObject, PropertyKey.SYMBOL_ITERATOR, items,
+        JSValue iteratorFunction = iteratorMethod(context, itemsObject, JSPropertyKey.SYMBOL_ITERATOR, items,
                 "%Array%.from requires that the property of the first argument, items[Symbol.iterator], when exists, "
                         + "be a function");
         if (context.hasPendingException()) {
@@ -111,25 +111,26 @@ final class ArrayFrom {
             if (iterator == null) {
                 return context.getPendingException();
             }
-            JSObject iteratorObject = iterator.iterator();
-
             long k = 0;
             while (true) {
                 context.checkExecutionInterrupt();
-                JSValue mappedValue = iterator.stepValue(context);
-                if (mappedValue == null) {
+                if (!iterator.advance(context)) {
                     if (context.hasPendingException()) {
                         return context.getPendingException();
                     }
                     break;
                 }
                 try {
-                    mappedValue = map(context, mapFn, mapThisArg, mappedValue, k);
-                    if (context.hasPendingException() || !define(context, targetArray, k, mappedValue)) {
-                        return iteratorCloseAndRestoreException(context, iteratorObject, context.getPendingException());
+                    JSValue mappedValue = map(context, mapFn, mapThisArg, iterator.value(), k);
+                    if (!context.hasPendingException()) {
+                        define(context, targetArray, k, mappedValue);
                     }
                 } catch (RuntimeException e) {
-                    return iteratorCloseAndRestoreException(context, iteratorObject, context.takeRejectionReason(e));
+                    context.setPendingException(context.takeRejectionReason(e));
+                }
+                if (context.hasPendingException()) {
+                    iterator.closeAfterThrow(context);
+                    return context.getPendingException();
                 }
                 k++;
             }
@@ -147,20 +148,9 @@ final class ArrayFrom {
         return finish(context, target, length);
     }
 
-    private static JSValue iteratorCloseAndRestoreException(JSContext context, JSObject iteratorObject,
-            JSValue originalException) {
-        context.clearPendingException();
-        JSValue returnMethod = iteratorObject.get(PropertyKey.RETURN);
-        if (!context.hasPendingException() && JSTypeChecking.isCallable(returnMethod)) {
-            PromiseConstructor.callCallable(context, returnMethod, iteratorObject, JSValue.NO_ARGS);
-        }
-        context.clearPendingException();
-        context.setPendingException(originalException);
-        return originalException;
-    }
-
     /** GetMethod(object, key): the callable, a callable proxy included, or null when absent or after an error. */
-    static JSValue iteratorMethod(JSContext context, JSObject object, PropertyKey key, JSValue receiver, String error) {
+    static JSValue iteratorMethod(JSContext context, JSObject object, JSPropertyKey key, JSValue receiver,
+            String error) {
         JSValue method = object.get(key, receiver);
         if (context.hasPendingException() || method == null || method.isNullOrUndefined()) {
             return null;

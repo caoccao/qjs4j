@@ -62,11 +62,11 @@ public class JSInternalDeleteTest extends BaseJavetTest {
         try (JSRuntime runtime = new JSRuntime()) {
             JSContext context = runtime.createContext();
             JSObject object = context.createJSObject();
-            object.defineProperty(PropertyKey.fromString("a"),
-                    PropertyDescriptor.dataDescriptor(JSNumber.of(1), PropertyDescriptor.DataState.None));
-            assertThat(object.delete(PropertyKey.fromString("a"), false)).isFalse();
+            object.defineProperty(JSPropertyKey.fromString("a"),
+                    JSPropertyDescriptor.dataDescriptor(JSNumber.of(1), JSPropertyDescriptor.DataState.None));
+            assertThat(object.delete(JSPropertyKey.fromString("a"), false)).isFalse();
             assertThat(context.hasPendingException()).isFalse();
-            assertThat(object.has(PropertyKey.fromString("a"))).isTrue();
+            assertThat(object.has(JSPropertyKey.fromString("a"))).isTrue();
         }
     }
 

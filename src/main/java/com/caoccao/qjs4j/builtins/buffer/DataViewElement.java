@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.IJSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
 
 import java.util.function.BiFunction;
 

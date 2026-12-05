@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core.intl;
 import com.caoccao.qjs4j.core.*;
 
 import java.util.*;
+
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.createPartObject;
 
 /** Intl.DurationFormat construction and prototype methods. */
@@ -53,7 +54,7 @@ final class IntlDurationFormatBuiltins {
 
         // Read numberingSystem from options
         String numberingSystemOption = IntlFormatOptions.readStringOption(context, options,
-                PropertyKey.NUMBERING_SYSTEM);
+                JSPropertyKey.NUMBERING_SYSTEM);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -65,7 +66,7 @@ final class IntlDurationFormatBuiltins {
                 numberingSystemOption);
 
         // Read style (default "short")
-        String style = IntlFormatOptions.readStringOption(context, options, PropertyKey.STYLE);
+        String style = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.STYLE);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -79,14 +80,14 @@ final class IntlDurationFormatBuiltins {
 
         // Process unit options
         String prevStyle = null;
-        String[] unitStyles = new String[JSIntlDurationFormat.UNIT_NAMES.length];
-        String[] unitDisplays = new String[JSIntlDurationFormat.UNIT_NAMES.length];
+        String[] unitStyles = new String[IntlDurationUnitFormat.UNIT_NAMES.size()];
+        String[] unitDisplays = new String[IntlDurationUnitFormat.UNIT_NAMES.size()];
 
-        for (int i = 0; i < JSIntlDurationFormat.UNIT_NAMES.length; i++) {
-            String unitName = JSIntlDurationFormat.UNIT_NAMES[i];
+        for (int i = 0; i < IntlDurationUnitFormat.UNIT_NAMES.size(); i++) {
+            String unitName = IntlDurationUnitFormat.UNIT_NAMES.get(i);
 
             // Read unit style from options
-            String unitStyle = IntlFormatOptions.readStringOption(context, options, PropertyKey.fromString(unitName));
+            String unitStyle = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.fromString(unitName));
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -122,7 +123,7 @@ final class IntlDurationFormatBuiltins {
                 displayDefault = "auto";
             }
             String display = IntlFormatOptions.readStringOption(context, options,
-                    PropertyKey.fromString(unitName + "Display"));
+                    JSPropertyKey.fromString(unitName + "Display"));
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -210,7 +211,7 @@ final class IntlDurationFormatBuiltins {
     private static Integer getFractionalDigits(JSContext context, JSObject options) {
         return options == null
                 ? null
-                : IntlFormatOptions.getOptionIntegerOrUndefined(context, options, PropertyKey.FRACTIONAL_DIGITS, 0, 9,
+                : IntlFormatOptions.getOptionIntegerOrUndefined(context, options, JSPropertyKey.FRACTIONAL_DIGITS, 0, 9,
                         "fractionalDigits value is out of range");
     }
 }

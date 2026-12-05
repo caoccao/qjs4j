@@ -17,13 +17,14 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.Literal;
-import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSBigInt;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
+import com.caoccao.qjs4j.regexp.RegExpCompiler;
 import com.caoccao.qjs4j.regexp.RegExpLiteralValue;
 import com.caoccao.qjs4j.vm.Opcode;
 
@@ -71,7 +72,7 @@ final class LiteralCompiler {
                     JSRegExp regexp = new JSRegExp(realm, pattern, flags);
                     compilerContext.emitter.emitOpcodeConstant(Opcode.REGEXP, regexp);
                     return;
-                } catch (Exception e) {
+                } catch (RegExpCompiler.RegExpSyntaxException | JSSyntaxErrorException e) {
                     // V8's wording: the literal, then the reason it was refused.
                     String reason = e.getMessage();
                     throw new JSSyntaxErrorException("Invalid regular expression flags".equals(reason)

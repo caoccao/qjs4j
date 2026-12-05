@@ -201,9 +201,8 @@ public class ByteArrayAtomicsTest {
 
     @Test
     public void testPathSelectionMatchesTheRunningJdk() {
-        boolean expected = java.lang.invoke.MethodHandles
-                .byteArrayViewVarHandle(int[].class, java.nio.ByteOrder.LITTLE_ENDIAN)
-                .isAccessModeSupported(java.lang.invoke.VarHandle.AccessMode.GET_AND_ADD);
+        boolean expected = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN)
+                .isAccessModeSupported(VarHandle.AccessMode.GET_AND_ADD);
         assertThat(ByteArrayAtomics.isLockFree()).isEqualTo(expected);
     }
 

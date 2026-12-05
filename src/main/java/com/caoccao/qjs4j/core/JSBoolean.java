@@ -19,13 +19,17 @@ package com.caoccao.qjs4j.core;
 /**
  * Represents a JavaScript boolean value.
  */
-public record JSBoolean(boolean value) implements JSValue {
+public final class JSBoolean extends JSValue {
     public static final JSBoolean FALSE = new JSBoolean(false);
+
     public static final String NAME = "Boolean";
+
     public static final JSBoolean TRUE = new JSBoolean(true);
 
-    public static JSBoolean valueOf(boolean value) {
-        return value ? TRUE : FALSE;
+    private final boolean value;
+
+    private JSBoolean(boolean value) {
+        this.value = value;
     }
 
     @Override
@@ -41,5 +45,13 @@ public record JSBoolean(boolean value) implements JSValue {
     @Override
     public JSValueType type() {
         return JSValueType.BOOLEAN;
+    }
+
+    public boolean value() {
+        return value;
+    }
+
+    public static JSBoolean valueOf(boolean value) {
+        return value ? TRUE : FALSE;
     }
 }

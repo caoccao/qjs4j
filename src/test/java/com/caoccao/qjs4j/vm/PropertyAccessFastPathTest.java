@@ -17,7 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseJavetTest;
-import com.caoccao.qjs4j.core.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -97,7 +97,7 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
 
     @Test
     public void testIndexKeysBuildTheirStringOnlyWhenAsked() {
-        PropertyKey key = PropertyKey.fromIndex(123456);
+        JSPropertyKey key = JSPropertyKey.fromIndex(123456);
         assertThat(key.asIndex()).isEqualTo(123456);
         assertThat(key.toPropertyString()).isEqualTo("123456");
         assertThat(key.toPropertyString()).isSameAs(key.toPropertyString());

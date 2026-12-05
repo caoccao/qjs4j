@@ -90,8 +90,8 @@ final class TryStatementCompiler {
     }
 
     /**
-     * Compile a try block. A strict-mode {@code return f()} inside it used to be compiled as a tail call, which
-     * discarded the frame and its catch handler: the exception escaped {@code try { return f() } catch (e) {}}.
+     * Compile a try block. A strict-mode {@code return f()} inside it is not compiled as a tail call, which would
+     * discard the frame and its catch handler: the exception would escape {@code try { return f() } catch (e) {}}.
      */
     private static void compileTryBlock(CompilerContext compilerContext, BlockStatement block) {
         compilerContext.tryBlockDepth++;

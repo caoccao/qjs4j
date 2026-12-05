@@ -23,7 +23,6 @@ import com.caoccao.qjs4j.core.temporal.calendar.TemporalEra;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalMonths;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 import com.caoccao.qjs4j.core.temporal.format.TemporalDisplayCalendar;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.math.BigInteger;
@@ -41,13 +40,31 @@ import java.util.function.Function;
  * Shared utilities for Temporal types.
  */
 public final class TemporalUtils {
-    private static final LocalDate MAXIMUM_TEMPORAL_DATE = LocalDate.of(275760, 9, 13);
-    private static final LocalDateTime MAXIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(275760, 9, 13, 23, 59, 59,
-            999_999_999);
-    private static final LocalDate MINIMUM_TEMPORAL_DATE = LocalDate.of(-271821, 4, 19);
-    private static final LocalDateTime MINIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(-271821, 4, 20, 0, 0, 0, 0);
-    private static final BigInteger NS_MAX_INSTANT = new BigInteger("8640000000000000000000");
-    private static final BigInteger NS_MIN_INSTANT = new BigInteger("-8640000000000000000000");
+    /** BeTUTaKPaT, 15 hours 589 parts. */
+    private static final long HEBREW_BETUTAKPAT_PARTS = 15L * 1080L + 589L;
+    /**
+     * Hours, then parts, into its day of the molad of the Hebrew epoch's Tishri: BaHaRaD, day 2, 5 hours, 204 parts.
+     */
+    private static final long HEBREW_EPOCH_MOLAD_HOURS = 5L;
+    private static final long HEBREW_EPOCH_MOLAD_PARTS = 204L;
+    /** Postponement thresholds in parts of the day of the molad: GaTaRaD, 9 hours 204 parts. */
+    private static final long HEBREW_GATARAD_PARTS = 9L * 1080L + 204L;
+    /** Molad zaken: a molad at or after noon, 18 hours from the start of the Hebrew day at 6 p.m. */
+    private static final long HEBREW_MOLAD_ZAKEN_PARTS = 18L * 1080L;
+    /** The parts of a mean synodic month beyond 29 days and 12 hours. */
+    private static final long HEBREW_MONTH_EXCESS_PARTS = 793L;
+    /** Months in a 19-year Metonic cycle. */
+    private static final long HEBREW_MONTHS_PER_CYCLE = 235L;
+    /** Parts (halakim) in an hour. */
+    private static final long HEBREW_PARTS_PER_HOUR = 1080L;
+    /** Years in a Metonic cycle. */
+    private static final long HEBREW_YEARS_PER_CYCLE = 19L;
+    private static final LocalDate MAXIMUM_TEMPORAL_DATE = LocalDate.of(IsoDate.MAX_SUPPORTED_YEAR, 9, 13);
+    private static final LocalDateTime MAXIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(IsoDate.MAX_SUPPORTED_YEAR, 9, 13,
+            23, 59, 59, 999_999_999);
+    private static final LocalDate MINIMUM_TEMPORAL_DATE = LocalDate.of(IsoDate.MIN_SUPPORTED_YEAR, 4, 19);
+    private static final LocalDateTime MINIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(IsoDate.MIN_SUPPORTED_YEAR, 4, 20,
+            0, 0, 0, 0);
 
     private TemporalUtils() {
     }
@@ -186,7 +203,7 @@ public final class TemporalUtils {
      * Gets an integer field from a JSObject, returning the default if undefined.
      */
     public static int getIntegerField(JSContext context, JSObject sourceObject, String optionKey, int defaultValue) {
-        JSValue value = sourceObject.get(PropertyKey.fromString(optionKey));
+        JSValue value = sourceObject.get(JSPropertyKey.fromString(optionKey));
         if (context.hasPendingException()) {
             return Integer.MIN_VALUE;
         }
@@ -197,10 +214,10 @@ public final class TemporalUtils {
     }
 
     public static Integer getOptionalIntegerField(JSContext context, JSObject fields, String name) {
-        return getOptionalIntegerFieldByKey(context, fields, PropertyKey.fromString(name));
+        return getOptionalIntegerFieldByKey(context, fields, JSPropertyKey.fromString(name));
     }
 
-    public static Integer getOptionalIntegerFieldByKey(JSContext context, JSObject fields, PropertyKey name) {
+    public static Integer getOptionalIntegerFieldByKey(JSContext context, JSObject fields, JSPropertyKey name) {
         JSValue value = fields.get(name);
         if (context.hasPendingException() || JSTypeChecking.isUndefinedOrMissing(value)) {
             return null;
@@ -233,10 +250,10 @@ public final class TemporalUtils {
      * Gets a string option from an options object.
      */
     public static String getStringOption(JSContext context, JSObject options, String optionKey, String defaultValue) {
-        return getStringOptionByKey(context, options, PropertyKey.fromString(optionKey), defaultValue);
+        return getStringOptionByKey(context, options, JSPropertyKey.fromString(optionKey), defaultValue);
     }
 
-    public static String getStringOptionByKey(JSContext context, JSObject options, PropertyKey optionKey,
+    public static String getStringOptionByKey(JSContext context, JSObject options, JSPropertyKey optionKey,
             String defaultValue) {
         JSValue value = options.get(optionKey);
         if (context.hasPendingException()) {
@@ -253,28 +270,46 @@ public final class TemporalUtils {
     }
 
     public static JSObject getTemporalPrototype(JSContext context, String typeName) {
-        return getTemporalPrototypeByKey(context, PropertyKey.fromString(typeName));
+        return getTemporalPrototypeByKey(context, JSPropertyKey.fromString(typeName));
     }
 
     /**
      * The active realm's intrinsic prototype of a Temporal type, such as {@code %Temporal.PlainDate.prototype%}: what
      * the engine gives the Temporal objects it creates, whatever {@code Temporal} or its members hold now.
      */
-    public static JSObject getTemporalPrototypeByKey(JSContext context, PropertyKey type) {
+    public static JSObject getTemporalPrototypeByKey(JSContext context, JSPropertyKey type) {
         return context.getIntrinsicPrototypeByName("Temporal." + type.toPropertyString());
     }
 
+    /**
+     * The days from the Hebrew epoch to the first day of a Hebrew year: the molad (mean conjunction) of its Tishri,
+     * counted in hours and parts from the epoch's molad, then moved by the four postponement rules (dehiyyot). This is
+     * {@code hebrew-calendar-elapsed-days} of Reingold and Dershowitz, <em>Calendrical Calculations</em>, chapter 8.
+     *
+     * @param hebrewYear
+     *            the Hebrew year
+     * @return the days elapsed before it, counting the epoch's first day as 1
+     */
     public static long hebrewElapsedDays(long hebrewYear) {
-        long monthsElapsed = Math.floorDiv(235L * hebrewYear - 234L, 19L);
-        long partsElapsed = 204L + 793L * floorMod(monthsElapsed, 1080L);
-        long hoursElapsed = 5L + 12L * monthsElapsed + 793L * Math.floorDiv(monthsElapsed, 1080L)
-                + Math.floorDiv(partsElapsed, 1080L);
-        long conjunctionParts = 1080L * floorMod(hoursElapsed, 24L) + floorMod(partsElapsed, 1080L);
+        // Months before the year: 235 months in each 19-year cycle, the leap years falling where (235y - 234) / 19
+        // crosses an integer.
+        long monthsElapsed = Math.floorDiv(HEBREW_MONTHS_PER_CYCLE * hebrewYear - (HEBREW_MONTHS_PER_CYCLE - 1L),
+                HEBREW_YEARS_PER_CYCLE);
+        // A month is 29 days, 12 hours and 793 parts; the epoch's molad fell 5 hours and 204 parts into its day.
+        long partsElapsed = HEBREW_EPOCH_MOLAD_PARTS
+                + HEBREW_MONTH_EXCESS_PARTS * floorMod(monthsElapsed, HEBREW_PARTS_PER_HOUR);
+        long hoursElapsed = HEBREW_EPOCH_MOLAD_HOURS + 12L * monthsElapsed
+                + HEBREW_MONTH_EXCESS_PARTS * Math.floorDiv(monthsElapsed, HEBREW_PARTS_PER_HOUR)
+                + Math.floorDiv(partsElapsed, HEBREW_PARTS_PER_HOUR);
+        long conjunctionParts = HEBREW_PARTS_PER_HOUR * floorMod(hoursElapsed, 24L)
+                + floorMod(partsElapsed, HEBREW_PARTS_PER_HOUR);
         long dayNumber = 1L + 29L * monthsElapsed + Math.floorDiv(hoursElapsed, 24L);
 
-        boolean shouldPostpone = conjunctionParts >= 19_440L
-                || (!isHebrewLeapYear(hebrewYear) && floorMod(dayNumber, 7L) == 2L && conjunctionParts >= 9_924L)
-                || (isHebrewLeapYear(hebrewYear - 1L) && floorMod(dayNumber, 7L) == 1L && conjunctionParts >= 16_789L);
+        boolean shouldPostpone = conjunctionParts >= HEBREW_MOLAD_ZAKEN_PARTS
+                || (!isHebrewLeapYear(hebrewYear) && floorMod(dayNumber, 7L) == 2L
+                        && conjunctionParts >= HEBREW_GATARAD_PARTS)
+                || (isHebrewLeapYear(hebrewYear - 1L) && floorMod(dayNumber, 7L) == 1L
+                        && conjunctionParts >= HEBREW_BETUTAKPAT_PARTS);
         if (shouldPostpone) {
             dayNumber++;
         }
@@ -348,7 +383,8 @@ public final class TemporalUtils {
     }
 
     public static boolean isValidEpochNanoseconds(BigInteger epochNanoseconds) {
-        return epochNanoseconds.compareTo(NS_MIN_INSTANT) >= 0 && epochNanoseconds.compareTo(NS_MAX_INSTANT) <= 0;
+        return epochNanoseconds.compareTo(TemporalConstants.MIN_INSTANT_NANOSECONDS) >= 0
+                && epochNanoseconds.compareTo(TemporalConstants.MAX_INSTANT_NANOSECONDS) <= 0;
     }
 
     /**
@@ -407,13 +443,6 @@ public final class TemporalUtils {
                 : toIntegerThrowOnInfinity(context, args[index]);
     }
 
-    /** An options bag whose overflow value has already been validated. */
-    public static JSObject overflowOptions(JSContext context, String overflow) {
-        JSObject options = new JSObject(context);
-        options.set(PropertyKey.fromString("overflow"), new JSString(overflow));
-        return options;
-    }
-
     public static int parseOffsetSecondsFromTimeZoneId(String timeZoneId) {
         String normalizedTimeZoneId = timeZoneId.replace('\u2212', '-');
         int sign = normalizedTimeZoneId.charAt(0) == '-' ? -1 : 1;
@@ -463,7 +492,7 @@ public final class TemporalUtils {
 
     /** Coerce roundingIncrement, leaving the unit-specific bounds check to the caller. */
     public static long readRoundingIncrement(JSContext context, JSObject optionsObject, String invalidOptionMessage) {
-        JSValue optionValue = optionsObject.get(PropertyKey.ROUNDING_INCREMENT);
+        JSValue optionValue = optionsObject.get(JSPropertyKey.ROUNDING_INCREMENT);
         if (context.hasPendingException()) {
             return Long.MIN_VALUE;
         }
@@ -507,14 +536,14 @@ public final class TemporalUtils {
                 || fields instanceof JSTemporalPlainYearMonth || fields instanceof JSTemporalZonedDateTime) {
             return context.rejectTypeError(errorMessage);
         }
-        JSValue calendar = fields.get(PropertyKey.CALENDAR);
+        JSValue calendar = fields.get(JSPropertyKey.CALENDAR);
         if (context.hasPendingException()) {
             return null;
         }
         if (calendar != null && !(calendar instanceof JSUndefined)) {
             return context.rejectTypeError(errorMessage);
         }
-        JSValue timeZone = fields.get(PropertyKey.TIME_ZONE);
+        JSValue timeZone = fields.get(JSPropertyKey.TIME_ZONE);
         if (context.hasPendingException()) {
             return null;
         }
@@ -582,7 +611,7 @@ public final class TemporalUtils {
     public static JSObject resolveTemporalPrototype(JSContext context, String typeName) {
         JSValue constructorNewTarget = context.getConstructorNewTarget();
         if (constructorNewTarget instanceof JSObject constructorObject) {
-            JSValue constructorPrototype = constructorObject.get(PropertyKey.PROTOTYPE);
+            JSValue constructorPrototype = constructorObject.get(JSPropertyKey.PROTOTYPE);
             if (context.hasPendingException()) {
                 return null;
             }

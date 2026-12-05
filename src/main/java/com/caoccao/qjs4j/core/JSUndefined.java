@@ -19,8 +19,11 @@ package com.caoccao.qjs4j.core;
 /**
  * Represents the JavaScript undefined value.
  */
-public record JSUndefined() implements JSValue {
+public final class JSUndefined extends JSValue {
     public static final JSUndefined INSTANCE = new JSUndefined();
+
+    private JSUndefined() {
+    }
 
     @Override
     public Object toJavaObject() {

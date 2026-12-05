@@ -475,7 +475,8 @@ public class ClassCompilerTest extends BaseJavetTest {
                         return #x in value;
                     }
                 }
-                new C().has(1)""")).isInstanceOf(JSException.class).hasMessageContaining("invalid 'in' operand");
+                new C().has(1)""")).isInstanceOf(JSException.class)
+                .hasMessageContaining("Cannot use 'in' operator to search for '#x' in 1");
     }
 
     @Test

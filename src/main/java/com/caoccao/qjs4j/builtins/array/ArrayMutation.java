@@ -16,15 +16,16 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
-import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
+import com.caoccao.qjs4j.core.*;
 
 /** In-place Array operations that use Set and DeletePropertyOrThrow on the receiver. */
 final class ArrayMutation {
     private ArrayMutation() {
     }
 
-    private static boolean copyOrDeleteElement(JSContext context, JSObject object, PropertyKey from, PropertyKey to) {
+    private static boolean copyOrDeleteElement(JSContext context, JSObject object, JSPropertyKey from,
+            JSPropertyKey to) {
         boolean present = object.has(from);
         JSValue value = readPresent(context, object, from, present);
         return !context.hasPendingException() && writeOrDelete(context, object, to, present, value);
@@ -62,7 +63,7 @@ final class ArrayMutation {
     /**
      * ES2024 DeletePropertyOrThrow(O, P) — throws TypeError if delete returns false.
      */
-    static boolean deleteOrThrow(JSContext context, JSObject obj, PropertyKey key) {
+    static boolean deleteOrThrow(JSContext context, JSObject obj, JSPropertyKey key) {
         if (!obj.delete(key)) {
             if (!context.hasPendingException()) {
                 context.throwTypeError("Cannot delete property '" + key.toPropertyString() + "'");
@@ -97,7 +98,7 @@ final class ArrayMutation {
         // Step 8: Repeat, while k < final
         for (long i = range.start(); i < range.end(); i++) {
             context.checkExecutionInterrupt();
-            PropertyKey key = PropertyKey.fromIndexString(i);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(i);
             if (!setOrThrow(context, obj, key, value)) {
                 return context.getPendingException();
             }
@@ -113,8 +114,8 @@ final class ArrayMutation {
         long end = backwards ? -1 : count;
         for (long i = backwards ? count - 1 : 0; i != end; i += step) {
             context.checkExecutionInterrupt();
-            if (!copyOrDeleteElement(context, object, PropertyKey.fromIndexString(from + i),
-                    PropertyKey.fromIndexString(to + i))) {
+            if (!copyOrDeleteElement(context, object, JSPropertyKey.fromIndexString(from + i),
+                    JSPropertyKey.fromIndexString(to + i))) {
                 return false;
             }
         }
@@ -139,7 +140,7 @@ final class ArrayMutation {
         if (length == 0) {
             return setEmptyLength(context, obj);
         }
-        JSValue removed = obj.get(PropertyKey.fromIndexString(length - 1));
+        JSValue removed = obj.get(JSPropertyKey.fromIndexString(length - 1));
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -167,14 +168,14 @@ final class ArrayMutation {
         return writeInsertedValues(context, obj, length, args, newLen);
     }
 
-    private static JSValue readPresent(JSContext context, JSObject object, PropertyKey key, boolean present) {
+    private static JSValue readPresent(JSContext context, JSObject object, JSPropertyKey key, boolean present) {
         return present && !context.hasPendingException() ? object.get(key) : JSUndefined.INSTANCE;
     }
 
     /** Delete index {@code length - 1} and store the shorter length, then answer {@code removed}. */
     private static JSValue removeLastIndex(JSContext context, JSObject obj, long length, JSValue removed) {
-        if (!deleteOrThrow(context, obj, PropertyKey.fromIndexString(length - 1))
-                || !setOrThrow(context, obj, PropertyKey.LENGTH, JSNumber.of(length - 1))) {
+        if (!deleteOrThrow(context, obj, JSPropertyKey.fromIndexString(length - 1))
+                || !setOrThrow(context, obj, JSPropertyKey.LENGTH, JSNumber.of(length - 1))) {
             return context.getPendingException();
         }
         return removed;
@@ -195,8 +196,8 @@ final class ArrayMutation {
 
         for (long lower = 0, upper = length - 1; lower < upper; lower++, upper--) {
             context.checkExecutionInterrupt();
-            PropertyKey lowerKey = PropertyKey.fromIndexString(lower);
-            PropertyKey upperKey = PropertyKey.fromIndexString(upper);
+            JSPropertyKey lowerKey = JSPropertyKey.fromIndexString(lower);
+            JSPropertyKey upperKey = JSPropertyKey.fromIndexString(upper);
 
             // Per ES2024: HasProperty then Get for lower, then HasProperty then Get for upper
             boolean lowerPresent = obj.has(lowerKey);
@@ -220,7 +221,7 @@ final class ArrayMutation {
 
     /** Store length 0 on an empty receiver and answer {@code undefined}; pop and shift on an empty array-like. */
     private static JSValue setEmptyLength(JSContext context, JSObject obj) {
-        if (!setOrThrow(context, obj, PropertyKey.LENGTH, JSNumber.of(0))) {
+        if (!setOrThrow(context, obj, JSPropertyKey.LENGTH, JSNumber.of(0))) {
             return context.getPendingException();
         }
         return JSUndefined.INSTANCE;
@@ -230,10 +231,10 @@ final class ArrayMutation {
      * ES2024 Set(O, P, V, true) — always throws TypeError on failure regardless of strict mode. Generates V8-matching
      * error messages based on the failure reason.
      */
-    static boolean setOrThrow(JSContext context, JSObject obj, PropertyKey key, JSValue value) {
+    static boolean setOrThrow(JSContext context, JSObject obj, JSPropertyKey key, JSValue value) {
         if (!obj.setWithResult(key, value)) {
             if (!context.hasPendingException()) {
-                PropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
+                JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
                 if (desc != null && desc.isDataDescriptor() && !desc.isWritable()) {
                     context.throwTypeError("Cannot assign to read only property '" + key.toPropertyString() + "' of "
                             + obj.getObjectDescriptionForError(false));
@@ -267,7 +268,7 @@ final class ArrayMutation {
         if (length == 0) {
             return setEmptyLength(context, obj);
         }
-        JSValue removed = obj.get(PropertyKey.ZERO);
+        JSValue removed = obj.get(JSPropertyKey.ZERO);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -299,13 +300,13 @@ final class ArrayMutation {
         }
         for (long i = newLen; i < length; i++) {
             context.checkExecutionInterrupt();
-            if (!deleteOrThrow(context, obj, PropertyKey.fromIndexString(i))) {
+            if (!deleteOrThrow(context, obj, JSPropertyKey.fromIndexString(i))) {
                 return context.getPendingException();
             }
         }
 
         if (!writeArguments(context, obj, start, args, 2)
-                || !setOrThrow(context, obj, PropertyKey.LENGTH, JSNumber.of(newLen))) {
+                || !setOrThrow(context, obj, JSPropertyKey.LENGTH, JSNumber.of(newLen))) {
             return context.getPendingException();
         }
         return deletedObj;
@@ -337,7 +338,7 @@ final class ArrayMutation {
     private static boolean writeArguments(JSContext context, JSObject object, long target, JSValue[] args, int first) {
         for (int i = first; i < args.length; i++) {
             context.checkExecutionInterrupt();
-            if (!setOrThrow(context, object, PropertyKey.fromIndexString(target++), args[i])) {
+            if (!setOrThrow(context, object, JSPropertyKey.fromIndexString(target++), args[i])) {
                 return false;
             }
         }
@@ -349,13 +350,13 @@ final class ArrayMutation {
             long newLen) {
         JSNumber resultLength = JSNumber.of(newLen);
         if (!writeArguments(context, obj, target, args, 0)
-                || !setOrThrow(context, obj, PropertyKey.LENGTH, resultLength)) {
+                || !setOrThrow(context, obj, JSPropertyKey.LENGTH, resultLength)) {
             return context.getPendingException();
         }
         return resultLength;
     }
 
-    private static boolean writeOrDelete(JSContext context, JSObject object, PropertyKey key, boolean present,
+    private static boolean writeOrDelete(JSContext context, JSObject object, JSPropertyKey key, boolean present,
             JSValue value) {
         return present ? setOrThrow(context, object, key, value) : deleteOrThrow(context, object, key);
     }

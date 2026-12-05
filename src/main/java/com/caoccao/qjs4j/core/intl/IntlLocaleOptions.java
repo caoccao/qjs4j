@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+
 import static com.caoccao.qjs4j.core.intl.IntlFormatOptions.readStringOption;
 
 /** Intl.Locale option overrides, read before applying them to the input tag. */
@@ -32,10 +33,10 @@ record IntlLocaleOptions(String language, String script, String region, String v
     private static final Set<String> HOUR_CYCLES = Set.of("h11", "h12", "h23", "h24");
 
     static IntlLocaleOptions read(JSContext context, JSValue options) {
-        String language = readStringOption(context, options, PropertyKey.LANGUAGE);
-        String script = readStringOption(context, options, PropertyKey.SCRIPT);
-        String region = readStringOption(context, options, PropertyKey.REGION);
-        String variants = readStringOption(context, options, PropertyKey.VARIANTS);
+        String language = readStringOption(context, options, JSPropertyKey.LANGUAGE);
+        String script = readStringOption(context, options, JSPropertyKey.SCRIPT);
+        String region = readStringOption(context, options, JSPropertyKey.REGION);
+        String variants = readStringOption(context, options, JSPropertyKey.VARIANTS);
         if (context.hasPendingException()) {
             return null;
         }
@@ -51,16 +52,16 @@ record IntlLocaleOptions(String language, String script, String region, String v
         if (variants != null && !IntlLocaleTag.isValidVariantsSubtag(variants)) {
             throw invalid("variants", variants);
         }
-        String calendar = readStringOption(context, options, PropertyKey.CALENDAR);
-        String collation = readStringOption(context, options, PropertyKey.COLLATION);
-        String hourCycle = readStringOption(context, options, PropertyKey.HOUR_CYCLE);
-        String caseFirst = readStringOption(context, options, PropertyKey.CASE_FIRST);
+        String calendar = readStringOption(context, options, JSPropertyKey.CALENDAR);
+        String collation = readStringOption(context, options, JSPropertyKey.COLLATION);
+        String hourCycle = readStringOption(context, options, JSPropertyKey.HOUR_CYCLE);
+        String caseFirst = readStringOption(context, options, JSPropertyKey.CASE_FIRST);
         if (context.hasPendingException()) {
             return null;
         }
         Boolean numeric = null;
         if (options instanceof JSObject object) {
-            JSValue value = object.get(PropertyKey.NUMERIC);
+            JSValue value = object.get(JSPropertyKey.NUMERIC);
             if (context.hasPendingException()) {
                 return null;
             }
@@ -68,8 +69,8 @@ record IntlLocaleOptions(String language, String script, String region, String v
                 numeric = JSTypeConversions.toBoolean(value) == JSBoolean.TRUE;
             }
         }
-        String numberingSystem = readStringOption(context, options, PropertyKey.NUMBERING_SYSTEM);
-        String firstDay = readStringOption(context, options, PropertyKey.FIRST_DAY_OF_WEEK);
+        String numberingSystem = readStringOption(context, options, JSPropertyKey.NUMBERING_SYSTEM);
+        String firstDay = readStringOption(context, options, JSPropertyKey.FIRST_DAY_OF_WEEK);
         if (context.hasPendingException()) {
             return null;
         }

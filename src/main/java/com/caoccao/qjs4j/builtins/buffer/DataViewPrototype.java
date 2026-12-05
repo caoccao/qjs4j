@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
 
 /**
  * Implementation of DataView.prototype methods. Based on QuickJS DataView semantics.

@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.utils;
 
-/** Unaligned byte-array operands. VM bytecode is big-endian and RegExp bytecode is little-endian. */
+/** Unaligned little-endian operands for VM bytecode, RegExp bytecode, and array-buffer atomics. */
 public final class ByteArrayAccess {
     private ByteArrayAccess() {
     }
@@ -27,43 +27,21 @@ public final class ByteArrayAccess {
         }
     }
 
-    public static int readBig16(byte[] bytes, int offset) {
-        return (bytes[offset] & 0xFF) << 8 | (bytes[offset + 1] & 0xFF);
-    }
-
-    public static int readBig32(byte[] bytes, int offset) {
-        return readBig16(bytes, offset) << 16 | readBig16(bytes, offset + 2);
-    }
-
-    public static int readLittle16(byte[] bytes, int offset) {
+    public static int read16(byte[] bytes, int offset) {
         return (bytes[offset] & 0xFF) | (bytes[offset + 1] & 0xFF) << 8;
     }
 
-    public static int readLittle32(byte[] bytes, int offset) {
-        return readLittle16(bytes, offset) | readLittle16(bytes, offset + 2) << 16;
+    public static int read32(byte[] bytes, int offset) {
+        return read16(bytes, offset) | read16(bytes, offset + 2) << 16;
     }
 
-    public static void writeBig16(byte[] bytes, int offset, int value) {
-        checkWriteRange(bytes, offset, 2);
-        bytes[offset] = (byte) (value >>> 8);
-        bytes[offset + 1] = (byte) value;
-    }
-
-    public static void writeBig32(byte[] bytes, int offset, int value) {
-        checkWriteRange(bytes, offset, 4);
-        bytes[offset] = (byte) (value >>> 24);
-        bytes[offset + 1] = (byte) (value >>> 16);
-        bytes[offset + 2] = (byte) (value >>> 8);
-        bytes[offset + 3] = (byte) value;
-    }
-
-    public static void writeLittle16(byte[] bytes, int offset, int value) {
+    public static void write16(byte[] bytes, int offset, int value) {
         checkWriteRange(bytes, offset, 2);
         bytes[offset] = (byte) value;
         bytes[offset + 1] = (byte) (value >>> 8);
     }
 
-    public static void writeLittle32(byte[] bytes, int offset, int value) {
+    public static void write32(byte[] bytes, int offset, int value) {
         checkWriteRange(bytes, offset, 4);
         bytes[offset] = (byte) value;
         bytes[offset + 1] = (byte) (value >>> 8);

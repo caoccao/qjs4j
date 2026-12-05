@@ -17,27 +17,26 @@
 package com.caoccao.qjs4j.builtins.temporal.zoned;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalLocaleFormat;
-import com.caoccao.qjs4j.builtins.temporal.TemporalTimeFields;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
+import com.caoccao.qjs4j.builtins.temporal.TemporalTimeFields;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalCalendarDifference;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateAddition;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateArithmetic;
 import com.caoccao.qjs4j.builtins.temporal.plain.TemporalDateProperty;
 import com.caoccao.qjs4j.builtins.temporal.plain.TemporalPartialDate;
 import com.caoccao.qjs4j.builtins.temporal.plain.TemporalPlainTimeConstructor;
-import com.caoccao.qjs4j.builtins.temporal.plain.TemporalTimeProperty;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.format.TemporalZonedDateTimeToStringSettings;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTime;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundSettings;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
 
 import java.math.BigInteger;
@@ -63,32 +62,8 @@ public final class TemporalZonedDateTimePrototype {
                 zonedDateTime -> new JSString(zonedDateTime.getCalendarId().identifier()));
     }
 
-    public static JSValue calendarId(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.calendarId(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue day(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue dayOfWeek(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY_OF_WEEK.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue dayOfYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY_OF_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue daysInMonth(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAYS_IN_MONTH.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue daysInWeek(JSContext context, JSValue thisArg, JSValue[] args) {
         return TemporalDateProperty.daysInWeek(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue daysInYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAYS_IN_YEAR.read(context, thisArg, RECEIVER);
     }
 
     public static JSValue epochMilliseconds(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -132,14 +107,6 @@ public final class TemporalZonedDateTimePrototype {
         return equal ? JSBoolean.TRUE : JSBoolean.FALSE;
     }
 
-    public static JSValue era(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.ERA.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue eraYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.ERA_YEAR.read(context, thisArg, RECEIVER);
-    }
-
     private static String formatZonedDateTime(JSTemporalZonedDateTime zonedDateTime) {
         String base = formatZonedDateTimeBase(zonedDateTime);
         if (zonedDateTime.getCalendarId() != TemporalCalendarId.ISO8601) {
@@ -166,7 +133,7 @@ public final class TemporalZonedDateTimePrototype {
         }
 
         if (directionParam instanceof JSObject directionObject) {
-            JSValue directionValue = directionObject.get(PropertyKey.DIRECTION);
+            JSValue directionValue = directionObject.get(JSPropertyKey.DIRECTION);
             if (context.hasPendingException()) {
                 return null;
             }
@@ -233,10 +200,6 @@ public final class TemporalZonedDateTimePrototype {
                 zonedDateTime.getCalendarId());
     }
 
-    public static JSValue hour(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.HOUR.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue hoursInDay(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalZonedDateTime zonedDateTime = RECEIVER.require(context, thisArg, "hoursInDay");
         if (zonedDateTime == null) {
@@ -247,38 +210,6 @@ public final class TemporalZonedDateTimePrototype {
         return day == null
                 ? JSUndefined.INSTANCE
                 : JSNumber.of(day.length().doubleValue() / TemporalConstants.BI_HOUR_NANOSECONDS.doubleValue());
-    }
-
-    public static JSValue inLeapYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.IN_LEAP_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue microsecond(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.MICROSECOND.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue millisecond(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.MILLISECOND.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue minute(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.MINUTE.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue month(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTH.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue monthCode(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTH_CODE.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue monthsInYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTHS_IN_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue nanosecond(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.NANOSECOND.read(context, thisArg, RECEIVER);
     }
 
     public static JSValue offset(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -333,10 +264,6 @@ public final class TemporalZonedDateTimePrototype {
 
         return JSTemporalZonedDateTime.create(context, roundedEpochNanoseconds, zonedDateTime.getTimeZoneId(),
                 zonedDateTime.getCalendarId());
-    }
-
-    public static JSValue second(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.SECOND.read(context, thisArg, RECEIVER);
     }
 
     public static JSValue since(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -467,10 +394,6 @@ public final class TemporalZonedDateTimePrototype {
         return RECEIVER.rejectValueOf(context);
     }
 
-    public static JSValue weekOfYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.WEEK_OF_YEAR.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalZonedDateTime zonedDateTime = RECEIVER.require(context, thisArg, "with");
         if (zonedDateTime == null) {
@@ -483,10 +406,10 @@ public final class TemporalZonedDateTimePrototype {
 
         TemporalCalendarId calendarId = zonedDateTime.getCalendarId();
         TemporalTimeFields bag = new TemporalTimeFields(context, fieldsObject);
-        Integer dayField = bag.integerByKey(PropertyKey.DAY);
+        Integer dayField = bag.integerByKey(JSPropertyKey.DAY);
         bag.readThroughMinute();
-        Integer monthField = bag.integerByKey(PropertyKey.MONTH);
-        String monthCodeField = bag.stringByKey(PropertyKey.MONTH_CODE);
+        Integer monthField = bag.integerByKey(JSPropertyKey.MONTH);
+        String monthCodeField = bag.stringByKey(JSPropertyKey.MONTH_CODE);
         bag.readNanosecond();
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
@@ -593,11 +516,4 @@ public final class TemporalZonedDateTimePrototype {
                 zonedDateTime.getCalendarId());
     }
 
-    public static JSValue year(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue yearOfWeek(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.YEAR_OF_WEEK.read(context, thisArg, RECEIVER);
-    }
 }

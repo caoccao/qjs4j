@@ -25,8 +25,8 @@ final class IteratorCompiler {
 
     /**
      * AsyncIteratorClose for a {@code for await} loop left by a {@code break}, a {@code continue} to an outer loop or a
-     * {@code return}: call the iterator's {@code return()}, await the result and require an object. The loop used to
-     * call {@code return()} without awaiting it, as for a sync iterator, so the loop completed ticks before V8's.
+     * {@code return}: call the iterator's {@code return()}, await the result and require an object. Calling
+     * {@code return()} without awaiting it, as for a sync iterator, would make the loop complete ticks before V8's.
      * <p>
      * Runs after {@code ITERATOR_CLOSE} has taken the loop's iterator off the stack, so a {@code return()} that throws
      * is not called a second time by exception unwinding.
@@ -102,6 +102,8 @@ final class IteratorCompiler {
 
     static int startArrayDestructuring(CompilerContext compilerContext, String doneLocalPrefix, boolean hasRest) {
         BytecodeEmitter emitter = compilerContext.emitter;
+        emitter.emitCallDescription(compilerContext.arrayPatternNotIterable);
+        compilerContext.arrayPatternNotIterable = null;
         emitter.emitOpcode(Opcode.FOR_OF_START);
         if (hasRest) {
             return -1;

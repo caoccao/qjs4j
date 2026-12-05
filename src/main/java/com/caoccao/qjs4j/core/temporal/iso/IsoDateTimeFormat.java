@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.temporal.iso;
 
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 
 /** Formats ISO date, time and offset components for Temporal strings. */
@@ -45,7 +47,7 @@ public final class IsoDateTimeFormat {
         result.append(value);
     }
 
-    static String date(IsoDate date, boolean includeYear, boolean includeDay) {
+    public static String date(IsoDate date, boolean includeYear, boolean includeDay) {
         StringBuilder text = new StringBuilder(14);
         if (includeYear) {
             int year = date.year();
@@ -82,7 +84,7 @@ public final class IsoDateTimeFormat {
         return text.toString();
     }
 
-    static String time(IsoTime time, TemporalUnit smallestUnit, boolean autoFractionalSecondDigits,
+    public static String time(IsoTime time, TemporalUnit smallestUnit, boolean autoFractionalSecondDigits,
             int fractionalSecondDigits) {
         StringBuilder result = new StringBuilder(18);
         appendTwoDigits(result, time.hour());

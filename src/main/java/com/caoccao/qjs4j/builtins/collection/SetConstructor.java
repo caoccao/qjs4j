@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSSet;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.collection.JSSet;
 
 /**
  * Implementation of Set constructor and static methods. Based on ES2020 Set specification.

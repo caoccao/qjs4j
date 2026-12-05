@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 /**
@@ -48,7 +47,7 @@ public final class AsyncIteratorPrototype {
             }
         }
 
-        JSValue returnMethodValue = iteratorObject.get(PropertyKey.RETURN);
+        JSValue returnMethodValue = iteratorObject.get(JSPropertyKey.RETURN);
         if (resultPromise.rejectPendingException(context)) {
             return resultPromise;
         }
@@ -56,8 +55,9 @@ public final class AsyncIteratorPrototype {
             resultPromise.fulfill(JSUndefined.INSTANCE);
             return resultPromise;
         }
-        if (!(returnMethodValue instanceof JSFunction returnFunction)) {
-            JSValue exception = context.throwTypeError("iterator return is not a function");
+        if (!JSTypeChecking.isCallable(returnMethodValue)) {
+            JSValue exception = context.throwTypeError(
+                    IteratorPrototype.notCallableProperty(returnMethodValue, JSPropertyKey.RETURN, iteratorObject));
             context.clearAllPendingExceptions();
             resultPromise.reject(exception);
             return resultPromise;
@@ -65,7 +65,7 @@ public final class AsyncIteratorPrototype {
 
         JSValue returnResult;
         try {
-            returnResult = returnFunction.call(context, iteratorObject, JSUndefined.INSTANCE);
+            returnResult = JSCall.call(context, returnMethodValue, iteratorObject, JSUndefined.INSTANCE);
         } catch (JSException e) {
             resultPromise.reject(e.getErrorValue());
             return resultPromise;

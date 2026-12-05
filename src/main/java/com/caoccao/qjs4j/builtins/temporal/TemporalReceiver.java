@@ -22,7 +22,6 @@ import com.caoccao.qjs4j.builtins.temporal.plain.*;
 import com.caoccao.qjs4j.builtins.temporal.zoned.TemporalZonedDateTimeConstructor;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 
 import java.util.Comparator;
@@ -30,9 +29,9 @@ import java.util.function.*;
 
 /** Receiver validation shared by the methods and getters of one Temporal prototype. */
 public record TemporalReceiver<T extends JSObject>(Class<T> type, String typeName,
-        BiFunction<JSContext, JSValue, JSValue> conversion, PropertyKey prototypeKey) {
+        BiFunction<JSContext, JSValue, JSValue> conversion, JSPropertyKey prototypeKey) {
     private TemporalReceiver(Class<T> type, String name, BiFunction<JSContext, JSValue, JSValue> conversion) {
-        this(type, "Temporal." + name, conversion, PropertyKey.fromString(name));
+        this(type, "Temporal." + name, conversion, JSPropertyKey.fromString(name));
     }
 
     public T require(JSContext context, JSValue receiver, String method) {

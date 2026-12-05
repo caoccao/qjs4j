@@ -17,9 +17,6 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.IJSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSByteBuffer;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 
 /** Typed array copying and mutation, including resize and overlapping-buffer handling. */
 final class TypedArrayCopy {
@@ -54,7 +51,7 @@ final class TypedArrayCopy {
         }
         for (long i = 0; i < count; i++) {
             context.checkExecutionInterrupt();
-            target.set(PropertyKey.fromIndex(targetIndex + i), source.getJSElement(start + i));
+            target.set(JSPropertyKey.fromIndex(targetIndex + i), source.getJSElement(start + i));
             if (context.hasPendingException()) {
                 return false;
             }
@@ -112,7 +109,7 @@ final class TypedArrayCopy {
             JSValue value = i == replacedIndex
                     ? replacement
                     : source.getElementOrUndefined(reversed ? length - 1 - i : i);
-            target.set(PropertyKey.fromIndex(i), value);
+            target.set(JSPropertyKey.fromIndex(i), value);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -164,7 +161,7 @@ final class TypedArrayCopy {
         } else {
             for (long i = start; i < end; i++) {
                 context.checkExecutionInterrupt();
-                typedArray.set(PropertyKey.fromIndex(i), convertedValue);
+                typedArray.set(JSPropertyKey.fromIndex(i), convertedValue);
                 if (context.hasPendingException()) {
                     return context.getPendingException();
                 }
@@ -186,8 +183,8 @@ final class TypedArrayCopy {
             long upper = length - 1 - lower;
             JSValue lowerValue = typedArray.getJSElement(lower);
             JSValue upperValue = typedArray.getJSElement(upper);
-            typedArray.set(PropertyKey.fromIndex(lower), upperValue);
-            typedArray.set(PropertyKey.fromIndex(upper), lowerValue);
+            typedArray.set(JSPropertyKey.fromIndex(lower), upperValue);
+            typedArray.set(JSPropertyKey.fromIndex(upper), lowerValue);
         }
         return typedArray;
     }
@@ -248,7 +245,7 @@ final class TypedArrayCopy {
         // Step 11: Loop - convert values and write
         for (long k = 0; k < srcLength; k++) {
             context.checkExecutionInterrupt();
-            PropertyKey pk = PropertyKey.fromIndexString(k);
+            JSPropertyKey pk = JSPropertyKey.fromIndexString(k);
             JSValue value = src.get(pk);
             if (context.hasPendingException()) {
                 return context.getPendingException();
@@ -263,7 +260,7 @@ final class TypedArrayCopy {
             // After value conversion, check if buffer is still valid before writing
             long targetIndex = (targetOffset + k);
             if (!target.getBuffer().isDetached() && !target.isOutOfBounds() && targetIndex < target.getLength()) {
-                target.set(PropertyKey.fromIndex(targetIndex), convertedValue);
+                target.set(JSPropertyKey.fromIndex(targetIndex), convertedValue);
                 if (context.hasPendingException()) {
                     return context.getPendingException();
                 }

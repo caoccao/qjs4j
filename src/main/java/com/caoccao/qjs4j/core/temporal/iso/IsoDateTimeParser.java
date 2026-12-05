@@ -18,14 +18,17 @@ package com.caoccao.qjs4j.core.temporal.iso;
 
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 
 import java.math.BigInteger;
+
 import static com.caoccao.qjs4j.core.temporal.TemporalConstants.*;
 
 /** ISO date and time productions shared by the Temporal string factories. */
-final class IsoDateTimeParser extends IsoParsingState {
+public final class IsoDateTimeParser extends IsoParsingState {
     private static final String INVALID_DATE = TemporalError.INVALID_ISO_DATE.message();
     private static final String INVALID_INSTANT = "Temporal error: Instant argument must be Instant or string.";
     private static final String INVALID_TIME = TemporalError.INVALID_TIME.message();
@@ -379,7 +382,8 @@ final class IsoDateTimeParser extends IsoParsingState {
         }
         if ((end == 4 || end == 5 && input.charAt(2) == '-') && hasTwoDigits(input, 0)
                 && hasTwoDigits(input, end - 2)) {
-            return new IsoDate(1972, parseFixedTwoDigits(input, 0), parseFixedTwoDigits(input, end - 2)).isValid();
+            return new IsoDate(IsoDate.REFERENCE_ISO_YEAR, parseFixedTwoDigits(input, 0),
+                    parseFixedTwoDigits(input, end - 2)).isValid();
         }
         if ((end == 6 || end == 7 && input.charAt(4) == '-') && hasTwoDigits(input, 0) && hasTwoDigits(input, 2)
                 && hasTwoDigits(input, end - 2)) {
@@ -394,7 +398,7 @@ final class IsoDateTimeParser extends IsoParsingState {
                 && dayOfMonth <= IsoDate.daysInMonth(year, month);
     }
 
-    static IsoDate parseDateString(JSContext context, String input) {
+    public static IsoDate parseDateString(JSContext context, String input) {
         return readPlainDate(context, input, true, false);
     }
 
@@ -432,7 +436,7 @@ final class IsoDateTimeParser extends IsoParsingState {
         return parsed != null && state.endOfDateTime(false) != null ? parsed : null;
     }
 
-    static IsoDate parseMonthDayString(JSContext context, String input) {
+    public static IsoDate parseMonthDayString(JSContext context, String input) {
         if (input == null || input.isEmpty()) {
             return context.rejectRangeError("Temporal error: Invalid character while parsing month value.");
         }
@@ -442,7 +446,8 @@ final class IsoDateTimeParser extends IsoParsingState {
         int dayStart = start + (extended ? 3 : 2);
         if (hasTwoDigits(input, start) && hasTwoDigits(input, dayStart)
                 && (start == 2 || extended || input.length() == 4 || input.charAt(4) == '[')) {
-            IsoDate date = new IsoDate(1972, parseFixedTwoDigits(input, start), parseFixedTwoDigits(input, dayStart));
+            IsoDate date = new IsoDate(IsoDate.REFERENCE_ISO_YEAR, parseFixedTwoDigits(input, start),
+                    parseFixedTwoDigits(input, dayStart));
             if (!date.isValid() || input.indexOf('\u2212') >= 0) {
                 return TemporalError.INVALID_ISO_DATE.reject(context);
             }
@@ -452,10 +457,10 @@ final class IsoDateTimeParser extends IsoParsingState {
         }
 
         IsoDate date = readPlainDate(context, input, false, false);
-        return date == null ? null : new IsoDate(1972, date.month(), date.day());
+        return date == null ? null : new IsoDate(IsoDate.REFERENCE_ISO_YEAR, date.month(), date.day());
     }
 
-    static IsoTime parseTimeString(JSContext context, String input) {
+    public static IsoTime parseTimeString(JSContext context, String input) {
         IsoDateTimeParser state = start(context, input, INVALID_TIME);
         if (state == null) {
             return null;
@@ -479,7 +484,7 @@ final class IsoDateTimeParser extends IsoParsingState {
                 : null;
     }
 
-    static IsoDate parseYearMonthString(JSContext context, String input) {
+    public static IsoDate parseYearMonthString(JSContext context, String input) {
         return readPlainDate(context, input, false, true);
     }
 

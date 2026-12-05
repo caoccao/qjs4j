@@ -57,10 +57,11 @@ public class JSObjectPropertyStorageTest extends BaseJavetTest {
     public void testEnumerableKeysSkipNonEnumerableProperties() {
         // Named string keys only, then an index and a symbol among them, which take the ordered path.
         JSObject named = (JSObject) context.eval("Object.defineProperty({ a: 1, c: 3 }, 'b', { value: 2 })");
-        assertThat(Arrays.stream(named.enumerableKeys()).map(PropertyKey::toPropertyString)).containsExactly("a", "c");
+        assertThat(Arrays.stream(named.enumerableKeys()).map(JSPropertyKey::toPropertyString)).containsExactly("a",
+                "c");
         JSObject mixed = (JSObject) context.eval("""
                 Object.defineProperty({ 2: 'two', a: 1, [Symbol.iterator]: 3 }, 'b', { value: 2 })""");
-        assertThat(Arrays.stream(mixed.enumerableKeys()).map(PropertyKey::toPropertyString)).containsExactly("2", "a",
+        assertThat(Arrays.stream(mixed.enumerableKeys()).map(JSPropertyKey::toPropertyString)).containsExactly("2", "a",
                 "Symbol(Symbol.iterator)");
     }
 
@@ -69,13 +70,13 @@ public class JSObjectPropertyStorageTest extends BaseJavetTest {
         resetContext();
         JSObject object = context.createJSObject();
         JSNativeFunction getter = new JSNativeFunction(context, "get", 0, (ctx, thisArg, args) -> new JSString("got"));
-        object.initProperties(new PropertyKey[]{PropertyKey.fromString("value"), PropertyKey.fromString("plain")},
-                new PropertyDescriptor[]{
-                        PropertyDescriptor.accessorDescriptor(getter, null, PropertyDescriptor.AccessorState.All),
-                        PropertyDescriptor.defaultData(new JSString("data"))},
+        object.initProperties(new JSPropertyKey[]{JSPropertyKey.fromString("value"), JSPropertyKey.fromString("plain")},
+                new JSPropertyDescriptor[]{
+                        JSPropertyDescriptor.accessorDescriptor(getter, null, JSPropertyDescriptor.AccessorState.All),
+                        JSPropertyDescriptor.defaultData(new JSString("data"))},
                 new JSValue[]{JSUndefined.INSTANCE, new JSString("data")});
-        assertThat(object.get(PropertyKey.fromString("value")).toJavaObject()).isEqualTo("got");
-        assertThat(object.get(PropertyKey.fromString("plain")).toJavaObject()).isEqualTo("data");
-        assertThat(object.getOwnPropertyDescriptor(PropertyKey.fromString("value")).getGetter()).isSameAs(getter);
+        assertThat(object.get(JSPropertyKey.fromString("value")).toJavaObject()).isEqualTo("got");
+        assertThat(object.get(JSPropertyKey.fromString("plain")).toJavaObject()).isEqualTo("data");
+        assertThat(object.getOwnPropertyDescriptor(JSPropertyKey.fromString("value")).getGetter()).isSameAs(getter);
     }
 }

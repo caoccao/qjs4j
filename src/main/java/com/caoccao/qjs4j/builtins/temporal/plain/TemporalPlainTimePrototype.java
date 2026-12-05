@@ -20,12 +20,13 @@ import com.caoccao.qjs4j.builtins.temporal.TemporalLocaleFormat;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDurationConstructor;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.intl.JSIntlObject;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.format.TemporalPlainTimeToStringSettings;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalDifferenceSettings;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundSettings;
 
@@ -104,26 +105,6 @@ public final class TemporalPlainTimePrototype {
                 (left, right) -> left.getIsoTime().compareTo(right.getIsoTime()) == 0);
     }
 
-    public static JSValue hour(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.HOUR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue microsecond(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.MICROSECOND.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue millisecond(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.MILLISECOND.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue minute(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.MINUTE.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue nanosecond(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.NANOSECOND.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue round(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalPlainTime plainTime = RECEIVER.require(context, thisArg, "round");
         if (plainTime == null) {
@@ -136,10 +117,6 @@ public final class TemporalPlainTimePrototype {
 
         long nanos = roundSettings.roundedNanoseconds(plainTime.getIsoTime());
         return JSTemporalPlainTime.create(context, IsoTime.createFromNanoseconds(nanos));
-    }
-
-    public static JSValue second(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalTimeProperty.SECOND.read(context, thisArg, RECEIVER);
     }
 
     public static JSValue since(JSContext context, JSValue thisArg, JSValue[] args) {

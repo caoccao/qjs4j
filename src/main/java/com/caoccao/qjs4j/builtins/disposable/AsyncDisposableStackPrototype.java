@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.builtins.disposable;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.disposable.JSAsyncDisposableStack;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 
 /**
  * Implementation of AsyncDisposableStack.prototype methods.

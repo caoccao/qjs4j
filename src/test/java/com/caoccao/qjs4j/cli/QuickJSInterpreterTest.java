@@ -159,7 +159,7 @@ public class QuickJSInterpreterTest {
 
     @Test
     public void testErrorEscapingTheEngineIsReportedAndExitsNonZero() {
-        // A termination signal is a java.lang.Error by design, so that a script cannot catch it.
+        // A termination signal is a Java Error by design, so that a script cannot catch it.
         // The interpreter must still report it as a failure rather than die with a stack dump.
         assertThat(QuickJSInterpreter.run(new String[]{"-e", "while (true) {}"}, JSRuntime::requestInterrupt))
                 .isEqualTo(1);

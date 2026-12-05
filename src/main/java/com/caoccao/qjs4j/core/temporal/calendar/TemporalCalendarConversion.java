@@ -16,9 +16,9 @@
 
 package com.caoccao.qjs4j.core.temporal.calendar;
 
+import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 
 import java.time.DateTimeException;
 import java.time.LocalDate;
@@ -253,13 +253,13 @@ public final class TemporalCalendarConversion {
     }
 
     private static IsoCalendarDate toPersianCalendarDate(IsoDate date) {
-        if (date.year() == -271821 && date.month() == 4 && date.day() == 19) {
+        if (date.equals(IsoDate.MIN_SUPPORTED)) {
             return new IsoCalendarDate(-272442, 1, "M01", 9);
         }
-        if (date.year() == -271821 && date.month() == 4 && date.day() == 20) {
+        if (date.equals(IsoDate.MIN_SUPPORTED_INSTANT_DATE)) {
             return new IsoCalendarDate(-272442, 1, "M01", 10);
         }
-        if (date.year() == 275760 && date.month() == 9 && date.day() == 13) {
+        if (date.equals(IsoDate.MAX_SUPPORTED)) {
             return new IsoCalendarDate(275139, 7, "M07", 12);
         }
         IsoCalendarDate breakBasedCalendarDateFields = toPersianCalendarDateUsingBreakData(date);

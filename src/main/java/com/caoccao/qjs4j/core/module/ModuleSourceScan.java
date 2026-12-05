@@ -90,12 +90,11 @@ public final class ModuleSourceScan {
     /**
      * Where each {@code export default <expression>} in a module really ends, decided by the parser.
      * <p>
-     * The line-oriented transformer used to answer this by counting brackets, braces and parentheses and taking lines
-     * while they were unbalanced. Balanced delimiters do not mark the end of an AssignmentExpression:
-     * {@code export default 1 +} is balanced and incomplete, so the transform emitted {@code let X = (0, 1 +);} and a
-     * valid module failed to parse at a position in generated text. It also counted delimiters inside
-     * regular-expression literals, which it had no way to recognise, so {@code export default /\(/;} swallowed the
-     * statement after it.
+     * Counting brackets, braces and parentheses and taking lines while they are unbalanced cannot answer this. Balanced
+     * delimiters do not mark the end of an AssignmentExpression: {@code export default 1 +} is balanced and incomplete,
+     * so such a transform would emit {@code let X = (0, 1 +);} and a valid module would fail to parse at a position in
+     * generated text. It would also count delimiters inside regular-expression literals, which it has no way to
+     * recognise, so {@code export default /\(/;} would swallow the statement after it.
      * <p>
      * Where an expression ends is a grammar question — operators, conditionals, member and call continuations, template
      * substitutions, comments and automatic semicolon insertion all bear on it — and the parser is the only thing here
@@ -202,11 +201,10 @@ public final class ModuleSourceScan {
     /**
      * The zero-based indices of the lines that begin a top-level module declaration.
      * <p>
-     * The line loop in the module source transformer used to decide this by string-matching
-     * {@code import }/{@code export } at the start of a masked line, and {@link #maskModuleComments(String)} blanks
-     * comments but leaves string and template contents verbatim — so a multi-line template containing a line that reads
-     * {@code export const fake = 1;} produced an export. Membership in this set is decided by the lexer instead, so
-     * text that merely looks like a declaration is not one.
+     * Membership in this set is decided by the lexer, so text that merely looks like a declaration is not one.
+     * String-matching {@code import }/{@code export } at the start of a masked line would not do:
+     * {@link #maskModuleComments(String)} blanks comments but leaves string and template contents verbatim, so a
+     * multi-line template containing a line that reads {@code export const fake = 1;} would produce an export.
      *
      * @return the line indices, or {@code null} when the source cannot be tokenised
      */
@@ -255,11 +253,11 @@ public final class ModuleSourceScan {
      * The transformer downstream is line-oriented: it classifies a line by string-matching
      * {@code import }/{@code export } at its start. That is only sound if a declaration really does start a line, and
      * the engine's own lexer is the only thing that knows whether a given {@code export} is a declaration or three
-     * letters inside a template, and whether a {@code /} opens a regular expression or divides. Both questions used to
-     * be answered by {@link #maskModuleComments(String)}, a hand-written character scanner with no notion of regular
-     * expressions at all — so {@code /"/; export const v = 20;} desynchronised its quote state for the rest of the
-     * line, and {@code const t = 1; export const v = 15;} was not recognised as an export at all because the keyword
-     * was not first on its line.
+     * letters inside a template, and whether a {@code /} opens a regular expression or divides. Neither question can be
+     * answered by {@link #maskModuleComments(String)}, a hand-written character scanner with no notion of regular
+     * expressions at all: {@code /"/; export const v = 20;} would desynchronise its quote state for the rest of the
+     * line, and {@code const t = 1; export const v = 15;} would not be recognised as an export at all because the
+     * keyword is not first on its line.
      * <p>
      * This does not make module handling a parser: the declaration's <em>contents</em> are still read textually
      * afterwards. What it fixes is which text that is.

@@ -16,15 +16,15 @@
 
 package com.caoccao.qjs4j.vm;
 
-import com.caoccao.qjs4j.utils.ByteArrayAccess;
-import com.caoccao.qjs4j.core.GlobalVariableCache;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.JSCatchOffset;
-import com.caoccao.qjs4j.core.JSInternalValue;
-import com.caoccao.qjs4j.core.JSStackValue;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.PropertyCache;
-import com.caoccao.qjs4j.core.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.property.GlobalVariableCache;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
+import com.caoccao.qjs4j.core.value.JSCatchOffset;
+import com.caoccao.qjs4j.core.value.JSInternalValue;
+import com.caoccao.qjs4j.core.value.JSStackValue;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 import java.util.Map;
 
@@ -40,10 +40,6 @@ public final class Bytecode {
     private DirectEvalScope allLocalsScope;
     private final String[] atomPool;
     /**
-     * The string value of each atom, built on first use by {@code PUSH_ATOM_VALUE}: a JavaScript string is a value, so
-     * one instance per literal serves every evaluation of it.
-     */
-    /**
      * How each call instruction names its callee, by program counter; null when the function makes no named call.
      */
     private Map<Integer, String> callDescriptions;
@@ -54,7 +50,7 @@ public final class Bytecode {
      */
     private DirectEvalScope creationScope;
     /** The inline cache of each {@code DEFINE_FIELD} name, by atom index; built on first use. */
-    private PropertyCache[] defineFieldCaches;
+    private JSPropertyCache[] defineFieldCaches;
     /**
      * {@link #hasDirectEvalCall()}'s answer: {@link #DIRECT_EVAL_UNKNOWN} until it is first asked.
      */
@@ -65,7 +61,7 @@ public final class Bytecode {
      */
     private Map<Integer, DirectEvalScope> directEvalScopes;
     /** The inline cache of each {@code GET_FIELD} and {@code GET_FIELD2} name, by atom index; built on first use. */
-    private PropertyCache[] getFieldCaches;
+    private JSPropertyCache[] getFieldCaches;
     /**
      * The inline cache of each name the code looks up in the global scope, by atom index; built on first use. Every
      * instruction naming the same atom shares the cache, because a free name resolves the same way anywhere in a
@@ -75,9 +71,9 @@ public final class Bytecode {
     private final byte[] instructions;
     private final int localCount;
     private final String[] localVarNames;
-    private PropertyKey[] propertyKeyCache;
+    private JSPropertyKey[] propertyKeyCache;
     /** The inline cache of each {@code PUT_FIELD} name, by atom index; built on first use. */
-    private PropertyCache[] putFieldCaches;
+    private JSPropertyCache[] putFieldCaches;
     /**
      * The stack marker each {@code CATCH} or {@code GOSUB} instruction pushes, by program counter, built on first use.
      * A marker depends only on its instruction and is immutable, so entering a {@code try} or a {@code finally} block
@@ -148,16 +144,16 @@ public final class Bytecode {
     }
 
     /**
-     * Get a cached PropertyKey for the given atom index. Avoids allocating a new PropertyKey on every
+     * Get a cached JSPropertyKey for the given atom index. Avoids allocating a new JSPropertyKey on every
      * GET_FIELD/PUT_FIELD opcode.
      */
-    public PropertyKey getCachedPropertyKey(int atomIndex) {
+    public JSPropertyKey getCachedPropertyKey(int atomIndex) {
         if (propertyKeyCache == null) {
-            propertyKeyCache = new PropertyKey[atomPool.length];
+            propertyKeyCache = new JSPropertyKey[atomPool.length];
         }
-        PropertyKey key = propertyKeyCache[atomIndex];
+        JSPropertyKey key = propertyKeyCache[atomIndex];
         if (key == null) {
-            key = PropertyKey.fromString(atomPool[atomIndex]);
+            key = JSPropertyKey.fromString(atomPool[atomIndex]);
             propertyKeyCache[atomIndex] = key;
         }
         return key;
@@ -204,10 +200,6 @@ public final class Bytecode {
         return marker;
     }
 
-    public JSValue getConstant(int index) {
-        return constantPool[index];
-    }
-
     public JSValue[] getConstants() {
         return constantPool;
     }
@@ -229,13 +221,13 @@ public final class Bytecode {
      *            the atom index of the name
      * @return the cache
      */
-    public PropertyCache getDefineFieldCache(int atomIndex) {
+    public JSPropertyCache getDefineFieldCache(int atomIndex) {
         if (defineFieldCaches == null) {
-            defineFieldCaches = new PropertyCache[atomPool.length];
+            defineFieldCaches = new JSPropertyCache[atomPool.length];
         }
-        PropertyCache cache = defineFieldCaches[atomIndex];
+        JSPropertyCache cache = defineFieldCaches[atomIndex];
         if (cache == null) {
-            cache = new PropertyCache(getCachedPropertyKey(atomIndex), PropertyCache.Operation.DEFINE);
+            cache = new JSPropertyCache(getCachedPropertyKey(atomIndex), JSPropertyCache.Operation.DEFINE);
             defineFieldCaches[atomIndex] = cache;
         }
         return cache;
@@ -275,13 +267,13 @@ public final class Bytecode {
      *            the atom index of the name
      * @return the cache
      */
-    public PropertyCache getGetFieldCache(int atomIndex) {
+    public JSPropertyCache getGetFieldCache(int atomIndex) {
         if (getFieldCaches == null) {
-            getFieldCaches = new PropertyCache[atomPool.length];
+            getFieldCaches = new JSPropertyCache[atomPool.length];
         }
-        PropertyCache cache = getFieldCaches[atomIndex];
+        JSPropertyCache cache = getFieldCaches[atomIndex];
         if (cache == null) {
-            cache = new PropertyCache(getCachedPropertyKey(atomIndex), PropertyCache.Operation.GET);
+            cache = new JSPropertyCache(getCachedPropertyKey(atomIndex), JSPropertyCache.Operation.GET);
             getFieldCaches[atomIndex] = cache;
         }
         return cache;
@@ -329,13 +321,13 @@ public final class Bytecode {
      *            the atom index of the name
      * @return the cache
      */
-    public PropertyCache getPutFieldCache(int atomIndex) {
+    public JSPropertyCache getPutFieldCache(int atomIndex) {
         if (putFieldCaches == null) {
-            putFieldCaches = new PropertyCache[atomPool.length];
+            putFieldCaches = new JSPropertyCache[atomPool.length];
         }
-        PropertyCache cache = putFieldCaches[atomIndex];
+        JSPropertyCache cache = putFieldCaches[atomIndex];
         if (cache == null) {
-            cache = new PropertyCache(getCachedPropertyKey(atomIndex), PropertyCache.Operation.PUT);
+            cache = new JSPropertyCache(getCachedPropertyKey(atomIndex), JSPropertyCache.Operation.PUT);
             putFieldCaches[atomIndex] = cache;
         }
         return cache;
@@ -477,11 +469,11 @@ public final class Bytecode {
     }
 
     public int readU16(int offset) {
-        return ByteArrayAccess.readBig16(instructions, offset);
+        return ByteArrayAccess.read16(instructions, offset);
     }
 
     public int readU32(int offset) {
-        return ByteArrayAccess.readBig32(instructions, offset);
+        return ByteArrayAccess.read32(instructions, offset);
     }
 
     public int readU8(int offset) {

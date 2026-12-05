@@ -373,8 +373,7 @@ public class RegExpEngineTest extends RegExpTestBase {
         assertThatThrownBy(() -> compiler.compile("\\p{L", "u"))
                 .isInstanceOf(RegExpCompiler.RegExpSyntaxException.class).hasMessageContaining("expecting '}'");
         assertThatThrownBy(() -> compiler.compile("\\p{Greek}", "u"))
-                .isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
-                .hasMessageContaining("unknown unicode property name");
+                .isInstanceOf(RegExpCompiler.RegExpSyntaxException.class).hasMessageContaining("Invalid property name");
         assertThatThrownBy(() -> compiler.compile("\\p{sc=greek}", "u"))
                 .isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
                 .hasMessageContaining("unknown unicode script");
@@ -382,11 +381,9 @@ public class RegExpEngineTest extends RegExpTestBase {
                 .isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
                 .hasMessageContaining("unknown unicode general category");
         assertThatThrownBy(() -> compiler.compile("\\p{white_space}", "u"))
-                .isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
-                .hasMessageContaining("unknown unicode property name");
+                .isInstanceOf(RegExpCompiler.RegExpSyntaxException.class).hasMessageContaining("Invalid property name");
         assertThatThrownBy(() -> compiler.compile("\\p{SC=Greek}", "u"))
-                .isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
-                .hasMessageContaining("unknown unicode property name");
+                .isInstanceOf(RegExpCompiler.RegExpSyntaxException.class).hasMessageContaining("Invalid property name");
     }
 
     @Test

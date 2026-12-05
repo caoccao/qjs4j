@@ -32,6 +32,12 @@ public final class ArrowFunctionExpression extends Expression implements Functio
         this.isAsync = isAsync;
     }
 
+    @Override
+    boolean containsSuspension(SyntaxQuery kind) {
+        // A function suspends nothing around it, and is itself a closure.
+        return kind == SyntaxQuery.CLOSURE;
+    }
+
     public ASTNode getBody() {
         return body;
     }

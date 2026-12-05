@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.builtins.buffer.AtomicsObject;
+import com.caoccao.qjs4j.core.collection.JSWeakEntryTable;
 
-import java.lang.ref.ReferenceQueue;
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -106,7 +106,7 @@ public final class JSRuntime implements AutoCloseable {
      * thread that is using the engine, which is the only thread allowed to touch anything reachable from a
      * {@link JSContext}.
      */
-    private final ReferenceQueue<Object> weakCollectionOwners = new ReferenceQueue<>();
+    private final JSWeakEntryTable.OwnerQueue weakCollectionOwners = new JSWeakEntryTable.OwnerQueue();
 
     /**
      * Create a new runtime with default options.
@@ -152,10 +152,10 @@ public final class JSRuntime implements AutoCloseable {
     /**
      * Close the runtime. Terminal and idempotent.
      * <p>
-     * Closing used to be advisory: there was no closed state, so after {@code close()} an embedder could still create a
-     * context and evaluate in it, still enqueue jobs and still drain them, and the global symbol registries kept
-     * whatever they held. Shutdown is now an ownership boundary — {@link #createContext()}, {@link #enqueueJob(Job)}
-     * and {@link #getOrCreateGlobalSymbol(String)} refuse afterwards, and everything the runtime owns is released.
+     * Closing is not advisory. Shutdown is an ownership boundary — {@link #createContext()}, {@link #enqueueJob(Job)}
+     * and {@link #getOrCreateGlobalSymbol(String)} refuse afterwards, and everything the runtime owns is released — so
+     * after {@code close()} an embedder cannot create a context and evaluate in it, enqueue jobs or drain them, and the
+     * global symbol registries do not keep whatever they held.
      * <p>
      * Asynchronous producers are stopped before the queues are cleared, so nothing can be deposited into a runtime that
      * has already let go of it: {@code Atomics.waitAsync} operations this runtime started are cancelled, which also
@@ -251,9 +251,8 @@ public final class JSRuntime implements AutoCloseable {
      * when to collect belongs to the embedder: call {@link System#gc()} yourself if you want that, then call this to
      * drain the callbacks it makes eligible.
      * <p>
-     * The Javadoc here used to say it triggered a collection, which it never did. Making it actually call
-     * {@code System.gc()} is not the fix: {@link #close()} calls this method, so an embedder that creates a runtime per
-     * unit of work would pay a full JVM collection every time.
+     * Calling {@code System.gc()} here would be wrong: {@link #close()} calls this method, so an embedder that creates
+     * a runtime per unit of work would pay a full JVM collection every time.
      */
     public void gc() {
         releaseDeadWeakCollectionEntries();
@@ -370,8 +369,8 @@ public final class JSRuntime implements AutoCloseable {
      * <p>
      * Cheap when there is nothing to do: an empty queue poll and no allocation.
      */
-    void releaseDeadWeakCollectionEntries() {
-        JSWeakEntryTable.releaseDeadEntries(weakCollectionOwners);
+    public void releaseDeadWeakCollectionEntries() {
+        weakCollectionOwners.releaseDeadEntries();
     }
 
     /**
@@ -444,7 +443,7 @@ public final class JSRuntime implements AutoCloseable {
      *
      * @return this runtime's queue of collected weak collections
      */
-    ReferenceQueue<Object> weakCollectionOwners() {
+    public JSWeakEntryTable.OwnerQueue weakCollectionOwners() {
         return weakCollectionOwners;
     }
 

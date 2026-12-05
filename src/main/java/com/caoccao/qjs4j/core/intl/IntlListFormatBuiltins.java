@@ -17,8 +17,10 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 import java.util.*;
+
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.*;
 
 /** Intl.ListFormat construction and formatting of iterable string lists. */
@@ -47,15 +49,15 @@ final class IntlListFormatBuiltins {
             }
 
             String type = IntlFormatOptions.normalizeOption(
-                    IntlFormatOptions.readStringOption(context, optionsObj, PropertyKey.TYPE), "conjunction",
+                    IntlFormatOptions.readStringOption(context, optionsObj, JSPropertyKey.TYPE), "conjunction",
                     "conjunction", "disjunction", "unit");
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
 
             String style = IntlFormatOptions.normalizeOption(
-                    IntlFormatOptions.readStringOption(context, optionsObj, PropertyKey.STYLE), "long", "long", "short",
-                    "narrow");
+                    IntlFormatOptions.readStringOption(context, optionsObj, JSPropertyKey.STYLE), "long", "long",
+                    "short", "narrow");
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -99,98 +101,28 @@ final class IntlListFormatBuiltins {
     }
 
     /**
-     * StringListFromIterable (ECMA-402 §13.5.1). Converts an iterable to a list of strings, throwing TypeError for
-     * non-string elements.
+     * StringListFromIterable (ECMA-402 §13.5.1): every value of an iterable, each of which must be a string; the first
+     * that is not closes the iterator after the TypeError.
+     *
+     * @return the strings; with an exception pending, the strings read before the failure
      */
     private static List<String> stringListFromIterable(JSContext context, JSValue list) {
         List<String> result = new ArrayList<>();
         if (JSTypeChecking.isUndefinedOrMissing(list)) {
             return result;
         }
-
-        // Get the iterator
-        if (list instanceof JSString jsString) {
-            // Strings are iterable character by character
-            String s = jsString.value();
-            for (int i = 0; i < s.length();) {
-                int cp = s.codePointAt(i);
-                result.add(new String(Character.toChars(cp)));
-                i += Character.charCount(cp);
-            }
+        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, list);
+        if (iterator == null) {
             return result;
         }
-
-        if (!(list instanceof JSObject listObj)) {
-            context.throwTypeError(JSTypeConversions.toJavaString(context, list) + " is not iterable");
-            return result;
-        }
-
-        // Get [Symbol.iterator]
-        JSValue iteratorMethod = listObj.get(PropertyKey.SYMBOL_ITERATOR);
-        if (context.hasPendingException()) {
-            return result;
-        }
-        if (!(iteratorMethod instanceof JSFunction iteratorFunc)) {
-            context.throwTypeError("object is not iterable");
-            return result;
-        }
-
-        // Call the iterator method
-        JSValue iterator = iteratorFunc.call(context, list);
-        if (context.hasPendingException()) {
-            return result;
-        }
-        if (!(iterator instanceof JSObject iteratorObj)) {
-            context.throwTypeError("iterator must return an object");
-            return result;
-        }
-
-        // Get next method
-        JSValue nextMethod = iteratorObj.get(PropertyKey.NEXT);
-        if (context.hasPendingException()) {
-            return result;
-        }
-        if (!(nextMethod instanceof JSFunction nextFunc)) {
-            context.throwTypeError("iterator next is not a function");
-            return result;
-        }
-
-        // Iterate
-        while (true) {
-            JSValue nextResult = nextFunc.call(context, iterator);
-            if (context.hasPendingException()) {
+        while (iterator.advance(context)) {
+            if (!(iterator.value() instanceof JSString string)) {
+                context.throwTypeError(
+                        "Iterable yielded " + JSCall.describeValue(iterator.value()) + " which is not a string");
+                iterator.closeAfterThrow(context);
                 return result;
             }
-            if (!(nextResult instanceof JSObject nextResultObj)) {
-                context.throwTypeError("iterator result is not an object");
-                return result;
-            }
-
-            JSValue doneValue = nextResultObj.get(PropertyKey.DONE);
-            if (context.hasPendingException()) {
-                return result;
-            }
-            if (JSTypeConversions.toBoolean(doneValue) == JSBoolean.TRUE) {
-                break;
-            }
-
-            JSValue value = nextResultObj.get(PropertyKey.VALUE);
-            if (context.hasPendingException()) {
-                return result;
-            }
-
-            // Per spec, each element must be a string
-            if (!(value instanceof JSString)) {
-                // IteratorClose: call return() if it exists
-                JSValue returnMethod = iteratorObj.get(PropertyKey.RETURN);
-                if (returnMethod instanceof JSFunction returnFunc) {
-                    returnFunc.call(context, iterator);
-                }
-                context.throwTypeError("Iterable yielded " + JSTypeConversions.toJavaString(context, value)
-                        + " which is not a string");
-                return result;
-            }
-            result.add(((JSString) value).value());
+            result.add(string.value());
         }
         return result;
     }

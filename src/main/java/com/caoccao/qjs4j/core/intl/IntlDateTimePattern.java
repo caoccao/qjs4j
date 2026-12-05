@@ -16,13 +16,17 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.core.JSIntlDateTimeFormat;
+
 import java.lang.reflect.*;
+import java.time.DateTimeException;
+import java.time.ZonedDateTime;
 import java.time.chrono.*;
 import java.time.format.*;
 import java.util.*;
 
 /** Builds localized date/time patterns from the requested ECMA-402 components. */
-record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle, FormatStyle timeStyle,
+public record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle, FormatStyle timeStyle,
         String hourCycle, IntlDateFields dateFields, IntlTimeFields timeFields, Integer fractionalSecondDigits,
         String timeZoneNameOption) {
     /**
@@ -192,7 +196,7 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
      * Build the format pattern based on options. For dateStyle/timeStyle, uses Java's localized pattern. For component
      * options, builds a custom pattern.
      */
-    String buildFormatPattern() {
+    public String buildFormatPattern() {
         String pattern;
         String atTimeGlue = getAtTimeGlue();
         if (atTimeGlue != null) {
@@ -225,9 +229,8 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
 
     /**
      * Build the date portion of a component pattern from the locale's CLDR skeleton pattern, the way ICU's
-     * DateTimePatternGenerator does: numeric day and month keep the width the locale prefers ("dd/MM/y" for en-GB,
-     * where the short date style used to be shrunk to "d/M/y") unless 2-digit is requested, and text fields take the
-     * requested width.
+     * DateTimePatternGenerator does: numeric day and month keep the width the locale prefers ("dd/MM/y" for en-GB's
+     * short date style, not a shrunk "d/M/y") unless 2-digit is requested, and text fields take the requested width.
      *
      * @return the pattern, or null when the skeleton lookup is unavailable or does not apply
      */
@@ -454,17 +457,17 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
     }
 
     /** Each token belongs to one pattern. Its formatter can be reused for every value of that instance. */
-    static final class Token {
-        final char field;
+    public static final class Token {
+        public final char field;
         private volatile DateTimeFormatter formatter;
-        final String text;
+        public final String text;
 
         Token(char field, String text) {
             this.field = field;
             this.text = text;
         }
 
-        String format(java.time.ZonedDateTime value, Locale locale, Chronology chronology) {
+        public String format(ZonedDateTime value, Locale locale, Chronology chronology) {
             DateTimeFormatter local = formatter;
             if (local == null) {
                 local = DateTimeFormatter.ofPattern(text, locale);
@@ -475,13 +478,13 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
             }
             try {
                 return local.format(value);
-            } catch (java.time.DateTimeException ignored) {
+            } catch (DateTimeException ignored) {
                 return DateTimeFormatter.ofPattern(text, locale).format(value);
             }
         }
     }
 
-    static List<Token> tokenize(String pattern) {
+    public static List<Token> tokenize(String pattern) {
         List<Token> tokens = new ArrayList<>();
         for (int start = 0; start < pattern.length();) {
             char c = pattern.charAt(start);

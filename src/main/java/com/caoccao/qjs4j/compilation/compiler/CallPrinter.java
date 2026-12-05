@@ -24,9 +24,9 @@ import com.caoccao.qjs4j.utils.DtoaConverter;
  * <p>
  * The name is the callee's source, normalised: a string key is printed as a property access ({@code o['a']} is
  * {@code o.a}), an inner call's arguments as {@code (...)}, and an expression that has no short spelling as
- * {@code (intermediate value)}. It is computed when the call is compiled. The message used to be rebuilt at run time
- * from the property reads that preceded the call, which named the wrong expression whenever a computed key or a call
- * was evaluated in between ({@code [Symbol.Symbol.iterator] is not a function} for {@code o[Symbol.iterator]()}).
+ * {@code (intermediate value)}. It is computed when the call is compiled. Rebuilding it at run time from the property
+ * reads that preceded the call would name the wrong expression whenever a computed key or a call was evaluated in
+ * between ({@code [Symbol.Symbol.iterator] is not a function} for {@code o[Symbol.iterator]()}).
  */
 final class CallPrinter {
     private static final String INTERMEDIATE_VALUE = "(intermediate value)";
@@ -108,6 +108,64 @@ final class CallPrinter {
         }
         // A template key with substitutions falls through to describe(): o[`a${k}`] prints as o[k].
         return object + (memberExpression.isOptional() ? "?.[" : "[") + describe(property) + "]";
+    }
+
+    /**
+     * V8's TypeError for an object pattern whose value is null or undefined, with {@code %s} where the message names
+     * which of the two it is: {@code Cannot destructure property 'a' of 'obj.x' as it is %s.}, or for a nested pattern,
+     * whose value no expression names, the failed read of its first property.
+     *
+     * @param pattern
+     *            the pattern
+     * @param source
+     *            the source's name, {@code %s} to name it by its value, or null for a nested pattern
+     * @return the message template
+     */
+    static String describeNotDestructurable(ObjectPattern pattern, String source) {
+        String firstKey = null;
+        if (!pattern.getProperties().isEmpty()) {
+            ObjectPatternProperty first = pattern.getProperties().get(0);
+            if (!first.isComputed() && first.getKey() instanceof Identifier identifier) {
+                firstKey = identifier.getName();
+            } else if (!first.isComputed() && first.getKey() instanceof Literal literal) {
+                firstKey = String.valueOf(literal.getValue() instanceof Number number
+                        ? DtoaConverter.convert(number.doubleValue())
+                        : literal.getValue());
+            }
+        }
+        if (source == null) {
+            return firstKey == null
+                    ? "Cannot destructure '%s' as it is %s."
+                    : "Cannot read properties of %s (reading '" + firstKey + "')";
+        }
+        return (firstKey == null ? "Cannot destructure '" : "Cannot destructure property '" + firstKey + "' of '")
+                + source + "' as it is %s.";
+    }
+
+    /**
+     * V8's TypeError for a value an iteration found not iterable, named by the expression that gave it:
+     * {@code o is not iterable}, or {@code g is not a function or its return value is not iterable} for a call.
+     *
+     * @param iterable
+     *            the iterated expression
+     * @return the message
+     */
+    static String describeNotIterable(Expression iterable) {
+        if (iterable instanceof CallExpression callExpression) {
+            return describe(callExpression.getCallee()) + " is not a function or its return value is not iterable";
+        }
+        return describe(iterable) + " is not iterable";
+    }
+
+    /**
+     * Name the expression that gives a value, as V8 does in a destructuring error.
+     *
+     * @param source
+     *            the expression
+     * @return its name
+     */
+    static String describeSource(Expression source) {
+        return describe(source);
     }
 
     private static String describeUnary(UnaryExpression unaryExpression) {

@@ -67,27 +67,24 @@ final class RegExpCompilation {
         return hasMore() && peek() == codePoint;
     }
 
+    /**
+     * Compile the pattern. A pattern the grammar rejects raises {@link RegExpSyntaxException} with the reason as it was
+     * found, as V8 reports it; any other exception is a defect of the compiler and propagates as itself.
+     */
     RegExpBytecode compile() {
-        try {
-            compilePattern();
-            if (pos != codePoints.length) {
-                throw new RegExpSyntaxException(peek() == ')' ? "Unmatched ')'" : "Unexpected character in pattern");
-            }
-            // End with MATCH opcode
-            emit(RegExpOpcode.MATCH);
-
-            return new RegExpBytecode(buffer.toByteArray(), flags, captures.count(),
-                    // Registers this pattern actually allocated. The matcher saves them on every
-                    // backtrack point where state changed, so reporting the real count instead of
-                    // the maximum is the difference between 12 and 76 bytes of saved state per
-                    // point for a typical pattern.
-                    registerCount, captures.names());
-        } catch (RegExpSyntaxException e) {
-            // The reason as it was found, as V8 reports it.
-            throw e;
-        } catch (Exception e) {
-            throw new RegExpSyntaxException("Failed to compile pattern: " + e.getMessage(), e);
+        compilePattern();
+        if (pos != codePoints.length) {
+            throw new RegExpSyntaxException(peek() == ')' ? "Unmatched ')'" : "Unexpected character in pattern");
         }
+        // End with MATCH opcode
+        emit(RegExpOpcode.MATCH);
+
+        return new RegExpBytecode(buffer.toByteArray(), flags, captures.count(),
+                // Registers this pattern actually allocated. The matcher saves them on every
+                // backtrack point where state changed, so reporting the real count instead of
+                // the maximum is the difference between 12 and 76 bytes of saved state per
+                // point for a typical pattern.
+                registerCount, captures.names());
     }
 
     private void compileAlternative(boolean isBackwardDirection) {

@@ -16,13 +16,13 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSArguments;
+import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
 
 import java.util.*;
-import com.caoccao.qjs4j.exceptions.JSCompilerException;
 
 /** Parameter slots shared by argument declaration, default evaluation, and destructuring. */
 final class FunctionParametersCompiler {
@@ -147,6 +147,9 @@ final class FunctionParametersCompiler {
             if (!(pattern instanceof Identifier)) {
                 functionContext.emitter.emitSourcePosition(pattern.getLocation());
                 functionContext.emitter.emitGetLocal(slots[i]);
+                if (pattern instanceof ObjectPattern) {
+                    functionContext.objectPatternSource = CompilerContext.PARAMETER_PATTERN_SOURCE;
+                }
                 functionContext.compilePattern(pattern);
             }
         }

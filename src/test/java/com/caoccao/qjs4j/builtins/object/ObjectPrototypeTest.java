@@ -66,25 +66,14 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testCreate() {
-        // Normal case: create object with null prototype
-        var createMethod = builtin(ObjectPrototype::create);
-        assertThat(createMethod.call(JSNull.INSTANCE)).isInstanceOfSatisfying(JSObject.class,
-                obj -> assertThat(obj.getPrototype()).isNull());
-
-        // Normal case: create object with object prototype
-        JSObject proto = new JSObject(context);
-        proto.set("testProp", new JSString("testValue"));
-        assertThat(createMethod.call(proto)).isInstanceOfSatisfying(JSObject.class, obj2 -> {
-            assertThat(obj2.getPrototype()).isEqualTo(proto);
-            // Should inherit property
-            assertStringValue(obj2.get("testProp"), "testValue");
-        });
-
-        // Edge case: invalid prototype
-        assertPendingTypeError(createMethod.call("not object"));
-
-        // Edge case: no arguments
-        assertPendingTypeError(createMethod.call());
+        assertStringWithJavet("""
+                var proto = { testProp: 'testValue' };
+                var results = [Object.getPrototypeOf(Object.create(null)) === null, Object.create(proto).testProp,
+                  Object.getPrototypeOf(Object.create(proto)) === proto];
+                for (var bad of ['not object', undefined, 1]) {
+                  try { Object.create(bad); } catch (e) { results.push(e.name + ': ' + e.message); }
+                }
+                results.join()""");
     }
 
     @Test
@@ -98,7 +87,7 @@ public class ObjectPrototypeTest extends BaseJavetTest {
         assertThat(__defineGetter__.call("prop", getter)).isEqualTo(JSUndefined.INSTANCE);
 
         // Verify getter was defined
-        PropertyDescriptor desc = obj.getOwnPropertyDescriptor(PropertyKey.fromString("prop"));
+        JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(JSPropertyKey.fromString("prop"));
         assertThat(desc).isNotNull();
         assertThat(desc.getGetter()).isEqualTo(getter);
 
@@ -145,7 +134,7 @@ public class ObjectPrototypeTest extends BaseJavetTest {
         assertThat(__defineSetter__.call("prop", setter)).isEqualTo(JSUndefined.INSTANCE);
 
         // Verify setter was defined
-        PropertyDescriptor desc = obj.getOwnPropertyDescriptor(PropertyKey.fromString("prop"));
+        JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(JSPropertyKey.fromString("prop"));
         assertThat(desc).isNotNull();
         assertThat(desc.getSetter()).isEqualTo(setter);
 

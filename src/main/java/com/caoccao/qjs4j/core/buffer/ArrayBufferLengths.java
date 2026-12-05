@@ -22,9 +22,9 @@ import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 /** Constructor lengths captured before the observable newTarget prototype lookup. */
-record ArrayBufferLengths(long length, long maxLength) {
+public record ArrayBufferLengths(long length, long maxLength) {
 
-    static ArrayBufferLengths forArrayBuffer(JSContext context, JSValue[] args) {
+    public static ArrayBufferLengths forArrayBuffer(JSContext context, JSValue[] args) {
         long length = JSTypeConversions.toIndex(context, JSValue.argumentOrUndefined(args, 0));
         JSValue maximum = maxLengthOption(context, args, false);
         if (maximum instanceof JSUndefined) {
@@ -37,7 +37,7 @@ record ArrayBufferLengths(long length, long maxLength) {
         return new ArrayBufferLengths(length, maxLength);
     }
 
-    static ArrayBufferLengths forSharedArrayBuffer(JSContext context, JSValue[] args) {
+    public static ArrayBufferLengths forSharedArrayBuffer(JSContext context, JSValue[] args) {
         long length = sharedIndex(context, JSValue.argumentOrUndefined(args, 0), "Invalid array buffer length");
         JSValue maximum = maxLengthOption(context, args, true);
         if (maximum instanceof JSUndefined) {
@@ -55,7 +55,7 @@ record ArrayBufferLengths(long length, long maxLength) {
             return JSUndefined.INSTANCE;
         }
         boolean alreadyPending = shared && context.hasPendingException();
-        JSValue maximum = options.get(PropertyKey.fromString("maxByteLength"));
+        JSValue maximum = options.get(JSPropertyKey.fromString("maxByteLength"));
         if (!alreadyPending && context.hasPendingException()) {
             throw new JSException(context.getPendingException());
         }
@@ -70,12 +70,12 @@ record ArrayBufferLengths(long length, long maxLength) {
         }
     }
 
-    JSArrayBuffer allocate(JSContext context) {
+    public JSArrayBuffer allocate(JSContext context) {
         checkLimit(context, "invalid array buffer length");
         return new JSArrayBuffer(context, length, maxLength);
     }
 
-    JSSharedArrayBuffer allocateShared(JSContext context) {
+    public JSSharedArrayBuffer allocateShared(JSContext context) {
         checkLimit(context, "Invalid array buffer length");
         return maxLength < 0
                 ? new JSSharedArrayBuffer(context, length)

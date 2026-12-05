@@ -76,6 +76,7 @@ See [ASYNC_AWAIT_ENHANCEMENTS.md](docs/migration/archive/ASYNC_AWAIT_ENHANCEMENT
 
 ## Documentation
 
+- **[Tutorials](docs/tutorials/README.md)**: Learn to embed JavaScript in Java, from a first expression to a checkout built with ES modules
 - **[Features](docs/migration/FEATURES.md)**: Complete list of implemented JavaScript features
 - **[Migration Status](docs/migration/MIGRATION_STATUS.md)**: Migration progress from QuickJS C to Java
 - **[Async/Await](docs/migration/archive/ASYNC_AWAIT_ENHANCEMENTS.md)**: Async/await and iteration implementation
@@ -157,7 +158,7 @@ view `VarHandle`s, which `Atomics` depends on.
 
 qjs4j is organized into modular packages:
 
-- **core** contains the value hierarchy, runtime, context, and realm state. Subpackages group buffers, collections, errors, internationalization, module loading and parsing, and other runtime features.
+- **core** contains the public Java API for runtimes, contexts, JavaScript values, native functions and property descriptors. Its subpackages group engine features such as module loading, script evaluation and global built-in initialization.
 - **vm**: Virtual machine with bytecode execution and stack management
 - **builtins** groups JavaScript constructors, prototypes, and their shared operations by family. For example, `builtins.array` contains the array and typed array operations, and `builtins.iterator` contains iterators and generators.
 - **compiler**: Parser, lexer, bytecode compiler, and AST

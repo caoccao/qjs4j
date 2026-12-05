@@ -16,13 +16,14 @@
 
 package com.caoccao.qjs4j.exceptions;
 
+import com.caoccao.qjs4j.core.JSRuntime;
+
 /**
  * Execution must stop, and no JavaScript {@code catch} may intercept it.
  * <p>
- * Raised for host-initiated termination — an execution deadline or
- * {@link com.caoccao.qjs4j.core.JSRuntime#requestInterrupt()} — where a script must not be able to keep itself alive by
- * wrapping its own loop in {@code try}/{@code catch}, and for engine defects such as an invalid opcode, which must
- * reach the embedder rather than be masked as a guest error.
+ * Raised for host-initiated termination — an execution deadline or {@link JSRuntime#requestInterrupt()} — where a
+ * script must not be able to keep itself alive by wrapping its own loop in {@code try}/{@code catch}, and for engine
+ * defects such as an invalid opcode, which must reach the embedder rather than be masked as a guest error.
  * <p>
  * This extends {@link Error} rather than {@link RuntimeException} deliberately. The engine contains roughly 170
  * {@code catch} blocks that translate a Java exception into a JavaScript value —

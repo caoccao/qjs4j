@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSError;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class VirtualMachineExceptionStateTest extends BaseTest {
 
     private JSValue readGlobal(String name) {
-        return context.getGlobalObject().get(PropertyKey.fromString(name));
+        return context.getGlobalObject().get(JSPropertyKey.fromString(name));
     }
 
     @Test

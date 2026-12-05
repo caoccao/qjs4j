@@ -19,10 +19,10 @@ package com.caoccao.qjs4j.core.collection;
 import com.caoccao.qjs4j.core.*;
 
 /** Ordered strong collections visit live entries, including insertions made by a callback. */
-public abstract sealed class JSKeyedCollection extends JSObject permits JSMap, JSSet {
-    final OrderedHashTable<JSValue> data = new OrderedHashTable<>();
+public abstract class JSKeyedCollection extends JSObject {
+    protected final OrderedHashTable<JSValue> data = new OrderedHashTable<>();
 
-    JSKeyedCollection(JSContext context) {
+    protected JSKeyedCollection(JSContext context) {
         super(context);
     }
 
@@ -40,7 +40,7 @@ public abstract sealed class JSKeyedCollection extends JSObject permits JSMap, J
             if (entry == null) {
                 return JSUndefined.INSTANCE;
             }
-            JSCall.call(context, callback, receiver, new JSValue[]{entry.value(), entry.key().value(), this});
+            JSCall.call(context, callback, receiver, new JSValue[]{entry.value(), entry.key(), this});
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

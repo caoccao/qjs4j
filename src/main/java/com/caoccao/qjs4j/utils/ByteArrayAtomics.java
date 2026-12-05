@@ -283,7 +283,7 @@ public final class ByteArrayAtomics {
     }
 
     private static int readInt(byte[] array, int offset) {
-        return ByteArrayAccess.readLittle32(array, offset);
+        return ByteArrayAccess.read32(array, offset);
     }
 
     private static long readLong(byte[] array, int offset) {
@@ -291,19 +291,18 @@ public final class ByteArrayAtomics {
     }
 
     private static short readShort(byte[] array, int offset) {
-        return (short) ByteArrayAccess.readLittle16(array, offset);
+        return (short) ByteArrayAccess.read16(array, offset);
     }
 
     /**
      * Every access mode the direct path invokes on a view of the given width.
      * <p>
-     * The probe used to check all eight modes on the {@code int} view but only two on {@code long} and one on
-     * {@code short}, while the path it selected went on to invoke long {@code SET_VOLATILE},
-     * {@code COMPARE_AND_EXCHANGE}, {@code GET_AND_SET} and all three bitwise modes, plus short {@code SET_VOLATILE}.
-     * On the JDKs this project supports those capabilities move together, so nothing failed — but the contract the
-     * probe stated was broader than what it verified, and a JVM with partial support would have taken the direct path
-     * and thrown {@code UnsupportedOperationException} from an unchecked mode. Naming the modes in one place keeps the
-     * probe and the calls it authorises the same list.
+     * Naming the modes in one place keeps the probe and the calls it authorises the same list. The direct path invokes
+     * long {@code SET_VOLATILE}, {@code COMPARE_AND_EXCHANGE}, {@code GET_AND_SET} and all three bitwise modes, plus
+     * short {@code SET_VOLATILE}; a probe that checked all eight modes on the {@code int} view but fewer on
+     * {@code long} and {@code short} would state a contract broader than what it verified. On the JDKs this project
+     * supports those capabilities move together, so nothing would fail — but a JVM with partial support would take the
+     * direct path and throw {@code UnsupportedOperationException} from an unchecked mode.
      *
      * @param viewType
      *            the view element type: {@code short[]}, {@code int[]} or {@code long[]}
@@ -382,7 +381,7 @@ public final class ByteArrayAtomics {
     }
 
     private static void writeInt(byte[] array, int offset, int value) {
-        ByteArrayAccess.writeLittle32(array, offset, value);
+        ByteArrayAccess.write32(array, offset, value);
     }
 
     private static void writeLong(byte[] array, int offset, long value) {
@@ -391,7 +390,7 @@ public final class ByteArrayAtomics {
     }
 
     private static void writeShort(byte[] array, int offset, short value) {
-        ByteArrayAccess.writeLittle16(array, offset, value);
+        ByteArrayAccess.write16(array, offset, value);
     }
 
     /**

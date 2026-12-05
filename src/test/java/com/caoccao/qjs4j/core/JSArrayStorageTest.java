@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,6 +33,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  * engine chose.
  */
 public class JSArrayStorageTest extends BaseJavetTest {
+    @Test
+    public void testDenseChunkBoundsDoNotOverflowNearTheMaximumCapacity() {
+        // 32,767 chunks of 65,536 reach 2,147,418,112; adding one more interval would wrap an int negative.
+        int start = 2_147_418_112;
+        assertThat(JSArray.pollChunkEnd(start, Integer.MAX_VALUE - 8)).isEqualTo(Integer.MAX_VALUE - 8);
+        assertThat(JSArray.pollChunkEnd(start - 65_536, Integer.MAX_VALUE - 8)).isEqualTo(start);
+        assertThat(JSArray.pollChunkEnd(0, 10)).isEqualTo(10);
+        assertThat(JSArray.pollChunkEnd(0, 200_000)).isEqualTo(65_536);
+    }
+
     @Test
     public void testElementsBeyondTenThousandStayDense() throws ReflectiveOperationException {
         JSValue pushed = context.eval("var a = []; for (var i = 0; i < 50000; i++) a.push(i * 0.5); a");
@@ -57,8 +68,7 @@ public class JSArrayStorageTest extends BaseJavetTest {
         JSValue last = context.eval("var a = new Array(50000); a.fill(7, 49999); a");
         assertThat(storageOf(last, "doubleArray")).isInstanceOfSatisfying(double[].class,
                 doubles -> assertThat(doubles.length).isLessThan(50000));
-        assertThat(sparseOf(last)).isInstanceOfSatisfying(java.util.Map.class,
-                map -> assertThat(map.size()).isEqualTo(1));
+        assertThat(sparseOf(last)).isInstanceOfSatisfying(Map.class, map -> assertThat(map.size()).isEqualTo(1));
         // A fill from the start, one whose first index is next to the capacity, and one that writes most of the
         // slots it adds are dense.
         for (String script : new String[]{"new Array(50000).fill(7)", "new Array(50000).fill(7, 12000)",
@@ -78,6 +88,28 @@ public class JSArrayStorageTest extends BaseJavetTest {
     }
 
     @Test
+    public void testPopRemovesAnElementPastTheIntRange() {
+        JSArray array = context.createJSArray();
+        array.set(4_294_967_294L, new JSString("last"));
+        assertThat(array.pop().toString()).isEqualTo("last");
+        assertThat(array.getLength()).isEqualTo(4_294_967_294L);
+        assertThat(array.has(JSPropertyKey.fromString("4294967294"))).isFalse();
+    }
+
+    @Test
+    public void testPushReportsANonExtensibleArray() {
+        JSArray array = context.createJSArray();
+        array.push(JSNumber.of(1));
+        array.preventExtensions();
+        array.push(JSNumber.of(2));
+        assertThat(context.hasPendingException()).isTrue();
+        assertThat(context.getPendingException().toString())
+                .contains("Cannot add property 1, object is not extensible");
+        context.clearPendingException();
+        assertThat(array.getLength()).isEqualTo(1);
+    }
+
+    @Test
     public void testShiftAndPopFromJava() {
         JSArray doubles = (JSArray) context.eval("[1.5, 2.5, 3.5]");
         assertThat(doubles.shift().toJavaObject()).isEqualTo(1.5);
@@ -91,8 +123,8 @@ public class JSArrayStorageTest extends BaseJavetTest {
         JSArray popped = (JSArray) context.eval("var s = [1, 2]; s[1000000] = 'far'; s");
         assertThat(popped.pop().toJavaObject()).isEqualTo("far");
         context.eval("var t = [1, 2]; t[1000000] = 'far'; var u = []; u[1000000] = 'only'");
-        ((JSArray) context.getGlobalObject().get(PropertyKey.fromString("t"))).shift();
-        ((JSArray) context.getGlobalObject().get(PropertyKey.fromString("u"))).shift();
+        ((JSArray) context.getGlobalObject().get(JSPropertyKey.fromString("t"))).shift();
+        ((JSArray) context.getGlobalObject().get(JSPropertyKey.fromString("u"))).shift();
         assertEvalText("[t[999999], t.length, u[999999], u.length].join()", "far,1000000,only,1000000");
         JSArray single = (JSArray) context.eval("['only']");
         assertThat(single.shift().toJavaObject()).isEqualTo("only");

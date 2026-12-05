@@ -16,7 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
+import com.caoccao.qjs4j.core.interop.JavaObjectConverter;
+import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.util.*;
@@ -58,6 +59,8 @@ public final class JSArray extends JSObject {
      */
     private static final int MAX_PROTOTYPE_SET_DEPTH = 1000;
     public static final String NAME = "Array";
+    /** The storage of an array that has never had an element: shared, and never written, since it has no slots. */
+    private static final double[] NO_DOUBLES = new double[0];
     private static final double UINT32_MAX_DOUBLE = 4_294_967_295d;
     private static final double UINT32_MODULO = 4_294_967_296d;
 
@@ -70,9 +73,9 @@ public final class JSArray extends JSObject {
      * Dense elements of an array that has held only numbers, unboxed, or null once any other value is stored. Exactly
      * one of this and {@link #denseArray} is non-null.
      * <p>
-     * Every element used to be a {@link JSNumber} reference — a 24-byte object plus the reference for each number — so
-     * an array of 3e7 numbers needed more than 1 GB where V8 needs about 240 MB. Elements are stored as doubles until
-     * the first non-number arrives, when the storage turns into references for good, as V8's element kinds do.
+     * Elements are stored as doubles until the first non-number arrives, when the storage turns into references for
+     * good, as V8's element kinds do. A {@link JSNumber} reference per element — a 24-byte object plus the reference
+     * for each number — would make an array of 3e7 numbers need more than 1 GB where V8 needs about 240 MB.
      */
     private double[] doubleArray;
     private long length;
@@ -96,7 +99,7 @@ public final class JSArray extends JSObject {
         this.length = values.length;
         initializeDenseStorage(values, Math.max(values.length, INITIAL_CAPACITY), false);
         // Mark as array class (equivalent to QuickJS class_id == JS_CLASS_ARRAY)
-        this.arrayObject = true;
+        this.objectFlags |= ARRAY_OBJECT;
         initializeLengthProperty();
     }
 
@@ -104,12 +107,12 @@ public final class JSArray extends JSObject {
      * Create an array from values taking ownership of the provided dense storage. Internal fast path: caller must not
      * reuse or mutate {@code ownedValues}.
      */
-    JSArray(JSContext context, JSValue[] ownedValues, boolean takeOwnership) {
+    public JSArray(JSContext context, JSValue[] ownedValues, boolean takeOwnership) {
         super(context);
         this.length = ownedValues.length;
         initializeDenseStorage(ownedValues, Math.max(ownedValues.length, INITIAL_CAPACITY), takeOwnership);
         // Mark as array class (equivalent to QuickJS class_id == JS_CLASS_ARRAY)
-        this.arrayObject = true;
+        this.objectFlags |= ARRAY_OBJECT;
         initializeLengthProperty();
     }
 
@@ -139,18 +142,23 @@ public final class JSArray extends JSObject {
      */
     public JSArray(JSContext context, long length, int capacity) {
         super(context);
-        // Validate the semantic length, not only the capacity hint. Clamping the hint stopped the
-        // NegativeArraySizeException a negative length used to cause, but it hid the invalid state
-        // rather than rejecting it: createJSArray(-1) produced an array reporting length -1, and
-        // createJSArray(2^32) one reporting 4294967296. Neither is an ECMAScript array length, and
-        // every later operation on such an array is undefined behaviour.
+        // Validate the semantic length, not only the capacity hint. Clamping the hint alone avoids
+        // the NegativeArraySizeException a negative length would cause, but hides the invalid state
+        // rather than rejecting it: createJSArray(-1) would produce an array reporting length -1,
+        // and createJSArray(2^32) one reporting 4294967296. Neither is an ECMAScript array length,
+        // and every later operation on such an array is undefined behaviour.
         requireValidLength(length);
         this.length = length;
-        capacity = Math.max(INITIAL_CAPACITY, Math.min(capacity, MAX_DENSE_SIZE));
-        this.doubleArray = new double[capacity];
-        Arrays.fill(this.doubleArray, HOLE);
+        if (length == 0 && capacity <= INITIAL_CAPACITY) {
+            // An empty array allocates its storage on its first write, sized to it: many stay empty.
+            this.doubleArray = NO_DOUBLES;
+        } else {
+            capacity = Math.max(INITIAL_CAPACITY, Math.min(capacity, MAX_DENSE_SIZE));
+            this.doubleArray = new double[capacity];
+            Arrays.fill(this.doubleArray, HOLE);
+        }
         // Mark as array class (equivalent to QuickJS class_id == JS_CLASS_ARRAY)
-        this.arrayObject = true;
+        this.objectFlags |= ARRAY_OBJECT;
         initializeLengthProperty();
     }
 
@@ -187,8 +195,8 @@ public final class JSArray extends JSObject {
     /**
      * Take the index that last blocked a length truncation, clearing it.
      * <p>
-     * Set by {@link #defineProperty(PropertyKey, PropertyDescriptor)} and read by whichever caller is going to throw,
-     * so that a non-throwing caller such as {@code Reflect.defineProperty} is unaffected.
+     * Set by {@link #defineProperty(JSPropertyKey, JSPropertyDescriptor)} and read by whichever caller is going to
+     * throw, so that a non-throwing caller such as {@code Reflect.defineProperty} is unaffected.
      *
      * @return the blocking index, or -1 when the last length truncation was not blocked
      */
@@ -238,8 +246,9 @@ public final class JSArray extends JSObject {
      * @return true when the elements were copied, false when the fast path does not apply
      */
     public boolean defineDenseElementsFrom(JSArray source, long start, long count) {
-        if (source == this || !source.hasFastElements() || source.length < start + count || !extensible
-                || sparseProperties != null || shape.hasIndexProperties() || !isLengthWritable()) {
+        if (source == this || !source.hasFastElements() || source.length < start + count
+                || (objectFlags & NOT_EXTENSIBLE) != 0 || sparseProperties != null || shape.hasIndexProperties()
+                || !isLengthWritable()) {
             return false;
         }
         int sourceStart = (int) start;
@@ -263,7 +272,7 @@ public final class JSArray extends JSObject {
     }
 
     @Override
-    public boolean defineProperty(PropertyKey key, PropertyDescriptor descriptor) {
+    public boolean defineProperty(JSPropertyKey key, JSPropertyDescriptor descriptor) {
         // Per ES spec ArraySetLength (10.4.2.4) / QuickJS set_array_length:
         // When defining "length" with a value, coerce BEFORE descriptor validation
         if (key.isString() && "length".equals(key.asString()) && descriptor.hasValue()) {
@@ -274,7 +283,7 @@ public final class JSArray extends JSObject {
             descriptor.setValue(JSNumber.of(newLength));
 
             // Step 7-9: Get old length descriptor
-            PropertyDescriptor oldLenDesc = getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor oldLenDesc = getOwnPropertyDescriptor(key);
 
             // Validate non-value attributes against non-configurable length property.
             // Array length is always non-configurable (ES2024 10.4.2.4 step 9).
@@ -317,10 +326,10 @@ public final class JSArray extends JSObject {
             // Scan shape properties to find the highest non-configurable index >= newLen.
             long actualNewLength = newLength;
             long blockingIndex = -1;
-            for (PropertyKey shapeKey : shape.getPropertyKeys()) {
+            for (JSPropertyKey shapeKey : shape.getPropertyKeys()) {
                 long idx = shapeKey.toArrayIndex();
                 if (idx >= newLength && idx < oldLength) {
-                    PropertyDescriptor elemDesc = super.getOwnPropertyDescriptorRaw(shapeKey);
+                    JSPropertyDescriptor elemDesc = super.getOwnPropertyDescriptorRaw(shapeKey);
                     if (elemDesc != null && !elemDesc.isConfigurable()) {
                         if (idx + 1 > actualNewLength) {
                             blockingIndex = idx;
@@ -340,7 +349,7 @@ public final class JSArray extends JSObject {
             setLength(actualNewLength);
 
             // Apply the length descriptor with the actual length
-            PropertyDescriptor lengthDesc = new PropertyDescriptor();
+            JSPropertyDescriptor lengthDesc = new JSPropertyDescriptor();
             lengthDesc.setValue(JSNumber.of(actualNewLength));
             if (!newWritable) {
                 lengthDesc.setWritable(false);
@@ -372,7 +381,7 @@ public final class JSArray extends JSObject {
     }
 
     @Override
-    protected void definePropertyInternal(PropertyKey key, PropertyDescriptor descriptor) {
+    protected void definePropertyInternal(JSPropertyKey key, JSPropertyDescriptor descriptor) {
         long index = key.toArrayIndex();
         if (index >= 0 && index <= Integer.MAX_VALUE) {
             int intIndex = (int) index;
@@ -389,7 +398,7 @@ public final class JSArray extends JSObject {
                         return;
                     }
                 }
-                PropertyKey shapeKey = getOwnShapeKey(key);
+                JSPropertyKey shapeKey = getOwnShapeKey(key);
                 if (shapeKey != null) {
                     int shapeOffset = shape.getPropertyOffset(shapeKey);
                     if ((shape.getFlagsAt(shapeOffset) & JSShape.CONFIGURABLE) != 0) {
@@ -408,14 +417,14 @@ public final class JSArray extends JSObject {
     }
 
     @Override
-    public boolean delete(PropertyKey key, boolean throwOnFailure) {
+    public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
         long index = key.toArrayIndex();
         if (index < 0) {
             return super.delete(key, throwOnFailure);
         }
 
-        if (sealed || frozen) {
-            PropertyKey stringKey = key.isString() ? key : PropertyKey.fromIndexString(index);
+        if ((objectFlags & (SEALED | FROZEN)) != 0) {
+            JSPropertyKey stringKey = key.isString() ? key : JSPropertyKey.fromIndexString(index);
             return super.delete(stringKey, throwOnFailure);
         }
 
@@ -463,7 +472,8 @@ public final class JSArray extends JSObject {
             return;
         }
 
-        int newCapacity = (int) Math.min(Math.max(capacity * 2L, requiredCapacity), MAX_DENSE_CAPACITY);
+        int newCapacity = (int) Math.min(Math.max(Math.max(capacity * 2L, requiredCapacity), INITIAL_CAPACITY),
+                MAX_DENSE_CAPACITY);
         if (doubleArray != null) {
             doubleArray = Arrays.copyOf(doubleArray, newCapacity);
             Arrays.fill(doubleArray, capacity, newCapacity, HOLE);
@@ -493,8 +503,8 @@ public final class JSArray extends JSObject {
     }
 
     @Override
-    public PropertyKey[] enumerableKeys() {
-        return getOwnPropertyKeysInternal(true).toArray(new PropertyKey[0]);
+    public JSPropertyKey[] enumerableKeys() {
+        return getOwnPropertyKeysInternal(true).toArray(new JSPropertyKey[0]);
     }
 
     /**
@@ -543,26 +553,14 @@ public final class JSArray extends JSObject {
     }
 
     /**
-     * Get element at index.
-     */
-    public JSValue get(long index) {
-        if (index < 0) {
-            return JSUndefined.INSTANCE;
-        }
-
-        JSValue value = storedElement(index);
-        return value != null ? value : super.get(PropertyKey.fromIndexString(index));
-    }
-
-    /**
-     * Override get by PropertyKey to handle array indices.
+     * Override get by JSPropertyKey to handle array indices.
      */
     @Override
-    public JSValue get(PropertyKey key) {
+    public JSValue get(JSPropertyKey key) {
         long index = key.toArrayIndex();
         if (index >= 0) {
             // Check shape for accessor properties first (e.g., Object.defineProperty with getter)
-            PropertyDescriptor desc = super.getOwnPropertyDescriptorRaw(key);
+            JSPropertyDescriptor desc = super.getOwnPropertyDescriptorRaw(key);
             if (desc != null && desc.hasGetter()) {
                 return super.get(key);
             }
@@ -572,6 +570,18 @@ public final class JSArray extends JSObject {
             }
         }
         return super.get(key);
+    }
+
+    /**
+     * Get element at index.
+     */
+    public JSValue get(long index) {
+        if (index < 0) {
+            return JSUndefined.INSTANCE;
+        }
+
+        JSValue value = storedElement(index);
+        return value != null ? value : super.get(JSPropertyKey.fromIndexString(index));
     }
 
     /**
@@ -595,8 +605,8 @@ public final class JSArray extends JSObject {
     }
 
     @Override
-    protected PropertyDescriptor getOwnPropertyDescriptorRaw(PropertyKey key) {
-        PropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
+    protected JSPropertyDescriptor getOwnPropertyDescriptorRaw(JSPropertyKey key) {
+        JSPropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
         if (descriptor != null) {
             return descriptor;
         }
@@ -610,31 +620,31 @@ public final class JSArray extends JSObject {
             int intIndex = (int) index;
             JSValue denseValue = denseValue(intIndex);
             if (denseValue != null) {
-                return PropertyDescriptor.dataDescriptor(denseValue, PropertyDescriptor.DataState.All);
+                return JSPropertyDescriptor.dataDescriptor(denseValue, JSPropertyDescriptor.DataState.All);
             }
             if (sparseProperties != null) {
                 JSValue sparseValue = sparseProperties.get(intIndex);
                 if (sparseValue != null) {
-                    return PropertyDescriptor.dataDescriptor(sparseValue, PropertyDescriptor.DataState.All);
+                    return JSPropertyDescriptor.dataDescriptor(sparseValue, JSPropertyDescriptor.DataState.All);
                 }
             }
         } else {
             // getOwnPropertyDescriptorRaw, not getOwnPropertyDescriptor: the public method
             // dispatches back to this override, so `super.` on it recurses forever.
-            return super.getOwnPropertyDescriptorRaw(PropertyKey.fromIndexString(index));
+            return super.getOwnPropertyDescriptorRaw(JSPropertyKey.fromIndexString(index));
         }
 
         return null;
     }
 
     @Override
-    public List<PropertyKey> getOwnPropertyKeys() {
+    public List<JSPropertyKey> getOwnPropertyKeys() {
         return getOwnPropertyKeysInternal(false);
     }
 
-    private List<PropertyKey> getOwnPropertyKeysInternal(boolean enumerableOnly) {
+    private List<JSPropertyKey> getOwnPropertyKeysInternal(boolean enumerableOnly) {
         if (sparseProperties == null && shape.getDeletedPropCount() == 0 && shape.getPropertyCount() == 1
-                && PropertyKey.LENGTH.equals(shape.getPropertyKeyAt(0))) {
+                && JSPropertyKey.LENGTH.equals(shape.getPropertyKeyAt(0))) {
             long denseLimit = Math.min(length, denseCapacity());
             boolean packedDenseRange = denseLimit == length;
             if (packedDenseRange) {
@@ -647,29 +657,29 @@ public final class JSArray extends JSObject {
             }
             if (packedDenseRange && denseLimit <= Integer.MAX_VALUE) {
                 int ownKeyCount = (int) denseLimit + (enumerableOnly ? 0 : 1);
-                List<PropertyKey> ownKeys = new ArrayList<>(ownKeyCount);
+                List<JSPropertyKey> ownKeys = new ArrayList<>(ownKeyCount);
                 for (int index = 0; index < denseLimit; index++) {
-                    ownKeys.add(PropertyKey.fromIndex(index));
+                    ownKeys.add(JSPropertyKey.fromIndex(index));
                 }
                 if (!enumerableOnly) {
-                    ownKeys.add(PropertyKey.LENGTH);
+                    ownKeys.add(JSPropertyKey.LENGTH);
                 }
                 return ownKeys;
             }
         }
 
-        List<Map.Entry<Long, PropertyKey>> numericKeys = new ArrayList<>();
+        List<Map.Entry<Long, JSPropertyKey>> numericKeys = new ArrayList<>();
         Set<Long> seenNumericIndices = new HashSet<>();
-        List<PropertyKey> stringKeys = new ArrayList<>();
-        List<PropertyKey> symbolKeys = new ArrayList<>();
-        Set<PropertyKey> seenPropertyKeys = new HashSet<>();
+        List<JSPropertyKey> stringKeys = new ArrayList<>();
+        List<JSPropertyKey> symbolKeys = new ArrayList<>();
+        Set<JSPropertyKey> seenPropertyKeys = new HashSet<>();
 
         long denseLimit = Math.min(length, denseCapacity());
         for (int i = 0; i < denseLimit; i++) {
             if (hasDenseValue(i)) {
                 long numericIndex = Integer.toUnsignedLong(i);
                 if (seenNumericIndices.add(numericIndex)) {
-                    numericKeys.add(Map.entry(numericIndex, PropertyKey.fromIndex(i)));
+                    numericKeys.add(Map.entry(numericIndex, JSPropertyKey.fromIndex(i)));
                 }
             }
         }
@@ -679,23 +689,23 @@ public final class JSArray extends JSObject {
                 long index = Integer.toUnsignedLong(sparseIndex);
                 if (index >= 0 && index < length) {
                     if (seenNumericIndices.add(index)) {
-                        numericKeys.add(Map.entry(index, PropertyKey.fromIndex(sparseIndex)));
+                        numericKeys.add(Map.entry(index, JSPropertyKey.fromIndex(sparseIndex)));
                     }
                 }
             }
         }
 
-        for (PropertyKey key : shape.getPropertyKeys()) {
+        for (JSPropertyKey key : shape.getPropertyKeys()) {
             long index = key.toArrayIndex();
             if (index >= 0) {
                 if (!seenNumericIndices.contains(index)) {
-                    PropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
+                    JSPropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
                     if (descriptor != null && (!enumerableOnly || descriptor.isEnumerable())) {
                         if (seenNumericIndices.add(index)) {
                             if (index <= Integer.MAX_VALUE) {
-                                numericKeys.add(Map.entry(index, PropertyKey.fromIndex((int) index)));
+                                numericKeys.add(Map.entry(index, JSPropertyKey.fromIndex((int) index)));
                             } else {
-                                numericKeys.add(Map.entry(index, PropertyKey.fromIndexString(index)));
+                                numericKeys.add(Map.entry(index, JSPropertyKey.fromIndexString(index)));
                             }
                         }
                     }
@@ -708,7 +718,7 @@ public final class JSArray extends JSObject {
                         symbolKeys.add(key);
                     }
                 } else {
-                    PropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
+                    JSPropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
                     if (descriptor != null && descriptor.isEnumerable() && seenPropertyKeys.add(key)) {
                         symbolKeys.add(key);
                     }
@@ -720,7 +730,7 @@ public final class JSArray extends JSObject {
                     stringKeys.add(key);
                 }
             } else {
-                PropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
+                JSPropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
                 if (descriptor != null && descriptor.isEnumerable() && seenPropertyKeys.add(key)) {
                     stringKeys.add(key);
                 }
@@ -729,8 +739,8 @@ public final class JSArray extends JSObject {
 
         numericKeys.sort(Comparator.comparingLong(Map.Entry::getKey));
 
-        List<PropertyKey> keys = new ArrayList<>(numericKeys.size() + stringKeys.size() + symbolKeys.size());
-        for (Map.Entry<Long, PropertyKey> entry : numericKeys) {
+        List<JSPropertyKey> keys = new ArrayList<>(numericKeys.size() + stringKeys.size() + symbolKeys.size());
+        for (Map.Entry<Long, JSPropertyKey> entry : numericKeys) {
             keys.add(entry.getValue());
         }
         keys.addAll(stringKeys);
@@ -760,7 +770,7 @@ public final class JSArray extends JSObject {
             }
             return sparseProperties != null && sparseProperties.containsKey(intIndex);
         }
-        return super.hasOwnProperty(PropertyKey.fromIndexString(index));
+        return super.hasOwnProperty(JSPropertyKey.fromIndexString(index));
     }
 
     /**
@@ -786,12 +796,17 @@ public final class JSArray extends JSObject {
      * is still in dense storage, and every index at or past the capacity is a hole.
      */
     private boolean hasFastElementStorage() {
-        return extensible && sparseProperties == null && !shape.hasIndexProperties() && isLengthWritable()
-                && !prototypeChainMayHaveIndexedProperties();
+        return (objectFlags & NOT_EXTENSIBLE) == 0 && sparseProperties == null && !shape.hasIndexProperties()
+                && isLengthWritable() && !prototypeChainMayHaveIndexedProperties();
     }
 
     @Override
-    public boolean hasOwnProperty(PropertyKey key) {
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
+    @Override
+    public boolean hasOwnProperty(JSPropertyKey key) {
         if (super.hasOwnProperty(key)) {
             return true;
         }
@@ -804,20 +819,19 @@ public final class JSArray extends JSObject {
         if (index <= Integer.MAX_VALUE) {
             return hasDenseValue((int) index);
         }
-        return super.hasOwnProperty(PropertyKey.fromIndexString(index));
+        return super.hasOwnProperty(JSPropertyKey.fromIndexString(index));
     }
 
-    private boolean hasPrototypeSetInterference(PropertyKey key) {
-        // Runs on every element write to a hole, which includes every write that grows an array.
-        // It used to allocate a HashSet<JSObject> per call purely as a cycle guard, and to take a
-        // defensive copy of each descriptor it only null-checked. A depth bound and the raw
-        // descriptor accessor give the same protection with no allocation at all.
+    private boolean hasPrototypeSetInterference(JSPropertyKey key) {
+        // Runs on every element write to a hole, which includes every write that grows an array,
+        // so it allocates nothing: a depth bound guards against cycles rather than a HashSet<JSObject>
+        // per call, and the raw descriptor accessor is null-checked without a defensive copy.
         //
         // The two answers are not symmetric. False means "nothing on the chain can observe this
         // write", which licenses the dense fast path and skips ordinary [[Set]]; true only costs a
         // slower, fully specification-compliant write. So running out of depth must answer true.
-        // Answering false there meant a setter 1,001 links up was never called and an own element
-        // was created instead — `array[0] = 1` silently diverging from [[Set]] by prototype depth.
+        // Answering false there would mean a setter 1,001 links up is never called and an own element
+        // is created instead — `array[0] = 1` silently diverging from [[Set]] by prototype depth.
         JSObject prototypeObject = getPrototype();
         for (int depth = 0; prototypeObject != null; depth++) {
             if (depth >= MAX_PROTOTYPE_SET_DEPTH) {
@@ -838,6 +852,11 @@ public final class JSArray extends JSObject {
      * Take initial dense storage: unboxed when every value is a number, references otherwise.
      */
     private void initializeDenseStorage(JSValue[] values, int capacity, boolean takeOwnership) {
+        if (values.length == 0) {
+            // An empty array allocates its storage on its first write, sized to it: many stay empty.
+            doubleArray = NO_DOUBLES;
+            return;
+        }
         boolean allNumbers = true;
         for (JSValue value : values) {
             if (!(value instanceof JSNumber)) {
@@ -862,17 +881,17 @@ public final class JSArray extends JSObject {
      */
     private void initializeLengthProperty() {
         // The length property is special - it's writable but not enumerable or configurable
-        PropertyDescriptor lengthDesc = PropertyDescriptor.dataDescriptor(JSNumber.of(length),
-                PropertyDescriptor.DataState.Writable);
-        super.defineProperty(PropertyKey.LENGTH, lengthDesc);
+        JSPropertyDescriptor lengthDesc = JSPropertyDescriptor.dataDescriptor(JSNumber.of(length),
+                JSPropertyDescriptor.DataState.Writable);
+        super.defineProperty(JSPropertyKey.LENGTH, lengthDesc);
     }
 
     /**
      * Whether an element at this index belongs in dense storage: below the capacity already allocated or
      * {@link #MAX_DENSE_SIZE}, or just past the allocated capacity, which is where appending and sequential filling
-     * write. Dense storage used to stop at {@link #MAX_DENSE_SIZE} for every array, so element 10,000 and every one
-     * after it went into a {@code HashMap<Integer, JSValue>} — a boxed key and an entry per element, about 90 bytes
-     * each, and a hash lookup per access.
+     * write. Stopping dense storage at {@link #MAX_DENSE_SIZE} for every array would put element 10,000 and every one
+     * after it into a {@code HashMap<Integer, JSValue>} — a boxed key and an entry per element, about 90 bytes each,
+     * and a hash lookup per access.
      */
     private boolean isDenseIndex(int index) {
         int capacity = denseCapacity();
@@ -880,17 +899,16 @@ public final class JSArray extends JSObject {
     }
 
     private boolean isLengthWritable() {
-        int offset = shape.getPropertyOffset(PropertyKey.LENGTH);
+        int offset = shape.getPropertyOffset(JSPropertyKey.LENGTH);
         return offset < 0 || (shape.getFlagsAt(offset) & JSShape.WRITABLE) != 0;
     }
 
     /**
      * Own-property lookup, so a prototype-chain walk finds dense array elements.
      * <p>
-     * This used to override {@code getWithReceiver}, which meant an array link in a prototype chain could only be
-     * reached by recursing into it — one Java frame and one unit of the prototype-depth budget per link. Adding the
-     * elements to the own lookup instead lets the iterative walk in {@link JSObject} handle arrays like any other
-     * ordinary object.
+     * Adding the elements to the own lookup lets the iterative walk in {@link JSObject} handle arrays like any other
+     * ordinary object. Overriding {@code getWithReceiver} instead would mean an array link in a prototype chain could
+     * only be reached by recursing into it — one Java frame and one unit of the prototype-depth budget per link.
      *
      * @param key
      *            the property key
@@ -899,7 +917,7 @@ public final class JSArray extends JSObject {
      * @return the value, or {@code null} when there is no own property
      */
     @Override
-    protected JSValue lookupOwnForGet(PropertyKey key, JSValue receiver) {
+    protected JSValue lookupOwnForGet(JSPropertyKey key, JSValue receiver) {
         JSValue value = storedElement(key.toArrayIndex());
         return value != null ? value : super.lookupOwnForGet(key, receiver);
     }
@@ -927,8 +945,8 @@ public final class JSArray extends JSObject {
     }
 
     @Override
-    public PropertyKey[] ownPropertyKeys() {
-        return getOwnPropertyKeys().toArray(new PropertyKey[0]);
+    public JSPropertyKey[] ownPropertyKeys() {
+        return getOwnPropertyKeys().toArray(new JSPropertyKey[0]);
     }
 
     /**
@@ -950,7 +968,7 @@ public final class JSArray extends JSObject {
         } else {
             // Two-argument form so the call stays non-virtual: the one-argument delete now
             // routes back through the overridable [[Delete]], which would re-enter this class.
-            super.delete(PropertyKey.fromIndexString(lastIndex), context.isStrictMode());
+            super.delete(JSPropertyKey.fromIndexString(lastIndex), context.getRunningContext().isStrictMode());
         }
 
         setLength(lastIndex);
@@ -996,7 +1014,7 @@ public final class JSArray extends JSObject {
         // Array.prototype.push must throw when append fails because the array is not extensible
         // or length is read-only.
         if (!this.context.hasPendingException() && length == previousLength) {
-            if (!extensible) {
+            if ((objectFlags & NOT_EXTENSIBLE) != 0) {
                 this.context.throwTypeError("Cannot add property " + previousLength + ", object is not extensible");
             } else if (!isLengthWritable()) {
                 this.context.throwTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
@@ -1083,40 +1101,66 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Override set by JSPropertyKey to handle array indices.
+     */
+    @Override
+    public void set(JSPropertyKey key, JSValue value) {
+        long index = key.toArrayIndex();
+        if (index >= 0) {
+            boolean hasOwnIndexedElement = hasElement(index);
+            if (!hasOwnIndexedElement && hasPrototypeSetInterference(key)) {
+                super.set(key, value);
+            } else {
+                set(index, value);
+            }
+        } else if (key.isString() && "length".equals(key.asString())) {
+            // Route through ArraySetLength so internal `length` and element truncation
+            // stay in sync with the observable length data property.
+            boolean result = setWithResult(key, value, this);
+            JSContext running = context.getRunningContext();
+            if (!result && !this.context.hasPendingException() && !running.hasPendingException()
+                    && running.isStrictMode() && throwBlockedLengthTruncation() == null) {
+                running.throwTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
+            }
+        } else {
+            // Otherwise, use the shape-based storage from JSObject
+            super.set(key, value);
+        }
+    }
+
+    /**
      * Set element at index.
      */
     public void set(long index, JSValue value) {
-        if (index < 0 || index > PropertyKey.MAX_ARRAY_INDEX) {
+        if (index < 0 || index > JSPropertyKey.MAX_ARRAY_INDEX) {
             // Negative indices are treated as string properties
-            super.set(PropertyKey.fromIndexString(index), value);
+            super.set(JSPropertyKey.fromIndexString(index), value);
             return;
         }
 
         // Check if we're adding a new element beyond current length
         boolean isAddingNewElement = index >= length;
 
-        // Check if array is not extensible/frozen before adding new elements
-        if (isAddingNewElement && !extensible) {
-            // In strict mode, throw TypeError when trying to add to non-extensible array
-            if (this.context.isStrictMode()) {
-                this.context.throwTypeError("Cannot add property " + index + ", object is not extensible");
+        // A failed element assignment throws in strict code, in the realm of the code that performs it.
+        JSContext running = context.getRunningContext();
+        if (isAddingNewElement && (objectFlags & NOT_EXTENSIBLE) != 0) {
+            if (running.isStrictMode()) {
+                running.throwTypeError("Cannot add property " + index + ", object is not extensible");
             }
             return;
         }
 
         // Growing the array requires writable length.
         if (isAddingNewElement && !isLengthWritable()) {
-            if (this.context.isStrictMode()) {
-                this.context.throwTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
+            if (running.isStrictMode()) {
+                running.throwTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
             }
             return;
         }
 
-        // Check if array is frozen when modifying existing elements
-        if (!isAddingNewElement && frozen) {
-            // In strict mode, throw TypeError when trying to modify frozen array
-            if (this.context.isStrictMode()) {
-                this.context.throwTypeError(
+        if (!isAddingNewElement && (objectFlags & FROZEN) != 0) {
+            if (running.isStrictMode()) {
+                running.throwTypeError(
                         "Cannot assign to read only property '" + index + "' of object '[object Array]'");
             }
             return;
@@ -1126,7 +1170,7 @@ public final class JSArray extends JSObject {
         // delegate to JSObject.set which handles descriptor constraints (writable, accessor, etc.).
         // Following QuickJS which checks find_own_property before using the fast array path.
         if (!isAddingNewElement && index <= Integer.MAX_VALUE) {
-            PropertyKey key = PropertyKey.fromIndexString(index);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(index);
             if (super.hasOwnShapeProperty(key)) {
                 super.set(key, value);
                 return;
@@ -1150,34 +1194,7 @@ public final class JSArray extends JSObject {
             putElement((int) index, value);
         } else {
             // Preserve semantics for very large array indices without integer overflow.
-            super.set(PropertyKey.fromIndexString(index), value);
-        }
-    }
-
-    /**
-     * Override set by PropertyKey to handle array indices.
-     */
-    @Override
-    public void set(PropertyKey key, JSValue value) {
-        long index = key.toArrayIndex();
-        if (index >= 0) {
-            boolean hasOwnIndexedElement = hasElement(index);
-            if (!hasOwnIndexedElement && hasPrototypeSetInterference(key)) {
-                super.set(key, value);
-            } else {
-                set(index, value);
-            }
-        } else if (key.isString() && "length".equals(key.asString())) {
-            // Route through ArraySetLength so internal `length` and element truncation
-            // stay in sync with the observable length data property.
-            boolean result = setWithResult(key, value, this);
-            if (!result && !this.context.hasPendingException() && this.context.isStrictMode()
-                    && throwBlockedLengthTruncation() == null) {
-                this.context.throwTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
-            }
-        } else {
-            // Otherwise, use the shape-based storage from JSObject
-            super.set(key, value);
+            super.set(JSPropertyKey.fromIndexString(index), value);
         }
     }
 
@@ -1193,7 +1210,7 @@ public final class JSArray extends JSObject {
      * @return true when the value was stored, false when the caller must do an ordinary {@code [[Set]]}
      */
     public boolean setDenseElement(int index, JSValue value) {
-        if (frozen || shape.hasIndexProperties()) {
+        if ((objectFlags & FROZEN) != 0 || shape.hasIndexProperties()) {
             return false;
         }
         if (index < length) {
@@ -1248,10 +1265,10 @@ public final class JSArray extends JSObject {
             }
 
             // Remove indexed string properties outside the new length range.
-            for (PropertyKey key : shape.getPropertyKeys()) {
+            for (JSPropertyKey key : shape.getPropertyKeys()) {
                 long index = key.toArrayIndex();
                 if (index >= newLength && index >= 0) {
-                    super.delete(key, context.isStrictMode());
+                    super.delete(key, context.getRunningContext().isStrictMode());
                 }
             }
         }
@@ -1261,12 +1278,12 @@ public final class JSArray extends JSObject {
     }
 
     @Override
-    public boolean setWithResult(PropertyKey key, JSValue value) {
+    public boolean setWithResult(JSPropertyKey key, JSValue value) {
         return setWithResult(key, value, this);
     }
 
     @Override
-    public boolean setWithResult(PropertyKey key, JSValue value, JSObject receiver) {
+    public boolean setWithResult(JSPropertyKey key, JSValue value, JSObject receiver) {
         long index = key.toArrayIndex();
         if (index >= 0 || !(key.isString() && "length".equals(key.asString()))) {
             // Non-length keys: delegate to JSObject which handles prototype chain
@@ -1280,7 +1297,7 @@ public final class JSArray extends JSObject {
         }
         // [[Set]] semantics differ from [[DefineOwnProperty]] for non-writable data properties:
         // assignment to array.length must fail even when assigning the current value.
-        PropertyDescriptor oldLengthDescriptor = getOwnPropertyDescriptor(PropertyKey.LENGTH);
+        JSPropertyDescriptor oldLengthDescriptor = getOwnPropertyDescriptor(JSPropertyKey.LENGTH);
         if (oldLengthDescriptor != null && !oldLengthDescriptor.isWritable()) {
             return false;
         }
@@ -1290,9 +1307,9 @@ public final class JSArray extends JSObject {
         if (newLength == null) {
             return false; // coercion error (pending exception)
         }
-        PropertyDescriptor lengthDescriptor = new PropertyDescriptor();
+        JSPropertyDescriptor lengthDescriptor = new JSPropertyDescriptor();
         lengthDescriptor.setValue(JSNumber.of(newLength));
-        return defineProperty(PropertyKey.LENGTH, lengthDescriptor);
+        return defineProperty(JSPropertyKey.LENGTH, lengthDescriptor);
     }
 
     /**
@@ -1530,8 +1547,11 @@ public final class JSArray extends JSObject {
         return true;
     }
 
+    /**
+     * Update the length property value.
+     */
     private void updateLengthProperty() {
-        int offset = shape.getPropertyOffset(PropertyKey.LENGTH);
+        int offset = shape.getPropertyOffset(JSPropertyKey.LENGTH);
         if (offset >= 0) {
             propertyValues[offset] = JSNumber.of(length);
         }
@@ -1602,9 +1622,6 @@ public final class JSArray extends JSObject {
         return array;
     }
 
-    /**
-     * Update the length property value.
-     */
     /**
      * The end of the chunk a dense loop handles from {@code start} before it polls again:
      * {@link #INTERRUPT_POLL_ELEMENTS} on, but never past {@code end}. Computed as a distance, so a chunk that starts

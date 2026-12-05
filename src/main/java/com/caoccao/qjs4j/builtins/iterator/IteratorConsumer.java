@@ -17,30 +17,38 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+
 import static com.caoccao.qjs4j.builtins.iterator.IteratorPrototype.*;
 
 /** Eager Iterator.prototype methods that consume a direct iterator to completion or a predicate match. */
 enum IteratorConsumer {
-    EVERY,
-    FIND,
-    FOR_EACH,
-    REDUCE,
-    SOME,
-    TO_ARRAY;
+    EVERY("every"),
+    FIND("find"),
+    FOR_EACH("forEach"),
+    REDUCE("reduce"),
+    SOME("some"),
+    TO_ARRAY("toArray");
+
+    private final String methodName;
+
+    IteratorConsumer(String name) {
+        methodName = "Iterator.prototype." + name;
+    }
 
     JSValue consume(JSContext context, JSValue receiver, JSValue[] args) {
-        JSObject object = requireObject(context, receiver);
+        JSObject object = requireObject(context, receiver, methodName);
         if (object == null) {
             return context.getPendingException();
         }
-        JSFunction callback = null;
+        JSValue callback = null;
         if (this != TO_ARRAY) {
             callback = requireCallback(context, object, args);
             if (callback == null) {
                 return context.getPendingException();
             }
         }
-        IteratorRecord iterator = IteratorRecord.capture(context, object);
+        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIteratorDirect(context, object);
         if (iterator == null) {
             return context.getPendingException();
         }
@@ -48,21 +56,21 @@ enum IteratorConsumer {
         JSValue accumulator = args.length > 1 ? args[1] : null;
         long index = 0;
         while (true) {
-            IteratorPrototype.IteratorStep step = iterator.step(context);
-            if (step == null) {
-                return context.getPendingException();
-            }
-            if (step.done()) {
+            if (!iterator.advance(context)) {
+                if (context.hasPendingException()) {
+                    return context.getPendingException();
+                }
                 return switch (this) {
                     case EVERY -> JSBoolean.TRUE;
                     case SOME -> JSBoolean.FALSE;
                     case TO_ARRAY -> collected;
-                    case REDUCE ->
-                        index == 0 && args.length < 2 ? context.throwTypeError("empty iterator") : accumulator;
+                    case REDUCE -> index == 0 && args.length < 2
+                            ? context.throwTypeError("Reduce of a done iterator with no initial value")
+                            : accumulator;
                     default -> JSUndefined.INSTANCE;
                 };
             }
-            JSValue value = step.value();
+            JSValue value = iterator.value();
             if (this == TO_ARRAY) {
                 collected.push(value);
                 continue;
@@ -73,21 +81,21 @@ enum IteratorConsumer {
                 continue;
             }
             JSNumber counter = JSNumber.of(index++);
-            JSValue[] callbackArgs = this == REDUCE
-                    ? new JSValue[]{accumulator, value, counter}
-                    : new JSValue[]{value, counter};
-            JSValue result = callSafe(context, callback, JSUndefined.INSTANCE, callbackArgs);
+            JSValue result = this == REDUCE
+                    ? callSafe(context, callback, JSUndefined.INSTANCE, accumulator, value, counter)
+                    : callSafe(context, callback, JSUndefined.INSTANCE, value, counter);
             if (context.hasPendingException()) {
-                closeIteratorIgnoringResult(context, object);
+                iterator.closeAfterThrow(context);
                 return context.getPendingException();
             }
             if (this == REDUCE) {
                 accumulator = result;
             } else if (this != FOR_EACH && JSTypeChecking.isTruthy(result) == (this != EVERY)) {
-                closeIterator(context, object);
-                return context.hasPendingException()
-                        ? context.getPendingException()
-                        : this == FIND ? value : JSBoolean.valueOf(this != EVERY);
+                // IteratorClose with a normal completion: a return() that fails replaces the result.
+                if (!JSIteratorHelper.close(context, object)) {
+                    return context.getPendingException();
+                }
+                return this == FIND ? value : JSBoolean.valueOf(this != EVERY);
             }
         }
     }

@@ -19,9 +19,9 @@ package com.caoccao.qjs4j.builtins.collection;
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.builtins.object.ObjectConstructor;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSMap;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GroupByTest extends BaseTest {

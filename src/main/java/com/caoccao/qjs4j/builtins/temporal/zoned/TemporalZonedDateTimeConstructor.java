@@ -20,15 +20,15 @@ import com.caoccao.qjs4j.builtins.temporal.TemporalPropertyBag;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.builtins.temporal.instant.TemporalInstantConstructor;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoMonth;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 import com.caoccao.qjs4j.core.temporal.iso.IsoZonedDateTimeOffset;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalOffsetParts;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimePropertyBagData;
 
@@ -214,7 +214,7 @@ public final class TemporalZonedDateTimeConstructor {
     private static TemporalZonedDateTimePropertyBagData parseZonedDateTimePropertyBag(JSContext context,
             JSObject itemObject) {
         TemporalCalendarId calendarId = TemporalCalendarId.ISO8601;
-        JSValue calendarValue = itemObject.get(PropertyKey.CALENDAR);
+        JSValue calendarValue = itemObject.get(JSPropertyKey.CALENDAR);
         if (context.hasPendingException()) {
             return null;
         }
@@ -225,7 +225,7 @@ public final class TemporalZonedDateTimeConstructor {
             }
         }
 
-        JSValue dayValue = itemObject.get(PropertyKey.DAY);
+        JSValue dayValue = itemObject.get(JSPropertyKey.DAY);
         if (context.hasPendingException()) {
             return null;
         }
@@ -235,13 +235,13 @@ public final class TemporalZonedDateTimeConstructor {
         }
 
         TemporalPropertyBag bag = new TemporalPropertyBag(context, itemObject);
-        int hour = bag.integralOrZeroByKey(PropertyKey.HOUR);
-        int microsecond = bag.integralOrZeroByKey(PropertyKey.MICROSECOND);
-        int millisecond = bag.integralOrZeroByKey(PropertyKey.MILLISECOND);
-        int minute = bag.integralOrZeroByKey(PropertyKey.MINUTE);
-        Integer month = bag.integralByKey(PropertyKey.MONTH);
+        int hour = bag.integralOrZeroByKey(JSPropertyKey.HOUR);
+        int microsecond = bag.integralOrZeroByKey(JSPropertyKey.MICROSECOND);
+        int millisecond = bag.integralOrZeroByKey(JSPropertyKey.MILLISECOND);
+        int minute = bag.integralOrZeroByKey(JSPropertyKey.MINUTE);
+        Integer month = bag.integralByKey(JSPropertyKey.MONTH);
         IsoMonth parsedMonthCode = bag.monthCode();
-        int nanosecond = bag.integralOrZeroByKey(PropertyKey.NANOSECOND);
+        int nanosecond = bag.integralOrZeroByKey(JSPropertyKey.NANOSECOND);
         if (context.hasPendingException()) {
             return null;
         }
@@ -258,12 +258,12 @@ public final class TemporalZonedDateTimeConstructor {
             }
         }
 
-        int second = bag.integralOrZeroByKey(PropertyKey.SECOND);
+        int second = bag.integralOrZeroByKey(JSPropertyKey.SECOND);
         if (context.hasPendingException()) {
             return null;
         }
 
-        JSValue timeZoneValue = itemObject.get(PropertyKey.TIME_ZONE);
+        JSValue timeZoneValue = itemObject.get(JSPropertyKey.TIME_ZONE);
         if (context.hasPendingException()) {
             return null;
         }
@@ -272,10 +272,10 @@ public final class TemporalZonedDateTimeConstructor {
             return null;
         }
 
-        Integer year = bag.integralByKey(PropertyKey.YEAR);
+        Integer year = bag.integralByKey(JSPropertyKey.YEAR);
         if (calendarId.hasEra()) {
-            String era = bag.stringByKey(PropertyKey.ERA);
-            Integer eraYear = bag.integralByKey(PropertyKey.ERA_YEAR);
+            String era = bag.stringByKey(JSPropertyKey.ERA);
+            Integer eraYear = bag.integralByKey(JSPropertyKey.ERA_YEAR);
             if (!context.hasPendingException()) {
                 year = TemporalUtils.resolveEraYear(context, calendarId, year, era, eraYear,
                         TemporalError.INVALID_DATE_TIME_ARGUMENT.message());

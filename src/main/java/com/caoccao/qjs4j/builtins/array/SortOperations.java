@@ -17,13 +17,11 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSInt16Array;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
-import com.caoccao.qjs4j.core.buffer.JSUint16Array;
+import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.util.*;
 
-/** Stable sorting that accepts arbitrary JavaScript comparators and stops on abrupt completion. */
+/** Stable sorting with V8's TimSort, which accepts any JavaScript comparator and stops on abrupt completion. */
 final class SortOperations {
     private SortOperations() {
     }
@@ -123,7 +121,7 @@ final class SortOperations {
 
     private static int requireWorkspaceLength(JSContext context, long length) {
         if (length > Integer.MAX_VALUE - 8L) {
-            throw new com.caoccao.qjs4j.exceptions.JSException(context.throwRangeError("Invalid array length"));
+            throw new JSException(context.throwRangeError("Invalid array length"));
         }
         return (int) length;
     }
@@ -159,7 +157,8 @@ final class SortOperations {
             if (value == null) {
                 continue;
             }
-            if (!copy && value instanceof JSUndefined) {
+            // Undefined sorts last without a comparison, as V8 leaves it out of the work array.
+            if (value instanceof JSUndefined) {
                 undefinedCount++;
                 continue;
             }
@@ -175,6 +174,11 @@ final class SortOperations {
             return context.getPendingException();
         }
         if (copy) {
+            if (undefinedCount > 0) {
+                int definedCount = sorted.length;
+                sorted = Arrays.copyOf(sorted, definedCount + undefinedCount);
+                Arrays.fill(sorted, definedCount, sorted.length, JSUndefined.INSTANCE);
+            }
             if (sorted.length <= JSArray.MAX_DENSE_SIZE) {
                 return context.createJSArray(sorted, true);
             }
@@ -195,7 +199,7 @@ final class SortOperations {
         // Write sorted elements
         for (JSValue value : sorted) {
             context.checkExecutionInterrupt();
-            PropertyKey key = PropertyKey.fromIndexString(writeIndex);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(writeIndex);
             if (!ArrayMutation.setOrThrow(context, obj, key, value)) {
                 return context.getPendingException();
             }
@@ -205,7 +209,7 @@ final class SortOperations {
         // Write undefined values after sorted elements
         for (int i = 0; i < undefinedCount; i++) {
             context.checkExecutionInterrupt();
-            PropertyKey key = PropertyKey.fromIndexString(writeIndex);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(writeIndex);
             if (!ArrayMutation.setOrThrow(context, obj, key, JSUndefined.INSTANCE)) {
                 return context.getPendingException();
             }
@@ -215,7 +219,7 @@ final class SortOperations {
         // Delete remaining holes
         for (long i = writeIndex; i < length; i++) {
             context.checkExecutionInterrupt();
-            PropertyKey key = PropertyKey.fromIndexString(i);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(i);
             if (!ArrayMutation.deleteOrThrow(context, obj, key)) {
                 return context.getPendingException();
             }
@@ -244,7 +248,7 @@ final class SortOperations {
         // Write back
         for (long i = 0; i < length; i++) {
             context.checkExecutionInterrupt();
-            target.set(PropertyKey.fromIndex(i), elements[(int) i]);
+            target.set(JSPropertyKey.fromIndex(i), elements[(int) i]);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -302,40 +306,14 @@ final class SortOperations {
         return sortElements(context, typedArray, target, length, compareArg);
     }
 
-    /** Bottom-up merge sort: bounded progress even when the comparison relation is inconsistent. */
+    /**
+     * Sort in place with V8's TimSort, polling the host interrupt before each comparison and stopping at the first
+     * comparison that leaves an exception pending.
+     *
+     * @return true when sorted; false with an exception pending, the array's order then unspecified
+     */
     static <T> boolean stableSort(JSContext context, T[] values, Comparator<T> comparator) {
-        int length = values.length;
-        if (length < 2) {
-            return true;
-        }
-        T[] source = values;
-        T[] destination = values.clone();
-        for (long width = 1; width < length; width *= 2) {
-            for (long start = 0; start < length; start += width * 2) {
-                int left = (int) start;
-                int middle = (int) Math.min(start + width, length);
-                int right = middle;
-                int end = (int) Math.min(start + width * 2, length);
-                for (int output = left; output < end; output++) {
-                    context.checkExecutionInterrupt();
-                    boolean takeLeft = right == end;
-                    if (!takeLeft && left < middle) {
-                        takeLeft = comparator.compare(source[left], source[right]) <= 0;
-                        if (context.hasPendingException()) {
-                            return false;
-                        }
-                    }
-                    destination[output] = takeLeft ? source[left++] : source[right++];
-                }
-            }
-            T[] temporary = source;
-            source = destination;
-            destination = temporary;
-        }
-        if (source != values) {
-            System.arraycopy(source, 0, values, 0, length);
-        }
-        return true;
+        return TimSort.sort(context, values, comparator);
     }
 
     /**

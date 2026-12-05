@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.core.temporal.rounding;
 
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationDouble;
 
 public record TemporalRoundComputationResult(TemporalDuration durationRecord,

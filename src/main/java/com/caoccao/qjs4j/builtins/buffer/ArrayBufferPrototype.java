@@ -19,9 +19,7 @@ package com.caoccao.qjs4j.builtins.buffer;
 import com.caoccao.qjs4j.builtins.array.ArrayIndexRange;
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.IJSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSSharedArrayBuffer;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
@@ -219,7 +217,7 @@ public final class ArrayBufferPrototype {
      * constructor, or the species constructor function. Sets pending exception on error.
      */
     private static JSValue speciesConstructor(JSContext context, JSObject obj, boolean shared) {
-        JSValue ctor = obj.get(PropertyKey.CONSTRUCTOR);
+        JSValue ctor = obj.get(JSPropertyKey.CONSTRUCTOR);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -230,7 +228,7 @@ public final class ArrayBufferPrototype {
             context.throwTypeError("constructor is not an object");
             return JSUndefined.INSTANCE;
         }
-        JSValue species = ctorObj.get(PropertyKey.SYMBOL_SPECIES);
+        JSValue species = ctorObj.get(JSPropertyKey.SYMBOL_SPECIES);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

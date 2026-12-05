@@ -17,23 +17,24 @@
 package com.caoccao.qjs4j.builtins.temporal.duration;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationDouble;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundComputationResult;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundOptions;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeComputation;
 
-import java.time.LocalDateTime;
-import java.math.BigInteger;
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.MathContext;
 import java.time.DateTimeException;
+import java.time.LocalDateTime;
 
 /** Calendar and elapsed-time arithmetic used by Temporal differences, rounding, and totals. */
 final class TemporalDurationArithmetic {
@@ -258,7 +259,7 @@ final class TemporalDurationArithmetic {
             return normalizedNumerator.doubleValue();
         }
         BigDecimal quotient = new BigDecimal(normalizedNumerator).divide(new BigDecimal(normalizedDivisor),
-                java.math.MathContext.DECIMAL128);
+                MathContext.DECIMAL128);
         return quotient.doubleValue();
     }
 
@@ -640,7 +641,7 @@ final class TemporalDurationArithmetic {
                 boundaryDateTime.equals(startDateTime) && zoned ? relativeToOption.epochNanoseconds() : null,
                 nextBoundaryDateTime, null, relativeToOption).abs();
         BigDecimal fraction = new BigDecimal(remainderNanoseconds).divide(new BigDecimal(intervalNanoseconds),
-                java.math.MathContext.DECIMAL128);
+                MathContext.DECIMAL128);
         BigDecimal total = BigDecimal.valueOf(wholeUnits);
         if (direction < 0) {
             total = total.subtract(fraction);

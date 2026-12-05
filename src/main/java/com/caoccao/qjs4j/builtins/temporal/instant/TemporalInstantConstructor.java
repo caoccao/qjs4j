@@ -20,9 +20,9 @@ import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeOffset;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalTimeZone;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 
 import java.math.BigInteger;
@@ -158,7 +158,4 @@ public final class TemporalInstantConstructor {
         return JSTemporalInstant.create(context, epochNs);
     }
 
-    public static JSTemporalInstant toTemporalInstantObject(JSContext context, JSValue item) {
-        return TemporalReceiver.INSTANT.convert(context, item);
-    }
 }

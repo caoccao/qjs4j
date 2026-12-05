@@ -16,14 +16,16 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.buffer.JSDataView;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
-import com.caoccao.qjs4j.core.date.JSDate;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
+import com.caoccao.qjs4j.core.collection.JSWeakEntryTable;
+import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.interop.JavaObjectConverter;
+import com.caoccao.qjs4j.core.module.JSModuleNamespace;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
+import com.caoccao.qjs4j.core.property.JSShape;
+import com.caoccao.qjs4j.core.property.ObjectLayout;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
-import com.caoccao.qjs4j.vm.StackFrame;
 
 import java.util.*;
 
@@ -35,50 +37,111 @@ import java.util.*;
  * accessor property beside them - An object that deletes or reconfigures a property moves to a shape of its own, and
  * property deletion compacts it when a threshold is reached - Sparse properties (numeric indices) stored separately
  */
-public non-sealed class JSObject implements JSValue {
+public non-sealed class JSObject extends JSValue {
+    /** {@link #objectFlags} bit: an Array exotic object, as QuickJS {@code class_id == JS_CLASS_ARRAY}. */
+    static final byte ARRAY_OBJECT = 1;
+
+    /** {@link #objectFlags} bit: the VM has already transferred the realm prototype onto this bytecode constant. */
+    static final byte CONSTANT_PROTOTYPE_INITIALIZED = 1 << 1;
+    /**
+     * {@link #objectFlags} bit: every property is non-configurable and non-writable, and the object is not extensible.
+     */
+    static final byte FROZEN = 1 << 2;
+    /** {@link #objectFlags} bit: the [[IsHTMLDDA]] internal slot (Annex B test262 host object). */
+    static final byte HTML_DDA = 1 << 3;
+    /** {@link #objectFlags} bit: an immutable prototype exotic object, whose [[SetPrototypeOf]] rejects any change. */
+    static final byte IMMUTABLE_PROTOTYPE = 1 << 4;
     private static final int INITIAL_PROPERTY_VALUE_CAPACITY = 4;
-    private static final PropertyKey LEGACY_ARGUMENTS_KEY = PropertyKey.fromString(JSKeyword.ARGUMENTS);
-    private static final PropertyKey LEGACY_CALLER_KEY = PropertyKey.fromString("caller");
+    private static final JSPropertyKey LEGACY_ARGUMENTS_KEY = JSPropertyKey.fromString(JSKeyword.ARGUMENTS);
+    private static final JSPropertyKey LEGACY_CALLER_KEY = JSPropertyKey.fromString("caller");
     /**
      * Maximum number of prototype links a chain walk will follow.
      * <p>
      * The walks are recursive so that a {@link JSProxy} anywhere in the chain still gets its traps invoked, which means
      * this bound is only meaningful if the Java stack can hold that many frames. It cannot hold 10,000: measured
      * against this engine, a plain property read overflows at ~8,000 frames on the default stack and at ~2,000 on a 512
-     * KB stack, so the old value was never the binding limit and a deep chain died with a {@code StackOverflowError}
-     * instead. 1,000 is comfortably reachable on a 512 KB stack and is far beyond any real prototype chain.
+     * KB stack, so a bound of 10,000 would never be the binding limit and a deep chain would die with a
+     * {@code StackOverflowError} instead. 1,000 is comfortably reachable on a 512 KB stack and is far beyond any real
+     * prototype chain.
      */
     private static final int MAX_PROTOTYPE_DEPTH = 1000;
     public static final String NAME = "Object";
+    /** {@link #objectFlags} bit: [[Extensible]] is false. */
+    static final byte NOT_EXTENSIBLE = 1 << 5;
+    /** @hidden The property caches use this accessor without exposing writable slots to callers. */
+    public static final ObjectLayout PROPERTY_LAYOUT = new ObjectLayout() {
+        @Override
+        protected void add(JSObject object, JSPropertyKey key, JSValue value) {
+            object.addOwnDataProperty(key, value, JSShape.DEFAULT_DATA);
+        }
+
+        @Override
+        protected void add(JSObject object, JSShape shape, JSValue value) {
+            object.addOwnDataProperty(shape, value);
+        }
+
+        @Override
+        protected boolean extensible(JSObject object) {
+            return (object.objectFlags & NOT_EXTENSIBLE) == 0;
+        }
+
+        @Override
+        protected boolean frozen(JSObject object) {
+            return (object.objectFlags & FROZEN) != 0;
+        }
+
+        @Override
+        protected int offset(JSObject object, JSPropertyKey key) {
+            return object.getOwnPropertyOffset(key);
+        }
+
+        @Override
+        protected boolean ordinary(JSObject object) {
+            return object.hasOrdinaryNamedProperties();
+        }
+
+        @Override
+        protected JSObject prototype(JSObject object) {
+            return object.prototype;
+        }
+
+        @Override
+        protected JSValue read(JSObject object, int offset) {
+            return object.propertyValues[offset];
+        }
+
+        @Override
+        protected JSShape shape(JSObject object) {
+            return object.shape;
+        }
+
+        @Override
+        protected void write(JSObject object, int offset, JSValue value) {
+            object.propertyValues[offset] = value;
+        }
+    };
+    /** {@link #objectFlags} bit: every property is non-configurable and the object is not extensible. */
+    static final byte SEALED = 1 << 6;
     /**
      * The getter and setter of each accessor property, at twice its offset and the slot after; null until the object
      * has an accessor property. A shape holds only each property's attributes, so the functions live in the object, as
      * the values of data properties do.
      */
     private JSFunction[] accessorFunctions;
-    protected boolean arrayObject; // Equivalent to QuickJS class_id == JS_CLASS_ARRAY
-    private JSStackTrace capturedStackTrace;
-    protected boolean constantPrototypeInitialized; // Internal slot: realm prototype already transferred
     protected JSConstructorType constructorType; // Internal slot for [[Constructor]] type (not accessible from JS)
     protected final JSContext context;
-    protected boolean extensible = true;
-    protected boolean frozen = false;
-    protected boolean htmlDDA; // Internal slot for [IsHTMLDDA] (Annex B test262 host object)
-    protected boolean immutablePrototype; // Internal slot for [[SetPrototypeOf]] immutable prototype exotic objects
-    protected JSValue primitiveValue; // Internal slot for [[PrimitiveValue]] (not accessible from JS)
+    /**
+     * The object's one-bit states, as in QuickJS's {@code JSObject} bit fields: {@link #ARRAY_OBJECT},
+     * {@link #CONSTANT_PROTOTYPE_INITIALIZED}, {@link #FROZEN}, {@link #HTML_DDA}, {@link #IMMUTABLE_PROTOTYPE},
+     * {@link #NOT_EXTENSIBLE} and {@link #SEALED}. Every bit is clear on a new object.
+     */
+    byte objectFlags;
     protected JSValue[] propertyValues;
     protected JSObject prototype;
-    protected boolean sealed = false;
+    /** The slots few objects use; null until one of them is set. */
+    private RareSlots rareSlots;
     protected JSShape shape;
     protected Map<Integer, JSValue> sparseProperties; // For array indices
-    private boolean superConstructorCalled; // Tracks whether super() has been called in derived constructor
-    /**
-     * {@code WeakMap}/{@code WeakSet} entries naming this object as their key. Created on first use, so an object that
-     * is never a weak-collection key costs one null reference.
-     *
-     * @see JSWeakEntryTable
-     */
-    private JSWeakEntryTable weakEntryTable;
 
     /**
      * Create an empty object with no prototype. It starts with its realm's empty shape.
@@ -100,22 +163,6 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /**
-     * Move to the shape that adding a data property to this object's shape leads to, and store the property's value: an
-     * addition a {@link PropertyCache} has seen before, which needs no lookup.
-     *
-     * @param newShape
-     *            the shape, a child of this object's shared shape whose last property is the one added
-     * @param value
-     *            the value
-     */
-    void addOwnDataProperty(JSShape newShape, JSValue value) {
-        int newOffset = newShape.getPropertyCount() - 1;
-        ensurePropertyValueCapacity(newOffset + 1);
-        shape = newShape;
-        propertyValues[newOffset] = value;
-    }
-
-    /**
      * Add an own data property the object does not have, with the given attribute flags, without the checks of
      * {@code [[DefineOwnProperty]]}: the caller has established that the key is absent, is not an array index and that
      * the object is extensible.
@@ -127,10 +174,26 @@ public non-sealed class JSObject implements JSValue {
      * @param flags
      *            the attribute flags, which do not include {@link JSShape#ACCESSOR}
      */
-    final void addOwnDataProperty(PropertyKey key, JSValue value, int flags) {
+    final void addOwnDataProperty(JSPropertyKey key, JSValue value, int flags) {
         shape = shape.addProperty(key, flags);
         int newOffset = shape.getPropertyCount() - 1;
         ensurePropertyValueCapacity(newOffset + 1);
+        propertyValues[newOffset] = value;
+    }
+
+    /**
+     * Move to the shape that adding a data property to this object's shape leads to, and store the property's value: an
+     * addition a {@link JSPropertyCache} has seen before, which needs no lookup.
+     *
+     * @param newShape
+     *            the shape, a child of this object's shared shape whose last property is the one added
+     * @param value
+     *            the value
+     */
+    void addOwnDataProperty(JSShape newShape, JSValue value) {
+        int newOffset = newShape.getPropertyCount() - 1;
+        ensurePropertyValueCapacity(newOffset + 1);
+        shape = newShape;
         propertyValues[newOffset] = value;
     }
 
@@ -169,7 +232,7 @@ public non-sealed class JSObject implements JSValue {
         }
     }
 
-    private boolean callSetter(PropertyKey key, JSObject receiver, JSFunction setter, JSValue value,
+    private boolean callSetter(JSPropertyKey key, JSObject receiver, JSFunction setter, JSValue value,
             boolean throwOnFailure) {
         if (setter == null) {
             return failSetWithoutSetter(key, receiver, throwOnFailure);
@@ -228,45 +291,37 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /** CreateDataProperty defines an own, writable, enumerable and configurable data property. */
-    public boolean createDataProperty(PropertyKey key, JSValue value) {
-        return defineProperty(key, value, PropertyDescriptor.DataState.All);
+    public boolean createDataProperty(JSPropertyKey key, JSValue value) {
+        return defineProperty(key, value, JSPropertyDescriptor.DataState.All);
     }
 
     /**
      * Define an accessor property with a getter and a setter.
      */
-    public boolean defineProperty(PropertyKey key, JSFunction getter, JSFunction setter,
-            PropertyDescriptor.AccessorState state) {
-        return defineProperty(key, PropertyDescriptor.accessorDescriptor(getter, setter, state));
+    public boolean defineProperty(JSPropertyKey key, JSFunction getter, JSFunction setter,
+            JSPropertyDescriptor.AccessorState state) {
+        return defineProperty(key, JSPropertyDescriptor.accessorDescriptor(getter, setter, state));
     }
 
     /**
      * Define an accessor property with a getter and no setter.
      */
-    public boolean defineProperty(PropertyKey key, JSFunction getter, PropertyDescriptor.AccessorState state) {
-        return defineProperty(key, PropertyDescriptor.accessorDescriptor(getter, null, state));
-    }
-
-    /**
-     * [[DefineOwnProperty]] for a data descriptor, delegating to the full spec-compliant overload. Equivalent to
-     * defineProperty(key, PropertyDescriptor.dataDescriptor(value, state)).
-     */
-    public boolean defineProperty(PropertyKey key, JSValue value, PropertyDescriptor.DataState state) {
-        return defineProperty(key, PropertyDescriptor.dataDescriptor(value, state));
+    public boolean defineProperty(JSPropertyKey key, JSFunction getter, JSPropertyDescriptor.AccessorState state) {
+        return defineProperty(key, JSPropertyDescriptor.accessorDescriptor(getter, null, state));
     }
 
     /**
      * [[DefineOwnProperty]] per ES spec. Returns true if the property was successfully defined, false if the object is
      * not extensible and the property does not already exist.
      */
-    public boolean defineProperty(PropertyKey key, PropertyDescriptor descriptor) {
-        if (!extensible && !hasOwnProperty(key)) {
+    public boolean defineProperty(JSPropertyKey key, JSPropertyDescriptor descriptor) {
+        if ((objectFlags & NOT_EXTENSIBLE) != 0 && !hasOwnProperty(key)) {
             return false;
         }
 
         // ValidateAndApplyPropertyDescriptor: check current property constraints.
         // Raw: `current` is only read for validation below and never escapes this method.
-        PropertyDescriptor current = getOwnPropertyDescriptorRaw(key);
+        JSPropertyDescriptor current = getOwnPropertyDescriptorRaw(key);
         if (current != null && !current.isConfigurable()) {
             // Step 4a: Cannot make non-configurable property configurable
             if (descriptor.hasConfigurable() && descriptor.isConfigurable()) {
@@ -318,7 +373,7 @@ public non-sealed class JSObject implements JSValue {
         // values. Build a merged descriptor so defineProperty receives the full
         // picture (current attributes + overrides from descriptor).
         if (current != null) {
-            PropertyDescriptor merged = new PropertyDescriptor();
+            JSPropertyDescriptor merged = new JSPropertyDescriptor();
             merged.mergeFrom(current);
             merged.mergeFrom(descriptor);
             definePropertyInternal(key, merged);
@@ -328,7 +383,7 @@ public non-sealed class JSObject implements JSValue {
             // property [...] with default attribute values."
             // "Else, Desc must be an accessor Property Descriptor so, create an own accessor
             // property [...] with default attribute values."
-            PropertyDescriptor completed = new PropertyDescriptor();
+            JSPropertyDescriptor completed = new JSPropertyDescriptor();
             completed.mergeFrom(descriptor);
             if (completed.isAccessorDescriptor()) {
                 completed.completeAsAccessor();
@@ -341,10 +396,18 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /**
+     * [[DefineOwnProperty]] for a data descriptor, delegating to the full spec-compliant overload. Equivalent to
+     * defineProperty(key, JSPropertyDescriptor.dataDescriptor(value, state)).
+     */
+    public boolean defineProperty(JSPropertyKey key, JSValue value, JSPropertyDescriptor.DataState state) {
+        return defineProperty(key, JSPropertyDescriptor.dataDescriptor(value, state));
+    }
+
+    /**
      * Define a new property with a descriptor. This is the internal method that always succeeds (used by freeze, seal,
      * etc.).
      */
-    protected void definePropertyInternal(PropertyKey key, PropertyDescriptor descriptor) {
+    protected void definePropertyInternal(JSPropertyKey key, JSPropertyDescriptor descriptor) {
         // When defining a property (especially accessor), remove any sparse entry
         // so the shape-based property takes precedence in get().
         if (sparseProperties != null) {
@@ -358,7 +421,7 @@ public non-sealed class JSObject implements JSValue {
         int existingOffset = getOwnPropertyOffset(key);
         if (existingOffset >= 0) {
             // Property exists: the fields the descriptor has replace the property's, the others stay.
-            PropertyDescriptor merged = descriptorAt(existingOffset);
+            JSPropertyDescriptor merged = descriptorAt(existingOffset);
             merged.mergeFrom(descriptor);
             storeAt(existingOffset, merged);
             return;
@@ -381,15 +444,15 @@ public non-sealed class JSObject implements JSValue {
      * <p>
      * Only the operator throws. Specification algorithms that call {@code [[Delete]]} internally —
      * {@code InternalizeJSONProperty} is one — must not inherit the ambient strict mode, so they call
-     * {@link #delete(PropertyKey, boolean)} with {@code false} instead. Reading {@code context.isStrictMode()} inside
+     * {@link #delete(JSPropertyKey, boolean)} with {@code false} instead. Reading {@code context.isStrictMode()} inside
      * {@code [[Delete]]} made every internal deletion behave as though the calling script had written {@code delete}.
      *
      * @param key
      *            the property key
      * @return true when the property is gone afterwards
      */
-    public boolean delete(PropertyKey key) {
-        return delete(key, context.isStrictMode());
+    public boolean delete(JSPropertyKey key) {
+        return delete(key, context.getRunningContext().isStrictMode());
     }
 
     /**
@@ -401,17 +464,17 @@ public non-sealed class JSObject implements JSValue {
      *            true to throw a {@code TypeError} when the property cannot be deleted
      * @return true when the property is gone afterwards
      */
-    public boolean delete(PropertyKey key, boolean throwOnFailure) {
+    public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
         boolean strictMode = throwOnFailure;
         // Check sparse properties first.
         long arrayIndex = key.toArrayIndex();
         if (arrayIndex >= 0 && arrayIndex <= Integer.MAX_VALUE && sparseProperties != null) {
             int sparseIndex = (int) arrayIndex;
             if (sparseProperties.containsKey(sparseIndex)) {
-                if (sealed || frozen) {
+                if ((objectFlags & (SEALED | FROZEN)) != 0) {
                     if (strictMode) {
-                        context.throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
-                                + getObjectDescriptionForError(true));
+                        context.getRunningContext().throwTypeError("Cannot delete property '" + key.toPropertyString()
+                                + "' of " + getObjectDescriptionForError(true));
                     }
                     return false;
                 }
@@ -422,15 +485,15 @@ public non-sealed class JSObject implements JSValue {
         }
 
         // Find property in shape and check if it exists
-        PropertyKey shapeKey = getOwnShapeKey(key);
+        JSPropertyKey shapeKey = getOwnShapeKey(key);
         if (shapeKey == null) {
             return true; // Property doesn't exist, deletion successful
         }
 
         // Cannot delete an existing own property from sealed or frozen objects.
-        if (sealed || frozen) {
+        if ((objectFlags & (SEALED | FROZEN)) != 0) {
             if (strictMode) {
-                context.throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
+                context.getRunningContext().throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
                         + getObjectDescriptionForError(true));
             }
             return false;
@@ -456,7 +519,7 @@ public non-sealed class JSObject implements JSValue {
      * Delete a property. Returns true if deletion was successful. Following QuickJS delete_property() logic.
      */
     public boolean delete(String propertyName) {
-        return delete(PropertyKey.fromString(propertyName));
+        return delete(JSPropertyKey.fromString(propertyName));
     }
 
     /**
@@ -467,9 +530,9 @@ public non-sealed class JSObject implements JSValue {
      *            the offset of a live property
      * @return a complete descriptor the caller owns
      */
-    private PropertyDescriptor descriptorAt(int offset) {
+    private JSPropertyDescriptor descriptorAt(int offset) {
         int flags = shape.getFlagsAt(offset);
-        PropertyDescriptor descriptor = new PropertyDescriptor();
+        JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
         if ((flags & JSShape.ACCESSOR) != 0) {
             descriptor.setGetter(getterAt(offset));
             descriptor.setSetter(setterAt(offset));
@@ -505,8 +568,8 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Get own enumerable property keys.
      */
-    public PropertyKey[] enumerableKeys() {
-        return getOrderedOwnKeys(true).toArray(new PropertyKey[0]);
+    public JSPropertyKey[] enumerableKeys() {
+        return getOrderedOwnKeys(true).toArray(new JSPropertyKey[0]);
     }
 
     /**
@@ -535,7 +598,7 @@ public non-sealed class JSObject implements JSValue {
         JSValue[] values = new JSValue[propertyCount];
         int valueCount = 0;
         for (int index = 0; index < propertyCount; index++) {
-            PropertyKey propertyKey = shape.getPropertyKeyAt(index);
+            JSPropertyKey propertyKey = shape.getPropertyKeyAt(index);
             if (propertyKey == null) {
                 return null;
             }
@@ -564,12 +627,12 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Java equality on an ECMAScript object is identity, and is {@code final} so it stays that way.
      * <p>
-     * {@link JSError} used to override this over its own guest-visible {@code name} and {@code message}. Every Java
-     * collection in the engine that holds objects — weak collections, prototype-walk guards, the {@code for}-{@code in}
-     * visited set, the VM's exhausted-iterator set — silently acquired value semantics for that one subclass, so two
-     * distinct errors with the same message became one entry, and computing a hash ran whatever accessor a script had
-     * installed on {@code message}. Sealing the contract here means a future subclass cannot reintroduce that by
-     * accident: an override is a compile error rather than a behaviour change.
+     * An override over guest-visible state, such as a {@link JSError}'s {@code name} and {@code message}, would
+     * silently give every Java collection in the engine that holds objects — weak collections, prototype-walk guards,
+     * the {@code for}-{@code in} visited set, the VM's exhausted-iterator set — value semantics for that one subclass,
+     * so two distinct errors with the same message would become one entry, and computing a hash would run whatever
+     * accessor a script had installed on {@code message}. Sealing the contract here means no subclass can introduce
+     * that by accident: an override is a compile error rather than a behaviour change.
      *
      * @param other
      *            the object to compare with
@@ -580,8 +643,22 @@ public non-sealed class JSObject implements JSValue {
         return this == other;
     }
 
-    private boolean failSet(PropertyKey key, boolean throwOnFailure) {
-        if (throwOnFailure && context.isStrictMode()) {
+    /**
+     * Fail an assignment that would add a property to an object that is not extensible, with V8's wording.
+     *
+     * @return false
+     */
+    private boolean failAddProperty(JSPropertyKey key, boolean throwOnFailure) {
+        JSContext running = context.getRunningContext();
+        if (throwOnFailure && running.isStrictMode()) {
+            running.throwTypeError("Cannot add property " + key.toPropertyString() + ", object is not extensible");
+        }
+        return false;
+    }
+
+    private boolean failSet(JSPropertyKey key, boolean throwOnFailure) {
+        JSContext running = context.getRunningContext();
+        if (throwOnFailure && running.isStrictMode()) {
             // Direct eval resolves identifiers through properties the engine puts on the global for
             // the duration of the call, so an immutable binding — a `const`, a class name, a named
             // function expression's own name — is a non-writable property while eval runs. Writing
@@ -589,18 +666,18 @@ public non-sealed class JSObject implements JSValue {
             // property write named an object the script never mentioned.
             if (context.isInBareVariableAssignment() && key.isString()
                     && context.hasEvalOverlayBinding(key.asString())) {
-                context.throwTypeError("Assignment to constant variable.");
+                running.throwTypeError("Assignment to constant variable.");
                 return false;
             }
-            context.throwTypeError("Cannot assign to read only property '" + key.toPropertyString() + "' of "
+            running.throwTypeError("Cannot assign to read only property '" + key.toPropertyString() + "' of "
                     + getObjectDescriptionForError(false));
         }
         return false;
     }
 
     /**
-     * Fail an assignment to an accessor property that has no setter, with V8's wording; it used to be reported as a
-     * write to a read-only property.
+     * Fail an assignment to an accessor property that has no setter, with V8's wording, which names the missing setter
+     * rather than reporting a write to a read-only property.
      *
      * @param key
      *            the property key
@@ -610,9 +687,10 @@ public non-sealed class JSObject implements JSValue {
      *            true to throw in strict mode
      * @return false
      */
-    private boolean failSetWithoutSetter(PropertyKey key, JSObject receiver, boolean throwOnFailure) {
-        if (throwOnFailure && context.isStrictMode()) {
-            context.throwTypeError("Cannot set property " + key.toPropertyString() + " of "
+    private boolean failSetWithoutSetter(JSPropertyKey key, JSObject receiver, boolean throwOnFailure) {
+        JSContext running = context.getRunningContext();
+        if (throwOnFailure && running.isStrictMode()) {
+            running.throwTypeError("Cannot set property " + key.toPropertyString() + " of "
                     + receiver.getObjectDescriptionForError(true) + " which has only a getter");
         }
         return false;
@@ -628,15 +706,15 @@ public non-sealed class JSObject implements JSValue {
      * @param key
      *            the property key
      * @return the value, or {@code null} when it is absent, is an accessor, or the walk met a Proxy
-     * @see #getOwnDataPropertyForDiagnostics(PropertyKey)
+     * @see #getOwnDataPropertyForDiagnostics(JSPropertyKey)
      */
-    public final JSValue findDataPropertyForDiagnostics(PropertyKey key) {
+    public final JSValue findDataPropertyForDiagnostics(JSPropertyKey key) {
         JSObject current = this;
         for (int depth = 0; current != null && depth < MAX_PROTOTYPE_DEPTH; depth++) {
             if (current instanceof JSProxy) {
                 return null;
             }
-            PropertyDescriptor descriptor = current.readOwnPropertyFromStorage(key);
+            JSPropertyDescriptor descriptor = current.readOwnPropertyFromStorage(key);
             if (descriptor != null) {
                 return descriptor.isDataDescriptor() ? descriptor.getValue() : null;
             }
@@ -648,9 +726,9 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Freeze this object: SetIntegrityLevel(O, frozen) ES2024 7.3.16, exactly what {@code Object.freeze} does.
      * <p>
-     * This used to set three flags and leave every property descriptor writable and configurable, so an object frozen
-     * from Java was in a state no script can produce: assignment failed, {@code Object.defineProperty} succeeded, and
-     * {@code Object.isFrozen} said no.
+     * Setting the object's flags alone would leave every property descriptor writable and configurable, so an object
+     * frozen from Java would be in a state no script can produce: assignment failing, {@code Object.defineProperty}
+     * succeeding, and {@code Object.isFrozen} saying no.
      *
      * @return true when the object is frozen; false with a pending {@code TypeError}, or with the exception a proxy
      *         trap threw
@@ -666,13 +744,13 @@ public non-sealed class JSObject implements JSValue {
         if (index < 0) {
             return get(String.valueOf(index));
         }
-        return get(PropertyKey.fromIndex(index));
+        return get(JSPropertyKey.fromIndex(index));
     }
 
     /**
      * Get a property value by property key.
      */
-    public JSValue get(PropertyKey key) {
+    public JSValue get(JSPropertyKey key) {
         return getWithReceiver(key, this, 0);
     }
 
@@ -680,7 +758,7 @@ public non-sealed class JSObject implements JSValue {
      * Get a property with an explicit receiver for getter invocation. The receiver is used as 'this' when calling
      * property getters, allowing primitive receivers in strict mode.
      */
-    public JSValue get(PropertyKey key, JSValue receiver) {
+    public JSValue get(JSPropertyKey key, JSValue receiver) {
         return getWithReceiver(key, receiver, 0);
     }
 
@@ -688,7 +766,7 @@ public non-sealed class JSObject implements JSValue {
      * Get a property value by string name.
      */
     public JSValue get(String propertyName) {
-        return get(PropertyKey.fromString(propertyName));
+        return get(JSPropertyKey.fromString(propertyName));
     }
 
     /**
@@ -700,11 +778,11 @@ public non-sealed class JSObject implements JSValue {
      * @return the builtin tag, or the {@code Symbol.toStringTag} override when it is a string
      */
     private String getBuiltinTagForDiagnostics() {
-        JSValue tag = findDataPropertyForDiagnostics(PropertyKey.SYMBOL_TO_STRING_TAG);
+        JSValue tag = findDataPropertyForDiagnostics(JSPropertyKey.SYMBOL_TO_STRING_TAG);
         if (tag instanceof JSString tagString && !tagString.value().isEmpty()) {
             return tagString.value();
         }
-        if (arrayObject || this instanceof JSArray) {
+        if ((objectFlags & ARRAY_OBJECT) != 0 || this instanceof JSArray) {
             return JSArray.NAME;
         }
         if (this instanceof JSTypedArray typedArray) {
@@ -740,8 +818,9 @@ public non-sealed class JSObject implements JSValue {
         return JSObject.NAME;
     }
 
-    JSStackTrace getCapturedStackTrace() {
-        return capturedStackTrace;
+    public JSStackTrace getCapturedStackTrace() {
+        RareSlots slots = rareSlots;
+        return slots != null ? slots.capturedStackTrace : null;
     }
 
     /**
@@ -755,12 +834,12 @@ public non-sealed class JSObject implements JSValue {
      * @return {@code #<Name>}, or null when the object's {@code toString} is not {@code Object.prototype.toString} or
      *         it has no named constructor among its data properties
      */
-    final String getConstructorDescriptionForDiagnostics() {
+    public final String getConstructorDescriptionForDiagnostics() {
         if (usesOrdinaryObjectToString()) {
             // Get constructor name if available, without invoking accessors.
-            JSValue constructor = findDataPropertyForDiagnostics(PropertyKey.CONSTRUCTOR);
+            JSValue constructor = findDataPropertyForDiagnostics(JSPropertyKey.CONSTRUCTOR);
             if (constructor instanceof JSObject constructorFunc && constructor instanceof JSFunction) {
-                JSValue name = constructorFunc.findDataPropertyForDiagnostics(PropertyKey.NAME);
+                JSValue name = constructorFunc.findDataPropertyForDiagnostics(JSPropertyKey.NAME);
                 if (name instanceof JSString nameStr && !nameStr.value().isEmpty()) {
                     return "#<" + nameStr.value() + ">";
                 }
@@ -822,13 +901,13 @@ public non-sealed class JSObject implements JSValue {
         return prefix + "[object " + getBuiltinTagForDiagnostics() + "]" + suffix;
     }
 
-    private List<PropertyKey> getOrderedOwnKeys(boolean enumerableOnly) {
+    private List<JSPropertyKey> getOrderedOwnKeys(boolean enumerableOnly) {
         if (sparseProperties == null && shape.getDeletedPropCount() == 0) {
-            List<PropertyKey> fastPathKeys = null;
+            List<JSPropertyKey> fastPathKeys = null;
             int propertyCount = shape.getPropertyCount();
             boolean fastPathEligible = true;
             for (int index = 0; index < propertyCount; index++) {
-                PropertyKey propertyKey = shape.getPropertyKeyAt(index);
+                JSPropertyKey propertyKey = shape.getPropertyKeyAt(index);
                 if (propertyKey == null || propertyKey.isSymbol() || propertyKey.toArrayIndex() >= 0) {
                     fastPathEligible = false;
                     break;
@@ -847,15 +926,15 @@ public non-sealed class JSObject implements JSValue {
             }
         }
 
-        List<PropertyKey> stringKeys = new ArrayList<>();
-        List<PropertyKey> symbolKeys = new ArrayList<>();
-        List<Map.Entry<Long, PropertyKey>> numericKeys = new ArrayList<>();
+        List<JSPropertyKey> stringKeys = new ArrayList<>();
+        List<JSPropertyKey> symbolKeys = new ArrayList<>();
+        List<Map.Entry<Long, JSPropertyKey>> numericKeys = new ArrayList<>();
         Set<Long> seenNumericIndices = new HashSet<>();
-        Set<PropertyKey> seenPropertyKeys = new HashSet<>();
+        Set<JSPropertyKey> seenPropertyKeys = new HashSet<>();
 
         int propCount = shape.getPropertyCount();
         for (int i = 0; i < propCount; i++) {
-            PropertyKey shapeKey = shape.getPropertyKeyAt(i);
+            JSPropertyKey shapeKey = shape.getPropertyKeyAt(i);
             if (shapeKey == null) {
                 continue; // deleted property
             }
@@ -883,15 +962,15 @@ public non-sealed class JSObject implements JSValue {
             for (Integer index : sparseProperties.keySet()) {
                 long unsignedIndex = Integer.toUnsignedLong(index);
                 if (seenNumericIndices.add(unsignedIndex)) {
-                    numericKeys.add(Map.entry(unsignedIndex, PropertyKey.fromIndex(index)));
+                    numericKeys.add(Map.entry(unsignedIndex, JSPropertyKey.fromIndex(index)));
                 }
             }
         }
 
         numericKeys.sort(Comparator.comparingLong(Map.Entry::getKey));
 
-        List<PropertyKey> ordered = new ArrayList<>(numericKeys.size() + stringKeys.size() + symbolKeys.size());
-        for (Map.Entry<Long, PropertyKey> entry : numericKeys) {
+        List<JSPropertyKey> ordered = new ArrayList<>(numericKeys.size() + stringKeys.size() + symbolKeys.size());
+        for (Map.Entry<Long, JSPropertyKey> entry : numericKeys) {
             ordered.add(entry.getValue());
         }
         ordered.addAll(stringKeys);
@@ -903,8 +982,8 @@ public non-sealed class JSObject implements JSValue {
      * Read an own data property for diagnostics, guaranteeing that no script runs.
      * <p>
      * Every other property accessor in the engine is virtual, so "does this read run user code?" depends on the
-     * object's concrete class: {@link #getOwnPropertyDescriptor(PropertyKey)} and
-     * {@link #getOwnPropertyDescriptorRaw(PropertyKey)} are both overridden by {@link JSProxy}, where the override
+     * object's concrete class: {@link #getOwnPropertyDescriptor(JSPropertyKey)} and
+     * {@link #getOwnPropertyDescriptorRaw(JSPropertyKey)} are both overridden by {@link JSProxy}, where the override
      * <em>is</em> the {@code getOwnPropertyDescriptor} trap. Formatting a message for a thrown Proxy therefore
      * re-entered guest code, at the one moment — an exception already in flight — when that code can displace the error
      * being reported, spoof the output, or throw again.
@@ -916,11 +995,11 @@ public non-sealed class JSObject implements JSValue {
      *            the property key
      * @return the stored value, or {@code null} when the property is absent, is an accessor, or this object is a Proxy
      */
-    public final JSValue getOwnDataPropertyForDiagnostics(PropertyKey key) {
+    public final JSValue getOwnDataPropertyForDiagnostics(JSPropertyKey key) {
         if (this instanceof JSProxy) {
             return null;
         }
-        PropertyDescriptor descriptor = readOwnPropertyFromStorage(key);
+        JSPropertyDescriptor descriptor = readOwnPropertyFromStorage(key);
         return descriptor != null && descriptor.isDataDescriptor() ? descriptor.getValue() : null;
     }
 
@@ -928,12 +1007,12 @@ public non-sealed class JSObject implements JSValue {
      * Get the property descriptor for a property.
      * <p>
      * The returned descriptor is the caller's own: a plain object makes it from its storage for the call, and any other
-     * object's is a defensive copy. {@link PropertyDescriptor} is mutable ({@code setValue}, {@code setWritable},
+     * object's is a defensive copy. {@link JSPropertyDescriptor} is mutable ({@code setValue}, {@code setWritable},
      * {@code mergeFrom}, ...), so handing out an instance an object keeps let any caller silently rewrite a property's
      * attributes — and made the result aliased for some properties but fresh for others, so callers could not tell
      * which they had.
      * <p>
-     * Engine internals that only read the flags on a hot path use {@link #getOwnPropertyDescriptorRaw(PropertyKey)}
+     * Engine internals that only read the flags on a hot path use {@link #getOwnPropertyDescriptorRaw(JSPropertyKey)}
      * instead. That is the method exotic objects override; this one is the safe public view over it.
      * <p>
      * <strong>Final on purpose.</strong> The engine's own dispatch point moved to {@code getOwnPropertyDescriptorRaw},
@@ -945,15 +1024,15 @@ public non-sealed class JSObject implements JSValue {
      * @param key
      *            the property key
      * @return the descriptor, which the caller owns, or {@code null} when the property does not exist
-     * @see #getOwnPropertyDescriptorRaw(PropertyKey)
+     * @see #getOwnPropertyDescriptorRaw(JSPropertyKey)
      */
-    public final PropertyDescriptor getOwnPropertyDescriptor(PropertyKey key) {
-        PropertyDescriptor descriptor = getOwnPropertyDescriptorRaw(key);
+    public final JSPropertyDescriptor getOwnPropertyDescriptor(JSPropertyKey key) {
+        JSPropertyDescriptor descriptor = getOwnPropertyDescriptorRaw(key);
         if (descriptor == null) {
             return null;
         }
         // A plain object's descriptor is made for the call from its storage, so it is the caller's already.
-        return getClass() == JSObject.class ? descriptor : new PropertyDescriptor().copyFrom(descriptor);
+        return getClass() == JSObject.class ? descriptor : new JSPropertyDescriptor().copyFrom(descriptor);
     }
 
     /**
@@ -961,20 +1040,20 @@ public non-sealed class JSObject implements JSValue {
      * <p>
      * For internal use only. The descriptor of a property in this object's own storage is made for the call from its
      * shape and its value, so changing it changes nothing; an exotic object's may be an instance it keeps. Exotic
-     * objects override this method rather than {@link #getOwnPropertyDescriptor(PropertyKey)}.
+     * objects override this method rather than {@link #getOwnPropertyDescriptor(JSPropertyKey)}.
      *
      * @param key
      *            the property key
      * @return the descriptor, or {@code null} when the property does not exist
      */
-    protected PropertyDescriptor getOwnPropertyDescriptorRaw(PropertyKey key) {
+    protected JSPropertyDescriptor getOwnPropertyDescriptorRaw(JSPropertyKey key) {
         return readOwnPropertyFromStorage(key);
     }
 
     /**
      * Get all own property keys (not including prototype chain).
      */
-    public List<PropertyKey> getOwnPropertyKeys() {
+    public List<JSPropertyKey> getOwnPropertyKeys() {
         return getOrderedOwnKeys(false);
     }
 
@@ -983,7 +1062,7 @@ public non-sealed class JSObject implements JSValue {
      * property is not found. This avoids the redundant scans of getOwnShapeKey + getPropertyOffset by returning the
      * offset directly.
      */
-    protected int getOwnPropertyOffset(PropertyKey key) {
+    protected int getOwnPropertyOffset(JSPropertyKey key) {
         if (shape.getPropertyCount() == 0) {
             return -1;
         }
@@ -995,16 +1074,16 @@ public non-sealed class JSObject implements JSValue {
             return -1;
         }
         if (key.isIndex()) {
-            return shape.getPropertyOffsetByIndexKey(key.toPropertyString());
+            return shape.getPropertyOffsetByRawKey(key.toPropertyString());
         }
         int index = key.toIndex();
         if (index < 0) {
             return -1;
         }
-        return shape.getPropertyOffsetByIndexKey(index);
+        return shape.getPropertyOffsetByRawKey(index);
     }
 
-    protected PropertyKey getOwnShapeKey(PropertyKey key) {
+    protected JSPropertyKey getOwnShapeKey(JSPropertyKey key) {
         if (shape.hasProperty(key)) {
             return key;
         }
@@ -1013,20 +1092,21 @@ public non-sealed class JSObject implements JSValue {
         }
         if (key.isIndex()) {
             String propertyName = key.toPropertyString();
-            return shape.getPropertyOffsetByIndexKey(propertyName) >= 0 ? PropertyKey.fromString(propertyName) : null;
+            return shape.getPropertyOffsetByRawKey(propertyName) >= 0 ? JSPropertyKey.fromString(propertyName) : null;
         }
         int index = key.toIndex();
         if (index < 0) {
             return null;
         }
-        return shape.getPropertyOffsetByIndexKey(index) >= 0 ? PropertyKey.fromIndex(index) : null;
+        return shape.getPropertyOffsetByRawKey(index) >= 0 ? JSPropertyKey.fromIndex(index) : null;
     }
 
     /**
      * Get the [[PrimitiveValue]] internal slot. This is for internal use only - not accessible from JavaScript.
      */
     public JSValue getPrimitiveValue() {
-        return primitiveValue;
+        RareSlots slots = rareSlots;
+        return slots != null ? slots.primitiveValue : null;
     }
 
     public JSObject getPrototype() {
@@ -1043,7 +1123,7 @@ public non-sealed class JSObject implements JSValue {
      * access to pass a different receiver than the target. Accepts JSValue to support primitive receivers (per ES spec,
      * super property access should not box the receiver).
      */
-    public JSValue getWithReceiver(PropertyKey key, JSValue receiver) {
+    public JSValue getWithReceiver(JSPropertyKey key, JSValue receiver) {
         return getWithReceiver(key, receiver, 0);
     }
 
@@ -1059,7 +1139,7 @@ public non-sealed class JSObject implements JSValue {
      *            how many <em>exotic</em> prototype links have already been followed
      * @return the value, or {@code undefined} when the chain has no such property
      */
-    protected JSValue getWithReceiver(PropertyKey key, JSValue receiver, int depth) {
+    protected JSValue getWithReceiver(JSPropertyKey key, JSValue receiver, int depth) {
         JSValue own = lookupOwnForGet(key, receiver);
         return own == null ? lookupPrototype(key, receiver, depth, false) : own;
     }
@@ -1067,7 +1147,7 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Check if object has a property by key (including prototype chain).
      * <p>
-     * <strong>Final on purpose.</strong> The engine dispatches on {@link #has(PropertyKey, int)}, which carries the
+     * <strong>Final on purpose.</strong> The engine dispatches on {@link #has(JSPropertyKey, int)}, which carries the
      * prototype-chain depth across proxy and namespace hops. An override here would compile but be bypassed by every
      * internal {@code in} check — a behavioural break with no compile-time signal. Subclasses that intercept {@code in}
      * override the depth-carrying method instead.
@@ -1075,9 +1155,9 @@ public non-sealed class JSObject implements JSValue {
      * @param key
      *            the property key
      * @return true when this object or its prototype chain has the property
-     * @see #has(PropertyKey, int)
+     * @see #has(JSPropertyKey, int)
      */
-    public final boolean has(PropertyKey key) {
+    public final boolean has(JSPropertyKey key) {
         return has(key, 0);
     }
 
@@ -1088,8 +1168,8 @@ public non-sealed class JSObject implements JSValue {
      * safe to read from and unsafe for {@code in}, and a cyclic chain — which the raw {@link #setPrototype(JSObject)}
      * embedder API can create — recursed until the Java stack was exhausted.
      * <p>
-     * Subclasses that intercept {@code in} override this method rather than {@link #has(PropertyKey)}, so the depth is
-     * carried across proxy and namespace hops.
+     * Subclasses that intercept {@code in} override this method rather than {@link #has(JSPropertyKey)}, so the depth
+     * is carried across proxy and namespace hops.
      *
      * @param key
      *            the property key
@@ -1097,7 +1177,7 @@ public non-sealed class JSObject implements JSValue {
      *            how many prototype links have already been followed
      * @return true when this object or its prototype chain has the property
      */
-    protected boolean has(PropertyKey key, int depth) {
+    protected boolean has(JSPropertyKey key, int depth) {
         return hasOwnProperty(key) || lookupPrototype(key, this, depth, true) == JSBoolean.TRUE;
     }
 
@@ -1105,7 +1185,7 @@ public non-sealed class JSObject implements JSValue {
      * Check if object has a property (including prototype chain).
      */
     public boolean has(String propertyName) {
-        return has(PropertyKey.fromString(propertyName));
+        return has(JSPropertyKey.fromString(propertyName));
     }
 
     /**
@@ -1119,9 +1199,23 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /**
+     * Whether an inline cache may remember where this object keeps a named property: whether every named property,
+     * other than an array index, {@code length}, {@code caller} and {@code arguments}, is an ordinary data or accessor
+     * property in its shape, found without running anything. A plain object answers true and every other class false,
+     * unless it says otherwise; a class that does must be final, or a subclass with exotic properties would inherit the
+     * answer.
+     *
+     * @return true when the inline caches may serve this object
+     * @see JSPropertyCache
+     */
+    protected boolean hasOrdinaryNamedProperties() {
+        return getClass() == JSObject.class;
+    }
+
+    /**
      * Check if object has an own property by key.
      */
-    public boolean hasOwnProperty(PropertyKey key) {
+    public boolean hasOwnProperty(JSPropertyKey key) {
         if (getOwnPropertyOffset(key) >= 0) {
             return true;
         }
@@ -1139,21 +1233,30 @@ public non-sealed class JSObject implements JSValue {
      * Check if object has an own property.
      */
     public boolean hasOwnProperty(String propertyName) {
-        return hasOwnProperty(PropertyKey.fromString(propertyName));
+        return hasOwnProperty(JSPropertyKey.fromString(propertyName));
     }
 
     /**
      * Check if a key has a property in the shape (handles integer/string key equivalence).
      */
-    protected boolean hasOwnShapeProperty(PropertyKey key) {
+    protected boolean hasOwnShapeProperty(JSPropertyKey key) {
         return getOwnPropertyOffset(key) >= 0;
+    }
+
+    /** Installs a fresh prototype and its constructor backlink on a new function. */
+    protected final void initializeConstructorPrototype(JSPropertyDescriptor.DataState attributes) {
+        JSObject functionPrototype = new JSObject(context);
+        functionPrototype.definePropertyInternal(JSPropertyKey.CONSTRUCTOR,
+                JSPropertyDescriptor.dataDescriptor(this, JSPropertyDescriptor.DataState.ConfigurableWritable));
+        definePropertyInternal(JSPropertyKey.PROTOTYPE,
+                JSPropertyDescriptor.dataDescriptor(functionPrototype, attributes));
     }
 
     /**
      * Initialize properties in bulk on a freshly created object with no existing properties. This avoids repeated
      * property definition and capacity checks. The keys, descriptors, and values arrays must all have the same length.
      */
-    public void initProperties(PropertyKey[] keys, PropertyDescriptor[] descriptors, JSValue[] values) {
+    public void initProperties(JSPropertyKey[] keys, JSPropertyDescriptor[] descriptors, JSValue[] values) {
         JSShape newShape = context.getRootShape();
         for (int i = 0; i < keys.length; i++) {
             newShape = newShape.addProperty(keys[i], JSShape.flagsOf(descriptors[i]));
@@ -1181,48 +1284,47 @@ public non-sealed class JSObject implements JSValue {
      *            the property being looked up
      * @return true when this object decides the whole operation itself
      */
-    protected boolean interceptsPropertyLookup(PropertyKey key) {
+    protected boolean interceptsPropertyLookup(JSPropertyKey key) {
         return false;
     }
 
     /**
-     * Check if this object is extensible. ES5.1 15.2.3.13
+     * Whether this object is an Array exotic object (QuickJS {@code class_id == JS_CLASS_ARRAY}).
      */
     public boolean isArrayObject() {
-        return arrayObject;
+        return (objectFlags & ARRAY_OBJECT) != 0;
     }
 
     /**
      * Whether the VM has already transferred the realm prototype onto this bytecode constant object. For internal use
      * only - not accessible from JavaScript.
      * <p>
-     * The VM used to track this in a per-VM {@code Set<JSObject>} that was never pruned, so every array literal, regexp
-     * literal and tagged-template object ever evaluated stayed reachable — along with everything it transitively
-     * referenced — for the lifetime of the VM. Keeping the bit on the object itself removes the side table, and the
-     * entry dies with the object.
+     * The bit lives on the object rather than in a per-VM {@code Set<JSObject>}, which nothing would prune: every array
+     * literal, regexp literal and tagged-template object ever evaluated would stay reachable — along with everything it
+     * transitively referenced — for the lifetime of the VM. On the object, the entry dies with the object.
      *
      * @return true when the prototype has already been transferred
      */
     public boolean isConstantPrototypeInitialized() {
-        return constantPrototypeInitialized;
+        return (objectFlags & CONSTANT_PROTOTYPE_INITIALIZED) != 0;
     }
 
     public boolean isExtensible() {
-        return extensible;
+        return (objectFlags & NOT_EXTENSIBLE) == 0;
     }
 
     /**
      * Check if this object is frozen.
      */
     public boolean isFrozen() {
-        return frozen;
+        return (objectFlags & FROZEN) != 0;
     }
 
     /**
      * Check if this object has the [IsHTMLDDA] internal slot set.
      */
     public boolean isHTMLDDA() {
-        return htmlDDA;
+        return (objectFlags & HTML_DDA) != 0;
     }
 
     /**
@@ -1231,7 +1333,7 @@ public non-sealed class JSObject implements JSValue {
      * setter is {@code %ThrowTypeError%}, which test262 checks by identity, so the accessor stays and the write is
      * intercepted here, as the read of the live value is in {@link JSBytecodeFunction#lookupOwnForGet}.
      */
-    private boolean isIgnoredLegacyFunctionPropertyWrite(PropertyKey key, JSObject receiver, JSFunction setter) {
+    private boolean isIgnoredLegacyFunctionPropertyWrite(JSPropertyKey key, JSObject receiver, JSFunction setter) {
         return setter == context.getThrowTypeErrorIntrinsic() && receiver instanceof JSFunction receiverFunction
                 && isLegacyFunctionPropertyAccessible(receiverFunction)
                 && (LEGACY_ARGUMENTS_KEY.equals(key) || LEGACY_CALLER_KEY.equals(key));
@@ -1292,14 +1394,14 @@ public non-sealed class JSObject implements JSValue {
      * {@code for}-{@code in} — need exactly this one bit per key. Asking for the descriptor to read it means a
      * defensive copy per key, which is pure overhead for a caller that lets the descriptor go out of scope immediately.
      * <p>
-     * Final for the same reason as {@link #getOwnPropertyDescriptor(PropertyKey)}: exotic objects customise
-     * {@link #getOwnPropertyDescriptorRaw(PropertyKey)}, and this is a view over it.
+     * Final for the same reason as {@link #getOwnPropertyDescriptor(JSPropertyKey)}: exotic objects customise
+     * {@link #getOwnPropertyDescriptorRaw(JSPropertyKey)}, and this is a view over it.
      *
      * @param key
      *            the property key
      * @return true when the property exists and is enumerable
      */
-    public final boolean isOwnPropertyEnumerable(PropertyKey key) {
+    public final boolean isOwnPropertyEnumerable(JSPropertyKey key) {
         if (getClass() == JSObject.class) {
             // A plain object answers from its shape: no descriptor to build.
             int offset = getOwnPropertyOffset(key);
@@ -1307,30 +1409,39 @@ public non-sealed class JSObject implements JSValue {
                 return (shape.getFlagsAt(offset) & JSShape.ENUMERABLE) != 0;
             }
         }
-        PropertyDescriptor descriptor = getOwnPropertyDescriptorRaw(key);
+        JSPropertyDescriptor descriptor = getOwnPropertyDescriptorRaw(key);
         return descriptor != null && descriptor.isEnumerable();
     }
 
-    private boolean isPrivateSymbolKey(PropertyKey key) {
+    private boolean isPrivateSymbolKey(JSPropertyKey key) {
         if (key == null || !key.isSymbol()) {
             return false;
         }
         return key.asSymbol().isPrivateName();
     }
 
+    /** Returns the enumerability of the first matching own or inherited property. */
+    public final boolean isPropertyEnumerable(JSPropertyKey key) {
+        JSObject currentObject = this;
+        while (currentObject != null) {
+            JSPropertyDescriptor descriptor = currentObject.getOwnPropertyDescriptorRaw(key);
+            if (descriptor != null) {
+                return descriptor.isEnumerable();
+            }
+            currentObject = currentObject.getPrototype();
+        }
+        return false;
+    }
+
     /**
      * Check if this object is sealed.
      */
     public boolean isSealed() {
-        return sealed;
-    }
-
-    public boolean isSuperConstructorCalled() {
-        return superConstructorCalled;
+        return (objectFlags & SEALED) != 0;
     }
 
     /**
-     * Own-property lookup for {@link #getWithReceiver(PropertyKey, JSValue, int)}, without the prototype walk.
+     * Own-property lookup for {@link #getWithReceiver(JSPropertyKey, JSValue, int)}, without the prototype walk.
      * <p>
      * Split out so the walk can run as a loop over ordinary prototypes rather than one Java frame per link, while the
      * two callers — this object and each ordinary prototype the loop reaches — share exactly one implementation of what
@@ -1342,7 +1453,7 @@ public non-sealed class JSObject implements JSValue {
      *            the receiver to pass to a getter
      * @return the value, or {@code null} when this object has no own property for the key
      */
-    protected JSValue lookupOwnForGet(PropertyKey key, JSValue receiver) {
+    protected JSValue lookupOwnForGet(JSPropertyKey key, JSValue receiver) {
         if (sparseProperties != null) {
             long index = key.toArrayIndex();
             if (index >= 0 && index <= Integer.MAX_VALUE) {
@@ -1352,7 +1463,7 @@ public non-sealed class JSObject implements JSValue {
                 }
             }
         }
-        if (primitiveValue instanceof JSString string) {
+        if (rareSlots != null && rareSlots.primitiveValue instanceof JSString string) {
             long index = key.toArrayIndex();
             if (index >= 0 && index < string.length()) {
                 return JSString.of(string.value().charAt((int) index));
@@ -1380,7 +1491,7 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /** Walk ordinary links iteratively and delegate only when an exotic object replaces the lookup. */
-    private JSValue lookupPrototype(PropertyKey key, JSValue receiver, int depth, boolean presenceOnly) {
+    private JSValue lookupPrototype(JSPropertyKey key, JSValue receiver, int depth, boolean presenceOnly) {
         JSObject current = prototype;
         JSObject tortoise = current;
         boolean advanceTortoise = false;
@@ -1423,15 +1534,11 @@ public non-sealed class JSObject implements JSValue {
      * @return true when this call performed the transition, false when it was already set
      */
     public boolean markConstantPrototypeInitialized() {
-        if (constantPrototypeInitialized) {
+        if ((objectFlags & CONSTANT_PROTOTYPE_INITIALIZED) != 0) {
             return false;
         }
-        constantPrototypeInitialized = true;
+        objectFlags |= CONSTANT_PROTOTYPE_INITIALIZED;
         return true;
-    }
-
-    public void markSuperConstructorCalled() {
-        this.superConstructorCalled = true;
     }
 
     /**
@@ -1449,15 +1556,15 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Get all own property keys.
      */
-    public PropertyKey[] ownPropertyKeys() {
-        return getOrderedOwnKeys(false).toArray(new PropertyKey[0]);
+    public JSPropertyKey[] ownPropertyKeys() {
+        return getOrderedOwnKeys(false).toArray(new JSPropertyKey[0]);
     }
 
     /**
      * Prevent new properties from being added to this object. ES5.1 15.2.3.10
      */
     public void preventExtensions() {
-        extensible = false;
+        objectFlags |= NOT_EXTENSIBLE;
     }
 
     /**
@@ -1466,6 +1573,15 @@ public non-sealed class JSObject implements JSValue {
     public boolean preventExtensionsWithResult() {
         preventExtensions();
         return true;
+    }
+
+    private RareSlots rareSlots() {
+        RareSlots slots = rareSlots;
+        if (slots == null) {
+            slots = new RareSlots();
+            rareSlots = slots;
+        }
+        return slots;
     }
 
     /**
@@ -1478,7 +1594,7 @@ public non-sealed class JSObject implements JSValue {
      *            the property key
      * @return the stored descriptor, or {@code null} when the key is not in physical storage
      */
-    private PropertyDescriptor readOwnPropertyFromStorage(PropertyKey key) {
+    private JSPropertyDescriptor readOwnPropertyFromStorage(JSPropertyKey key) {
         int offset = getOwnPropertyOffset(key);
         if (offset >= 0) {
             return descriptorAt(offset);
@@ -1488,7 +1604,7 @@ public non-sealed class JSObject implements JSValue {
         if (arrayIndex >= 0 && arrayIndex <= Integer.MAX_VALUE && sparseProperties != null) {
             JSValue sparseValue = sparseProperties.get((int) arrayIndex);
             if (sparseValue != null) {
-                return PropertyDescriptor.defaultData(sparseValue);
+                return JSPropertyDescriptor.defaultData(sparseValue);
             }
         }
 
@@ -1557,13 +1673,13 @@ public non-sealed class JSObject implements JSValue {
      *            the value to set
      */
     public void set(int index, JSValue value) {
-        set(PropertyKey.fromIndex(index), value);
+        set(JSPropertyKey.fromIndex(index), value);
     }
 
     /**
      * Set a property value by property key.
      */
-    public void set(PropertyKey key, JSValue value) {
+    public void set(JSPropertyKey key, JSValue value) {
         setInternal(key, value, this, true);
     }
 
@@ -1571,7 +1687,7 @@ public non-sealed class JSObject implements JSValue {
      * Set a property value by string name.
      */
     public void set(String propertyName, JSValue value) {
-        set(PropertyKey.fromString(propertyName), value);
+        set(JSPropertyKey.fromString(propertyName), value);
     }
 
     private void setAccessorFunctionsAt(int offset, JSFunction getter, JSFunction setter) {
@@ -1586,8 +1702,8 @@ public non-sealed class JSObject implements JSValue {
         accessorFunctions[offset * 2 + 1] = setter;
     }
 
-    void setCapturedStackTrace(JSStackTrace stackTrace) {
-        capturedStackTrace = stackTrace;
+    public void setCapturedStackTrace(JSStackTrace stackTrace) {
+        rareSlots().capturedStackTrace = stackTrace;
     }
 
     /**
@@ -1601,7 +1717,7 @@ public non-sealed class JSObject implements JSValue {
      * Set the [IsHTMLDDA] internal slot.
      */
     public void setHTMLDDA(boolean htmlDDA) {
-        this.htmlDDA = htmlDDA;
+        objectFlags = (byte) (htmlDDA ? objectFlags | HTML_DDA : objectFlags & ~HTML_DDA);
     }
 
     /**
@@ -1609,7 +1725,7 @@ public non-sealed class JSObject implements JSValue {
      * false unless the new prototype is the same as the current one. Used for Object.prototype.
      */
     public void setImmutablePrototype() {
-        immutablePrototype = true;
+        objectFlags |= IMMUTABLE_PROTOTYPE;
     }
 
     /**
@@ -1637,17 +1753,17 @@ public non-sealed class JSObject implements JSValue {
             return false;
         }
         // Step 5: Let keys be ? O.[[OwnPropertyKeys]]().
-        List<PropertyKey> keys = getOwnPropertyKeys();
+        List<JSPropertyKey> keys = getOwnPropertyKeys();
         if (context.hasPendingException()) {
             return false;
         }
-        for (PropertyKey key : keys) {
+        for (JSPropertyKey key : keys) {
             // Sealing defines { [[Configurable]]: false } outright; freezing reads each descriptor first, to leave an
             // accessor's [[Writable]] absent.
-            PropertyDescriptor descriptor = new PropertyDescriptor();
+            JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
             descriptor.setConfigurable(false);
             if (frozenLevel) {
-                PropertyDescriptor currentDescriptor = getOwnPropertyDescriptor(key);
+                JSPropertyDescriptor currentDescriptor = getOwnPropertyDescriptor(key);
                 if (context.hasPendingException()) {
                     return false;
                 }
@@ -1673,14 +1789,11 @@ public non-sealed class JSObject implements JSValue {
                 return false;
             }
         }
-        sealed = true;
-        if (frozenLevel) {
-            frozen = true;
-        }
+        objectFlags |= frozenLevel ? SEALED | FROZEN : SEALED;
         return true;
     }
 
-    private boolean setInternal(PropertyKey key, JSValue value, JSObject receiver, boolean throwOnFailure) {
+    private boolean setInternal(JSPropertyKey key, JSValue value, JSObject receiver, boolean throwOnFailure) {
         // Check if property already exists
         int offset = getOwnPropertyOffset(key);
         if (offset >= 0) {
@@ -1690,7 +1803,7 @@ public non-sealed class JSObject implements JSValue {
                 return callSetter(key, receiver, setterAt(offset), value, throwOnFailure);
             }
 
-            if ((flags & JSShape.WRITABLE) == 0 || frozen) {
+            if ((flags & JSShape.WRITABLE) == 0 || (objectFlags & FROZEN) != 0) {
                 return failSet(key, throwOnFailure);
             }
 
@@ -1736,22 +1849,18 @@ public non-sealed class JSObject implements JSValue {
         return setOnReceiver(key, value, receiver, throwOnFailure);
     }
 
-    private boolean setOnReceiver(PropertyKey key, JSValue value, JSObject receiver, boolean throwOnFailure) {
-        if (receiver instanceof JSImportNamespaceObject || receiver instanceof JSDeferredModuleNamespace) {
+    private boolean setOnReceiver(JSPropertyKey key, JSValue value, JSObject receiver, boolean throwOnFailure) {
+        if (receiver instanceof JSModuleNamespace) {
             return failSet(key, throwOnFailure);
         }
         // An ordinary object storing a new named property on itself: setInternal has already found no own
         // property, and only an array index could live outside the shape, so step 2c's descriptor lookup can only
         // answer "none". Go straight to CreateDataProperty.
         if (receiver == this && getClass() == JSObject.class && key.toArrayIndex() < 0) {
-            if (!extensible) {
-                if (throwOnFailure && context.isStrictMode()) {
-                    context.throwTypeError(
-                            "Cannot add property " + key.toPropertyString() + ", object is not extensible");
-                }
-                return false;
+            if ((objectFlags & NOT_EXTENSIBLE) != 0) {
+                return failAddProperty(key, throwOnFailure);
             }
-            return defineProperty(key, value, PropertyDescriptor.DataState.All);
+            return defineProperty(key, value, JSPropertyDescriptor.DataState.All);
         }
 
         // ES2024 OrdinarySetWithOwnDescriptor steps 2c-2e:
@@ -1763,7 +1872,7 @@ public non-sealed class JSObject implements JSValue {
         // Exception identity, not just presence: a pre-existing pending exception must not mask a
         // new one raised by the receiver's [[GetOwnPropertyDescriptor]] trap.
         JSValue exceptionBeforeLookup = context.getPendingException();
-        PropertyDescriptor existingDescriptor = receiver.getOwnPropertyDescriptor(key);
+        JSPropertyDescriptor existingDescriptor = receiver.getOwnPropertyDescriptor(key);
         JSValue exceptionAfterLookup = context.getPendingException();
         if (exceptionAfterLookup != null && exceptionAfterLookup != exceptionBeforeLookup) {
             return false;
@@ -1780,23 +1889,17 @@ public non-sealed class JSObject implements JSValue {
             }
             // Step 2d.iii-iv: Let valueDesc be { [[Value]]: V }.
             // Return ? Receiver.[[DefineOwnProperty]](P, valueDesc).
-            PropertyDescriptor valueDescriptor = new PropertyDescriptor();
+            JSPropertyDescriptor valueDescriptor = new JSPropertyDescriptor();
             valueDescriptor.setValue(value);
             return receiver.defineProperty(key, valueDescriptor);
         }
 
         // Step 2e: CreateDataProperty(Receiver, P, V).
-        // Check the extensible field directly rather than calling the virtual
-        // isExtensible() method, because for Proxy receivers that would
-        // trigger an isExtensible trap not required by the spec here.
-        // For normal objects the field is authoritative; for proxies the
-        // wrapper field is always true so the defineProperty trap handles
-        // extensibility validation instead.
-        if (!receiver.extensible) {
-            if (throwOnFailure && context.isStrictMode()) {
-                context.throwTypeError("Cannot add property " + key.toPropertyString() + ", object is not extensible");
-            }
-            return false;
+        // Read the flag rather than the virtual isExtensible(), which on a Proxy receiver would run an isExtensible
+        // trap the specification does not call here. For an ordinary object the flag is authoritative; a proxy's own
+        // flag stays clear, so its defineProperty trap does the extensibility check instead.
+        if ((receiver.objectFlags & NOT_EXTENSIBLE) != 0) {
+            return failAddProperty(key, throwOnFailure);
         }
         return receiver.createDataProperty(key, value);
     }
@@ -1805,14 +1908,14 @@ public non-sealed class JSObject implements JSValue {
      * Set the [[PrimitiveValue]] internal slot. This is for internal use only - not accessible from JavaScript.
      */
     public void setPrimitiveValue(JSValue value) {
-        this.primitiveValue = value;
+        rareSlots().primitiveValue = value;
     }
 
     /**
      * Directly set a private field value on this object, bypassing ordinary [[Set]] extensibility/frozen checks.
      * Private elements are internal slots and are not affected by Object.freeze()/Object.seal().
      */
-    public void setPrivatePropertyDirect(PropertyKey key, JSValue value) {
+    public void setPrivatePropertyDirect(JSPropertyKey key, JSValue value) {
         int offset = getOwnPropertyOffset(key);
         if (offset >= 0) {
             if ((shape.getFlagsAt(offset) & JSShape.ACCESSOR) == 0) {
@@ -1852,12 +1955,12 @@ public non-sealed class JSObject implements JSValue {
         }
 
         // Immutable prototype exotic objects (e.g., Object.prototype) always reject
-        if (this.immutablePrototype) {
+        if ((objectFlags & IMMUTABLE_PROTOTYPE) != 0) {
             return SetPrototypeResult.NOT_EXTENSIBLE;
         }
 
         // Non-extensible objects cannot have their prototype changed
-        if (!this.extensible) {
+        if ((objectFlags & NOT_EXTENSIBLE) != 0) {
             return SetPrototypeResult.NOT_EXTENSIBLE;
         }
 
@@ -1876,7 +1979,7 @@ public non-sealed class JSObject implements JSValue {
         return accessorFunctions[offset * 2 + 1];
     }
 
-    private boolean setWithPrimitiveReceiver(PropertyKey key, JSValue value, JSValue primitiveReceiver) {
+    private boolean setWithPrimitiveReceiver(JSPropertyKey key, JSValue value, JSValue primitiveReceiver) {
         // Walk the prototype chain of this (the boxed object) looking for setters.
         // Per QuickJS JS_SetPropertyInternal: when this_obj is not an object,
         // traverse the prototype chain. If a Proxy is in the chain, delegate
@@ -1917,15 +2020,15 @@ public non-sealed class JSObject implements JSValue {
         return false;
     }
 
-    public boolean setWithReceiverAndException(PropertyKey key, JSValue value, JSObject receiver) {
+    public boolean setWithReceiverAndException(JSPropertyKey key, JSValue value, JSObject receiver) {
         return setInternal(key, value, receiver, true);
     }
 
-    public boolean setWithResult(PropertyKey key, JSValue value) {
+    public boolean setWithResult(JSPropertyKey key, JSValue value) {
         return setInternal(key, value, this, false);
     }
 
-    public boolean setWithResult(PropertyKey key, JSValue value, JSObject receiver) {
+    public boolean setWithResult(JSPropertyKey key, JSValue value, JSObject receiver) {
         return setInternal(key, value, receiver, false);
     }
 
@@ -1934,7 +2037,7 @@ public non-sealed class JSObject implements JSValue {
      * language value as Receiver. When receiver is not an object, OrdinarySet returns false (cannot create properties
      * on non-objects). Subclasses (e.g. TypedArray) may override for spec-specific behavior.
      */
-    public boolean setWithResult(PropertyKey key, JSValue value, JSValue receiver) {
+    public boolean setWithResult(JSPropertyKey key, JSValue value, JSValue receiver) {
         if (receiver instanceof JSObject objReceiver) {
             return setWithResult(key, value, objReceiver);
         }
@@ -1952,7 +2055,7 @@ public non-sealed class JSObject implements JSValue {
      * @param descriptor
      *            the descriptor, complete
      */
-    private void storeAt(int offset, PropertyDescriptor descriptor) {
+    private void storeAt(int offset, JSPropertyDescriptor descriptor) {
         int flags = JSShape.flagsOf(descriptor);
         shape = shape.changeFlags(offset, flags);
         if ((flags & JSShape.ACCESSOR) != 0) {
@@ -1968,10 +2071,9 @@ public non-sealed class JSObject implements JSValue {
     /**
      * Throw the TypeError V8 throws when DefinePropertyOrThrow on this object fails without an exception of its own.
      * <p>
-     * {@code Object.defineProperty} used to say "object is not extensible" for every failure, including a redefinition
-     * of a non-configurable property on an extensible object, where the reason given was untrue; and
-     * {@code Object.defineProperties} said "Cannot redefine property" for every failure, including an addition to a
-     * non-extensible object.
+     * The message follows the actual reason: "object is not extensible" only for an addition to a non-extensible
+     * object, and "Cannot redefine property" only for a redefinition of an existing property. One fixed message for
+     * every failure would give an untrue reason for the other case.
      *
      * @param context
      *            the context of the running code, whose realm the TypeError is created in; this object may belong to
@@ -1980,7 +2082,7 @@ public non-sealed class JSObject implements JSValue {
      *            the property key whose [[DefineOwnProperty]] returned false
      * @return the pending exception
      */
-    public JSValue throwDefinePropertyFailure(JSContext context, PropertyKey key) {
+    public JSValue throwDefinePropertyFailure(JSContext context, JSPropertyKey key) {
         String keyName = key.toPropertyString();
         if (this instanceof JSProxy) {
             return context
@@ -2001,6 +2103,12 @@ public non-sealed class JSObject implements JSValue {
         return context.throwTypeError("Cannot redefine property: " + keyName);
     }
 
+    /**
+     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order; nested
+     * objects convert too, each object once, so cycles and deep nests are safe.
+     *
+     * @see JavaObjectConverter
+     */
     @Override
     public Object toJavaObject() {
         return JavaObjectConverter.convert(this);
@@ -2027,7 +2135,7 @@ public non-sealed class JSObject implements JSValue {
      * @return true when the object inherits the intrinsic {@code Object.prototype.toString}
      */
     private boolean usesOrdinaryObjectToString() {
-        return context.isObjectToStringIntrinsic(findDataPropertyForDiagnostics(PropertyKey.TO_STRING));
+        return context.isObjectToStringIntrinsic(findDataPropertyForDiagnostics(JSPropertyKey.TO_STRING));
     }
 
     /**
@@ -2038,25 +2146,21 @@ public non-sealed class JSObject implements JSValue {
      * @return the table, or {@code null} when absent and {@code create} is false
      * @see JSWeakEntryTable
      */
-    final JSWeakEntryTable weakEntries(boolean create) {
-        if (weakEntryTable == null && create) {
-            weakEntryTable = new JSWeakEntryTable();
-        }
-        return weakEntryTable;
-    }
-
-    static StackFrame findInnermostFrameForFunction(JSContext propertyAccessContext, JSFunction currentFunction) {
-        StackFrame currentFrame = propertyAccessContext.getVirtualMachine().getCurrentFrame();
-        while (currentFrame != null) {
-            if (currentFrame.getFunction() == currentFunction) {
-                return currentFrame;
+    public final JSWeakEntryTable weakEntries(boolean create) {
+        RareSlots slots = rareSlots;
+        if (slots == null) {
+            if (!create) {
+                return null;
             }
-            currentFrame = currentFrame.getCaller();
+            slots = rareSlots();
         }
-        return null;
+        if (slots.weakEntryTable == null && create) {
+            slots.weakEntryTable = new JSWeakEntryTable();
+        }
+        return slots.weakEntryTable;
     }
 
-    static boolean isLegacyFunctionPropertyAccessible(JSFunction currentFunction) {
+    protected static boolean isLegacyFunctionPropertyAccessible(JSFunction currentFunction) {
         if (currentFunction instanceof JSBytecodeFunction bytecodeFunction) {
             return !bytecodeFunction.isStrict() && bytecodeFunction.isConstructor() && !bytecodeFunction.isArrow()
                     && !bytecodeFunction.isAsync() && !bytecodeFunction.isGenerator();
@@ -2105,28 +2209,16 @@ public non-sealed class JSObject implements JSValue {
     }
 
     /**
-     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order; nested
-     * objects convert too, each object once, so cycles and deep nests are safe.
+     * The slots only a few objects use, held out of line so that every other object is a reference smaller for each:
+     * the stack trace captured on an error object, the [[PrimitiveValue]] of a wrapper object, and the
+     * {@code WeakMap}/{@code WeakSet} entries naming the object as their key.
      *
-     * @see JavaObjectConverter
+     * @see JSWeakEntryTable
      */
-    static boolean shouldSkipLegacyCallerFrame(StackFrame stackFrame) {
-        JSFunction stackFunction = stackFrame.getFunction();
-        if (stackFunction instanceof JSNativeFunction nativeFunction) {
-            String functionName = nativeFunction.getName();
-            return JSKeyword.EVAL.equals(functionName);
-        }
-        if (stackFunction instanceof JSBytecodeFunction bytecodeFunction) {
-            String functionName = bytecodeFunction.getName();
-            if ("<eval>".equals(functionName)) {
-                return true;
-            } else {
-                String importMetaFilename = bytecodeFunction.getImportMetaFilename();
-                return importMetaFilename != null && !importMetaFilename.isEmpty()
-                        && importMetaFilename.equals(functionName);
-            }
-        }
-        return false;
+    private static final class RareSlots {
+        private JSStackTrace capturedStackTrace;
+        private JSValue primitiveValue;
+        private JSWeakEntryTable weakEntryTable;
     }
 
     public enum SetPrototypeResult {

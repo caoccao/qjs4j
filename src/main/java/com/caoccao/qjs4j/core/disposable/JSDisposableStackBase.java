@@ -19,11 +19,11 @@ package com.caoccao.qjs4j.core.disposable;
 import com.caoccao.qjs4j.core.*;
 
 /** A stack owns its resources until it disposes them or moves them to a new stack. */
-public abstract sealed class JSDisposableStackBase extends JSObject permits JSDisposableStack, JSAsyncDisposableStack {
-    final DisposeCapability capability = new DisposeCapability();
-    boolean disposed;
+public abstract class JSDisposableStackBase extends JSObject {
+    protected final DisposeCapability capability = new DisposeCapability();
+    protected boolean disposed;
 
-    JSDisposableStackBase(JSContext context) {
+    protected JSDisposableStackBase(JSContext context) {
         super(context);
     }
 
@@ -53,7 +53,7 @@ public abstract sealed class JSDisposableStackBase extends JSObject permits JSDi
         return JSUndefined.INSTANCE;
     }
 
-    abstract JSValue disposedError(JSContext context, String operation);
+    protected abstract JSValue disposedError(JSContext context, String operation);
 
     public final boolean isDisposed() {
         return disposed;
@@ -62,7 +62,7 @@ public abstract sealed class JSDisposableStackBase extends JSObject permits JSDi
     public abstract JSValue move(JSContext context);
 
     /** Move the resources to a stack just constructed, and mark this one disposed. */
-    final void moveResourcesTo(JSDisposableStackBase target) {
+    protected final void moveResourcesTo(JSDisposableStackBase target) {
         capability.moveTo(target.capability);
         disposed = true;
     }

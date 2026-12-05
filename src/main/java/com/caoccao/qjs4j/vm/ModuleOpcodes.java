@@ -17,9 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSStackFrame;
 import com.caoccao.qjs4j.core.module.JSImportDeferMarker;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.*;
 
 import java.util.*;
@@ -39,7 +37,7 @@ final class ModuleOpcodes {
             throw new JSException(pendingError != null ? pendingError : errorValue);
         }
 
-        JSValue withValue = optionsObject.get(PropertyKey.fromString("with"));
+        JSValue withValue = optionsObject.get(JSPropertyKey.fromString("with"));
         if (context.hasPendingException()) {
             throw new JSException(context.takePendingException());
         }
@@ -53,11 +51,11 @@ final class ModuleOpcodes {
         }
 
         Map<String, String> attributes = new HashMap<>();
-        PropertyKey[] enumerableKeys = withObject.enumerableKeys();
+        JSPropertyKey[] enumerableKeys = withObject.enumerableKeys();
         if (context.hasPendingException()) {
             throw new JSException(context.takePendingException());
         }
-        for (PropertyKey key : enumerableKeys) {
+        for (JSPropertyKey key : enumerableKeys) {
             if (!key.isString()) {
                 continue;
             }
@@ -76,14 +74,14 @@ final class ModuleOpcodes {
     }
 
     // specifier options -> promise (dynamic module import)
-    static void handleImport(Opcode op, StackFrame executionContext) {
-        JSContext context = executionContext.virtualMachine.context;
-        JSValue options = executionContext.pop();
+    static void handleImport(Opcode op, StackFrame frame) {
+        JSContext context = frame.virtualMachine.context;
+        JSValue options = frame.pop();
         boolean deferPhase = options == JSImportDeferMarker.VALUE;
         if (deferPhase) {
             options = JSUndefined.INSTANCE;
         }
-        JSValue specifier = executionContext.pop();
+        JSValue specifier = frame.pop();
         JSStackFrame currentStackFrame = context.getCurrentStackFrame();
         String referrerFilename = currentStackFrame != null ? currentStackFrame.filename() : null;
 
@@ -117,14 +115,14 @@ final class ModuleOpcodes {
             context.clearPendingException();
             resolveState.alreadyResolved = true;
             promise.reject(error);
-            executionContext.push(promise);
-            executionContext.advance(op);
+            frame.push(promise);
+            frame.advance(op);
             return;
         }
         context.enqueueMicrotask(() -> load(context, deferPhase, specifierString, referrerFilename, importAttributes,
                 promise, resolveState));
-        executionContext.push(promise);
-        executionContext.advance(op);
+        frame.push(promise);
+        frame.advance(op);
     }
 
     private static void load(JSContext context, boolean deferred, String specifierString, String referrerFilename,

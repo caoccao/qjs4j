@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.collection.JSWeakMap;
+import com.caoccao.qjs4j.core.JSWeakMap;
 
 /**
  * WeakMap constructor implementation. Based on ES2020 WeakMap specification.

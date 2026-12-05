@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.core.disposable;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSSuppressedError;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
 /**
@@ -34,7 +32,7 @@ import com.caoccao.qjs4j.vm.VirtualMachine;
  * <p>
  * Disposal takes the resources, so disposing again finds none.
  */
-final class DisposeCapability {
+public final class DisposeCapability {
     private static final DisposableResource[] NONE = new DisposableResource[0];
 
     private int count;
@@ -54,7 +52,7 @@ final class DisposeCapability {
      *            the resource; the null resource of the async hint is kept once for a run of them, which disposal
      *            awaits once as it would for each
      */
-    void add(DisposableResource resource) {
+    public void add(DisposableResource resource) {
         if (resource == DisposableResource.ASYNC_EMPTY && count > 0
                 && resources[count - 1] == DisposableResource.ASYNC_EMPTY) {
             return;
@@ -75,7 +73,7 @@ final class DisposeCapability {
      * @param error
      *            the error, a disposer's or an awaited value's rejection
      */
-    void addError(JSContext context, JSValue error) {
+    public void addError(JSContext context, JSValue error) {
         this.error = mergeError(context, error, this.error);
     }
 
@@ -85,7 +83,7 @@ final class DisposeCapability {
      * @param error
      *            the completion's error, or null for a normal completion
      */
-    void beginAsync(JSValue error) {
+    public void beginAsync(JSValue error) {
         pending = resources;
         index = count - 1;
         resources = NONE;
@@ -105,7 +103,7 @@ final class DisposeCapability {
      *            the completion's error, or null for a normal completion
      * @return the error of the resulting completion, or null for a normal completion
      */
-    JSValue dispose(JSContext context, JSValue error) {
+    public JSValue dispose(JSContext context, JSValue error) {
         DisposableResource[] list = resources;
         int size = count;
         resources = NONE;
@@ -123,7 +121,7 @@ final class DisposeCapability {
      *
      * @return the error of the resulting completion, or null for a normal completion
      */
-    JSValue finishAsync() {
+    public JSValue finishAsync() {
         JSValue result = error;
         error = null;
         pending = NONE;
@@ -141,7 +139,7 @@ final class DisposeCapability {
      * @param target
      *            the new stack's capability, which has none
      */
-    void moveTo(DisposeCapability target) {
+    public void moveTo(DisposeCapability target) {
         target.resources = resources;
         target.count = count;
         resources = NONE;
@@ -155,7 +153,7 @@ final class DisposeCapability {
      *            the execution context
      * @return the value to await, or null when disposal is complete and {@link #finishAsync} gives its completion
      */
-    JSValue nextAwait(JSContext context) {
+    public JSValue nextAwait(JSContext context) {
         while (index >= 0) {
             DisposableResource resource = pending[index];
             if (resource.kind() == DisposableResource.Kind.SYNC && needsAwait && !hasAwaited) {

@@ -30,15 +30,17 @@ import java.math.BigInteger;
  * ToInteger - ToInt32, ToUint32 - ToLength
  */
 public final class JSTypeConversions {
+    /** V8's TypeError message when ToPrimitive finds no method that gives a primitive. */
+    private static final String CANNOT_CONVERT_TO_PRIMITIVE = "Cannot convert object to primitive value";
     private static final int MAX_CACHED_NUMBER_STRING_LENGTH = 256;
-    private static final PropertyKey[] NUMBER_METHODS = {PropertyKey.VALUE_OF, PropertyKey.TO_STRING};
+    private static final JSPropertyKey[] NUMBER_METHODS = {JSPropertyKey.VALUE_OF, JSPropertyKey.TO_STRING};
     /**
      * The last string converted to a number and its value. Not volatile: the entry is an immutable record, whose final
      * fields every thread sees fully constructed, and a stale or missed entry only costs a reparse.
      */
     private static NumberStringCacheEntry numberStringCacheEntry;
 
-    private static final PropertyKey[] STRING_METHODS = {PropertyKey.TO_STRING, PropertyKey.VALUE_OF};
+    private static final JSPropertyKey[] STRING_METHODS = {JSPropertyKey.TO_STRING, JSPropertyKey.VALUE_OF};
 
     /**
      * Abstract Equality Comparison (==). ES2020 7.2.14
@@ -123,11 +125,18 @@ public final class JSTypeConversions {
         return false;
     }
 
-    private static JSValue callConversion(JSContext context, JSObject object, JSFunction method, JSValue[] arguments) {
+    /**
+     * Call a conversion method: {@code Symbol.toPrimitive}, {@code valueOf} or {@code toString}. A script error that
+     * leaves a bytecode method as a Java exception is pending afterwards; an engine defect is not a script error and
+     * propagates, so no script can catch it.
+     *
+     * @return the result; undefined with an exception pending when the call failed
+     */
+    private static JSValue callConversion(JSContext context, JSObject object, JSValue method, JSValue[] arguments) {
         try {
-            return method.call(context, object, arguments);
+            return JSCall.call(context, method, object, arguments);
         } catch (RuntimeException failure) {
-            setPendingExceptionFromInvocation(context, failure);
+            context.setPendingException(context.takeRejectionReason(failure));
             return JSUndefined.INSTANCE;
         }
     }
@@ -342,6 +351,38 @@ public final class JSTypeConversions {
         return compareBigIntAndNumber(bigInt, number) == 0;
     }
 
+    /**
+     * OrdinaryToPrimitive(O, hint) (ES2024 7.1.1.1): call {@code toString} and {@code valueOf}, in the hint's order,
+     * and give the first primitive either returns.
+     *
+     * @param context
+     *            the execution context
+     * @param object
+     *            the object to convert
+     * @param stringHint
+     *            true for the string hint, false for the number hint
+     * @return the primitive; undefined with an exception pending when a call failed or neither gave a primitive
+     */
+    public static JSValue ordinaryToPrimitive(JSContext context, JSObject object, boolean stringHint) {
+        for (JSPropertyKey methodName : stringHint ? STRING_METHODS : NUMBER_METHODS) {
+            JSValue method = object.get(methodName);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+            if (JSTypeChecking.isCallable(method)) {
+                JSValue result = callConversion(context, object, method, JSValue.NO_ARGS);
+                if (context.hasPendingException()) {
+                    return JSUndefined.INSTANCE;
+                }
+                if (isPrimitive(result)) {
+                    return result;
+                }
+            }
+        }
+        context.throwTypeError(CANNOT_CONVERT_TO_PRIMITIVE);
+        return JSUndefined.INSTANCE;
+    }
+
     private static BigInteger parseBigIntegerDigits(String digits, int radix) {
         BigInteger value = BigInteger.ZERO;
         BigInteger radixBigInt = BigInteger.valueOf(radix);
@@ -431,31 +472,7 @@ public final class JSTypeConversions {
         return strictEquals(left, right);
     }
 
-    private static void setPendingExceptionFromInvocation(JSContext context, Throwable throwable) {
-        if (context == null) {
-            return;
-        }
-        if (throwable instanceof JSVirtualMachineException virtualMachineException) {
-            if (virtualMachineException.getJsValue() != null) {
-                context.setPendingException(virtualMachineException.getJsValue());
-                return;
-            }
-            if (virtualMachineException.getJsError() != null) {
-                context.setPendingException(virtualMachineException.getJsError());
-                return;
-            }
-            context.throwError("Error",
-                    throwable.getMessage() == null ? "Unhandled exception" : throwable.getMessage());
-            return;
-        }
-        if (throwable instanceof JSException jsException && jsException.getErrorValue() != null) {
-            context.setPendingException(jsException.getErrorValue());
-            return;
-        }
-        context.throwError("Error", throwable.getMessage() == null ? "Unhandled exception" : throwable.getMessage());
-    }
-
-    static int skipLeadingWhitespace(String str) {
+    public static int skipLeadingWhitespace(String str) {
         int index = 0;
         while (index < str.length() && isEcmaWhitespace(str.charAt(index))) {
             index++;
@@ -860,15 +877,15 @@ public final class JSTypeConversions {
                 return JSUndefined.INSTANCE;
             }
 
-            JSValue toPrimitiveMethod = obj.get(PropertyKey.SYMBOL_TO_PRIMITIVE);
+            JSValue toPrimitiveMethod = obj.get(JSPropertyKey.SYMBOL_TO_PRIMITIVE);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
 
-            // QuickJS compatibility: treat null like undefined for @@toPrimitive presence check.
+            // GetMethod: undefined and null mean no method; anything else must be callable, a callable proxy included.
             if (!(toPrimitiveMethod instanceof JSUndefined) && !(toPrimitiveMethod instanceof JSNull)) {
-                if (!(toPrimitiveMethod instanceof JSFunction toPrimitiveFunction)) {
-                    context.throwTypeError("toPrimitive");
+                if (!JSTypeChecking.isCallable(toPrimitiveMethod)) {
+                    context.throwTypeError(JSCall.describeNonCallable(toPrimitiveMethod) + " is not a function");
                     return JSUndefined.INSTANCE;
                 }
 
@@ -877,7 +894,7 @@ public final class JSTypeConversions {
                     case NUMBER -> "number";
                     case DEFAULT -> "default";
                 };
-                JSValue result = callConversion(context, obj, toPrimitiveFunction,
+                JSValue result = callConversion(context, obj, toPrimitiveMethod,
                         new JSValue[]{new JSString(hintString)});
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
@@ -885,30 +902,12 @@ public final class JSTypeConversions {
                 if (isPrimitive(result)) {
                     return result;
                 }
-                context.throwTypeError("toPrimitive");
+                context.throwTypeError(CANNOT_CONVERT_TO_PRIMITIVE);
                 return JSUndefined.INSTANCE;
             }
 
-            // OrdinaryToPrimitive: DEFAULT behaves like NUMBER.
-            PropertyKey[] methodNames = hint == PreferredType.STRING ? STRING_METHODS : NUMBER_METHODS;
-
-            for (PropertyKey methodName : methodNames) {
-                JSValue method = obj.get(methodName);
-                if (context.hasPendingException()) {
-                    return JSUndefined.INSTANCE;
-                }
-                if (method instanceof JSFunction func) {
-                    JSValue result = callConversion(context, obj, func, JSValue.NO_ARGS);
-                    if (context.hasPendingException()) {
-                        return JSUndefined.INSTANCE;
-                    }
-                    if (isPrimitive(result)) {
-                        return result;
-                    }
-                }
-            }
-            context.throwTypeError("toPrimitive");
-            return JSUndefined.INSTANCE;
+            // DEFAULT behaves like NUMBER.
+            return ordinaryToPrimitive(context, obj, hint == PreferredType.STRING);
         }
 
         return input;

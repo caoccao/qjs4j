@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.error.JSError;
-
 /** The ECMAScript Call operation, including callable proxies. */
 public final class JSCall {
     private JSCall() {
@@ -28,7 +26,7 @@ public final class JSCall {
             return context.rejectTypeError("CreateListFromArrayLike called on non-object");
         }
 
-        JSValue lengthValue = arrayLike.get(PropertyKey.LENGTH);
+        JSValue lengthValue = arrayLike.get(JSPropertyKey.LENGTH);
         if (context.hasPendingException()) {
             return null;
         }
@@ -43,7 +41,7 @@ public final class JSCall {
 
         JSValue[] callArgs = new JSValue[(int) length];
         for (int i = 0; i < callArgs.length; i++) {
-            JSValue argumentValue = arrayLike.get(PropertyKey.fromIndex(i));
+            JSValue argumentValue = arrayLike.get(JSPropertyKey.fromIndex(i));
             if (context.hasPendingException()) {
                 return null;
             }
@@ -66,7 +64,7 @@ public final class JSCall {
         return context.throwTypeError(describeNonCallable(callable) + " is not a function");
     }
 
-    static JSValue callConstructor(JSContext context, JSContext constructorContext, JSFunction function,
+    public static JSValue callConstructor(JSContext context, JSContext constructorContext, JSFunction function,
             JSValue constructThis, JSValue[] args, JSValue newTarget) {
         JSValue savedNewTarget = context.getConstructorNewTarget();
         JSValue savedConstructorContextNewTarget = null;
@@ -159,14 +157,14 @@ public final class JSCall {
         if (!(object instanceof JSError)) {
             JSContext objectContext = object.getContext();
             if (objectContext == null || !objectContext
-                    .isErrorToStringIntrinsic(object.findDataPropertyForDiagnostics(PropertyKey.TO_STRING))) {
+                    .isErrorToStringIntrinsic(object.findDataPropertyForDiagnostics(JSPropertyKey.TO_STRING))) {
                 return null;
             }
         }
-        String name = object.findDataPropertyForDiagnostics(PropertyKey.NAME) instanceof JSString string
+        String name = object.findDataPropertyForDiagnostics(JSPropertyKey.NAME) instanceof JSString string
                 ? string.value()
                 : "";
-        String message = object.findDataPropertyForDiagnostics(PropertyKey.MESSAGE) instanceof JSString string
+        String message = object.findDataPropertyForDiagnostics(JSPropertyKey.MESSAGE) instanceof JSString string
                 ? string.value()
                 : "";
         if (name.isEmpty()) {

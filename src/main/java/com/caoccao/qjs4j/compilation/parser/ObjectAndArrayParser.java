@@ -17,13 +17,14 @@
 package com.caoccao.qjs4j.compilation.parser;
 
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.compilation.lexer.Token;
 import com.caoccao.qjs4j.compilation.lexer.TokenType;
-import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 /** The expression and binding productions for array and object literals. */
 final class ObjectAndArrayParser extends GrammarProduction {
@@ -32,7 +33,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
     }
 
     /** Elisions and trailing commas use the same grammar in both forms. */
-    private <T extends Pattern> List<T> parseArrayElements(java.util.function.Function<ObjectAndArrayParser, T> element,
+    private <T extends Pattern> List<T> parseArrayElements(Function<ObjectAndArrayParser, T> element,
             TokenType expectedAfterElement) {
         tokens.expect(TokenType.LBRACKET);
         List<T> elements = new ArrayList<>();
@@ -78,8 +79,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
             SourceLocation location = tokens.consumeLocation();
             Pattern argument = parsePattern();
             if (tokens.match(TokenType.COMMA)) {
-                throw new RuntimeException("Rest element must be last in array pattern at line "
-                        + tokens.current().line() + ", column " + tokens.current().column());
+                throw new JSSyntaxErrorException("Rest element must be last element");
             }
             if (!tokens.match(TokenType.RBRACKET)) {
                 tokens.expect(TokenType.RBRACKET);

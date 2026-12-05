@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 

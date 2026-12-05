@@ -35,33 +35,8 @@ final class UnwindCompiler {
     private UnwindCompiler() {
     }
 
-    /** Remove the topmost catch handler and the values above it. Stack: catch ... -> (empty) */
-    private static void emitCatchExit(BytecodeEmitter emitter) {
-        emitter.emitOpcode(Opcode.UNDEFINED);
-        emitter.emitOpcode(Opcode.NIP_CATCH);
-        emitter.emitOpcode(Opcode.DROP);
-    }
-
-    /** Leave a scope: remove the handler that disposes its resources on a throw, then dispose them. */
-    private static void emitScopeExit(CompilerContext compilerContext, CompilerScope scope) {
-        if (scope.getUsingCatchJumpPosition() >= 0) {
-            emitCatchExit(compilerContext.emitter);
-        }
-        UsingScopeCompiler.emitScopeUsingDisposal(compilerContext, scope);
-    }
-
-    /**
-     * Emit the unwinding of every boundary between the current position and {@code target}.
-     *
-     * @param compilerContext
-     *            the function's compiler context
-     * @param scopeDepth
-     *            the depth of the scope the jump lands in; deeper scopes are left
-     * @param target
-     *            the loop or labeled statement the jump lands in, which is not left, or null for a {@code return},
-     *            which leaves every boundary of the function
-     */
-    static void emitUnwind(CompilerContext compilerContext, int scopeDepth, LoopContext target) {
+    private static List<Boundary> collectBoundaries(CompilerContext compilerContext, int scopeDepth,
+            LoopContext target) {
         int targetOrdinal = target == null ? -1 : target.unwindOrdinal;
         List<Boundary> boundaries = new ArrayList<>();
         for (CompilerScope scope : compilerContext.scopeManager) {
@@ -96,10 +71,57 @@ final class UnwindCompiler {
                         () -> IteratorCompiler.emitLoopIteratorClose(compilerContext, loop)));
             }
         }
+        return boundaries;
+    }
+
+    /** Remove the topmost catch handler and the values above it. Stack: catch ... -> (empty) */
+    private static void emitCatchExit(BytecodeEmitter emitter) {
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        emitter.emitOpcode(Opcode.NIP_CATCH);
+        emitter.emitOpcode(Opcode.DROP);
+    }
+
+    /** Leave a scope: remove the handler that disposes its resources on a throw, then dispose them. */
+    private static void emitScopeExit(CompilerContext compilerContext, CompilerScope scope) {
+        if (scope.getUsingCatchJumpPosition() >= 0) {
+            emitCatchExit(compilerContext.emitter);
+        }
+        UsingScopeCompiler.emitScopeUsingDisposal(compilerContext, scope);
+    }
+
+    /**
+     * Emit the unwinding of every boundary between the current position and {@code target}.
+     *
+     * @param compilerContext
+     *            the function's compiler context
+     * @param scopeDepth
+     *            the depth of the scope the jump lands in; deeper scopes are left
+     * @param target
+     *            the loop or labeled statement the jump lands in, which is not left, or null for a {@code return},
+     *            which leaves every boundary of the function
+     */
+    static void emitUnwind(CompilerContext compilerContext, int scopeDepth, LoopContext target) {
+        List<Boundary> boundaries = collectBoundaries(compilerContext, scopeDepth, target);
         boundaries.sort(Comparator.comparingInt(Boundary::ordinal).reversed());
         for (Boundary boundary : boundaries) {
             boundary.emitter().run();
         }
+    }
+
+    /**
+     * Whether a jump from the current position to {@code target} leaves any boundary: a {@code return} with none to
+     * leave needs no code between computing its value and returning it.
+     *
+     * @param compilerContext
+     *            the function's compiler context
+     * @param scopeDepth
+     *            the depth of the scope the jump lands in
+     * @param target
+     *            the loop or labeled statement the jump lands in, or null for a {@code return}
+     * @return true when {@link #emitUnwind} would emit anything
+     */
+    static boolean hasBoundaries(CompilerContext compilerContext, int scopeDepth, LoopContext target) {
+        return !collectBoundaries(compilerContext, scopeDepth, target).isEmpty();
     }
 
     private record Boundary(int ordinal, Runnable emitter) {

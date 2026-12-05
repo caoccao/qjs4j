@@ -16,8 +16,8 @@
 
 package com.caoccao.qjs4j.vm;
 
-import com.caoccao.qjs4j.ReclamationCheck;
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.ReclamationCheck;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
@@ -113,12 +113,12 @@ public class ClosureVarRefLifetimeTest extends BaseJavetTest {
         JSNativeFunction rangeError = new JSNativeFunction(context, "rangeError", 0, (ctx, thisArg, args) -> {
             throw new JSRangeErrorException("from native getter");
         });
-        PropertyDescriptor first = new PropertyDescriptor();
+        JSPropertyDescriptor first = new JSPropertyDescriptor();
         first.setGetter(jsException);
-        context.getGlobalObject().defineProperty(PropertyKey.fromString("throwsJSException"), first);
-        PropertyDescriptor second = new PropertyDescriptor();
+        context.getGlobalObject().defineProperty(JSPropertyKey.fromString("throwsJSException"), first);
+        JSPropertyDescriptor second = new JSPropertyDescriptor();
         second.setGetter(rangeError);
-        context.getGlobalObject().defineProperty(PropertyKey.fromString("throwsRangeError"), second);
+        context.getGlobalObject().defineProperty(JSPropertyKey.fromString("throwsRangeError"), second);
         assertThat(context.eval("""
                 var saved = [];
                 function leave(read) { let x = 'kept ' + saved.length; saved.push(() => x); return read(); }

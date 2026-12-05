@@ -17,11 +17,6 @@
 package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.date.JSDate;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
-
-import java.util.List;
 
 /**
  * Object prototype methods and constructors. Implements ECMAScript Object built-in methods.
@@ -132,103 +127,14 @@ public final class ObjectPrototype {
             }
 
             if (source instanceof JSObject srcObj) {
-                PropertyKey[] keys = srcObj.enumerableKeys();
-                for (PropertyKey key : keys) {
+                JSPropertyKey[] keys = srcObj.enumerableKeys();
+                for (JSPropertyKey key : keys) {
                     target.set(key, srcObj.get(key));
                 }
             }
         }
 
         return target;
-    }
-
-    /**
-     * Object.create(proto[, propertiesObject]) Creates a new object with the specified prototype.
-     *
-     * @see <a href="https://tc39.es/ecma262/#sec-object.create">ECMAScript Object.create</a>
-     */
-    public static JSValue create(JSContext context, JSValue thisArg, JSValue[] args) {
-        // Get the prototype argument
-        JSValue protoArg = JSValue.argumentOrUndefined(args, 0);
-
-        // Prototype must be null or an object
-        JSObject proto = null;
-        if (protoArg instanceof JSObject obj) {
-            proto = obj;
-        } else if (!(protoArg.isNull())) {
-            return context.throwTypeError("Object prototype may only be an Object or null");
-        }
-
-        // Create new object with the specified prototype
-        JSObject newObj = new JSObject(context, proto);
-
-        // Handle propertiesObject parameter (args[1]) if present
-        if (args.length > 1 && !(args[1].isUndefined())) {
-            if (!(args[1] instanceof JSObject propsObj)) {
-                return context.throwTypeError("Properties must be an object");
-            }
-
-            // Get all own property keys from properties object
-            List<PropertyKey> propKeys = propsObj.getOwnPropertyKeys();
-
-            for (PropertyKey key : propKeys) {
-                // Get the descriptor for this property
-                JSValue descValue = propsObj.get(key);
-                if (!(descValue instanceof JSObject descObj)) {
-                    return context.throwTypeError("Property descriptor must be an object");
-                }
-
-                // Build property descriptor
-                PropertyDescriptor descriptor = new PropertyDescriptor();
-
-                // Check for value
-                JSValue value = descObj.get(PropertyKey.VALUE);
-                if (!(value instanceof JSUndefined)) {
-                    descriptor.setValue(value);
-                }
-
-                // Check for writable
-                JSValue writable = descObj.get(PropertyKey.WRITABLE);
-                if (!(writable instanceof JSUndefined)) {
-                    descriptor.setWritable(JSTypeConversions.toBoolean(writable) == JSBoolean.TRUE);
-                }
-
-                // Check for enumerable
-                JSValue enumerable = descObj.get(PropertyKey.ENUMERABLE);
-                if (!(enumerable instanceof JSUndefined)) {
-                    descriptor.setEnumerable(JSTypeConversions.toBoolean(enumerable) == JSBoolean.TRUE);
-                }
-
-                // Check for configurable
-                JSValue configurable = descObj.get(PropertyKey.CONFIGURABLE);
-                if (!(configurable instanceof JSUndefined)) {
-                    descriptor.setConfigurable(JSTypeConversions.toBoolean(configurable) == JSBoolean.TRUE);
-                }
-
-                // Check for getter
-                JSValue getter = descObj.get(PropertyKey.GET);
-                if (!(getter instanceof JSUndefined)) {
-                    if (!(getter instanceof JSFunction)) {
-                        return context.throwTypeError("Getter must be a function");
-                    }
-                    descriptor.setGetter((JSFunction) getter);
-                }
-
-                // Check for setter
-                JSValue setter = descObj.get(PropertyKey.SET);
-                if (!(setter instanceof JSUndefined)) {
-                    if (!(setter instanceof JSFunction)) {
-                        return context.throwTypeError("Setter must be a function");
-                    }
-                    descriptor.setSetter((JSFunction) setter);
-                }
-
-                // Define the property on the new object
-                newObj.defineProperty(key, descriptor);
-            }
-        }
-
-        return newObj;
     }
 
     private static JSValue defineAccessor(JSContext context, JSValue thisArg, JSValue[] args, boolean getter) {
@@ -248,16 +154,18 @@ public final class ObjectPrototype {
         JSValue accessor = args[1];
 
         if (!(accessor instanceof JSFunction function)) {
-            return context.throwTypeError(getter ? "Getter must be a function" : "Setter must be a function");
+            return context.throwTypeError(getter
+                    ? "Object.prototype.__defineGetter__: Expecting function"
+                    : "Object.prototype.__defineSetter__: Expecting function");
         }
 
         JSValue prop = args[0];
-        PropertyKey key = PropertyKey.fromValue(context, prop);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, prop);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
 
-        PropertyDescriptor desc = new PropertyDescriptor();
+        JSPropertyDescriptor desc = new JSPropertyDescriptor();
         if (getter) {
             desc.setGetter(function);
         } else {
@@ -287,14 +195,14 @@ public final class ObjectPrototype {
             return context.throwTypeError("Object.defineProperty called on non-object");
         }
 
-        PropertyKey key = PropertyKey.fromValue(context, args[1]);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, args[1]);
 
         // Parse the descriptor object
         if (!(args[2] instanceof JSObject descObj)) {
             return context.throwTypeError("Property descriptor must be an object");
         }
 
-        PropertyDescriptor desc = PropertyDescriptor.readDefinition(context, descObj, false);
+        JSPropertyDescriptor desc = JSPropertyDescriptor.readDefinition(context, descObj, false);
         if (desc == null) {
             return context.getPendingException();
         }
@@ -335,10 +243,10 @@ public final class ObjectPrototype {
             return context.createJSArray();
         }
 
-        PropertyKey[] keys = obj.enumerableKeys();
+        JSPropertyKey[] keys = obj.enumerableKeys();
         JSValue[] elements = new JSValue[keys.length];
         for (int i = 0; i < keys.length; i++) {
-            PropertyKey key = keys[i];
+            JSPropertyKey key = keys[i];
             switch (kind) {
                 case KEYS -> elements[i] = new JSString(key.toPropertyString());
                 case VALUES -> elements[i] = obj.get(key);
@@ -368,10 +276,11 @@ public final class ObjectPrototype {
         return arg;
     }
 
-    private static JSValue getValueWithReceiver(JSContext context, JSObject object, PropertyKey key, JSValue receiver) {
+    private static JSValue getValueWithReceiver(JSContext context, JSObject object, JSPropertyKey key,
+            JSValue receiver) {
         JSObject currentObject = object;
         while (currentObject != null) {
-            PropertyDescriptor descriptor = currentObject.getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor descriptor = currentObject.getOwnPropertyDescriptor(key);
             if (descriptor != null) {
                 if (descriptor.isAccessorDescriptor()) {
                     JSFunction getter = descriptor.getGetter();
@@ -442,12 +351,12 @@ public final class ObjectPrototype {
         }
 
         JSValue prop = args[0];
-        PropertyKey key = PropertyKey.fromValue(context, prop);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, prop);
 
         // Walk up the prototype chain per spec B.2.2.4
         JSObject current = obj;
         while (current != null) {
-            PropertyDescriptor desc = current.getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor desc = current.getOwnPropertyDescriptor(key);
             if (desc != null) {
                 if (desc.isAccessorDescriptor()) {
                     JSFunction accessor = getter ? desc.getGetter() : desc.getSetter();
@@ -472,7 +381,7 @@ public final class ObjectPrototype {
         // ES2024 20.1.3.2:
         // Step 1: Let P be ? ToPropertyKey(V) - BEFORE ToObject
         JSValue prop = JSValue.argumentOrUndefined(args, 0);
-        PropertyKey key = PropertyKey.fromValue(context, prop);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, prop);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -486,7 +395,7 @@ public final class ObjectPrototype {
             return JSUndefined.INSTANCE;
         }
 
-        PropertyDescriptor descriptor = obj.getOwnPropertyDescriptor(key);
+        JSPropertyDescriptor descriptor = obj.getOwnPropertyDescriptor(key);
         if (!enumerableOnly && context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -507,9 +416,9 @@ public final class ObjectPrototype {
         }
         JSValue toStringMethod;
         if (thisArg.isObject()) {
-            toStringMethod = obj.get(PropertyKey.TO_STRING);
+            toStringMethod = obj.get(JSPropertyKey.TO_STRING);
         } else {
-            toStringMethod = getValueWithReceiver(context, obj, PropertyKey.TO_STRING, thisArg);
+            toStringMethod = getValueWithReceiver(context, obj, JSPropertyKey.TO_STRING, thisArg);
         }
         if (context.hasPendingException()) {
             return context.getPendingException();
@@ -580,7 +489,7 @@ public final class ObjectPrototype {
         }
 
         // Step 15: Let tag be ? Get(O, @@toStringTag)
-        JSValue tag = obj.get(PropertyKey.SYMBOL_TO_STRING_TAG);
+        JSValue tag = obj.get(JSPropertyKey.SYMBOL_TO_STRING_TAG);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }

@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.builtins.buffer.AtomicsObject;
-import com.caoccao.qjs4j.core.module.IJSModuleLoader;
 
 import java.util.Objects;
 
@@ -81,10 +80,10 @@ public class JSRuntimeOptions {
      * constructs its own and closes it on shutdown. A non-null value is an agent cluster's shared object, which belongs
      * to whoever injected it and is never closed by a member runtime.
      * <p>
-     * These options used to construct one eagerly and hand it to whichever runtime claimed it first. That made the
-     * default case indistinguishable from injection: every runtime built from one options object shared a single
-     * instance, so closing the first one took {@code Atomics.waitAsync} away from the others while they were still
-     * running.
+     * These options do not construct one eagerly and hand it to whichever runtime claims it first. That would make the
+     * default case indistinguishable from injection: every runtime built from one options object would share a single
+     * instance, so closing the first one would take {@code Atomics.waitAsync} away from the others while they were
+     * still running.
      */
     protected AtomicsObject atomicsObject;
     /**
@@ -160,12 +159,6 @@ public class JSRuntimeOptions {
     }
 
     /**
-     * The host hook every module is located and read through.
-     *
-     * @return the loader, or null when no module can be loaded
-     * @see #setModuleLoader(IJSModuleLoader)
-     */
-    /**
      * The ceiling on the VM's operand stack, in slots shared by all active frames.
      *
      * @return the maximum operand stack size
@@ -196,6 +189,12 @@ public class JSRuntimeOptions {
         return maxCallDepth * BYTES_PER_STACK_FRAME;
     }
 
+    /**
+     * The host hook every module is located and read through.
+     *
+     * @return the loader, or null when no module can be loaded
+     * @see #setModuleLoader(IJSModuleLoader)
+     */
     public IJSModuleLoader getModuleLoader() {
         return moduleLoader;
     }
@@ -284,8 +283,8 @@ public class JSRuntimeOptions {
      * Set the maximum call depth.
      * <p>
      * A call nested deeper raises {@code RangeError: Maximum call stack size exceeded}, which guest code can catch. The
-     * limit used to be a byte budget, {@link #setMaxStackSize(long)}, charged 256 nominal bytes per activation: 1,024
-     * frames by default, a tenth of V8's. See {@link #DEFAULT_MAX_CALL_DEPTH} for the Java stack a given depth needs.
+     * deprecated {@link #setMaxStackSize(long)} sets the same limit as a byte budget, charging 256 nominal bytes per
+     * activation. See {@link #DEFAULT_MAX_CALL_DEPTH} for the Java stack a given depth needs.
      *
      * @param maxCallDepth
      *            the maximum number of nested activations, at least 1
@@ -340,21 +339,6 @@ public class JSRuntimeOptions {
     }
 
     /**
-     * Install the host hook every module is located and read through.
-     * <p>
-     * <strong>Without one, no module can be loaded.</strong> Every static {@code import}, dynamic {@code import()} and
-     * {@code ShadowRealm.prototype.importValue} then fails with {@code TypeError: Cannot find module}, so a default
-     * runtime gives scripts no access to the file system. Use {@link JSFileSystemModuleLoader} to load modules from
-     * disk — confined to a root directory when the scripts are not trusted — or implement {@link IJSModuleLoader} to
-     * serve them from anywhere else.
-     * <p>
-     * Runtimes read the loader when they load a module, so changing it affects every runtime built from these options.
-     *
-     * @param moduleLoader
-     *            the loader, or null to load no modules
-     * @return this
-     */
-    /**
      * Set the ceiling on the VM's operand stack, in slots shared by all active frames.
      * <p>
      * It sits beside {@link #setMaxCallDepth(int)}: deep recursion through calls with many operands on the stack can
@@ -390,6 +374,21 @@ public class JSRuntimeOptions {
         return this;
     }
 
+    /**
+     * Install the host hook every module is located and read through.
+     * <p>
+     * <strong>Without one, no module can be loaded.</strong> Every static {@code import}, dynamic {@code import()} and
+     * {@code ShadowRealm.prototype.importValue} then fails with {@code TypeError: Cannot find module}, so a default
+     * runtime gives scripts no access to the file system. Use {@link JSFileSystemModuleLoader} to load modules from
+     * disk — confined to a root directory when the scripts are not trusted — or implement {@link IJSModuleLoader} to
+     * serve them from anywhere else.
+     * <p>
+     * Runtimes read the loader when they load a module, so changing it affects every runtime built from these options.
+     *
+     * @param moduleLoader
+     *            the loader, or null to load no modules
+     * @return this
+     */
     public JSRuntimeOptions setModuleLoader(IJSModuleLoader moduleLoader) {
         this.moduleLoader = moduleLoader;
         return this;

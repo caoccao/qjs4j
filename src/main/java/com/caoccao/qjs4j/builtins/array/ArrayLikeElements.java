@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 
 /** Indexed reads shared by Array and TypedArray methods, using the length captured on entry. */
 final class ArrayLikeElements {
@@ -57,7 +56,7 @@ final class ArrayLikeElements {
 
     JSValue getProperty(long index) {
         return typedArray == null
-                ? object.get(PropertyKey.fromIndexString(index))
+                ? object.get(JSPropertyKey.fromIndexString(index))
                 : typedArray.getElementOrUndefined(index);
     }
 
@@ -150,7 +149,7 @@ final class ArrayLikeElements {
         if (object instanceof JSArray array && array.hasElement(index)) {
             return array.get(index);
         }
-        PropertyKey key = PropertyKey.fromIndexString(index);
+        JSPropertyKey key = JSPropertyKey.fromIndexString(index);
         return object.has(key) && !context.hasPendingException() ? object.get(key) : null;
     }
 

@@ -186,7 +186,7 @@ enum AtomicOperation {
         }
         long indexLong = JSTypeConversions.toIndex(context, indexValue);
         if (context.hasPendingException()) {
-            throw new com.caoccao.qjs4j.exceptions.JSException(context.getPendingException());
+            throw new JSException(context.getPendingException());
         }
         if (indexLong >= typedArrayLength) {
             throw new JSRangeErrorException("Index out of bounds");

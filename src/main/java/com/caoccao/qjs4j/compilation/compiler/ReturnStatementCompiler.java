@@ -80,13 +80,19 @@ final class ReturnStatementCompiler {
         if (compilerContext.isInAsyncFunction && compilerContext.isInGeneratorFunction && explicitValue) {
             compilerContext.emitter.emitOpcode(Opcode.AWAIT);
         }
+        Opcode returnOpcode = compilerContext.isInAsyncFunction ? Opcode.RETURN_ASYNC : Opcode.RETURN;
+        if (!UnwindCompiler.hasBoundaries(compilerContext, 0, null)) {
+            // Nothing to leave: the value on the stack is returned as it is.
+            compilerContext.emitter.emitOpcode(returnOpcode);
+            return;
+        }
+        // The value is kept in a local while the unwinding code runs, which uses the operand stack.
         int returnValueIndex = compilerContext.storeTemporary("#return_value_");
 
         // Dispose resources, run finally blocks and close loop iterators, innermost first in the order they nest.
         UnwindCompiler.emitUnwind(compilerContext, 0, null);
 
         compilerContext.emitter.emitGetLocal(returnValueIndex);
-        // Emit RETURN_ASYNC for async functions, RETURN for sync functions
-        compilerContext.emitter.emitOpcode(compilerContext.isInAsyncFunction ? Opcode.RETURN_ASYNC : Opcode.RETURN);
+        compilerContext.emitter.emitOpcode(returnOpcode);
     }
 }

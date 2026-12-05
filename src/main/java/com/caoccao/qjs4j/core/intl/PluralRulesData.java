@@ -23,7 +23,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /** Generated from CLDR 48 by scripts/python/generate_plural_rules.py. */
-final class PluralRulesData {
+public final class PluralRulesData {
     private static final Map<String, List<Rule>> CARDINAL = new HashMap<>();
     private static final Map<String, List<Rule>> ORDINAL = new HashMap<>();
     private static final Map<String, Map<String, String>> RANGES = new HashMap<>();
@@ -197,11 +197,11 @@ final class PluralRulesData {
         }
     }
 
-    static List<String> categories(Locale locale, boolean ordinal) {
+    public static List<String> categories(Locale locale, boolean ordinal) {
         return rules(locale, ordinal).stream().map(Rule::category).collect(Collectors.toList());
     }
 
-    static String range(Locale locale, String start, String end) {
+    public static String range(Locale locale, String start, String end) {
         return RANGES.getOrDefault(locale.getLanguage(), Map.of()).getOrDefault(start + ':' + end, "other");
     }
 
@@ -219,7 +219,7 @@ final class PluralRulesData {
         return data.get("root");
     }
 
-    static String select(Locale locale, boolean ordinal, BigDecimal number, int exponent) {
+    public static String select(Locale locale, boolean ordinal, BigDecimal number, int exponent) {
         Operands operands = new Operands(number, exponent);
         for (Rule rule : rules(locale, ordinal)) {
             if (rule.matches(operands)) {

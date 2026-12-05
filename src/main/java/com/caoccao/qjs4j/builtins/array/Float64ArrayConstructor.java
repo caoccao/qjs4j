@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSFloat64Array;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.buffer.JSFloat64Array;
 
 public final class Float64ArrayConstructor {
     private Float64ArrayConstructor() {

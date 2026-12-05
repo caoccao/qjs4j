@@ -18,16 +18,41 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
 
+import java.text.DateFormat;
+import java.text.SimpleDateFormat;
 import java.time.ZoneId;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * Implementation of Intl object and Intl.* prototype methods.
  */
 public abstract class IntlBuiltins {
+    /**
+     * Identifiers {@code java.time} knows that are not canonical IANA time zone names: links, deprecated short names
+     * and the POSIX-style zones. Intl.supportedValuesOf leaves them out.
+     */
+    private static final Set<String> NON_CANONICAL_TIME_ZONES = Set.of("""
+            Africa/Asmera Africa/Timbuktu America/Argentina/ComodRivadavia America/Atka America/Buenos_Aires
+            America/Catamarca America/Coral_Harbour America/Cordoba America/Ensenada America/Fort_Wayne America/Godthab
+            America/Indianapolis America/Jujuy America/Knox_IN America/Louisville America/Mendoza America/Montreal
+            America/Nipigon America/Pangnirtung America/Porto_Acre America/Rainy_River America/Rosario
+            America/Santa_Isabel America/Shiprock America/Thunder_Bay America/Virgin America/Yellowknife
+            Antarctica/South_Pole Asia/Ashkhabad Asia/Calcutta Asia/Choibalsan Asia/Chongqing Asia/Chungking Asia/Dacca
+            Asia/Harbin Asia/Istanbul Asia/Kashgar Asia/Katmandu Asia/Macao Asia/Rangoon Asia/Saigon Asia/Tel_Aviv
+            Asia/Thimbu Asia/Ujung_Pandang Asia/Ulan_Bator Atlantic/Faeroe Atlantic/Jan_Mayen Australia/ACT
+            Australia/Canberra Australia/Currie Australia/LHI Australia/NSW Australia/North Australia/Queensland
+            Australia/South Australia/Tasmania Australia/Victoria Australia/West Australia/Yancowinna Brazil/Acre
+            Brazil/DeNoronha Brazil/East Brazil/West CET CST6CDT Canada/Atlantic Canada/Central Canada/Eastern
+            Canada/Mountain Canada/Newfoundland Canada/Pacific Canada/Saskatchewan Canada/Yukon Chile/Continental
+            Chile/EasterIsland Cuba EET EST EST5EDT Egypt Eire Etc/GMT Etc/GMT+0 Etc/GMT-0 Etc/GMT0 Etc/Greenwich
+            Etc/UCT Etc/UTC Etc/Universal Etc/Zulu Europe/Belfast Europe/Kiev Europe/Nicosia Europe/Tiraspol
+            Europe/Uzhgorod Europe/Zaporozhye GB GB-Eire GMT GMT+0 GMT-0 GMT0 Greenwich HST Hongkong Iceland Iran
+            Israel Jamaica Japan Kwajalein Libya MET MST MST7MDT Mexico/BajaNorte Mexico/BajaSur Mexico/General NZ
+            NZ-CHAT Navajo PRC PST8PDT Pacific/Enderbury Pacific/Johnston Pacific/Ponape Pacific/Samoa Pacific/Truk
+            Pacific/Yap Poland Portugal ROC ROK Singapore Turkey UCT US/Alaska US/Aleutian US/Arizona US/Central
+            US/East-Indiana US/Eastern US/Hawaii US/Indiana-Starke US/Michigan US/Mountain US/Pacific US/Samoa
+            Universal W-SU WET Zulu""".split("\\s+"));
     static final Set<String> SANCTIONED_SIMPLE_UNITS;
-
     private static final List<String> SORTED_SIMPLE_UNITS = List.of("acre", "bit", "byte", "celsius", "centimeter",
             "day", "degree", "fahrenheit", "fluid-ounce", "foot", "gallon", "gigabit", "gigabyte", "gram", "hectare",
             "hour", "inch", "kilobit", "kilobyte", "kilogram", "kilometer", "liter", "megabit", "megabyte", "meter",
@@ -43,6 +68,21 @@ public abstract class IntlBuiltins {
             "GMT+0", "GMT-0", "GMT0", // IANA backward-compat Link entries
             "ROC", // Republic of China → Asia/Taipei
     };
+
+    /**
+     * The canonical calendars, per ECMA-402. {@code islamic} and {@code islamic-rgsa} are not among them:
+     * DateTimeFormat resolves them to {@code islamic-civil}.
+     */
+    private static final List<String> SUPPORTED_CALENDARS = List.of("""
+            buddhist chinese coptic dangi ethioaa ethiopic gregory hebrew indian islamic-civil islamic-tbla
+            islamic-umalqura iso8601 japanese persian roc""".split("\\s+"));
+    /**
+     * The collations, per ECMA-402, which must not include {@code standard} or {@code search}; no major Collator
+     * implementation accepts {@code compat}.
+     */
+    private static final List<String> SUPPORTED_COLLATIONS = List.of("""
+            big5han dict direct ducet emoji eor gb2312 phonebk phonetic pinyin reformed searchjl stroke trad unihan
+            zhuyin""".split("\\s+"));
 
     /**
      * Lazy-initialized map of lowercased timezone ID → canonical casing. Built from ZoneId.getAvailableZoneIds() plus
@@ -159,7 +199,7 @@ public abstract class IntlBuiltins {
         }
 
         // style (default: "long")
-        String style = IntlFormatOptions.readStringOption(context, options, PropertyKey.STYLE);
+        String style = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.STYLE);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -170,7 +210,7 @@ public abstract class IntlBuiltins {
         }
 
         // type (required — TypeError if undefined)
-        String type = IntlFormatOptions.readStringOption(context, options, PropertyKey.TYPE);
+        String type = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.TYPE);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -184,7 +224,7 @@ public abstract class IntlBuiltins {
         }
 
         // fallback (default: "code")
-        String fallback = IntlFormatOptions.readStringOption(context, options, PropertyKey.FALLBACK);
+        String fallback = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.FALLBACK);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -195,7 +235,7 @@ public abstract class IntlBuiltins {
         }
 
         // languageDisplay (default: "dialect")
-        String languageDisplay = IntlFormatOptions.readStringOption(context, options, PropertyKey.LANGUAGE_DISPLAY);
+        String languageDisplay = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.LANGUAGE_DISPLAY);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -284,7 +324,7 @@ public abstract class IntlBuiltins {
             }
 
             String granularity = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    PropertyKey.GRANULARITY, "grapheme", "grapheme", "word", "sentence");
+                    JSPropertyKey.GRANULARITY, "grapheme", "grapheme", "word", "sentence");
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -335,9 +375,9 @@ public abstract class IntlBuiltins {
         return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlDateTimeFormat.class, "DateTimeFormat");
     }
 
-    static void defineStringOption(JSObject options, String key, String value) {
+    public static void defineStringOption(JSObject options, String key, String value) {
         if (value != null) {
-            options.createDataProperty(PropertyKey.fromString(key), new JSString(value));
+            options.createDataProperty(JSPropertyKey.fromString(key), new JSString(value));
         }
     }
 
@@ -426,8 +466,8 @@ public abstract class IntlBuiltins {
      * Get the default hourCycle for a locale by inspecting the locale's time format pattern.
      */
     static String getLocaleDefaultHourCycle(Locale locale) {
-        java.text.DateFormat df = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, locale);
-        if (df instanceof java.text.SimpleDateFormat sdf) {
+        DateFormat df = DateFormat.getTimeInstance(DateFormat.SHORT, locale);
+        if (df instanceof SimpleDateFormat sdf) {
             String pattern = sdf.toPattern();
             if (pattern.contains("K")) {
                 return "h11"; // 0-11 hour (ja, ko)
@@ -625,7 +665,7 @@ public abstract class IntlBuiltins {
     private static JSValue relativeTimeFormat(JSContext context, IntlFormatOptions.ConstructorLocale constructor,
             JSObject optionsObject) {
         String numberingSystemOption = IntlFormatOptions.readStringOption(context, optionsObject,
-                PropertyKey.NUMBERING_SYSTEM);
+                JSPropertyKey.NUMBERING_SYSTEM);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -636,10 +676,10 @@ public abstract class IntlBuiltins {
             }
         }
 
-        String style = IntlFormatOptions.normalizedStringOption(context, optionsObject, PropertyKey.STYLE, "long",
+        String style = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.STYLE, "long",
                 "long", "short", "narrow");
-        String numeric = IntlFormatOptions.normalizedStringOption(context, optionsObject, PropertyKey.NUMERIC, "always",
-                "always", "auto");
+        String numeric = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.NUMERIC,
+                "always", "always", "auto");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -715,86 +755,20 @@ public abstract class IntlBuiltins {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        List<String> values;
-        switch (key) {
-            case "calendar" -> {
-                // Per ECMA-402 and calendars-required-by-intl-era-monthcode test
-                // "islamic" and "islamic-rgsa" are excluded because DateTimeFormat
-                // resolves them to "islamic-civil" (they are not canonical calendar IDs)
-                values = new ArrayList<>(List.of("buddhist", "chinese", "coptic", "dangi", "ethioaa", "ethiopic",
-                        "gregory", "hebrew", "indian", "islamic-civil", "islamic-tbla", "islamic-umalqura", "iso8601",
-                        "japanese", "persian", "roc"));
-            }
-            case "collation" -> {
-                // Per ECMA-402: must NOT include "standard" or "search"
-                // "compat" not accepted by any major Collator implementation
-                values = new ArrayList<>(List.of("big5han", "dict", "direct", "ducet", "emoji", "eor", "gb2312",
-                        "phonebk", "phonetic", "pinyin", "reformed", "searchjl", "stroke", "trad", "unihan", "zhuyin"));
-            }
-            case "currency" -> {
-                Set<Currency> currencies = Currency.getAvailableCurrencies();
-                values = currencies.stream().map(Currency::getCurrencyCode).sorted().collect(Collectors.toList());
-            }
-            case "numberingSystem" -> {
-                values = new ArrayList<>(IntlFormatOptions.SUPPORTED_NUMBERING_SYSTEMS);
-                Collections.sort(values);
-            }
-            case "timeZone" -> {
-                Set<String> zoneIds = ZoneId.getAvailableZoneIds();
-                // IANA canonical timezone names: include Etc/GMT+N, Etc/GMT-N, UTC
-                // Exclude SystemV/, EST/MST/HST (deprecated short names), and non-canonical aliases
-                Set<String> nonCanonical = new HashSet<>(Set.of("EST", "MST", "HST", "GMT0", "Etc/GMT0",
-                        "Etc/Greenwich", "Etc/UCT", "Etc/Universal", "Etc/Zulu", "UCT", "GMT-0", "GMT+0", "Universal",
-                        "Zulu", "Greenwich", "Etc/GMT-0", "Etc/GMT+0", "Etc/GMT", "Etc/UTC", "GMT", "US/Alaska",
-                        "US/Aleutian", "US/Arizona", "US/Central", "US/East-Indiana", "US/Eastern", "US/Hawaii",
-                        "US/Indiana-Starke", "US/Michigan", "US/Mountain", "US/Pacific", "US/Samoa", "Canada/Atlantic",
-                        "Canada/Central", "Canada/Eastern", "Canada/Mountain", "Canada/Newfoundland", "Canada/Pacific",
-                        "Canada/Saskatchewan", "Canada/Yukon", "Australia/ACT", "Australia/Canberra", "Australia/LHI",
-                        "Australia/NSW", "Australia/North", "Australia/Queensland", "Australia/South",
-                        "Australia/Tasmania", "Australia/Victoria", "Australia/West", "Australia/Yancowinna",
-                        "Brazil/Acre", "Brazil/DeNoronha", "Brazil/East", "Brazil/West", "Chile/Continental",
-                        "Chile/EasterIsland", "Mexico/BajaNorte", "Mexico/BajaSur", "Mexico/General", "NZ", "NZ-CHAT",
-                        "Navajo", "PRC", "ROC", "ROK", "W-SU", "Cuba", "Egypt", "Eire", "Hongkong", "Iceland", "Iran",
-                        "Israel", "Jamaica", "Japan", "Kwajalein", "Libya", "Poland", "Portugal", "Singapore", "Turkey",
-                        "America/Atka", "America/Knox_IN", "Asia/Ashkhabad", "Asia/Calcutta", "Asia/Dacca",
-                        "Asia/Istanbul", "Asia/Macao", "Asia/Thimbu", "Asia/Ujung_Pandang", "Asia/Ulan_Bator",
-                        "Atlantic/Jan_Mayen", "Pacific/Truk"));
-                Collections.addAll(nonCanonical, "Europe/Nicosia", "Asia/Ashkhabad", "Asia/Calcutta", "Asia/Choibalsan",
-                        "Asia/Chongqing", "Asia/Chungking", "Asia/Dacca", "Asia/Harbin", "Asia/Istanbul",
-                        "Asia/Kashgar", "Asia/Katmandu", "Asia/Macao", "Asia/Rangoon", "Asia/Saigon", "Asia/Tel_Aviv",
-                        "Asia/Thimbu", "Asia/Ujung_Pandang", "Asia/Ulan_Bator", "Africa/Asmera", "Africa/Timbuktu",
-                        "Antarctica/South_Pole", "Australia/ACT", "Australia/Canberra", "Australia/Currie",
-                        "Australia/LHI", "Australia/NSW", "Australia/North", "Australia/Queensland", "Australia/South",
-                        "Australia/Tasmania", "Australia/Victoria", "Australia/West", "Australia/Yancowinna",
-                        "Pacific/Enderbury", "Pacific/Johnston", "Pacific/Ponape", "Pacific/Samoa", "Pacific/Truk",
-                        "Pacific/Yap", "Europe/Belfast", "Europe/Kiev", "Europe/Tiraspol", "Europe/Uzhgorod",
-                        "Europe/Zaporozhye", "America/Argentina/ComodRivadavia", "America/Atka", "America/Buenos_Aires",
-                        "America/Catamarca", "America/Coral_Harbour", "America/Cordoba", "America/Ensenada",
-                        "America/Fort_Wayne", "America/Godthab", "America/Indianapolis", "America/Jujuy",
-                        "America/Knox_IN", "America/Louisville", "America/Mendoza", "America/Montreal",
-                        "America/Nipigon", "America/Pangnirtung", "America/Porto_Acre", "America/Rainy_River",
-                        "America/Rosario", "America/Santa_Isabel", "America/Shiprock", "America/Thunder_Bay",
-                        "America/Virgin", "America/Yellowknife", "US/Alaska", "US/Aleutian", "US/Arizona", "US/Central",
-                        "US/East-Indiana", "US/Eastern", "US/Hawaii", "US/Indiana-Starke", "US/Michigan", "US/Mountain",
-                        "US/Pacific", "US/Samoa", "Atlantic/Faeroe", "Atlantic/Jan_Mayen", "Brazil/Acre",
-                        "Brazil/DeNoronha", "Brazil/East", "Brazil/West", "CET", "CST6CDT", "Canada/Atlantic",
-                        "Canada/Central", "Canada/Eastern", "Canada/Mountain", "Canada/Newfoundland", "Canada/Pacific",
-                        "Canada/Saskatchewan", "Canada/Yukon", "Chile/Continental", "Chile/EasterIsland", "Cuba", "EET",
-                        "EST", "EST5EDT", "Egypt", "Eire", "Etc/GMT", "Etc/GMT+0", "Etc/GMT-0", "Etc/GMT0",
-                        "Etc/Greenwich", "Etc/UCT", "Etc/UTC", "Etc/Universal", "Etc/Zulu", "GB", "GB-Eire", "GMT",
-                        "GMT+0", "GMT-0", "GMT0", "Greenwich", "HST", "Hongkong", "Iceland", "Iran", "Israel",
-                        "Jamaica", "Japan", "Kwajalein", "Libya", "MET", "MST", "MST7MDT", "Mexico/BajaNorte",
-                        "Mexico/BajaSur", "Mexico/General", "NZ", "NZ-CHAT", "Navajo", "PRC", "PST8PDT", "Poland",
-                        "Portugal", "ROC", "ROK", "Singapore", "Turkey", "UCT", "Universal", "W-SU", "WET", "Zulu");
-                values = zoneIds.stream()
-                        .filter(id -> !id.startsWith("SystemV/") && !nonCanonical.contains(id) && !id.equals("EST5EDT")
-                                && !id.equals("CST6CDT") && !id.equals("MST7MDT") && !id.equals("PST8PDT"))
-                        .sorted().collect(Collectors.toList());
-            }
-            case "unit" -> values = SORTED_SIMPLE_UNITS;
-            default -> {
-                return context.throwRangeError("Invalid key : " + key);
-            }
+        List<String> values = switch (key) {
+            case "calendar" -> SUPPORTED_CALENDARS;
+            case "collation" -> SUPPORTED_COLLATIONS;
+            case "currency" ->
+                Currency.getAvailableCurrencies().stream().map(Currency::getCurrencyCode).sorted().toList();
+            case "numberingSystem" -> IntlFormatOptions.SUPPORTED_NUMBERING_SYSTEMS.stream().sorted().toList();
+            case "timeZone" -> ZoneId.getAvailableZoneIds().stream()
+                    .filter(id -> !id.startsWith("SystemV/") && !NON_CANONICAL_TIME_ZONES.contains(id)).sorted()
+                    .toList();
+            case "unit" -> SORTED_SIMPLE_UNITS;
+            default -> null;
+        };
+        if (values == null) {
+            return context.throwRangeError("Invalid key : " + key);
         }
         JSArray result = context.createJSArray();
         for (String value : values) {

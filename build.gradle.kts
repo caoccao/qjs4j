@@ -120,9 +120,9 @@ spotless {
 }
 
 // The JDK that runs the tests. Defaults to the compilation toolchain; the CI matrix overrides it
-// with -PtestJavaVersion so each cell actually exercises the engine on that JDK. Pinning both to 17
-// meant the "JDK 21" matrix cell only proved that Gradle could be launched by 21 — the engine still
-// compiled and ran on 17 in both cells.
+// with -PtestJavaVersion so each cell exercises the engine on that JDK. Were both pinned to 17, the
+// "JDK 21" matrix cell would only prove that Gradle can be launched by 21 — the engine would compile
+// and run on 17 in both cells.
 val testJavaVersion = (findProperty("testJavaVersion") as String? ?: Config.Versions.JAVA_VERSION).toInt()
 
 java {
@@ -212,10 +212,10 @@ tasks.register<Test>("performanceTest") {
     // the engine, so this is what the task wants regardless.
     //
     // Setting it here is not by itself enough: the `withType<Test>` block below is configured
-    // second and its assignment wins, which is how a task documented as single-forked started
-    // twelve executors and measured the first benchmark iterations while the Octane workload had
-    // the same machine. That block now leaves this task's value alone, so this is the only place
-    // the number is decided and the outcome no longer depends on configuration order.
+    // second, and were its assignment applied to this task it would win, starting twelve executors
+    // that measure the first benchmark iterations while the Octane workload has the same machine.
+    // That block leaves this task's value alone, so this is the only place the number is decided
+    // and the outcome does not depend on configuration order.
     maxParallelForks = 1
     // No coverage agent. JaCoCo attaches to every Test task, and this one launches JMH, so the
     // benchmark ran instrumented — which is not an equal handicap for both sides of the
@@ -319,10 +319,10 @@ val test262AllowAnyRevision = providers.gradleProperty("test262AllowAnyRevision"
 
 // What a revision has to look like for the pin to mean anything: a full SHA-1 or SHA-256 object
 // name. Not a prefix — an abbreviation is not what the runner compares against, and not the empty
-// string a missing, empty or comment-only file produces. That empty string used to reach the runner
-// as "nothing is pinned", which the runner read as "nothing to enforce": the one file that defines
-// what reproducible means here could disable the guard by going missing. Both ends now refuse, and
-// -Ptest262AllowAnyRevision=true remains the single explicit way to run without a pin.
+// string a missing, empty or comment-only file produces. Were that empty string to reach the runner
+// as "nothing is pinned", the one file that defines what reproducible means here could disable the
+// guard by going missing, so both this script and the runner refuse it, and
+// -Ptest262AllowAnyRevision=true is the single explicit way to run without a pin.
 val test262RevisionPattern = Regex("[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
 
 // Register one Test262 selection.
@@ -418,24 +418,21 @@ val packageCoverageFloors = mapOf(
 // individually covered, so none can quietly become dead-but-shipped code again.
 val criticalClassLineFloors = mapOf(
     "com/caoccao/qjs4j/core/JSRuntime" to "0.95",
-    // 0.95, above the 0.90 this used to be. It was briefly lowered to 0.85 for margin, on a guess
-    // that a run reporting fewer covered lines than every other run had lost exec data — which
-    // lowering an assertion does nothing about, while it does let three covered lines quietly stop
-    // being covered. The three that were missing were the rollback around registering a
-    // reservation, unreachable from the public API because nothing in the class can throw between
-    // the charge and the handle; they now have a test that injects a registry that can, and the
-    // class is fully covered. Stricter than it was, with more room. No covered-line count is quoted
-    // here on purpose: the last one went stale on the very commit that added the test.
+    // The class is fully covered, including the rollback around registering a reservation, which the
+    // public API cannot reach because nothing in the class can throw between the charge and the
+    // handle: a test injects a registry that can. A run that reports fewer covered lines has lost
+    // coverage, not exec data, and lowering the floor would let covered lines quietly stop being
+    // covered. No covered-line count is quoted here: it would go stale with the next test.
     "com/caoccao/qjs4j/core/JSMemoryAccounting" to "0.95",
-    "com/caoccao/qjs4j/core/JSWeakEntryTable" to "0.85",
+    "com/caoccao/qjs4j/core/collection/JSWeakEntryTable" to "0.85",
     "com/caoccao/qjs4j/exceptions/JSException" to "0.95",
     "com/caoccao/qjs4j/exceptions/JSVirtualMachineException" to "0.80",
     "com/caoccao/qjs4j/cli/REPL" to "0.80",
     "com/caoccao/qjs4j/cli/QuickJSInterpreter" to "0.85",
-    "com/caoccao/qjs4j/core/collection/JSWeakSet" to "0.75",
+    "com/caoccao/qjs4j/core/JSWeakSet" to "0.75",
     "com/caoccao/qjs4j/core/JSObject" to "0.75",
-    "com/caoccao/qjs4j/core/collection/JSWeakMap" to "0.70",
-    "com/caoccao/qjs4j/core/buffer/JSArrayBuffer" to "0.70",
+    "com/caoccao/qjs4j/core/JSWeakMap" to "0.70",
+    "com/caoccao/qjs4j/core/JSArrayBuffer" to "0.70",
     "com/caoccao/qjs4j/utils/ByteArrayAtomics" to "0.65",
     "com/caoccao/qjs4j/utils/DynamicBuffer" to "0.70",
     // The realm collaborators JSContext was decomposed into. A package floor cannot protect any of
@@ -446,26 +443,26 @@ val criticalClassLineFloors = mapOf(
     // which left the other seven as anonymous lines in a large package: the decomposition is what
     // makes them independently maintainable, and a ratchet that does not name them does not keep
     // them that way.
-    "com/caoccao/qjs4j/core/EvalOverlayManager" to "0.95",
-    "com/caoccao/qjs4j/core/GlobalLexicalScope" to "0.95",
-    "com/caoccao/qjs4j/core/RegExpLegacyStatics" to "0.95",
-    "com/caoccao/qjs4j/core/JSErrorReporter" to "0.90",
-    "com/caoccao/qjs4j/core/JSValueFactory" to "0.80",
-    "com/caoccao/qjs4j/core/ModuleSourceTransformer" to "0.78",
-    "com/caoccao/qjs4j/core/EvalRunner" to "0.75",
-    "com/caoccao/qjs4j/core/ImportBindingInstaller" to "0.72",
-    "com/caoccao/qjs4j/core/ModuleLinker" to "0.70",
-    "com/caoccao/qjs4j/core/RealmIntrinsics" to "0.70",
+    "com/caoccao/qjs4j/core/eval/EvalOverlayManager" to "0.95",
+    "com/caoccao/qjs4j/core/global/GlobalLexicalScope" to "0.95",
+    "com/caoccao/qjs4j/core/regexp/RegExpLegacyStatics" to "0.95",
+    "com/caoccao/qjs4j/core/error/JSErrorReporter" to "0.90",
+    "com/caoccao/qjs4j/core/runtime/JSValueFactory" to "0.80",
+    "com/caoccao/qjs4j/core/module/ModuleSourceTransformer" to "0.78",
+    "com/caoccao/qjs4j/core/eval/EvalRunner" to "0.75",
+    "com/caoccao/qjs4j/core/module/ImportBindingInstaller" to "0.72",
+    "com/caoccao/qjs4j/core/module/ModuleLinker" to "0.70",
+    "com/caoccao/qjs4j/core/realm/RealmIntrinsics" to "0.70",
     // A class rule names one class and not the classes nested in it, and in these two that is where
     // most of the code is: EvalActivation is the eval pipeline run phase by phase and is larger than
     // EvalRunner itself, and ModuleLinkPass is the link-before-evaluate pass. A floor on the outer
     // class alone would gate less than half of what it appears to name.
-    "com/caoccao/qjs4j/core/EvalRunner.EvalActivation" to "0.75",
-    "com/caoccao/qjs4j/core/ModuleLinker.ModuleLinkPass" to "0.85",
+    "com/caoccao/qjs4j/core/eval/EvalRunner.EvalActivation" to "0.75",
+    "com/caoccao/qjs4j/core/module/ModuleLinker.ModuleLinkPass" to "0.85",
     // Lower than its neighbours because it is: the loader's TLA and deferred-evaluation ordering is
     // reached only by evaluating real module graphs, and much of it is still only covered that way.
     // It is a floor to raise, not a figure to be satisfied with.
-    "com/caoccao/qjs4j/core/ModuleLoader" to "0.50",
+    "com/caoccao/qjs4j/core/module/ModuleLoader" to "0.50",
 )
 
 // Branch floors, for the three collaborators whose job is control flow rather than allocation.
@@ -476,15 +473,16 @@ val criticalClassLineFloors = mapOf(
 // whichever side of it a test happened to take. Kept separate from the line floors rather than
 // widening that map to pairs, so a class that needs only a line floor still reads as one line.
 val criticalClassBranchFloors = mapOf(
-    "com/caoccao/qjs4j/core/EvalRunner" to "0.57",
-    "com/caoccao/qjs4j/core/EvalRunner.EvalActivation" to "0.62",
-    "com/caoccao/qjs4j/core/ModuleLinker" to "0.59",
-    "com/caoccao/qjs4j/core/ModuleLinker.ModuleLinkPass" to "0.75",
-    "com/caoccao/qjs4j/core/RealmIntrinsics" to "0.55",
+    "com/caoccao/qjs4j/core/eval/EvalRunner" to "0.57",
+    "com/caoccao/qjs4j/core/eval/EvalRunner.EvalActivation" to "0.62",
+    "com/caoccao/qjs4j/core/module/ModuleLinker" to "0.59",
+    "com/caoccao/qjs4j/core/module/ModuleLinker.ModuleLinkPass" to "0.75",
+    "com/caoccao/qjs4j/core/realm/RealmIntrinsics" to "0.55",
 )
 
 // Keep the original core and built-in coverage floors across their new subpackages.
-// Temporal already had separate packages and was outside both original measurements.
+// Core coverage includes the Temporal value types and the JavaScript keyword constants.
+// The Temporal helpers are outside the subsystem floors.
 val subsystemCoverageChecks = mapOf(
     "core" to ("0.68" to "0.53"),
     "builtins" to ("0.60" to "0.53"),
@@ -492,10 +490,19 @@ val subsystemCoverageChecks = mapOf(
     tasks.register<JacocoCoverageVerification>("jacoco${subsystem.replaceFirstChar { it.uppercase() }}CoverageVerification") {
         dependsOn(tasks.named("jacocoTestReport"))
         executionData(tasks.test.get())
-        classDirectories.setFrom(sourceSets.main.get().output.asFileTree.matching {
+        val classes = sourceSets.main.get().output.asFileTree
+        classDirectories.setFrom(classes.matching {
             include("com/caoccao/qjs4j/$subsystem/**")
             exclude("com/caoccao/qjs4j/$subsystem/temporal/**")
         })
+        if (subsystem == "core") {
+            classDirectories.from(classes.matching {
+                include(
+                    "com/caoccao/qjs4j/core/temporal/JSTemporal*.class",
+                    "com/caoccao/qjs4j/compilation/lexer/JSKeyword.class",
+                )
+            })
+        }
         violationRules {
             rule {
                 limit {

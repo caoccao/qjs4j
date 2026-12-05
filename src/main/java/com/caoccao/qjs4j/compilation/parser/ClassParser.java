@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.compilation.parser;
 
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.compilation.lexer.TokenType;
-import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.*;
@@ -436,7 +436,7 @@ final class ClassParser extends GrammarProduction {
             }
         }
         if (constructorMethodCount > 1) {
-            throw new JSSyntaxErrorException("property constructor appears more than once");
+            throw new JSSyntaxErrorException("A class may only have one constructor");
         }
     }
 

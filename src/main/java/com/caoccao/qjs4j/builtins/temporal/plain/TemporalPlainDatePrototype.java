@@ -23,14 +23,14 @@ import com.caoccao.qjs4j.builtins.temporal.duration.TemporalCalendarDifference;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateAddition;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateArithmetic;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalTimeZone;
 
 import java.math.BigInteger;
 import java.time.DateTimeException;
@@ -52,60 +52,12 @@ public final class TemporalPlainDatePrototype {
         return ARITHMETIC.shift(context, thisArg, args, 1);
     }
 
-    public static JSValue calendarId(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.calendarId(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue day(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue dayOfWeek(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY_OF_WEEK.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue dayOfYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAY_OF_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue daysInMonth(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAYS_IN_MONTH.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue daysInWeek(JSContext context, JSValue thisArg, JSValue[] args) {
         return TemporalDateProperty.daysInWeek(context, thisArg, RECEIVER);
     }
 
-    public static JSValue daysInYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAYS_IN_YEAR.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue equals(JSContext context, JSValue thisArg, JSValue[] args) {
         return RECEIVER.equalTo(context, thisArg, args, JSTemporalCalendarDate::sameDate);
-    }
-
-    public static JSValue era(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.ERA.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue eraYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.ERA_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue inLeapYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.IN_LEAP_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue month(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTH.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue monthCode(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTH_CODE.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue monthsInYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTHS_IN_YEAR.read(context, thisArg, RECEIVER);
     }
 
     public static JSValue since(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -185,13 +137,13 @@ public final class TemporalPlainDatePrototype {
         JSValue timeZoneLike = item;
         JSValue plainTimeLike = JSUndefined.INSTANCE;
         if (item instanceof JSObject itemObject) {
-            JSValue maybeTimeZone = itemObject.get(PropertyKey.TIME_ZONE);
+            JSValue maybeTimeZone = itemObject.get(JSPropertyKey.TIME_ZONE);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
             if (!(maybeTimeZone instanceof JSUndefined) && maybeTimeZone != null) {
                 timeZoneLike = maybeTimeZone;
-                plainTimeLike = itemObject.get(PropertyKey.fromString("plainTime"));
+                plainTimeLike = itemObject.get(JSPropertyKey.fromString("plainTime"));
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
@@ -243,10 +195,6 @@ public final class TemporalPlainDatePrototype {
         return RECEIVER.rejectValueOf(context);
     }
 
-    public static JSValue weekOfYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.WEEK_OF_YEAR.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
         return RECEIVER.withFields(context, thisArg, args, "Temporal error: Must specify at least one calendar field.",
                 TemporalPlainDatePrototype::withFields);
@@ -263,7 +211,7 @@ public final class TemporalPlainDatePrototype {
         TemporalPropertyBag bag = new TemporalPropertyBag(context, fields);
         Integer day = bag.positiveDateField("day");
         Integer month = bag.positiveDateField("month");
-        String monthCode = bag.stringByKey(PropertyKey.MONTH_CODE);
+        String monthCode = bag.stringByKey(JSPropertyKey.MONTH_CODE);
         TemporalPartialDate dateFields = bag.readYearAndEra(calendarId, day, month, monthCode);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
@@ -275,11 +223,4 @@ public final class TemporalPlainDatePrototype {
         return dateFields.merge(context, plainDate, JSValue.argumentOrUndefined(args, 1));
     }
 
-    public static JSValue year(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue yearOfWeek(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.YEAR_OF_WEEK.read(context, thisArg, RECEIVER);
-    }
 }

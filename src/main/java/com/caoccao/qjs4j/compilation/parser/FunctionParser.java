@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.compilation.parser;
 
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.compilation.lexer.TokenType;
-import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.*;
@@ -256,8 +256,11 @@ final class FunctionParser extends GrammarProduction {
     private static void validateMethodParameters(String kind, FunctionParams params) {
         boolean rest = params.restParameter() != null;
         int count = params.params().size() + (rest ? 1 : 0);
-        if ((JSKeyword.GET.equals(kind) && count != 0) || (JSKeyword.SET.equals(kind) && (rest || count != 1))) {
-            throw new JSSyntaxErrorException("invalid number of arguments for getter or setter");
+        if (JSKeyword.GET.equals(kind) && count != 0) {
+            throw new JSSyntaxErrorException("Getter must not have any formal parameters.");
+        }
+        if (JSKeyword.SET.equals(kind) && (rest || count != 1)) {
+            throw new JSSyntaxErrorException("Setter must have exactly one formal parameter.");
         }
         ParameterEarlyErrors.rejectDuplicates(params);
     }

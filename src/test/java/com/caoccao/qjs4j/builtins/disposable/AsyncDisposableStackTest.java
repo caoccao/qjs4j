@@ -19,9 +19,9 @@ package com.caoccao.qjs4j.builtins.disposable;
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.JSBoolean;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSPromise;
 import com.caoccao.qjs4j.core.JSTypeConversions;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

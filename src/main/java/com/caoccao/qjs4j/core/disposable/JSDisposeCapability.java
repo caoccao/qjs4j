@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.disposable;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 
 /**
  * The dispose capability of a scope with {@code using} or {@code await using} declarations, as the scope's compiled
@@ -62,6 +61,15 @@ public final class JSDisposeCapability extends JSObject {
         super(context, prototype);
     }
 
+    /**
+     * A dispose capability adds nothing to how a property is read, and the methods its scope's code reads are on its
+     * prototype.
+     */
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     private static JSValue add(JSContext context, JSValue thisArg, JSValue[] args, boolean async) {
         JSDisposeCapability scope = require(context, thisArg);
         if (scope == null) {
@@ -103,9 +111,9 @@ public final class JSDisposeCapability extends JSObject {
     }
 
     private static void defineMethod(JSObject prototype, String name, JSNativeCallback callback) {
-        prototype.defineProperty(PropertyKey.fromString(name),
+        prototype.defineProperty(JSPropertyKey.fromString(name),
                 new JSNativeFunction(prototype.getContext(), name, 1, callback),
-                PropertyDescriptor.DataState.ConfigurableWritable);
+                JSPropertyDescriptor.DataState.ConfigurableWritable);
     }
 
     private static JSValue dispose(JSContext context, JSValue thisArg, JSValue[] args) {

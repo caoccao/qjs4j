@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 
 /** Class heritage, method definition and derived-constructor initialization. */
@@ -24,21 +25,21 @@ final class ClassOpcodes {
     private ClassOpcodes() {
     }
 
-    static void handleDefineClass(Opcode op, StackFrame executionContext) {
-        handleDefineClass(op, executionContext, false);
+    static void handleDefineClass(Opcode op, StackFrame frame) {
+        handleDefineClass(op, frame, false);
     }
 
     /**
      * Stack: [computedName,] superClass, constructor -> [computedName,] prototype, constructor. Computed definitions
      * keep the name on the stack and carry an explicit heritage flag.
      */
-    private static void handleDefineClass(Opcode op, StackFrame executionContext, boolean computed) {
-        int pc = executionContext.pc;
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
-        int classNameAtom = executionContext.bytecode.readU32(pc + 1);
-        int classFlags = computed ? executionContext.bytecode.readU8(pc + 5) : 0;
-        String className = executionContext.bytecode.getAtom(classNameAtom);
+    private static void handleDefineClass(Opcode op, StackFrame frame, boolean computed) {
+        int pc = frame.pc;
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        int classNameAtom = frame.bytecode.readU32(pc + 1);
+        int classFlags = computed ? frame.bytecode.readU8(pc + 5) : 0;
+        String className = frame.bytecode.getAtom(classNameAtom);
         JSValue constructorValue = (JSValue) stack[--sp];
         JSValue superClassValue = (JSValue) stack[--sp];
         JSValue computedClassNameValue = computed ? (JSValue) stack[sp - 1] : JSUndefined.INSTANCE;
@@ -48,29 +49,29 @@ final class ClassOpcodes {
                     (computed ? "DEFINE_CLASS_COMPUTED" : "DEFINE_CLASS") + ": constructor must be a function");
         }
 
-        JSObject prototypeObject = executionContext.virtualMachine.context.createJSObject();
+        JSObject prototypeObject = frame.virtualMachine.context.createJSObject();
         boolean hasHeritage = computed ? (classFlags & 1) != 0 : superClassValue != JSUndefined.INSTANCE;
-        boolean heritageSet = !hasHeritage
-                || setHeritage(executionContext, constructorFunction, prototypeObject, superClassValue);
+        boolean heritageSet = !hasHeritage || setHeritage(frame, constructorFunction, prototypeObject, superClassValue);
         // Reading the parent's prototype can run a getter, which can replace the backing array.
-        stack = executionContext.stack();
+        stack = frame.stack();
         if (!heritageSet) {
             stack[sp++] = JSUndefined.INSTANCE;
             stack[sp++] = JSUndefined.INSTANCE;
-            executionContext.finishOpcode(pc + op.getSize(), sp);
+            frame.finishOpcode(pc + op.getSize(), sp);
             return;
         }
 
-        constructorFunction.defineProperty(PropertyKey.PROTOTYPE, prototypeObject, PropertyDescriptor.DataState.None);
-        prototypeObject.defineProperty(PropertyKey.CONSTRUCTOR, constructorValue,
-                PropertyDescriptor.DataState.ConfigurableWritable);
+        constructorFunction.defineProperty(JSPropertyKey.PROTOTYPE, prototypeObject,
+                JSPropertyDescriptor.DataState.None);
+        prototypeObject.defineProperty(JSPropertyKey.CONSTRUCTOR, constructorValue,
+                JSPropertyDescriptor.DataState.ConfigurableWritable);
         JSString constructorName = computed
-                ? executionContext.virtualMachine.getComputedNameString(computedClassNameValue)
+                ? frame.virtualMachine.getComputedNameString(computedClassNameValue)
                 : new JSString(className);
         if (computed && constructorName.value().isEmpty()) {
             constructorName = new JSString(className);
         }
-        executionContext.virtualMachine.setObjectName(constructorValue, constructorName);
+        frame.virtualMachine.setObjectName(constructorValue, constructorName);
 
         // Set home object on constructor for super property access in constructors
         constructorFunction.setHomeObject(prototypeObject);
@@ -84,18 +85,18 @@ final class ClassOpcodes {
 
         stack[sp++] = prototypeObject;
         stack[sp++] = constructorValue;
-        executionContext.finishOpcode(pc + op.getSize(), sp);
+        frame.finishOpcode(pc + op.getSize(), sp);
     }
 
-    static void handleDefineClassComputed(Opcode op, StackFrame executionContext) {
-        handleDefineClass(op, executionContext, true);
+    static void handleDefineClassComputed(Opcode op, StackFrame frame) {
+        handleDefineClass(op, frame, true);
     }
 
-    static void handleDefineMethod(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
-        String methodName = executionContext.bytecode.readAtom(pc + 1);
+    static void handleDefineMethod(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        String methodName = frame.bytecode.readAtom(pc + 1);
         JSValue methodValue = (JSValue) stack[--sp];
         JSValue objectValue = (JSValue) stack[--sp];
 
@@ -103,24 +104,24 @@ final class ClassOpcodes {
             if (methodValue instanceof JSFunction methodFunction) {
                 methodFunction.setHomeObject(object);
             }
-            PropertyKey methodKey = PropertyKey.fromString(methodName);
+            JSPropertyKey methodKey = JSPropertyKey.fromString(methodName);
             boolean defineSucceeded = object.defineProperty(methodKey, methodValue,
-                    PropertyDescriptor.DataState.ConfigurableWritable);
+                    JSPropertyDescriptor.DataState.ConfigurableWritable);
             if (!defineSucceeded) {
-                executionContext.raiseTypeError("Cannot redefine property: " + methodKey.toPropertyString());
+                frame.raiseTypeError("Cannot redefine property: " + methodKey.toPropertyString());
                 return;
             }
         }
 
         stack[sp++] = objectValue;
-        executionContext.finishOpcode(op, sp);
+        frame.finishOpcode(op, sp);
     }
 
-    static void handleDefineMethodComputed(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
-        int methodFlags = executionContext.bytecode.readU8(pc + 1);
+    static void handleDefineMethodComputed(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        int methodFlags = frame.bytecode.readU8(pc + 1);
         boolean enumerable = (methodFlags & 4) != 0;
         boolean nonWritable = (methodFlags & 8) != 0;
         int methodKind = methodFlags & 3;
@@ -130,9 +131,9 @@ final class ClassOpcodes {
         JSValue objectValue = (JSValue) stack[sp - 1];
 
         if (objectValue instanceof JSObject object) {
-            JSValue propertyKeyValue = executionContext.virtualMachine.toPropertyKeyValue(propertyValue);
-            PropertyKey key = PropertyKey.fromValue(executionContext.virtualMachine.context, propertyKeyValue);
-            JSString computedName = executionContext.virtualMachine.getComputedNameString(propertyKeyValue);
+            JSValue propertyKeyValue = frame.virtualMachine.toPropertyKeyValue(propertyValue);
+            JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, propertyKeyValue);
+            JSString computedName = frame.virtualMachine.getComputedNameString(propertyKeyValue);
             boolean isPrivateSymbolKey = key != null && key.isSymbol() && key.asSymbol().isPrivateName();
             boolean isProxyPrivateTarget = isPrivateSymbolKey && object instanceof JSProxy;
             if (methodValue instanceof JSFunction methodFunction) {
@@ -152,15 +153,14 @@ final class ClassOpcodes {
                 } else {
                     namePrefix = "";
                 }
-                executionContext.virtualMachine.setObjectName(methodFunction,
-                        new JSString(namePrefix + computedName.value()));
-                JSContext context = executionContext.virtualMachine.context;
+                frame.virtualMachine.setObjectName(methodFunction, new JSString(namePrefix + computedName.value()));
+                JSContext context = frame.virtualMachine.context;
                 boolean wasStrictMode = context.isStrictMode();
                 try {
                     if (wasStrictMode) {
                         context.exitStrictMode();
                     }
-                    methodFunction.delete(PropertyKey.PROTOTYPE);
+                    methodFunction.delete(JSPropertyKey.PROTOTYPE);
                 } finally {
                     if (wasStrictMode) {
                         context.enterStrictMode();
@@ -169,42 +169,42 @@ final class ClassOpcodes {
             }
 
             JSProxy privateProxy = isProxyPrivateTarget ? (JSProxy) object : null;
-            PropertyDescriptor descriptor;
+            JSPropertyDescriptor descriptor;
             if (methodKind == 0) {
                 if (isPrivateSymbolKey && (privateProxy == null
                         ? object.hasOwnProperty(key)
                         : privateProxy.hasOwnPrivatePropertyDirect(key))) {
-                    executionContext.raiseTypeError("Cannot initialize the same private elements twice on an object");
+                    frame.raiseTypeError("Cannot initialize the same private elements twice on an object");
                     return;
                 }
-                PropertyDescriptor.DataState state;
+                JSPropertyDescriptor.DataState state;
                 if (nonWritable) {
                     state = enumerable
-                            ? PropertyDescriptor.DataState.EnumerableConfigurable
-                            : PropertyDescriptor.DataState.Configurable;
+                            ? JSPropertyDescriptor.DataState.EnumerableConfigurable
+                            : JSPropertyDescriptor.DataState.Configurable;
                 } else {
                     state = enumerable
-                            ? PropertyDescriptor.DataState.All
-                            : PropertyDescriptor.DataState.ConfigurableWritable;
+                            ? JSPropertyDescriptor.DataState.All
+                            : JSPropertyDescriptor.DataState.ConfigurableWritable;
                 }
-                descriptor = PropertyDescriptor.dataDescriptor(methodValue, state);
+                descriptor = JSPropertyDescriptor.dataDescriptor(methodValue, state);
             } else if (methodKind == 1 || methodKind == 2) {
                 boolean isGetter = methodKind == 1;
-                PropertyDescriptor previous = privateProxy == null
+                JSPropertyDescriptor previous = privateProxy == null
                         ? object.getOwnPropertyDescriptor(key)
                         : privateProxy.getOwnPrivatePropertyDescriptorDirect(key);
                 if (isPrivateSymbolKey && previous != null && (previous.isDataDescriptor()
                         || (isGetter ? previous.getGetter() : previous.getSetter()) != null)) {
-                    executionContext.raiseTypeError("Cannot initialize the same private elements twice on an object");
+                    frame.raiseTypeError("Cannot initialize the same private elements twice on an object");
                     return;
                 }
                 JSFunction method = methodValue instanceof JSFunction function ? function : null;
                 JSFunction getter = isGetter ? method : previous != null ? previous.getGetter() : null;
                 JSFunction setter = !isGetter ? method : previous != null ? previous.getSetter() : null;
-                descriptor = PropertyDescriptor.accessorDescriptor(getter, setter,
+                descriptor = JSPropertyDescriptor.accessorDescriptor(getter, setter,
                         enumerable
-                                ? PropertyDescriptor.AccessorState.All
-                                : PropertyDescriptor.AccessorState.Configurable);
+                                ? JSPropertyDescriptor.AccessorState.All
+                                : JSPropertyDescriptor.AccessorState.Configurable);
             } else {
                 throw new JSEngineInvariantException("DEFINE_METHOD_COMPUTED: unsupported method flags " + methodFlags);
             }
@@ -212,51 +212,51 @@ final class ClassOpcodes {
                 privateProxy.definePrivatePropertyDirect(key, descriptor);
             } else if (!object.defineProperty(key, descriptor)) {
                 String keyName = key != null ? key.toPropertyString() : "property";
-                executionContext.raiseTypeError("Cannot redefine property: " + keyName);
+                frame.raiseTypeError("Cannot redefine property: " + keyName);
                 return;
             }
         }
 
-        executionContext.finishOpcode(op, sp);
+        frame.finishOpcode(op, sp);
     }
 
-    static void handleInitCtor(Opcode op, StackFrame executionContext) {
-        CallStack operandStack = executionContext.beginStackOpcode();
-        JSValue frameNewTarget = executionContext.virtualMachine.currentFrame.getNewTarget();
+    static void handleInitCtor(Opcode op, StackFrame activeFrame) {
+        CallStack operandStack = activeFrame.beginStackOpcode();
+        JSValue frameNewTarget = activeFrame.virtualMachine.currentFrame.getNewTarget();
         if (frameNewTarget.isNullOrUndefined()) {
-            // Keep direct VM opcode tests stable when executionContext.virtualMachine.execute() is used without
+            // Keep direct VM opcode tests stable when activeFrame.virtualMachine.execute() is used without
             // constructor plumbing.
-            if (executionContext.virtualMachine.currentFrame.getCaller() == null) {
-                JSValue fallbackThis = executionContext.virtualMachine.currentFrame.getThisArg();
+            if (activeFrame.virtualMachine.currentFrame.getCaller() == null) {
+                JSValue fallbackThis = activeFrame.virtualMachine.currentFrame.getThisArg();
                 if (fallbackThis instanceof JSObject) {
                     operandStack.push(fallbackThis);
-                    executionContext.finishStackOpcode(op);
+                    activeFrame.finishStackOpcode(op);
                     return;
                 }
             }
-            executionContext.raiseTypeError("class constructors must be invoked with 'new'");
+            activeFrame.raiseTypeError("class constructors must be invoked with 'new'");
             return;
         }
 
         // Per ES spec BindThisValue: if thisBindingStatus is "initialized", throw ReferenceError.
         // Arrow functions share the this-binding with the enclosing derived constructor.
         // Check if this was already initialized by a previous super() call.
-        JSFunction currentFunction = executionContext.virtualMachine.currentFrame.getFunction();
-        if (hasInitializedThis(executionContext, currentFunction)) {
-            executionContext.raiseReferenceError("Super constructor may only be called once");
+        JSFunction currentFunction = activeFrame.virtualMachine.currentFrame.getFunction();
+        if (hasInitializedThis(activeFrame, currentFunction)) {
+            activeFrame.raiseReferenceError("Super constructor may only be called once");
             operandStack.push(JSUndefined.INSTANCE);
-            executionContext.finishStackOpcode(op);
+            activeFrame.finishStackOpcode(op);
             return;
         }
 
         // Explicit super(...): APPLY constructor mode left the initialized this value on stack.
-        if (operandStack.getStackTop() > executionContext.virtualMachine.currentFrame.getStackBase()) {
+        if (operandStack.getStackTop() > activeFrame.virtualMachine.currentFrame.getStackBase()) {
             JSValue thisValue = operandStack.pop();
             if (!(thisValue instanceof JSObject jsObject)) {
-                executionContext.failStackTypeError(op, "super() returned non-object");
+                activeFrame.failStackTypeError(op, "super() returned non-object");
                 return;
             }
-            initializeDerivedThis(executionContext.virtualMachine.currentFrame, jsObject);
+            initializeDerivedThis(activeFrame.virtualMachine.currentFrame, jsObject);
             // For arrow functions and eval inside derived constructors, update the captured this
             // and propagate the initialized this back to the enclosing constructor frame.
             if (currentFunction instanceof JSBytecodeFunction currentBf
@@ -264,7 +264,7 @@ final class ClassOpcodes {
                 if (currentBf.isArrow()) {
                     currentBf.setCapturedThisArg(jsObject);
                 }
-                StackFrame callerFrame = executionContext.virtualMachine.currentFrame.getCaller();
+                StackFrame callerFrame = activeFrame.virtualMachine.currentFrame.getCaller();
                 while (callerFrame != null) {
                     JSFunction callerFunc = callerFrame.getFunction();
                     if (callerFunc instanceof JSBytecodeFunction callerBf && callerBf.isDerivedConstructor()) {
@@ -280,64 +280,64 @@ final class ClassOpcodes {
             // constructor(...args) { super(...args); }
             JSObject superConstructorObject = currentFunction.getPrototype();
             if (!JSTypeChecking.isConstructor(superConstructorObject)) {
-                executionContext.failStackTypeError(op, "parent class must be constructor");
+                activeFrame.failStackTypeError(op, "parent class must be constructor");
                 return;
             }
 
             JSValue superResult;
             if (superConstructorObject instanceof JSProxy superProxy) {
-                superResult = superProxy.construct(executionContext.virtualMachine.context,
-                        executionContext.getArguments(), frameNewTarget);
+                superResult = superProxy.construct(activeFrame.virtualMachine.context, activeFrame.getArguments(),
+                        frameNewTarget);
             } else if (superConstructorObject instanceof JSFunction superConstructor) {
-                superResult = executionContext.virtualMachine.constructFunction(superConstructor,
-                        executionContext.getArguments(), frameNewTarget);
+                superResult = activeFrame.virtualMachine.constructFunction(superConstructor, activeFrame.getArguments(),
+                        frameNewTarget);
             } else {
-                executionContext.failStackTypeError(op, "parent class must be constructor");
+                activeFrame.failStackTypeError(op, "parent class must be constructor");
                 return;
             }
-            if (executionContext.capturePendingException()) {
+            if (activeFrame.capturePendingException()) {
                 operandStack.push(JSUndefined.INSTANCE);
             } else if (!(superResult instanceof JSObject superObject)) {
-                executionContext.raiseTypeError("super() returned non-object");
+                activeFrame.raiseTypeError("super() returned non-object");
                 operandStack.push(JSUndefined.INSTANCE);
             } else {
-                initializeDerivedThis(executionContext.virtualMachine.currentFrame, superObject);
+                initializeDerivedThis(activeFrame.virtualMachine.currentFrame, superObject);
                 operandStack.push(superObject);
             }
         }
-        executionContext.finishStackOpcode(op);
+        activeFrame.finishStackOpcode(op);
     }
 
-    static void handleSetHomeObject(Opcode op, StackFrame executionContext) {
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    static void handleSetHomeObject(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         JSValue homeObjectValue = (JSValue) stack[sp - 2];
         JSValue methodValue = (JSValue) stack[sp - 1];
         if (methodValue instanceof JSFunction methodFunction && homeObjectValue instanceof JSObject homeObject) {
             methodFunction.setHomeObject(homeObject);
         }
-        executionContext.advance(op);
+        frame.advance(op);
     }
 
-    static void handleSetName(Opcode op, StackFrame executionContext) {
-        int pc = executionContext.pc;
-        String name = executionContext.bytecode.readAtom(pc + 1);
-        executionContext.virtualMachine.setObjectName(executionContext.peek(0), new JSString(name));
-        executionContext.pc = pc + op.getSize();
+    static void handleSetName(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        String name = frame.bytecode.readAtom(pc + 1);
+        frame.virtualMachine.setObjectName(frame.peek(0), new JSString(name));
+        frame.pc = pc + op.getSize();
     }
 
-    static void handleSetNameComputed(Opcode op, StackFrame executionContext) {
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    static void handleSetNameComputed(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         JSValue nameValue = (JSValue) stack[sp - 2];
-        executionContext.virtualMachine.setObjectName((JSValue) stack[sp - 1],
-                executionContext.virtualMachine.getComputedNameString(nameValue));
-        executionContext.advance(op);
+        frame.virtualMachine.setObjectName((JSValue) stack[sp - 1],
+                frame.virtualMachine.getComputedNameString(nameValue));
+        frame.advance(op);
     }
 
-    static void handleSetProto(Opcode op, StackFrame executionContext) {
-        JSStackValue[] stack = executionContext.stack();
-        int sp = executionContext.sp;
+    static void handleSetProto(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
         JSValue prototypeValue = (JSValue) stack[--sp];
         JSValue objectValue = (JSValue) stack[sp - 1];
         if (objectValue instanceof JSObject object) {
@@ -347,7 +347,7 @@ final class ClassOpcodes {
                 object.setPrototype(null);
             }
         }
-        executionContext.finishOpcode(op, sp);
+        frame.finishOpcode(op, sp);
     }
 
     private static boolean hasInitializedThis(StackFrame frame, JSFunction function) {
@@ -370,19 +370,19 @@ final class ClassOpcodes {
         }
     }
 
-    private static boolean setHeritage(StackFrame ctx, JSFunction constructor, JSObject prototype, JSValue parent) {
+    private static boolean setHeritage(StackFrame frame, JSFunction constructor, JSObject prototype, JSValue parent) {
         if (parent instanceof JSNull) {
             prototype.setPrototype(null);
             return true;
         }
-        VirtualMachine vm = ctx.virtualMachine;
+        VirtualMachine vm = frame.virtualMachine;
         if (!(parent instanceof JSObject parentObject) || !JSTypeChecking.isConstructor(parent)) {
             vm.context.throwTypeError("parent class must be constructor");
             vm.pendingException = vm.context.getPendingException();
             return false;
         }
-        JSValue parentPrototype = parentObject.get(PropertyKey.PROTOTYPE);
-        if (ctx.capturePendingException()) {
+        JSValue parentPrototype = parentObject.get(JSPropertyKey.PROTOTYPE);
+        if (frame.capturePendingException()) {
             return false;
         }
         if (parentPrototype instanceof JSObject object) {

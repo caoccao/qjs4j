@@ -17,26 +17,25 @@
 package com.caoccao.qjs4j.core.temporal.rounding;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 
-import java.util.Optional;
 import java.math.BigInteger;
+import java.util.Optional;
 
 /**
  * Parsed and validated settings for Temporal since()/until() operations.
  * <p>
- * The {@link #parse} factory method consolidates the duplicated option-parsing logic that was previously reimplemented
- * in each Temporal prototype.
+ * The {@link #parse} factory method holds the option-parsing logic that every Temporal prototype's since()/until()
+ * shares.
  */
 public record TemporalDifferenceSettings(TemporalUnit largestUnit, TemporalUnit smallestUnit, long roundingIncrement,
         TemporalRoundingMode roundingMode) {
 
     /**
-     * Parses and validates difference options from a JS options argument. This replaces the per-prototype
-     * getDifferenceSettings / parseDifferenceOptions methods.
+     * Parses and validates difference options from a JS options argument, for every Temporal prototype.
      *
      * @param context
      *            the JS context

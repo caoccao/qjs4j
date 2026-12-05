@@ -16,11 +16,10 @@
 
 package com.caoccao.qjs4j.builtins.temporal;
 
-import com.caoccao.qjs4j.core.PropertyKey;
-
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
+import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 
 /** Time fields interleave with month and offset fields in the observable order of property access. */
 public final class TemporalTimeFields extends TemporalPropertyBag {
@@ -42,18 +41,18 @@ public final class TemporalTimeFields extends TemporalPropertyBag {
     }
 
     public void readNanosecond() {
-        nanosecond = integerByKey(PropertyKey.NANOSECOND);
+        nanosecond = integerByKey(JSPropertyKey.NANOSECOND);
     }
 
     public void readSecond() {
-        second = integerByKey(PropertyKey.SECOND);
+        second = integerByKey(JSPropertyKey.SECOND);
     }
 
     public void readThroughMinute() {
-        hour = integerByKey(PropertyKey.HOUR);
-        microsecond = integerByKey(PropertyKey.MICROSECOND);
-        millisecond = integerByKey(PropertyKey.MILLISECOND);
-        minute = integerByKey(PropertyKey.MINUTE);
+        hour = integerByKey(JSPropertyKey.HOUR);
+        microsecond = integerByKey(JSPropertyKey.MICROSECOND);
+        millisecond = integerByKey(JSPropertyKey.MILLISECOND);
+        minute = integerByKey(JSPropertyKey.MINUTE);
     }
 
     public IsoTime regulate(IsoTime defaults, String overflow, String error) {

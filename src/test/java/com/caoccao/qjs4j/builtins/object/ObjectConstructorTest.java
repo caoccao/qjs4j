@@ -447,8 +447,8 @@ public class ObjectConstructorTest extends BaseJavetTest {
         JSObject obj = new JSObject(context);
         JSSymbol symbol1 = new JSSymbol("sym1");
         JSSymbol symbol2 = new JSSymbol("sym2");
-        obj.set(PropertyKey.fromSymbol(symbol1), new JSString("value1"));
-        obj.set(PropertyKey.fromSymbol(symbol2), new JSString("value2"));
+        obj.set(JSPropertyKey.fromSymbol(symbol1), new JSString("value1"));
+        obj.set(JSPropertyKey.fromSymbol(symbol2), new JSString("value2"));
 
         // Normal case: object with symbol properties
         var getOwnPropertySymbols = builtin(ObjectConstructor::getOwnPropertySymbols);
@@ -612,7 +612,7 @@ public class ObjectConstructorTest extends BaseJavetTest {
         assertPendingTypeError(keysMethod.call(JSNull.INSTANCE));
 
         JSObject negativeKey = context.createJSObject();
-        negativeKey.set(PropertyKey.fromIndex(-1), JSBoolean.TRUE);
+        negativeKey.set(JSPropertyKey.fromIndex(-1), JSBoolean.TRUE);
         JSArray keys = (JSArray) keysMethod.call(negativeKey);
         assertThat(keys.get(0)).isEqualTo(new JSString("-1"));
 

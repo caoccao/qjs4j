@@ -17,8 +17,9 @@
 package com.caoccao.qjs4j.compilation.parser;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSKeyword;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
+
 import java.util.*;
 
 /** ECMAScript declaration-name and scope conflict checks for statements. */
@@ -126,8 +127,8 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
      * twice, and none that is also var-declared — by a {@code var} anywhere in the body outside nested functions, or by
      * a top-level function declaration.
      * <p>
-     * Only module and script top levels and blocks used to be checked, so {@code function f() { let x; var x; }} was
-     * accepted and the {@code var} silently won.
+     * Checking only module and script top levels and blocks would accept {@code function f() { let x; var x; }} and let
+     * the {@code var} silently win.
      *
      * @param statements
      *            the body's statements

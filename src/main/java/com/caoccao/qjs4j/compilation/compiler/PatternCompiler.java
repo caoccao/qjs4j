@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.vm.Opcode;
 
 /**
@@ -39,8 +40,8 @@ final class PatternCompiler {
             emitDefaultValue(compilerContext, assignPattern.getLeft(), assignPattern.getRight());
             compilerContext.compilePattern(assignPattern.getLeft());
         } else if (pattern instanceof RestElement) {
-            // RestElement should only appear inside ArrayPattern or ObjectPattern, shouldn't reach here
-            throw new RuntimeException("RestElement can only appear inside ArrayPattern or ObjectPattern");
+            // The parser places a rest element only inside an array or object pattern, which compiles it itself.
+            throw new JSEngineInvariantException("RestElement can only appear inside ArrayPattern or ObjectPattern");
         }
     }
 

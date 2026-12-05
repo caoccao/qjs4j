@@ -23,9 +23,9 @@ import java.util.Locale;
 
 /** The locale selected when an Intl object is initialized. */
 public abstract class IntlLocaleObject extends JSObject {
-    final Locale locale;
+    protected final Locale locale;
 
-    IntlLocaleObject(JSContext context, Locale locale) {
+    public IntlLocaleObject(JSContext context, Locale locale) {
         super(context);
         this.locale = locale;
     }

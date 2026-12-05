@@ -17,10 +17,9 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 
 /** The promise reactions driving one asynchronous iteration, reused across its elements. */
-final class AsyncIteratorLoop {
+public final class AsyncIteratorLoop {
     private final JSAsyncIterator.AsyncIterationCallback callback;
     private final JSPromise completion;
     private final JSContext context;
@@ -30,7 +29,8 @@ final class AsyncIteratorLoop {
     private JSNativeFunction processed;
     private JSNativeFunction processError;
 
-    AsyncIteratorLoop(JSContext context, JSAsyncIterator iterator, JSAsyncIterator.AsyncIterationCallback callback) {
+    public AsyncIteratorLoop(JSContext context, JSAsyncIterator iterator,
+            JSAsyncIterator.AsyncIterationCallback callback) {
         this.context = context;
         this.iterator = iterator;
         this.callback = callback;
@@ -49,7 +49,7 @@ final class AsyncIteratorLoop {
         } else if (JSTypeChecking.isTruthy(object.get("done"))) {
             completion.fulfill(JSUndefined.INSTANCE);
         } else {
-            JSPromise processing = callback.iterate(object.get(PropertyKey.VALUE));
+            JSPromise processing = callback.iterate(object.get(JSPropertyKey.VALUE));
             if (processed == null) {
                 processed = new JSNativeFunction(context, "onProcessed", 1, (ctx, self, values) -> {
                     advance();
@@ -83,7 +83,7 @@ final class AsyncIteratorLoop {
         return JSUndefined.INSTANCE;
     }
 
-    JSPromise start() {
+    public JSPromise start() {
         advance();
         return completion;
     }

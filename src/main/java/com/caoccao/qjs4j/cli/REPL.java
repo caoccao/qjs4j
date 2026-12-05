@@ -17,11 +17,11 @@
 package com.caoccao.qjs4j.cli;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSFileSystemModuleLoader;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.module.JSFileSystemModuleLoader;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 
 import java.io.*;
@@ -32,12 +32,11 @@ import java.util.function.Consumer;
  * Read-Eval-Print Loop for interactive JavaScript execution.
  * <p>
  * The loop owns its runtime and its context and is {@link AutoCloseable}, so the interactive mode releases what it
- * created. It used to keep only the context — the {@code JSRuntime} was a local that went out of scope at the end of
- * the constructor — and nothing ever closed either.
+ * created. Keeping only the context would leave the {@code JSRuntime} a local that goes out of scope at the end of the
+ * constructor, with nothing left to close it.
  * <p>
  * Results are rendered by the same formatter {@code console.log} uses, which reads objects through physical storage
- * rather than through {@code Get}, so printing a prompt result cannot run a guest accessor. The renderer used to be
- * {@code return null}, so every evaluation printed {@code null}.
+ * rather than through {@code Get}, so printing a prompt result cannot run a guest accessor.
  */
 public final class REPL implements AutoCloseable {
     private final JSContext context;
@@ -121,7 +120,8 @@ public final class REPL implements AutoCloseable {
                 errorStream.println("Error: " + e.getMessage());
                 runtime.clearInterrupt();
             } catch (RuntimeException | Error e) {
-                // An Error, such as an OutOfMemoryError, used to end the session with a JVM stack dump.
+                // An Error, such as an OutOfMemoryError, is reported and the session goes on, rather than
+                // ending with a JVM stack dump.
                 errorStream.println("Error: " + e);
             }
         }

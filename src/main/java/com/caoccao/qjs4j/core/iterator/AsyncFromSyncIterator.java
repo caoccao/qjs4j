@@ -17,14 +17,13 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 
 /**
  * %AsyncFromSyncIteratorPrototype%: the {@code next}, {@code return} and {@code throw} of the async iterator that
  * CreateAsyncFromSyncIterator wraps around a synchronous one, for {@code for await} and {@code yield*} in an async
  * generator. Each returns a promise for the sync result, with its value awaited (AsyncFromSyncIteratorContinuation).
  */
-final class AsyncFromSyncIterator {
+public final class AsyncFromSyncIterator {
     private AsyncFromSyncIterator() {
     }
 
@@ -68,20 +67,15 @@ final class AsyncFromSyncIterator {
         if (iterator == null) {
             return;
         }
+        // IteratorClose with a throw completion preserves the original rejection; an engine failure propagates.
         try {
-            JSValue method = iterator.get(PropertyKey.RETURN);
-            if (!context.hasPendingException() && !method.isNullOrUndefined()) {
-                JSCall.call(context, method, iterator);
-            }
-        } catch (RuntimeException e) {
-            // IteratorClose with a throw completion preserves the original rejection; an engine failure propagates.
-            context.takeRejectionReason(e);
+            JSIteratorHelper.closeAfterThrow(context, iterator);
         } finally {
             context.clearAllPendingExceptions();
         }
     }
 
-    static JSPromise continueWith(JSContext context, JSValue value, boolean done, JSObject syncIterator) {
+    public static JSPromise continueWith(JSContext context, JSValue value, boolean done, JSObject syncIterator) {
         JSPromise valueWrapperPromise = JSPromise.promiseResolve(context, value);
         if (valueWrapperPromise == null) {
             JSValue reason = context.takeExecutionException();
@@ -112,11 +106,11 @@ final class AsyncFromSyncIterator {
      */
     private static JSPromise continueWithResult(JSContext context, JSObject result, JSObject iteratorToClose,
             JSObject abruptIteratorToClose) {
-        JSValue done = result.get(PropertyKey.DONE);
+        JSValue done = result.get(JSPropertyKey.DONE);
         if (context.hasPendingException()) {
             return closeAndReject(context, abruptIteratorToClose, context.takeExecutionException());
         }
-        JSValue value = result.get(PropertyKey.VALUE);
+        JSValue value = result.get(JSPropertyKey.VALUE);
         if (context.hasPendingException()) {
             return closeAndReject(context, abruptIteratorToClose, context.takeExecutionException());
         }
@@ -124,7 +118,7 @@ final class AsyncFromSyncIterator {
     }
 
     /** %AsyncFromSyncIteratorPrototype%.next(value): the argument, when given, is passed on to the sync next. */
-    static JSPromise next(JSContext context, JSObject syncIterator, JSValue next, JSValue[] args) {
+    public static JSPromise next(JSContext context, JSObject syncIterator, JSValue next, JSValue[] args) {
         return callAndContinue(context, syncIterator, next, args.length > 0 ? new JSValue[]{args[0]} : JSValue.NO_ARGS,
                 true, true);
     }
@@ -133,9 +127,9 @@ final class AsyncFromSyncIterator {
      * %AsyncFromSyncIteratorPrototype%.return(value): without a sync {@code return}, the result is
      * {@code { value, done: true }}; a rejected value does not close the iterator.
      */
-    static JSPromise returnMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
+    public static JSPromise returnMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
         // A getter's error is left pending, not thrown.
-        JSValue method = syncIterator.get(PropertyKey.RETURN);
+        JSValue method = syncIterator.get(JSPropertyKey.RETURN);
         if (context.hasPendingException()) {
             return JSAsyncIterator.rejectPendingException(context);
         }
@@ -155,31 +149,16 @@ final class AsyncFromSyncIterator {
      * %AsyncFromSyncIteratorPrototype%.throw(value): without a sync {@code throw}, the sync iterator is closed and the
      * promise rejects with a TypeError, or with the error closing it raised.
      */
-    static JSPromise throwMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
-        JSValue method = syncIterator.get(PropertyKey.THROW);
+    public static JSPromise throwMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
+        JSValue method = syncIterator.get(JSPropertyKey.THROW);
         if (context.hasPendingException()) {
             return JSAsyncIterator.rejectPendingException(context);
         }
         if (method.isNullOrUndefined()) {
             // IteratorClose with a normal completion: an error getting or calling return(), or a result that is not
             // an object, rejects instead of the missing-method TypeError.
-            try {
-                JSValue close = syncIterator.get(PropertyKey.RETURN);
-                if (context.hasPendingException()) {
-                    return JSAsyncIterator.rejectPendingException(context);
-                }
-                if (!close.isNullOrUndefined()) {
-                    JSValue closeResult = JSCall.call(context, close, syncIterator);
-                    if (context.hasPendingException()) {
-                        return JSAsyncIterator.rejectPendingException(context);
-                    }
-                    if (!(closeResult instanceof JSObject)) {
-                        return JSAsyncIterator.rejectTypeError(context, "Iterator result "
-                                + JSAsyncIterator.describeIteratorResult(closeResult) + " is not an object");
-                    }
-                }
-            } catch (RuntimeException e) {
-                return JSAsyncIterator.createRejectedPromise(context, context.takeRejectionReason(e));
+            if (!JSIteratorHelper.close(context, syncIterator, JSIteratorHelper.CloseWording.STATEMENT)) {
+                return JSAsyncIterator.rejectPendingException(context);
             }
             return JSAsyncIterator.rejectTypeError(context, "The iterator does not provide a 'throw' method.");
         }

@@ -130,7 +130,7 @@ final class ArrayJoin {
         if (boxed == null || context.hasPendingException()) {
             return context.getPendingException();
         }
-        JSValue method = boxed.get(PropertyKey.fromString("toLocaleString"), element);
+        JSValue method = boxed.get(JSPropertyKey.fromString("toLocaleString"), element);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }

@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.*;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,7 +39,7 @@ public class ArrayBufferConstructorTest extends BaseJavetTest {
         assertThat(result).isSameAs(arrayBufferConstructor);
 
         // Verify it also works via Symbol.species property
-        PropertyKey speciesKey = PropertyKey.SYMBOL_SPECIES;
+        JSPropertyKey speciesKey = JSPropertyKey.SYMBOL_SPECIES;
         JSValue speciesGetter = arrayBufferConstructor.get(speciesKey);
         assertThat(speciesGetter).isNotNull();
         assertThat(speciesGetter.isFunction()).isTrue();

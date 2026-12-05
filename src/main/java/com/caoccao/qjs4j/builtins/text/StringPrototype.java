@@ -17,8 +17,7 @@
 package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.intl.JSIntlCollator;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
+import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.unicode.UnicodeCaseMapping;
 import com.caoccao.qjs4j.unicode.UnicodeNormalization;
 
@@ -44,7 +43,7 @@ public final class StringPrototype {
         JSString str = toStringCheckObject(context, thisArg);
         String s = str.value();
 
-        // A missing index is undefined, which ToIntegerOrInfinity makes 0: "abc".at() is "a". It used to be undefined.
+        // A missing index is undefined, which ToIntegerOrInfinity makes 0: "abc".at() is "a", not undefined.
         long index = (long) JSTypeConversions.toInteger(context, JSValue.argumentOrUndefined(args, 0));
         int length = s.length();
 
@@ -286,7 +285,7 @@ public final class StringPrototype {
     public static JSValue indexOf(JSContext context, JSValue thisArg, JSValue[] args) {
         String s = toStringCheckObject(context, thisArg).value();
 
-        // A missing search string is undefined, which converts to "undefined"; it used to answer -1.
+        // A missing search string is undefined, which converts to "undefined": "undefined".indexOf() is 0, not -1.
         String searchStr = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
         long position = args.length > 1 ? (long) JSTypeConversions.toInteger(context, args[1]) : 0;
         position = Math.max(0, Math.min(position, s.length()));
@@ -302,11 +301,11 @@ public final class StringPrototype {
     }
 
     private static JSValue invokeRegExpMethod(JSContext context, JSValue thisArg, JSValue[] args,
-            PropertyKey methodKey) {
+            JSPropertyKey methodKey) {
         if (thisArg == null || thisArg.isNullOrUndefined()) {
             return context.throwTypeError("cannot convert to object");
         }
-        boolean all = methodKey == PropertyKey.SYMBOL_MATCH_ALL;
+        boolean all = methodKey == JSPropertyKey.SYMBOL_MATCH_ALL;
         JSValue argument = JSValue.argumentOrUndefined(args, 0);
         if (argument instanceof JSObject object) {
             if (all && !requireGlobalRegExp(context, object, "matchAll")) {
@@ -363,7 +362,7 @@ public final class StringPrototype {
     public static JSValue lastIndexOf(JSContext context, JSValue thisArg, JSValue[] args) {
         String s = toStringCheckObject(context, thisArg).value();
 
-        // A missing search string is undefined, which converts to "undefined"; it used to answer -1.
+        // A missing search string is undefined, which converts to "undefined": "undefined".lastIndexOf() is 0, not -1.
         String searchStr = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
         // ES2024 22.1.3.9: If numPos is NaN, let pos be +∞; otherwise let pos be ToIntegerOrInfinity(numPos)
         long position;
@@ -440,7 +439,7 @@ public final class StringPrototype {
      * regular expression.
      */
     public static JSValue match(JSContext context, JSValue thisArg, JSValue[] args) {
-        return invokeRegExpMethod(context, thisArg, args, PropertyKey.SYMBOL_MATCH);
+        return invokeRegExpMethod(context, thisArg, args, JSPropertyKey.SYMBOL_MATCH);
     }
 
     /**
@@ -448,7 +447,7 @@ public final class StringPrototype {
      * regular expression, including capturing groups.
      */
     public static JSValue matchAll(JSContext context, JSValue thisArg, JSValue[] args) {
-        return invokeRegExpMethod(context, thisArg, args, PropertyKey.SYMBOL_MATCH_ALL);
+        return invokeRegExpMethod(context, thisArg, args, JSPropertyKey.SYMBOL_MATCH_ALL);
     }
 
     /**
@@ -557,7 +556,8 @@ public final class StringPrototype {
         double countDouble = args.length > 0 ? JSTypeConversions.toInteger(context, args[0]) : 0;
 
         if (countDouble < 0 || Double.isInfinite(countDouble)) {
-            return context.throwRangeError("Invalid count value");
+            return context.throwRangeError(
+                    "Invalid count value: " + JSTypeConversions.toJavaString(context, JSNumber.of(countDouble)));
         }
 
         long count = (long) countDouble;
@@ -611,7 +611,7 @@ public final class StringPrototype {
             if (all && !requireGlobalRegExp(context, searchValueObject, "replaceAll")) {
                 return JSUndefined.INSTANCE;
             }
-            JSValue replacer = searchValueObject.get(PropertyKey.SYMBOL_REPLACE);
+            JSValue replacer = searchValueObject.get(JSPropertyKey.SYMBOL_REPLACE);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -702,7 +702,7 @@ public final class StringPrototype {
         if (context.hasPendingException() || isRegExp != 1) {
             return !context.hasPendingException();
         }
-        JSValue flags = object.get(PropertyKey.fromString("flags"));
+        JSValue flags = object.get(JSPropertyKey.fromString("flags"));
         if (context.hasPendingException()) {
             return false;
         }
@@ -726,7 +726,7 @@ public final class StringPrototype {
      * first match, or -1.
      */
     public static JSValue search(JSContext context, JSValue thisArg, JSValue[] args) {
-        return invokeRegExpMethod(context, thisArg, args, PropertyKey.SYMBOL_SEARCH);
+        return invokeRegExpMethod(context, thisArg, args, JSPropertyKey.SYMBOL_SEARCH);
     }
 
     private static JSValue searchString(JSContext context, JSValue thisArg, JSValue[] args, SearchMode mode) {
@@ -785,7 +785,7 @@ public final class StringPrototype {
         JSValue separatorArg = JSValue.argumentOrUndefined(args, 0);
         JSValue limitArg = JSValue.argumentOrUndefined(args, 1);
         if (separatorArg instanceof JSObject separatorObject) {
-            JSValue splitter = separatorObject.get(PropertyKey.SYMBOL_SPLIT);
+            JSValue splitter = separatorObject.get(JSPropertyKey.SYMBOL_SPLIT);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -810,7 +810,7 @@ public final class StringPrototype {
             return JSUndefined.INSTANCE;
         }
         // A RegExp reaches here only when its Symbol.split is undefined or null, and is then a string like any other
-        // object (step 6). It used to be matched as a pattern anyway: /,/ split "a,b" where V8 looks for "/,/".
+        // object (step 6). Matching it as a pattern anyway would make /,/ split "a,b" where V8 looks for "/,/".
         String separator = null;
         if (!(separatorArg instanceof JSUndefined)) {
             separator = JSTypeConversions.toJavaString(context, separatorArg);

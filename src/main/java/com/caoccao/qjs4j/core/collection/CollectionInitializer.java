@@ -23,100 +23,72 @@ import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
  * Shared iterable initialization for Map, Set, WeakMap, and WeakSet. Each collection retains its own storage and adder
  * while sharing the constructor protocol.
  */
-final class CollectionInitializer {
+public final class CollectionInitializer {
     private CollectionInitializer() {
     }
 
     /**
-     * Close after an abrupt completion, preserving its pending exception.
+     * Call the adder with an entry's key and value, or with the item.
+     *
+     * @return true when added; false with an exception pending
      */
-    private static void closeIterator(JSContext context, JSValue iterator) {
-        if (!(iterator instanceof JSObject iteratorObject)) {
-            return;
-        }
-        JSValue pendingException = context.getPendingException();
-        if (pendingException != null) {
-            context.clearPendingException();
-        }
-        JSValue returnMethod = iteratorObject.get(PropertyKey.RETURN);
-        if (returnMethod instanceof JSFunction returnFunction) {
-            try {
-                returnFunction.call(context, iterator);
-            } catch (RuntimeException ignored) {
-                // Per spec, the original error takes precedence over iterator close errors
+    private static boolean addItem(JSContext context, JSObject collection, JSValue adder, JSValue item,
+            boolean entries) {
+        try {
+            if (!entries) {
+                JSCall.call(context, adder, collection, item);
+                return !context.hasPendingException();
             }
-        }
-        // Clear any exception set by the return call, then restore the original
-        if (pendingException != null) {
-            context.clearPendingException();
-            context.setPendingException(pendingException);
+            if (!(item instanceof JSObject entry)) {
+                context.throwTypeError("Iterator value " + JSCall.describeValue(item) + " is not an entry object");
+                return false;
+            }
+            JSValue key = entry.get(JSPropertyKey.ZERO);
+            if (context.hasPendingException()) {
+                return false;
+            }
+            JSValue value = entry.get(JSPropertyKey.ONE);
+            if (context.hasPendingException()) {
+                return false;
+            }
+            JSCall.call(context, adder, collection, key, value);
+            return !context.hasPendingException();
+        } catch (RuntimeException exception) {
+            // A script error that left a bytecode getter or adder as a Java exception; an engine defect is rethrown.
+            context.setPendingException(context.takeRejectionReason(exception));
+            return false;
         }
     }
 
-    static JSObject initializeFromIterable(JSContext context, JSObject collection, JSValue[] args, boolean entries) {
+    public static JSObject initializeFromIterable(JSContext context, JSObject collection, JSValue[] args,
+            boolean entries) {
         if (args.length == 0 || args[0] instanceof JSUndefined || args[0] instanceof JSNull) {
             return collection;
         }
-        JSValue adder = collection.get(entries ? PropertyKey.SET : PropertyKey.fromString("add"));
+        JSValue adder = collection.get(entries ? JSPropertyKey.SET : JSPropertyKey.fromString("add"));
         if (context.hasPendingException()) {
             return returnAbruptResult(context, collection);
         }
-        if (!(adder instanceof JSFunction adderFunction)) {
+        if (!JSTypeChecking.isCallable(adder)) {
             return context.throwTypeError("set/add is not a function");
         }
 
         JSIteratorHelper.IteratorRecord iteratorRecord = JSIteratorHelper.getIterator(context, args[0]);
-        if (context.hasPendingException()) {
-            return returnAbruptResult(context, collection);
-        }
         if (iteratorRecord == null) {
-            JSIteratorHelper.throwNotIterable(context, args[0]);
             return returnAbruptResult(context, collection);
         }
-        JSObject iterator = iteratorRecord.iterator();
 
-        while (true) {
-            JSValue item = iteratorRecord.stepValue(context);
-            // Failures from advancing the iterator do not close it.
-            if (item == null) {
-                return context.hasPendingException() ? returnAbruptResult(context, collection) : collection;
-            }
-
-            JSValue[] adderArgs;
-            if (entries) {
-                if (!(item instanceof JSObject entry)) {
-                    closeIterator(context, iterator);
-                    return context.throwTypeError("Iterator value must be an object");
-                }
-                JSValue key = entry.get(PropertyKey.ZERO);
-                if (context.hasPendingException()) {
-                    closeIterator(context, iterator);
-                    return returnAbruptResult(context, collection);
-                }
-                JSValue value = entry.get(PropertyKey.ONE);
-                if (context.hasPendingException()) {
-                    closeIterator(context, iterator);
-                    return returnAbruptResult(context, collection);
-                }
-                adderArgs = new JSValue[]{key, value};
-            } else {
-                adderArgs = new JSValue[]{item};
-            }
-
-            try {
-                adderFunction.call(context, collection, adderArgs);
-            } catch (RuntimeException e) {
-                closeIterator(context, iterator);
-                throw e;
-            }
-            if (context.hasPendingException()) {
-                closeIterator(context, iterator);
+        // Failures from advancing the iterator do not close it; every failure after a step does.
+        while (iteratorRecord.advance(context)) {
+            if (!addItem(context, collection, adder, iteratorRecord.value(), entries)) {
+                iteratorRecord.closeAfterThrow(context);
                 return returnAbruptResult(context, collection);
             }
         }
+        return context.hasPendingException() ? returnAbruptResult(context, collection) : collection;
     }
 
-    static void initializePrototypeFromNewTarget(JSContext context, JSObject collection, String name) {
+    public static void initializePrototypeFromNewTarget(JSContext context, JSObject collection, String name) {
         JSValue newTarget = context.getNativeConstructorNewTarget();
         if (!(newTarget instanceof JSObject newTargetObject)) {
             return;
@@ -130,7 +102,7 @@ final class CollectionInitializer {
         }
     }
 
-    static JSObject returnAbruptResult(JSContext context, JSObject fallbackObject) {
+    public static JSObject returnAbruptResult(JSContext context, JSObject fallbackObject) {
         JSValue pendingException = context.getPendingException();
         if (pendingException instanceof JSObject pendingObject) {
             return pendingObject;

@@ -26,6 +26,7 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
+import com.sun.management.OperatingSystemMXBean;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -137,8 +138,7 @@ public final class CommonOperationsBenchmark {
     }
 
     private static String environment(Map<String, String> options, List<EngineSummary> summaries) {
-        com.sun.management.OperatingSystemMXBean os = (com.sun.management.OperatingSystemMXBean) ManagementFactory
-                .getOperatingSystemMXBean();
+        OperatingSystemMXBean os = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
         String commit = commandOutput("git", "rev-parse", "--short", "HEAD");
         String dirty = commandOutput("git", "status", "--porcelain", "--untracked-files=no").isEmpty()
                 ? ""

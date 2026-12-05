@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.core.temporal.iso;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 
 public record IsoDateTimeOffset(IsoDate date, IsoTime time, IsoOffset offset) {
     public static IsoDateTimeOffset parseInstantString(JSContext context, String input) {

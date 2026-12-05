@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.date;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.date.JSDate;
 
 /**
  * Implementation of Date constructor static methods.

@@ -18,11 +18,12 @@ package com.caoccao.qjs4j.builtins.temporal.duration;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationDouble;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalPartialDurationFieldValue;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
@@ -177,7 +178,7 @@ public final class TemporalDurationPrototype {
                 largestUnitProvided = true;
             }
 
-            JSValue relativeToValue = optionsObject.get(PropertyKey.fromString("relativeTo"));
+            JSValue relativeToValue = optionsObject.get(JSPropertyKey.fromString("relativeTo"));
             if (context.hasPendingException()) {
                 return null;
             }
@@ -255,7 +256,7 @@ public final class TemporalDurationPrototype {
     }
 
     private static TemporalPartialDurationFieldValue readPartialDurationField(JSContext context, JSObject fields,
-            PropertyKey fieldKey) {
+            JSPropertyKey fieldKey) {
         JSValue value = fields.get(fieldKey);
         if (context.hasPendingException()) {
             return null;
@@ -419,7 +420,7 @@ public final class TemporalDurationPrototype {
                 context.throwTypeError("Temporal error: totalOf must be an object.");
                 return JSUndefined.INSTANCE;
             }
-            JSValue relativeToValue = optionsObject.get(PropertyKey.fromString("relativeTo"));
+            JSValue relativeToValue = optionsObject.get(JSPropertyKey.fromString("relativeTo"));
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -427,7 +428,7 @@ public final class TemporalDurationPrototype {
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            JSValue unitValue = optionsObject.get(PropertyKey.UNIT);
+            JSValue unitValue = optionsObject.get(JSPropertyKey.UNIT);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

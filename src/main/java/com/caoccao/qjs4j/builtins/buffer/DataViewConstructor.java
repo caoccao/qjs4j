@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSDataView;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
 
 /**
  * Implementation of DataView constructor. Based on ES2020 DataView specification.

@@ -47,44 +47,8 @@ public final class TemporalPlainYearMonthPrototype {
         return ARITHMETIC.shift(context, thisArg, args, 1);
     }
 
-    public static JSValue calendarId(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.calendarId(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue daysInMonth(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAYS_IN_MONTH.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue daysInYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.DAYS_IN_YEAR.read(context, thisArg, RECEIVER);
-    }
-
     public static JSValue equals(JSContext context, JSValue thisArg, JSValue[] args) {
         return RECEIVER.equalTo(context, thisArg, args, JSTemporalCalendarDate::sameDate);
-    }
-
-    public static JSValue era(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.ERA.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue eraYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.ERA_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue inLeapYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.IN_LEAP_YEAR.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue month(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTH.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue monthCode(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTH_CODE.read(context, thisArg, RECEIVER);
-    }
-
-    public static JSValue monthsInYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.MONTHS_IN_YEAR.read(context, thisArg, RECEIVER);
     }
 
     public static JSValue referenceISODay(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -130,10 +94,10 @@ public final class TemporalPlainYearMonthPrototype {
         IsoCalendarDate calendarDateFields = plainYearMonth.getIsoDate()
                 .toIsoCalendarDate(plainYearMonth.getCalendarId());
         JSObject mergedFields = context.createJSObject();
-        mergedFields.set(PropertyKey.CALENDAR, new JSString(plainYearMonth.getCalendarId().identifier()));
-        mergedFields.set(PropertyKey.YEAR, JSNumber.of(calendarDateFields.year()));
-        mergedFields.set(PropertyKey.MONTH_CODE, new JSString(calendarDateFields.monthCode()));
-        mergedFields.set(PropertyKey.DAY, JSNumber.of(dayOfMonth));
+        mergedFields.set(JSPropertyKey.CALENDAR, new JSString(plainYearMonth.getCalendarId().identifier()));
+        mergedFields.set(JSPropertyKey.YEAR, JSNumber.of(calendarDateFields.year()));
+        mergedFields.set(JSPropertyKey.MONTH_CODE, new JSString(calendarDateFields.monthCode()));
+        mergedFields.set(JSPropertyKey.DAY, JSNumber.of(dayOfMonth));
         return TemporalCalendarFields.dateFromFields(context, mergedFields, JSUndefined.INSTANCE);
     }
 
@@ -157,9 +121,9 @@ public final class TemporalPlainYearMonthPrototype {
     private static JSValue withFields(JSContext context, JSTemporalPlainYearMonth plainYearMonth, JSObject fields,
             JSValue[] args) {
         TemporalPropertyBag bag = new TemporalPropertyBag(context, fields);
-        Integer month = bag.integerByKey(PropertyKey.MONTH);
-        String monthCode = bag.stringByKey(PropertyKey.MONTH_CODE);
-        Integer year = bag.integerByKey(PropertyKey.YEAR);
+        Integer month = bag.integerByKey(JSPropertyKey.MONTH);
+        String monthCode = bag.stringByKey(JSPropertyKey.MONTH_CODE);
+        Integer year = bag.integerByKey(JSPropertyKey.YEAR);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -182,12 +146,12 @@ public final class TemporalPlainYearMonthPrototype {
             }
             hasEraYear = eraYear != null;
         } else if (calendarId != TemporalCalendarId.ISO8601) {
-            JSValue eraValue = bag.valueByKey(PropertyKey.ERA);
+            JSValue eraValue = bag.valueByKey(JSPropertyKey.ERA);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
             hasEra = !(eraValue instanceof JSUndefined) && eraValue != null;
-            JSValue eraYearValue = bag.valueByKey(PropertyKey.ERA_YEAR);
+            JSValue eraYearValue = bag.valueByKey(JSPropertyKey.ERA_YEAR);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -239,9 +203,5 @@ public final class TemporalPlainYearMonthPrototype {
         TemporalPartialDate partialDate = new TemporalPartialDate(null, month,
                 monthCodeInfo == null ? null : monthCodeInfo.monthCode(), year, era, eraYear);
         return partialDate.mergeYearMonth(context, plainYearMonth, overflow);
-    }
-
-    public static JSValue year(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalDateProperty.YEAR.read(context, thisArg, RECEIVER);
     }
 }

@@ -65,7 +65,7 @@ final class IntlFormatOptions {
         if (context.hasPendingException()) {
             return options;
         }
-        String matcher = readStringOption(context, options, PropertyKey.LOCALE_MATCHER);
+        String matcher = readStringOption(context, options, JSPropertyKey.LOCALE_MATCHER);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -98,13 +98,13 @@ final class IntlFormatOptions {
         return empty;
     }
 
-    static Integer getOptionIntegerOrUndefined(JSContext context, JSObject optionsObject, PropertyKey key, int minimum,
-            int maximum) {
+    static Integer getOptionIntegerOrUndefined(JSContext context, JSObject optionsObject, JSPropertyKey key,
+            int minimum, int maximum) {
         return getOptionIntegerOrUndefined(context, optionsObject, key, minimum, maximum, null);
     }
 
-    static Integer getOptionIntegerOrUndefined(JSContext context, JSObject optionsObject, PropertyKey key, int minimum,
-            int maximum, String rangeError) {
+    static Integer getOptionIntegerOrUndefined(JSContext context, JSObject optionsObject, JSPropertyKey key,
+            int minimum, int maximum, String rangeError) {
         JSValue rawValue = optionsObject.get(key);
         if (context.hasPendingException()) {
             return null;
@@ -164,7 +164,7 @@ final class IntlFormatOptions {
     }
 
     static JSValue localeMatcherError(JSContext context, JSValue options, String operation) {
-        String matcher = readStringOption(context, options, PropertyKey.LOCALE_MATCHER);
+        String matcher = readStringOption(context, options, JSPropertyKey.LOCALE_MATCHER);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -178,7 +178,7 @@ final class IntlFormatOptions {
         return null;
     }
 
-    static String normalizedStringOption(JSContext context, JSValue options, PropertyKey key, String fallback,
+    static String normalizedStringOption(JSContext context, JSValue options, JSPropertyKey key, String fallback,
             String... allowed) {
         String value = readStringOption(context, options, key);
         return context.hasPendingException() ? null : normalizeOption(value, fallback, allowed);
@@ -196,14 +196,14 @@ final class IntlFormatOptions {
         throw new IllegalArgumentException("Invalid option value: " + rawValue);
     }
 
-    static String readNumericWidth(JSContext context, JSObject options, PropertyKey key) {
+    static String readNumericWidth(JSContext context, JSObject options, JSPropertyKey key) {
         return readValidatedOption(context, options, key, NUMERIC_WIDTHS);
     }
 
     /**
      * Read a string option from options object. Returns null if option is undefined.
      */
-    static String readStringOption(JSContext context, JSValue options, PropertyKey key) {
+    static String readStringOption(JSContext context, JSValue options, JSPropertyKey key) {
         if (!(options instanceof JSObject optionsObject) || context.hasPendingException()) {
             return null;
         }
@@ -217,7 +217,7 @@ final class IntlFormatOptions {
         return JSTypeConversions.toJavaString(context, rawValue);
     }
 
-    static String readTextWidth(JSContext context, JSObject options, PropertyKey key) {
+    static String readTextWidth(JSContext context, JSObject options, JSPropertyKey key) {
         return readValidatedOption(context, options, key, TEXT_WIDTHS);
     }
 
@@ -225,7 +225,7 @@ final class IntlFormatOptions {
      * Read a string option from options object, validate against allowed values. Returns null if option is undefined.
      * Throws RangeError for invalid values.
      */
-    static String readValidatedOption(JSContext context, JSObject optionsObject, PropertyKey key,
+    static String readValidatedOption(JSContext context, JSObject optionsObject, JSPropertyKey key,
             String... allowedValues) {
         String stringValue = readStringOption(context, optionsObject, key);
         if (stringValue == null || context.hasPendingException()) {
@@ -244,7 +244,7 @@ final class IntlFormatOptions {
         if (!(newTarget instanceof JSObject newTargetObject)) {
             return defaultPrototype;
         }
-        JSValue newTargetProto = newTargetObject.get(PropertyKey.PROTOTYPE);
+        JSValue newTargetProto = newTargetObject.get(JSPropertyKey.PROTOTYPE);
         if (context.hasPendingException()) {
             return null;
         }

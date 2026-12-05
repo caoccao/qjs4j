@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.BaseTest;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import org.junit.jupiter.api.Test;
 
@@ -105,7 +104,7 @@ public class JSEmbedderApiSafetyTest extends BaseTest {
         JSObject object = context.createJSObject();
         object.freeze();
         object.set(500, new JSString("leaked"));
-        assertThat(object.get(PropertyKey.fromIndex(500))).isEqualTo(JSUndefined.INSTANCE);
+        assertThat(object.get(JSPropertyKey.fromIndex(500))).isEqualTo(JSUndefined.INSTANCE);
 
         context.getGlobalObject().set("probe", object);
         assertEvalText("JSON.stringify(Object.keys(probe))", "[]");
@@ -142,17 +141,17 @@ public class JSEmbedderApiSafetyTest extends BaseTest {
         object.seal();
         object.set(500, new JSString("updated"));
         object.set(501, new JSString("added"));
-        assertThat(object.get(PropertyKey.fromIndex(500)).toString()).isEqualTo("updated");
-        assertThat(object.get(PropertyKey.fromIndex(501))).isEqualTo(JSUndefined.INSTANCE);
+        assertThat(object.get(JSPropertyKey.fromIndex(500)).toString()).isEqualTo("updated");
+        assertThat(object.get(JSPropertyKey.fromIndex(501))).isEqualTo(JSUndefined.INSTANCE);
     }
 
     @Test
     public void testSetIndexRespectsAnExistingNonWritableProperty() {
         JSObject object = context.createJSObject();
-        object.defineProperty(PropertyKey.fromIndex(500), new JSString("original"),
-                PropertyDescriptor.DataState.Enumerable);
+        object.defineProperty(JSPropertyKey.fromIndex(500), new JSString("original"),
+                JSPropertyDescriptor.DataState.Enumerable);
         object.set(500, new JSString("overwritten"));
-        assertThat(object.get(PropertyKey.fromIndex(500)).toString()).isEqualTo("original");
+        assertThat(object.get(JSPropertyKey.fromIndex(500)).toString()).isEqualTo("original");
     }
 
     @Test

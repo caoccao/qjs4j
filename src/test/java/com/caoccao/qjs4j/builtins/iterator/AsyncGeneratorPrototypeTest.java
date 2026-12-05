@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.iterator.JSAsyncGenerator;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
 
@@ -49,8 +47,8 @@ public class AsyncGeneratorPrototypeTest extends BaseJavetTest {
         // A Java-implemented generator completes when a step's result object has a truthy done; any other result
         // leaves it suspended.
         JSObject truthyDone = context.createJSObject();
-        truthyDone.set(PropertyKey.VALUE, new JSNumber(1));
-        truthyDone.set(PropertyKey.DONE, new JSNumber(1));
+        truthyDone.set(JSPropertyKey.VALUE, new JSNumber(1));
+        truthyDone.set(JSPropertyKey.DONE, new JSNumber(1));
         JSValue[] steps = {new JSNumber(5), truthyDone};
         int[] index = {0};
         JSAsyncGenerator generator = JSAsyncGenerator.create(inputValue -> {

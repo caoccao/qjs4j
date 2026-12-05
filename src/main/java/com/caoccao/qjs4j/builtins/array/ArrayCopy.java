@@ -45,7 +45,7 @@ final class ArrayCopy {
                 return null;
             }
         }
-        result.set(PropertyKey.LENGTH, JSNumber.of(count));
+        result.set(JSPropertyKey.LENGTH, JSNumber.of(count));
         return context.hasPendingException() ? null : result;
     }
 

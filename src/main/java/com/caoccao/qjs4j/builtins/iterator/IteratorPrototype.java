@@ -16,12 +16,10 @@
 
 package com.caoccao.qjs4j.builtins.iterator;
 
-import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
-import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 /**
  * Implementation of iterator-related prototype methods. Based on ES2020 iteration protocols.
@@ -82,48 +80,18 @@ public final class IteratorPrototype {
     }
 
     /**
-     * Safely call a function from within a native callback. When a bytecode function throws, the Java exception
-     * propagates out, skipping the native callback's error handling. This method catches JSVirtualMachineException and
-     * converts it to a pending exception so the caller can handle it normally via context.hasPendingException().
+     * Call a function from a native callback, with a script error that leaves a bytecode function as a Java exception
+     * captured as the pending exception, so that the caller tests {@code context.hasPendingException()} for every
+     * failure. An engine defect is not a script error and propagates.
+     *
+     * @return the result; undefined with an exception pending when the call failed
      */
-    static JSValue callSafe(JSContext context, JSFunction function, JSValue thisArg, JSValue[] args) {
+    static JSValue callSafe(JSContext context, JSValue function, JSValue thisArg, JSValue... args) {
         try {
-            return function.call(context, thisArg, args);
-        } catch (JSVirtualMachineException e) {
-            context.restoreVMException(e);
+            return JSCall.call(context, function, thisArg, args);
+        } catch (RuntimeException exception) {
+            context.setPendingException(context.takeRejectionReason(exception));
             return JSUndefined.INSTANCE;
-        }
-    }
-
-    static JSValue closeIterator(JSContext context, JSObject iteratorObject) {
-        JSValue returnMethod = iteratorObject.get(PropertyKey.RETURN);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        if (JSTypeChecking.isNullish(returnMethod)) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!(returnMethod instanceof JSFunction returnFunction)) {
-            return context.throwTypeError("not a function");
-        }
-        JSValue result = callSafe(context, returnFunction, iteratorObject, JSValue.NO_ARGS);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        if (!(result instanceof JSObject)) {
-            return context.throwTypeError("not an object");
-        }
-        return result;
-    }
-
-    static void closeIteratorIgnoringResult(JSContext context, JSObject iteratorObject) {
-        JSValue pendingException = context.getPendingException();
-        if (pendingException != null) {
-            context.clearPendingException();
-        }
-        closeIterator(context, iteratorObject);
-        if (pendingException != null) {
-            context.setPendingException(pendingException);
         }
     }
 
@@ -160,67 +128,39 @@ public final class IteratorPrototype {
             context.transferPrototype(iteratorObject, JSIterator.NAME);
         }
         if (!(iteratorObject instanceof JSWrapOrHelperIteratorObject)) {
-            iteratorObject.defineProperty(PropertyKey.NEXT, nextFunction,
-                    PropertyDescriptor.DataState.ConfigurableWritable);
+            iteratorObject.defineProperty(JSPropertyKey.NEXT, nextFunction,
+                    JSPropertyDescriptor.DataState.ConfigurableWritable);
             if (returnFunction != null) {
-                iteratorObject.defineProperty(PropertyKey.RETURN, returnFunction,
-                        PropertyDescriptor.DataState.ConfigurableWritable);
+                iteratorObject.defineProperty(JSPropertyKey.RETURN, returnFunction,
+                        JSPropertyDescriptor.DataState.ConfigurableWritable);
             }
         }
         // Only set own toStringTag if no shared prototype provides it
         if (toStringTag != null && iterProto == null) {
-            iteratorObject.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG, new JSString(toStringTag),
-                    PropertyDescriptor.DataState.Configurable);
+            iteratorObject.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG, new JSString(toStringTag),
+                    JSPropertyDescriptor.DataState.Configurable);
         }
         return iteratorObject;
     }
 
+    /**
+     * The %WrapForValidIteratorPrototype% object Iterator.from returns for an iterator that does not inherit from
+     * %Iterator.prototype%. It keeps no state of its own: {@code next} calls the wrapped iterator's {@code next} read
+     * when it was wrapped, and {@code return} calls its {@code return}, or reports done when it has none.
+     */
     private static JSValue createIteratorWrap(JSContext context, JSObject wrappedIterator, JSValue wrappedNextMethod) {
-        final boolean[] done = {false};
-
         JSNativeFunction nextFunction = new JSNativeFunction(context, "next", 0,
-                (childContext, childThisArg, childArgs) -> {
-                    if (done[0]) {
-                        return iteratorResult(childContext, JSUndefined.INSTANCE, true);
-                    }
-                    if (!(wrappedNextMethod instanceof JSFunction wrappedNextFunction)) {
-                        return childContext.throwTypeError("not a function");
-                    }
-                    JSValue wrappedResult = callSafe(childContext, wrappedNextFunction, wrappedIterator,
-                            JSValue.NO_ARGS);
-                    if (childContext.hasPendingException()) {
-                        done[0] = true;
-                        return childContext.getPendingException();
-                    }
-                    if (wrappedResult instanceof JSObject wrappedResultObject) {
-                        JSValue doneValue = wrappedResultObject.get(PropertyKey.DONE);
-                        if (childContext.hasPendingException()) {
-                            done[0] = true;
-                            return childContext.getPendingException();
-                        }
-                        if (JSTypeConversions.toBoolean(doneValue).isBooleanTrue()) {
-                            done[0] = true;
-                        }
-                    }
-                    return wrappedResult;
-                });
-
+                (childContext, childThisArg, childArgs) -> callSafe(childContext, wrappedNextMethod, wrappedIterator));
         JSNativeFunction returnFunction = new JSNativeFunction(context, "return", 0,
                 (childContext, childThisArg, childArgs) -> {
-                    done[0] = true;
-                    JSValue returnMethod = wrappedIterator.get(PropertyKey.RETURN);
+                    JSValue returnMethod = getMethod(childContext, wrappedIterator, JSPropertyKey.RETURN);
                     if (childContext.hasPendingException()) {
                         return childContext.getPendingException();
                     }
-                    if (JSTypeChecking.isNullish(returnMethod)) {
-                        return iteratorResult(childContext, JSUndefined.INSTANCE, true);
-                    }
-                    if (!(returnMethod instanceof JSFunction returnFunc)) {
-                        return childContext.throwTypeError("not a function");
-                    }
-                    return returnFunc.call(childContext, wrappedIterator);
+                    return returnMethod == null
+                            ? iteratorResult(childContext, JSUndefined.INSTANCE, true)
+                            : callSafe(childContext, returnMethod, wrappedIterator);
                 });
-
         return createIteratorObject(context, nextFunction, returnFunction, "Iterator Wrap");
     }
 
@@ -233,6 +173,30 @@ public final class IteratorPrototype {
             return "Symbol(" + (symbol.getDescription() == null ? "" : symbol.getDescription()) + ")";
         }
         return JSTypeConversions.toString(context, receiver).value();
+    }
+
+    /**
+     * %Iterator.prototype%[Symbol.dispose]() (explicit resource management): call the receiver's {@code return} with no
+     * arguments when it has one, and return undefined whatever it returns. {@code return} is read as GetMethod reads
+     * it, from a primitive receiver's prototype too.
+     */
+    public static JSValue dispose(JSContext context, JSValue thisArg, JSValue[] args) {
+        if (thisArg.isNullOrUndefined()) {
+            return context.throwTypeError("Cannot read properties of " + thisArg + " (reading 'return')");
+        }
+        JSObject object = JSTypeConversions.toObject(context, thisArg);
+        JSValue returnMethod = object.get(JSPropertyKey.RETURN, thisArg);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        if (returnMethod instanceof JSUndefined || returnMethod instanceof JSNull) {
+            return JSUndefined.INSTANCE;
+        }
+        if (!JSTypeChecking.isCallable(returnMethod)) {
+            return context.throwTypeError(notCallableProperty(returnMethod, JSPropertyKey.RETURN, object));
+        }
+        callSafe(context, returnMethod, thisArg);
+        return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
     }
 
     /**
@@ -301,26 +265,27 @@ public final class IteratorPrototype {
         JSObject iteratorObject = lookupObject;
         // For strings, use primitive receiver so strict-mode getters see typeof this === 'string'
         JSValue iteratorMethod = isString
-                ? lookupObject.get(PropertyKey.SYMBOL_ITERATOR, sourceValue)
-                : lookupObject.get(PropertyKey.SYMBOL_ITERATOR);
+                ? lookupObject.get(JSPropertyKey.SYMBOL_ITERATOR, sourceValue)
+                : lookupObject.get(JSPropertyKey.SYMBOL_ITERATOR);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
         if (!(iteratorMethod instanceof JSUndefined) && !(iteratorMethod instanceof JSNull)) {
-            if (!(iteratorMethod instanceof JSFunction iteratorFunction)) {
-                return context.throwTypeError("not a function");
+            if (!JSTypeChecking.isCallable(iteratorMethod)) {
+                return context.throwTypeError(
+                        notCallableProperty(iteratorMethod, JSPropertyKey.SYMBOL_ITERATOR, lookupObject));
             }
-            JSValue iterValue = iteratorFunction.call(context, callThis);
+            JSValue iterValue = callSafe(context, iteratorMethod, callThis);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
             if (!(iterValue instanceof JSObject jsObject)) {
-                return context.throwTypeError("not an object");
+                return context.throwTypeError(JSCall.describeValue(lookupObject) + " is not iterable");
             }
             iteratorObject = jsObject;
         }
 
-        JSValue nextMethod = iteratorObject.get(PropertyKey.NEXT);
+        JSValue nextMethod = iteratorObject.get(JSPropertyKey.NEXT);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -337,7 +302,7 @@ public final class IteratorPrototype {
         if (arrayLike instanceof JSArray array) {
             return array.getLength();
         }
-        return JSTypeConversions.toLength(context, arrayLike.get(PropertyKey.LENGTH));
+        return JSTypeConversions.toLength(context, arrayLike.get(JSPropertyKey.LENGTH));
     }
 
     private static JSValue getArrayLikeValue(JSContext context, JSObject arrayLike, long index) {
@@ -349,7 +314,53 @@ public final class IteratorPrototype {
                 return element;
             }
         }
-        return arrayLike.get(PropertyKey.fromIndexString(index));
+        return arrayLike.get(JSPropertyKey.fromIndexString(index));
+    }
+
+    /**
+     * GetIteratorFlattenable(value, reject-primitives) (ES2025 7.4.5): the iterator of an object that has a
+     * {@code Symbol.iterator} method, or the object itself when it has none, with {@code next} read once.
+     *
+     * @param nonObjectMessage
+     *            the TypeError message when the value is not an object
+     * @return the iterator record; null with an exception pending
+     */
+    static JSIteratorHelper.IteratorRecord getIteratorFlattenable(JSContext context, JSValue value,
+            String nonObjectMessage) {
+        if (!(value instanceof JSObject object)) {
+            return context.rejectTypeError(nonObjectMessage);
+        }
+        JSValue method = getMethod(context, object, JSPropertyKey.SYMBOL_ITERATOR);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        JSObject iterator = object;
+        if (method != null) {
+            JSValue result = callSafe(context, method, object);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            if (!(result instanceof JSObject resultObject)) {
+                return context.rejectTypeError(JSCall.describeValue(object) + " is not iterable");
+            }
+            iterator = resultObject;
+        }
+        return JSIteratorHelper.getIteratorDirect(context, iterator);
+    }
+
+    /**
+     * GetMethod(object, key): the callable, null when the property is undefined or null, and null with V8's TypeError
+     * pending when it is neither callable nor absent, or when reading it threw.
+     */
+    static JSValue getMethod(JSContext context, JSObject object, JSPropertyKey key) {
+        JSValue method = object.get(key);
+        if (context.hasPendingException() || method instanceof JSUndefined || method instanceof JSNull) {
+            return null;
+        }
+        if (!JSTypeChecking.isCallable(method)) {
+            return context.rejectTypeError(notCallableProperty(method, key, object));
+        }
+        return method;
     }
 
     private static boolean isIteratorInstance(JSContext context, JSObject object) {
@@ -371,35 +382,6 @@ public final class IteratorPrototype {
         JSObject result = new JSIteratorResultObject(context, actualValue, doneValue);
         context.transferPrototype(result, JSObject.NAME);
         return result;
-    }
-
-    static IteratorStep iteratorStep(JSContext context, JSObject iteratorObject, JSValue methodValue) {
-        if (!(methodValue instanceof JSFunction function)) {
-            return context.rejectTypeError("not a function");
-        }
-        JSValue resultValue = callSafe(context, function, iteratorObject, JSValue.NO_ARGS);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!(resultValue instanceof JSObject resultObject)) {
-            return context.rejectTypeError("not an object");
-        }
-        JSValue doneValue = resultObject.get(PropertyKey.DONE);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        boolean isDone = JSTypeConversions.toBoolean(doneValue).isBooleanTrue();
-        if (isDone) {
-            return IteratorStep.DONE;
-        }
-        JSValue value = resultObject.get(PropertyKey.VALUE);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (value == null) {
-            value = JSUndefined.INSTANCE;
-        }
-        return new IteratorStep(value, false);
     }
 
     /**
@@ -460,6 +442,12 @@ public final class IteratorPrototype {
         };
     }
 
+    /** V8's TypeError message for a property GetMethod read that is not callable. */
+    public static String notCallableProperty(JSValue method, JSPropertyKey key, JSObject object) {
+        return "'" + JSCall.describeValue(method) + "' returned for property '" + key.toPropertyString()
+                + "' of object '" + JSCall.describeValue(object) + "' is not a function";
+    }
+
     /**
      * Iterator.prototype.reduce(reducer, initialValue) Reduces the iterator to a single value.
      */
@@ -467,26 +455,34 @@ public final class IteratorPrototype {
         return IteratorConsumer.REDUCE.consume(context, thisArg, args);
     }
 
-    static JSFunction requireCallback(JSContext context, JSObject iterator, JSValue[] args) {
-        JSFunction callback = requireFunction(context, JSValue.argumentOrUndefined(args, 0));
-        if (callback == null) {
-            closeIteratorIgnoringResult(context, iterator);
+    /**
+     * The callback argument of an iterator helper, which must be callable; when it is not, the iterator is closed after
+     * the TypeError, as {@code IteratorClose(iterated, ThrowCompletion(TypeError))} requires.
+     *
+     * @return the callback; null with an exception pending
+     */
+    static JSValue requireCallback(JSContext context, JSObject iterator, JSValue[] args) {
+        JSValue callback = JSValue.argumentOrUndefined(args, 0);
+        if (JSTypeChecking.isCallable(callback)) {
+            return callback;
         }
-        return callback;
+        context.throwTypeError(JSCall.describeNonCallable(callback) + " is not a function");
+        JSIteratorHelper.closeAfterThrow(context, iterator);
+        return null;
     }
 
-    static JSFunction requireFunction(JSContext context, JSValue value) {
-        if (value instanceof JSFunction function) {
-            return function;
-        }
-        return context.rejectTypeError("not a function");
-    }
-
-    static JSObject requireObject(JSContext context, JSValue value) {
+    /**
+     * The receiver of an iterator helper, which must be an object.
+     *
+     * @param methodName
+     *            the method as V8 names it, such as {@code Iterator.prototype.map}
+     * @return the receiver; null with an exception pending
+     */
+    static JSObject requireObject(JSContext context, JSValue value, String methodName) {
         if (value instanceof JSObject jsObject) {
             return jsObject;
         }
-        return context.rejectTypeError("not an object");
+        return context.rejectTypeError(methodName + " called on non-object");
     }
 
     /**
@@ -602,10 +598,6 @@ public final class IteratorPrototype {
         ENTRIES,
         KEYS,
         VALUES
-    }
-
-    record IteratorStep(JSValue value, boolean done) {
-        static final IteratorStep DONE = new IteratorStep(JSUndefined.INSTANCE, true);
     }
 
     private static final class JSWrapOrHelperIteratorObject extends JSObject {

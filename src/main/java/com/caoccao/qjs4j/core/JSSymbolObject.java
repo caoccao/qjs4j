@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.boxed.JSPrimitiveObject;
+
 /**
  * Represents a JavaScript Symbol object (wrapper) as opposed to a symbol primitive.
  * <p>

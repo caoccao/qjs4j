@@ -3,13 +3,12 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.ReclamationCheck;
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
-import com.caoccao.qjs4j.core.collection.JSMap;
-import com.caoccao.qjs4j.core.collection.JSSet;
-import com.caoccao.qjs4j.core.intl.JSIntlSegments;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,8 +20,8 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
     private WeakReference<JSObject> captureCycle() {
         JSObject object = context.createJSObject();
         context.captureStackTrace(object);
-        object.set(PropertyKey.STACK, object);
-        assertThat(object.get(PropertyKey.STACK)).isSameAs(object);
+        object.set(JSPropertyKey.STACK, object);
+        assertThat(object.get(JSPropertyKey.STACK)).isSameAs(object);
         return new WeakReference<>(object);
     }
 
@@ -58,7 +57,7 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
         JSArray strings = (JSArray) context.eval("Array.from({ length: 200000 }, (_, i) => 's' + i)");
         JSArray copy = context.createJSArray();
         JSValue[] sorted = new JSValue[200_000];
-        java.util.Arrays.fill(sorted, JSNumber.of(1));
+        Arrays.fill(sorted, JSNumber.of(1));
         context.getRuntime().requestInterrupt();
         try {
             assertThatThrownBy(reversed::reverseDense).isInstanceOf(JSTerminationException.class)
@@ -101,8 +100,8 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
         AtomicReference<Throwable> failure = new AtomicReference<>();
         JSObject receiver = new JSObject(context) {
             @Override
-            public JSValue get(PropertyKey key) {
-                if (key.equals(PropertyKey.LENGTH))
+            public JSValue get(JSPropertyKey key) {
+                if (key.equals(JSPropertyKey.LENGTH))
                     return JSNumber.of(100_000_000);
                 entered.countDown();
                 return JSUndefined.INSTANCE;
@@ -171,7 +170,7 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
         JSIntlSegments segments = (JSIntlSegments) context.eval("new Intl.Segmenter('en').segment('x'.repeat(20000))");
         var rangesField = JSIntlSegments.class.getDeclaredField("segmentRanges");
         rangesField.setAccessible(true);
-        var ranges = (java.util.List<?>) rangesField.get(segments);
+        var ranges = (List<?>) rangesField.get(segments);
         assertThat(ranges).isEmpty();
         segments.containing(context, JSNumber.of(0));
         assertThat(ranges).hasSize(1);
@@ -185,13 +184,4 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
                 .allSatisfy(component -> assertThat(component.getType()).isNotEqualTo(String.class));
     }
 
-    @Test
-    public void testDenseChunkBoundsDoNotOverflowNearTheMaximumCapacity() {
-        // 32,767 chunks of 65,536 reach 2,147,418,112; adding one more interval would wrap an int negative.
-        int start = 2_147_418_112;
-        assertThat(JSArray.pollChunkEnd(start, Integer.MAX_VALUE - 8)).isEqualTo(Integer.MAX_VALUE - 8);
-        assertThat(JSArray.pollChunkEnd(start - 65_536, Integer.MAX_VALUE - 8)).isEqualTo(start);
-        assertThat(JSArray.pollChunkEnd(0, 10)).isEqualTo(10);
-        assertThat(JSArray.pollChunkEnd(0, 200_000)).isEqualTo(65_536);
-    }
 }

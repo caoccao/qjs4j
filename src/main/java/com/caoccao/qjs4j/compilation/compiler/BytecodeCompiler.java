@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.ASTNode;
 import com.caoccao.qjs4j.compilation.ast.Program;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.Bytecode;
@@ -37,8 +38,8 @@ import java.util.Set;
  * Functions, classes, regular expressions and tagged-template strings arrays are engine objects created in a realm, and
  * the compiler creates them as it compiles, so a program that has any of them needs a context:
  * {@link #setContext(JSContext)}, whose runtime also supplies the options compilation follows, such as
- * {@link com.caoccao.qjs4j.core.JSRuntimeOptions#isProperTailCalls()}. Without one, a program compiles only while it
- * creates none of them, and the first construct that would is a {@link JSCompilerException} naming it.
+ * {@link JSRuntimeOptions#isProperTailCalls()}. Without one, a program compiles only while it creates none of them, and
+ * the first construct that would is a {@link JSCompilerException} naming it.
  */
 public final class BytecodeCompiler {
     private final CompilerContext compilerContext;

@@ -141,8 +141,8 @@ public final class FunctionConstructor {
                     bytecodeFunction.setSourceCode(toStringSource.toString());
                 }
                 if (resultObject instanceof JSFunction) {
-                    resultObject.defineProperty(PropertyKey.NAME, new JSString("anonymous"),
-                            PropertyDescriptor.DataState.Configurable);
+                    resultObject.defineProperty(JSPropertyKey.NAME, new JSString("anonymous"),
+                            JSPropertyDescriptor.DataState.Configurable);
                 }
                 JSValue constructorNewTarget = context.getNativeConstructorNewTarget();
                 if (constructorNewTarget instanceof JSObject newTargetObject) {

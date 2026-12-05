@@ -95,6 +95,83 @@ public class IteratorConstructorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testZipClosesAndPadsAsTheProposalSays() {
+        // V8 has no Iterator.zip yet, so the expected results follow the joint iteration proposal: a strict zip
+        // checks the other iterators once the first ends, a step that throws closes the iterators still open, a
+        // return closes them last to first, and padding is read for each iterator and closed when values remain.
+        assertEvalText(
+                """
+                        function attempt(f) { try { return JSON.stringify(f()); } catch (e) { return e.name + ': ' + e.message; } }
+                        function source(values, log, name, extra) {
+                          var i = 0;
+                          var it = { [Symbol.iterator]() { return this; },
+                            next() { log.push(name + '.next'); if (extra && extra.next) return extra.next(i); return i < values.length ? { value: values[i++], done: false } : { value: undefined, done: true }; },
+                            return() { log.push(name + '.return'); if (extra && extra.ret) return extra.ret(); return {}; } };
+                          return it;
+                        }
+                        var out = [];
+                        // strict: the first ends, the second still has a value
+                        var log = []; var z = Iterator.zip([source([1], log, 'a'), source([3, 4], log, 'b')], { mode: 'strict' });
+                        out.push(attempt(() => z.next()), attempt(() => z.next()), log.join());
+                        // strict: all end together
+                        log = []; z = Iterator.zip([source([1], log, 'a'), source([3], log, 'b')], { mode: 'strict' });
+                        out.push(attempt(() => z.next()), attempt(() => z.next()), attempt(() => z.next()), log.join());
+                        // strict: the second throws once the first has ended
+                        log = []; var bCalls = 0; z = Iterator.zip([source([1], log, 'a'), source([3], log, 'b', { next() { if (bCalls++ > 0) throw new EvalError('b'); return { value: 3, done: false }; } })], { mode: 'strict' });
+                        out.push(attempt(() => z.next()), attempt(() => z.next()), log.join());
+                        // re-entrant next and return
+                        var zz; var inner = { [Symbol.iterator]() { return this; }, next() { return zz.next(); } };
+                        zz = Iterator.zip([inner]); out.push(attempt(() => zz.next()));
+                        inner = { [Symbol.iterator]() { return this; }, next() { return zz.return(); } };
+                        zz = Iterator.zip([inner]); out.push(attempt(() => zz.next()));
+                        // return: a throwing return is the completion, later ones close after it
+                        log = []; z = Iterator.zip([source([1], log, 'a'), source([2], log, 'b', { ret() { throw new RangeError('b.return'); } }), source([3], log, 'c')]);
+                        out.push(attempt(() => z.next()), attempt(() => z.return()), log.join());
+                        // a next that throws closes the others
+                        log = []; z = Iterator.zip([source([1], log, 'a'), source([2], log, 'b', { next() { throw new SyntaxError('b.next'); } }), source([3], log, 'c')]);
+                        out.push(attempt(() => z.next()), log.join());
+                        // padding: more values than iterators, fewer, a throwing padding next, a throwing padding return
+                        log = []; z = Iterator.zip([[1, 2], [3]], { mode: 'longest', padding: source(['p', 'q', 'r'], log, 'pad') });
+                        out.push(attempt(() => Array.from(z)), log.join());
+                        log = []; z = Iterator.zip([[1, 2], [3], [4]], { mode: 'longest', padding: source(['p'], log, 'pad') });
+                        out.push(attempt(() => Array.from(z)), log.join());
+                        log = []; out.push(attempt(() => Iterator.zip([source([1], log, 'a')], { mode: 'longest', padding: source([], log, 'pad', { next() { throw new EvalError('pad.next'); } }) })), log.join());
+                        log = []; out.push(attempt(() => Iterator.zip([source([1], log, 'a')], { mode: 'longest', padding: source(['p'], log, 'pad', { ret() { throw new EvalError('pad.return'); } }) })), log.join());
+                        out.push(attempt(() => Iterator.zip([[1]], { mode: 'longest', padding: {} })), attempt(() => Iterator.zip([[1]], { mode: 'longest', padding: { [Symbol.iterator]() { return 5; } } })));
+                        out.push(attempt(() => Iterator.zip({ [Symbol.iterator]() { return 5; } })));
+                        out.join('\\n')""",
+                """
+                        {"value":[1,3],"done":false}
+                        TypeError: iterators have different lengths
+                        a.next,b.next,a.next,b.next,b.return
+                        {"value":[1,3],"done":false}
+                        {"done":true}
+                        {"done":true}
+                        a.next,b.next,a.next,b.next
+                        {"value":[1,3],"done":false}
+                        EvalError: b
+                        a.next,b.next,a.next,b.next
+                        TypeError: Generator is already running
+                        TypeError: Generator is already running
+                        {"value":[1,2,3],"done":false}
+                        RangeError: b.return
+                        a.next,b.next,c.next,c.return,b.return,a.return
+                        SyntaxError: b.next
+                        a.next,b.next,c.return,a.return
+                        [[1,3],[2,"q"]]
+                        pad.next,pad.next,pad.return
+                        [[1,3,4],[2,null,null]]
+                        pad.next,pad.next
+                        EvalError: pad.next
+                        pad.next,a.return
+                        EvalError: pad.return
+                        pad.next,pad.return,a.return
+                        TypeError: padding is not iterable
+                        TypeError: padding iterator is not an object
+                        TypeError: iterator result is not an object""");
+    }
+
+    @Test
     public void testZipRowsKeepTheirOwnValuesAndProperties() {
         assertEvalText("""
                 (() => {

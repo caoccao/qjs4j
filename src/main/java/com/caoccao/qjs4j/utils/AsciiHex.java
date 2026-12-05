@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.utils;
 
+import java.util.Arrays;
+
 /** Decodes ASCII hexadecimal digits and byte strings. */
 public final class AsciiHex {
     private static final byte[] HEX_VALUES = hexValues();
@@ -25,7 +27,7 @@ public final class AsciiHex {
 
     private static byte[] hexValues() {
         byte[] values = new byte[128];
-        java.util.Arrays.fill(values, (byte) -1);
+        Arrays.fill(values, (byte) -1);
         for (int i = 0; i < 16; i++) {
             if (i < 10) {
                 values['0' + i] = (byte) i;

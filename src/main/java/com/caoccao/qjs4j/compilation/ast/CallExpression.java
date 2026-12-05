@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import com.caoccao.qjs4j.core.JSKeyword;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 
 import java.util.List;
 
@@ -53,6 +53,12 @@ public final class CallExpression extends InvocationExpression {
     @Override
     public boolean containsOptionalChain() {
         return optionalChainInside;
+    }
+
+    @Override
+    boolean containsSuspension(SyntaxQuery kind) {
+        // A direct eval can declare a function or class that captures the caller's bindings.
+        return kind == SyntaxQuery.CLOSURE && isDirectEvalCall() || super.containsSuspension(kind);
     }
 
     @Override

@@ -17,10 +17,10 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
-import static com.caoccao.qjs4j.core.intl.IntlNumberOptions.*;
 
-import java.math.BigDecimal;
 import java.util.*;
+
+import static com.caoccao.qjs4j.core.intl.IntlNumberOptions.*;
 
 /**
  * Intl.NumberFormat constructor and prototype methods.
@@ -49,8 +49,8 @@ final class IntlNumberFormatBuiltins {
             if (!(partValue instanceof JSObject partObject)) {
                 continue;
             }
-            JSValue typeValue = partObject.get(PropertyKey.TYPE);
-            JSValue valueValue = partObject.get(PropertyKey.VALUE);
+            JSValue typeValue = partObject.get(JSPropertyKey.TYPE);
+            JSValue valueValue = partObject.get(JSPropertyKey.VALUE);
             if (!(typeValue instanceof JSString typeString) || !(valueValue instanceof JSString valueString)) {
                 continue;
             }
@@ -84,7 +84,7 @@ final class IntlNumberFormatBuiltins {
             }
 
             String numberingSystemOption = IntlFormatOptions.readStringOption(context, optionsObject,
-                    PropertyKey.NUMBERING_SYSTEM);
+                    JSPropertyKey.NUMBERING_SYSTEM);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -95,9 +95,9 @@ final class IntlNumberFormatBuiltins {
                 numberingSystemOption = numberingSystemOption.toLowerCase(Locale.ROOT);
             }
 
-            String style = IntlFormatOptions.normalizedStringOption(context, optionsObject, PropertyKey.STYLE,
+            String style = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.STYLE,
                     "decimal", NUMBER_STYLE_VALUES);
-            String currency = IntlFormatOptions.readStringOption(context, optionsObject, PropertyKey.CURRENCY);
+            String currency = IntlFormatOptions.readStringOption(context, optionsObject, JSPropertyKey.CURRENCY);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -109,12 +109,12 @@ final class IntlNumberFormatBuiltins {
             }
 
             String currencyDisplay = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    PropertyKey.CURRENCY_DISPLAY, "symbol", CURRENCY_DISPLAY_VALUES);
+                    JSPropertyKey.CURRENCY_DISPLAY, "symbol", CURRENCY_DISPLAY_VALUES);
             String currencySign = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    PropertyKey.CURRENCY_SIGN, "standard", CURRENCY_SIGN_VALUES);
-            String unit = IntlFormatOptions.readStringOption(context, optionsObject, PropertyKey.UNIT);
+                    JSPropertyKey.CURRENCY_SIGN, "standard", CURRENCY_SIGN_VALUES);
+            String unit = IntlFormatOptions.readStringOption(context, optionsObject, JSPropertyKey.UNIT);
             String unitDisplay = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    PropertyKey.UNIT_DISPLAY, "short", UNIT_DISPLAY_VALUES);
+                    JSPropertyKey.UNIT_DISPLAY, "short", UNIT_DISPLAY_VALUES);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -150,18 +150,18 @@ final class IntlNumberFormatBuiltins {
             }
 
             String compactDisplay = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    PropertyKey.COMPACT_DISPLAY, "short", COMPACT_DISPLAY_VALUES);
+                    JSPropertyKey.COMPACT_DISPLAY, "short", COMPACT_DISPLAY_VALUES);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
 
-            JSValue useGroupingValue = optionsObject.get(PropertyKey.USE_GROUPING);
+            JSValue useGroupingValue = optionsObject.get(JSPropertyKey.USE_GROUPING);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
             String useGroupingMode = parseUseGroupingOption(context, useGroupingValue, notation);
             String signDisplay = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    PropertyKey.SIGN_DISPLAY, "auto", SIGN_DISPLAY_VALUES);
+                    JSPropertyKey.SIGN_DISPLAY, "auto", SIGN_DISPLAY_VALUES);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -262,8 +262,11 @@ final class IntlNumberFormatBuiltins {
         if (startValue instanceof JSUndefined || endValue instanceof JSUndefined) {
             return context.throwTypeError("start and end must not be undefined");
         }
-        if (isNaNRangeNumberValue(context, startValue) || isNaNRangeNumberValue(context, endValue)) {
-            return context.throwRangeError("start or end is NaN");
+        if (isNaNRangeNumberValue(context, startValue)) {
+            return context.throwRangeError("Invalid start : " + JSCall.describeValue(startValue));
+        }
+        if (isNaNRangeNumberValue(context, endValue)) {
+            return context.throwRangeError("Invalid end : " + JSCall.describeValue(endValue));
         }
         String startFormatted = formatIntlNumberValue(context, numberFormat, startValue);
         if (context.hasPendingException()) {
@@ -337,21 +340,10 @@ final class IntlNumberFormatBuiltins {
             return false;
         }
         if (value instanceof JSString jsString) {
-            String text = jsString.value().trim();
-            if (text.isEmpty()) {
-                return false;
-            }
-            try {
-                new BigDecimal(text);
-                return false;
-            } catch (RuntimeException ignored) {
-                try {
-                    double parsed = Double.parseDouble(text);
-                    return Double.isNaN(parsed);
-                } catch (RuntimeException parseError) {
-                    return true;
-                }
-            }
+            String text = JSIntlNumberFormat.trimEcmaWhitespace(jsString.value());
+            // StringToNumber reads what is not a decimal literal: "" is 0, "Infinity" and "0x10" are numbers.
+            return JSIntlNumberFormat.parseDecimalLiteral(text) == null
+                    && Double.isNaN(JSTypeConversions.toDouble(context, new JSString(text)));
         }
         double numericValue = JSTypeConversions.toDouble(context, value);
         return !context.hasPendingException() && Double.isNaN(numericValue);

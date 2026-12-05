@@ -19,10 +19,13 @@ package com.caoccao.qjs4j.cli;
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
+import java.util.Collection;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -35,7 +38,7 @@ public class CommandLineHostTest extends BaseTest {
     public void testAnEngineFailureInACallbackIsNotAJavaScriptException() {
         CommandLineHost host = new CommandLineHost(context);
         host.install();
-        context.getGlobalObject().set(PropertyKey.fromString("hostBug"),
+        context.getGlobalObject().set(JSPropertyKey.fromString("hostBug"),
                 new JSNativeFunction(context, "hostBug", 0, (callContext, thisArg, args) -> {
                     throw new JSVirtualMachineException("engine failure");
                 }));
@@ -81,13 +84,13 @@ public class CommandLineHostTest extends BaseTest {
         CommandLineHost host = new CommandLineHost(context);
         host.install();
         context.eval("for(let i=0;i<1000;i++)clearTimeout(setTimeout(()=>{},2147483647,{payload:i}));");
-        java.lang.reflect.Field queue = CommandLineHost.class.getDeclaredField("timerQueue");
+        Field queue = CommandLineHost.class.getDeclaredField("timerQueue");
         queue.setAccessible(true);
-        assertThat((java.util.Collection<?>) queue.get(host)).isEmpty();
+        assertThat((Collection<?>) queue.get(host)).isEmpty();
         assertThat(host.runTimers(() -> true)).isTrue();
         context.eval("let timer=setInterval(()=>clearInterval(timer),1);");
         assertThat(host.runTimers(() -> true)).isTrue();
-        assertThat((java.util.Collection<?>) queue.get(host)).isEmpty();
+        assertThat((Collection<?>) queue.get(host)).isEmpty();
     }
 
     @Test

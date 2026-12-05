@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.boxed.JSPrimitiveObject;
+
 import java.math.BigInteger;
 
 /**
