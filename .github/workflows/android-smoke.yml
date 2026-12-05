@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 25
     env:
       ANDROID_TEST_API: ${{ inputs.api-level }}
+      ANDROID_MIN_API: '29'
+      ANDROID_COMPILE_API: '35'
+      ANDROID_SOURCE_REVISION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,20 +41,8 @@ jobs:
         run: |
           gradle jar --console=plain
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            'build-tools;35.0.0' "platforms;android-$ANDROID_TEST_API"
-          shopt -s nullglob
-          jars=(build/libs/*.jar)
-          if [[ ${#jars[@]} -ne 1 ]]; then
-            echo 'Expected exactly one JAR from gradle jar' >&2
-            exit 1
-          fi
-          mkdir -p build/android-smoke
-          javac --release 17 -cp "${jars[0]}" -d build/android-smoke scripts/android/AndroidSmoke.java
-          "$ANDROID_HOME/build-tools/35.0.0/d8" \
-            --min-api "$ANDROID_TEST_API" \
-            --lib "$ANDROID_HOME/platforms/android-$ANDROID_TEST_API/android.jar" \
-            --output build/android-smoke/qjs4j-smoke.jar \
-            "${jars[0]}" build/android-smoke/AndroidSmoke.class
+            'build-tools;35.0.0' "platforms;android-$ANDROID_COMPILE_API"
+          bash scripts/android/build-smoke.sh
 
       - name: Enable KVM access
         run: sudo chmod a+rw /dev/kvm
@@ -64,10 +55,13 @@ jobs:
           target: google_apis
           script: bash scripts/android/run-smoke.sh
 
-      - name: Upload ART output on failure
-        if: failure()
+      - name: Upload ART diagnostics
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: android-art-api-${{ inputs.api-level }}
-          path: build/android-smoke/art.log
+          path: |
+            build/android-smoke/art.log
+            build/android-smoke/build-info.txt
+            build/android-smoke/desugar-rules.pro
           if-no-files-found: ignore

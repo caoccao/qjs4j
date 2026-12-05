@@ -5,6 +5,7 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
 public final class AndroidSmoke {
     public static void main(String[] args) {
         checkByteArrayAccess();
+        checkDesugaredLibrary();
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
             check(context, "Unicode lexer and RegExp", """
@@ -16,6 +17,15 @@ public final class AndroidSmoke {
                     (function () {
                       let value = 42;
                       return `${eval('value')}` === '42';
+                    })();
+                    """);
+            check(context, "eval identity and with closure", """
+                    (function () {
+                      var value = 'outer';
+                      var object = {value: 'inner'};
+                      with (object) {
+                        return eval('() => value')() === 'inner';
+                      }
                     })();
                     """);
             check(context, "Atomics", """
@@ -51,6 +61,23 @@ public final class AndroidSmoke {
             }
         }
         System.out.println("PASS: unaligned byte-array access");
+    }
+
+    private static void checkDesugaredLibrary() {
+        java.util.List<String> values = new java.util.ArrayList<>(java.util.List.of("first", "second"));
+        if (!values.stream().toList().equals(values)) {
+            throw new AssertionError("Stream.toList lost elements");
+        }
+        if (!java.util.Arrays.equals(values.toArray(String[]::new), new String[]{"first", "second"})) {
+            throw new AssertionError("Collection.toArray(IntFunction) lost elements");
+        }
+        if (!java.util.Map.copyOf(java.util.Map.of("key", "value")).get("key").equals("value")) {
+            throw new AssertionError("Map.copyOf lost entries");
+        }
+        if (!java.time.LocalDate.of(2024, 2, 28).plusDays(1).toString().equals("2024-02-29")) {
+            throw new AssertionError("java.time date arithmetic failed");
+        }
+        System.out.println("PASS: desugared Java library APIs");
     }
 
     private static void check(JSContext context, String name, String script) {
