@@ -18,20 +18,20 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.ASTNode;
 import com.caoccao.qjs4j.compilation.ast.Expression;
-import com.caoccao.qjs4j.compilation.ast.Program;
-import com.caoccao.qjs4j.compilation.ast.Statement;
 import com.caoccao.qjs4j.compilation.ast.Pattern;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
+import com.caoccao.qjs4j.compilation.ast.Program;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
-import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.compilation.ast.Statement;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSSymbol;
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.Bytecode;
 import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
-import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.*;
 

@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.vm.DirectEvalScope;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;

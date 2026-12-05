@@ -18,6 +18,9 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.JSTemporalCalendarDate;
+import com.caoccao.qjs4j.core.temporal.JSTemporalPlainMonthDay;
+import com.caoccao.qjs4j.core.temporal.JSTemporalPlainYearMonth;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.format.TemporalDisplayCalendar;

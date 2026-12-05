@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.JSTemporalTimeValue;
 import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 
 import java.util.function.ToIntFunction;

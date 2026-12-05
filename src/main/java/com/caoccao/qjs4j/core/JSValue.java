@@ -16,11 +16,19 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
+import com.caoccao.qjs4j.core.boxed.JSBooleanObject;
+import com.caoccao.qjs4j.core.boxed.JSNumberObject;
+import com.caoccao.qjs4j.core.boxed.JSStringObject;
+import com.caoccao.qjs4j.core.boxed.JSSymbolObject;
 import com.caoccao.qjs4j.core.buffer.*;
 import com.caoccao.qjs4j.core.collection.*;
 import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.core.function.JSBoundFunction;
+import com.caoccao.qjs4j.core.function.JSFunction;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.proxy.JSProxy;
 
 import java.util.Optional;
 
@@ -80,7 +88,7 @@ public abstract sealed class JSValue extends JSStackValue
      * @return Optional containing the JSBigInt if this value is a BigInt or BigInt object, empty otherwise
      */
     public Optional<JSBigInt> asBigIntWithDownCast() {
-        return asPrimitive(JSBigInt.class, JSBigIntObject.class);
+        return this instanceof JSBigIntObject boxed ? Optional.of(boxed.getValue()) : as(JSBigInt.class);
     }
 
     /**
@@ -98,7 +106,7 @@ public abstract sealed class JSValue extends JSStackValue
      * @return Optional containing the JSBoolean if this value is a boolean or Boolean object, empty otherwise
      */
     public Optional<JSBoolean> asBooleanWithDownCast() {
-        return asPrimitive(JSBoolean.class, JSBooleanObject.class);
+        return this instanceof JSBooleanObject boxed ? Optional.of(boxed.getValue()) : as(JSBoolean.class);
     }
 
     /**
@@ -170,7 +178,7 @@ public abstract sealed class JSValue extends JSStackValue
      * @return Optional containing the JSNumber if this value is a number or Number object, empty otherwise
      */
     public Optional<JSNumber> asNumberWithDownCast() {
-        return asPrimitive(JSNumber.class, JSNumberObject.class);
+        return this instanceof JSNumberObject boxed ? Optional.of(boxed.getValue()) : as(JSNumber.class);
     }
 
     /**
@@ -180,11 +188,6 @@ public abstract sealed class JSValue extends JSStackValue
      */
     public Optional<JSObject> asObject() {
         return as(JSObject.class);
-    }
-
-    private <T extends JSValue, W extends JSPrimitiveObject<T>> Optional<T> asPrimitive(Class<T> primitive,
-            Class<W> wrapper) {
-        return wrapper.isInstance(this) ? Optional.of(wrapper.cast(this).value) : as(primitive);
     }
 
     /**
@@ -211,7 +214,7 @@ public abstract sealed class JSValue extends JSStackValue
      * @return Optional containing the JSString if this value is a string or String object, empty otherwise
      */
     public Optional<JSString> asStringWithDownCast() {
-        return asPrimitive(JSString.class, JSStringObject.class);
+        return this instanceof JSStringObject boxed ? Optional.of(boxed.getValue()) : as(JSString.class);
     }
 
     /**
@@ -229,7 +232,7 @@ public abstract sealed class JSValue extends JSStackValue
      * @return Optional containing the JSSymbol if this value is a symbol or Symbol object, empty otherwise
      */
     public Optional<JSSymbol> asSymbolWithDownCast() {
-        return asPrimitive(JSSymbol.class, JSSymbolObject.class);
+        return this instanceof JSSymbolObject boxed ? Optional.of(boxed.getValue()) : as(JSSymbol.class);
     }
 
     /**

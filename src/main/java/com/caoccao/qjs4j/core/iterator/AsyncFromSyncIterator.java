@@ -17,7 +17,10 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * %AsyncFromSyncIteratorPrototype%: the {@code next}, {@code return} and {@code throw} of the async iterator that

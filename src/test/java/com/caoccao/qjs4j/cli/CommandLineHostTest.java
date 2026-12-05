@@ -17,9 +17,9 @@
 package com.caoccao.qjs4j.cli;
 
 import com.caoccao.qjs4j.BaseTest;
-import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.PropertyKey;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import org.junit.jupiter.api.Test;

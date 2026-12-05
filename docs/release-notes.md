@@ -90,6 +90,26 @@
 
 ### Removed and Changed Public APIs
 
+#### Java package moves
+
+Java clients using the following types need to update their imports and recompile.
+Package names in the table are relative to `com.caoccao.qjs4j`.
+
+| Types previously in `core` | New package |
+|---|---|
+| `JSFunction`, `JSBytecodeFunction`, `JSNativeFunction`, `JSBoundFunction`, `JSArguments`, `JSCall`, `JSNativeCallback`, `IJSConstructor`, `JSConstructorType` | `core.function` |
+| `JSShape`, `PropertyKey`, `PropertyDescriptor` | `core.property` |
+| `JSBigIntObject`, `JSBooleanObject`, `JSNumberObject`, `JSStringObject`, `JSSymbolObject` | `core.boxed` |
+| `JSProxy`, `JSReflectObject` | `core.proxy` |
+| `JSMicrotaskQueue`, `IJSMicrotaskFailureCallback` | `core.microtask` |
+| `JSShadowRealm` | `core.realm` |
+| `JSForInEnumerator` | `core.iterator` |
+| `JSIntlObject` | `core.intl` |
+| `JSTemporal*` value classes and interfaces | `core.temporal` |
+| `JSKeyword` | `compilation.lexer` |
+
+#### API replacements
+
 0.2.0 is a breaking release for embedders that used the internally unused subsystems below; they were removed rather than deprecated. Code written against the replacements compiles against 0.1.1 as well, so it can be migrated before upgrading.
 
 | Removed in 0.2.0 | Use instead |

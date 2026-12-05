@@ -17,6 +17,11 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.proxy.JSProxy;
 
 /** Class property bytecodes for private brands and super receivers. */
 final class ClassPropertyOpcodes {

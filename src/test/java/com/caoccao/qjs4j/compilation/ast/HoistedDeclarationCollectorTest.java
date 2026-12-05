@@ -18,9 +18,9 @@ package com.caoccao.qjs4j.compilation.ast;
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.compilation.compiler.BytecodeCompiler;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
-import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.PropertyKey;
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.vm.Bytecode;
 import org.junit.jupiter.api.Test;
 

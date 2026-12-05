@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /** Copying indexed properties into a new array or species object. */
 final class ArrayCopy {

@@ -16,8 +16,10 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
-import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
+import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /** In-place Array operations that use Set and DeletePropertyOrThrow on the receiver. */
 final class ArrayMutation {

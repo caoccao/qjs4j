@@ -17,10 +17,12 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSFunction;
 import com.caoccao.qjs4j.core.iterator.JSAsyncGenerator;
 import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Prototype methods for async generator objects. Based on ES2018 AsyncGenerator.prototype specification.

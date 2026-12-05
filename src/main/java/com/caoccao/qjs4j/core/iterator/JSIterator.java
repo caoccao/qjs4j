@@ -19,6 +19,9 @@ package com.caoccao.qjs4j.core.iterator;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.collection.JSMap;
 import com.caoccao.qjs4j.core.collection.JSSet;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Represents a JavaScript Iterator object. Based on ES2020 Iterator protocol.

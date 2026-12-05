@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.ast;
 
-import com.caoccao.qjs4j.core.JSKeyword;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 
 import java.util.List;
 

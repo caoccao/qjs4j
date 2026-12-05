@@ -17,6 +17,9 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;

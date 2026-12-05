@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Implementation of String constructor. Based on ES2020 String specification.

@@ -16,8 +16,11 @@
 
 package com.caoccao.qjs4j.core;
 
-import java.util.Set;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+
 import com.caoccao.qjs4j.exceptions.JSException;
+import java.util.Set;
 
 /** Global function and var declaration checks shared by script, direct and indirect eval. */
 final class GlobalFunctionBindings {

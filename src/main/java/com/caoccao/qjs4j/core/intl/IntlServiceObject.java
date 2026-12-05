@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import java.util.Locale;
 
 /** An Intl service exposes its initialized options as own data properties on a fresh ordinary object. */

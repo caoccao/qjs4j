@@ -17,6 +17,10 @@
 package com.caoccao.qjs4j.examples;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

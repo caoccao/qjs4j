@@ -18,6 +18,9 @@ package com.caoccao.qjs4j.core.error;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.proxy.JSProxy;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import org.junit.jupiter.api.Test;

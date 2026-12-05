@@ -17,6 +17,10 @@
 package com.caoccao.qjs4j.builtins.temporal.duration;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.JSTemporalCalendarDate;
+import com.caoccao.qjs4j.core.temporal.JSTemporalDuration;
+import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDateTime;
+import com.caoccao.qjs4j.core.temporal.JSTemporalZonedDateTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;

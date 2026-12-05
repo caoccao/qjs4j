@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.property.PropertyKey;
+
 import java.util.HashMap;
 import java.util.Map;
 

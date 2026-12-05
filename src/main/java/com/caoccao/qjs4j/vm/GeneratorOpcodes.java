@@ -17,9 +17,11 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 

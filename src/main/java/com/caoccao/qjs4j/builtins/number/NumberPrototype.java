@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.number;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.intl.JSIntlNumberFormat;
+import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.utils.DtoaConverter;
 
 /**

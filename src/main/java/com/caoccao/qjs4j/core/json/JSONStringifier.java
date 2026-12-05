@@ -17,6 +17,13 @@
 package com.caoccao.qjs4j.core.json;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
+import com.caoccao.qjs4j.core.boxed.JSBooleanObject;
+import com.caoccao.qjs4j.core.boxed.JSNumberObject;
+import com.caoccao.qjs4j.core.boxed.JSStringObject;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.*;
 

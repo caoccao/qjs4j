@@ -17,6 +17,15 @@
 package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
+import com.caoccao.qjs4j.core.boxed.JSBooleanObject;
+import com.caoccao.qjs4j.core.boxed.JSNumberObject;
+import com.caoccao.qjs4j.core.boxed.JSStringObject;
+import com.caoccao.qjs4j.core.boxed.JSSymbolObject;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.proxy.JSProxy;
 
 import java.util.ArrayList;
 import java.util.List;

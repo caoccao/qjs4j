@@ -16,14 +16,26 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
+import com.caoccao.qjs4j.core.boxed.JSBooleanObject;
+import com.caoccao.qjs4j.core.boxed.JSNumberObject;
+import com.caoccao.qjs4j.core.boxed.JSStringObject;
 import com.caoccao.qjs4j.core.buffer.JSDataView;
 import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.core.function.JSArguments;
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.interop.JavaObjectConverter;
+import com.caoccao.qjs4j.core.property.JSShape;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.proxy.JSProxy;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
-import com.caoccao.qjs4j.vm.StackFrame;
 
 import java.util.*;
 
@@ -779,7 +791,7 @@ public non-sealed class JSObject extends JSValue {
      * @return {@code #<Name>}, or null when the object's {@code toString} is not {@code Object.prototype.toString} or
      *         it has no named constructor among its data properties
      */
-    final String getConstructorDescriptionForDiagnostics() {
+    public final String getConstructorDescriptionForDiagnostics() {
         if (usesOrdinaryObjectToString()) {
             // Get constructor name if available, without invoking accessors.
             JSValue constructor = findDataPropertyForDiagnostics(PropertyKey.CONSTRUCTOR);
@@ -1188,6 +1200,14 @@ public non-sealed class JSObject extends JSValue {
         return getOwnPropertyOffset(key) >= 0;
     }
 
+    /** Installs a fresh prototype and its constructor backlink on a new function. */
+    protected final void initializeConstructorPrototype(PropertyDescriptor.DataState attributes) {
+        JSObject functionPrototype = new JSObject(context);
+        functionPrototype.definePropertyInternal(PropertyKey.CONSTRUCTOR,
+                PropertyDescriptor.dataDescriptor(this, PropertyDescriptor.DataState.ConfigurableWritable));
+        definePropertyInternal(PropertyKey.PROTOTYPE, PropertyDescriptor.dataDescriptor(functionPrototype, attributes));
+    }
+
     /**
      * Initialize properties in bulk on a freshly created object with no existing properties. This avoids repeated
      * property definition and capacity checks. The keys, descriptors, and values arrays must all have the same length.
@@ -1354,6 +1374,19 @@ public non-sealed class JSObject extends JSValue {
             return false;
         }
         return key.asSymbol().isPrivateName();
+    }
+
+    /** Returns the enumerability of the first matching own or inherited property. */
+    public final boolean isPropertyEnumerable(PropertyKey key) {
+        JSObject currentObject = this;
+        while (currentObject != null) {
+            PropertyDescriptor descriptor = currentObject.getOwnPropertyDescriptorRaw(key);
+            if (descriptor != null) {
+                return descriptor.isEnumerable();
+            }
+            currentObject = currentObject.getPrototype();
+        }
+        return false;
     }
 
     /**
@@ -2026,6 +2059,12 @@ public non-sealed class JSObject extends JSValue {
         return context.throwTypeError("Cannot redefine property: " + keyName);
     }
 
+    /**
+     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order; nested
+     * objects convert too, each object once, so cycles and deep nests are safe.
+     *
+     * @see JavaObjectConverter
+     */
     @Override
     public Object toJavaObject() {
         return JavaObjectConverter.convert(this);
@@ -2077,18 +2116,7 @@ public non-sealed class JSObject extends JSValue {
         return slots.weakEntryTable;
     }
 
-    static StackFrame findInnermostFrameForFunction(JSContext propertyAccessContext, JSFunction currentFunction) {
-        StackFrame currentFrame = propertyAccessContext.getVirtualMachine().getCurrentFrame();
-        while (currentFrame != null) {
-            if (currentFrame.getFunction() == currentFunction) {
-                return currentFrame;
-            }
-            currentFrame = currentFrame.getCaller();
-        }
-        return null;
-    }
-
-    static boolean isLegacyFunctionPropertyAccessible(JSFunction currentFunction) {
+    protected static boolean isLegacyFunctionPropertyAccessible(JSFunction currentFunction) {
         if (currentFunction instanceof JSBytecodeFunction bytecodeFunction) {
             return !bytecodeFunction.isStrict() && bytecodeFunction.isConstructor() && !bytecodeFunction.isArrow()
                     && !bytecodeFunction.isAsync() && !bytecodeFunction.isGenerator();
@@ -2134,31 +2162,6 @@ public non-sealed class JSObject extends JSValue {
             // Symbol, Object, and Function types are same-value only by identity.
             case SYMBOL, OBJECT, FUNCTION -> false;
         };
-    }
-
-    /**
-     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order; nested
-     * objects convert too, each object once, so cycles and deep nests are safe.
-     *
-     * @see JavaObjectConverter
-     */
-    static boolean shouldSkipLegacyCallerFrame(StackFrame stackFrame) {
-        JSFunction stackFunction = stackFrame.getFunction();
-        if (stackFunction instanceof JSNativeFunction nativeFunction) {
-            String functionName = nativeFunction.getName();
-            return JSKeyword.EVAL.equals(functionName);
-        }
-        if (stackFunction instanceof JSBytecodeFunction bytecodeFunction) {
-            String functionName = bytecodeFunction.getName();
-            if ("<eval>".equals(functionName)) {
-                return true;
-            } else {
-                String importMetaFilename = bytecodeFunction.getImportMetaFilename();
-                return importMetaFilename != null && !importMetaFilename.isEmpty()
-                        && importMetaFilename.equals(functionName);
-            }
-        }
-        return false;
     }
 
     /**

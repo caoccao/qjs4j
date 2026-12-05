@@ -17,7 +17,11 @@
 package com.caoccao.qjs4j.core.disposable;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSNativeCallback;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * The dispose capability of a scope with {@code using} or {@code await using} declarations, as the scope's compiled

@@ -16,11 +16,22 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
+import com.caoccao.qjs4j.core.boxed.JSBooleanObject;
+import com.caoccao.qjs4j.core.boxed.JSNumberObject;
+import com.caoccao.qjs4j.core.boxed.JSStringObject;
+import com.caoccao.qjs4j.core.boxed.JSSymbolObject;
 import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.core.function.JSBoundFunction;
+import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.proxy.JSProxy;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 
 import java.util.ArrayList;

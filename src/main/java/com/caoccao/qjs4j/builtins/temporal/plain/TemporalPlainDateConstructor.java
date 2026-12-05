@@ -18,6 +18,9 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDate;
+import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDateTime;
+import com.caoccao.qjs4j.core.temporal.JSTemporalZonedDateTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;

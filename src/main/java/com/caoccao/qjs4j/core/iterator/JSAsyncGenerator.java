@@ -17,7 +17,9 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.ArrayDeque;
 import java.util.Queue;

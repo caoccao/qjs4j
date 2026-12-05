@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 /** Shared GetSubstitution and replacer callback handling for string and RegExp matches. */
 public final class StringReplacement {
     private StringReplacement() {

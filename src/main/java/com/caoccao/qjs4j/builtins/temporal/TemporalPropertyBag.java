@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.temporal;
 
 import com.caoccao.qjs4j.builtins.temporal.plain.TemporalPartialDate;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoMonth;

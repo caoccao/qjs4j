@@ -16,8 +16,9 @@
 
 package com.caoccao.qjs4j.vm;
 
-import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 /**
  * The interpreter loop: the dispatch of QuickJS {@code JS_CallInternal}.

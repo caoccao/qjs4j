@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import java.util.List;
 
 /** Iterator helper result with inline value and done properties until its first mutation. */

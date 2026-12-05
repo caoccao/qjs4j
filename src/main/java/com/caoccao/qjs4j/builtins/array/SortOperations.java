@@ -20,6 +20,8 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.buffer.JSInt16Array;
 import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 import com.caoccao.qjs4j.core.buffer.JSUint16Array;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.util.*;

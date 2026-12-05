@@ -20,13 +20,14 @@ import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.compilation.lexer.Token;
 import com.caoccao.qjs4j.core.error.JSError;
 import com.caoccao.qjs4j.core.module.ModuleSourceScan;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.io.IOException;
 import java.nio.file.Paths;
-import java.util.function.Consumer;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 

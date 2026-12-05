@@ -17,7 +17,12 @@
 package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.boxed.JSStringObject;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.function.JSFunction;
 import com.caoccao.qjs4j.core.intl.JSIntlCollator;
+import com.caoccao.qjs4j.core.intl.JSIntlObject;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.unicode.UnicodeCaseMapping;
 import com.caoccao.qjs4j.unicode.UnicodeNormalization;

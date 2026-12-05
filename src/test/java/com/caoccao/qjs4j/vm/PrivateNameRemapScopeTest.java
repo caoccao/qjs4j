@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.JSBoolean;
-import com.caoccao.qjs4j.core.JSNativeFunction;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

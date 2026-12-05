@@ -16,9 +16,9 @@
 
 package com.caoccao.qjs4j.core.module;
 
-import com.caoccao.qjs4j.utils.StringEscapes;
-import com.caoccao.qjs4j.core.JSKeyword;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.unicode.UnicodeData;
+import com.caoccao.qjs4j.utils.StringEscapes;
 
 import java.util.*;
 

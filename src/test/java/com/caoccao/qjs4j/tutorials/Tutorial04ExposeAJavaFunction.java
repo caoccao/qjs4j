@@ -17,10 +17,10 @@
 package com.caoccao.qjs4j.tutorials;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 
 import java.util.Map;
 

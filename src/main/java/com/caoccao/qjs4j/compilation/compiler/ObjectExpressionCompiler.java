@@ -16,14 +16,14 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.FunctionExpression;
 import com.caoccao.qjs4j.compilation.ast.Identifier;
 import com.caoccao.qjs4j.compilation.ast.ObjectExpression;
 import com.caoccao.qjs4j.compilation.ast.ObjectExpressionProperty;
-import com.caoccao.qjs4j.core.JSKeyword;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
 
 final class ObjectExpressionCompiler {

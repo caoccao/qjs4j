@@ -16,6 +16,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * The stack trace captured for an error, or for an object {@code Error.captureStackTrace} was applied to.

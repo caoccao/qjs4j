@@ -17,7 +17,11 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Represents an async iterator in JavaScript. Based on ES2018 async iteration protocol.

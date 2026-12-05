@@ -16,12 +16,18 @@
 
 package com.caoccao.qjs4j.builtins.iterator;
 
-import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
+import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.buffer.JSTypedArray;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.function.JSNativeCallback;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Implementation of iterator-related prototype methods. Based on ES2020 iteration protocols.

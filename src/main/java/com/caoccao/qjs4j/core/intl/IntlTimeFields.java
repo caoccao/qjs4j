@@ -16,10 +16,9 @@
 
 package com.caoccao.qjs4j.core.intl;
 
-import com.caoccao.qjs4j.core.PropertyKey;
-
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /** The time component widths of an Intl.DateTimeFormat. */
 record IntlTimeFields(String dayPeriod, String hour, String minute, String second) {

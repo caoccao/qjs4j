@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.*;
 import java.util.regex.Pattern;

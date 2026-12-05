@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
 import com.caoccao.qjs4j.core.promise.JSPromise;
 import org.junit.jupiter.api.Test;

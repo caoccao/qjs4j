@@ -481,7 +481,8 @@ val criticalClassBranchFloors = mapOf(
 )
 
 // Keep the original core and built-in coverage floors across their new subpackages.
-// Temporal already had separate packages and was outside both original measurements.
+// Core coverage includes the Temporal value types and the JavaScript keyword constants.
+// The Temporal helpers are outside the subsystem floors.
 val subsystemCoverageChecks = mapOf(
     "core" to ("0.68" to "0.53"),
     "builtins" to ("0.60" to "0.53"),
@@ -489,10 +490,19 @@ val subsystemCoverageChecks = mapOf(
     tasks.register<JacocoCoverageVerification>("jacoco${subsystem.replaceFirstChar { it.uppercase() }}CoverageVerification") {
         dependsOn(tasks.named("jacocoTestReport"))
         executionData(tasks.test.get())
-        classDirectories.setFrom(sourceSets.main.get().output.asFileTree.matching {
+        val classes = sourceSets.main.get().output.asFileTree
+        classDirectories.setFrom(classes.matching {
             include("com/caoccao/qjs4j/$subsystem/**")
             exclude("com/caoccao/qjs4j/$subsystem/temporal/**")
         })
+        if (subsystem == "core") {
+            classDirectories.from(classes.matching {
+                include(
+                    "com/caoccao/qjs4j/core/temporal/JSTemporal*.class",
+                    "com/caoccao/qjs4j/compilation/lexer/JSKeyword.class",
+                )
+            })
+        }
         violationRules {
             rule {
                 limit {

@@ -16,15 +16,15 @@
 
 package com.caoccao.qjs4j.vm;
 
-import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.core.GlobalVariableCache;
-import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSCatchOffset;
 import com.caoccao.qjs4j.core.JSInternalValue;
 import com.caoccao.qjs4j.core.JSStackValue;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.PropertyCache;
-import com.caoccao.qjs4j.core.PropertyKey;
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 import java.util.Map;
 

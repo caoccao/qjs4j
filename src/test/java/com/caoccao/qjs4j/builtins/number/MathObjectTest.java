@@ -17,9 +17,9 @@
 package com.caoccao.qjs4j.builtins.number;
 
 import com.caoccao.qjs4j.BaseJavetTest;
-import com.caoccao.qjs4j.core.JSNativeCallback;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.function.JSNativeCallback;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

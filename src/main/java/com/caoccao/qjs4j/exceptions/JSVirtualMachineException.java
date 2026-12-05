@@ -18,8 +18,8 @@ package com.caoccao.qjs4j.exceptions;
 
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.PropertyKey;
 import com.caoccao.qjs4j.core.error.JSError;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * VM exception for runtime errors.

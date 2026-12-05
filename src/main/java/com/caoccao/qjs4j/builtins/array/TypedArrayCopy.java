@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.buffer.IJSArrayBuffer;
 import com.caoccao.qjs4j.core.buffer.JSByteBuffer;
 import com.caoccao.qjs4j.core.buffer.JSTypedArray;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /** Typed array copying and mutation, including resize and overlapping-buffer handling. */
 final class TypedArrayCopy {

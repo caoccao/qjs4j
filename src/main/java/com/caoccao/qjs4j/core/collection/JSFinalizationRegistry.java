@@ -16,10 +16,11 @@
 
 package com.caoccao.qjs4j.core.collection;
 
+import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSFunction;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
-import com.caoccao.qjs4j.core.*;
 
 import java.lang.ref.PhantomReference;
 import java.lang.ref.Reference;

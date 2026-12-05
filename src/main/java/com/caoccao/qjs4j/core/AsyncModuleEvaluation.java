@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.module.ModuleSourceScan;
 import com.caoccao.qjs4j.core.module.ModuleSourceText;
 import com.caoccao.qjs4j.core.promise.JSPromise;

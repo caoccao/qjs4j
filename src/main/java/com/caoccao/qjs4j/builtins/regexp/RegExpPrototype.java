@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.builtins.regexp;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.regexp.RegExpEngine;
 

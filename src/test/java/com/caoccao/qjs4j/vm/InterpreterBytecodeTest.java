@@ -18,8 +18,8 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.JSArray;
-import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 

@@ -18,7 +18,9 @@ package com.caoccao.qjs4j.builtins.promise;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.JSAggregateError;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import static com.caoccao.qjs4j.builtins.promise.PromiseConstructor.*;
 

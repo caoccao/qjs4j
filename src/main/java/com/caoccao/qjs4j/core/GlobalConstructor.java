@@ -24,6 +24,12 @@ import com.caoccao.qjs4j.builtins.object.*;
 import com.caoccao.qjs4j.core.buffer.*;
 import com.caoccao.qjs4j.core.collection.*;
 import com.caoccao.qjs4j.core.disposable.*;
+import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.function.JSNativeCallback;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.realm.JSShadowRealm;
 import java.util.function.Consumer;
 import static com.caoccao.qjs4j.core.JSGlobalObject.*;
 

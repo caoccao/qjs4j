@@ -16,9 +16,13 @@
 
 package com.caoccao.qjs4j.vm;
 
-import com.caoccao.qjs4j.ReclamationCheck;
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.ReclamationCheck;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import org.junit.jupiter.api.Test;

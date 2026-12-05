@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * The synchronous iteration protocol as the built-ins and spread run it: GetIterator, IteratorStepValue, IterableToList

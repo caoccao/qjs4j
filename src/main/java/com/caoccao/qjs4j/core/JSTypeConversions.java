@@ -17,6 +17,9 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
+import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.*;
 
 import java.math.BigDecimal;

@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.builtins.array;
 import com.caoccao.qjs4j.builtins.object.ObjectPrototype;
 import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Array prototype methods. Implements ECMAScript Array.prototype methods.

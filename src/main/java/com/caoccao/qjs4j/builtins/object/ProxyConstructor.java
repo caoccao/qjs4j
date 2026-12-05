@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
+import com.caoccao.qjs4j.core.proxy.JSProxy;
 
 /**
  * Implementation of the Proxy constructor. Based on ES2020 Proxy specification (simplified). The Proxy constructor

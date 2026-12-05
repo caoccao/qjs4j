@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.text.BreakIterator;
 import java.util.ArrayList;

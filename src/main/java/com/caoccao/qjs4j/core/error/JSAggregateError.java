@@ -17,9 +17,11 @@
 package com.caoccao.qjs4j.core.error;
 
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
-import com.caoccao.qjs4j.exceptions.JSErrorType;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.exceptions.JSErrorType;
 
 /**
  * Represents a JavaScript AggregateError object. AggregateError represents an error when multiple errors need to be

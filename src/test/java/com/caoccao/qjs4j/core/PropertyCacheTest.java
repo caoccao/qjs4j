@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.ReclamationCheck;
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.vm.Bytecode;
 import org.junit.jupiter.api.Test;
 

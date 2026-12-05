@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.core.disposable;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * A DisposableResource Record (ES2026 explicit resource management): the call disposal makes for one resource of a

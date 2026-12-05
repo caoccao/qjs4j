@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.core.json;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -129,6 +131,19 @@ public class JSONObjectTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDeeplyNestedJsonParses() throws Exception {
+        assertIntegerWithJavet("JSON.parse('['.repeat(100000) + ']'.repeat(100000)).length", """
+                var value = JSON.parse('{"a":'.repeat(50000) + '1' + '}'.repeat(50000));
+                var depth = 0;
+                while (typeof value === 'object') { value = value.a; depth++; }
+                depth + value""");
+        // On a thread whose stack holds only a few hundred recursive calls.
+        Object length = runOnSmallStack(
+                () -> context.eval("JSON.parse('['.repeat(200000) + ']'.repeat(200000)).length").toJavaObject());
+        assertThat(length).isEqualTo(1.0);
+    }
+
+    @Test
     public void testParse() {
         assertThat(parse("null")).isEqualTo(JSNull.INSTANCE);
         assertThat(parse("true")).isSameAs(JSBoolean.TRUE);
@@ -222,6 +237,32 @@ public class JSONObjectTest extends BaseJavetTest {
     @Test
     public void testParseObjectStringProperty() {
         assertStringWithJavet("JSON.parse('{\"name\":\"test\",\"value\":42}').name");
+    }
+
+    @Test
+    public void testParseResultsAndErrors() {
+        assertStringWithJavet(
+                """
+                        JSON.stringify([
+                          '[]', '{}', '[1,2,[3,{"a":[4]}]]', '{"a":1,"b":{"c":[true,false,null]},"__proto__":5}', ' [ 1 , 2 ] ',
+                          '"str"', '-0', '1e400', '{"a":1,"a":2}', '\\t\\n[\\r1\\n]\\t', '{"":{"":{"":0}}}', '{"\\\\u0041":"\\\\n"}',
+                        ].map(s => [JSON.parse(s), Object.keys(JSON.parse(s) ?? {})]))""",
+                """
+                        var log = [];
+                        JSON.parse('{"a":[1, 2.50, {"b": "x"}], "c": -0}', function (k, v, ctx) {
+                          log.push(k + '=' + JSON.stringify(ctx));
+                          return v;
+                        });
+                        log.join(';')""", """
+                        var parsed = JSON.parse('{"__proto__": [1], "x": {"__proto__": null}}');
+                        [Object.getPrototypeOf(parsed) === Object.prototype, Array.isArray(parsed.__proto__),
+                          Object.hasOwn(parsed.x, '__proto__')].join()""",
+                // V8's own wording for these is different; what matters here is that every malformed input is a
+                // SyntaxError at the same place.
+                """
+                        ['[', '[1', '[1,', '[1,]', '[1 2]', '{', '{"a"', '{"a":', '{"a":1', '{"a":1,', '{"a":1,}', '{"a" 1}',
+                          '{a:1}', '{"a":1 "b":2}', '[[[]]]x', '', ' ', '[}', '{]', '{"a":[}', '[1]]', '{"a":1}}', 'nul', '[tru]']
+                          .map(s => { try { JSON.parse(s); return 'parsed' } catch (e) { return e.name } }).join()""");
     }
 
     @Test

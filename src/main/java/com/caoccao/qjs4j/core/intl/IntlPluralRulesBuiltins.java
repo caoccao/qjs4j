@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import static com.caoccao.qjs4j.core.intl.IntlNumberOptions.*;
 
 /** Intl.PluralRules construction, selection and resolved options. */

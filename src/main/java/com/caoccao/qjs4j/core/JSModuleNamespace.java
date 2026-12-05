@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.property.PropertyKey;
+
 /** Property writes and extensibility are fixed for both eager and deferred module namespaces. */
 abstract sealed class JSModuleNamespace extends JSObject permits JSImportNamespaceObject, JSDeferredModuleNamespace {
     JSModuleNamespace(JSContext context) {

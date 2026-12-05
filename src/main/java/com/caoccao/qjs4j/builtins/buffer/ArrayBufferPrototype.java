@@ -22,6 +22,9 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.buffer.IJSArrayBuffer;
 import com.caoccao.qjs4j.core.buffer.JSArrayBuffer;
 import com.caoccao.qjs4j.core.buffer.JSSharedArrayBuffer;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 

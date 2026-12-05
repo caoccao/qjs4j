@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.BuiltinFunctionList.Method;
 import com.caoccao.qjs4j.builtins.array.ArrayConstructor;
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.builtins.array.TypedArrayPrototype;
@@ -43,7 +42,10 @@ import com.caoccao.qjs4j.builtins.promise.PromisePrototype;
 import com.caoccao.qjs4j.builtins.regexp.RegExpPrototype;
 import com.caoccao.qjs4j.builtins.text.StringConstructor;
 import com.caoccao.qjs4j.builtins.text.StringPrototype;
+import com.caoccao.qjs4j.core.BuiltinFunctionList.Method;
 import com.caoccao.qjs4j.core.JSGlobalObject.GlobalFunction;
+import com.caoccao.qjs4j.core.intl.JSIntlObject;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 import java.util.function.Consumer;
 

@@ -17,6 +17,9 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.function.JSNativeCallback;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 
 import java.util.Locale;
 

@@ -20,6 +20,8 @@ import com.caoccao.qjs4j.core.buffer.*;
 import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.error.*;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 
 /**

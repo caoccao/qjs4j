@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.FunctionDeclaration;
-import com.caoccao.qjs4j.core.JSArguments;
-import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.function.JSArguments;
+import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
 import com.caoccao.qjs4j.vm.Opcode;
 
 /**

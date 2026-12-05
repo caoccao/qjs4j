@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.error.JSError;
 import com.caoccao.qjs4j.core.module.*;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;

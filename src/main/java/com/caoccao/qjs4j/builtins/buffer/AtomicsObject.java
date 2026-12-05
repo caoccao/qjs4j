@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.builtins.buffer;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.buffer.*;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.utils.ByteArrayAtomics;
 

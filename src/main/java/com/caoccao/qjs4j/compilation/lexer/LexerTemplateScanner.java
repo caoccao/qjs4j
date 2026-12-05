@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.lexer;
 
-import com.caoccao.qjs4j.core.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.Set;

@@ -16,13 +16,13 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSArguments;
+import com.caoccao.qjs4j.core.function.JSArguments;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
 
-import java.util.*;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import java.util.*;
 
 /** Parameter slots shared by argument declaration, default evaluation, and destructuring. */
 final class FunctionParametersCompiler {

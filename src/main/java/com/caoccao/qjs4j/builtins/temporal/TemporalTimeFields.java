@@ -16,10 +16,9 @@
 
 package com.caoccao.qjs4j.builtins.temporal;
 
-import com.caoccao.qjs4j.core.PropertyKey;
-
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 
 /** Time fields interleave with month and offset fields in the observable order of property access. */

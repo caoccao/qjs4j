@@ -21,8 +21,11 @@ import com.caoccao.qjs4j.core.buffer.IJSArrayBuffer;
 import com.caoccao.qjs4j.core.buffer.JSBigInt64Array;
 import com.caoccao.qjs4j.core.buffer.JSBigUint64Array;
 import com.caoccao.qjs4j.core.buffer.JSTypedArray;
+import com.caoccao.qjs4j.core.function.JSFunction;
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
+import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 import java.util.ArrayList;
 import java.util.List;

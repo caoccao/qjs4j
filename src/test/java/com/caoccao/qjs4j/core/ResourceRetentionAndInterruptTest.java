@@ -6,6 +6,7 @@ import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.core.collection.JSMap;
 import com.caoccao.qjs4j.core.collection.JSSet;
 import com.caoccao.qjs4j.core.intl.JSIntlSegments;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 

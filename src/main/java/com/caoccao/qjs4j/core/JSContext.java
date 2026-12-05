@@ -17,15 +17,27 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
+import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
+import com.caoccao.qjs4j.core.boxed.JSBooleanObject;
+import com.caoccao.qjs4j.core.boxed.JSNumberObject;
+import com.caoccao.qjs4j.core.boxed.JSStringObject;
+import com.caoccao.qjs4j.core.boxed.JSSymbolObject;
 import com.caoccao.qjs4j.core.buffer.*;
 import com.caoccao.qjs4j.core.collection.*;
 import com.caoccao.qjs4j.core.date.JSDate;
 import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.error.*;
+import com.caoccao.qjs4j.core.function.JSFunction;
+import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSIterator;
+import com.caoccao.qjs4j.core.microtask.IJSMicrotaskFailureCallback;
+import com.caoccao.qjs4j.core.microtask.JSMicrotaskQueue;
 import com.caoccao.qjs4j.core.promise.IJSPromiseRejectCallback;
 import com.caoccao.qjs4j.core.promise.JSPromise;
+import com.caoccao.qjs4j.core.property.JSShape;
+import com.caoccao.qjs4j.core.property.PropertyDescriptor;
+import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
@@ -1441,7 +1453,7 @@ public final class JSContext implements AutoCloseable {
      *            a value
      * @return true when the value is the intrinsic
      */
-    boolean isErrorToStringIntrinsic(JSValue function) {
+    public boolean isErrorToStringIntrinsic(JSValue function) {
         return realmIntrinsics.isErrorToStringIntrinsic(function);
     }
 
