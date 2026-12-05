@@ -76,6 +76,7 @@ See [ASYNC_AWAIT_ENHANCEMENTS.md](docs/migration/archive/ASYNC_AWAIT_ENHANCEMENT
 
 ## Documentation
 
+- **[Tutorials](docs/tutorials/README.md)**: Learn to embed JavaScript in Java, from a first expression to a checkout built with ES modules
 - **[Features](docs/migration/FEATURES.md)**: Complete list of implemented JavaScript features
 - **[Migration Status](docs/migration/MIGRATION_STATUS.md)**: Migration progress from QuickJS C to Java
 - **[Async/Await](docs/migration/archive/ASYNC_AWAIT_ENHANCEMENTS.md)**: Async/await and iteration implementation
