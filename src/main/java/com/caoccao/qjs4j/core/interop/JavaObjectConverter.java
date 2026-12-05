@@ -17,14 +17,14 @@
 package com.caoccao.qjs4j.core.interop;
 
 import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSDate;
+import com.caoccao.qjs4j.core.JSMap;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSRegExp;
+import com.caoccao.qjs4j.core.JSSet;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.collection.JSMap;
-import com.caoccao.qjs4j.core.collection.JSSet;
-import com.caoccao.qjs4j.core.date.JSDate;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 
 import java.time.ZonedDateTime;
 import java.util.*;
@@ -312,7 +312,7 @@ public final class JavaObjectConverter {
                 addValue(node, array.get(i));
             }
         } else if (node.kind == Kind.OBJECT) {
-            for (PropertyKey key : object.getOwnPropertyKeys()) {
+            for (JSPropertyKey key : object.getOwnPropertyKeys()) {
                 JSValue value = object.get(key);
                 node.propertyNames.add(key.toPropertyString());
                 addValue(node, value);

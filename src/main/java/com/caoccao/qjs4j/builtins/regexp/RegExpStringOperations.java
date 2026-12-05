@@ -19,11 +19,8 @@ package com.caoccao.qjs4j.builtins.regexp;
 import com.caoccao.qjs4j.builtins.text.StringReplacement;
 import com.caoccao.qjs4j.builtins.text.StringResultBuilder;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -96,8 +93,8 @@ final class RegExpStringOperations {
 
     private static JSObject createIteratorResultObject(JSContext context, JSValue value, boolean done) {
         JSObject resultObject = context.createJSObject();
-        resultObject.createDataProperty(PropertyKey.VALUE, value);
-        resultObject.createDataProperty(PropertyKey.DONE, JSBoolean.valueOf(done));
+        resultObject.createDataProperty(JSPropertyKey.VALUE, value);
+        resultObject.createDataProperty(JSPropertyKey.DONE, JSBoolean.valueOf(done));
         return resultObject;
     }
 
@@ -118,7 +115,7 @@ final class RegExpStringOperations {
         if (!(defaultConstructor instanceof JSFunction)) {
             return context.throwTypeError("RegExp constructor is not available");
         }
-        JSValue constructorValue = regexpObject.get(PropertyKey.CONSTRUCTOR);
+        JSValue constructorValue = regexpObject.get(JSPropertyKey.CONSTRUCTOR);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -128,7 +125,7 @@ final class RegExpStringOperations {
         if (!(constructorValue instanceof JSObject constructorObject)) {
             return context.throwTypeError("constructor is not an object");
         }
-        JSValue speciesValue = constructorObject.get(PropertyKey.SYMBOL_SPECIES);
+        JSValue speciesValue = constructorObject.get(JSPropertyKey.SYMBOL_SPECIES);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -150,7 +147,7 @@ final class RegExpStringOperations {
     }
 
     private static JSString matchedString(JSContext context, JSObject match) {
-        JSValue matched = match.get(PropertyKey.ZERO);
+        JSValue matched = match.get(JSPropertyKey.ZERO);
         return context.hasPendingException() ? null : JSTypeConversions.toString(context, matched);
     }
 
@@ -161,14 +158,14 @@ final class RegExpStringOperations {
     }
 
     static long readLastIndex(JSContext context, JSObject regexp) {
-        JSValue value = regexp.get(PropertyKey.LAST_INDEX);
+        JSValue value = regexp.get(JSPropertyKey.LAST_INDEX);
         return context.hasPendingException() ? 0 : JSTypeConversions.toLength(context, value);
     }
 
     private static JSValue regExpExec(JSContext context, JSObject regexpObject, JSString inputString) {
         // ES2024 22.2.5.2 RegExpExec
         // Step 3: Let exec be ? Get(R, "exec").
-        JSValue execValue = regexpObject.get(PropertyKey.EXEC);
+        JSValue execValue = regexpObject.get(JSPropertyKey.EXEC);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -214,7 +211,7 @@ final class RegExpStringOperations {
     }
 
     static JSValue setLastIndexOrThrow(JSContext context, JSObject regexpObject, JSValue value) {
-        boolean success = regexpObject.setWithResult(PropertyKey.LAST_INDEX, value);
+        boolean success = regexpObject.setWithResult(JSPropertyKey.LAST_INDEX, value);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -341,7 +338,7 @@ final class RegExpStringOperations {
         int nextSourcePosition = 0;
         for (JSObject resultObject : results) {
             // ES2024 22.2.5.11 step 14a: nCaptures = ToLength(Get(result, "length"))
-            JSValue lengthValue = resultObject.get(PropertyKey.LENGTH);
+            JSValue lengthValue = resultObject.get(JSPropertyKey.LENGTH);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -358,7 +355,7 @@ final class RegExpStringOperations {
             String matched = matchedValue.value();
 
             // ES2024 22.2.5.11 step 14d: position = ToIntegerOrInfinity(Get(result, "index"))
-            JSValue positionValue = resultObject.get(PropertyKey.INDEX);
+            JSValue positionValue = resultObject.get(JSPropertyKey.INDEX);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -373,7 +370,7 @@ final class RegExpStringOperations {
             String[] captures = new String[Math.max(1, resultLength)];
             captures[0] = matched;
             for (int i = 1; i < resultLength; i++) {
-                JSValue captureValue = resultObject.get(PropertyKey.fromIndex(i));
+                JSValue captureValue = resultObject.get(JSPropertyKey.fromIndex(i));
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
@@ -388,7 +385,7 @@ final class RegExpStringOperations {
             }
 
             // ES2024 22.2.5.11 step 14h: namedCaptures = Get(result, "groups")
-            JSValue groupsValue = resultObject.get(PropertyKey.GROUPS);
+            JSValue groupsValue = resultObject.get(JSPropertyKey.GROUPS);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -433,7 +430,7 @@ final class RegExpStringOperations {
             return JSUndefined.INSTANCE;
         }
 
-        JSValue previousLastIndex = regexpObject.get(PropertyKey.LAST_INDEX);
+        JSValue previousLastIndex = regexpObject.get(JSPropertyKey.LAST_INDEX);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -454,7 +451,7 @@ final class RegExpStringOperations {
         }
 
         // ES2024 22.2.5.10 steps 8-9: Restore lastIndex BEFORE reading result properties
-        JSValue currentLastIndex = regexpObject.get(PropertyKey.LAST_INDEX);
+        JSValue currentLastIndex = regexpObject.get(JSPropertyKey.LAST_INDEX);
         if (context.hasPendingException()) {
             if (restoreRequired) {
                 restoreLastIndex(context, regexpObject, previousLastIndex);
@@ -471,7 +468,7 @@ final class RegExpStringOperations {
         if (resultObject == null) {
             return JSNumber.of(-1);
         } else {
-            JSValue indexValue = resultObject.get(PropertyKey.INDEX);
+            JSValue indexValue = resultObject.get(JSPropertyKey.INDEX);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -564,7 +561,7 @@ final class RegExpStringOperations {
                 return result;
             }
 
-            JSValue lengthValue = zObject.get(PropertyKey.LENGTH);
+            JSValue lengthValue = zObject.get(JSPropertyKey.LENGTH);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -573,7 +570,7 @@ final class RegExpStringOperations {
                 return JSUndefined.INSTANCE;
             }
             for (int i = 1; i < captureLength; i++) {
-                JSValue captureValue = zObject.get(PropertyKey.fromIndex(i));
+                JSValue captureValue = zObject.get(JSPropertyKey.fromIndex(i));
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }

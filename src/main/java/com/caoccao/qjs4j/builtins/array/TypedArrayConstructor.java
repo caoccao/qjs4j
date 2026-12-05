@@ -17,10 +17,7 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
-import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 public final class TypedArrayConstructor {
@@ -57,7 +54,7 @@ public final class TypedArrayConstructor {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
 
-        JSValue iteratorFunction = ArrayFrom.iteratorMethod(context, itemsObject, PropertyKey.SYMBOL_ITERATOR, items,
+        JSValue iteratorFunction = ArrayFrom.iteratorMethod(context, itemsObject, JSPropertyKey.SYMBOL_ITERATOR, items,
                 "%TypedArray%.from requires that the property of the first argument, "
                         + "items[Symbol.iterator], when exists, be a function");
         if (context.hasPendingException()) {
@@ -109,7 +106,7 @@ public final class TypedArrayConstructor {
 
         // Set each item
         for (int k = 0; k < len; k++) {
-            newObj.set(PropertyKey.fromIndex(k), args[k]);
+            newObj.set(JSPropertyKey.fromIndex(k), args[k]);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }

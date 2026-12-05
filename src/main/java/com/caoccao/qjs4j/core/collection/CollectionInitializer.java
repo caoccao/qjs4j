@@ -17,15 +17,13 @@
 package com.caoccao.qjs4j.core.collection;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Shared iterable initialization for Map, Set, WeakMap, and WeakSet. Each collection retains its own storage and adder
  * while sharing the constructor protocol.
  */
-final class CollectionInitializer {
+public final class CollectionInitializer {
     private CollectionInitializer() {
     }
 
@@ -45,11 +43,11 @@ final class CollectionInitializer {
                 context.throwTypeError("Iterator value " + JSCall.describeValue(item) + " is not an entry object");
                 return false;
             }
-            JSValue key = entry.get(PropertyKey.ZERO);
+            JSValue key = entry.get(JSPropertyKey.ZERO);
             if (context.hasPendingException()) {
                 return false;
             }
-            JSValue value = entry.get(PropertyKey.ONE);
+            JSValue value = entry.get(JSPropertyKey.ONE);
             if (context.hasPendingException()) {
                 return false;
             }
@@ -62,11 +60,12 @@ final class CollectionInitializer {
         }
     }
 
-    static JSObject initializeFromIterable(JSContext context, JSObject collection, JSValue[] args, boolean entries) {
+    public static JSObject initializeFromIterable(JSContext context, JSObject collection, JSValue[] args,
+            boolean entries) {
         if (args.length == 0 || args[0] instanceof JSUndefined || args[0] instanceof JSNull) {
             return collection;
         }
-        JSValue adder = collection.get(entries ? PropertyKey.SET : PropertyKey.fromString("add"));
+        JSValue adder = collection.get(entries ? JSPropertyKey.SET : JSPropertyKey.fromString("add"));
         if (context.hasPendingException()) {
             return returnAbruptResult(context, collection);
         }
@@ -89,7 +88,7 @@ final class CollectionInitializer {
         return context.hasPendingException() ? returnAbruptResult(context, collection) : collection;
     }
 
-    static void initializePrototypeFromNewTarget(JSContext context, JSObject collection, String name) {
+    public static void initializePrototypeFromNewTarget(JSContext context, JSObject collection, String name) {
         JSValue newTarget = context.getNativeConstructorNewTarget();
         if (!(newTarget instanceof JSObject newTargetObject)) {
             return;
@@ -103,7 +102,7 @@ final class CollectionInitializer {
         }
     }
 
-    static JSObject returnAbruptResult(JSContext context, JSObject fallbackObject) {
+    public static JSObject returnAbruptResult(JSContext context, JSObject fallbackObject) {
         JSValue pendingException = context.getPendingException();
         if (pendingException instanceof JSObject pendingObject) {
             return pendingObject;

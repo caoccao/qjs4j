@@ -19,21 +19,17 @@ package com.caoccao.qjs4j.builtins.temporal.duration;
 import com.caoccao.qjs4j.builtins.temporal.TemporalPropertyBag;
 import com.caoccao.qjs4j.builtins.temporal.zoned.TemporalOffsetInterpretation;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDate;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDateTime;
-import com.caoccao.qjs4j.core.temporal.JSTemporalZonedDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 import com.caoccao.qjs4j.core.temporal.iso.*;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalTimeZone;
 
 import java.math.BigInteger;
 import java.time.*;
@@ -63,11 +59,11 @@ record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger
     }
 
     private static boolean hasOwnAccessor(JSObject object, String name) {
-        PropertyKey key = PropertyKey.fromString(name);
+        JSPropertyKey key = JSPropertyKey.fromString(name);
         if (!object.hasOwnProperty(key)) {
             return false;
         }
-        PropertyDescriptor desc = object.getOwnPropertyDescriptor(key);
+        JSPropertyDescriptor desc = object.getOwnPropertyDescriptor(key);
         return desc != null && desc.isAccessorDescriptor();
     }
 
@@ -83,7 +79,7 @@ record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger
         if (!(optionsValue instanceof JSObject optionsObject)) {
             return TemporalError.INVALID_OPTIONS.reject(context);
         }
-        JSValue relativeToValue = optionsObject.get(PropertyKey.fromString("relativeTo"));
+        JSValue relativeToValue = optionsObject.get(JSPropertyKey.fromString("relativeTo"));
         if (context.hasPendingException()) {
             return null;
         }
@@ -94,7 +90,7 @@ record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger
     }
 
     private static TemporalRelativeTo parseRelativeToPropertyBag(JSContext context, JSObject relativeToObject) {
-        JSValue calendarValue = relativeToObject.get(PropertyKey.CALENDAR);
+        JSValue calendarValue = relativeToObject.get(JSPropertyKey.CALENDAR);
         if (context.hasPendingException()) {
             return null;
         }
@@ -106,10 +102,10 @@ record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger
         }
 
         if (!(relativeToObject instanceof JSProxy)) {
-            boolean hasOwnDateField = relativeToObject.hasOwnProperty(PropertyKey.YEAR)
-                    || relativeToObject.hasOwnProperty(PropertyKey.MONTH)
-                    || relativeToObject.hasOwnProperty(PropertyKey.MONTH_CODE)
-                    || relativeToObject.hasOwnProperty(PropertyKey.DAY);
+            boolean hasOwnDateField = relativeToObject.hasOwnProperty(JSPropertyKey.YEAR)
+                    || relativeToObject.hasOwnProperty(JSPropertyKey.MONTH)
+                    || relativeToObject.hasOwnProperty(JSPropertyKey.MONTH_CODE)
+                    || relativeToObject.hasOwnProperty(JSPropertyKey.DAY);
             if (!hasOwnDateField) {
                 return TemporalError.INVALID_RELATIVE_TO.reject(context);
             }
@@ -119,14 +115,14 @@ record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger
         }
 
         TemporalPropertyBag bag = new TemporalPropertyBag(context, relativeToObject);
-        Long dayOfMonth = toRequiredIntegralLong(context, bag.valueByKey(PropertyKey.DAY));
-        Long hour = toOptionalIntegralLong(context, bag.valueByKey(PropertyKey.HOUR), 0L);
-        Long microsecond = toOptionalIntegralLong(context, bag.valueByKey(PropertyKey.MICROSECOND), 0L);
-        Long millisecond = toOptionalIntegralLong(context, bag.valueByKey(PropertyKey.MILLISECOND), 0L);
-        Long minute = toOptionalIntegralLong(context, bag.valueByKey(PropertyKey.MINUTE), 0L);
-        Long month = toOptionalIntegralLong(context, bag.valueByKey(PropertyKey.MONTH), null);
-        String monthCode = bag.stringByKey(PropertyKey.MONTH_CODE);
-        Long nanosecond = toOptionalIntegralLong(context, bag.valueByKey(PropertyKey.NANOSECOND), 0L);
+        Long dayOfMonth = toRequiredIntegralLong(context, bag.valueByKey(JSPropertyKey.DAY));
+        Long hour = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.HOUR), 0L);
+        Long microsecond = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.MICROSECOND), 0L);
+        Long millisecond = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.MILLISECOND), 0L);
+        Long minute = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.MINUTE), 0L);
+        Long month = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.MONTH), null);
+        String monthCode = bag.stringByKey(JSPropertyKey.MONTH_CODE);
+        Long nanosecond = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.NANOSECOND), 0L);
         String offsetText = bag.offset();
         if (context.hasPendingException()) {
             return null;
@@ -134,11 +130,11 @@ record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger
         if (offsetText != null && !TemporalTimeZone.isValidOffsetString(offsetText)) {
             return TemporalError.INVALID_OFFSET_STRING.reject(context);
         }
-        Long second = toOptionalIntegralLong(context, bag.valueByKey(PropertyKey.SECOND), 0L);
-        JSValue timeZoneValue = bag.valueByKey(PropertyKey.TIME_ZONE);
-        JSValue yearValue = bag.valueByKey(PropertyKey.YEAR);
+        Long second = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.SECOND), 0L);
+        JSValue timeZoneValue = bag.valueByKey(JSPropertyKey.TIME_ZONE);
+        JSValue yearValue = bag.valueByKey(JSPropertyKey.YEAR);
         if (JSTypeChecking.isUndefinedOrMissing(yearValue)) {
-            toOptionalIntegralLong(context, bag.valueByKey(PropertyKey.ERA_YEAR), null);
+            toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.ERA_YEAR), null);
         }
         Long year = toRequiredIntegralLong(context, yearValue);
         if (context.hasPendingException()) {

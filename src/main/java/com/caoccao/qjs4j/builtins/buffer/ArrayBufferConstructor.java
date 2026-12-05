@@ -17,9 +17,6 @@
 package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
 
 /**
  * Implementation of ArrayBuffer constructor and static methods. Based on ES2020 ArrayBuffer specification.

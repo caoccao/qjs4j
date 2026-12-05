@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.embedder;
 
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -44,13 +42,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class JSObjectExoticSubclassTest extends BaseTest {
 
-    private static final PropertyKey VIRTUAL = PropertyKey.fromString("virtual");
+    private static final JSPropertyKey VIRTUAL = JSPropertyKey.fromString("virtual");
     private static final JSNumber VIRTUAL_VALUE = JSNumber.of(42);
 
     private VirtualPropertyObject install(String globalName) {
         VirtualPropertyObject exotic = new VirtualPropertyObject(context);
         exotic.setPrototype(context.getObjectPrototype());
-        context.getGlobalObject().set(PropertyKey.fromString(globalName), exotic);
+        context.getGlobalObject().set(JSPropertyKey.fromString(globalName), exotic);
         return exotic;
     }
 
@@ -58,7 +56,7 @@ public class JSObjectExoticSubclassTest extends BaseTest {
     public void testDescriptorViewReturnsACopy() {
         // The public view copies, so a caller cannot rewrite the subclass's attributes through it.
         VirtualPropertyObject exotic = install("exotic");
-        PropertyDescriptor first = exotic.getOwnPropertyDescriptor(VIRTUAL);
+        JSPropertyDescriptor first = exotic.getOwnPropertyDescriptor(VIRTUAL);
         first.setEnumerable(false);
         assertThat(exotic.getOwnPropertyDescriptor(VIRTUAL).isEnumerable()).isTrue();
     }
@@ -66,7 +64,7 @@ public class JSObjectExoticSubclassTest extends BaseTest {
     @Test
     public void testDirectDescriptorAccessSeesTheOverride() {
         VirtualPropertyObject exotic = install("exotic");
-        PropertyDescriptor descriptor = exotic.getOwnPropertyDescriptor(VIRTUAL);
+        JSPropertyDescriptor descriptor = exotic.getOwnPropertyDescriptor(VIRTUAL);
         assertThat(descriptor).isNotNull();
         assertThat(descriptor.getValue()).isEqualTo(VIRTUAL_VALUE);
         assertThat(descriptor.isEnumerable()).isTrue();
@@ -76,14 +74,14 @@ public class JSObjectExoticSubclassTest extends BaseTest {
     public void testDirectHasSeesTheOverride() {
         VirtualPropertyObject exotic = install("exotic");
         assertThat(exotic.has(VIRTUAL)).isTrue();
-        assertThat(exotic.has(PropertyKey.fromString("absent"))).isFalse();
+        assertThat(exotic.has(JSPropertyKey.fromString("absent"))).isFalse();
     }
 
     @Test
     public void testEnumerabilityViewSeesTheOverride() {
         VirtualPropertyObject exotic = install("exotic");
         assertThat(exotic.isOwnPropertyEnumerable(VIRTUAL)).isTrue();
-        assertThat(exotic.isOwnPropertyEnumerable(PropertyKey.fromString("absent"))).isFalse();
+        assertThat(exotic.isOwnPropertyEnumerable(JSPropertyKey.fromString("absent"))).isFalse();
     }
 
     @Test
@@ -99,7 +97,7 @@ public class JSObjectExoticSubclassTest extends BaseTest {
         VirtualPropertyObject exotic = install("exotic");
         JSObject child = context.createJSObject();
         child.setPrototype(exotic);
-        context.getGlobalObject().set(PropertyKey.fromString("child"), child);
+        context.getGlobalObject().set(JSPropertyKey.fromString("child"), child);
         assertEvalText("('virtual' in child) + ',' + ('absent' in child)", "true,false");
     }
 
@@ -142,22 +140,22 @@ public class JSObjectExoticSubclassTest extends BaseTest {
         }
 
         @Override
-        protected PropertyDescriptor getOwnPropertyDescriptorRaw(PropertyKey key) {
+        protected JSPropertyDescriptor getOwnPropertyDescriptorRaw(JSPropertyKey key) {
             if (VIRTUAL.equals(key)) {
-                return PropertyDescriptor.dataDescriptor(VIRTUAL_VALUE, PropertyDescriptor.DataState.All);
+                return JSPropertyDescriptor.dataDescriptor(VIRTUAL_VALUE, JSPropertyDescriptor.DataState.All);
             }
             return super.getOwnPropertyDescriptorRaw(key);
         }
 
         @Override
-        public List<PropertyKey> getOwnPropertyKeys() {
-            List<PropertyKey> keys = new ArrayList<>(super.getOwnPropertyKeys());
+        public List<JSPropertyKey> getOwnPropertyKeys() {
+            List<JSPropertyKey> keys = new ArrayList<>(super.getOwnPropertyKeys());
             keys.add(VIRTUAL);
             return keys;
         }
 
         @Override
-        protected JSValue getWithReceiver(PropertyKey key, JSValue receiver, int depth) {
+        protected JSValue getWithReceiver(JSPropertyKey key, JSValue receiver, int depth) {
             if (VIRTUAL.equals(key)) {
                 return VIRTUAL_VALUE;
             }
@@ -165,7 +163,7 @@ public class JSObjectExoticSubclassTest extends BaseTest {
         }
 
         @Override
-        public boolean hasOwnProperty(PropertyKey key) {
+        public boolean hasOwnProperty(JSPropertyKey key) {
             return VIRTUAL.equals(key) || super.hasOwnProperty(key);
         }
     }

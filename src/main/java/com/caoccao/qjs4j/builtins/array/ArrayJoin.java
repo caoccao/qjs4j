@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.builtins.text.StringResultBuilder;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.Set;
 
@@ -132,7 +130,7 @@ final class ArrayJoin {
         if (boxed == null || context.hasPendingException()) {
             return context.getPendingException();
         }
-        JSValue method = boxed.get(PropertyKey.fromString("toLocaleString"), element);
+        JSValue method = boxed.get(JSPropertyKey.fromString("toLocaleString"), element);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }

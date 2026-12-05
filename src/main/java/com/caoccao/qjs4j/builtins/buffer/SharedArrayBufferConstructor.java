@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSSharedArrayBuffer;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.buffer.JSSharedArrayBuffer;
 
 /**
  * SharedArrayBuffer constructor implementation. Based on ES2017 SharedArrayBuffer specification.

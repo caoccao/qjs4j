@@ -20,8 +20,8 @@ import com.caoccao.javet.values.V8Value;
 import com.caoccao.javet.values.reference.V8ValuePromise;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSPromise;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
 

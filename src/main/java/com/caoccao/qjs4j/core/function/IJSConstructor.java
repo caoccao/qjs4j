@@ -20,6 +20,6 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSValue;
 
 @FunctionalInterface
-public interface IJSConstructor {
+interface IJSConstructor {
     JSValue construct(JSContext context, JSValue... args);
 }

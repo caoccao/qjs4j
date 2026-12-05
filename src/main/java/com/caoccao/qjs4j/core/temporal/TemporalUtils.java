@@ -17,14 +17,12 @@
 package com.caoccao.qjs4j.core.temporal;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalEra;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalMonths;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 import com.caoccao.qjs4j.core.temporal.format.TemporalDisplayCalendar;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.math.BigInteger;
@@ -205,7 +203,7 @@ public final class TemporalUtils {
      * Gets an integer field from a JSObject, returning the default if undefined.
      */
     public static int getIntegerField(JSContext context, JSObject sourceObject, String optionKey, int defaultValue) {
-        JSValue value = sourceObject.get(PropertyKey.fromString(optionKey));
+        JSValue value = sourceObject.get(JSPropertyKey.fromString(optionKey));
         if (context.hasPendingException()) {
             return Integer.MIN_VALUE;
         }
@@ -216,10 +214,10 @@ public final class TemporalUtils {
     }
 
     public static Integer getOptionalIntegerField(JSContext context, JSObject fields, String name) {
-        return getOptionalIntegerFieldByKey(context, fields, PropertyKey.fromString(name));
+        return getOptionalIntegerFieldByKey(context, fields, JSPropertyKey.fromString(name));
     }
 
-    public static Integer getOptionalIntegerFieldByKey(JSContext context, JSObject fields, PropertyKey name) {
+    public static Integer getOptionalIntegerFieldByKey(JSContext context, JSObject fields, JSPropertyKey name) {
         JSValue value = fields.get(name);
         if (context.hasPendingException() || JSTypeChecking.isUndefinedOrMissing(value)) {
             return null;
@@ -252,10 +250,10 @@ public final class TemporalUtils {
      * Gets a string option from an options object.
      */
     public static String getStringOption(JSContext context, JSObject options, String optionKey, String defaultValue) {
-        return getStringOptionByKey(context, options, PropertyKey.fromString(optionKey), defaultValue);
+        return getStringOptionByKey(context, options, JSPropertyKey.fromString(optionKey), defaultValue);
     }
 
-    public static String getStringOptionByKey(JSContext context, JSObject options, PropertyKey optionKey,
+    public static String getStringOptionByKey(JSContext context, JSObject options, JSPropertyKey optionKey,
             String defaultValue) {
         JSValue value = options.get(optionKey);
         if (context.hasPendingException()) {
@@ -272,14 +270,14 @@ public final class TemporalUtils {
     }
 
     public static JSObject getTemporalPrototype(JSContext context, String typeName) {
-        return getTemporalPrototypeByKey(context, PropertyKey.fromString(typeName));
+        return getTemporalPrototypeByKey(context, JSPropertyKey.fromString(typeName));
     }
 
     /**
      * The active realm's intrinsic prototype of a Temporal type, such as {@code %Temporal.PlainDate.prototype%}: what
      * the engine gives the Temporal objects it creates, whatever {@code Temporal} or its members hold now.
      */
-    public static JSObject getTemporalPrototypeByKey(JSContext context, PropertyKey type) {
+    public static JSObject getTemporalPrototypeByKey(JSContext context, JSPropertyKey type) {
         return context.getIntrinsicPrototypeByName("Temporal." + type.toPropertyString());
     }
 
@@ -494,7 +492,7 @@ public final class TemporalUtils {
 
     /** Coerce roundingIncrement, leaving the unit-specific bounds check to the caller. */
     public static long readRoundingIncrement(JSContext context, JSObject optionsObject, String invalidOptionMessage) {
-        JSValue optionValue = optionsObject.get(PropertyKey.ROUNDING_INCREMENT);
+        JSValue optionValue = optionsObject.get(JSPropertyKey.ROUNDING_INCREMENT);
         if (context.hasPendingException()) {
             return Long.MIN_VALUE;
         }
@@ -538,14 +536,14 @@ public final class TemporalUtils {
                 || fields instanceof JSTemporalPlainYearMonth || fields instanceof JSTemporalZonedDateTime) {
             return context.rejectTypeError(errorMessage);
         }
-        JSValue calendar = fields.get(PropertyKey.CALENDAR);
+        JSValue calendar = fields.get(JSPropertyKey.CALENDAR);
         if (context.hasPendingException()) {
             return null;
         }
         if (calendar != null && !(calendar instanceof JSUndefined)) {
             return context.rejectTypeError(errorMessage);
         }
-        JSValue timeZone = fields.get(PropertyKey.TIME_ZONE);
+        JSValue timeZone = fields.get(JSPropertyKey.TIME_ZONE);
         if (context.hasPendingException()) {
             return null;
         }
@@ -613,7 +611,7 @@ public final class TemporalUtils {
     public static JSObject resolveTemporalPrototype(JSContext context, String typeName) {
         JSValue constructorNewTarget = context.getConstructorNewTarget();
         if (constructorNewTarget instanceof JSObject constructorObject) {
-            JSValue constructorPrototype = constructorObject.get(PropertyKey.PROTOTYPE);
+            JSValue constructorPrototype = constructorObject.get(JSPropertyKey.PROTOTYPE);
             if (context.hasPendingException()) {
                 return null;
             }

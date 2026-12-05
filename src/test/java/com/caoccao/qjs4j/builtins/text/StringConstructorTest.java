@@ -18,8 +18,8 @@ package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.JSStringObject;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.boxed.JSStringObject;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

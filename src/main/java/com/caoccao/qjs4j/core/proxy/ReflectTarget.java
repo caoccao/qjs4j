@@ -19,25 +19,25 @@ package com.caoccao.qjs4j.core.proxy;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 
 /** Common argument handling for Reflect object and property operations. */
-final class ReflectTarget {
+public final class ReflectTarget {
     private ReflectTarget() {
     }
 
-    static JSValue apply(JSContext context, String name, JSValue[] args, Operation operation) {
+    public static JSValue apply(JSContext context, String name, JSValue[] args, Operation operation) {
         if (args.length == 0 || !(args[0] instanceof JSObject target)) {
             return context.throwTypeError("Reflect." + name + " called on non-object");
         }
         return operation.apply(context, target, args);
     }
 
-    static JSValue property(JSContext context, String name, JSValue[] args, PropertyOperation operation) {
+    public static JSValue property(JSContext context, String name, JSValue[] args, PropertyOperation operation) {
         if (args.length == 0 || !(args[0] instanceof JSObject target)) {
             return context.throwTypeError("Reflect." + name + " called on non-object");
         }
-        PropertyKey key = PropertyKey.fromValue(context, JSValue.argumentOrUndefined(args, 1));
+        JSPropertyKey key = JSPropertyKey.fromValue(context, JSValue.argumentOrUndefined(args, 1));
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -45,12 +45,12 @@ final class ReflectTarget {
     }
 
     @FunctionalInterface
-    interface Operation {
+    public interface Operation {
         JSValue apply(JSContext context, JSObject target, JSValue[] args);
     }
 
     @FunctionalInterface
-    interface PropertyOperation {
-        JSValue apply(JSContext context, JSObject target, PropertyKey key, JSValue[] args);
+    public interface PropertyOperation {
+        JSValue apply(JSContext context, JSObject target, JSPropertyKey key, JSValue[] args);
     }
 }

@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.property;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.ReclamationCheck;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import org.junit.jupiter.api.Test;
 
 import java.lang.ref.WeakReference;
@@ -139,7 +140,7 @@ public class JSShapeTest extends BaseJavetTest {
         assertThat(children).hasSize(JSShape.MAX_TRANSITIONS + 1);
     }
 
-    private static PropertyKey key(String name) {
-        return PropertyKey.fromString(name);
+    private static JSPropertyKey key(String name) {
+        return JSPropertyKey.fromString(name);
     }
 }

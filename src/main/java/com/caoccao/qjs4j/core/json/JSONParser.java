@@ -17,15 +17,12 @@
 package com.caoccao.qjs4j.core.json;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.utils.AsciiHex;
 
 import java.util.*;
 
 /** Parses one JSON input and tracks primitive source text when a reviver requests it. */
-final class JSONParser {
+public final class JSONParser {
     private final JSContext context;
     // Source tracking for primitive values within structured types (arrays/objects)
     // Tracks both the source text and original parsed value per (parent, key) pair
@@ -33,7 +30,7 @@ final class JSONParser {
     private final JSValue reviver;
     private final String text;
 
-    JSONParser(JSContext context, String text, JSValue reviver) {
+    public JSONParser(JSContext context, String text, JSValue reviver) {
         this.context = context;
         this.reviver = reviver;
         this.text = text;
@@ -71,7 +68,7 @@ final class JSONParser {
      * QuickJS internalize_json_property. Now supports context.source (json-parse-with-source proposal).
      */
     private JSValue internalizeJSONProperty(JSObject holder, String name) {
-        JSValue val = holder.get(PropertyKey.fromString(name));
+        JSValue val = holder.get(JSPropertyKey.fromString(name));
         if (context.hasPendingException()) {
             return null;
         }
@@ -87,14 +84,14 @@ final class JSONParser {
             if (isArray == 1) {
                 long length = JSONObject.arrayLength(context, obj);
                 for (long i = 0; i < length; i++) {
-                    if (!reviveProperty(obj, PropertyKey.fromIndexString(i))) {
+                    if (!reviveProperty(obj, JSPropertyKey.fromIndexString(i))) {
                         return null;
                     }
                 }
             } else {
                 List<String> keys = JSONObject.getEnumerableStringKeys(context, obj);
                 for (String key : keys) {
-                    if (!reviveProperty(obj, PropertyKey.fromString(key))) {
+                    if (!reviveProperty(obj, JSPropertyKey.fromString(key))) {
                         return null;
                     }
                 }
@@ -111,16 +108,16 @@ final class JSONParser {
         JSValue nameValue = new JSString(name);
         JSObject contextObj = context.createJSObject();
         if (sourceText != null) {
-            contextObj.createDataProperty(PropertyKey.fromString("source"), new JSString(sourceText));
+            contextObj.createDataProperty(JSPropertyKey.fromString("source"), new JSString(sourceText));
         }
         return JSCall.call(context, reviver, holder, nameValue, val, contextObj);
     }
 
-    boolean isCompleteValue() {
+    public boolean isCompleteValue() {
         return skipWhitespace(parseValue().endIndex) == text.length();
     }
 
-    JSValue parse() {
+    public JSValue parse() {
         ParseResult result = parseValue();
         int end = skipWhitespace(result.endIndex);
         if (end != text.length()) {
@@ -130,7 +127,7 @@ final class JSONParser {
             return result.value;
         }
         JSObject root = context.createJSObject();
-        root.createDataProperty(PropertyKey.fromString(""), result.value);
+        root.createDataProperty(JSPropertyKey.fromString(""), result.value);
         recordElementSource(root, "", result);
         JSValue revived = internalizeJSONProperty(root, "");
         return revived == null || context.hasPendingException() ? JSUndefined.INSTANCE : revived;
@@ -347,7 +344,7 @@ final class JSONParser {
                     }
                 } else {
                     // CreateDataProperty, not [[Set]], so __proto__ is an ordinary property.
-                    frame.container.createDataProperty(PropertyKey.fromString(frame.key), completed.value);
+                    frame.container.createDataProperty(JSPropertyKey.fromString(frame.key), completed.value);
                     recordElementSource(frame.container, frame.key, completed);
                 }
                 frame.count++;
@@ -401,7 +398,7 @@ final class JSONParser {
                 new SourceEntry(text.substring(result.sourceStart, result.endIndex), result.value));
     }
 
-    private boolean reviveProperty(JSObject holder, PropertyKey key) {
+    private boolean reviveProperty(JSObject holder, JSPropertyKey key) {
         context.checkExecutionInterrupt();
         if (context.hasPendingException()) {
             return false;
@@ -436,14 +433,14 @@ final class JSONParser {
     /**
      * Check if a char is a JSON whitespace character (tab, newline, carriage return, space).
      */
-    static boolean isWhitespace(char ch) {
+    public static boolean isWhitespace(char ch) {
         return ch == 0x0009 || ch == 0x000A || ch == 0x000D || ch == 0x0020;
     }
 
     /**
      * Custom exception for JSON parsing errors with position information
      */
-    static final class JSONParseException extends RuntimeException {
+    public static final class JSONParseException extends RuntimeException {
         JSONParseException(String message) {
             super(message);
         }

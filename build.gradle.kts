@@ -424,15 +424,15 @@ val criticalClassLineFloors = mapOf(
     // coverage, not exec data, and lowering the floor would let covered lines quietly stop being
     // covered. No covered-line count is quoted here: it would go stale with the next test.
     "com/caoccao/qjs4j/core/JSMemoryAccounting" to "0.95",
-    "com/caoccao/qjs4j/core/JSWeakEntryTable" to "0.85",
+    "com/caoccao/qjs4j/core/collection/JSWeakEntryTable" to "0.85",
     "com/caoccao/qjs4j/exceptions/JSException" to "0.95",
     "com/caoccao/qjs4j/exceptions/JSVirtualMachineException" to "0.80",
     "com/caoccao/qjs4j/cli/REPL" to "0.80",
     "com/caoccao/qjs4j/cli/QuickJSInterpreter" to "0.85",
-    "com/caoccao/qjs4j/core/collection/JSWeakSet" to "0.75",
+    "com/caoccao/qjs4j/core/JSWeakSet" to "0.75",
     "com/caoccao/qjs4j/core/JSObject" to "0.75",
-    "com/caoccao/qjs4j/core/collection/JSWeakMap" to "0.70",
-    "com/caoccao/qjs4j/core/buffer/JSArrayBuffer" to "0.70",
+    "com/caoccao/qjs4j/core/JSWeakMap" to "0.70",
+    "com/caoccao/qjs4j/core/JSArrayBuffer" to "0.70",
     "com/caoccao/qjs4j/utils/ByteArrayAtomics" to "0.65",
     "com/caoccao/qjs4j/utils/DynamicBuffer" to "0.70",
     // The realm collaborators JSContext was decomposed into. A package floor cannot protect any of
@@ -443,26 +443,26 @@ val criticalClassLineFloors = mapOf(
     // which left the other seven as anonymous lines in a large package: the decomposition is what
     // makes them independently maintainable, and a ratchet that does not name them does not keep
     // them that way.
-    "com/caoccao/qjs4j/core/EvalOverlayManager" to "0.95",
-    "com/caoccao/qjs4j/core/GlobalLexicalScope" to "0.95",
-    "com/caoccao/qjs4j/core/RegExpLegacyStatics" to "0.95",
-    "com/caoccao/qjs4j/core/JSErrorReporter" to "0.90",
-    "com/caoccao/qjs4j/core/JSValueFactory" to "0.80",
-    "com/caoccao/qjs4j/core/ModuleSourceTransformer" to "0.78",
-    "com/caoccao/qjs4j/core/EvalRunner" to "0.75",
-    "com/caoccao/qjs4j/core/ImportBindingInstaller" to "0.72",
-    "com/caoccao/qjs4j/core/ModuleLinker" to "0.70",
-    "com/caoccao/qjs4j/core/RealmIntrinsics" to "0.70",
+    "com/caoccao/qjs4j/core/eval/EvalOverlayManager" to "0.95",
+    "com/caoccao/qjs4j/core/global/GlobalLexicalScope" to "0.95",
+    "com/caoccao/qjs4j/core/regexp/RegExpLegacyStatics" to "0.95",
+    "com/caoccao/qjs4j/core/error/JSErrorReporter" to "0.90",
+    "com/caoccao/qjs4j/core/runtime/JSValueFactory" to "0.80",
+    "com/caoccao/qjs4j/core/module/ModuleSourceTransformer" to "0.78",
+    "com/caoccao/qjs4j/core/eval/EvalRunner" to "0.75",
+    "com/caoccao/qjs4j/core/module/ImportBindingInstaller" to "0.72",
+    "com/caoccao/qjs4j/core/module/ModuleLinker" to "0.70",
+    "com/caoccao/qjs4j/core/realm/RealmIntrinsics" to "0.70",
     // A class rule names one class and not the classes nested in it, and in these two that is where
     // most of the code is: EvalActivation is the eval pipeline run phase by phase and is larger than
     // EvalRunner itself, and ModuleLinkPass is the link-before-evaluate pass. A floor on the outer
     // class alone would gate less than half of what it appears to name.
-    "com/caoccao/qjs4j/core/EvalRunner.EvalActivation" to "0.75",
-    "com/caoccao/qjs4j/core/ModuleLinker.ModuleLinkPass" to "0.85",
+    "com/caoccao/qjs4j/core/eval/EvalRunner.EvalActivation" to "0.75",
+    "com/caoccao/qjs4j/core/module/ModuleLinker.ModuleLinkPass" to "0.85",
     // Lower than its neighbours because it is: the loader's TLA and deferred-evaluation ordering is
     // reached only by evaluating real module graphs, and much of it is still only covered that way.
     // It is a floor to raise, not a figure to be satisfied with.
-    "com/caoccao/qjs4j/core/ModuleLoader" to "0.50",
+    "com/caoccao/qjs4j/core/module/ModuleLoader" to "0.50",
 )
 
 // Branch floors, for the three collaborators whose job is control flow rather than allocation.
@@ -473,11 +473,11 @@ val criticalClassLineFloors = mapOf(
 // whichever side of it a test happened to take. Kept separate from the line floors rather than
 // widening that map to pairs, so a class that needs only a line floor still reads as one line.
 val criticalClassBranchFloors = mapOf(
-    "com/caoccao/qjs4j/core/EvalRunner" to "0.57",
-    "com/caoccao/qjs4j/core/EvalRunner.EvalActivation" to "0.62",
-    "com/caoccao/qjs4j/core/ModuleLinker" to "0.59",
-    "com/caoccao/qjs4j/core/ModuleLinker.ModuleLinkPass" to "0.75",
-    "com/caoccao/qjs4j/core/RealmIntrinsics" to "0.55",
+    "com/caoccao/qjs4j/core/eval/EvalRunner" to "0.57",
+    "com/caoccao/qjs4j/core/eval/EvalRunner.EvalActivation" to "0.62",
+    "com/caoccao/qjs4j/core/module/ModuleLinker" to "0.59",
+    "com/caoccao/qjs4j/core/module/ModuleLinker.ModuleLinkPass" to "0.75",
+    "com/caoccao/qjs4j/core/realm/RealmIntrinsics" to "0.55",
 )
 
 // Keep the original core and built-in coverage floors across their new subpackages.

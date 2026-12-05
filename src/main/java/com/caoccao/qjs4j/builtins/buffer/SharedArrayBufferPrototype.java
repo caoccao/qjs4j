@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSSharedArrayBuffer;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSTypeErrorException;
 

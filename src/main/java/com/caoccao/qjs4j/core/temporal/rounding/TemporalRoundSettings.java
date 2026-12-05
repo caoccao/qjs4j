@@ -17,14 +17,13 @@
 package com.caoccao.qjs4j.core.temporal.rounding;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTime;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 
 /**
  * Parsed and validated settings for Temporal round() operations.
@@ -37,7 +36,7 @@ public record TemporalRoundSettings(TemporalUnit smallestUnit, long roundingIncr
 
     private static String getRequiredStringOption(JSContext context, JSObject optionsObject, String optionName,
             String missingMessage) {
-        JSValue optionValue = optionsObject.get(PropertyKey.fromString(optionName));
+        JSValue optionValue = optionsObject.get(JSPropertyKey.fromString(optionName));
         if (context.hasPendingException()) {
             return null;
         }

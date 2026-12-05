@@ -17,7 +17,7 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+
 import static com.caoccao.qjs4j.core.intl.IntlNumberOptions.*;
 
 /** Intl.PluralRules construction, selection and resolved options. */
@@ -26,7 +26,7 @@ final class IntlPluralRulesBuiltins {
     }
 
     static JSValue create(JSContext context, IntlFormatOptions.ConstructorLocale constructor, JSObject optionsObject) {
-        String type = IntlFormatOptions.normalizedStringOption(context, optionsObject, PropertyKey.TYPE, "cardinal",
+        String type = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.TYPE, "cardinal",
                 "cardinal", "ordinal");
         DigitOptions digits = DigitOptions.read(context, optionsObject);
         if (digits == null) {

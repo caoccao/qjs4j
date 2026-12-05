@@ -18,13 +18,7 @@ package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSMap;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeCallback;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1098,7 +1092,7 @@ public class MapPrototypeTest extends BaseJavetTest {
         iterator.set("return", returnFunction);
 
         JSObject iterable = context.createJSObject();
-        iterable.set(PropertyKey.SYMBOL_ITERATOR,
+        iterable.set(JSPropertyKey.SYMBOL_ITERATOR,
                 new JSNativeFunction(context, "[Symbol.iterator]", 0, (childContext, thisArg, args) -> iterator));
 
         JSObject mapPrototype = context.getGlobalObject().get("Map").asObject().orElseThrow().get("prototype")

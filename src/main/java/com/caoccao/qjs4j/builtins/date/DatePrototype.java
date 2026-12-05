@@ -17,13 +17,7 @@
 package com.caoccao.qjs4j.builtins.date;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.date.JSDate;
-import com.caoccao.qjs4j.core.error.JSStackFrame;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.intl.JSIntlDateTimeFormat;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.temporal.JSTemporalInstant;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 
 import java.math.BigInteger;
@@ -531,7 +525,7 @@ public final class DatePrototype {
         }
 
         // Step 4: Return ? Invoke(O, "toISOString").
-        JSValue method = obj.get(PropertyKey.TO_ISO_STRING);
+        JSValue method = obj.get(JSPropertyKey.TO_ISO_STRING);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }

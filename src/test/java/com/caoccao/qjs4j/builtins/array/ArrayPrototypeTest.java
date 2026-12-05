@@ -18,11 +18,6 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeCallback;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import org.junit.jupiter.api.Test;
 
 import java.util.function.Function;
@@ -988,7 +983,7 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         context.transferPrototype(arr, JSArray.NAME);
 
         // Get Symbol.iterator
-        PropertyKey iteratorKey = PropertyKey.SYMBOL_ITERATOR;
+        JSPropertyKey iteratorKey = JSPropertyKey.SYMBOL_ITERATOR;
         JSValue iteratorFn = arr.get(iteratorKey);
         assertThat(iteratorFn).isNotNull();
         assertThat(iteratorFn.isFunction()).isTrue();

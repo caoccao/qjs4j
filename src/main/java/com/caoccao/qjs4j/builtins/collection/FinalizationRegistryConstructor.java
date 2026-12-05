@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSFinalizationRegistry;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.collection.JSFinalizationRegistry;
 
 /**
  * FinalizationRegistry constructor implementation. Based on ES2021 FinalizationRegistry specification.

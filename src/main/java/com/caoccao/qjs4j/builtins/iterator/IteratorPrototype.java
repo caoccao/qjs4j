@@ -19,15 +19,7 @@ package com.caoccao.qjs4j.builtins.iterator;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeCallback;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Implementation of iterator-related prototype methods. Based on ES2020 iteration protocols.
@@ -136,17 +128,17 @@ public final class IteratorPrototype {
             context.transferPrototype(iteratorObject, JSIterator.NAME);
         }
         if (!(iteratorObject instanceof JSWrapOrHelperIteratorObject)) {
-            iteratorObject.defineProperty(PropertyKey.NEXT, nextFunction,
-                    PropertyDescriptor.DataState.ConfigurableWritable);
+            iteratorObject.defineProperty(JSPropertyKey.NEXT, nextFunction,
+                    JSPropertyDescriptor.DataState.ConfigurableWritable);
             if (returnFunction != null) {
-                iteratorObject.defineProperty(PropertyKey.RETURN, returnFunction,
-                        PropertyDescriptor.DataState.ConfigurableWritable);
+                iteratorObject.defineProperty(JSPropertyKey.RETURN, returnFunction,
+                        JSPropertyDescriptor.DataState.ConfigurableWritable);
             }
         }
         // Only set own toStringTag if no shared prototype provides it
         if (toStringTag != null && iterProto == null) {
-            iteratorObject.defineProperty(PropertyKey.SYMBOL_TO_STRING_TAG, new JSString(toStringTag),
-                    PropertyDescriptor.DataState.Configurable);
+            iteratorObject.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG, new JSString(toStringTag),
+                    JSPropertyDescriptor.DataState.Configurable);
         }
         return iteratorObject;
     }
@@ -161,7 +153,7 @@ public final class IteratorPrototype {
                 (childContext, childThisArg, childArgs) -> callSafe(childContext, wrappedNextMethod, wrappedIterator));
         JSNativeFunction returnFunction = new JSNativeFunction(context, "return", 0,
                 (childContext, childThisArg, childArgs) -> {
-                    JSValue returnMethod = getMethod(childContext, wrappedIterator, PropertyKey.RETURN);
+                    JSValue returnMethod = getMethod(childContext, wrappedIterator, JSPropertyKey.RETURN);
                     if (childContext.hasPendingException()) {
                         return childContext.getPendingException();
                     }
@@ -193,7 +185,7 @@ public final class IteratorPrototype {
             return context.throwTypeError("Cannot read properties of " + thisArg + " (reading 'return')");
         }
         JSObject object = JSTypeConversions.toObject(context, thisArg);
-        JSValue returnMethod = object.get(PropertyKey.RETURN, thisArg);
+        JSValue returnMethod = object.get(JSPropertyKey.RETURN, thisArg);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -201,7 +193,7 @@ public final class IteratorPrototype {
             return JSUndefined.INSTANCE;
         }
         if (!JSTypeChecking.isCallable(returnMethod)) {
-            return context.throwTypeError(notCallableProperty(returnMethod, PropertyKey.RETURN, object));
+            return context.throwTypeError(notCallableProperty(returnMethod, JSPropertyKey.RETURN, object));
         }
         callSafe(context, returnMethod, thisArg);
         return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
@@ -273,15 +265,15 @@ public final class IteratorPrototype {
         JSObject iteratorObject = lookupObject;
         // For strings, use primitive receiver so strict-mode getters see typeof this === 'string'
         JSValue iteratorMethod = isString
-                ? lookupObject.get(PropertyKey.SYMBOL_ITERATOR, sourceValue)
-                : lookupObject.get(PropertyKey.SYMBOL_ITERATOR);
+                ? lookupObject.get(JSPropertyKey.SYMBOL_ITERATOR, sourceValue)
+                : lookupObject.get(JSPropertyKey.SYMBOL_ITERATOR);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
         if (!(iteratorMethod instanceof JSUndefined) && !(iteratorMethod instanceof JSNull)) {
             if (!JSTypeChecking.isCallable(iteratorMethod)) {
-                return context
-                        .throwTypeError(notCallableProperty(iteratorMethod, PropertyKey.SYMBOL_ITERATOR, lookupObject));
+                return context.throwTypeError(
+                        notCallableProperty(iteratorMethod, JSPropertyKey.SYMBOL_ITERATOR, lookupObject));
             }
             JSValue iterValue = callSafe(context, iteratorMethod, callThis);
             if (context.hasPendingException()) {
@@ -293,7 +285,7 @@ public final class IteratorPrototype {
             iteratorObject = jsObject;
         }
 
-        JSValue nextMethod = iteratorObject.get(PropertyKey.NEXT);
+        JSValue nextMethod = iteratorObject.get(JSPropertyKey.NEXT);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -310,7 +302,7 @@ public final class IteratorPrototype {
         if (arrayLike instanceof JSArray array) {
             return array.getLength();
         }
-        return JSTypeConversions.toLength(context, arrayLike.get(PropertyKey.LENGTH));
+        return JSTypeConversions.toLength(context, arrayLike.get(JSPropertyKey.LENGTH));
     }
 
     private static JSValue getArrayLikeValue(JSContext context, JSObject arrayLike, long index) {
@@ -322,7 +314,7 @@ public final class IteratorPrototype {
                 return element;
             }
         }
-        return arrayLike.get(PropertyKey.fromIndexString(index));
+        return arrayLike.get(JSPropertyKey.fromIndexString(index));
     }
 
     /**
@@ -338,7 +330,7 @@ public final class IteratorPrototype {
         if (!(value instanceof JSObject object)) {
             return context.rejectTypeError(nonObjectMessage);
         }
-        JSValue method = getMethod(context, object, PropertyKey.SYMBOL_ITERATOR);
+        JSValue method = getMethod(context, object, JSPropertyKey.SYMBOL_ITERATOR);
         if (context.hasPendingException()) {
             return null;
         }
@@ -360,7 +352,7 @@ public final class IteratorPrototype {
      * GetMethod(object, key): the callable, null when the property is undefined or null, and null with V8's TypeError
      * pending when it is neither callable nor absent, or when reading it threw.
      */
-    static JSValue getMethod(JSContext context, JSObject object, PropertyKey key) {
+    static JSValue getMethod(JSContext context, JSObject object, JSPropertyKey key) {
         JSValue method = object.get(key);
         if (context.hasPendingException() || method instanceof JSUndefined || method instanceof JSNull) {
             return null;
@@ -451,7 +443,7 @@ public final class IteratorPrototype {
     }
 
     /** V8's TypeError message for a property GetMethod read that is not callable. */
-    public static String notCallableProperty(JSValue method, PropertyKey key, JSObject object) {
+    public static String notCallableProperty(JSValue method, JSPropertyKey key, JSObject object) {
         return "'" + JSCall.describeValue(method) + "' returned for property '" + key.toPropertyString()
                 + "' of object '" + JSCall.describeValue(object) + "' is not a function";
     }

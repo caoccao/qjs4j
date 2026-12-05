@@ -22,8 +22,8 @@ import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.core.JSTypeConversions;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyDescriptor;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -31,45 +31,45 @@ import java.util.List;
 import java.util.Set;
 
 /** Convert an ownKeys trap result in order, then verify it against the target's own properties. */
-final class ProxyOwnKeys {
+public final class ProxyOwnKeys {
     private ProxyOwnKeys() {
     }
 
-    static List<PropertyKey> read(JSContext context, JSObject target, JSValue result) {
+    public static List<JSPropertyKey> read(JSContext context, JSObject target, JSValue result) {
         if (!(result instanceof JSObject object)) {
             return reject(context, "ownKeys trap result must be an object");
         }
-        long length = JSTypeConversions.toLength(context, object.get(PropertyKey.LENGTH));
+        long length = JSTypeConversions.toLength(context, object.get(JSPropertyKey.LENGTH));
         if (context.hasPendingException()) {
             return new ArrayList<>();
         }
         if (length > Integer.MAX_VALUE) {
             return reject(context, "ownKeys trap result is too large");
         }
-        List<PropertyKey> keys = new ArrayList<>((int) length);
+        List<JSPropertyKey> keys = new ArrayList<>((int) length);
         for (int i = 0; i < length; i++) {
-            JSValue value = object.get(PropertyKey.fromIndex(i));
+            JSValue value = object.get(JSPropertyKey.fromIndex(i));
             if (value instanceof JSString string) {
-                keys.add(PropertyKey.fromString(string.value()));
+                keys.add(JSPropertyKey.fromString(string.value()));
             } else if (value instanceof JSSymbol symbol) {
-                keys.add(PropertyKey.fromSymbol(symbol));
+                keys.add(JSPropertyKey.fromSymbol(symbol));
             } else {
                 return reject(context, "ownKeys trap result must contain only strings or symbols");
             }
         }
 
         // Duplicate detection follows all indexed Gets, including any getters after a repeated key.
-        Set<PropertyKey> remaining = new HashSet<>(keys);
+        Set<JSPropertyKey> remaining = new HashSet<>(keys);
         if (remaining.size() != keys.size()) {
             return reject(context, "'ownKeys' on proxy: trap returned duplicate entries");
         }
 
-        List<PropertyKey> targetKeys = target.getOwnPropertyKeys();
+        List<JSPropertyKey> targetKeys = target.getOwnPropertyKeys();
         boolean extensible = target.isExtensible();
-        PropertyKey missingRequired = null;
-        PropertyKey missingConfigurable = null;
-        for (PropertyKey key : targetKeys) {
-            PropertyDescriptor descriptor = target.getOwnPropertyDescriptor(key);
+        JSPropertyKey missingRequired = null;
+        JSPropertyKey missingConfigurable = null;
+        for (JSPropertyKey key : targetKeys) {
+            JSPropertyDescriptor descriptor = target.getOwnPropertyDescriptor(key);
             if (remaining.remove(key)) {
                 continue;
             }
@@ -81,7 +81,7 @@ final class ProxyOwnKeys {
                 missingConfigurable = key;
             }
         }
-        PropertyKey missing = missingRequired == null ? missingConfigurable : missingRequired;
+        JSPropertyKey missing = missingRequired == null ? missingConfigurable : missingRequired;
         if (missing != null) {
             return reject(context,
                     "'ownKeys' on proxy: trap result did not include '" + missing.toPropertyString() + "'");
@@ -92,7 +92,7 @@ final class ProxyOwnKeys {
         return keys;
     }
 
-    private static List<PropertyKey> reject(JSContext context, String message) {
+    private static List<JSPropertyKey> reject(JSContext context, String message) {
         context.throwTypeError(message);
         return new ArrayList<>();
     }

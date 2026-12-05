@@ -17,11 +17,11 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+
 import java.util.Set;
 
 /** Digit ranges and rounding options shared by Intl.NumberFormat and Intl.PluralRules. */
-final class IntlNumberOptions {
+public final class IntlNumberOptions {
     private static final String[] NOTATION_VALUES = {"standard", "scientific", "engineering", "compact"};
 
     private static final String[] ROUNDING_MODE_VALUES = {"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor",
@@ -37,24 +37,24 @@ final class IntlNumberOptions {
     private IntlNumberOptions() {
     }
 
-    static void defineDigitRange(JSObject options, boolean significant, int minimum, int maximum) {
+    public static void defineDigitRange(JSObject options, boolean significant, int minimum, int maximum) {
         options.createDataProperty(
-                PropertyKey.fromString(significant ? "minimumSignificantDigits" : "minimumFractionDigits"),
+                JSPropertyKey.fromString(significant ? "minimumSignificantDigits" : "minimumFractionDigits"),
                 JSNumber.of(minimum));
         options.createDataProperty(
-                PropertyKey.fromString(significant ? "maximumSignificantDigits" : "maximumFractionDigits"),
+                JSPropertyKey.fromString(significant ? "maximumSignificantDigits" : "maximumFractionDigits"),
                 JSNumber.of(maximum));
     }
 
     private static int readMinimumIntegerDigits(JSContext context, JSObject options) {
         Integer digits = IntlFormatOptions.getOptionIntegerOrUndefined(context, options,
-                PropertyKey.MINIMUM_INTEGER_DIGITS, 1, 21);
+                JSPropertyKey.MINIMUM_INTEGER_DIGITS, 1, 21);
         return digits == null ? 1 : digits;
     }
 
     static RoundingOptions readRoundingOptions(JSContext context, JSObject optionsObject, boolean validateIncrement) {
         Integer increment = IntlFormatOptions.getOptionIntegerOrUndefined(context, optionsObject,
-                PropertyKey.ROUNDING_INCREMENT, 1, 5000);
+                JSPropertyKey.ROUNDING_INCREMENT, 1, 5000);
         if (context.hasPendingException()) {
             return null;
         }
@@ -62,12 +62,12 @@ final class IntlNumberOptions {
         if (validateIncrement && !VALID_ROUNDING_INCREMENTS.contains(roundingIncrement)) {
             return context.rejectRangeError("Invalid roundingIncrement value: " + roundingIncrement);
         }
-        String mode = IntlFormatOptions.normalizedStringOption(context, optionsObject, PropertyKey.ROUNDING_MODE,
+        String mode = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.ROUNDING_MODE,
                 "halfExpand", ROUNDING_MODE_VALUES);
         String priority = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                PropertyKey.ROUNDING_PRIORITY, "auto", ROUNDING_PRIORITY_VALUES);
+                JSPropertyKey.ROUNDING_PRIORITY, "auto", ROUNDING_PRIORITY_VALUES);
         String trailingZero = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                PropertyKey.TRAILING_ZERO_DISPLAY, "auto", TRAILING_ZERO_DISPLAY_VALUES);
+                JSPropertyKey.TRAILING_ZERO_DISPLAY, "auto", TRAILING_ZERO_DISPLAY_VALUES);
         return context.hasPendingException()
                 ? null
                 : new RoundingOptions(roundingIncrement, mode, priority, trailingZero);
@@ -75,7 +75,7 @@ final class IntlNumberOptions {
 
     record DigitOptions(String notation, int minimumIntegerDigits, DigitRange fractionDigits) {
         static DigitOptions read(JSContext context, JSObject optionsObject) {
-            String notation = IntlFormatOptions.normalizedStringOption(context, optionsObject, PropertyKey.NOTATION,
+            String notation = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.NOTATION,
                     "standard", NOTATION_VALUES);
             if (context.hasPendingException()) {
                 return null;
@@ -100,12 +100,12 @@ final class IntlNumberOptions {
 
         static DigitRange read(JSContext context, JSObject options, String minKey, String maxKey, int low, int high) {
             Integer min = IntlFormatOptions.getOptionIntegerOrUndefined(context, options,
-                    PropertyKey.fromString(minKey), low, high);
+                    JSPropertyKey.fromString(minKey), low, high);
             if (context.hasPendingException()) {
                 return null;
             }
             Integer max = IntlFormatOptions.getOptionIntegerOrUndefined(context, options,
-                    PropertyKey.fromString(maxKey), low, high);
+                    JSPropertyKey.fromString(maxKey), low, high);
             return context.hasPendingException() ? null : new DigitRange(min, max);
         }
 

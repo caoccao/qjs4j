@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;

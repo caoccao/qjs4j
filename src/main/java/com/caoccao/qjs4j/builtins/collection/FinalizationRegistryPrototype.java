@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSFinalizationRegistry;
 
 /**
  * FinalizationRegistry.prototype methods. Based on QuickJS js_finrec_register and js_finrec_unregister.

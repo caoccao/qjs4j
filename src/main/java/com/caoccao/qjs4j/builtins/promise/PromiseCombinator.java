@@ -17,10 +17,7 @@
 package com.caoccao.qjs4j.builtins.promise;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSAggregateError;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import static com.caoccao.qjs4j.builtins.promise.PromiseConstructor.*;
 
@@ -49,7 +46,8 @@ enum PromiseCombinator {
             return JSUndefined.INSTANCE;
         }
 
-        JSValue promiseResolve = getCallableProperty(context, thisArg, PropertyKey.RESOLVE, " resolve is not callable");
+        JSValue promiseResolve = getCallableProperty(context, thisArg, JSPropertyKey.RESOLVE,
+                " resolve is not callable");
         if (promiseResolve == null) {
             return promiseCapability.rejectPending(context);
         }
@@ -91,7 +89,7 @@ enum PromiseCombinator {
                 return closeIteratorAndRejectAbruptPromise(context, iterator, promiseCapability);
             }
 
-            JSValue thenMethod = getCallableProperty(context, nextPromise, PropertyKey.THEN,
+            JSValue thenMethod = getCallableProperty(context, nextPromise, JSPropertyKey.THEN,
                     " resolve result then is not callable");
             if (thenMethod == null) {
                 return closeIteratorAndRejectAbruptPromise(context, iterator, promiseCapability);
@@ -120,7 +118,7 @@ enum PromiseCombinator {
         }
 
         JSObject resultObject = context.createJSObject();
-        PropertyKey[] propertyKeys = dictionaryObject.enumerableKeys();
+        JSPropertyKey[] propertyKeys = dictionaryObject.enumerableKeys();
 
         int[] remainingCount = {propertyKeys.length};
 
@@ -129,8 +127,8 @@ enum PromiseCombinator {
             return promiseCapability.promise();
         }
 
-        for (PropertyKey key : propertyKeys) {
-            PropertyKey resultKey = PropertyKey.fromString(key.toString());
+        for (JSPropertyKey key : propertyKeys) {
+            JSPropertyKey resultKey = JSPropertyKey.fromString(key.toString());
             JSValue value = dictionaryObject.get(resultKey);
             JSValue nextPromise = callCallable(context, promiseResolve, thisArg, new JSValue[]{value});
             if (context.hasPendingException()) {
@@ -142,7 +140,7 @@ enum PromiseCombinator {
             JSNativeFunction onRejected = keyedElementHandler(context, promiseCapability, resultObject, resultKey,
                     remainingCount, false);
 
-            JSValue thenFn = callGet(context, nextPromise, PropertyKey.THEN);
+            JSValue thenFn = callGet(context, nextPromise, JSPropertyKey.THEN);
             if (context.hasPendingException()) {
                 return promiseCapability.rejectPending(context);
             }
@@ -155,7 +153,7 @@ enum PromiseCombinator {
         return promiseCapability.promise();
     }
 
-    private JSValue getCallableProperty(JSContext context, JSValue object, PropertyKey key, String error) {
+    private JSValue getCallableProperty(JSContext context, JSValue object, JSPropertyKey key, String error) {
         JSValue value = callGet(context, object, key);
         if (context.hasPendingException()) {
             return null;
@@ -167,7 +165,7 @@ enum PromiseCombinator {
     }
 
     private JSNativeFunction keyedElementHandler(JSContext context, PromiseCapability capability, JSObject result,
-            PropertyKey key, int[] remaining, boolean fulfilled) {
+            JSPropertyKey key, int[] remaining, boolean fulfilled) {
         return createBuiltinFunction(context, "", 1, (childContext, thisArg, args) -> {
             JSValue value = JSValue.argumentOrUndefined(args, 0);
             if (!fulfilled && this == ALL_KEYED) {
@@ -191,8 +189,8 @@ enum PromiseCombinator {
 
     private static JSObject settledResult(JSContext context, JSValue value, boolean fulfilled) {
         JSObject result = context.createJSObject();
-        result.set(PropertyKey.STATUS, new JSString(fulfilled ? "fulfilled" : "rejected"));
-        result.set(fulfilled ? PropertyKey.VALUE : PropertyKey.REASON, value);
+        result.set(JSPropertyKey.STATUS, new JSString(fulfilled ? "fulfilled" : "rejected"));
+        result.set(fulfilled ? JSPropertyKey.VALUE : JSPropertyKey.REASON, value);
         return result;
     }
 

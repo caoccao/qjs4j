@@ -17,11 +17,6 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSInt16Array;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
-import com.caoccao.qjs4j.core.buffer.JSUint16Array;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.util.*;
@@ -204,7 +199,7 @@ final class SortOperations {
         // Write sorted elements
         for (JSValue value : sorted) {
             context.checkExecutionInterrupt();
-            PropertyKey key = PropertyKey.fromIndexString(writeIndex);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(writeIndex);
             if (!ArrayMutation.setOrThrow(context, obj, key, value)) {
                 return context.getPendingException();
             }
@@ -214,7 +209,7 @@ final class SortOperations {
         // Write undefined values after sorted elements
         for (int i = 0; i < undefinedCount; i++) {
             context.checkExecutionInterrupt();
-            PropertyKey key = PropertyKey.fromIndexString(writeIndex);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(writeIndex);
             if (!ArrayMutation.setOrThrow(context, obj, key, JSUndefined.INSTANCE)) {
                 return context.getPendingException();
             }
@@ -224,7 +219,7 @@ final class SortOperations {
         // Delete remaining holes
         for (long i = writeIndex; i < length; i++) {
             context.checkExecutionInterrupt();
-            PropertyKey key = PropertyKey.fromIndexString(i);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(i);
             if (!ArrayMutation.deleteOrThrow(context, obj, key)) {
                 return context.getPendingException();
             }
@@ -253,7 +248,7 @@ final class SortOperations {
         // Write back
         for (long i = 0; i < length; i++) {
             context.checkExecutionInterrupt();
-            target.set(PropertyKey.fromIndex(i), elements[(int) i]);
+            target.set(JSPropertyKey.fromIndex(i), elements[(int) i]);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }

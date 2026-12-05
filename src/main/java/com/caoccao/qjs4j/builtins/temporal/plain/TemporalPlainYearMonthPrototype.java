@@ -23,9 +23,6 @@ import com.caoccao.qjs4j.builtins.temporal.duration.TemporalCalendarDifference;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateAddition;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateArithmetic;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.temporal.JSTemporalCalendarDate;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainYearMonth;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
@@ -97,10 +94,10 @@ public final class TemporalPlainYearMonthPrototype {
         IsoCalendarDate calendarDateFields = plainYearMonth.getIsoDate()
                 .toIsoCalendarDate(plainYearMonth.getCalendarId());
         JSObject mergedFields = context.createJSObject();
-        mergedFields.set(PropertyKey.CALENDAR, new JSString(plainYearMonth.getCalendarId().identifier()));
-        mergedFields.set(PropertyKey.YEAR, JSNumber.of(calendarDateFields.year()));
-        mergedFields.set(PropertyKey.MONTH_CODE, new JSString(calendarDateFields.monthCode()));
-        mergedFields.set(PropertyKey.DAY, JSNumber.of(dayOfMonth));
+        mergedFields.set(JSPropertyKey.CALENDAR, new JSString(plainYearMonth.getCalendarId().identifier()));
+        mergedFields.set(JSPropertyKey.YEAR, JSNumber.of(calendarDateFields.year()));
+        mergedFields.set(JSPropertyKey.MONTH_CODE, new JSString(calendarDateFields.monthCode()));
+        mergedFields.set(JSPropertyKey.DAY, JSNumber.of(dayOfMonth));
         return TemporalCalendarFields.dateFromFields(context, mergedFields, JSUndefined.INSTANCE);
     }
 
@@ -124,9 +121,9 @@ public final class TemporalPlainYearMonthPrototype {
     private static JSValue withFields(JSContext context, JSTemporalPlainYearMonth plainYearMonth, JSObject fields,
             JSValue[] args) {
         TemporalPropertyBag bag = new TemporalPropertyBag(context, fields);
-        Integer month = bag.integerByKey(PropertyKey.MONTH);
-        String monthCode = bag.stringByKey(PropertyKey.MONTH_CODE);
-        Integer year = bag.integerByKey(PropertyKey.YEAR);
+        Integer month = bag.integerByKey(JSPropertyKey.MONTH);
+        String monthCode = bag.stringByKey(JSPropertyKey.MONTH_CODE);
+        Integer year = bag.integerByKey(JSPropertyKey.YEAR);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -149,12 +146,12 @@ public final class TemporalPlainYearMonthPrototype {
             }
             hasEraYear = eraYear != null;
         } else if (calendarId != TemporalCalendarId.ISO8601) {
-            JSValue eraValue = bag.valueByKey(PropertyKey.ERA);
+            JSValue eraValue = bag.valueByKey(JSPropertyKey.ERA);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
             hasEra = !(eraValue instanceof JSUndefined) && eraValue != null;
-            JSValue eraYearValue = bag.valueByKey(PropertyKey.ERA_YEAR);
+            JSValue eraYearValue = bag.valueByKey(JSPropertyKey.ERA_YEAR);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

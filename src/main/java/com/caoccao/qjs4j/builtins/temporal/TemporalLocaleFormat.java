@@ -18,17 +18,10 @@ package com.caoccao.qjs4j.builtins.temporal;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.temporal.JSTemporalCalendarDate;
-import com.caoccao.qjs4j.core.temporal.JSTemporalInstant;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDate;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainYearMonth;
-import com.caoccao.qjs4j.core.temporal.JSTemporalZonedDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 
 /** Intl.DateTimeFormat setup shared by the Temporal toLocaleString methods. */
 public final class TemporalLocaleFormat {
@@ -42,7 +35,7 @@ public final class TemporalLocaleFormat {
         JSValue locales = JSValue.argumentOrUndefined(args, 0);
         JSValue options = JSValue.argumentOrUndefined(args, 1);
         if (options instanceof JSObject object) {
-            JSValue style = object.get(PropertyKey.fromString(excludedStyle));
+            JSValue style = object.get(JSPropertyKey.fromString(excludedStyle));
             if (context.hasPendingException()) {
                 return null;
             }
@@ -65,7 +58,7 @@ public final class TemporalLocaleFormat {
                 return null;
             }
 
-            JSValue timeZoneOption = optionsObject.get(PropertyKey.TIME_ZONE);
+            JSValue timeZoneOption = optionsObject.get(JSPropertyKey.TIME_ZONE);
             if (context.hasPendingException()) {
                 return null;
             }
@@ -73,9 +66,9 @@ public final class TemporalLocaleFormat {
                 return context.rejectTypeError("Temporal error: timeZone option is not allowed.");
             }
 
-            PropertyKey[] ownPropertyKeys = optionsObject.ownPropertyKeys();
-            for (PropertyKey ownPropertyKey : ownPropertyKeys) {
-                PropertyDescriptor ownPropertyDescriptor = optionsObject.getOwnPropertyDescriptor(ownPropertyKey);
+            JSPropertyKey[] ownPropertyKeys = optionsObject.ownPropertyKeys();
+            for (JSPropertyKey ownPropertyKey : ownPropertyKeys) {
+                JSPropertyDescriptor ownPropertyDescriptor = optionsObject.getOwnPropertyDescriptor(ownPropertyKey);
                 if (ownPropertyDescriptor != null && ownPropertyDescriptor.isEnumerable()) {
                     JSValue ownPropertyValue = optionsObject.get(ownPropertyKey);
                     if (context.hasPendingException()) {
@@ -92,7 +85,7 @@ public final class TemporalLocaleFormat {
             return null;
         }
         if (shouldApplyDefaultComponents) {
-            JSValue timeZoneNameOption = dateTimeFormatOptions.get(PropertyKey.TIME_ZONE_NAME);
+            JSValue timeZoneNameOption = dateTimeFormatOptions.get(JSPropertyKey.TIME_ZONE_NAME);
             if (context.hasPendingException()) {
                 return null;
             }
@@ -100,11 +93,11 @@ public final class TemporalLocaleFormat {
                 String defaultTimeZoneNameOption = TemporalUtils.isOffsetTimeZoneIdentifier(timeZoneId)
                         ? "shortOffset"
                         : "short";
-                dateTimeFormatOptions.set(PropertyKey.TIME_ZONE_NAME, new JSString(defaultTimeZoneNameOption));
+                dateTimeFormatOptions.set(JSPropertyKey.TIME_ZONE_NAME, new JSString(defaultTimeZoneNameOption));
             }
         }
 
-        dateTimeFormatOptions.set(PropertyKey.TIME_ZONE, new JSString(timeZoneId));
+        dateTimeFormatOptions.set(JSPropertyKey.TIME_ZONE, new JSString(timeZoneId));
         return dateTimeFormatOptions;
     }
 
@@ -175,7 +168,7 @@ public final class TemporalLocaleFormat {
             return false;
         }
         if (options instanceof JSObject object) {
-            JSValue value = object.get(PropertyKey.CALENDAR);
+            JSValue value = object.get(JSPropertyKey.CALENDAR);
             if (context.hasPendingException()) {
                 return false;
             }
@@ -193,7 +186,7 @@ public final class TemporalLocaleFormat {
 
     private static boolean shouldApplyZonedDateTimeDefaultComponents(JSContext context, JSObject options) {
         for (String component : DATE_TIME_COMPONENTS) {
-            JSValue value = options.get(PropertyKey.fromString(component));
+            JSValue value = options.get(JSPropertyKey.fromString(component));
             if (context.hasPendingException() || (value != null && !(value instanceof JSUndefined))) {
                 return false;
             }

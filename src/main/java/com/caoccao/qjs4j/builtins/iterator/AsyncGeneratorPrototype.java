@@ -17,12 +17,7 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.iterator.JSAsyncGenerator;
-import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Prototype methods for async generator objects. Based on ES2018 AsyncGenerator.prototype specification.
@@ -124,9 +119,9 @@ public final class AsyncGeneratorPrototype {
 
     private static String formatIncompatibleReceiver(JSValue receiver) {
         if (receiver instanceof JSObject objectReceiver) {
-            JSValue constructorValue = objectReceiver.get(PropertyKey.CONSTRUCTOR);
+            JSValue constructorValue = objectReceiver.get(JSPropertyKey.CONSTRUCTOR);
             if (constructorValue instanceof JSFunction constructorFunction) {
-                JSValue nameValue = constructorFunction.get(PropertyKey.NAME);
+                JSValue nameValue = constructorFunction.get(JSPropertyKey.NAME);
                 if (nameValue instanceof JSString nameString && !nameString.value().isEmpty()) {
                     return "#<" + nameString.value() + ">";
                 }

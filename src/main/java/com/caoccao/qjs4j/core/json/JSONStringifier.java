@@ -17,21 +17,14 @@
 package com.caoccao.qjs4j.core.json;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
-import com.caoccao.qjs4j.core.boxed.JSBooleanObject;
-import com.caoccao.qjs4j.core.boxed.JSNumberObject;
-import com.caoccao.qjs4j.core.boxed.JSStringObject;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.*;
 
 /** A single JSON.stringify invocation, including its replacer and active object path. */
-final class JSONStringifier {
-    private static final PropertyKey ROOT = PropertyKey.fromString("");
+public final class JSONStringifier {
+    private static final JSPropertyKey ROOT = JSPropertyKey.fromString("");
     private static final JSString ROOT_NAME = JSString.EMPTY;
-    private static final PropertyKey TO_JSON = PropertyKey.fromString("toJSON");
+    private static final JSPropertyKey TO_JSON = JSPropertyKey.fromString("toJSON");
     private final JSContext context;
     private List<CycleEntry> cyclePath;
     private String gap;
@@ -41,7 +34,7 @@ final class JSONStringifier {
     private StringBuilder sb;
     private IdentityHashMap<JSValue, Boolean> stack;
 
-    JSONStringifier(JSContext context, JSONObject json) {
+    public JSONStringifier(JSContext context, JSONObject json) {
         this.context = context;
         this.json = json;
     }
@@ -287,7 +280,7 @@ final class JSONStringifier {
         return false;
     }
 
-    private JSValue readProperty(JSObject holder, PropertyKey key, JSString name) {
+    private JSValue readProperty(JSObject holder, JSPropertyKey key, JSString name) {
         JSValue value = holder.get(key);
         if (context.hasPendingException()) {
             return null;
@@ -300,7 +293,7 @@ final class JSONStringifier {
         long length = JSONObject.arrayLength(context, replacer);
         for (long i = 0; i < length && !context.hasPendingException(); i++) {
             context.checkExecutionInterrupt();
-            JSValue item = replacer.get(PropertyKey.fromIndexString(i));
+            JSValue item = replacer.get(JSPropertyKey.fromIndexString(i));
             if (context.hasPendingException()) {
                 break;
             }
@@ -316,7 +309,7 @@ final class JSONStringifier {
         return new ArrayList<>(keys);
     }
 
-    JSValue stringify(JSValue[] args) {
+    public JSValue stringify(JSValue[] args) {
         JSValue value = args[0];
 
         if (args.length > 1) {
@@ -390,7 +383,7 @@ final class JSONStringifier {
             appendIndent(newIndent);
 
             JSString indexKey = new JSString(String.valueOf(i));
-            JSValue processedElem = readProperty(array, PropertyKey.fromIndex(i), indexKey);
+            JSValue processedElem = readProperty(array, JSPropertyKey.fromIndex(i), indexKey);
             if (processedElem == null || context.hasPendingException()) {
                 return false;
             }
@@ -435,7 +428,7 @@ final class JSONStringifier {
         for (String key : keys) {
 
             context.checkExecutionInterrupt();
-            JSValue processedValue = readProperty(object, PropertyKey.fromString(key), new JSString(key));
+            JSValue processedValue = readProperty(object, JSPropertyKey.fromString(key), new JSString(key));
             if (processedValue == null || context.hasPendingException()) {
                 return false;
             }

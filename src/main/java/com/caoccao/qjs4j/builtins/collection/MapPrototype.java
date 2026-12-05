@@ -17,9 +17,6 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSMap;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
 
 /**
  * Implementation of Map.prototype methods. Based on ES2020 Map specification.

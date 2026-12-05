@@ -17,11 +17,6 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Array.fromAsync: the specification's asynchronous closure, run as a state machine whose every {@code Await} is a
@@ -66,7 +61,7 @@ final class ArrayFromAsync {
             finish(length);
             return;
         }
-        JSValue value = arrayLike.get(PropertyKey.fromIndexString(index));
+        JSValue value = arrayLike.get(JSPropertyKey.fromIndexString(index));
         if (!promise.rejectPendingException(context)) {
             await(value, Step.ARRAY_LIKE_VALUE);
         }
@@ -106,7 +101,7 @@ final class ArrayFromAsync {
             if (syncIterator) {
                 result = JSAsyncIterator.asyncFromSyncReturn(context, iterator);
             } else {
-                JSValue returnMethod = iterator.get(PropertyKey.RETURN);
+                JSValue returnMethod = iterator.get(JSPropertyKey.RETURN);
                 if (context.hasPendingException() || returnMethod.isNullOrUndefined()) {
                     context.clearPendingException();
                     promise.reject(error);
@@ -154,7 +149,7 @@ final class ArrayFromAsync {
 
     /** Set(A, "length", k, true), then resolve the promise with A, which adopts A when it is a thenable. */
     private void finish(long finalLength) {
-        boolean success = target.setWithResult(PropertyKey.LENGTH, JSNumber.of(finalLength));
+        boolean success = target.setWithResult(JSPropertyKey.LENGTH, JSNumber.of(finalLength));
         if (!context.hasPendingException()) {
             if (success) {
                 promise.resolve(context, target);
@@ -167,7 +162,7 @@ final class ArrayFromAsync {
     }
 
     /** GetMethod(asyncItems, key), reading a primitive's property from its prototype: null when absent. */
-    private JSValue getMethod(JSValue items, PropertyKey key, String name) {
+    private JSValue getMethod(JSValue items, JSPropertyKey key, String name) {
         JSValue method;
         if (items instanceof JSObject object) {
             method = object.get(key);
@@ -216,7 +211,7 @@ final class ArrayFromAsync {
             fail(context.takeExecutionException());
             return;
         }
-        boolean done = JSTypeChecking.isTruthy(resultObject.get(PropertyKey.DONE));
+        boolean done = JSTypeChecking.isTruthy(resultObject.get(JSPropertyKey.DONE));
         if (context.hasPendingException()) {
             fail(context.takeExecutionException());
             return;
@@ -225,7 +220,7 @@ final class ArrayFromAsync {
             finish(index);
             return;
         }
-        JSValue value = resultObject.get(PropertyKey.VALUE);
+        JSValue value = resultObject.get(JSPropertyKey.VALUE);
         if (context.hasPendingException()) {
             fail(context.takeExecutionException());
             return;
@@ -289,9 +284,9 @@ final class ArrayFromAsync {
             promise.rejectPendingException(context);
             return;
         }
-        JSValue method = getMethod(items, PropertyKey.SYMBOL_ASYNC_ITERATOR, "Symbol.asyncIterator");
+        JSValue method = getMethod(items, JSPropertyKey.SYMBOL_ASYNC_ITERATOR, "Symbol.asyncIterator");
         if (method == null && !context.hasPendingException()) {
-            method = getMethod(items, PropertyKey.SYMBOL_ITERATOR, "Symbol.iterator");
+            method = getMethod(items, JSPropertyKey.SYMBOL_ITERATOR, "Symbol.iterator");
             syncIterator = method != null;
         }
         if (promise.rejectPendingException(context)) {
@@ -308,7 +303,7 @@ final class ArrayFromAsync {
                 promise.rejectPendingException(context);
                 return;
             }
-            JSValue next = openedObject.get(PropertyKey.NEXT);
+            JSValue next = openedObject.get(JSPropertyKey.NEXT);
             if (promise.rejectPendingException(context)) {
                 return;
             }

@@ -19,18 +19,14 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.builtins.temporal.TemporalTimeFields;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDate;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDateTime;
-import com.caoccao.qjs4j.core.temporal.JSTemporalZonedDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoMonth;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.iso.IsoCalendarDateTime;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTime;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 
 /**
  * Implementation of Temporal.PlainDateTime constructor and static methods.
@@ -92,19 +88,19 @@ public final class TemporalPlainDateTimeConstructor {
     }
 
     static JSValue dateTimeFromFields(JSContext context, JSObject fields, JSValue options) {
-        JSValue calendarValue = fields.get(PropertyKey.CALENDAR);
+        JSValue calendarValue = fields.get(JSPropertyKey.CALENDAR);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
 
         TemporalTimeFields bag = new TemporalTimeFields(context, fields);
-        Integer dayOfMonth = bag.integerByKey(PropertyKey.DAY);
+        Integer dayOfMonth = bag.integerByKey(JSPropertyKey.DAY);
         bag.readThroughMinute();
-        Integer month = bag.integerByKey(PropertyKey.MONTH);
+        Integer month = bag.integerByKey(JSPropertyKey.MONTH);
         IsoMonth parsedMonthCode = bag.monthCode();
         bag.readNanosecond();
         bag.readSecond();
-        Integer year = bag.integerByKey(PropertyKey.YEAR);
+        Integer year = bag.integerByKey(JSPropertyKey.YEAR);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

@@ -1,9 +1,9 @@
 package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSArrayBuffer;
+import com.caoccao.qjs4j.core.JSDataView;
 import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.buffer.JSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;

@@ -17,10 +17,6 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 /**
@@ -51,7 +47,7 @@ public final class AsyncIteratorPrototype {
             }
         }
 
-        JSValue returnMethodValue = iteratorObject.get(PropertyKey.RETURN);
+        JSValue returnMethodValue = iteratorObject.get(JSPropertyKey.RETURN);
         if (resultPromise.rejectPendingException(context)) {
             return resultPromise;
         }
@@ -61,7 +57,7 @@ public final class AsyncIteratorPrototype {
         }
         if (!JSTypeChecking.isCallable(returnMethodValue)) {
             JSValue exception = context.throwTypeError(
-                    IteratorPrototype.notCallableProperty(returnMethodValue, PropertyKey.RETURN, iteratorObject));
+                    IteratorPrototype.notCallableProperty(returnMethodValue, JSPropertyKey.RETURN, iteratorObject));
             context.clearAllPendingExceptions();
             resultPromise.reject(exception);
             return resultPromise;

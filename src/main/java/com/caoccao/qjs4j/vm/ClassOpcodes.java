@@ -17,11 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 
 /** Class heritage, method definition and derived-constructor initialization. */
@@ -65,9 +61,10 @@ final class ClassOpcodes {
             return;
         }
 
-        constructorFunction.defineProperty(PropertyKey.PROTOTYPE, prototypeObject, PropertyDescriptor.DataState.None);
-        prototypeObject.defineProperty(PropertyKey.CONSTRUCTOR, constructorValue,
-                PropertyDescriptor.DataState.ConfigurableWritable);
+        constructorFunction.defineProperty(JSPropertyKey.PROTOTYPE, prototypeObject,
+                JSPropertyDescriptor.DataState.None);
+        prototypeObject.defineProperty(JSPropertyKey.CONSTRUCTOR, constructorValue,
+                JSPropertyDescriptor.DataState.ConfigurableWritable);
         JSString constructorName = computed
                 ? frame.virtualMachine.getComputedNameString(computedClassNameValue)
                 : new JSString(className);
@@ -107,9 +104,9 @@ final class ClassOpcodes {
             if (methodValue instanceof JSFunction methodFunction) {
                 methodFunction.setHomeObject(object);
             }
-            PropertyKey methodKey = PropertyKey.fromString(methodName);
+            JSPropertyKey methodKey = JSPropertyKey.fromString(methodName);
             boolean defineSucceeded = object.defineProperty(methodKey, methodValue,
-                    PropertyDescriptor.DataState.ConfigurableWritable);
+                    JSPropertyDescriptor.DataState.ConfigurableWritable);
             if (!defineSucceeded) {
                 frame.raiseTypeError("Cannot redefine property: " + methodKey.toPropertyString());
                 return;
@@ -135,7 +132,7 @@ final class ClassOpcodes {
 
         if (objectValue instanceof JSObject object) {
             JSValue propertyKeyValue = frame.virtualMachine.toPropertyKeyValue(propertyValue);
-            PropertyKey key = PropertyKey.fromValue(frame.virtualMachine.context, propertyKeyValue);
+            JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, propertyKeyValue);
             JSString computedName = frame.virtualMachine.getComputedNameString(propertyKeyValue);
             boolean isPrivateSymbolKey = key != null && key.isSymbol() && key.asSymbol().isPrivateName();
             boolean isProxyPrivateTarget = isPrivateSymbolKey && object instanceof JSProxy;
@@ -163,7 +160,7 @@ final class ClassOpcodes {
                     if (wasStrictMode) {
                         context.exitStrictMode();
                     }
-                    methodFunction.delete(PropertyKey.PROTOTYPE);
+                    methodFunction.delete(JSPropertyKey.PROTOTYPE);
                 } finally {
                     if (wasStrictMode) {
                         context.enterStrictMode();
@@ -172,7 +169,7 @@ final class ClassOpcodes {
             }
 
             JSProxy privateProxy = isProxyPrivateTarget ? (JSProxy) object : null;
-            PropertyDescriptor descriptor;
+            JSPropertyDescriptor descriptor;
             if (methodKind == 0) {
                 if (isPrivateSymbolKey && (privateProxy == null
                         ? object.hasOwnProperty(key)
@@ -180,20 +177,20 @@ final class ClassOpcodes {
                     frame.raiseTypeError("Cannot initialize the same private elements twice on an object");
                     return;
                 }
-                PropertyDescriptor.DataState state;
+                JSPropertyDescriptor.DataState state;
                 if (nonWritable) {
                     state = enumerable
-                            ? PropertyDescriptor.DataState.EnumerableConfigurable
-                            : PropertyDescriptor.DataState.Configurable;
+                            ? JSPropertyDescriptor.DataState.EnumerableConfigurable
+                            : JSPropertyDescriptor.DataState.Configurable;
                 } else {
                     state = enumerable
-                            ? PropertyDescriptor.DataState.All
-                            : PropertyDescriptor.DataState.ConfigurableWritable;
+                            ? JSPropertyDescriptor.DataState.All
+                            : JSPropertyDescriptor.DataState.ConfigurableWritable;
                 }
-                descriptor = PropertyDescriptor.dataDescriptor(methodValue, state);
+                descriptor = JSPropertyDescriptor.dataDescriptor(methodValue, state);
             } else if (methodKind == 1 || methodKind == 2) {
                 boolean isGetter = methodKind == 1;
-                PropertyDescriptor previous = privateProxy == null
+                JSPropertyDescriptor previous = privateProxy == null
                         ? object.getOwnPropertyDescriptor(key)
                         : privateProxy.getOwnPrivatePropertyDescriptorDirect(key);
                 if (isPrivateSymbolKey && previous != null && (previous.isDataDescriptor()
@@ -204,10 +201,10 @@ final class ClassOpcodes {
                 JSFunction method = methodValue instanceof JSFunction function ? function : null;
                 JSFunction getter = isGetter ? method : previous != null ? previous.getGetter() : null;
                 JSFunction setter = !isGetter ? method : previous != null ? previous.getSetter() : null;
-                descriptor = PropertyDescriptor.accessorDescriptor(getter, setter,
+                descriptor = JSPropertyDescriptor.accessorDescriptor(getter, setter,
                         enumerable
-                                ? PropertyDescriptor.AccessorState.All
-                                : PropertyDescriptor.AccessorState.Configurable);
+                                ? JSPropertyDescriptor.AccessorState.All
+                                : JSPropertyDescriptor.AccessorState.Configurable);
             } else {
                 throw new JSEngineInvariantException("DEFINE_METHOD_COMPUTED: unsupported method flags " + methodFlags);
             }
@@ -384,7 +381,7 @@ final class ClassOpcodes {
             vm.pendingException = vm.context.getPendingException();
             return false;
         }
-        JSValue parentPrototype = parentObject.get(PropertyKey.PROTOTYPE);
+        JSValue parentPrototype = parentObject.get(JSPropertyKey.PROTOTYPE);
         if (frame.capturePendingException()) {
             return false;
         }

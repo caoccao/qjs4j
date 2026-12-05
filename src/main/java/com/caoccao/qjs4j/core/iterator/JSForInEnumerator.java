@@ -20,7 +20,7 @@ import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 
 import java.util.*;
 
@@ -52,8 +52,8 @@ public class JSForInEnumerator {
 
         // EnumerateObjectProperties uses [[OwnPropertyKeys]] and then [[GetOwnProperty]].
         // getOwnPropertyKeys() is the object-internal implementation point for exotics.
-        List<PropertyKey> ownKeys = obj.getOwnPropertyKeys();
-        for (PropertyKey key : ownKeys) {
+        List<JSPropertyKey> ownKeys = obj.getOwnPropertyKeys();
+        for (JSPropertyKey key : ownKeys) {
             // For-in includes string keys (array index keys are emitted as strings), but not symbols.
             if (key.isSymbol()) {
                 continue;
@@ -81,7 +81,7 @@ public class JSForInEnumerator {
     public JSValue next() {
         while (index < keys.size()) {
             String key = keys.get(index++);
-            if (rootObject == null || rootObject.isPropertyEnumerable(PropertyKey.fromString(key))) {
+            if (rootObject == null || rootObject.isPropertyEnumerable(JSPropertyKey.fromString(key))) {
                 return new JSString(key);
             }
         }

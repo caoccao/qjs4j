@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.collection.JSWeakEntryTable;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -103,7 +104,7 @@ public final class JSSymbol extends JSValue {
         return registered;
     }
 
-    boolean isWellKnown() {
+    public boolean isWellKnown() {
         return wellKnown;
     }
 
@@ -137,7 +138,7 @@ public final class JSSymbol extends JSValue {
      * @return the table, or {@code null} when absent and {@code create} is false
      * @see JSWeakEntryTable
      */
-    JSWeakEntryTable weakEntries(boolean create) {
+    public JSWeakEntryTable weakEntries(boolean create) {
         if (weakEntryTable == null && create) {
             weakEntryTable = new JSWeakEntryTable();
         }

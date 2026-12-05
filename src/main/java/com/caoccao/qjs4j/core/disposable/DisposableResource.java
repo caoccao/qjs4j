@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.core.disposable;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * A DisposableResource Record (ES2026 explicit resource management): the call disposal makes for one resource of a
@@ -37,7 +35,7 @@ import com.caoccao.qjs4j.core.property.PropertyKey;
  *            for {@link Kind#ASYNC_FROM_SYNC}, the realm that registered the resource, whose {@code Promise} wraps the
  *            call; null for the other kinds
  */
-record DisposableResource(JSValue thisArg, JSValue method, JSValue argument, Kind kind, JSContext realm) {
+public record DisposableResource(JSValue thisArg, JSValue method, JSValue argument, Kind kind, JSContext realm) {
     /**
      * The null or undefined resource of an {@code await using} declaration or an {@code AsyncDisposableStack}: nothing
      * to call, but disposal still awaits once.
@@ -97,7 +95,7 @@ record DisposableResource(JSValue thisArg, JSValue method, JSValue argument, Kin
      *         which records nothing; null with an exception pending when the resource is not an object, reading its
      *         method threw, or the method is not callable
      */
-    static DisposableResource create(JSContext context, JSValue value, boolean async) {
+    public static DisposableResource create(JSContext context, JSValue value, boolean async) {
         if (value.isNullOrUndefined()) {
             return async ? ASYNC_EMPTY : null;
         }
@@ -106,7 +104,7 @@ record DisposableResource(JSValue thisArg, JSValue method, JSValue argument, Kin
         }
         try {
             if (async) {
-                JSValue method = object.get(PropertyKey.SYMBOL_ASYNC_DISPOSE);
+                JSValue method = object.get(JSPropertyKey.SYMBOL_ASYNC_DISPOSE);
                 if (context.hasPendingException()) {
                     return null;
                 }
@@ -116,7 +114,7 @@ record DisposableResource(JSValue thisArg, JSValue method, JSValue argument, Kin
                             : context.rejectTypeError("Symbol(Symbol.asyncDispose) is not a function");
                 }
             }
-            JSValue method = object.get(PropertyKey.SYMBOL_DISPOSE);
+            JSValue method = object.get(JSPropertyKey.SYMBOL_DISPOSE);
             if (context.hasPendingException()) {
                 return null;
             }
@@ -134,7 +132,7 @@ record DisposableResource(JSValue thisArg, JSValue method, JSValue argument, Kin
     }
 
     /** What disposal does with a resource's call. */
-    enum Kind {
+    public enum Kind {
         /**
          * Hint async-dispose: the call's result is awaited.
          */

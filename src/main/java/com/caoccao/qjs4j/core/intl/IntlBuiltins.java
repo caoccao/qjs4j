@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
@@ -200,7 +199,7 @@ public abstract class IntlBuiltins {
         }
 
         // style (default: "long")
-        String style = IntlFormatOptions.readStringOption(context, options, PropertyKey.STYLE);
+        String style = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.STYLE);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -211,7 +210,7 @@ public abstract class IntlBuiltins {
         }
 
         // type (required — TypeError if undefined)
-        String type = IntlFormatOptions.readStringOption(context, options, PropertyKey.TYPE);
+        String type = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.TYPE);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -225,7 +224,7 @@ public abstract class IntlBuiltins {
         }
 
         // fallback (default: "code")
-        String fallback = IntlFormatOptions.readStringOption(context, options, PropertyKey.FALLBACK);
+        String fallback = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.FALLBACK);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -236,7 +235,7 @@ public abstract class IntlBuiltins {
         }
 
         // languageDisplay (default: "dialect")
-        String languageDisplay = IntlFormatOptions.readStringOption(context, options, PropertyKey.LANGUAGE_DISPLAY);
+        String languageDisplay = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.LANGUAGE_DISPLAY);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -325,7 +324,7 @@ public abstract class IntlBuiltins {
             }
 
             String granularity = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    PropertyKey.GRANULARITY, "grapheme", "grapheme", "word", "sentence");
+                    JSPropertyKey.GRANULARITY, "grapheme", "grapheme", "word", "sentence");
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -376,9 +375,9 @@ public abstract class IntlBuiltins {
         return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlDateTimeFormat.class, "DateTimeFormat");
     }
 
-    static void defineStringOption(JSObject options, String key, String value) {
+    public static void defineStringOption(JSObject options, String key, String value) {
         if (value != null) {
-            options.createDataProperty(PropertyKey.fromString(key), new JSString(value));
+            options.createDataProperty(JSPropertyKey.fromString(key), new JSString(value));
         }
     }
 
@@ -666,7 +665,7 @@ public abstract class IntlBuiltins {
     private static JSValue relativeTimeFormat(JSContext context, IntlFormatOptions.ConstructorLocale constructor,
             JSObject optionsObject) {
         String numberingSystemOption = IntlFormatOptions.readStringOption(context, optionsObject,
-                PropertyKey.NUMBERING_SYSTEM);
+                JSPropertyKey.NUMBERING_SYSTEM);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -677,10 +676,10 @@ public abstract class IntlBuiltins {
             }
         }
 
-        String style = IntlFormatOptions.normalizedStringOption(context, optionsObject, PropertyKey.STYLE, "long",
+        String style = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.STYLE, "long",
                 "long", "short", "narrow");
-        String numeric = IntlFormatOptions.normalizedStringOption(context, optionsObject, PropertyKey.NUMERIC, "always",
-                "always", "auto");
+        String numeric = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.NUMERIC,
+                "always", "always", "auto");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

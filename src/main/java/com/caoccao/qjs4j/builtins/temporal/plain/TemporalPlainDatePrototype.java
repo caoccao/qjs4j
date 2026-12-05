@@ -23,22 +23,14 @@ import com.caoccao.qjs4j.builtins.temporal.duration.TemporalCalendarDifference;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateAddition;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateArithmetic;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.temporal.JSTemporalCalendarDate;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDate;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDateTime;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainMonthDay;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainTime;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainYearMonth;
-import com.caoccao.qjs4j.core.temporal.JSTemporalZonedDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalTimeZone;
 
 import java.math.BigInteger;
 import java.time.DateTimeException;
@@ -145,13 +137,13 @@ public final class TemporalPlainDatePrototype {
         JSValue timeZoneLike = item;
         JSValue plainTimeLike = JSUndefined.INSTANCE;
         if (item instanceof JSObject itemObject) {
-            JSValue maybeTimeZone = itemObject.get(PropertyKey.TIME_ZONE);
+            JSValue maybeTimeZone = itemObject.get(JSPropertyKey.TIME_ZONE);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
             if (!(maybeTimeZone instanceof JSUndefined) && maybeTimeZone != null) {
                 timeZoneLike = maybeTimeZone;
-                plainTimeLike = itemObject.get(PropertyKey.fromString("plainTime"));
+                plainTimeLike = itemObject.get(JSPropertyKey.fromString("plainTime"));
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
@@ -219,7 +211,7 @@ public final class TemporalPlainDatePrototype {
         TemporalPropertyBag bag = new TemporalPropertyBag(context, fields);
         Integer day = bag.positiveDateField("day");
         Integer month = bag.positiveDateField("month");
-        String monthCode = bag.stringByKey(PropertyKey.MONTH_CODE);
+        String monthCode = bag.stringByKey(JSPropertyKey.MONTH_CODE);
         TemporalPartialDate dateFields = bag.readYearAndEra(calendarId, day, month, monthCode);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;

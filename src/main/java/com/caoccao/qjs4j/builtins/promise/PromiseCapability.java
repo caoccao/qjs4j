@@ -17,9 +17,6 @@
 package com.caoccao.qjs4j.builtins.promise;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 /** The result promise and its constructor-supplied resolving functions. */

@@ -17,11 +17,10 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
+import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
+import com.caoccao.qjs4j.core.eval.JSEvalOverlayBinding;
+import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 
 /** Bytecode access to frame locals, arguments, captured variables, and named bindings. */
 final class BindingOpcodes {
@@ -199,19 +198,19 @@ final class BindingOpcodes {
             deleted = deleteDynamicVarBinding(dynamicBindingFrame, variableName);
             if (deleted && context.hasEvalOverlayFrames() && context.hasEvalOverlayBinding(variableName)) {
                 JSObject globalObject = context.getGlobalObject();
-                PropertyKey variableKey = PropertyKey.fromString(variableName);
+                JSPropertyKey variableKey = JSPropertyKey.fromString(variableName);
                 globalObject.delete(variableKey);
                 frame.capturePendingException();
             }
         } else if ((lexicalBinding = findLexicalBinding(frame, variableName)) != null) {
             // The bindings of enclosing functions are never deletable; a with statement's object's property may be.
             deleted = lexicalBinding.withObject() != null
-                    && lexicalBinding.withObject().delete(PropertyKey.fromString(variableName));
+                    && lexicalBinding.withObject().delete(JSPropertyKey.fromString(variableName));
         } else if (context.hasGlobalLexicalBinding(variableName)) {
             // Global lexical bindings are never deletable.
             deleted = false;
         } else {
-            deleted = context.getGlobalObject().delete(PropertyKey.fromString(variableName));
+            deleted = context.getGlobalObject().delete(JSPropertyKey.fromString(variableName));
         }
         frame.push(JSBoolean.valueOf(deleted));
         frame.pc = pc + op.getSize();
@@ -306,7 +305,7 @@ final class BindingOpcodes {
         int pc = frame.pc;
         String atomName = frame.bytecode.readAtom(pc + 1);
         JSContext context = frame.virtualMachine.context;
-        PropertyKey key = PropertyKey.fromString(atomName);
+        JSPropertyKey key = JSPropertyKey.fromString(atomName);
         JSValue baseObject;
         JSModuleEnvironment moduleEnvironment = frame.getFunction().getModuleEnvironment();
         JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(frame, atomName);
@@ -377,7 +376,7 @@ final class BindingOpcodes {
         JSValue propertyValue = (JSValue) stack[--sp];
         JSValue objectValue = (JSValue) stack[--sp];
         JSContext context = frame.virtualMachine.context;
-        PropertyKey key = PropertyKey.fromValue(frame.virtualMachine.context, propertyValue);
+        JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, propertyValue);
         String variableName = key != null && key.isString() ? key.asString() : null;
 
         if (variableName != null && objectValue.isUndefined()) {
@@ -463,14 +462,14 @@ final class BindingOpcodes {
             dynamicBindingFrame.setDynamicVarBinding(variableName, value);
             if (context.hasEvalOverlayFrames() && context.hasEvalOverlayBinding(variableName)) {
                 JSObject globalObject = context.getGlobalObject();
-                PropertyKey variableKey = frame.bytecode.getCachedPropertyKey(atomIndex);
+                JSPropertyKey variableKey = frame.bytecode.getCachedPropertyKey(atomIndex);
                 globalObject.set(variableKey, value);
                 frame.capturePendingException();
             }
             frame.pc = pc + op.getSize();
             return;
         }
-        PropertyKey variableKey = frame.bytecode.getCachedPropertyKey(atomIndex);
+        JSPropertyKey variableKey = frame.bytecode.getCachedPropertyKey(atomIndex);
         JSObject globalObject = context.getGlobalObject();
         JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(frame, variableName);
         if (overlayBinding != null && (overlayBinding.isDisplaced() || globalObject.has(variableKey))) {
@@ -506,9 +505,9 @@ final class BindingOpcodes {
             return;
         }
         if (context.consumeGlobalFunctionBindingInitialization(variableName)) {
-            PropertyDescriptor functionDescriptor = new PropertyDescriptor();
+            JSPropertyDescriptor functionDescriptor = new JSPropertyDescriptor();
             functionDescriptor.setValue(value);
-            PropertyDescriptor existingDescriptor = globalObject.getOwnPropertyDescriptor(variableKey);
+            JSPropertyDescriptor existingDescriptor = globalObject.getOwnPropertyDescriptor(variableKey);
             if (existingDescriptor == null || existingDescriptor.isConfigurable()) {
                 functionDescriptor.setWritable(true);
                 functionDescriptor.setEnumerable(true);
@@ -624,11 +623,11 @@ final class BindingOpcodes {
      * block it (ES2024 Object Environment Records, HasBinding).
      */
     private static boolean hasWithBinding(JSObject withObject, String name) {
-        PropertyKey key = PropertyKey.fromString(name);
+        JSPropertyKey key = JSPropertyKey.fromString(name);
         if (!withObject.has(key)) {
             return false;
         }
-        return !(withObject.get(PropertyKey.fromSymbol(JSSymbol.UNSCOPABLES)) instanceof JSObject unscopables
+        return !(withObject.get(JSPropertyKey.fromSymbol(JSSymbol.UNSCOPABLES)) instanceof JSObject unscopables
                 && JSTypeChecking.isTruthy(unscopables.get(key)));
     }
 
@@ -672,7 +671,7 @@ final class BindingOpcodes {
     private static JSValue readReference(StackFrame activeFrame, JSValue receiver, JSValue property) {
         VirtualMachine vm = activeFrame.virtualMachine;
         JSContext context = vm.context;
-        PropertyKey key = PropertyKey.fromValue(context, property);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, property);
         String name = key != null && key.isString() ? key.asString() : null;
         boolean unresolved = receiver.isUndefined();
         JSObject object = unresolved ? null : vm.toObject(receiver);
@@ -704,7 +703,7 @@ final class BindingOpcodes {
         return object.get(key);
     }
 
-    private static JSValue readVariable(StackFrame frame, String variableName, PropertyKey propertyKey,
+    private static JSValue readVariable(StackFrame frame, String variableName, JSPropertyKey propertyKey,
             boolean allowMissing) {
         StackFrame dynamicBindingFrame = findDynamicVarBindingFrame(frame, variableName);
         if (dynamicBindingFrame != null) {
@@ -821,7 +820,7 @@ final class BindingOpcodes {
         }
     }
 
-    private static void undefinedReference(VirtualMachine vm, PropertyKey key) {
+    private static void undefinedReference(VirtualMachine vm, JSPropertyKey key) {
         String name = key != null ? key.toPropertyString() : "variable";
         vm.pendingException = vm.context.throwReferenceError(name + " is not defined");
     }
@@ -843,7 +842,8 @@ final class BindingOpcodes {
         frame.pc = pc + op.getSize();
     }
 
-    private static boolean writeDynamicReference(StackFrame activeFrame, String name, PropertyKey key, JSValue value) {
+    private static boolean writeDynamicReference(StackFrame activeFrame, String name, JSPropertyKey key,
+            JSValue value) {
         StackFrame frame = findDynamicVarBindingFrame(activeFrame, name);
         if (frame == null) {
             LexicalBinding lexicalBinding = findLexicalBinding(activeFrame, name);
@@ -894,7 +894,7 @@ final class BindingOpcodes {
             boolean constantCallerBinding, JSObject withObject) {
         JSValue get(String name) {
             if (withObject != null) {
-                return withObject.get(PropertyKey.fromString(name));
+                return withObject.get(JSPropertyKey.fromString(name));
             } else if (callerBinding != null) {
                 return callerBinding.get();
             } else if (localIndex >= 0) {
@@ -910,7 +910,7 @@ final class BindingOpcodes {
          */
         void set(VirtualMachine vm, String name, JSValue value) {
             if (withObject != null) {
-                withObject.set(PropertyKey.fromString(name), value);
+                withObject.set(JSPropertyKey.fromString(name), value);
                 return;
             }
             if (VirtualMachine.isUninitializedMarker(get(name))) {

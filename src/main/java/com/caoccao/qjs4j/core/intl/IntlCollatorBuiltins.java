@@ -17,9 +17,9 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.*;
+
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.*;
 
 /** Intl.Collator construction, locale options and bound comparison. */
@@ -85,7 +85,7 @@ final class IntlCollatorBuiltins {
             // Read options in ECMA-402 spec order
 
             // 1. usage
-            String usage = IntlFormatOptions.normalizedStringOption(context, optionsValue, PropertyKey.USAGE, "sort",
+            String usage = IntlFormatOptions.normalizedStringOption(context, optionsValue, JSPropertyKey.USAGE, "sort",
                     "sort", "search");
             if (context.hasPendingException()) {
                 return context.getPendingException();
@@ -93,7 +93,7 @@ final class IntlCollatorBuiltins {
 
             // 2. localeMatcher
             String localeMatcher = IntlFormatOptions.readStringOption(context, optionsValue,
-                    PropertyKey.LOCALE_MATCHER);
+                    JSPropertyKey.LOCALE_MATCHER);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -102,7 +102,7 @@ final class IntlCollatorBuiltins {
             }
 
             // 3. collation: resolve from option and/or extension per ECMA-402
-            String optionCollation = IntlFormatOptions.readStringOption(context, optionsValue, PropertyKey.COLLATION);
+            String optionCollation = IntlFormatOptions.readStringOption(context, optionsValue, JSPropertyKey.COLLATION);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -116,7 +116,7 @@ final class IntlCollatorBuiltins {
             boolean numericSet = false;
             boolean numeric = false;
             if (optionsValue instanceof JSObject optionsObject) {
-                JSValue numericValue = optionsObject.get(PropertyKey.NUMERIC);
+                JSValue numericValue = optionsObject.get(JSPropertyKey.NUMERIC);
                 if (context.hasPendingException()) {
                     return context.getPendingException();
                 }
@@ -131,7 +131,7 @@ final class IntlCollatorBuiltins {
             }
 
             // 5. caseFirst: option overrides extension key "kf"
-            String caseFirst = IntlFormatOptions.readStringOption(context, optionsValue, PropertyKey.CASE_FIRST);
+            String caseFirst = IntlFormatOptions.readStringOption(context, optionsValue, JSPropertyKey.CASE_FIRST);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -151,7 +151,7 @@ final class IntlCollatorBuiltins {
             }
 
             // 6. sensitivity - default depends on usage per ECMA-402 Table 4
-            String sensitivity = IntlFormatOptions.readStringOption(context, optionsValue, PropertyKey.SENSITIVITY);
+            String sensitivity = IntlFormatOptions.readStringOption(context, optionsValue, JSPropertyKey.SENSITIVITY);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -162,7 +162,7 @@ final class IntlCollatorBuiltins {
             // 7. ignorePunctuation - Thai locale defaults to true per ECMA-402
             boolean ignorePunctuation = "th".equals(locale.getLanguage());
             if (optionsValue instanceof JSObject optionsObject2) {
-                JSValue ipValue = optionsObject2.get(PropertyKey.IGNORE_PUNCTUATION);
+                JSValue ipValue = optionsObject2.get(JSPropertyKey.IGNORE_PUNCTUATION);
                 if (context.hasPendingException()) {
                     return context.getPendingException();
                 }

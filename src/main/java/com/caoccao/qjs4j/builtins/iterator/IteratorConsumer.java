@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+
 import static com.caoccao.qjs4j.builtins.iterator.IteratorPrototype.*;
 
 /** Eager Iterator.prototype methods that consume a direct iterator to completion or a predicate match. */

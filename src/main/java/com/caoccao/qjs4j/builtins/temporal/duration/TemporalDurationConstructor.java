@@ -17,13 +17,11 @@
 package com.caoccao.qjs4j.builtins.temporal.duration;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.temporal.JSTemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 
 import java.math.BigInteger;
 import java.time.*;
@@ -170,7 +168,7 @@ public final class TemporalDurationConstructor {
     }
 
     private static BigInteger getDurationLikeField(JSContext context, JSObject durationLikeObject,
-            PropertyKey fieldKey) {
+            JSPropertyKey fieldKey) {
         JSValue value = durationLikeObject.get(fieldKey);
         if (JSTypeChecking.isUndefinedOrMissing(value)) {
             return null;

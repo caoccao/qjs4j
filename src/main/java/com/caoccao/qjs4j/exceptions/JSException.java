@@ -18,9 +18,6 @@ package com.caoccao.qjs4j.exceptions;
 
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
 
 /**
  * Exception thrown when JavaScript code throws an error. Wraps the JavaScript error value and its source location for
@@ -101,7 +98,7 @@ public class JSException extends RuntimeException {
     /**
      * Format error message from JavaScript error object.
      * <p>
-     * Own data properties only. Reading {@code name} and {@code message} through {@link JSObject#get(PropertyKey)}
+     * Own data properties only. Reading {@code name} and {@code message} through {@link JSObject#get(JSPropertyKey)}
      * invokes accessors, so constructing this exception ran arbitrary user code at throw time — while an error was
      * already in flight — and that code could raise a second exception that displaced the one being reported.
      *
@@ -114,12 +111,12 @@ public class JSException extends RuntimeException {
             // A JSError takes the same physical-storage path as any other thrown object; only its
             // default name differs, and getErrorName() is a per-class constant that runs nothing.
             // A fast path through JSError.getMessage() would be wrong: it is an ordinary
-            // get(PropertyKey.MESSAGE), so a guest could replace `message` with an accessor and
+            // get(JSPropertyKey.MESSAGE), so a guest could replace `message` with an accessor and
             // have it run while the engine was already unwinding an exception, which is exactly
             // what the rest of this method exists to prevent.
             String defaultName = error instanceof JSError jsError ? jsError.getErrorName() : "Error";
-            String name = ownDataPropertyAsString(errorObj, PropertyKey.NAME, defaultName);
-            String message = ownDataPropertyAsString(errorObj, PropertyKey.MESSAGE, "");
+            String name = ownDataPropertyAsString(errorObj, JSPropertyKey.NAME, defaultName);
+            String message = ownDataPropertyAsString(errorObj, JSPropertyKey.MESSAGE, "");
 
             if (message.isEmpty()) {
                 return name;
@@ -146,7 +143,7 @@ public class JSException extends RuntimeException {
      *            the value to use when the property is absent, is an accessor, is not a string, or belongs to a Proxy
      * @return the property value or the default
      */
-    private static String ownDataPropertyAsString(JSObject errorObj, PropertyKey key, String defaultValue) {
+    private static String ownDataPropertyAsString(JSObject errorObj, JSPropertyKey key, String defaultValue) {
         return errorObj.findDataPropertyForDiagnostics(key) instanceof JSString stringValue
                 ? stringValue.value()
                 : defaultValue;

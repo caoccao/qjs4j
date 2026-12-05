@@ -27,8 +27,8 @@ Always run `./gradlew spotlessApply` after making changes, before final validati
 
 ### Running a Single Test
 ```bash
-./gradlew test --tests "com.caoccao.qjs4j.core.JSContextTest"                 # Specific class
-./gradlew test --tests "com.caoccao.qjs4j.core.JSContextTest.testEvalSimpleExpression"  # Specific method
+./gradlew test --tests "com.caoccao.qjs4j.core.JSContextLifecycleTest"                 # Specific class
+./gradlew test --tests "com.caoccao.qjs4j.core.JSContextLifecycleTest.testCloseIsIdempotent"  # Specific method
 ./gradlew test --tests "*AsyncTest"                                            # Pattern match
 ```
 
@@ -90,10 +90,12 @@ com.caoccao.qjs4j/
 │   ├── compiler/          Compiler (entry), BytecodeCompiler, CompilerContext, BytecodeEmitter
 │   ├── lexer/             Lexer, LexerTemplateScanner
 │   └── parser/            Parser, ParserContext, Expression*Parser, StatementParser
-├── core/                  ← JSContext, JSRuntime, JSGlobalObject, JSValue hierarchy
-│                            plus the package-private collaborators JSContext delegates to
-│                            (JSValueFactory, JSErrorReporter, RealmIntrinsics, EvalRunner,
-│                            ModuleSourceTransformer/Linker/Loader, …)
+├── core/                  ← Public Java API: runtimes, contexts, values, functions and property descriptors
+│   ├── runtime/           Built-in value allocation
+│   ├── global/            Built-in installation and global lexical bindings
+│   ├── realm/             Realm intrinsics
+│   ├── eval/              Evaluation and caller-binding overlays
+│   └── module/            Module loading, linking, and async evaluation
 ├── vm/                    ← VirtualMachine, Opcode, StackFrame, CallStack
 ├── builtins/              ← Constructor + Prototype pairs (ArrayConstructor/ArrayPrototype, etc.)
 ├── exceptions/            ← JSCompilerException, JSSyntaxErrorException, JSTypeErrorException,
@@ -137,8 +139,7 @@ com.caoccao.qjs4j/
 
 `JSContext` itself holds only realm identity — runtime, global object, call stack, `this`,
 `new.target`, pending exception, strict mode, lifecycle, microtask entry points — and delegates
-other responsibilities to package-private collaborators in the same package, the way
-`BytecodeCompiler` delegates to `compilation/compiler`. The `context.createJSXxx(...)`,
+other responsibilities to collaborators in the corresponding core packages. The `context.createJSXxx(...)`,
 `context.throwXxx(...)` and `context.eval(...)` entry points delegate to those collaborators.
 Buffer factories and view lengths/offsets use `long`; see `docs/migration/LARGE_BUFFERS.md`
 for the Java API migration from contiguous `ByteBuffer` storage.
@@ -158,8 +159,7 @@ for the Java API migration from contiguous `ByteBuffer` storage.
 | `ImportBindingInstaller` | installing import bindings and namespace exports where running code sees them |
 
 Collaborators hold a `JSContext` reference and are built in dependency order in the constructor;
-where two of them need each other (the transformer and linker call back into the loader), the
-later one is reached through a package-private accessor on the context rather than injected.
+where two of them need each other (the transformer and linker call back into the loader), they use the context to reach the loader after construction.
 
 #### Virtual Machine (vm/)
 - **VirtualMachine**: Runs a bytecode function's activation (`execute`), with the generator, tail-call and exception bookkeeping around it
@@ -172,7 +172,7 @@ later one is reached through a package-private accessor on the context rather th
 
 #### Shapes and inline caches (core/)
 - **JSShape**: An object's property keys and attributes; values live in the object. Shapes are shared through a per-realm transition tree (`JSContext.getRootShape()`), and an object moves to a shape of its own when it deletes or reconfigures a property or grows large. An owned shape's `getVersion()` advances on each change
-- **PropertyCache**: Cache of a named property read, assignment or object literal definition, shared by the instructions of a code that use the name, keyed by receiver shape and the prototypes' shapes; it holds the prototypes weakly, and backs off rather than giving up after misses. Only the realm that first records into a cache records into it
+- **JSPropertyCache**: Cache of a named property read, assignment or object literal definition, shared by the instructions of a code that use the name, keyed by receiver shape and the prototypes' shapes; it holds the prototypes weakly, and backs off rather than giving up after misses. Only the realm that first records into a cache records into it
 - **GlobalVariableCache**: Cache of a global name, shared by the instructions of a code that name it: a global lexical binding's slot, or a global object property's offset. Only the realm that first records into a cache records into it
 
 #### Compiler (compilation/)
@@ -268,7 +268,7 @@ When porting QuickJS C code to Java:
 
 1. **Opcode Mapping**: qjs4j opcodes have QuickJS's numbers (`quickjs-opcode.h`); `Opcode.java` defines the same 244, ten of them reserved and never emitted (see `docs/migration/opcode.md`).
 2. **Stack Signatures**: Preserve the stack effect `(nargs, npop, npush)` from QuickJS.
-3. **Type Conversion**: `JSValue*` → `JSValue`, `JSAtom` (int) → `PropertyKey` for property keys, `String` elsewhere, C unions → sealed classes / `instanceof`.
+3. **Type Conversion**: `JSValue*` → `JSValue`, `JSAtom` (int) → `JSPropertyKey` for property keys, `String` elsewhere, C unions → sealed classes / `instanceof`.
 4. **Error Handling**: C return codes (`-1`) → throw `JSException` or `JSVirtualMachineException`. QuickJS `JS_ThrowXxx()` → set `pendingException` in context.
 5. **Memory Management**: Java GC replaces manual memory. `JS_FreeValue()`/`JS_DupValue()` not needed.
 

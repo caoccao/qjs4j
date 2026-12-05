@@ -17,12 +17,6 @@
 package com.caoccao.qjs4j.builtins.promise;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeCallback;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.Arrays;
 
@@ -82,7 +76,7 @@ public final class PromiseConstructor {
         }
     }
 
-    static JSValue callGet(JSContext context, JSValue target, PropertyKey propertyKey) {
+    static JSValue callGet(JSContext context, JSValue target, JSPropertyKey propertyKey) {
         try {
             if (target instanceof JSObject objectTarget) {
                 return objectTarget.get(propertyKey);
@@ -151,7 +145,7 @@ public final class PromiseConstructor {
         JSValue value = JSValue.argumentOrUndefined(args, 0);
 
         if (value instanceof JSPromise jsPromise) {
-            JSValue constructor = jsPromise.get(PropertyKey.CONSTRUCTOR);
+            JSValue constructor = jsPromise.get(JSPropertyKey.CONSTRUCTOR);
             if (constructor == thisArg) {
                 return jsPromise;
             }
@@ -204,9 +198,9 @@ public final class PromiseConstructor {
         }
 
         JSObject result = context.createJSObject();
-        result.set(PropertyKey.PROMISE, promiseCapability.promise());
-        result.set(PropertyKey.RESOLVE, promiseCapability.resolve());
-        result.set(PropertyKey.REJECT, promiseCapability.reject());
+        result.set(JSPropertyKey.PROMISE, promiseCapability.promise());
+        result.set(JSPropertyKey.RESOLVE, promiseCapability.resolve());
+        result.set(JSPropertyKey.REJECT, promiseCapability.reject());
         return result;
     }
 

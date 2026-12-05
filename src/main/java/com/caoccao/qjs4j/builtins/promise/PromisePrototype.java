@@ -17,10 +17,6 @@
 package com.caoccao.qjs4j.builtins.promise;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Implementation of Promise.prototype methods. Based on ES2020 Promise specification (simplified).
@@ -85,11 +81,11 @@ public final class PromisePrototype {
         if (global == null) {
             return JSUndefined.INSTANCE;
         }
-        return global.get(PropertyKey.fromString(JSPromise.NAME));
+        return global.get(JSPropertyKey.fromString(JSPromise.NAME));
     }
 
     private static JSValue invokeThen(JSContext context, JSValue target, JSValue[] thenArgs) {
-        JSValue thenMethod = PromiseConstructor.callGet(context, target, PropertyKey.THEN);
+        JSValue thenMethod = PromiseConstructor.callGet(context, target, JSPropertyKey.THEN);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -109,7 +105,7 @@ public final class PromisePrototype {
                 return JSUndefined.INSTANCE;
             }
         }
-        JSValue constructor = targetObject.get(PropertyKey.CONSTRUCTOR);
+        JSValue constructor = targetObject.get(JSPropertyKey.CONSTRUCTOR);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -119,7 +115,7 @@ public final class PromisePrototype {
         if (!(constructor instanceof JSObject constructorObject)) {
             return context.throwTypeError("Promise constructor is not an object");
         }
-        JSValue species = constructorObject.get(PropertyKey.SYMBOL_SPECIES);
+        JSValue species = constructorObject.get(JSPropertyKey.SYMBOL_SPECIES);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

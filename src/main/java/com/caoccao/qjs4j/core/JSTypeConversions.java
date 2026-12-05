@@ -17,9 +17,6 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
-import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.*;
 
 import java.math.BigDecimal;
@@ -36,14 +33,14 @@ public final class JSTypeConversions {
     /** V8's TypeError message when ToPrimitive finds no method that gives a primitive. */
     private static final String CANNOT_CONVERT_TO_PRIMITIVE = "Cannot convert object to primitive value";
     private static final int MAX_CACHED_NUMBER_STRING_LENGTH = 256;
-    private static final PropertyKey[] NUMBER_METHODS = {PropertyKey.VALUE_OF, PropertyKey.TO_STRING};
+    private static final JSPropertyKey[] NUMBER_METHODS = {JSPropertyKey.VALUE_OF, JSPropertyKey.TO_STRING};
     /**
      * The last string converted to a number and its value. Not volatile: the entry is an immutable record, whose final
      * fields every thread sees fully constructed, and a stale or missed entry only costs a reparse.
      */
     private static NumberStringCacheEntry numberStringCacheEntry;
 
-    private static final PropertyKey[] STRING_METHODS = {PropertyKey.TO_STRING, PropertyKey.VALUE_OF};
+    private static final JSPropertyKey[] STRING_METHODS = {JSPropertyKey.TO_STRING, JSPropertyKey.VALUE_OF};
 
     /**
      * Abstract Equality Comparison (==). ES2020 7.2.14
@@ -367,7 +364,7 @@ public final class JSTypeConversions {
      * @return the primitive; undefined with an exception pending when a call failed or neither gave a primitive
      */
     public static JSValue ordinaryToPrimitive(JSContext context, JSObject object, boolean stringHint) {
-        for (PropertyKey methodName : stringHint ? STRING_METHODS : NUMBER_METHODS) {
+        for (JSPropertyKey methodName : stringHint ? STRING_METHODS : NUMBER_METHODS) {
             JSValue method = object.get(methodName);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
@@ -475,7 +472,7 @@ public final class JSTypeConversions {
         return strictEquals(left, right);
     }
 
-    static int skipLeadingWhitespace(String str) {
+    public static int skipLeadingWhitespace(String str) {
         int index = 0;
         while (index < str.length() && isEcmaWhitespace(str.charAt(index))) {
             index++;
@@ -880,7 +877,7 @@ public final class JSTypeConversions {
                 return JSUndefined.INSTANCE;
             }
 
-            JSValue toPrimitiveMethod = obj.get(PropertyKey.SYMBOL_TO_PRIMITIVE);
+            JSValue toPrimitiveMethod = obj.get(JSPropertyKey.SYMBOL_TO_PRIMITIVE);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

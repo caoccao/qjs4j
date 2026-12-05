@@ -18,17 +18,13 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalPropertyBag;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDate;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainMonthDay;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainYearMonth;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoMonth;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalSupportedYearMonthBoundary;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
 
 /** Resolves calendar date, month-day and year-month fields supplied to Temporal constructors. */
 final class TemporalCalendarFields {
@@ -80,8 +76,8 @@ final class TemporalCalendarFields {
             return JSUndefined.INSTANCE;
         }
 
-        Integer dayOfMonth = bag.integerByKey(PropertyKey.DAY);
-        Integer month = bag.integerByKey(PropertyKey.MONTH);
+        Integer dayOfMonth = bag.integerByKey(JSPropertyKey.DAY);
+        Integer month = bag.integerByKey(JSPropertyKey.MONTH);
         IsoMonth parsedMonthCode = bag.monthCode();
         Integer year = bag.resolvedYear(calendarId, TemporalError.INVALID_DATE_ARGUMENT.message());
         if (context.hasPendingException()) {
@@ -107,9 +103,9 @@ final class TemporalCalendarFields {
             return JSUndefined.INSTANCE;
         }
 
-        Integer dayOfMonth = bag.integerByKey(PropertyKey.DAY);
-        Integer month = bag.integerByKey(PropertyKey.MONTH);
-        String monthCode = bag.stringByKey(PropertyKey.MONTH_CODE);
+        Integer dayOfMonth = bag.integerByKey(JSPropertyKey.DAY);
+        Integer month = bag.integerByKey(JSPropertyKey.MONTH);
+        String monthCode = bag.stringByKey(JSPropertyKey.MONTH_CODE);
         IsoMonth parsedMonthCode = monthCode == null
                 ? null
                 : IsoMonth.parseByMonthCode(context, monthCode, TemporalError.INVALID_ISO_DATE.message());
@@ -253,7 +249,7 @@ final class TemporalCalendarFields {
             return JSUndefined.INSTANCE;
         }
 
-        Integer monthFromProperty = bag.integerByKey(PropertyKey.MONTH);
+        Integer monthFromProperty = bag.integerByKey(JSPropertyKey.MONTH);
         IsoMonth parsedMonthCode = bag.monthCode();
         Integer year = bag.resolvedYear(calendarId, TemporalError.INVALID_YEAR_ARGUMENT.message());
         if (context.hasPendingException()) {

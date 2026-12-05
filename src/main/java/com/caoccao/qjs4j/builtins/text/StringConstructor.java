@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Implementation of String constructor. Based on ES2020 String specification.
@@ -135,7 +134,7 @@ public final class StringConstructor {
         }
 
         // Get the raw array
-        JSValue rawValue = cooked.get(PropertyKey.fromString("raw"));
+        JSValue rawValue = cooked.get(JSPropertyKey.fromString("raw"));
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -152,7 +151,7 @@ public final class StringConstructor {
         }
 
         // Get length of raw array
-        JSValue lengthValue = raw.get(PropertyKey.LENGTH);
+        JSValue lengthValue = raw.get(JSPropertyKey.LENGTH);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -168,7 +167,7 @@ public final class StringConstructor {
         // Process each segment
         for (long i = 0; i < literalSegments; i++) {
             // Get the raw string at index i
-            JSValue nextVal = raw.get(PropertyKey.fromIndex((int) i));
+            JSValue nextVal = raw.get(JSPropertyKey.fromIndex((int) i));
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }

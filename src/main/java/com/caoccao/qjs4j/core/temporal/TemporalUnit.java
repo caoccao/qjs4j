@@ -17,13 +17,12 @@
 package com.caoccao.qjs4j.core.temporal;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
-
-import java.util.List;
 
 import java.math.BigInteger;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -44,7 +43,7 @@ public enum TemporalUnit {
     /** Property access order for a Temporal duration-like object. */
     public static final List<TemporalUnit> DURATION_PROPERTY_ORDER = List.of(DAY, HOUR, MICROSECOND, MILLISECOND,
             MINUTE, MONTH, NANOSECOND, SECOND, WEEK, YEAR);
-    private final PropertyKey durationProperty;
+    private final JSPropertyKey durationProperty;
     private final BigInteger fixedNanoseconds;
     private final String jsName;
     private final int maximumSubDayIncrement;
@@ -61,7 +60,7 @@ public enum TemporalUnit {
                         : fixedNanoseconds.longValueExact();
         solarDayDivisor = nanosecondFactor == 0 ? -1 : TemporalConstants.DAY_NANOSECONDS / nanosecondFactor;
         this.jsName = jsName;
-        this.durationProperty = PropertyKey.fromString(jsName + "s");
+        this.durationProperty = JSPropertyKey.fromString(jsName + "s");
         this.rank = rank;
     }
 
@@ -96,7 +95,7 @@ public enum TemporalUnit {
         }
     }
 
-    public PropertyKey durationProperty() {
+    public JSPropertyKey durationProperty() {
         return durationProperty;
     }
 

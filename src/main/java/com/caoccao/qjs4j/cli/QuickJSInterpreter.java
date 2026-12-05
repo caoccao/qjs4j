@@ -17,10 +17,6 @@
 package com.caoccao.qjs4j.cli;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.module.JSFileSystemModuleLoader;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.promise.PromiseRejectEvent;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.io.IOException;
@@ -77,7 +73,7 @@ public final class QuickJSInterpreter {
             if (frames != null) {
                 return frames.isEmpty() ? headline : headline + System.lineSeparator() + frames;
             }
-            JSValue stack = errorObject.getOwnDataPropertyForDiagnostics(PropertyKey.STACK);
+            JSValue stack = errorObject.getOwnDataPropertyForDiagnostics(JSPropertyKey.STACK);
             if (stack instanceof JSString stackString && !stackString.value().isBlank()) {
                 return headline + System.lineSeparator() + stackString.value().stripTrailing();
             }
@@ -214,7 +210,7 @@ public final class QuickJSInterpreter {
             context.setPromiseRejectCallback((event, promise, reason) -> {
                 // The engine reports only these two events: a rejection with no handler, and a handler
                 // attached to a promise reported earlier.
-                if (event == PromiseRejectEvent.PromiseRejectWithNoHandler) {
+                if (event == JSPromiseRejectEvent.PromiseRejectWithNoHandler) {
                     unhandledRejections.put(promise, reason);
                 } else {
                     unhandledRejections.remove(promise);
@@ -281,6 +277,6 @@ public final class QuickJSInterpreter {
         for (String scriptArg : scriptArgs) {
             argv.push(new JSString(scriptArg));
         }
-        context.getGlobalObject().set(PropertyKey.fromString("scriptArgs"), argv);
+        context.getGlobalObject().set(JSPropertyKey.fromString("scriptArgs"), argv);
     }
 }

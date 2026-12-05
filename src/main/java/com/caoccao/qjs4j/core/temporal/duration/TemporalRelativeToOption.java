@@ -17,7 +17,7 @@
 package com.caoccao.qjs4j.core.temporal.duration;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 
 import java.math.BigInteger;
 import java.time.LocalDateTime;

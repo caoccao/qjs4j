@@ -17,9 +17,9 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSFileSystemModuleLoader;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
-import com.caoccao.qjs4j.core.module.JSFileSystemModuleLoader;
 import org.junit.jupiter.api.Test;
 
 /**

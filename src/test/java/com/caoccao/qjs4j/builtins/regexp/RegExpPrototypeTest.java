@@ -18,9 +18,6 @@ package com.caoccao.qjs4j.builtins.regexp;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
 
@@ -454,8 +451,9 @@ public class RegExpPrototypeTest extends BaseJavetTest {
     @Test
     public void testNonGlobalMatchReturnsExecValidationError() {
         JSObject receiver = context.createJSObject();
-        receiver.set(PropertyKey.fromString("flags"), new JSString(""));
-        receiver.set(PropertyKey.EXEC, new JSNativeFunction(context, "exec", 1, (ctx, self, args) -> JSBoolean.FALSE));
+        receiver.set(JSPropertyKey.fromString("flags"), new JSString(""));
+        receiver.set(JSPropertyKey.EXEC,
+                new JSNativeFunction(context, "exec", 1, (ctx, self, args) -> JSBoolean.FALSE));
         JSValue result = callBuiltin(RegExpPrototype::symbolMatch, receiver, "x");
         assertThat(result).isSameAs(context.getPendingException());
         assertPendingTypeError(result, "RegExp exec method returned something other than an Object or null");

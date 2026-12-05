@@ -17,9 +17,6 @@
 package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.*;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.utils.ByteArrayAtomics;
 
@@ -165,8 +162,8 @@ public final class AtomicsObject implements AutoCloseable {
     private JSValue enqueueWait(JSContext context, JSTypedArray typedArray, long index, long timeoutMillis) {
         JSPromise promise = context.createJSPromise();
         JSObject result = context.createJSObject();
-        result.set(PropertyKey.ASYNC, JSBoolean.TRUE);
-        result.set(PropertyKey.VALUE, promise);
+        result.set(JSPropertyKey.ASYNC, JSBoolean.TRUE);
+        result.set(JSPropertyKey.VALUE, promise);
         WaitRegistration waitRegistration = registerWaiter(typedArray, index);
         JSRuntime owningRuntime = context.getRuntime();
         AsyncWaitRegistration registration = new AsyncWaitRegistration(waitRegistration.waitList(),
@@ -531,8 +528,8 @@ public final class AtomicsObject implements AutoCloseable {
 
     private static JSObject createWaitAsyncSyncResult(JSContext context, String value) {
         JSObject result = context.createJSObject();
-        result.set(PropertyKey.ASYNC, JSBoolean.FALSE);
-        result.set(PropertyKey.VALUE, new JSString(value));
+        result.set(JSPropertyKey.ASYNC, JSBoolean.FALSE);
+        result.set(JSPropertyKey.VALUE, new JSString(value));
         return result;
     }
 

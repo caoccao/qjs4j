@@ -17,8 +17,7 @@
 package com.caoccao.qjs4j.builtins.regexp;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
+
 import java.util.function.Predicate;
 
 /** Each boolean RegExp flag has a JavaScript property, an internal slot and a flag character. */
@@ -36,14 +35,14 @@ enum RegExpFlag {
     private static final RegExpFlag[] ACCESS_ORDER = {HAS_INDICES, GLOBAL, IGNORE_CASE, MULTILINE, DOT_ALL, UNICODE,
             UNICODE_SETS, STICKY};
     private final char character;
-    private final PropertyKey key;
+    private final JSPropertyKey key;
     private final String name;
     private final Predicate<JSRegExp> slot;
 
     RegExpFlag(char character, String name, Predicate<JSRegExp> slot) {
         this.character = character;
         this.name = name;
-        this.key = PropertyKey.fromString(name);
+        this.key = JSPropertyKey.fromString(name);
         this.slot = slot;
     }
 

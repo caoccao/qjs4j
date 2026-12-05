@@ -18,9 +18,9 @@ package com.caoccao.qjs4j.core.realm;
 
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSImportNamespaceObject;
 import com.caoccao.qjs4j.core.JSObject;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.module.JSImportNamespaceObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -42,19 +42,19 @@ public class CrossRealmStrictWriteTest extends BaseTest {
         JSContext a = resetContext();
         JSContext b = a.getRuntime().createContext();
         JSObject global = a.getGlobalObject();
-        global.set(PropertyKey.fromString("frozenB"), b.eval("Object.freeze({ x: 1 })"));
-        global.set(PropertyKey.fromString("nonExtensibleB"), b.eval("Object.preventExtensions({ y: 1 })"));
-        global.set(PropertyKey.fromString("frozenArrayB"), b.eval("Object.freeze([1, 2])"));
-        global.set(PropertyKey.fromString("getterB"), b.eval("({ get g() { return 1; } })"));
-        global.set(PropertyKey.fromString("sealedB"), b.eval("Object.seal({ s: 1 })"));
-        global.set(PropertyKey.fromString("namespaceB"), new JSImportNamespaceObject(b));
+        global.set(JSPropertyKey.fromString("frozenB"), b.eval("Object.freeze({ x: 1 })"));
+        global.set(JSPropertyKey.fromString("nonExtensibleB"), b.eval("Object.preventExtensions({ y: 1 })"));
+        global.set(JSPropertyKey.fromString("frozenArrayB"), b.eval("Object.freeze([1, 2])"));
+        global.set(JSPropertyKey.fromString("getterB"), b.eval("({ get g() { return 1; } })"));
+        global.set(JSPropertyKey.fromString("sealedB"), b.eval("Object.seal({ s: 1 })"));
+        global.set(JSPropertyKey.fromString("namespaceB"), new JSImportNamespaceObject(b));
         return new JSContext[]{a, b};
     }
 
     @Test
     public void testAnErrorFromAnotherRealmsObjectBelongsToTheRunningRealm() {
         JSContext a = realms()[0];
-        a.getGlobalObject().set(PropertyKey.fromString("arrB"), a.getRuntime().createContext().eval("[1, 2]"));
+        a.getGlobalObject().set(JSPropertyKey.fromString("arrB"), a.getRuntime().createContext().eval("[1, 2]"));
         for (String code : new String[]{"arrB.length = -1", "'use strict'; arrB.length = 1.5"}) {
             assertThat(
                     a.eval("""
@@ -82,12 +82,12 @@ public class CrossRealmStrictWriteTest extends BaseTest {
         JSContext a = realms[0];
         JSContext b = realms[1];
         JSObject global = a.getGlobalObject();
-        global.set(PropertyKey.fromString("strictCallerB"), b.eval("(function (cb) { 'use strict'; return cb(); })"));
-        global.set(PropertyKey.fromString("sloppyCallerB"), b.eval("(function (cb) { return cb(); })"));
-        global.set(PropertyKey.fromString("strictWriterB"),
+        global.set(JSPropertyKey.fromString("strictCallerB"), b.eval("(function (cb) { 'use strict'; return cb(); })"));
+        global.set(JSPropertyKey.fromString("sloppyCallerB"), b.eval("(function (cb) { return cb(); })"));
+        global.set(JSPropertyKey.fromString("strictWriterB"),
                 b.eval("""
                         (function (o) { 'use strict'; try { o.x = 2; return 'no throw'; } catch (e) { return 'threw ' + e.name; } })"""));
-        global.set(PropertyKey.fromString("sloppyWriterB"), b.eval("""
+        global.set(JSPropertyKey.fromString("sloppyWriterB"), b.eval("""
                 (function (o) { try { o.x = 2; return 'no throw'; } catch (e) { return 'threw ' + e.name; } })"""));
         Map<String, String> cases = new LinkedHashMap<>();
         cases.put(

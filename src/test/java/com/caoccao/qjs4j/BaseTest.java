@@ -17,25 +17,19 @@
 package com.caoccao.qjs4j;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSNativeCallback;
-import com.caoccao.qjs4j.core.module.JSFileSystemModuleLoader;
-import com.caoccao.qjs4j.core.promise.IJSPromiseRejectCallback;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 import com.caoccao.qjs4j.exceptions.JSException;
-
-import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import com.caoccao.qjs4j.exceptions.JSTerminationException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public abstract class BaseTest {
     protected JSContext context;

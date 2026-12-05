@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.vm;
 
-import com.caoccao.qjs4j.core.JSStackValue;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 
 /** Fixed-width operand-stack permutations. Each instruction supplies constant offsets for its slot moves. */
 final class StackOpcodes {

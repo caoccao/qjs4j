@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSInt32Array;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.buffer.JSInt32Array;
 
 public final class Int32ArrayConstructor {
     private Int32ArrayConstructor() {

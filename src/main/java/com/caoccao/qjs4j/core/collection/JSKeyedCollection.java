@@ -17,13 +17,12 @@
 package com.caoccao.qjs4j.core.collection;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
 
 /** Ordered strong collections visit live entries, including insertions made by a callback. */
-public abstract sealed class JSKeyedCollection extends JSObject permits JSMap, JSSet {
-    final OrderedHashTable<JSValue> data = new OrderedHashTable<>();
+public abstract class JSKeyedCollection extends JSObject {
+    protected final OrderedHashTable<JSValue> data = new OrderedHashTable<>();
 
-    JSKeyedCollection(JSContext context) {
+    protected JSKeyedCollection(JSContext context) {
         super(context);
     }
 

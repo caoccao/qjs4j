@@ -17,9 +17,9 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
-import com.caoccao.qjs4j.core.JSCatchOffset;
-import com.caoccao.qjs4j.core.JSStackValue;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.value.JSCatchOffset;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;

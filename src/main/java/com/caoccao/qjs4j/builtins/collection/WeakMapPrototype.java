@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSWeakMap;
-import com.caoccao.qjs4j.core.function.JSFunction;
 
 /**
  * Implementation of WeakMap.prototype methods. Based on ES2020 WeakMap specification.

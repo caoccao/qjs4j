@@ -17,12 +17,11 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
 import com.caoccao.qjs4j.core.iterator.JSForInEnumerator;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.value.JSCatchOffset;
+import com.caoccao.qjs4j.core.value.JSInternalValue;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
@@ -266,7 +265,7 @@ final class IteratorOpcodes {
             }
 
             // Get the done property
-            JSValue doneValue = resultObj.get(PropertyKey.DONE);
+            JSValue doneValue = resultObj.get(JSPropertyKey.DONE);
             if (captureForOfStepException(frame, preservedMarkers, preservedMarkerCount, depth, nextPc)) {
                 return;
             }
@@ -275,7 +274,7 @@ final class IteratorOpcodes {
                 // The record's [[Done]]: later steps answer done without calling next, and no close calls return().
                 operandStack.stack[stackTop - 1] = ITERATOR_DONE;
             } else {
-                value = resultObj.get(PropertyKey.VALUE);
+                value = resultObj.get(JSPropertyKey.VALUE);
                 if (captureForOfStepException(frame, preservedMarkers, preservedMarkerCount, depth, nextPc)) {
                     return;
                 }
@@ -322,8 +321,8 @@ final class IteratorOpcodes {
 
         String methodName = (flags & 1) != 0 ? "throw" : "return";
         JSValue methodValue = (flags & 1) != 0
-                ? iteratorObject.get(PropertyKey.THROW)
-                : iteratorObject.get(PropertyKey.RETURN);
+                ? iteratorObject.get(JSPropertyKey.THROW)
+                : iteratorObject.get(JSPropertyKey.RETURN);
         if (frame.capturePendingException()) {
             return;
         }
@@ -407,8 +406,8 @@ final class IteratorOpcodes {
             return;
         }
 
-        JSValue doneValue = iteratorResultObject.get(PropertyKey.DONE);
-        JSValue value = iteratorResultObject.get(PropertyKey.VALUE);
+        JSValue doneValue = iteratorResultObject.get(JSPropertyKey.DONE);
+        JSValue value = iteratorResultObject.get(JSPropertyKey.VALUE);
         if (value == null) {
             value = JSUndefined.INSTANCE;
         }
@@ -481,13 +480,13 @@ final class IteratorOpcodes {
             return;
         }
 
-        JSValue method = async ? object.get(PropertyKey.SYMBOL_ASYNC_ITERATOR) : JSUndefined.INSTANCE;
+        JSValue method = async ? object.get(JSPropertyKey.SYMBOL_ASYNC_ITERATOR) : JSUndefined.INSTANCE;
         if (async && frame.capturePendingException()) {
             return;
         }
         boolean syncMethod = method == null || method.isNullOrUndefined();
         if (syncMethod) {
-            method = object.get(PropertyKey.SYMBOL_ITERATOR);
+            method = object.get(JSPropertyKey.SYMBOL_ITERATOR);
             if (frame.capturePendingException()) {
                 return;
             }
@@ -518,7 +517,7 @@ final class IteratorOpcodes {
 
         // GetIterator reads `next` without checking it: a method that is not callable fails when it is called, with
         // V8's "number 1 is not a function".
-        JSValue next = iterator.get(PropertyKey.NEXT);
+        JSValue next = iterator.get(JSPropertyKey.NEXT);
         if (frame.capturePendingException()) {
             return;
         }

@@ -16,6 +16,9 @@
 
 package com.caoccao.qjs4j.core.property;
 
+import com.caoccao.qjs4j.core.JSPropertyDescriptor;
+import com.caoccao.qjs4j.core.JSPropertyKey;
+
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,7 +60,7 @@ public final class JSShape {
     /** A writable, enumerable and configurable data property: what assignment and object literals create. */
     public static final int DEFAULT_DATA = JSShape.WRITABLE | JSShape.ENUMERABLE | JSShape.CONFIGURABLE;
     private static final int[] EMPTY_FLAGS = new int[0];
-    private static final PropertyKey[] EMPTY_KEYS = new PropertyKey[0];
+    private static final JSPropertyKey[] EMPTY_KEYS = new JSPropertyKey[0];
     /** The property is enumerable. */
     public static final int ENUMERABLE = 1 << 1;
     private static final int INITIAL_CAPACITY = 4;
@@ -100,7 +103,7 @@ public final class JSShape {
     private final JSShape parent;
     private int propertyCount;
     private int[] propertyFlags;
-    private PropertyKey[] propertyKeys;
+    private JSPropertyKey[] propertyKeys;
     private final boolean shared;
     /** The first transition recorded: the only one most shapes ever have. */
     private int transitionFlags;
@@ -112,7 +115,7 @@ public final class JSShape {
     private int unmappedLookups;
     private int version;
 
-    private JSShape(JSShape parent, PropertyKey[] propertyKeys, int[] propertyFlags, int propertyCount,
+    private JSShape(JSShape parent, JSPropertyKey[] propertyKeys, int[] propertyFlags, int propertyCount,
             int deletedPropCount, int arrayIndexKeyCount, boolean shared) {
         this.parent = parent;
         this.propertyKeys = propertyKeys;
@@ -136,7 +139,7 @@ public final class JSShape {
      *            the property's attribute flags
      * @return the object's new shape; the property is at offset {@code getPropertyCount() - 1}
      */
-    public JSShape addProperty(PropertyKey key, int flags) {
+    public JSShape addProperty(JSPropertyKey key, int flags) {
         if (!shared) {
             appendInPlace(key, flags);
             return this;
@@ -164,7 +167,7 @@ public final class JSShape {
             return owned;
         }
         JSShape child = new JSShape(this, EMPTY_KEYS, EMPTY_FLAGS, 0, 0, arrayIndexKeyCount, true);
-        child.propertyKeys = new PropertyKey[propertyCount + 1];
+        child.propertyKeys = new JSPropertyKey[propertyCount + 1];
         child.propertyFlags = new int[propertyCount + 1];
         System.arraycopy(propertyKeys, 0, child.propertyKeys, 0, propertyCount);
         System.arraycopy(propertyFlags, 0, child.propertyFlags, 0, propertyCount);
@@ -177,7 +180,7 @@ public final class JSShape {
         return child;
     }
 
-    private void appendInPlace(PropertyKey key, int flags) {
+    private void appendInPlace(JSPropertyKey key, int flags) {
         ensureCapacity(propertyCount + 1);
         appendSlot(key, flags);
         if (offsetByKey != null) {
@@ -186,7 +189,7 @@ public final class JSShape {
         onMutated();
     }
 
-    private void appendSlot(PropertyKey key, int flags) {
+    private void appendSlot(JSPropertyKey key, int flags) {
         propertyKeys[propertyCount] = key;
         propertyFlags[propertyCount] = flags;
         if (key.toArrayIndex() >= 0) {
@@ -233,7 +236,7 @@ public final class JSShape {
             return;
         }
         int keptPropertyCount = propertyCount - deletedPropCount;
-        PropertyKey[] compactedKeys = new PropertyKey[keptPropertyCount];
+        JSPropertyKey[] compactedKeys = new JSPropertyKey[keptPropertyCount];
         int[] compactedFlags = new int[keptPropertyCount];
         int newOffset = 0;
         for (int i = 0; i < propertyCount; i++) {
@@ -260,7 +263,7 @@ public final class JSShape {
         while (newCapacity < requiredCapacity) {
             newCapacity <<= 1;
         }
-        PropertyKey[] newKeys = new PropertyKey[newCapacity];
+        JSPropertyKey[] newKeys = new JSPropertyKey[newCapacity];
         int[] newFlags = new int[newCapacity];
         System.arraycopy(propertyKeys, 0, newKeys, 0, propertyCount);
         System.arraycopy(propertyFlags, 0, newFlags, 0, propertyCount);
@@ -296,7 +299,7 @@ public final class JSShape {
     /**
      * Get the property key at a specific offset. Returns null if offset is invalid or property is deleted.
      */
-    public PropertyKey getPropertyKeyAt(int offset) {
+    public JSPropertyKey getPropertyKeyAt(int offset) {
         if (offset < 0 || offset >= propertyCount) {
             return null;
         }
@@ -306,14 +309,14 @@ public final class JSShape {
     /**
      * Get all property keys in this shape (excluding deleted).
      */
-    public PropertyKey[] getPropertyKeys() {
-        List<PropertyKey> result = new ArrayList<>(propertyCount - deletedPropCount);
+    public JSPropertyKey[] getPropertyKeys() {
+        List<JSPropertyKey> result = new ArrayList<>(propertyCount - deletedPropCount);
         for (int i = 0; i < propertyCount; i++) {
             if (propertyKeys[i] != null) {
                 result.add(propertyKeys[i]);
             }
         }
-        return result.toArray(new PropertyKey[0]);
+        return result.toArray(new JSPropertyKey[0]);
     }
 
     /**
@@ -321,7 +324,7 @@ public final class JSShape {
      * more than {@link #OFFSET_MAP_THRESHOLD} properties answers from its offset map once it has been looked up often
      * enough to build one.
      */
-    public int getPropertyOffset(PropertyKey key) {
+    public int getPropertyOffset(JSPropertyKey key) {
         if (key == null) {
             return -1;
         }
@@ -350,7 +353,7 @@ public final class JSShape {
         } else {
             offset = -1;
             for (int i = 0; i < propertyCount; i++) {
-                PropertyKey propertyKey = propertyKeys[i];
+                JSPropertyKey propertyKey = propertyKeys[i];
                 if (propertyKey == null) {
                     continue;
                 }
@@ -388,7 +391,7 @@ public final class JSShape {
     /**
      * Check if this shape has a property (not deleted).
      */
-    public boolean hasProperty(PropertyKey key) {
+    public boolean hasProperty(JSPropertyKey key) {
         return getPropertyOffset(key) >= 0;
     }
 
@@ -437,7 +440,7 @@ public final class JSShape {
      */
     public JSShape removeProperty(int offset) {
         JSShape owned = shared ? toOwned() : this;
-        PropertyKey key = owned.propertyKeys[offset];
+        JSPropertyKey key = owned.propertyKeys[offset];
         if (key.toArrayIndex() >= 0) {
             owned.arrayIndexKeyCount--;
         }
@@ -466,7 +469,7 @@ public final class JSShape {
      */
     JSShape toOwned() {
         int capacity = Math.max(propertyCount, INITIAL_CAPACITY);
-        PropertyKey[] keys = new PropertyKey[capacity];
+        JSPropertyKey[] keys = new JSPropertyKey[capacity];
         int[] flags = new int[capacity];
         System.arraycopy(propertyKeys, 0, keys, 0, propertyCount);
         System.arraycopy(propertyFlags, 0, flags, 0, propertyCount);
@@ -511,7 +514,7 @@ public final class JSShape {
      *            the descriptor
      * @return the flags
      */
-    public static int flagsOf(PropertyDescriptor descriptor) {
+    public static int flagsOf(JSPropertyDescriptor descriptor) {
         int flags = 0;
         if (descriptor.isAccessorDescriptor()) {
             flags |= ACCESSOR;

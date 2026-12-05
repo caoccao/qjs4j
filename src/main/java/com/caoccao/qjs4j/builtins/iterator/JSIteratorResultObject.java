@@ -17,14 +17,14 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+
 import java.util.List;
 
 /** Iterator helper result with inline value and done properties until its first mutation. */
 final class JSIteratorResultObject extends JSObject {
-    private static final List<PropertyKey> ITERATOR_RESULT_KEY_LIST = List.of(PropertyKey.VALUE, PropertyKey.DONE);
-    private static final PropertyKey[] ITERATOR_RESULT_KEYS = {PropertyKey.VALUE, PropertyKey.DONE};
+    private static final List<JSPropertyKey> ITERATOR_RESULT_KEY_LIST = List.of(JSPropertyKey.VALUE,
+            JSPropertyKey.DONE);
+    private static final JSPropertyKey[] ITERATOR_RESULT_KEYS = {JSPropertyKey.VALUE, JSPropertyKey.DONE};
     private JSValue doneValue;
     private boolean pristine;
     private JSValue valueValue;
@@ -37,13 +37,13 @@ final class JSIteratorResultObject extends JSObject {
     }
 
     @Override
-    public boolean defineProperty(PropertyKey key, PropertyDescriptor descriptor) {
+    public boolean defineProperty(JSPropertyKey key, JSPropertyDescriptor descriptor) {
         materialize();
         return super.defineProperty(key, descriptor);
     }
 
     @Override
-    public boolean delete(PropertyKey key, boolean throwOnFailure) {
+    public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
         materialize();
         return super.delete(key, throwOnFailure);
     }
@@ -55,7 +55,7 @@ final class JSIteratorResultObject extends JSObject {
     }
 
     @Override
-    public PropertyKey[] enumerableKeys() {
+    public JSPropertyKey[] enumerableKeys() {
         if (pristine) {
             return ITERATOR_RESULT_KEYS.clone();
         }
@@ -63,28 +63,28 @@ final class JSIteratorResultObject extends JSObject {
     }
 
     @Override
-    public JSValue get(PropertyKey key) {
+    public JSValue get(JSPropertyKey key) {
         JSValue value = pristineValue(key);
         return value != null ? value : super.get(key);
     }
 
     @Override
-    public JSValue get(PropertyKey key, JSValue receiver) {
+    public JSValue get(JSPropertyKey key, JSValue receiver) {
         JSValue value = pristineValue(key);
         return value != null ? value : super.get(key, receiver);
     }
 
     @Override
-    protected PropertyDescriptor getOwnPropertyDescriptorRaw(PropertyKey key) {
+    protected JSPropertyDescriptor getOwnPropertyDescriptorRaw(JSPropertyKey key) {
         if (pristine) {
             JSValue value = pristineValue(key);
-            return value == null ? null : PropertyDescriptor.defaultData(value);
+            return value == null ? null : JSPropertyDescriptor.defaultData(value);
         }
         return super.getOwnPropertyDescriptorRaw(key);
     }
 
     @Override
-    public List<PropertyKey> getOwnPropertyKeys() {
+    public List<JSPropertyKey> getOwnPropertyKeys() {
         if (pristine) {
             return ITERATOR_RESULT_KEY_LIST;
         }
@@ -92,8 +92,8 @@ final class JSIteratorResultObject extends JSObject {
     }
 
     @Override
-    public boolean hasOwnProperty(PropertyKey key) {
-        if (pristine && (PropertyKey.VALUE.equals(key) || PropertyKey.DONE.equals(key))) {
+    public boolean hasOwnProperty(JSPropertyKey key) {
+        if (pristine && (JSPropertyKey.VALUE.equals(key) || JSPropertyKey.DONE.equals(key))) {
             return true;
         }
         return super.hasOwnProperty(key);
@@ -111,8 +111,8 @@ final class JSIteratorResultObject extends JSObject {
         if (!pristine) {
             return;
         }
-        initProperties(ITERATOR_RESULT_KEYS.clone(), new PropertyDescriptor[]{
-                PropertyDescriptor.defaultData(valueValue), PropertyDescriptor.defaultData(doneValue)},
+        initProperties(ITERATOR_RESULT_KEYS.clone(), new JSPropertyDescriptor[]{
+                JSPropertyDescriptor.defaultData(valueValue), JSPropertyDescriptor.defaultData(doneValue)},
                 new JSValue[]{valueValue, doneValue});
         pristine = false;
         valueValue = JSUndefined.INSTANCE;
@@ -120,19 +120,19 @@ final class JSIteratorResultObject extends JSObject {
     }
 
     @Override
-    public PropertyKey[] ownPropertyKeys() {
+    public JSPropertyKey[] ownPropertyKeys() {
         if (pristine) {
             return ITERATOR_RESULT_KEYS.clone();
         }
         return super.ownPropertyKeys();
     }
 
-    private JSValue pristineValue(PropertyKey key) {
+    private JSValue pristineValue(JSPropertyKey key) {
         if (pristine) {
-            if (PropertyKey.VALUE.equals(key)) {
+            if (JSPropertyKey.VALUE.equals(key)) {
                 return valueValue;
             }
-            if (PropertyKey.DONE.equals(key)) {
+            if (JSPropertyKey.DONE.equals(key)) {
                 return doneValue;
             }
         }
@@ -146,7 +146,7 @@ final class JSIteratorResultObject extends JSObject {
     }
 
     @Override
-    public void set(PropertyKey key, JSValue value) {
+    public void set(JSPropertyKey key, JSValue value) {
         materialize();
         super.set(key, value);
     }

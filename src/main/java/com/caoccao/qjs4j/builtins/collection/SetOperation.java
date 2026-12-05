@@ -17,10 +17,7 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSSet;
-import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /** Set composition methods, including observable access to the other set-like object's methods. */
 enum SetOperation {
@@ -184,7 +181,7 @@ enum SetOperation {
         return iteratorRecord;
     }
 
-    private static JSValue getMethod(JSContext context, JSObject object, PropertyKey key) {
+    private static JSValue getMethod(JSContext context, JSObject object, JSPropertyKey key) {
         JSValue method = object != null ? object.get(key) : JSUndefined.INSTANCE;
         if (context.hasPendingException()) {
             return null;
@@ -206,7 +203,7 @@ enum SetOperation {
         if (value instanceof JSSet set) {
             size = set.size();
         } else {
-            JSValue sizeValue = object != null ? object.get(PropertyKey.SIZE) : JSUndefined.INSTANCE;
+            JSValue sizeValue = object != null ? object.get(JSPropertyKey.SIZE) : JSUndefined.INSTANCE;
             if (context.hasPendingException()) {
                 return null;
             }
@@ -227,11 +224,11 @@ enum SetOperation {
             }
         }
 
-        JSValue hasValue = getMethod(context, object, PropertyKey.HAS);
+        JSValue hasValue = getMethod(context, object, JSPropertyKey.HAS);
         if (hasValue == null) {
             return null;
         }
-        JSValue keysValue = getMethod(context, object, PropertyKey.KEYS);
+        JSValue keysValue = getMethod(context, object, JSPropertyKey.KEYS);
         if (keysValue == null) {
             return null;
         }

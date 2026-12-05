@@ -20,16 +20,9 @@ import com.caoccao.qjs4j.builtins.number.BigIntConstructor;
 import com.caoccao.qjs4j.builtins.object.SymbolConstructor;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSBoundFunction;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.*;
 
 /** Function, constructor and direct eval calls, including tail-call frame replacement. */

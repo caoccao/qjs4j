@@ -17,7 +17,7 @@
 package com.caoccao.qjs4j.builtins.temporal.duration;
 
 import com.caoccao.qjs4j.BaseTest;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

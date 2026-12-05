@@ -17,10 +17,7 @@
 package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /** Consumes an iterable for Object.fromEntries and Object.groupBy. */
 final class ObjectEntries {
@@ -38,20 +35,20 @@ final class ObjectEntries {
             return false;
         }
         try {
-            JSValue keyValue = entry.get(PropertyKey.ZERO);
+            JSValue keyValue = entry.get(JSPropertyKey.ZERO);
             if (context.hasPendingException()) {
                 return false;
             }
-            JSValue entryValue = entry.get(PropertyKey.ONE);
+            JSValue entryValue = entry.get(JSPropertyKey.ONE);
             if (context.hasPendingException()) {
                 return false;
             }
-            PropertyKey key = PropertyKey.fromValue(context, keyValue);
+            JSPropertyKey key = JSPropertyKey.fromValue(context, keyValue);
             if (context.hasPendingException()) {
                 return false;
             }
             // CreateDataPropertyOrThrow, not Set
-            result.defineProperty(key, PropertyDescriptor.defaultData(entryValue));
+            result.defineProperty(key, JSPropertyDescriptor.defaultData(entryValue));
             return true;
         } catch (RuntimeException exception) {
             // A script error that left a bytecode getter or toString as a Java exception; an engine defect is rethrown.
@@ -67,13 +64,13 @@ final class ObjectEntries {
      */
     private static boolean addToGroup(JSContext context, JSObject result, JSValue callback, JSValue element,
             long index) {
-        PropertyKey key;
+        JSPropertyKey key;
         try {
             JSValue keyValue = JSCall.call(context, callback, JSUndefined.INSTANCE, element, JSNumber.of(index));
             if (context.hasPendingException()) {
                 return false;
             }
-            key = PropertyKey.fromValue(context, keyValue);
+            key = JSPropertyKey.fromValue(context, keyValue);
             if (context.hasPendingException()) {
                 return false;
             }

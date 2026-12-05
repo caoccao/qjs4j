@@ -18,8 +18,8 @@ package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSShadowRealm;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.realm.JSShadowRealm;
 
 /**
  * ShadowRealm constructor. ShadowRealm is not implemented by QuickJS, so this follows the ECMAScript proposal behavior

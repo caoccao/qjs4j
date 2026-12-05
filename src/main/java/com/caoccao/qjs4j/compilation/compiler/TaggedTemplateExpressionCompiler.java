@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.vm.Opcode;
 
 import java.util.List;
@@ -91,20 +89,21 @@ final class TaggedTemplateExpressionCompiler {
         for (int i = 0; i < segmentCount; i++) {
             JSString rawValue = new JSString(rawQuasis.get(i));
             rawArray.set(i, rawValue);
-            rawArray.defineProperty(PropertyKey.fromIndex(i),
-                    PropertyDescriptor.dataDescriptor(rawValue, PropertyDescriptor.DataState.Enumerable));
+            rawArray.defineProperty(JSPropertyKey.fromIndex(i),
+                    JSPropertyDescriptor.dataDescriptor(rawValue, JSPropertyDescriptor.DataState.Enumerable));
 
             String cookedQuasi = cookedQuasis.get(i);
             JSValue cookedValue = cookedQuasi == null ? JSUndefined.INSTANCE : new JSString(cookedQuasi);
             templateObject.set(i, cookedValue);
-            templateObject.defineProperty(PropertyKey.fromIndex(i),
-                    PropertyDescriptor.dataDescriptor(cookedValue, PropertyDescriptor.DataState.Enumerable));
+            templateObject.defineProperty(JSPropertyKey.fromIndex(i),
+                    JSPropertyDescriptor.dataDescriptor(cookedValue, JSPropertyDescriptor.DataState.Enumerable));
         }
 
         // QuickJS/spec attributes for template objects.
-        rawArray.defineProperty(PropertyKey.LENGTH, JSNumber.of(segmentCount), PropertyDescriptor.DataState.None);
-        templateObject.defineProperty(PropertyKey.LENGTH, JSNumber.of(segmentCount), PropertyDescriptor.DataState.None);
-        templateObject.defineProperty(PropertyKey.fromString("raw"), rawArray, PropertyDescriptor.DataState.None);
+        rawArray.defineProperty(JSPropertyKey.LENGTH, JSNumber.of(segmentCount), JSPropertyDescriptor.DataState.None);
+        templateObject.defineProperty(JSPropertyKey.LENGTH, JSNumber.of(segmentCount),
+                JSPropertyDescriptor.DataState.None);
+        templateObject.defineProperty(JSPropertyKey.fromString("raw"), rawArray, JSPropertyDescriptor.DataState.None);
 
         rawArray.freeze();
         templateObject.freeze();

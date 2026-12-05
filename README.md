@@ -158,7 +158,7 @@ view `VarHandle`s, which `Atomics` depends on.
 
 qjs4j is organized into modular packages:
 
-- **core** contains the value hierarchy, runtime, context, and realm state. Its subpackages include `function` for callable values and Java callbacks, `property` for keys, descriptors and shapes, `boxed` for primitive wrapper objects, and `interop` for conversion to Java collections. Runtime features such as proxies, microtasks, internationalization and Temporal also have their own packages.
+- **core** contains the public Java API for runtimes, contexts, JavaScript values, native functions and property descriptors. Its subpackages group engine features such as module loading, script evaluation and global built-in initialization.
 - **vm**: Virtual machine with bytecode execution and stack management
 - **builtins** groups JavaScript constructors, prototypes, and their shared operations by family. For example, `builtins.array` contains the array and typed array operations, and `builtins.iterator` contains iterators and generators.
 - **compiler**: Parser, lexer, bytecode compiler, and AST

@@ -18,15 +18,15 @@ package com.caoccao.qjs4j.core.proxy;
 
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyDescriptor;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 
 /** Restrictions shared by the defineProperty and getOwnPropertyDescriptor proxy traps. */
-final class ProxyDescriptorInvariants {
+public final class ProxyDescriptorInvariants {
     private ProxyDescriptorInvariants() {
     }
 
-    private static boolean addsRestriction(PropertyDescriptor descriptor, PropertyDescriptor current) {
+    private static boolean addsRestriction(JSPropertyDescriptor descriptor, JSPropertyDescriptor current) {
         if (current.isConfigurable()) {
             return setsNonConfigurable(descriptor);
         }
@@ -35,8 +35,8 @@ final class ProxyDescriptorInvariants {
     }
 
     /** A successful delete and a failed has trap both report that an own property is absent. */
-    static boolean canHideProperty(JSContext context, JSObject target, PropertyKey key, boolean deleting) {
-        PropertyDescriptor descriptor = target.getOwnPropertyDescriptor(key);
+    public static boolean canHideProperty(JSContext context, JSObject target, JSPropertyKey key, boolean deleting) {
+        JSPropertyDescriptor descriptor = target.getOwnPropertyDescriptor(key);
         if (descriptor == null) {
             return true;
         }
@@ -57,14 +57,14 @@ final class ProxyDescriptorInvariants {
         return false;
     }
 
-    static boolean canReport(PropertyDescriptor descriptor, PropertyDescriptor current, boolean extensible) {
+    public static boolean canReport(JSPropertyDescriptor descriptor, JSPropertyDescriptor current, boolean extensible) {
         if (current == null) {
             return extensible && !setsNonConfigurable(descriptor);
         }
         return compatible(descriptor, current) && !addsRestriction(descriptor, current);
     }
 
-    private static boolean compatible(PropertyDescriptor descriptor, PropertyDescriptor current) {
+    private static boolean compatible(JSPropertyDescriptor descriptor, JSPropertyDescriptor current) {
         if (current.isConfigurable()) {
             return true;
         }
@@ -87,12 +87,12 @@ final class ProxyDescriptorInvariants {
                 && (!descriptor.hasValue() || JSObject.sameValue(descriptor.getValue(), current.getValue())));
     }
 
-    private static boolean setsNonConfigurable(PropertyDescriptor descriptor) {
+    private static boolean setsNonConfigurable(JSPropertyDescriptor descriptor) {
         return descriptor.hasConfigurable() && !descriptor.isConfigurable();
     }
 
-    static boolean validateDefinition(JSContext context, PropertyKey key, PropertyDescriptor descriptor,
-            PropertyDescriptor current, boolean extensible) {
+    public static boolean validateDefinition(JSContext context, JSPropertyKey key, JSPropertyDescriptor descriptor,
+            JSPropertyDescriptor current, boolean extensible) {
         if (current == null) {
             if (extensible && !setsNonConfigurable(descriptor)) {
                 return true;

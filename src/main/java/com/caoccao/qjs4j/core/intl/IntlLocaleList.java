@@ -17,11 +17,11 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-
 import com.caoccao.qjs4j.exceptions.JSException;
+
 import java.util.*;
 import java.util.stream.Collectors;
+
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.*;
 
 /** Canonicalization, resolution and supported-locale matching for Intl constructors. */
@@ -67,7 +67,7 @@ final class IntlLocaleList {
             }
         }
         // Step 5: Let len be ToLength(Get(O, "length"))
-        JSValue lengthValue = localeObject.get(PropertyKey.LENGTH);
+        JSValue lengthValue = localeObject.get(JSPropertyKey.LENGTH);
         if (context.hasPendingException()) {
             return localeTags;
         }
@@ -87,7 +87,7 @@ final class IntlLocaleList {
         }
         // Step 6: Iterate from 0 to len
         for (long i = 0; i < length; i++) {
-            PropertyKey pk = PropertyKey.fromString(String.valueOf(i));
+            JSPropertyKey pk = JSPropertyKey.fromString(String.valueOf(i));
             // Step 7b: Let kPresent be HasProperty(O, Pk)
             boolean kPresent;
             try {

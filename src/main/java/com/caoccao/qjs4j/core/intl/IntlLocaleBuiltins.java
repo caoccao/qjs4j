@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.*;
 import java.util.function.Function;
@@ -490,7 +489,7 @@ final class IntlLocaleBuiltins {
                 || "ps".equals(lang) || "sd".equals(lang) || "ckb".equals(lang)) {
             direction = "rtl";
         }
-        result.createDataProperty(PropertyKey.DIRECTION, new JSString(direction));
+        result.createDataProperty(JSPropertyKey.DIRECTION, new JSString(direction));
         return result;
     }
 
@@ -521,13 +520,13 @@ final class IntlLocaleBuiltins {
         if (firstDay < 1) {
             firstDay = getLocaleDefaultFirstDay(intlLocale.getLocale());
         }
-        result.createDataProperty(PropertyKey.FIRST_DAY, JSNumber.of(firstDay));
+        result.createDataProperty(JSPropertyKey.FIRST_DAY, JSNumber.of(firstDay));
 
         // Weekend days: default Sat-Sun (6, 7) for most locales
         JSArray weekend = context.createJSArray();
         weekend.push(JSNumber.of(6));
         weekend.push(JSNumber.of(7));
-        result.createDataProperty(PropertyKey.WEEKEND, weekend);
+        result.createDataProperty(JSPropertyKey.WEEKEND, weekend);
 
         return result;
     }

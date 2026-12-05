@@ -1,0 +1,95 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.core;
+
+import com.caoccao.qjs4j.compilation.ast.SourceLocation;
+import com.caoccao.qjs4j.exceptions.JSErrorType;
+
+/**
+ * Represents a JavaScript SuppressedError object. SuppressedError is used when an error is suppressed in favor of
+ * another error, typically in cleanup/dispose operations.
+ */
+public final class JSSuppressedError extends JSError {
+
+    public static final String NAME = "SuppressedError";
+
+    /**
+     * Create a SuppressedError with a message.
+     */
+    public JSSuppressedError(JSContext context, String message) {
+        this(context, message, null);
+    }
+
+    public JSSuppressedError(JSContext context, String message, SourceLocation sourceLocation) {
+        super(context, NAME, message, sourceLocation);
+    }
+
+    /**
+     * Get the main error.
+     */
+    public JSValue getError() {
+        return get(JSPropertyKey.ERROR);
+    }
+
+    /**
+     * Get the suppressed error.
+     */
+    public JSValue getSuppressed() {
+        return get(JSPropertyKey.SUPPRESSED);
+    }
+
+    public static JSValue create(JSContext context, JSValue... args) {
+        // SuppressedError(error, suppressed, message)
+        // Step 3: If message is not undefined, convert to string and create "message" property
+        String messageStr = readMessage(context, args, 2);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+
+        // Create the error object without message (we'll add it manually in the right order)
+        JSSuppressedError jsSuppressedError = context.createJSSuppressedError("");
+
+        // Per spec: property creation order is message, error, suppressed
+        // Step 3b: CreateNonEnumerableDataPropertyOrThrow(O, "message", messageString)
+        if (messageStr != null) {
+            jsSuppressedError.defineProperty(JSPropertyKey.MESSAGE, new JSString(messageStr),
+                    JSPropertyDescriptor.DataState.ConfigurableWritable);
+        }
+
+        // Step 4: CreateNonEnumerableDataPropertyOrThrow(O, "error", error)
+        JSValue error = JSValue.argumentOrUndefined(args, 0);
+        jsSuppressedError.defineProperty(JSPropertyKey.ERROR, error,
+                JSPropertyDescriptor.DataState.ConfigurableWritable);
+
+        // Step 5: CreateNonEnumerableDataPropertyOrThrow(O, "suppressed", suppressed)
+        JSValue suppressed = JSValue.argumentOrUndefined(args, 1);
+        jsSuppressedError.defineProperty(JSPropertyKey.SUPPRESSED, suppressed,
+                JSPropertyDescriptor.DataState.ConfigurableWritable);
+
+        // InstallErrorCause(O, options)
+        if (args.length > 3 && !JSError.installErrorCause(context, jsSuppressedError, args[3])) {
+            return JSUndefined.INSTANCE;
+        }
+
+        JSError.captureStackTraceBelowNewTarget(context, jsSuppressedError);
+        return jsSuppressedError;
+    }
+
+    public static JSObject createPrototype(JSContext context, JSValue... args) {
+        return JSErrorType.SuppressedError.createPrototype(context);
+    }
+}

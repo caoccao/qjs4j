@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.iterator.JSGenerator;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

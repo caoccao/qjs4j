@@ -17,10 +17,7 @@
 package com.caoccao.qjs4j.exceptions;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.*;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
-import com.caoccao.qjs4j.core.function.JSNativeCallback;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
 
 public enum JSErrorType implements JSNativeCallback {
     AggregateError(JSConstructorType.AGGREGATE_ERROR, 2),

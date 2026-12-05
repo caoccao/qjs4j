@@ -17,10 +17,10 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseTest;
+import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 public class InternalEngineFailureTest extends BaseTest {
     private void installFailingHostFunction() {
-        context.getGlobalObject().set(PropertyKey.fromString("hostBug"),
+        context.getGlobalObject().set(JSPropertyKey.fromString("hostBug"),
                 new JSNativeFunction(context, "hostBug", 0, (callContext, thisArg, args) -> {
                     throw new NullPointerException("host defect");
                 }));
@@ -166,7 +166,7 @@ public class InternalEngineFailureTest extends BaseTest {
                 "try { Object.groupBy([1], hostError) } catch (e) { e.message }",
                 "try { Iterator.from([1]).take({ valueOf: hostError }) } catch (e) { e.message }"}) {
             resetContext();
-            context.getGlobalObject().set(PropertyKey.fromString("hostError"),
+            context.getGlobalObject().set(JSPropertyKey.fromString("hostError"),
                     new JSNativeFunction(context, "hostError", 0, (callContext, thisArg, args) -> {
                         throw new JSException(callContext.throwTypeError("host error"));
                     }));

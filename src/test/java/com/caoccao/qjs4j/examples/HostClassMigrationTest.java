@@ -17,9 +17,6 @@
 package com.caoccao.qjs4j.examples;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The migration the 0.2.0 release notes give for the removed {@code JSClassBuilder} and atom APIs, compiled and run: a
- * host class is a native constructor function with a prototype object, and a property name is a {@link PropertyKey}
+ * host class is a native constructor function with a prototype object, and a property name is a {@link JSPropertyKey}
  * made from its string. The calls are ones 0.1.1 has too, so an embedder can migrate before upgrading.
  */
 public class HostClassMigrationTest {
@@ -45,12 +42,12 @@ public class HostClassMigrationTest {
                 double size = JSTypeConversions.toNumber(ctx, ((JSObject) thisArg).get("size")).value();
                 return JSNumber.of(size * size);
             }));
-            prototype.defineProperty(PropertyKey.CONSTRUCTOR, widget,
-                    PropertyDescriptor.DataState.ConfigurableWritable);
-            widget.defineProperty(PropertyKey.PROTOTYPE, prototype, PropertyDescriptor.DataState.None);
+            prototype.defineProperty(JSPropertyKey.CONSTRUCTOR, widget,
+                    JSPropertyDescriptor.DataState.ConfigurableWritable);
+            widget.defineProperty(JSPropertyKey.PROTOTYPE, prototype, JSPropertyDescriptor.DataState.None);
             widget.set("unit", new JSNativeFunction(context, "unit", 0, (ctx, thisArg, args) -> JSReflectObject
                     .construct(ctx, JSUndefined.INSTANCE, new JSValue[]{widget, ctx.createJSArray(JSNumber.of(1))})));
-            context.getGlobalObject().set(PropertyKey.fromString("Widget"), widget);
+            context.getGlobalObject().set(JSPropertyKey.fromString("Widget"), widget);
 
             assertThat(context.eval("""
                     var w = new Widget(3);
@@ -63,11 +60,12 @@ public class HostClassMigrationTest {
     @Test
     public void testPropertyKeysReplaceAtoms() {
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
-            // A name is a PropertyKey made from its string, and a string value is a JSString: neither carries an index.
+            // A name is a JSPropertyKey made from its string, and a string value is a JSString: neither carries an
+            // index.
             JSObject object = context.createJSObject();
-            object.set(PropertyKey.fromString("name"), new JSString("qjs4j"));
-            assertThat(object.get(PropertyKey.fromString("name"))).isEqualTo(new JSString("qjs4j"));
-            assertThat(PropertyKey.fromString("name")).isEqualTo(PropertyKey.fromString("name"));
+            object.set(JSPropertyKey.fromString("name"), new JSString("qjs4j"));
+            assertThat(object.get(JSPropertyKey.fromString("name"))).isEqualTo(new JSString("qjs4j"));
+            assertThat(JSPropertyKey.fromString("name")).isEqualTo(JSPropertyKey.fromString("name"));
         }
     }
 }

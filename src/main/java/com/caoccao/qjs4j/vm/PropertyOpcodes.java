@@ -17,11 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -123,7 +119,7 @@ final class PropertyOpcodes {
             frame.setErrorAsPending(createCannotReadPropertiesTypeError(vm.context, objectValue, indexValue));
         } else {
             try {
-                PropertyKey key = PropertyKey.fromValue(vm.context, indexValue);
+                JSPropertyKey key = JSPropertyKey.fromValue(vm.context, indexValue);
                 // Mapped arguments override get(key). Primitive accessors receive the unboxed receiver.
                 JSValue value = objectValue instanceof JSObject ? object.get(key) : object.get(key, objectValue);
                 if (!frame.capturePendingException()) {
@@ -137,7 +133,7 @@ final class PropertyOpcodes {
         frame.finishWithResult(op, resultIndex, result);
     }
 
-    private static JSValue getNamedProperty(StackFrame frame, JSValue value, PropertyKey key, String name,
+    private static JSValue getNamedProperty(StackFrame frame, JSValue value, JSPropertyKey key, String name,
             JSValue receiver) {
         VirtualMachine vm = frame.virtualMachine;
         // A primitive's wrapper has no own properties besides a string's length and indices, so a read starts at the
@@ -199,8 +195,8 @@ final class PropertyOpcodes {
         JSValue objectValue = (JSValue) stack[--sp];
 
         if (objectValue instanceof JSObject object) {
-            PropertyKey fieldKey = frame.bytecode.getCachedPropertyKey(fieldNameAtom);
-            boolean defineSucceeded = object.defineProperty(fieldKey, value, PropertyDescriptor.DataState.All);
+            JSPropertyKey fieldKey = frame.bytecode.getCachedPropertyKey(fieldNameAtom);
+            boolean defineSucceeded = object.defineProperty(fieldKey, value, JSPropertyDescriptor.DataState.All);
             if (!defineSucceeded) {
                 frame.raiseTypeError("Cannot redefine property: " + fieldKey.toPropertyString());
                 return;
@@ -223,7 +219,7 @@ final class PropertyOpcodes {
             frame.finishStackOpcode(op);
             return;
         }
-        PropertyKey key = PropertyKey.fromValue(frame.virtualMachine.context, property);
+        JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, property);
         boolean result = targetObject.delete(key);
         if (frame.virtualMachine.context.hasPendingException()) {
             frame.virtualMachine.pendingException = frame.virtualMachine.context.getPendingException();
@@ -277,7 +273,7 @@ final class PropertyOpcodes {
             return;
         }
 
-        PropertyKey key = PropertyKey.fromValue(frame.virtualMachine.context, indexValue);
+        JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, indexValue);
         JSValue result = targetObject.get(key, arrayObjectValue);
         // Stack: object key -> object key value. The getter can replace the backing array, and the opcode grows it.
         frame.push(frame.capturePendingException() ? JSUndefined.INSTANCE : result);
@@ -310,7 +306,7 @@ final class PropertyOpcodes {
             frame.pc = pc + op.getSize();
             return;
         }
-        frame.push(getNamedProperty(frame, objectValue, PropertyKey.LENGTH, "length", null));
+        frame.push(getNamedProperty(frame, objectValue, JSPropertyKey.LENGTH, "length", null));
         frame.pc = pc + op.getSize();
     }
 
@@ -341,17 +337,17 @@ final class PropertyOpcodes {
         String fieldName = frame.bytecode.getAtom(atomIndex);
         JSValue objectValue = frame.pop();
         JSValue fieldValue = frame.peek(0);
-        PropertyKey propertyKey = frame.bytecode.getCachedPropertyKey(atomIndex);
+        JSPropertyKey propertyKey = frame.bytecode.getCachedPropertyKey(atomIndex);
 
         putProperty(frame, objectValue, propertyKey, fieldName, null, fieldValue);
         frame.pc = pc + op.getSize();
     }
 
-    private static void putPrimitiveProperty(StackFrame frame, JSValue receiver, PropertyKey key, String fieldName,
+    private static void putPrimitiveProperty(StackFrame frame, JSValue receiver, JSPropertyKey key, String fieldName,
             JSValue index, JSValue value) {
         VirtualMachine vm = frame.virtualMachine;
         if (JSTypeChecking.isNullish(receiver)) {
-            Object name = fieldName != null ? fieldName : PropertyKey.fromValue(vm.context, index);
+            Object name = fieldName != null ? fieldName : JSPropertyKey.fromValue(vm.context, index);
             vm.context.throwTypeError(
                     "cannot set property '" + name + "' of " + (receiver instanceof JSNull ? "null" : "undefined"));
             vm.pendingException = vm.context.takePendingException();
@@ -363,7 +359,7 @@ final class PropertyOpcodes {
         }
         try {
             if (key == null) {
-                key = PropertyKey.fromValue(vm.context, index);
+                key = JSPropertyKey.fromValue(vm.context, index);
             }
             // Inherited setters receive the original primitive.
             boolean success = target.setWithResult(key, value, receiver);
@@ -378,13 +374,13 @@ final class PropertyOpcodes {
     }
 
     /** The indexed form coerces its key after boxing the receiver. Named stores already have a cached key. */
-    private static void putProperty(StackFrame frame, JSValue receiver, PropertyKey key, String fieldName,
+    private static void putProperty(StackFrame frame, JSValue receiver, JSPropertyKey key, String fieldName,
             JSValue index, JSValue value) {
         VirtualMachine vm = frame.virtualMachine;
         if (receiver instanceof JSObject object) {
             try {
                 if (key == null) {
-                    key = PropertyKey.fromValue(vm.context, index);
+                    key = JSPropertyKey.fromValue(vm.context, index);
                 }
                 setObjectProperty(vm, object, key, value);
                 vm.capturePendingExceptionFromContext(object.getContext());
@@ -396,7 +392,7 @@ final class PropertyOpcodes {
         putPrimitiveProperty(frame, receiver, key, fieldName, index, value);
     }
 
-    static void setObjectProperty(VirtualMachine vm, JSObject target, PropertyKey key, JSValue value) {
+    static void setObjectProperty(VirtualMachine vm, JSObject target, JSPropertyKey key, JSValue value) {
         if (target instanceof JSProxy proxy) {
             proxy.proxySet(vm.context, key, value);
         } else {

@@ -18,9 +18,7 @@ package com.caoccao.qjs4j.builtins.number;
 
 import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.utils.Float16;
 
 /**
@@ -419,7 +417,7 @@ public final class MathObject {
             JSObject object = JSTypeConversions.toObject(context, iterable);
             return context.throwTypeError(method.isNullOrUndefined()
                     ? JSCall.describeValue(object) + " is not iterable"
-                    : IteratorPrototype.notCallableProperty(method, PropertyKey.SYMBOL_ITERATOR, object));
+                    : IteratorPrototype.notCallableProperty(method, JSPropertyKey.SYMBOL_ITERATOR, object));
         }
         JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIteratorFromMethod(context, iterable, method);
         if (iterator == null) {

@@ -18,11 +18,6 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import org.junit.jupiter.api.Test;
 
@@ -48,11 +43,11 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
         JSObject source = context.createJSObject();
         source.set("a", new JSNumber(1));
         source.set("b", new JSNumber(2));
-        source.defineProperty(PropertyKey.fromString("hidden"),
-                PropertyDescriptor.dataDescriptor(new JSNumber(99), PropertyDescriptor.DataState.ConfigurableWritable));
+        source.defineProperty(JSPropertyKey.fromString("hidden"), JSPropertyDescriptor.dataDescriptor(new JSNumber(99),
+                JSPropertyDescriptor.DataState.ConfigurableWritable));
         JSSymbol symbol = new JSSymbol("sym");
-        source.defineProperty(PropertyKey.fromSymbol(symbol),
-                PropertyDescriptor.dataDescriptor(new JSNumber(7), PropertyDescriptor.DataState.All));
+        source.defineProperty(JSPropertyKey.fromSymbol(symbol),
+                JSPropertyDescriptor.dataDescriptor(new JSNumber(7), JSPropertyDescriptor.DataState.All));
 
         JSArray excludeList = context.createJSArray();
         excludeList.push(new JSString("a"));
@@ -70,7 +65,7 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
         assertThat(target.get("a")).isSameAs(JSUndefined.INSTANCE);
         assertNumberValue(target.get("b"), 2);
         assertThat(target.get("hidden")).isSameAs(JSUndefined.INSTANCE);
-        assertThat(target.get(PropertyKey.fromSymbol(symbol))).isSameAs(JSUndefined.INSTANCE);
+        assertThat(target.get(JSPropertyKey.fromSymbol(symbol))).isSameAs(JSUndefined.INSTANCE);
 
         BytecodeEmitter typeErrorEmitter = new BytecodeEmitter();
         typeErrorEmitter.emitIntOperand(Opcode.PUSH_I32, 1);
@@ -161,14 +156,14 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
 
         assertNumberValue(execute(emitter, 0), 42);
 
-        PropertyDescriptor methodDescriptor = target.getOwnPropertyDescriptor(PropertyKey.fromString("m"));
+        JSPropertyDescriptor methodDescriptor = target.getOwnPropertyDescriptor(JSPropertyKey.fromString("m"));
         assertThat(methodDescriptor).isNotNull();
         assertThat(methodDescriptor.isEnumerable()).isTrue();
         assertThat(target.get("m")).isSameAs(method);
         assertThat(method.getHomeObject()).isSameAs(target);
         assertThat(((JSString) method.get("name")).value()).isEqualTo("m");
 
-        PropertyDescriptor accessorDescriptor = target.getOwnPropertyDescriptor(PropertyKey.fromString("x"));
+        JSPropertyDescriptor accessorDescriptor = target.getOwnPropertyDescriptor(JSPropertyKey.fromString("x"));
         assertThat(accessorDescriptor).isNotNull();
         assertThat(accessorDescriptor.hasGetter()).isTrue();
         assertThat(accessorDescriptor.hasSetter()).isTrue();
@@ -350,8 +345,8 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
         assertThat(executeWithStrict(false, deleteMissingVarEmitter, 0, JSValue.NO_ARGS, JSUndefined.INSTANCE))
                 .isEqualTo(JSBoolean.TRUE);
 
-        context.getGlobalObject().defineProperty(PropertyKey.fromString("lockedDeleteVar"),
-                PropertyDescriptor.dataDescriptor(new JSNumber(2), PropertyDescriptor.DataState.EnumerableWritable));
+        context.getGlobalObject().defineProperty(JSPropertyKey.fromString("lockedDeleteVar"), JSPropertyDescriptor
+                .dataDescriptor(new JSNumber(2), JSPropertyDescriptor.DataState.EnumerableWritable));
         BytecodeEmitter deleteLockedVarEmitter = new BytecodeEmitter();
         deleteLockedVarEmitter.emitOpcodeAtom(Opcode.DELETE_VAR, "lockedDeleteVar");
         deleteLockedVarEmitter.emitOpcode(Opcode.RETURN);

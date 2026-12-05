@@ -32,7 +32,7 @@ import java.util.NoSuchElementException;
  * still reaches every later entry, and the empty node at the tail is the insertion frontier, so a cursor that has
  * reached the end sees entries added afterwards. A deleted entry keeps neither its key nor its value.
  */
-final class OrderedHashTable<T> {
+public final class OrderedHashTable<T> {
     /** The bucket count of a table's first allocation; a power of two, as every bucket count is. */
     static final int INITIAL_BUCKET_COUNT = 8;
     /** The table doubles when its size would exceed this many entries per four buckets. */
@@ -66,7 +66,7 @@ final class OrderedHashTable<T> {
         return buckets == null ? 0 : buckets.length;
     }
 
-    void clear() {
+    public void clear() {
         for (Node<T> node = head; node != tail; node = node.next) {
             node.key = null;
             node.value = null;
@@ -79,11 +79,11 @@ final class OrderedHashTable<T> {
         tail.previous = null;
     }
 
-    boolean containsKey(JSValue key) {
+    public boolean containsKey(JSValue key) {
         return find(key, hash(key)) != null;
     }
 
-    Cursor<T> cursor() {
+    public Cursor<T> cursor() {
         return new Cursor<>(head);
     }
 
@@ -104,12 +104,12 @@ final class OrderedHashTable<T> {
         return getOrDefault(key, null);
     }
 
-    T getOrDefault(JSValue key, T defaultValue) {
+    public T getOrDefault(JSValue key, T defaultValue) {
         Node<T> node = find(key, hash(key));
         return node == null ? defaultValue : node.value;
     }
 
-    List<JSValue> keys() {
+    public List<JSValue> keys() {
         List<JSValue> keys = new ArrayList<>(size);
         for (Node<T> node = head; node != tail; node = node.next) {
             keys.add(node.key);
@@ -121,7 +121,7 @@ final class OrderedHashTable<T> {
      * Store a value under a key, replacing the value of an existing entry in place. A new entry is stored under
      * {@link #normalizeKey(JSValue) the normalized key}, which is the key {@code Map.prototype.keys} then reports.
      */
-    void put(JSValue key, T value) {
+    public void put(JSValue key, T value) {
         // The two zeros hash alike, so the hash of the key is the hash of the normalized key.
         int hash = hash(key);
         Node<T> node = find(key, hash);
@@ -135,14 +135,14 @@ final class OrderedHashTable<T> {
     /**
      * Add an entry unless one exists for the key. The caller passes the {@link #normalizeKey(JSValue) normalized key}.
      */
-    void putIfAbsent(JSValue normalizedKey, T value) {
+    public void putIfAbsent(JSValue normalizedKey, T value) {
         int hash = hash(normalizedKey);
         if (find(normalizedKey, hash) == null) {
             append(normalizedKey, hash, value);
         }
     }
 
-    boolean remove(JSValue key) {
+    public boolean remove(JSValue key) {
         Node<T>[] table = buckets;
         if (table == null) {
             return false;
@@ -190,11 +190,11 @@ final class OrderedHashTable<T> {
         buckets = table;
     }
 
-    int size() {
+    public int size() {
         return size;
     }
 
-    Iterable<T> values() {
+    public Iterable<T> values() {
         return () -> new Iterator<>() {
             private final Cursor<T> cursor = cursor();
             private Node<T> next = cursor.nextEntry();
@@ -281,23 +281,23 @@ final class OrderedHashTable<T> {
      *            the key passed in
      * @return {@code +0} for {@code -0}, else the key
      */
-    static JSValue normalizeKey(JSValue key) {
+    public static JSValue normalizeKey(JSValue key) {
         return key instanceof JSNumber number && number.value() == 0.0 ? JSNumber.of(0.0) : key;
     }
 
-    static final class Cursor<T> {
+    public static final class Cursor<T> {
         private Node<T> next;
 
         private Cursor(Node<T> next) {
             this.next = next;
         }
 
-        T next() {
+        public T next() {
             Node<T> node = nextEntry();
             return node == null ? null : node.value;
         }
 
-        Node<T> nextEntry() {
+        public Node<T> nextEntry() {
             while (next != null) {
                 Node<T> node = next;
                 next = node.next;
@@ -309,7 +309,7 @@ final class OrderedHashTable<T> {
         }
     }
 
-    static final class Node<T> {
+    public static final class Node<T> {
         /** The next entry in the same bucket. */
         private Node<T> chain;
         private int hash;
@@ -321,11 +321,11 @@ final class OrderedHashTable<T> {
         private Node<T> previous;
         private T value;
 
-        JSValue key() {
+        public JSValue key() {
             return key;
         }
 
-        T value() {
+        public T value() {
             return value;
         }
     }

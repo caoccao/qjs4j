@@ -16,11 +16,11 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Opcode;
-import com.caoccao.qjs4j.compilation.ast.*;
+
 import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.List;

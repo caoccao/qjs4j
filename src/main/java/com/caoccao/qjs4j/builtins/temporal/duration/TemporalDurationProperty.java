@@ -18,13 +18,10 @@ package com.caoccao.qjs4j.builtins.temporal.duration;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSNativeCallback;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.temporal.JSTemporalDuration;
+import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationDouble;
+
 import java.util.List;
 import java.util.function.ToDoubleFunction;
 import java.util.function.ToLongFunction;
@@ -45,7 +42,7 @@ public enum TemporalDurationProperty implements JSNativeCallback {
     public static final List<TemporalDurationProperty> COMPONENTS = List.of(YEARS, MONTHS, WEEKS, DAYS, HOURS, MINUTES,
             SECONDS, MILLISECONDS, MICROSECONDS, NANOSECONDS);
     private final ToLongFunction<TemporalDuration> component;
-    private final PropertyKey key;
+    private final JSPropertyKey key;
     private final ToDoubleFunction<TemporalDurationDouble> override;
 
     TemporalDurationProperty(TemporalUnit unit, ToLongFunction<TemporalDuration> component,
@@ -62,7 +59,7 @@ public enum TemporalDurationProperty implements JSNativeCallback {
     }
 
     void defineOverride(JSTemporalDuration duration, TemporalDurationDouble fields) {
-        duration.defineProperty(key, PropertyDescriptor.defaultData(JSNumber.of(override.applyAsDouble(fields))));
+        duration.defineProperty(key, JSPropertyDescriptor.defaultData(JSNumber.of(override.applyAsDouble(fields))));
     }
 
     public String propertyName() {

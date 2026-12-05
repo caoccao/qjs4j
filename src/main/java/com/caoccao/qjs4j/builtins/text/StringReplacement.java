@@ -17,8 +17,7 @@
 package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+
 /** Shared GetSubstitution and replacer callback handling for string and RegExp matches. */
 public final class StringReplacement {
     private StringReplacement() {
@@ -140,7 +139,7 @@ public final class StringReplacement {
                 if (closeIndex >= 0) {
                     String groupName = replacementTemplate.substring(replacementIndex + 2, closeIndex);
                     JSObject namedCapturesObject = JSTypeConversions.toObject(context, namedCapturesValue);
-                    JSValue groupValue = namedCapturesObject.get(PropertyKey.fromString(groupName));
+                    JSValue groupValue = namedCapturesObject.get(JSPropertyKey.fromString(groupName));
                     if (context.hasPendingException()) {
                         return null;
                     }

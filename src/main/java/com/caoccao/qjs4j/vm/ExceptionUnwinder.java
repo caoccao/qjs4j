@@ -17,16 +17,13 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.value.JSCatchOffset;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.*;
+import com.caoccao.qjs4j.vm.VirtualMachine.PendingExceptionAction;
 
 import static com.caoccao.qjs4j.vm.VirtualMachine.GENERATOR_RETURN_SIGNAL;
-import com.caoccao.qjs4j.vm.VirtualMachine.PendingExceptionAction;
 
 /** Routes abrupt completions through iterator, catch and finally markers on the operand stack. */
 final class ExceptionUnwinder {
@@ -74,7 +71,7 @@ final class ExceptionUnwinder {
         boolean throwing = completion != GENERATOR_RETURN_SIGNAL;
         JSValue closeResult;
         try {
-            JSValue method = iterator.get(PropertyKey.RETURN);
+            JSValue method = iterator.get(JSPropertyKey.RETURN);
             if (captureCloseError(vm, throwing)) {
                 return null;
             }

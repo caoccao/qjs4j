@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.collection.JSWeakRef;
+import com.caoccao.qjs4j.core.JSWeakRef;
 
 /**
  * Implementation of WeakRef.prototype methods. Based on ES2021 WeakRef specification.

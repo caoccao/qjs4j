@@ -19,7 +19,7 @@ package com.caoccao.qjs4j.core.intl;
 import java.util.Map;
 
 /** Digit substitution shared by the Intl formatters. */
-final class IntlNumberingSystem {
+public final class IntlNumberingSystem {
     private static final Map<String, Integer> CONTIGUOUS_ZERO_CODE_POINTS = Map.ofEntries(Map.entry("adlm", 0x1E950),
             Map.entry("ahom", 0x11730), Map.entry("arab", 0x660), Map.entry("arabext", 0x6F0),
             Map.entry("bali", 0x1B50), Map.entry("beng", 0x9E6), Map.entry("bhks", 0x11C50), Map.entry("brah", 0x11066),
@@ -49,7 +49,7 @@ final class IntlNumberingSystem {
     private IntlNumberingSystem() {
     }
 
-    static String localize(String text, String system, boolean arabicDecimal) {
+    public static String localize(String text, String system, boolean arabicDecimal) {
         if (system == null || "latn".equals(system)) {
             return text;
         }

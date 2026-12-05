@@ -18,37 +18,12 @@ package com.caoccao.qjs4j.core.console;
 
 import com.caoccao.qjs4j.builtins.date.DatePrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
-import com.caoccao.qjs4j.core.boxed.JSBooleanObject;
-import com.caoccao.qjs4j.core.boxed.JSNumberObject;
-import com.caoccao.qjs4j.core.boxed.JSStringObject;
-import com.caoccao.qjs4j.core.boxed.JSSymbolObject;
-import com.caoccao.qjs4j.core.buffer.*;
-import com.caoccao.qjs4j.core.collection.*;
-import com.caoccao.qjs4j.core.date.JSDate;
-import com.caoccao.qjs4j.core.disposable.JSAsyncDisposableStack;
-import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
-import com.caoccao.qjs4j.core.error.*;
-import com.caoccao.qjs4j.core.function.JSArguments;
-import com.caoccao.qjs4j.core.function.JSBoundFunction;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.intl.*;
-import com.caoccao.qjs4j.core.iterator.JSAsyncGenerator;
-import com.caoccao.qjs4j.core.iterator.JSAsyncIterator;
-import com.caoccao.qjs4j.core.iterator.JSGenerator;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
 
 import java.util.*;
+
 import static com.caoccao.qjs4j.core.json.QuotedString.*;
 
-final class ConsoleFormatter {
+public final class ConsoleFormatter {
     private static final Map<Class<?>, String> CLASS_NAMES = Map.ofEntries(Map.entry(JSObject.class, JSObject.NAME),
             Map.entry(JSArray.class, JSArray.NAME), Map.entry(JSArguments.class, JSArguments.NAME),
             Map.entry(JSArrayBuffer.class, JSArrayBuffer.NAME),
@@ -94,11 +69,11 @@ final class ConsoleFormatter {
     private final JSContext context;
     private IdentityHashMap<JSObject, Integer> printStack;
 
-    ConsoleFormatter(JSContext context) {
+    public ConsoleFormatter(JSContext context) {
         this.context = context;
     }
 
-    String formatArgument(JSValue value) {
+    public String formatArgument(JSValue value) {
         return formatValue(value, true, 0);
     }
 
@@ -111,7 +86,7 @@ final class ConsoleFormatter {
      *            the console arguments
      * @return the line to print
      */
-    String formatArguments(JSValue[] args) {
+    public String formatArguments(JSValue[] args) {
         StringBuilder line = new StringBuilder();
         int nextArgument = 0;
         if (args.length > 0 && args[0] instanceof JSString formatString && formatString.value().indexOf('%') >= 0) {
@@ -151,7 +126,7 @@ final class ConsoleFormatter {
         List<String> items = new ArrayList<>();
         long length = array.getLength();
         List<Long> indexKeys = new ArrayList<>();
-        for (PropertyKey key : array.getOwnPropertyKeys()) {
+        for (JSPropertyKey key : array.getOwnPropertyKeys()) {
             long index = key.toArrayIndex();
             if (index >= 0 && index < length) {
                 indexKeys.add(index);
@@ -187,11 +162,11 @@ final class ConsoleFormatter {
             }
         }
 
-        for (PropertyKey key : array.getOwnPropertyKeys()) {
+        for (JSPropertyKey key : array.getOwnPropertyKeys()) {
             if (key.toArrayIndex() >= 0 || "length".equals(key.asString())) {
                 continue;
             }
-            PropertyDescriptor descriptor = array.getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor descriptor = array.getOwnPropertyDescriptor(key);
             if (descriptor != null && !descriptor.isEnumerable()) {
                 continue;
             }
@@ -208,8 +183,8 @@ final class ConsoleFormatter {
     private List<String> formatEnumerableProperties(JSObject object, int depth) {
         List<String> entries = new ArrayList<>();
         int enumerableCount = 0;
-        for (PropertyKey key : object.getOwnPropertyKeys()) {
-            PropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
+        for (JSPropertyKey key : object.getOwnPropertyKeys()) {
+            JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
             if (descriptor != null && !descriptor.isEnumerable()) {
                 continue;
             }
@@ -225,13 +200,13 @@ final class ConsoleFormatter {
     }
 
     private String formatError(JSObject error) {
-        JSValue stackValue = error.get(PropertyKey.STACK);
+        JSValue stackValue = error.get(JSPropertyKey.STACK);
         // The stack begins with the error's own `Name: message` line, as V8's does.
         if (stackValue instanceof JSString stackString && !stackString.value().isEmpty()) {
             return stackString.value().stripTrailing();
         }
-        JSValue nameValue = error.get(PropertyKey.NAME);
-        JSValue messageValue = error.get(PropertyKey.MESSAGE);
+        JSValue nameValue = error.get(JSPropertyKey.NAME);
+        JSValue messageValue = error.get(JSPropertyKey.MESSAGE);
         String name = nameValue instanceof JSString s ? s.value() : "Error";
         String message = messageValue instanceof JSString s ? s.value() : "";
         return message.isEmpty() ? name : name + ": " + message;
@@ -326,7 +301,7 @@ final class ConsoleFormatter {
         }
     }
 
-    private String formatPropertyEntry(JSObject object, PropertyKey key, PropertyDescriptor descriptor, int depth) {
+    private String formatPropertyEntry(JSObject object, JSPropertyKey key, JSPropertyDescriptor descriptor, int depth) {
         String keyString = formatPropertyKey(key);
         if (descriptor != null && descriptor.isAccessorDescriptor()) {
             if (descriptor.getGetter() != null && descriptor.getSetter() != null) {
@@ -341,7 +316,7 @@ final class ConsoleFormatter {
         return keyString + ": " + formatValue(value, false, depth);
     }
 
-    private String formatPropertyKey(PropertyKey key) {
+    private String formatPropertyKey(JSPropertyKey key) {
         if (key.isIndex()) {
             return Integer.toString(key.asIndex());
         }
@@ -486,7 +461,7 @@ final class ConsoleFormatter {
         return className + "(" + length + ") " + (items.isEmpty() ? "[ ]" : "[ " + String.join(", ", items) + " ]");
     }
 
-    String formatValue(JSValue value, boolean printTopLevelStringRaw, int depth) {
+    public String formatValue(JSValue value, boolean printTopLevelStringRaw, int depth) {
         if (value == null || value instanceof JSNull) {
             return "null";
         }
@@ -572,21 +547,21 @@ final class ConsoleFormatter {
      * {@code toString}, because the {@code toString} it would get is a built-in one.
      */
     private static boolean hasBuiltInToString(JSObject object) {
-        JSValue toString = object.get(PropertyKey.TO_STRING);
+        JSValue toString = object.get(JSPropertyKey.TO_STRING);
         if (!(toString instanceof JSFunction)) {
             return true;
         }
-        if (object.hasOwnProperty(PropertyKey.TO_STRING)) {
+        if (object.hasOwnProperty(JSPropertyKey.TO_STRING)) {
             return false;
         }
         JSObject pointer = object.getPrototype();
-        while (pointer != null && !pointer.hasOwnProperty(PropertyKey.TO_STRING)) {
+        while (pointer != null && !pointer.hasOwnProperty(JSPropertyKey.TO_STRING)) {
             pointer = pointer.getPrototype();
         }
         if (pointer == null) {
             return true;
         }
-        PropertyDescriptor descriptor = pointer.getOwnPropertyDescriptor(PropertyKey.CONSTRUCTOR);
+        JSPropertyDescriptor descriptor = pointer.getOwnPropertyDescriptor(JSPropertyKey.CONSTRUCTOR);
         return descriptor != null && descriptor.getValue() instanceof JSNativeFunction;
     }
 

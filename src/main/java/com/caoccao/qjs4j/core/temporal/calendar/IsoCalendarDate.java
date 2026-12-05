@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.core.temporal.calendar;
 
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
 
 public record IsoCalendarDate(int year, int month, String monthCode, int day) {
     public IsoDate toIsoDate() {

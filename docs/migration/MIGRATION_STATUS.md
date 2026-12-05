@@ -31,5 +31,5 @@ features listed in [`FEATURES.md`](FEATURES.md) are always on.
 The architecture follows QuickJS: the same opcode numbers, a stack-based interpreter dispatching with a `switch`,
 shapes shared by objects built the same way, and a microtask queue for promises. The departures are listed in
 [`../../CLAUDE.md`](../../CLAUDE.md) under "Core Architecture Principles" and "Translation notes"; the main ones are
-property keys that are not interned (`PropertyKey` in place of `JSAtom`), the garbage collector in place of reference
+property keys that are not interned (`JSPropertyKey` in place of `JSAtom`), the garbage collector in place of reference
 counting, and `JSContext` delegating to package-private collaborators where `quickjs.c` uses file sections.

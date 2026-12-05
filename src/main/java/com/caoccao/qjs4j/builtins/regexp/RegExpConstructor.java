@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.builtins.regexp;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
 
 /**
  * Implementation of RegExp constructor and static methods. Based on ES2024 RegExp specification.
@@ -111,7 +109,7 @@ public final class RegExpConstructor {
             if (patternIsRegExp) {
                 // Step 3b: Get pattern.constructor
                 if (patternArg instanceof JSObject patternObj) {
-                    JSValue patternConstructor = patternObj.get(PropertyKey.CONSTRUCTOR);
+                    JSValue patternConstructor = patternObj.get(JSPropertyKey.CONSTRUCTOR);
                     if (context.hasPendingException()) {
                         return context.getPendingException();
                     }

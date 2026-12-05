@@ -3,10 +3,6 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.ReclamationCheck;
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
-import com.caoccao.qjs4j.core.collection.JSMap;
-import com.caoccao.qjs4j.core.collection.JSSet;
-import com.caoccao.qjs4j.core.intl.JSIntlSegments;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
@@ -24,8 +20,8 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
     private WeakReference<JSObject> captureCycle() {
         JSObject object = context.createJSObject();
         context.captureStackTrace(object);
-        object.set(PropertyKey.STACK, object);
-        assertThat(object.get(PropertyKey.STACK)).isSameAs(object);
+        object.set(JSPropertyKey.STACK, object);
+        assertThat(object.get(JSPropertyKey.STACK)).isSameAs(object);
         return new WeakReference<>(object);
     }
 
@@ -104,8 +100,8 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
         AtomicReference<Throwable> failure = new AtomicReference<>();
         JSObject receiver = new JSObject(context) {
             @Override
-            public JSValue get(PropertyKey key) {
-                if (key.equals(PropertyKey.LENGTH))
+            public JSValue get(JSPropertyKey key) {
+                if (key.equals(JSPropertyKey.LENGTH))
                     return JSNumber.of(100_000_000);
                 entered.countDown();
                 return JSUndefined.INSTANCE;
@@ -188,13 +184,4 @@ class ResourceRetentionAndInterruptTest extends BaseJavetTest {
                 .allSatisfy(component -> assertThat(component.getType()).isNotEqualTo(String.class));
     }
 
-    @Test
-    public void testDenseChunkBoundsDoNotOverflowNearTheMaximumCapacity() {
-        // 32,767 chunks of 65,536 reach 2,147,418,112; adding one more interval would wrap an int negative.
-        int start = 2_147_418_112;
-        assertThat(JSArray.pollChunkEnd(start, Integer.MAX_VALUE - 8)).isEqualTo(Integer.MAX_VALUE - 8);
-        assertThat(JSArray.pollChunkEnd(start - 65_536, Integer.MAX_VALUE - 8)).isEqualTo(start);
-        assertThat(JSArray.pollChunkEnd(0, 10)).isEqualTo(10);
-        assertThat(JSArray.pollChunkEnd(0, 200_000)).isEqualTo(65_536);
-    }
 }

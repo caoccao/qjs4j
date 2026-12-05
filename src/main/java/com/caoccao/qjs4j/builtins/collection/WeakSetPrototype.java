@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSWeakSet;
 
 /**
  * Implementation of WeakSet.prototype methods. Based on ES2020 WeakSet specification.

@@ -19,13 +19,10 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.builtins.temporal.TemporalTimeFields;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDateTime;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainTime;
-import com.caoccao.qjs4j.core.temporal.JSTemporalZonedDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTime;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 
 /**
  * Implementation of Temporal.PlainTime constructor and static methods.

@@ -17,17 +17,13 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * %AsyncFromSyncIteratorPrototype%: the {@code next}, {@code return} and {@code throw} of the async iterator that
  * CreateAsyncFromSyncIterator wraps around a synchronous one, for {@code for await} and {@code yield*} in an async
  * generator. Each returns a promise for the sync result, with its value awaited (AsyncFromSyncIteratorContinuation).
  */
-final class AsyncFromSyncIterator {
+public final class AsyncFromSyncIterator {
     private AsyncFromSyncIterator() {
     }
 
@@ -79,7 +75,7 @@ final class AsyncFromSyncIterator {
         }
     }
 
-    static JSPromise continueWith(JSContext context, JSValue value, boolean done, JSObject syncIterator) {
+    public static JSPromise continueWith(JSContext context, JSValue value, boolean done, JSObject syncIterator) {
         JSPromise valueWrapperPromise = JSPromise.promiseResolve(context, value);
         if (valueWrapperPromise == null) {
             JSValue reason = context.takeExecutionException();
@@ -110,11 +106,11 @@ final class AsyncFromSyncIterator {
      */
     private static JSPromise continueWithResult(JSContext context, JSObject result, JSObject iteratorToClose,
             JSObject abruptIteratorToClose) {
-        JSValue done = result.get(PropertyKey.DONE);
+        JSValue done = result.get(JSPropertyKey.DONE);
         if (context.hasPendingException()) {
             return closeAndReject(context, abruptIteratorToClose, context.takeExecutionException());
         }
-        JSValue value = result.get(PropertyKey.VALUE);
+        JSValue value = result.get(JSPropertyKey.VALUE);
         if (context.hasPendingException()) {
             return closeAndReject(context, abruptIteratorToClose, context.takeExecutionException());
         }
@@ -122,7 +118,7 @@ final class AsyncFromSyncIterator {
     }
 
     /** %AsyncFromSyncIteratorPrototype%.next(value): the argument, when given, is passed on to the sync next. */
-    static JSPromise next(JSContext context, JSObject syncIterator, JSValue next, JSValue[] args) {
+    public static JSPromise next(JSContext context, JSObject syncIterator, JSValue next, JSValue[] args) {
         return callAndContinue(context, syncIterator, next, args.length > 0 ? new JSValue[]{args[0]} : JSValue.NO_ARGS,
                 true, true);
     }
@@ -131,9 +127,9 @@ final class AsyncFromSyncIterator {
      * %AsyncFromSyncIteratorPrototype%.return(value): without a sync {@code return}, the result is
      * {@code { value, done: true }}; a rejected value does not close the iterator.
      */
-    static JSPromise returnMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
+    public static JSPromise returnMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
         // A getter's error is left pending, not thrown.
-        JSValue method = syncIterator.get(PropertyKey.RETURN);
+        JSValue method = syncIterator.get(JSPropertyKey.RETURN);
         if (context.hasPendingException()) {
             return JSAsyncIterator.rejectPendingException(context);
         }
@@ -153,8 +149,8 @@ final class AsyncFromSyncIterator {
      * %AsyncFromSyncIteratorPrototype%.throw(value): without a sync {@code throw}, the sync iterator is closed and the
      * promise rejects with a TypeError, or with the error closing it raised.
      */
-    static JSPromise throwMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
-        JSValue method = syncIterator.get(PropertyKey.THROW);
+    public static JSPromise throwMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
+        JSValue method = syncIterator.get(JSPropertyKey.THROW);
         if (context.hasPendingException()) {
             return JSAsyncIterator.rejectPendingException(context);
         }

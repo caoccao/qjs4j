@@ -18,11 +18,6 @@ package com.caoccao.qjs4j.test262;
 
 import com.caoccao.qjs4j.builtins.buffer.AtomicsObject;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeCallback;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
@@ -198,15 +193,15 @@ final class Test262AgentHost implements AutoCloseable {
 
     public void installAtomicsHelperOverrides(JSContext context) {
         JSObject globalObject = context.getGlobalObject();
-        JSValue test262Value = globalObject.get(PropertyKey.fromString("$262"));
+        JSValue test262Value = globalObject.get(JSPropertyKey.fromString("$262"));
         if (!(test262Value instanceof JSObject test262Object)) {
             return;
         }
-        JSValue agentValue = test262Object.get(PropertyKey.fromString("agent"));
+        JSValue agentValue = test262Object.get(JSPropertyKey.fromString("agent"));
         if (!(agentValue instanceof JSObject agentObject)) {
             return;
         }
-        agentObject.set(PropertyKey.fromString("getReportAsync"),
+        agentObject.set(JSPropertyKey.fromString("getReportAsync"),
                 createAgentFunction(context, "getReportAsync", 0, (ctx, thisArg, args) -> {
                     JSPromise promise = ctx.createJSPromise();
                     String immediateReport = reports.poll();
@@ -228,7 +223,7 @@ final class Test262AgentHost implements AutoCloseable {
                         return promise;
                     }
                 }));
-        agentObject.set(PropertyKey.fromString("tryYield"),
+        agentObject.set(JSPropertyKey.fromString("tryYield"),
                 createAgentFunction(context, "tryYield", 0, (ctx, thisArg, args) -> {
                     try {
                         Thread.sleep(10L);
@@ -237,7 +232,7 @@ final class Test262AgentHost implements AutoCloseable {
                     }
                     return JSUndefined.INSTANCE;
                 }));
-        agentObject.set(PropertyKey.fromString("trySleep"),
+        agentObject.set(JSPropertyKey.fromString("trySleep"),
                 createAgentFunction(context, "trySleep", 1, (ctx, thisArg, args) -> {
                     long sleepMilliseconds = 0L;
                     if (args.length > 0) {

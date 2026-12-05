@@ -17,11 +17,8 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -192,7 +189,7 @@ final class GeneratorOpcodes {
                 }
 
                 // Get Symbol.iterator method
-                JSValue iteratorMethod = iterableObj.get(PropertyKey.SYMBOL_ITERATOR);
+                JSValue iteratorMethod = iterableObj.get(JSPropertyKey.SYMBOL_ITERATOR);
                 if (frame.capturePendingException()) {
                     return;
                 }
@@ -209,7 +206,7 @@ final class GeneratorOpcodes {
                 }
                 iteratorObj = iteratorObject;
                 // GetIterator reads next once; every step of the delegation calls that method.
-                nextMethod = iteratorObj.get(PropertyKey.NEXT);
+                nextMethod = iteratorObj.get(JSPropertyKey.NEXT);
                 if (frame.capturePendingException()) {
                     return;
                 }
@@ -233,7 +230,7 @@ final class GeneratorOpcodes {
     }
 
     private static boolean pushDelegateValue(StackFrame frame, JSObject result) {
-        JSValue value = result.get(PropertyKey.VALUE);
+        JSValue value = result.get(JSPropertyKey.VALUE);
         if (frame.capturePendingException()) {
             return false;
         }
@@ -246,7 +243,7 @@ final class GeneratorOpcodes {
         VirtualMachine vm = frame.virtualMachine;
         boolean returning = record.kind() == JSGeneratorState.ResumeKind.RETURN;
         vm.generatorResumeIndex++;
-        JSValue method = iterator.get(returning ? PropertyKey.RETURN : PropertyKey.THROW);
+        JSValue method = iterator.get(returning ? JSPropertyKey.RETURN : JSPropertyKey.THROW);
         if (frame.capturePendingException()) {
             return false;
         }
@@ -257,7 +254,7 @@ final class GeneratorOpcodes {
             if (result == null) {
                 return false;
             }
-            JSValue done = result.get(PropertyKey.DONE);
+            JSValue done = result.get(JSPropertyKey.DONE);
             if (frame.capturePendingException()) {
                 return false;
             }
@@ -265,7 +262,7 @@ final class GeneratorOpcodes {
                 yieldDelegateResult(frame, iterator, nextMethod, result);
                 return true;
             }
-            value = result.get(PropertyKey.VALUE);
+            value = result.get(JSPropertyKey.VALUE);
             if (frame.capturePendingException()) {
                 return false;
             }
@@ -308,7 +305,7 @@ final class GeneratorOpcodes {
         if (result == null) {
             return false;
         }
-        JSValue done = result.get(PropertyKey.DONE);
+        JSValue done = result.get(JSPropertyKey.DONE);
         if (frame.capturePendingException()) {
             return false;
         }

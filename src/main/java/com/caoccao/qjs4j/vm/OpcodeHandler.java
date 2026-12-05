@@ -18,13 +18,9 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSStackFrame;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
+import com.caoccao.qjs4j.core.value.JSCatchOffset;
+import com.caoccao.qjs4j.core.value.JSInternalValue;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
@@ -185,7 +181,7 @@ public final class OpcodeHandler {
                     + "' in " + JSCall.describeValue(right));
             return;
         }
-        PropertyKey key = PropertyKey.fromValue(frame.virtualMachine.context, left);
+        JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, left);
         if (frame.capturePendingException()) {
             operandStack.push(JSUndefined.INSTANCE);
         } else {
@@ -210,7 +206,7 @@ public final class OpcodeHandler {
             return;
         }
 
-        JSValue hasInstanceMethod = constructor.get(PropertyKey.SYMBOL_HAS_INSTANCE);
+        JSValue hasInstanceMethod = constructor.get(JSPropertyKey.SYMBOL_HAS_INSTANCE);
         if (frame.capturePendingException()) {
             operandStack.push(JSUndefined.INSTANCE);
             frame.finishStackOpcode(op);

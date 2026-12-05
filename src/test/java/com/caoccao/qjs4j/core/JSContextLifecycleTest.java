@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.property.PropertyKey;
-
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.*;
@@ -31,6 +29,19 @@ import static org.assertj.core.api.Assertions.*;
  * either, so {@code close()} followed by {@code eval()} silently worked and masked lifecycle bugs in embedder code.
  */
 public class JSContextLifecycleTest {
+
+    @Test
+    public void testCallStackSnapshotIsIndependentOfErrorCapture() {
+        try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
+            JSStackFrame frame = new JSStackFrame("caller", "caller.js", 12);
+            assertThat(context.pushStackFrame(frame)).isTrue();
+            context.getCallStack().clear();
+            context.throwTypeError("failure");
+            assertThat(context.getErrorStackTrace()).extracting(StackTraceElement::getMethodName)
+                    .containsExactly("caller");
+            assertThat(context.popStackFrame()).isSameAs(frame);
+        }
+    }
 
     @Test
     public void testCloseDiscardsPendingMicrotasks() {
@@ -97,13 +108,13 @@ public class JSContextLifecycleTest {
         JSContext context = runtime.createContext();
         context.eval("globalThis.payload = { retained: new Array(1000) }");
         JSObject global = context.getGlobalObject();
-        assertThat(global.get(PropertyKey.fromString("payload"))).isNotEqualTo(JSUndefined.INSTANCE);
+        assertThat(global.get(JSPropertyKey.fromString("payload"))).isNotEqualTo(JSUndefined.INSTANCE);
 
         context.close();
 
         assertThat(global.getOwnPropertyKeys()).as("close() must strip the global object").isEmpty();
-        assertThat(global.get(PropertyKey.fromString("payload"))).isEqualTo(JSUndefined.INSTANCE);
-        assertThat(global.get(PropertyKey.fromString("Array"))).isEqualTo(JSUndefined.INSTANCE);
+        assertThat(global.get(JSPropertyKey.fromString("payload"))).isEqualTo(JSUndefined.INSTANCE);
+        assertThat(global.get(JSPropertyKey.fromString("Array"))).isEqualTo(JSUndefined.INSTANCE);
         assertThat(global.getPrototype()).isNull();
         runtime.close();
     }
@@ -146,7 +157,7 @@ public class JSContextLifecycleTest {
 
         assertThatThrownBy(() -> context.eval("globalThis.afterClose = 42", "closed.js", false, false))
                 .isInstanceOf(IllegalStateException.class);
-        assertThat(global.get(PropertyKey.fromString("afterClose"))).as("a closed realm must not have been mutated")
+        assertThat(global.get(JSPropertyKey.fromString("afterClose"))).as("a closed realm must not have been mutated")
                 .isEqualTo(JSUndefined.INSTANCE);
         runtime.close();
     }

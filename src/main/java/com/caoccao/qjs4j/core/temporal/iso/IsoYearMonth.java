@@ -21,7 +21,7 @@ import com.caoccao.qjs4j.core.temporal.calendar.TemporalMonths;
 
 public record IsoYearMonth(int year, int monthNumber) {
 
-    static IsoYearMonth getNextMonth(TemporalCalendarId calendarId, IsoYearMonth currentIndex) {
+    public static IsoYearMonth getNextMonth(TemporalCalendarId calendarId, IsoYearMonth currentIndex) {
         TemporalMonths monthSlots = TemporalMonths.get(calendarId, currentIndex.year());
         if (currentIndex.monthNumber() < monthSlots.size()) {
             return new IsoYearMonth(currentIndex.year(), currentIndex.monthNumber() + 1);
@@ -29,7 +29,7 @@ public record IsoYearMonth(int year, int monthNumber) {
         return new IsoYearMonth(currentIndex.year() + 1, 1);
     }
 
-    static IsoYearMonth getPreviousMonth(TemporalCalendarId calendarId, IsoYearMonth currentIndex) {
+    public static IsoYearMonth getPreviousMonth(TemporalCalendarId calendarId, IsoYearMonth currentIndex) {
         if (currentIndex.monthNumber() > 1) {
             return new IsoYearMonth(currentIndex.year(), currentIndex.monthNumber() - 1);
         }

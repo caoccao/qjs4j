@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.core.JSIntlDateTimeFormat;
+
 import java.lang.reflect.*;
 import java.time.DateTimeException;
 import java.time.ZonedDateTime;
@@ -24,7 +26,7 @@ import java.time.format.*;
 import java.util.*;
 
 /** Builds localized date/time patterns from the requested ECMA-402 components. */
-record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle, FormatStyle timeStyle,
+public record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle, FormatStyle timeStyle,
         String hourCycle, IntlDateFields dateFields, IntlTimeFields timeFields, Integer fractionalSecondDigits,
         String timeZoneNameOption) {
     /**
@@ -194,7 +196,7 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
      * Build the format pattern based on options. For dateStyle/timeStyle, uses Java's localized pattern. For component
      * options, builds a custom pattern.
      */
-    String buildFormatPattern() {
+    public String buildFormatPattern() {
         String pattern;
         String atTimeGlue = getAtTimeGlue();
         if (atTimeGlue != null) {
@@ -455,17 +457,17 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
     }
 
     /** Each token belongs to one pattern. Its formatter can be reused for every value of that instance. */
-    static final class Token {
-        final char field;
+    public static final class Token {
+        public final char field;
         private volatile DateTimeFormatter formatter;
-        final String text;
+        public final String text;
 
         Token(char field, String text) {
             this.field = field;
             this.text = text;
         }
 
-        String format(ZonedDateTime value, Locale locale, Chronology chronology) {
+        public String format(ZonedDateTime value, Locale locale, Chronology chronology) {
             DateTimeFormatter local = formatter;
             if (local == null) {
                 local = DateTimeFormatter.ofPattern(text, locale);
@@ -482,7 +484,7 @@ record IntlDateTimePattern(Locale locale, String calendar, FormatStyle dateStyle
         }
     }
 
-    static List<Token> tokenize(String pattern) {
+    public static List<Token> tokenize(String pattern) {
         List<Token> tokens = new ArrayList<>();
         for (int start = 0; start < pattern.length();) {
             char c = pattern.charAt(start);

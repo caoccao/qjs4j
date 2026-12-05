@@ -17,8 +17,6 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * The synchronous iteration protocol as the built-ins and spread run it: GetIterator, IteratorStepValue, IterableToList
@@ -63,7 +61,7 @@ public final class JSIteratorHelper {
     public static boolean close(JSContext context, JSObject iterator, CloseWording wording) {
         JSValue result;
         try {
-            JSValue method = iterator.get(PropertyKey.RETURN);
+            JSValue method = iterator.get(JSPropertyKey.RETURN);
             if (context.hasPendingException()) {
                 return false;
             }
@@ -105,7 +103,7 @@ public final class JSIteratorHelper {
     public static void closeAfterThrow(JSContext context, JSObject iterator) {
         JSValue error = context.takePendingException();
         try {
-            JSValue method = iterator.get(PropertyKey.RETURN);
+            JSValue method = iterator.get(JSPropertyKey.RETURN);
             if (!context.hasPendingException() && JSTypeChecking.isCallable(method)) {
                 JSCall.call(context, method, iterator);
             }
@@ -120,8 +118,8 @@ public final class JSIteratorHelper {
 
     public static JSObject createResult(JSContext context, JSValue value, boolean done) {
         JSObject result = context.createJSObject();
-        result.set(PropertyKey.VALUE, value);
-        result.set(PropertyKey.DONE, JSBoolean.valueOf(done));
+        result.set(JSPropertyKey.VALUE, value);
+        result.set(JSPropertyKey.DONE, JSBoolean.valueOf(done));
         return result;
     }
 
@@ -161,7 +159,7 @@ public final class JSIteratorHelper {
      * @return the iterator record, or null with an exception pending when reading {@code next} threw
      */
     public static IteratorRecord getIteratorDirect(JSContext context, JSObject iterator) {
-        JSValue nextMethod = iterator.get(PropertyKey.NEXT);
+        JSValue nextMethod = iterator.get(JSPropertyKey.NEXT);
         return context.hasPendingException() ? null : new IteratorRecord(context, iterator, nextMethod);
     }
 
@@ -186,7 +184,7 @@ public final class JSIteratorHelper {
         if (!(iterator instanceof JSObject iteratorObject)) {
             return context.rejectTypeError("Result of the Symbol.iterator method is not an object");
         }
-        JSValue nextMethod = iteratorObject.get(PropertyKey.NEXT);
+        JSValue nextMethod = iteratorObject.get(JSPropertyKey.NEXT);
         return context.hasPendingException() ? null : new IteratorRecord(context, iteratorObject, nextMethod);
     }
 
@@ -206,13 +204,13 @@ public final class JSIteratorHelper {
     public static JSValue getIteratorMethod(JSContext context, JSValue value) {
         JSValue method;
         if (value instanceof JSObject object) {
-            method = object.get(PropertyKey.SYMBOL_ITERATOR);
+            method = object.get(JSPropertyKey.SYMBOL_ITERATOR);
         } else {
             JSObject prototype = context.getPrimitivePrototype(value);
             if (prototype == null) {
                 return JSUndefined.INSTANCE;
             }
-            method = prototype.get(PropertyKey.SYMBOL_ITERATOR, value);
+            method = prototype.get(JSPropertyKey.SYMBOL_ITERATOR, value);
         }
         return context.hasPendingException() ? null : method;
     }
@@ -331,11 +329,11 @@ public final class JSIteratorHelper {
                             "Iterator result " + JSAsyncIterator.describeIteratorResult(result) + " is not an object");
                     return false;
                 }
-                JSValue done = resultObject.get(PropertyKey.DONE);
+                JSValue done = resultObject.get(JSPropertyKey.DONE);
                 if (context.hasPendingException() || JSTypeConversions.toBoolean(done).isBooleanTrue()) {
                     return false;
                 }
-                JSValue stepValue = resultObject.get(PropertyKey.VALUE);
+                JSValue stepValue = resultObject.get(JSPropertyKey.VALUE);
                 if (context.hasPendingException()) {
                     return false;
                 }

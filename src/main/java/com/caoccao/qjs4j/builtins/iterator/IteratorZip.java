@@ -17,10 +17,7 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 import java.util.ArrayList;
@@ -32,7 +29,7 @@ import static com.caoccao.qjs4j.builtins.iterator.IteratorPrototype.*;
 /** State and iterator acquisition shared by Iterator.zip and Iterator.zipKeyed. */
 final class IteratorZip {
     private final List<JSIteratorHelper.IteratorRecord> iterators;
-    private final PropertyKey[] keys;
+    private final JSPropertyKey[] keys;
     private final JSValue[] keyStrings;
     private final String mode;
     private final JSValue[] padding;
@@ -40,7 +37,7 @@ final class IteratorZip {
     private State state = State.START;
 
     private IteratorZip(List<JSIteratorHelper.IteratorRecord> iterators, String mode, JSValue[] padding,
-            PropertyKey[] keys) {
+            JSPropertyKey[] keys) {
         this.iterators = iterators;
         this.mode = mode;
         this.padding = padding;
@@ -56,9 +53,9 @@ final class IteratorZip {
         JSObject row = keyStrings == null
                 ? new JSObject(context)
                 : new JSZipKeyedResultObject(context, keys, keyStrings);
-        PropertyDescriptor[] descriptors = new PropertyDescriptor[keys.length];
+        JSPropertyDescriptor[] descriptors = new JSPropertyDescriptor[keys.length];
         for (int i = 0; i < keys.length; i++) {
-            descriptors[i] = PropertyDescriptor.defaultData(values[i]);
+            descriptors[i] = JSPropertyDescriptor.defaultData(values[i]);
         }
         row.initProperties(keys.clone(), descriptors, values);
         return row;
@@ -169,7 +166,7 @@ final class IteratorZip {
         return false;
     }
 
-    private static JSValue[] cacheKeyStrings(PropertyKey[] keys) {
+    private static JSValue[] cacheKeyStrings(JSPropertyKey[] keys) {
         if (keys == null) {
             return null;
         }
@@ -220,7 +217,7 @@ final class IteratorZip {
      * Get and validate the "mode" option. Returns "shortest", "longest", or "strict".
      */
     private static String getAndValidateMode(JSContext context, JSObject options) {
-        JSValue modeValue = options.get(PropertyKey.fromString("mode"));
+        JSValue modeValue = options.get(JSPropertyKey.fromString("mode"));
         if (context.hasPendingException()) {
             return null;
         }
@@ -260,7 +257,7 @@ final class IteratorZip {
      */
     private static JSIteratorHelper.IteratorRecord openIterable(JSContext context, JSObject source, String missing,
             String invalid) {
-        JSValue method = source.get(PropertyKey.SYMBOL_ITERATOR);
+        JSValue method = source.get(JSPropertyKey.SYMBOL_ITERATOR);
         if (context.hasPendingException()) {
             return null;
         }
@@ -300,7 +297,7 @@ final class IteratorZip {
         // Step 6-8: Handle padding for "longest" mode
         JSValue paddingOption = JSUndefined.INSTANCE;
         if ("longest".equals(mode)) {
-            paddingOption = options.get(PropertyKey.fromString("padding"));
+            paddingOption = options.get(JSPropertyKey.fromString("padding"));
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -319,12 +316,12 @@ final class IteratorZip {
     private static JSValue zipProperties(JSContext context, JSObject object, String mode, JSObject paddingObject) {
         List<JSIteratorHelper.IteratorRecord> records = new ArrayList<>();
         try {
-            List<PropertyKey> ownKeys = object.getOwnPropertyKeys();
+            List<JSPropertyKey> ownKeys = object.getOwnPropertyKeys();
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            PropertyKey[] keys = new PropertyKey[ownKeys.size()];
-            for (PropertyKey key : ownKeys) {
+            JSPropertyKey[] keys = new JSPropertyKey[ownKeys.size()];
+            for (JSPropertyKey key : ownKeys) {
                 boolean enumerable = object.isOwnPropertyEnumerable(key);
                 if (context.hasPendingException()) {
                     return closeAll(context, records, context.getPendingException());
@@ -420,10 +417,10 @@ final class IteratorZip {
      */
     private static final class JSZipKeyedResultObject extends JSObject {
         private final JSValue[] cachedKeyStrings;
-        private final PropertyKey[] expectedKeys;
+        private final JSPropertyKey[] expectedKeys;
         private boolean pristine;
 
-        private JSZipKeyedResultObject(JSContext context, PropertyKey[] expectedKeys, JSValue[] cachedKeyStrings) {
+        private JSZipKeyedResultObject(JSContext context, JSPropertyKey[] expectedKeys, JSValue[] cachedKeyStrings) {
             super(context);
             this.expectedKeys = expectedKeys;
             this.cachedKeyStrings = cachedKeyStrings;
@@ -431,13 +428,13 @@ final class IteratorZip {
         }
 
         @Override
-        public boolean defineProperty(PropertyKey key, PropertyDescriptor descriptor) {
+        public boolean defineProperty(JSPropertyKey key, JSPropertyDescriptor descriptor) {
             pristine = false;
             return super.defineProperty(key, descriptor);
         }
 
         @Override
-        public boolean delete(PropertyKey key, boolean throwOnFailure) {
+        public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
             pristine = false;
             return super.delete(key, throwOnFailure);
         }
@@ -473,7 +470,7 @@ final class IteratorZip {
         }
 
         @Override
-        public void set(PropertyKey key, JSValue value) {
+        public void set(JSPropertyKey key, JSValue value) {
             pristine = false;
             super.set(key, value);
         }

@@ -17,16 +17,13 @@
 package com.caoccao.qjs4j.builtins.regexp;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.regexp.RegExpEngine;
 
 /**
  * Implementation of JavaScript RegExp.prototype methods. Based on ES2020 RegExp specification.
  */
 public final class RegExpPrototype {
-    static final PropertyKey PROPERTY_FLAGS = PropertyKey.fromString("flags");
+    static final JSPropertyKey PROPERTY_FLAGS = JSPropertyKey.fromString("flags");
 
     /**
      * RegExp.prototype.compile(pattern, flags) AnnexB B.2.5.1 Reinitializes the RegExp object in-place.
@@ -36,7 +33,7 @@ public final class RegExpPrototype {
             return context.throwTypeError("RegExp.prototype.compile called on non-RegExp");
         }
         JSValue realmRegExpConstructor = context.getCachedRegExpConstructor();
-        JSValue receiverConstructor = regexp.get(PropertyKey.CONSTRUCTOR);
+        JSValue receiverConstructor = regexp.get(JSPropertyKey.CONSTRUCTOR);
         if (realmRegExpConstructor != receiverConstructor) {
             return context.throwTypeError("RegExp.prototype.compile called on incompatible receiver");
         }
@@ -67,7 +64,7 @@ public final class RegExpPrototype {
 
         // Spec step 12: Perform ? Set(obj, "lastIndex", 0, true).
         // The 'true' means throw TypeError if the property is non-writable.
-        PropertyDescriptor lastIndexDesc = regexp.getOwnPropertyDescriptor(PropertyKey.LAST_INDEX);
+        JSPropertyDescriptor lastIndexDesc = regexp.getOwnPropertyDescriptor(JSPropertyKey.LAST_INDEX);
         if (lastIndexDesc != null && !lastIndexDesc.isWritable()) {
             return context.throwTypeError("Cannot assign to read only property 'lastIndex'");
         }
@@ -100,13 +97,13 @@ public final class RegExpPrototype {
                 String groupName = groupNames[i];
                 if (groupName != null) {
                     if (!(pairValue instanceof JSUndefined) || !groupIndices.hasOwnProperty(groupName)) {
-                        groupIndices.createDataProperty(PropertyKey.fromString(groupName), pairValue);
+                        groupIndices.createDataProperty(JSPropertyKey.fromString(groupName), pairValue);
                     }
                 }
             }
         }
         JSValue groupsValue = groupNames != null ? groupIndices : JSUndefined.INSTANCE;
-        indicesArray.createDataProperty(PropertyKey.GROUPS, groupsValue);
+        indicesArray.createDataProperty(JSPropertyKey.GROUPS, groupsValue);
         return indicesArray;
     }
 
@@ -123,9 +120,9 @@ public final class RegExpPrototype {
             String groupName = groupNames[i];
             if (groupName != null) {
                 if (captures[i] != null) {
-                    groups.createDataProperty(PropertyKey.fromString(groupName), new JSString(captures[i]));
+                    groups.createDataProperty(JSPropertyKey.fromString(groupName), new JSString(captures[i]));
                 } else if (!groups.hasOwnProperty(groupName)) {
-                    groups.createDataProperty(PropertyKey.fromString(groupName), JSUndefined.INSTANCE);
+                    groups.createDataProperty(JSPropertyKey.fromString(groupName), JSUndefined.INSTANCE);
                 }
             }
         }
@@ -235,13 +232,13 @@ public final class RegExpPrototype {
 
             int[][] indices = result.indices();
             if (indices != null && indices.length > 0) {
-                array.createDataProperty(PropertyKey.INDEX, JSNumber.of(indices[0][0]));
+                array.createDataProperty(JSPropertyKey.INDEX, JSNumber.of(indices[0][0]));
             }
-            array.createDataProperty(PropertyKey.INPUT, inputString);
-            array.createDataProperty(PropertyKey.GROUPS,
+            array.createDataProperty(JSPropertyKey.INPUT, inputString);
+            array.createDataProperty(JSPropertyKey.GROUPS,
                     createNamedGroupsValue(context, captures, regexp.getBytecode().groupNames()));
             if (regexp.hasIndices()) {
-                array.createDataProperty(PropertyKey.INDICES,
+                array.createDataProperty(JSPropertyKey.INDICES,
                         createIndicesValue(context, indices, regexp.getBytecode().groupNames()));
             }
 
@@ -432,7 +429,7 @@ public final class RegExpPrototype {
         if (!(thisArg instanceof JSObject regexpObject)) {
             return context.throwTypeError("RegExp.prototype.toString requires that 'this' be an Object");
         }
-        JSValue sourceValue = regexpObject.get(PropertyKey.fromString("source"));
+        JSValue sourceValue = regexpObject.get(JSPropertyKey.fromString("source"));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

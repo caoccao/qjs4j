@@ -17,9 +17,9 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSIterator;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
 
 /**
  * Implementation of Iterator constructor. Based on ES2024 Iterator specification.

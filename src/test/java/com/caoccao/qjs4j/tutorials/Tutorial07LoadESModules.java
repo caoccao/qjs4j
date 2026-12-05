@@ -17,12 +17,12 @@
 package com.caoccao.qjs4j.tutorials;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSFileSystemModuleLoader;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.module.JSFileSystemModuleLoader;
 
 import java.io.IOException;
 import java.nio.file.Files;

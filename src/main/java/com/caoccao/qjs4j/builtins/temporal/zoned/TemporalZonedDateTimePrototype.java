@@ -26,23 +26,17 @@ import com.caoccao.qjs4j.builtins.temporal.plain.TemporalDateProperty;
 import com.caoccao.qjs4j.builtins.temporal.plain.TemporalPartialDate;
 import com.caoccao.qjs4j.builtins.temporal.plain.TemporalPlainTimeConstructor;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.temporal.JSTemporalInstant;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDate;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainDateTime;
-import com.caoccao.qjs4j.core.temporal.JSTemporalPlainTime;
-import com.caoccao.qjs4j.core.temporal.JSTemporalZonedDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoDateTime;
+import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.format.TemporalZonedDateTimeToStringSettings;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDate;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTime;
-import com.caoccao.qjs4j.core.temporal.iso.IsoTime;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundSettings;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
 
 import java.math.BigInteger;
@@ -139,7 +133,7 @@ public final class TemporalZonedDateTimePrototype {
         }
 
         if (directionParam instanceof JSObject directionObject) {
-            JSValue directionValue = directionObject.get(PropertyKey.DIRECTION);
+            JSValue directionValue = directionObject.get(JSPropertyKey.DIRECTION);
             if (context.hasPendingException()) {
                 return null;
             }
@@ -412,10 +406,10 @@ public final class TemporalZonedDateTimePrototype {
 
         TemporalCalendarId calendarId = zonedDateTime.getCalendarId();
         TemporalTimeFields bag = new TemporalTimeFields(context, fieldsObject);
-        Integer dayField = bag.integerByKey(PropertyKey.DAY);
+        Integer dayField = bag.integerByKey(JSPropertyKey.DAY);
         bag.readThroughMinute();
-        Integer monthField = bag.integerByKey(PropertyKey.MONTH);
-        String monthCodeField = bag.stringByKey(PropertyKey.MONTH_CODE);
+        Integer monthField = bag.integerByKey(JSPropertyKey.MONTH);
+        String monthCodeField = bag.stringByKey(JSPropertyKey.MONTH_CODE);
         bag.readNanosecond();
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;

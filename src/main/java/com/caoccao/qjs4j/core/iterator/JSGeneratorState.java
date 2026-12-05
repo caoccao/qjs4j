@@ -16,10 +16,10 @@
 
 package com.caoccao.qjs4j.core.iterator;
 
-import com.caoccao.qjs4j.core.JSStackValue;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.YieldResult;
 

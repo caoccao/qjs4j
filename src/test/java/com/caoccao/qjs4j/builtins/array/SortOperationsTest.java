@@ -2,11 +2,12 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import org.junit.jupiter.api.Test;
 
 import java.util.Locale;
+
 import static org.assertj.core.api.Assertions.assertThat;
+
 class SortOperationsTest extends BaseJavetTest {
     @Test
     void defaultOrderConvertsPrimitivesOnceAndObjectsAtEachComparison() {

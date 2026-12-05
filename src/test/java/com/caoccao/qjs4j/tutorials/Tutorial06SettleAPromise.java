@@ -17,11 +17,11 @@
 package com.caoccao.qjs4j.tutorials;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSPromise;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSUndefined;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.promise.JSPromise;
 
 public class Tutorial06SettleAPromise {
     public static void main(String[] args) {

@@ -17,14 +17,7 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.IJSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSBigInt64Array;
-import com.caoccao.qjs4j.core.buffer.JSBigUint64Array;
-import com.caoccao.qjs4j.core.buffer.JSTypedArray;
-import com.caoccao.qjs4j.core.function.JSFunction;
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
-import com.caoccao.qjs4j.core.iterator.JSIterator;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 import java.util.ArrayList;
@@ -138,7 +131,7 @@ public final class TypedArrayPrototype {
         }
         for (long i = 0; i < kept.size(); i++) {
             context.checkExecutionInterrupt();
-            resultArray.set(PropertyKey.fromIndex(i), kept.get((int) i));
+            resultArray.set(JSPropertyKey.fromIndex(i), kept.get((int) i));
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -267,7 +260,7 @@ public final class TypedArrayPrototype {
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            resultArray.set(PropertyKey.fromIndex(k), mappedValue);
+            resultArray.set(JSPropertyKey.fromIndex(k), mappedValue);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -334,7 +327,7 @@ public final class TypedArrayPrototype {
     static JSValue speciesConstructor(JSContext context, JSTypedArray exemplar, boolean requireFunction) {
         // TypedArraySpeciesCreate's default constructor is the intrinsic one for the exemplar's element type.
         JSValue fallback = context.getIntrinsicGlobal(exemplar.getTypedArrayName());
-        JSValue constructor = exemplar.get(PropertyKey.CONSTRUCTOR);
+        JSValue constructor = exemplar.get(JSPropertyKey.CONSTRUCTOR);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -344,7 +337,7 @@ public final class TypedArrayPrototype {
         if (!(constructor instanceof JSObject object)) {
             return context.throwTypeError("constructor is not an object");
         }
-        JSValue species = object.get(PropertyKey.SYMBOL_SPECIES);
+        JSValue species = object.get(JSPropertyKey.SYMBOL_SPECIES);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -406,7 +399,7 @@ public final class TypedArrayPrototype {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
         if (thisArg instanceof JSObject jsObject) {
-            JSValue joinFn = jsObject.get(PropertyKey.fromString("join"));
+            JSValue joinFn = jsObject.get(JSPropertyKey.fromString("join"));
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }

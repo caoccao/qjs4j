@@ -17,13 +17,7 @@
 package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.boxed.JSStringObject;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.intl.JSIntlCollator;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.unicode.UnicodeCaseMapping;
 import com.caoccao.qjs4j.unicode.UnicodeNormalization;
 
@@ -307,11 +301,11 @@ public final class StringPrototype {
     }
 
     private static JSValue invokeRegExpMethod(JSContext context, JSValue thisArg, JSValue[] args,
-            PropertyKey methodKey) {
+            JSPropertyKey methodKey) {
         if (thisArg == null || thisArg.isNullOrUndefined()) {
             return context.throwTypeError("cannot convert to object");
         }
-        boolean all = methodKey == PropertyKey.SYMBOL_MATCH_ALL;
+        boolean all = methodKey == JSPropertyKey.SYMBOL_MATCH_ALL;
         JSValue argument = JSValue.argumentOrUndefined(args, 0);
         if (argument instanceof JSObject object) {
             if (all && !requireGlobalRegExp(context, object, "matchAll")) {
@@ -445,7 +439,7 @@ public final class StringPrototype {
      * regular expression.
      */
     public static JSValue match(JSContext context, JSValue thisArg, JSValue[] args) {
-        return invokeRegExpMethod(context, thisArg, args, PropertyKey.SYMBOL_MATCH);
+        return invokeRegExpMethod(context, thisArg, args, JSPropertyKey.SYMBOL_MATCH);
     }
 
     /**
@@ -453,7 +447,7 @@ public final class StringPrototype {
      * regular expression, including capturing groups.
      */
     public static JSValue matchAll(JSContext context, JSValue thisArg, JSValue[] args) {
-        return invokeRegExpMethod(context, thisArg, args, PropertyKey.SYMBOL_MATCH_ALL);
+        return invokeRegExpMethod(context, thisArg, args, JSPropertyKey.SYMBOL_MATCH_ALL);
     }
 
     /**
@@ -617,7 +611,7 @@ public final class StringPrototype {
             if (all && !requireGlobalRegExp(context, searchValueObject, "replaceAll")) {
                 return JSUndefined.INSTANCE;
             }
-            JSValue replacer = searchValueObject.get(PropertyKey.SYMBOL_REPLACE);
+            JSValue replacer = searchValueObject.get(JSPropertyKey.SYMBOL_REPLACE);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -708,7 +702,7 @@ public final class StringPrototype {
         if (context.hasPendingException() || isRegExp != 1) {
             return !context.hasPendingException();
         }
-        JSValue flags = object.get(PropertyKey.fromString("flags"));
+        JSValue flags = object.get(JSPropertyKey.fromString("flags"));
         if (context.hasPendingException()) {
             return false;
         }
@@ -732,7 +726,7 @@ public final class StringPrototype {
      * first match, or -1.
      */
     public static JSValue search(JSContext context, JSValue thisArg, JSValue[] args) {
-        return invokeRegExpMethod(context, thisArg, args, PropertyKey.SYMBOL_SEARCH);
+        return invokeRegExpMethod(context, thisArg, args, JSPropertyKey.SYMBOL_SEARCH);
     }
 
     private static JSValue searchString(JSContext context, JSValue thisArg, JSValue[] args, SearchMode mode) {
@@ -791,7 +785,7 @@ public final class StringPrototype {
         JSValue separatorArg = JSValue.argumentOrUndefined(args, 0);
         JSValue limitArg = JSValue.argumentOrUndefined(args, 1);
         if (separatorArg instanceof JSObject separatorObject) {
-            JSValue splitter = separatorObject.get(PropertyKey.SYMBOL_SPLIT);
+            JSValue splitter = separatorObject.get(JSPropertyKey.SYMBOL_SPLIT);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

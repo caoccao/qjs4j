@@ -18,10 +18,7 @@ package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -47,7 +44,7 @@ final class IteratorHelpers {
             if (!(arg instanceof JSObject sourceObject)) {
                 return context.throwTypeError("Iterator.concat called on non-object");
             }
-            JSValue iteratorMethod = getMethod(context, sourceObject, PropertyKey.SYMBOL_ITERATOR);
+            JSValue iteratorMethod = getMethod(context, sourceObject, JSPropertyKey.SYMBOL_ITERATOR);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }

@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.compilation.parser;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
+
 import java.util.*;
 
 /** ECMAScript declaration-name and scope conflict checks for statements. */

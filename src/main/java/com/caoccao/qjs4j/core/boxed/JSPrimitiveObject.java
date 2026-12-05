@@ -21,10 +21,10 @@ import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSValue;
 
 /** A boxed primitive keeps its original value independently of the mutable host-facing primitive slot. */
-abstract class JSPrimitiveObject<T extends JSValue> extends JSObject {
+public abstract class JSPrimitiveObject<T extends JSValue> extends JSObject {
     protected final T value;
 
-    JSPrimitiveObject(JSContext context, T value) {
+    protected JSPrimitiveObject(JSContext context, T value) {
         super(context);
         this.value = value;
         setPrimitiveValue(value);

@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.temporal.format;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
@@ -82,7 +81,7 @@ public record TemporalFractionalSecondDigitsOption(boolean auto, int digits) {
     }
 
     public static TemporalFractionalSecondDigitsOption read(JSContext context, JSObject options) {
-        JSValue value = options.get(PropertyKey.FRACTIONAL_SECOND_DIGITS);
+        JSValue value = options.get(JSPropertyKey.FRACTIONAL_SECOND_DIGITS);
         return context.hasPendingException()
                 ? null
                 : parse(context, value, "Temporal error: Invalid fractionalSecondDigits.");

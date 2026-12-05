@@ -17,11 +17,11 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.Literal;
-import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSBigInt;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.regexp.RegExpCompiler;

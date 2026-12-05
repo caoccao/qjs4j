@@ -17,14 +17,6 @@
 package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSBoundFunction;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
 
 /**
  * Implementation of JavaScript Function.prototype methods. Based on ES2020 Function.prototype specification.
@@ -93,9 +85,9 @@ public final class FunctionPrototype {
         // Per spec, read target's "length" property (not use internal getLength())
         // to handle overridden length values including Infinity, NaN, etc.
         double computedLength = 0;
-        PropertyDescriptor lengthDesc = callableObject.getOwnPropertyDescriptor(PropertyKey.LENGTH);
+        JSPropertyDescriptor lengthDesc = callableObject.getOwnPropertyDescriptor(JSPropertyKey.LENGTH);
         if (lengthDesc != null) {
-            JSValue targetLenValue = callableObject.get(PropertyKey.LENGTH);
+            JSValue targetLenValue = callableObject.get(JSPropertyKey.LENGTH);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -118,7 +110,7 @@ public final class FunctionPrototype {
 
         // Step 12-15: Compute name from target's "name" property
         // Per spec, read target's "name" property (not use internal getName())
-        JSValue targetNameValue = callableObject.get(PropertyKey.NAME);
+        JSValue targetNameValue = callableObject.get(JSPropertyKey.NAME);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -235,7 +227,7 @@ public final class FunctionPrototype {
         if (!(constructor instanceof JSObject constructorObj)) {
             return JSBoolean.FALSE;
         }
-        JSValue prototypeValue = constructorObj.get(PropertyKey.PROTOTYPE);
+        JSValue prototypeValue = constructorObj.get(JSPropertyKey.PROTOTYPE);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -254,7 +246,7 @@ public final class FunctionPrototype {
             }
             // Handle proxy getPrototypeOf trap
             if (currentPrototype instanceof JSProxy proxy) {
-                JSValue proxyProto = proxy.get(PropertyKey.SYMBOL_TO_STRING_TAG);
+                JSValue proxyProto = proxy.get(JSPropertyKey.SYMBOL_TO_STRING_TAG);
                 // Actually, we need to call [[GetPrototypeOf]] on the proxy
                 // For now, get the prototype from the proxy itself
             }
@@ -313,7 +305,7 @@ public final class FunctionPrototype {
         // Read the JS "name" property (may differ from internal getName())
         String name = "";
         if (thisArg instanceof JSObject funcObj) {
-            JSValue nameValue = funcObj.get(PropertyKey.NAME);
+            JSValue nameValue = funcObj.get(JSPropertyKey.NAME);
             if (nameValue instanceof JSString nameStr) {
                 name = nameStr.value();
             }

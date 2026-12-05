@@ -19,7 +19,7 @@ package com.caoccao.qjs4j.core.realm;
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,12 +39,12 @@ public class CrossRealmErrorTest extends BaseTest {
     private void assertResultWithAnEarlierForeignException(String foreignCode, String code, String expected) {
         JSContext mainContext = resetContext();
         JSContext foreignContext = mainContext.getRuntime().createContext();
-        mainContext.getGlobalObject().set(PropertyKey.fromString("foreign"), foreignContext.eval(foreignCode));
+        mainContext.getGlobalObject().set(JSPropertyKey.fromString("foreign"), foreignContext.eval(foreignCode));
         JSString earlierException = new JSString("host error");
         foreignContext.setPendingException(earlierException);
         mainContext.eval(code);
         mainContext.processMicrotasks();
-        assertThat(mainContext.getGlobalObject().get(PropertyKey.fromString("result")).toString()).as(code)
+        assertThat(mainContext.getGlobalObject().get(JSPropertyKey.fromString("result")).toString()).as(code)
                 .isEqualTo(expected);
         assertThat(foreignContext.getPendingException()).as("the foreign context's earlier exception")
                 .isSameAs(earlierException);
@@ -53,10 +53,10 @@ public class CrossRealmErrorTest extends BaseTest {
     private void assertResultWithForeignValue(String foreignCode, String code, String expected) {
         JSContext mainContext = resetContext();
         JSContext foreignContext = mainContext.getRuntime().createContext();
-        mainContext.getGlobalObject().set(PropertyKey.fromString("foreign"), foreignContext.eval(foreignCode));
+        mainContext.getGlobalObject().set(JSPropertyKey.fromString("foreign"), foreignContext.eval(foreignCode));
         mainContext.eval(code);
         drainBoth(mainContext, foreignContext);
-        assertThat(mainContext.getGlobalObject().get(PropertyKey.fromString("result")).toString()).as(code)
+        assertThat(mainContext.getGlobalObject().get(JSPropertyKey.fromString("result")).toString()).as(code)
                 .isEqualTo(expected);
         assertThat(foreignContext.hasPendingException()).as("pending in the foreign context").isFalse();
     }

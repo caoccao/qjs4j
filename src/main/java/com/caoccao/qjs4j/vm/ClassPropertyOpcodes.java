@@ -17,11 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 
 /** Class property bytecodes for private brands and super receivers. */
 final class ClassPropertyOpcodes {
@@ -40,8 +36,8 @@ final class ClassPropertyOpcodes {
                     : "Cannot read private member from a non-object");
             return value;
         }
-        PropertyKey key = PropertyKey.fromSymbol(symbol);
-        PropertyDescriptor descriptor = object instanceof JSProxy proxy
+        JSPropertyKey key = JSPropertyKey.fromSymbol(symbol);
+        JSPropertyDescriptor descriptor = object instanceof JSProxy proxy
                 ? proxy.getOwnPrivatePropertyDescriptorDirect(key)
                 : object.getOwnPropertyDescriptor(key);
         if (descriptor != null) {
@@ -67,7 +63,7 @@ final class ClassPropertyOpcodes {
         return value;
     }
 
-    private static void definePrivateField(VirtualMachine vm, JSObject object, PropertyKey key, JSValue value) {
+    private static void definePrivateField(VirtualMachine vm, JSObject object, JSPropertyKey key, JSValue value) {
         if (!object.isExtensible()) {
             vm.pendingException = vm.context.throwTypeError("Cannot define private field on a non-extensible object");
             return;
@@ -78,8 +74,8 @@ final class ClassPropertyOpcodes {
                     .throwTypeError("Cannot initialize the same private elements twice on an object");
             return;
         }
-        PropertyDescriptor descriptor = PropertyDescriptor.dataDescriptor(value,
-                PropertyDescriptor.DataState.ConfigurableWritable);
+        JSPropertyDescriptor descriptor = JSPropertyDescriptor.dataDescriptor(value,
+                JSPropertyDescriptor.DataState.ConfigurableWritable);
         if (proxy != null) {
             proxy.definePrivatePropertyDirect(key, descriptor);
         } else {
@@ -98,7 +94,7 @@ final class ClassPropertyOpcodes {
         if (!(objectValue instanceof JSObject object)) {
             vm.pendingException = vm.context.throwTypeError("Cannot define private field on non-object");
         } else if (privateSymbolValue instanceof JSSymbol symbol) {
-            definePrivateField(vm, object, PropertyKey.fromSymbol(symbol), value);
+            definePrivateField(vm, object, JSPropertyKey.fromSymbol(symbol), value);
         }
         frame.finishWithResult(op, sp, objectValue);
     }
@@ -142,7 +138,7 @@ final class ClassPropertyOpcodes {
         }
         boolean result = false;
         if (privateField instanceof JSSymbol symbol) {
-            result = jsObj.has(PropertyKey.fromSymbol(symbol));
+            result = jsObj.has(JSPropertyKey.fromSymbol(symbol));
         }
         operandStack.push(JSBoolean.valueOf(result));
         frame.finishStackOpcode(op);
@@ -166,7 +162,7 @@ final class ClassPropertyOpcodes {
         JSValue receiver = (JSValue) stack[--sp];
         VirtualMachine vm = frame.virtualMachine;
         if (base instanceof JSObject object) {
-            PropertyKey key = PropertyKey.fromValue(vm.context, keyValue);
+            JSPropertyKey key = JSPropertyKey.fromValue(vm.context, keyValue);
             if (write) {
                 putSuper(vm, object, key, receiver, result);
             } else {
@@ -182,7 +178,7 @@ final class ClassPropertyOpcodes {
         frame.finishWithResult(op, sp, result);
     }
 
-    private static void putSuper(VirtualMachine vm, JSObject object, PropertyKey key, JSValue receiverValue,
+    private static void putSuper(VirtualMachine vm, JSObject object, JSPropertyKey key, JSValue receiverValue,
             JSValue value) {
         JSObject receiver = receiverValue instanceof JSObject target ? target : vm.toObject(receiverValue);
         if (receiver == null) {

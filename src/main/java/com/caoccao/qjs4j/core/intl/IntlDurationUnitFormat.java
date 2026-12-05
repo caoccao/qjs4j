@@ -16,18 +16,25 @@
 
 package com.caoccao.qjs4j.core.intl;
 
-import com.caoccao.qjs4j.core.intl.JSIntlDurationFormat.FormatPart;
+import com.caoccao.qjs4j.core.JSIntlDurationFormat.FormatPart;
+
 import java.math.*;
 import java.text.NumberFormat;
 import java.util.*;
 
 /** Localized number and unit rendering shared by duration strings and their parts. */
-final class IntlDurationUnitFormat {
+public final class IntlDurationUnitFormat {
     /**
      * English CLDR unit names: {singular long, plural long, singular short, plural short, narrow}. Narrow uses no space
      * between the number and the unit symbol.
      */
     private static final Map<String, String[]> EN_UNIT_DATA = new HashMap<>();
+
+    /**
+     * Units in table order.
+     */
+    public static final List<String> UNIT_NAMES = List.of("years", "months", "weeks", "days", "hours", "minutes",
+            "seconds", "milliseconds", "microseconds", "nanoseconds");
 
     static {
         EN_UNIT_DATA.put("year", new String[]{"year", "years", "yr", "yrs", "y"});
@@ -57,7 +64,7 @@ final class IntlDurationUnitFormat {
     private final boolean truncate;
 
     private final String unit;
-    IntlDurationUnitFormat(Locale locale, String unit, String display, boolean twoDigit, int minFraction,
+    public IntlDurationUnitFormat(Locale locale, String unit, String display, boolean twoDigit, int minFraction,
             int maxFraction, boolean truncate) {
         this.locale = locale;
         this.unit = unit;
@@ -80,7 +87,7 @@ final class IntlDurationUnitFormat {
         return format.format(magnitude ? Math.abs(value) : value);
     }
 
-    String format(double value, BigDecimal fraction, boolean suppressSign) {
+    public String format(double value, BigDecimal fraction, boolean suppressSign) {
         String number = digits(value, fraction, suppressSign);
         return unit == null ? number : joinNumberAndUnit(number, unit, display, locale);
     }
@@ -93,7 +100,7 @@ final class IntlDurationUnitFormat {
         return numberFormat;
     }
 
-    List<FormatPart> parts(double value, BigDecimal fraction, boolean suppressSign) {
+    public List<FormatPart> parts(double value, BigDecimal fraction, boolean suppressSign) {
         boolean negative = fraction == null
                 ? (value < 0 || Double.doubleToRawLongBits(value) == Long.MIN_VALUE)
                 : fraction.signum() < 0;
@@ -162,7 +169,7 @@ final class IntlDurationUnitFormat {
      *            the locale
      * @return the formatted unit, or null when the locale is not English or the unit is not a time unit
      */
-    static String formatEnglishTimeUnit(String numberPart, String unit, String unitDisplay, Locale locale) {
+    public static String formatEnglishTimeUnit(String numberPart, String unit, String unitDisplay, Locale locale) {
         String unitName = getEnglishTimeUnitName(numberPart, unit, unitDisplay, locale);
         if (unitName == null) {
             return null;

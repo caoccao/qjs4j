@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.date;
 
+import com.caoccao.qjs4j.core.JSDate;
 import com.caoccao.qjs4j.unicode.UnicodeData;
 
 /**
@@ -29,7 +30,7 @@ import com.caoccao.qjs4j.unicode.UnicodeData;
  * form parsed to {@code NaN}; it also trimmed the input, which made {@code " 2024-01-01"} an ISO date (UTC) where V8
  * reads a legacy date (local time), and accepted a comma as the ISO decimal separator, which V8 refuses.
  */
-final class JSDateParser {
+public final class JSDateParser {
     private static final int AM_PM = 4;
     private static final int DAY = 2;
     private static final int HOUR = 3;
@@ -100,7 +101,7 @@ final class JSDateParser {
      *            the string
      * @return the time value, or {@code NaN} when the string is not a date V8 accepts
      */
-    static double parse(String input) {
+    public static double parse(String input) {
         Tokenizer scanner = new Tokenizer(input);
         DayComposer day = new DayComposer();
         TimeComposer time = new TimeComposer();

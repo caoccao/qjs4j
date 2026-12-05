@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSGenerator;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.iterator.JSGenerator;
 
 /**
  * Generator.prototype methods. Based on QuickJS js_generator_next (js_generator_proto_funcs).

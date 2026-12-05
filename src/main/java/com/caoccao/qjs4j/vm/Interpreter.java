@@ -17,7 +17,9 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.property.GlobalVariableCache;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 /**
@@ -99,7 +101,7 @@ final class Interpreter {
      * @return the value; null when the cache cannot answer, for the handler
      */
     private static JSValue cachedField(Bytecode bytecode, JSContext context, byte[] code, int pc, JSValue receiver) {
-        PropertyCache cache = bytecode.getGetFieldCache(ByteArrayAccess.read32(code, pc + 1));
+        JSPropertyCache cache = bytecode.getGetFieldCache(ByteArrayAccess.read32(code, pc + 1));
         JSValue value = cache.get(context, receiver);
         return value != null ? value : cache.recordGet(context, receiver);
     }
@@ -125,7 +127,7 @@ final class Interpreter {
      */
     private static boolean cachedPut(Bytecode bytecode, JSContext context, byte[] code, int pc, JSObject object,
             JSValue value) {
-        PropertyCache cache = bytecode.getPutFieldCache(ByteArrayAccess.read32(code, pc + 1));
+        JSPropertyCache cache = bytecode.getPutFieldCache(ByteArrayAccess.read32(code, pc + 1));
         return cache.put(object, value) || cache.recordPut(context, object, value);
     }
 

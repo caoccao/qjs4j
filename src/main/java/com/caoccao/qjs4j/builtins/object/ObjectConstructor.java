@@ -17,15 +17,6 @@
 package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.boxed.JSBigIntObject;
-import com.caoccao.qjs4j.core.boxed.JSBooleanObject;
-import com.caoccao.qjs4j.core.boxed.JSNumberObject;
-import com.caoccao.qjs4j.core.boxed.JSStringObject;
-import com.caoccao.qjs4j.core.boxed.JSSymbolObject;
-import com.caoccao.qjs4j.core.function.JSCall;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -68,8 +59,8 @@ public final class ObjectConstructor {
             }
 
             // Step 4b.ii: Let keys be from.[[OwnPropertyKeys]]()
-            List<PropertyKey> keys = sourceObj.getOwnPropertyKeys();
-            for (PropertyKey key : keys) {
+            List<JSPropertyKey> keys = sourceObj.getOwnPropertyKeys();
+            for (JSPropertyKey key : keys) {
                 // Step 4c.i / 4c.iii: enumerable own property? Only that bit is needed.
                 if (!sourceObj.isOwnPropertyEnumerable(key)) {
                     continue;
@@ -210,8 +201,8 @@ public final class ObjectConstructor {
 
     private static JSValue defineProperties(JSContext context, JSObject target, JSObject properties,
             boolean freshObject) {
-        for (PropertyKey key : properties.getOwnPropertyKeys()) {
-            PropertyDescriptor own = properties.getOwnPropertyDescriptor(key);
+        for (JSPropertyKey key : properties.getOwnPropertyKeys()) {
+            JSPropertyDescriptor own = properties.getOwnPropertyDescriptor(key);
             if (own == null || !own.isEnumerable()) {
                 continue;
             }
@@ -222,7 +213,7 @@ public final class ObjectConstructor {
             if (!(value instanceof JSObject descriptorObject)) {
                 return context.throwTypeError("Property descriptor must be an object");
             }
-            PropertyDescriptor descriptor = toPropertyDescriptor(context, descriptorObject);
+            JSPropertyDescriptor descriptor = toPropertyDescriptor(context, descriptorObject);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -293,14 +284,14 @@ public final class ObjectConstructor {
             return context.createJSArray(fastResult, ordinaryObject);
         }
 
-        List<PropertyKey> propertyKeys = obj.getOwnPropertyKeys();
+        List<JSPropertyKey> propertyKeys = obj.getOwnPropertyKeys();
         boolean pairs = kind == EnumerableKind.ENTRY;
         if (!pairs && context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
         JSArray entries = pairs ? context.createJSArray() : null;
         List<JSValue> values = pairs ? null : new ArrayList<>();
-        for (PropertyKey key : propertyKeys) {
+        for (JSPropertyKey key : propertyKeys) {
             if (key.isSymbol()) {
                 continue;
             }
@@ -422,7 +413,7 @@ public final class ObjectConstructor {
         }
 
         // Step 2: Let P be ? ToPropertyKey(property) - supports symbols
-        PropertyKey key = PropertyKey.fromValue(context, args[1]);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, args[1]);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -443,7 +434,7 @@ public final class ObjectConstructor {
         }
 
         JSString propName = JSTypeConversions.toString(context, args[0]);
-        PropertyKey key = PropertyKey.fromString(propName.value());
+        JSPropertyKey key = JSPropertyKey.fromString(propName.value());
 
         return JSBoolean.valueOf(obj.hasOwnProperty(key));
     }
@@ -509,8 +500,8 @@ public final class ObjectConstructor {
 
     private static JSValue ownDescriptor(JSContext context, JSObject obj, JSValue[] args) {
         JSValue propertyArg = JSValue.argumentOrUndefined(args, 1);
-        PropertyKey key = PropertyKey.fromValue(context, propertyArg);
-        PropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, propertyArg);
+        JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
 
         if (desc == null) {
             return JSUndefined.INSTANCE;
@@ -521,10 +512,10 @@ public final class ObjectConstructor {
 
     private static JSValue ownDescriptors(JSContext context, JSObject obj, JSValue[] args) {
         JSObject result = context.createJSObject();
-        List<PropertyKey> keys = obj.getOwnPropertyKeys();
+        List<JSPropertyKey> keys = obj.getOwnPropertyKeys();
 
-        for (PropertyKey key : keys) {
-            PropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
+        for (JSPropertyKey key : keys) {
+            JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
             if (desc != null) {
                 result.set(key, desc.toDescriptorObject(context));
             }
@@ -541,8 +532,8 @@ public final class ObjectConstructor {
         }
 
         JSArray result = context.createJSArray();
-        List<PropertyKey> keys = obj.getOwnPropertyKeys();
-        for (PropertyKey key : keys) {
+        List<JSPropertyKey> keys = obj.getOwnPropertyKeys();
+        for (JSPropertyKey key : keys) {
             if (key.isSymbol() == symbols) {
                 result.push(symbols ? key.asSymbol() : new JSString(key.toPropertyString()));
             }
@@ -619,10 +610,10 @@ public final class ObjectConstructor {
 
     /**
      * ToPropertyDescriptor(Obj) ES2024 6.2.6.5 / QuickJS js_obj_to_desc Converts a descriptor object to a
-     * PropertyDescriptor, using HasProperty + Get.
+     * JSPropertyDescriptor, using HasProperty + Get.
      */
-    static PropertyDescriptor toPropertyDescriptor(JSContext context, JSObject descObj) {
-        return PropertyDescriptor.fromDescriptorObject(context, descObj, true);
+    static JSPropertyDescriptor toPropertyDescriptor(JSContext context, JSObject descObj) {
+        return JSPropertyDescriptor.fromDescriptorObject(context, descObj, true);
     }
 
     /**

@@ -16,27 +16,28 @@
 
 package com.caoccao.qjs4j.core.proxy;
 
+import com.caoccao.qjs4j.core.IJSArrayBuffer;
 import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSArrayBuffer;
 import com.caoccao.qjs4j.core.JSBoolean;
+import com.caoccao.qjs4j.core.JSBoundFunction;
+import com.caoccao.qjs4j.core.JSCall;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSDataView;
+import com.caoccao.qjs4j.core.JSFunction;
+import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNull;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSProxy;
+import com.caoccao.qjs4j.core.JSRegExp;
+import com.caoccao.qjs4j.core.JSSharedArrayBuffer;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSTypeChecking;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.buffer.IJSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSArrayBuffer;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
-import com.caoccao.qjs4j.core.buffer.JSSharedArrayBuffer;
-import com.caoccao.qjs4j.core.function.JSBoundFunction;
-import com.caoccao.qjs4j.core.function.JSCall;
+import com.caoccao.qjs4j.core.JSPropertyDescriptor;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 
@@ -239,7 +240,7 @@ public final class JSReflectObject {
         return constructFunction(context, target, args, target);
     }
 
-    static JSValue constructWithNewTarget(JSContext context, JSValue target, JSValue[] args, JSValue newTarget) {
+    public static JSValue constructWithNewTarget(JSContext context, JSValue target, JSValue[] args, JSValue newTarget) {
         if (!JSTypeChecking.isConstructor(newTarget)) {
             return context.throwTypeError("Reflect.construct newTarget is not a constructor");
         }
@@ -253,12 +254,13 @@ public final class JSReflectObject {
         return ReflectTarget.property(context, "defineProperty", args, JSReflectObject::definePropertyOnTarget);
     }
 
-    private static JSValue definePropertyOnTarget(JSContext context, JSObject target, PropertyKey key, JSValue[] args) {
+    private static JSValue definePropertyOnTarget(JSContext context, JSObject target, JSPropertyKey key,
+            JSValue[] args) {
         if (args.length < 3 || !(args[2] instanceof JSObject attributes)) {
             return context.throwTypeError("Property description must be an object");
         }
 
-        PropertyDescriptor descriptor = PropertyDescriptor.readDefinition(context, attributes, true);
+        JSPropertyDescriptor descriptor = JSPropertyDescriptor.readDefinition(context, attributes, true);
         if (descriptor == null) {
             return context.getPendingException();
         }
@@ -282,7 +284,7 @@ public final class JSReflectObject {
             return JSBoolean.TRUE;
         }
 
-        PropertyKey key = PropertyKey.fromValue(context, args[1]);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, args[1]);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -306,7 +308,7 @@ public final class JSReflectObject {
         return ReflectTarget.property(context, "get", args, JSReflectObject::getOnTarget);
     }
 
-    private static JSValue getOnTarget(JSContext context, JSObject target, PropertyKey key, JSValue[] args) {
+    private static JSValue getOnTarget(JSContext context, JSObject target, JSPropertyKey key, JSValue[] args) {
         JSValue receiver = args.length > 2 ? args[2] : target;
         JSValue result = target.get(key, receiver);
         // Cross-realm: if the getter moved the exception to the receiver's context,
@@ -328,9 +330,9 @@ public final class JSReflectObject {
                 JSReflectObject::getOwnPropertyDescriptorOnTarget);
     }
 
-    private static JSValue getOwnPropertyDescriptorOnTarget(JSContext context, JSObject target, PropertyKey key,
+    private static JSValue getOwnPropertyDescriptorOnTarget(JSContext context, JSObject target, JSPropertyKey key,
             JSValue[] args) {
-        PropertyDescriptor descriptor = target.getOwnPropertyDescriptor(key);
+        JSPropertyDescriptor descriptor = target.getOwnPropertyDescriptor(key);
         if (descriptor == null) {
             return JSUndefined.INSTANCE;
         }
@@ -386,7 +388,7 @@ public final class JSReflectObject {
 
     private static JSValue ownKeysOnTarget(JSContext context, JSObject target, JSValue[] args) {
         JSArray result = context.createJSArray();
-        for (PropertyKey key : target.ownPropertyKeys()) {
+        for (JSPropertyKey key : target.ownPropertyKeys()) {
             if (key.isSymbol()) {
                 result.push(key.asSymbol());
             } else {
@@ -411,7 +413,7 @@ public final class JSReflectObject {
         return ReflectTarget.property(context, "set", args, JSReflectObject::setOnTarget);
     }
 
-    private static JSValue setOnTarget(JSContext context, JSObject target, PropertyKey key, JSValue[] args) {
+    private static JSValue setOnTarget(JSContext context, JSObject target, JSPropertyKey key, JSValue[] args) {
         JSValue value = JSValue.argumentOrUndefined(args, 2);
         JSValue receiver = args.length > 3 ? args[3] : target;
 

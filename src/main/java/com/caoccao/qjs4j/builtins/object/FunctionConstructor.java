@@ -18,10 +18,6 @@ package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
@@ -145,8 +141,8 @@ public final class FunctionConstructor {
                     bytecodeFunction.setSourceCode(toStringSource.toString());
                 }
                 if (resultObject instanceof JSFunction) {
-                    resultObject.defineProperty(PropertyKey.NAME, new JSString("anonymous"),
-                            PropertyDescriptor.DataState.Configurable);
+                    resultObject.defineProperty(JSPropertyKey.NAME, new JSString("anonymous"),
+                            JSPropertyDescriptor.DataState.Configurable);
                 }
                 JSValue constructorNewTarget = context.getNativeConstructorNewTarget();
                 if (constructorNewTarget instanceof JSObject newTargetObject) {

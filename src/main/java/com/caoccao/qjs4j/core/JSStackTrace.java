@@ -15,9 +15,6 @@
  */
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-
 /**
  * The stack trace captured for an error, or for an object {@code Error.captureStackTrace} was applied to.
  * <p>
@@ -38,7 +35,7 @@ public final class JSStackTrace {
      * @param message
      *            the owner's {@code message} when the trace was captured
      */
-    JSStackTrace(String frames, JSValue message) {
+    public JSStackTrace(String frames, JSValue message) {
         this.frames = frames;
         this.message = message;
         this.value = null;
@@ -54,7 +51,7 @@ public final class JSStackTrace {
     private String formatHeader(JSContext context, JSObject owner) {
         String name = JSError.NAME;
         String messageText = "";
-        JSValue nameValue = owner.get(PropertyKey.NAME);
+        JSValue nameValue = owner.get(JSPropertyKey.NAME);
         if (!context.hasPendingException() && !(nameValue instanceof JSUndefined)) {
             name = JSTypeConversions.toJavaString(context, nameValue);
         }
@@ -81,7 +78,7 @@ public final class JSStackTrace {
      *
      * @return the frames, or null when none were captured
      */
-    String getFrames() {
+    public String getFrames() {
         return frames;
     }
 
@@ -94,7 +91,7 @@ public final class JSStackTrace {
      *            the object the trace belongs to
      * @return the value
      */
-    JSValue getValue(JSContext context, JSObject owner) {
+    public JSValue getValue(JSContext context, JSObject owner) {
         if (value == null) {
             if (frames == null) {
                 value = JSUndefined.INSTANCE;
@@ -106,7 +103,7 @@ public final class JSStackTrace {
         return value;
     }
 
-    void setValue(JSValue value) {
+    public void setValue(JSValue value) {
         this.value = value;
     }
 }

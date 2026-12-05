@@ -18,10 +18,6 @@ package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -91,7 +87,7 @@ public class ObjectPrototypeTest extends BaseJavetTest {
         assertThat(__defineGetter__.call("prop", getter)).isEqualTo(JSUndefined.INSTANCE);
 
         // Verify getter was defined
-        PropertyDescriptor desc = obj.getOwnPropertyDescriptor(PropertyKey.fromString("prop"));
+        JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(JSPropertyKey.fromString("prop"));
         assertThat(desc).isNotNull();
         assertThat(desc.getGetter()).isEqualTo(getter);
 
@@ -138,7 +134,7 @@ public class ObjectPrototypeTest extends BaseJavetTest {
         assertThat(__defineSetter__.call("prop", setter)).isEqualTo(JSUndefined.INSTANCE);
 
         // Verify setter was defined
-        PropertyDescriptor desc = obj.getOwnPropertyDescriptor(PropertyKey.fromString("prop"));
+        JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(JSPropertyKey.fromString("prop"));
         assertThat(desc).isNotNull();
         assertThat(desc.getSetter()).isEqualTo(setter);
 

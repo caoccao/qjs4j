@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.disposable;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.disposable.JSDisposableStack;
 
 /**
  * Implementation of DisposableStack.prototype methods.

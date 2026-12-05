@@ -18,9 +18,9 @@ package com.caoccao.qjs4j.compilation.ast;
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.compilation.compiler.BytecodeCompiler;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.vm.Bytecode;
 import org.junit.jupiter.api.Test;
 
@@ -51,7 +51,7 @@ public class HoistedDeclarationCollectorTest extends BaseTest {
             Compiler.CompileResult result = new Compiler("{ function f() {} }", "blocked.js").setContext(context)
                     .setBlockedAnnexBFunctionNames(blocked).compile(false);
             context.getVirtualMachine().execute(result.function(), context.getGlobalObject(), JSValue.NO_ARGS);
-            assertThat(context.getGlobalObject().has(PropertyKey.fromString("f"))).isEqualTo(blocked == null);
+            assertThat(context.getGlobalObject().has(JSPropertyKey.fromString("f"))).isEqualTo(blocked == null);
         }
         BytecodeCompiler compiler = new BytecodeCompiler();
         compiler.setBlockedAnnexBFunctionNames(null);

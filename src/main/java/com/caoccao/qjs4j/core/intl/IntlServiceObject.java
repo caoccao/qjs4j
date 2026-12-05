@@ -17,18 +17,18 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+
 import java.util.Locale;
 
 /** An Intl service exposes its initialized options as own data properties on a fresh ordinary object. */
-abstract class IntlServiceObject extends IntlLocaleObject {
-    IntlServiceObject(JSContext context, Locale locale) {
+public abstract class IntlServiceObject extends IntlLocaleObject {
+    protected IntlServiceObject(JSContext context, Locale locale) {
         super(context, locale);
     }
 
-    abstract void defineResolvedOptions(JSObject options);
+    protected abstract void defineResolvedOptions(JSObject options);
 
-    String resolvedLocaleTag() {
+    protected String resolvedLocaleTag() {
         return getLocale().toLanguageTag();
     }
 
@@ -40,7 +40,7 @@ abstract class IntlServiceObject extends IntlLocaleObject {
         }
         IntlServiceObject service = type.cast(receiver);
         JSObject options = context.createJSObject();
-        options.createDataProperty(PropertyKey.LOCALE, new JSString(service.resolvedLocaleTag()));
+        options.createDataProperty(JSPropertyKey.LOCALE, new JSString(service.resolvedLocaleTag()));
         service.defineResolvedOptions(options);
         return options;
     }

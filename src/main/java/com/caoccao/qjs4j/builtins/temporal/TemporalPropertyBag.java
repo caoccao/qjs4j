@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.builtins.temporal;
 
 import com.caoccao.qjs4j.builtins.temporal.plain.TemporalPartialDate;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoMonth;
@@ -38,11 +37,11 @@ public class TemporalPropertyBag {
     }
 
     public TemporalCalendarId calendar() {
-        JSValue calendar = valueByKey(PropertyKey.CALENDAR);
+        JSValue calendar = valueByKey(JSPropertyKey.CALENDAR);
         return context.hasPendingException() ? null : TemporalCalendarId.createFromCalendarValue(context, calendar);
     }
 
-    public boolean hasDefinedByKey(PropertyKey name) {
+    public boolean hasDefinedByKey(JSPropertyKey name) {
         JSValue field = valueByKey(name);
         return field != null && !(field instanceof JSUndefined);
     }
@@ -52,18 +51,18 @@ public class TemporalPropertyBag {
     }
 
     public Integer integer(String name) {
-        return integerByKey(PropertyKey.fromString(name));
+        return integerByKey(JSPropertyKey.fromString(name));
     }
 
-    public Integer integerByKey(PropertyKey name) {
+    public Integer integerByKey(JSPropertyKey name) {
         return context.hasPendingException() ? null : TemporalUtils.getOptionalIntegerFieldByKey(context, fields, name);
     }
 
     public Integer integral(String name) {
-        return integralByKey(PropertyKey.fromString(name));
+        return integralByKey(JSPropertyKey.fromString(name));
     }
 
-    public Integer integralByKey(PropertyKey name) {
+    public Integer integralByKey(JSPropertyKey name) {
         if (context.hasPendingException()) {
             return null;
         }
@@ -75,7 +74,7 @@ public class TemporalPropertyBag {
         return context.hasPendingException() ? null : (int) result;
     }
 
-    public int integralOrZeroByKey(PropertyKey name) {
+    public int integralOrZeroByKey(JSPropertyKey name) {
         Integer value = integralByKey(name);
         return value == null ? 0 : value;
     }
@@ -84,12 +83,12 @@ public class TemporalPropertyBag {
         if (context.hasPendingException()) {
             return null;
         }
-        JSValue value = fields.get(PropertyKey.MONTH_CODE);
+        JSValue value = fields.get(JSPropertyKey.MONTH_CODE);
         return context.hasPendingException() ? null : IsoMonth.fromField(context, value);
     }
 
     public String offset() {
-        JSValue value = valueByKey(PropertyKey.OFFSET);
+        JSValue value = valueByKey(JSPropertyKey.OFFSET);
         if (context.hasPendingException() || JSTypeChecking.isUndefinedOrMissing(value)) {
             return null;
         }
@@ -112,32 +111,32 @@ public class TemporalPropertyBag {
 
     public TemporalPartialDate readYearAndEra(TemporalCalendarId calendar, Integer day, Integer month,
             String monthCode) {
-        Integer year = integerByKey(PropertyKey.YEAR);
-        String era = calendar.hasEra() ? stringByKey(PropertyKey.ERA) : null;
-        Integer eraYear = calendar.hasEra() ? integerByKey(PropertyKey.ERA_YEAR) : null;
+        Integer year = integerByKey(JSPropertyKey.YEAR);
+        String era = calendar.hasEra() ? stringByKey(JSPropertyKey.ERA) : null;
+        Integer eraYear = calendar.hasEra() ? integerByKey(JSPropertyKey.ERA_YEAR) : null;
         return new TemporalPartialDate(day, month, monthCode, year, era, eraYear);
     }
 
     public Integer resolvedYear(TemporalCalendarId calendar, String missingEraMessage) {
-        Integer year = integerByKey(PropertyKey.YEAR);
+        Integer year = integerByKey(JSPropertyKey.YEAR);
         return context.hasPendingException()
                 ? null
                 : TemporalUtils.resolveEraYear(context, fields, calendar, year, missingEraMessage);
     }
 
     public String string(String name) {
-        return stringByKey(PropertyKey.fromString(name));
+        return stringByKey(JSPropertyKey.fromString(name));
     }
 
-    public String stringByKey(PropertyKey name) {
+    public String stringByKey(JSPropertyKey name) {
         return context.hasPendingException() ? null : TemporalUtils.getStringOptionByKey(context, fields, name, null);
     }
 
     public int time(String name, int fallback) {
-        return timeByKey(PropertyKey.fromString(name), fallback);
+        return timeByKey(JSPropertyKey.fromString(name), fallback);
     }
 
-    public int timeByKey(PropertyKey name, int fallback) {
+    public int timeByKey(JSPropertyKey name, int fallback) {
         Integer value = integerByKey(name);
         if (value == null) {
             return fallback;
@@ -147,10 +146,10 @@ public class TemporalPropertyBag {
     }
 
     public JSValue value(String name) {
-        return valueByKey(PropertyKey.fromString(name));
+        return valueByKey(JSPropertyKey.fromString(name));
     }
 
-    public JSValue valueByKey(PropertyKey name) {
+    public JSValue valueByKey(JSPropertyKey name) {
         return context.hasPendingException() ? null : fields.get(name);
     }
 }

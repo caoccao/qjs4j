@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.builtins.array;
 import com.caoccao.qjs4j.builtins.object.ObjectPrototype;
 import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /**
  * Array prototype methods. Implements ECMAScript Array.prototype methods.
@@ -27,12 +26,14 @@ import com.caoccao.qjs4j.core.property.PropertyKey;
  * @see <a href="https://tc39.es/ecma262/#sec-properties-of-the-array-prototype-object">ECMAScript Array.prototype</a>
  */
 public final class ArrayPrototype {
-    private static final PropertyKey[] UNSCOPABLE_KEYS = {PropertyKey.fromString("at"),
-            PropertyKey.fromString("copyWithin"), PropertyKey.fromString("entries"), PropertyKey.fromString("fill"),
-            PropertyKey.fromString("find"), PropertyKey.fromString("findIndex"), PropertyKey.fromString("findLast"),
-            PropertyKey.fromString("findLastIndex"), PropertyKey.fromString("flat"), PropertyKey.fromString("flatMap"),
-            PropertyKey.fromString("includes"), PropertyKey.fromString("keys"), PropertyKey.fromString("toReversed"),
-            PropertyKey.fromString("toSorted"), PropertyKey.fromString("toSpliced"), PropertyKey.fromString("values")};
+    private static final JSPropertyKey[] UNSCOPABLE_KEYS = {JSPropertyKey.fromString("at"),
+            JSPropertyKey.fromString("copyWithin"), JSPropertyKey.fromString("entries"),
+            JSPropertyKey.fromString("fill"), JSPropertyKey.fromString("find"), JSPropertyKey.fromString("findIndex"),
+            JSPropertyKey.fromString("findLast"), JSPropertyKey.fromString("findLastIndex"),
+            JSPropertyKey.fromString("flat"), JSPropertyKey.fromString("flatMap"), JSPropertyKey.fromString("includes"),
+            JSPropertyKey.fromString("keys"), JSPropertyKey.fromString("toReversed"),
+            JSPropertyKey.fromString("toSorted"), JSPropertyKey.fromString("toSpliced"),
+            JSPropertyKey.fromString("values")};
 
     /**
      * Array.prototype.at(index) ES2022 23.1.3.1 Returns the element at the specified index, supporting negative
@@ -75,7 +76,7 @@ public final class ArrayPrototype {
         JSObject unscopables = context.createJSObject();
         unscopables.setPrototype(null);
 
-        for (PropertyKey key : UNSCOPABLE_KEYS) {
+        for (JSPropertyKey key : UNSCOPABLE_KEYS) {
             unscopables.set(key, JSBoolean.TRUE);
         }
         return unscopables;
@@ -162,7 +163,7 @@ public final class ArrayPrototype {
         if (obj instanceof JSArray arr) {
             return arr.get(index);
         }
-        return obj.get(PropertyKey.fromIndexString(index));
+        return obj.get(JSPropertyKey.fromIndexString(index));
     }
 
     /**
@@ -216,7 +217,7 @@ public final class ArrayPrototype {
         if (obj instanceof JSArray arr) {
             return arr.getLength();
         }
-        JSValue lenVal = obj.get(PropertyKey.LENGTH);
+        JSValue lenVal = obj.get(JSPropertyKey.LENGTH);
         if (context.hasPendingException()) {
             return -1;
         }
@@ -382,7 +383,7 @@ public final class ArrayPrototype {
         if (object == null) {
             return context.getPendingException();
         }
-        JSValue joinValue = object.get(PropertyKey.fromString("join"), thisArg);
+        JSValue joinValue = object.get(JSPropertyKey.fromString("join"), thisArg);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }

@@ -16,10 +16,10 @@
 
 package com.caoccao.qjs4j.exceptions;
 
+import com.caoccao.qjs4j.core.JSError;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.property.PropertyKey;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 
 /**
  * VM exception for runtime errors.
@@ -36,7 +36,7 @@ public class JSVirtualMachineException extends RuntimeException {
      * Wrap a thrown {@link JSError}.
      * <p>
      * The headline is read from physical storage. {@code JSError.getMessage()} is an ordinary
-     * {@code get(PropertyKey.MESSAGE)}, so building this exception from it ran a guest accessor while an error was
+     * {@code get(JSPropertyKey.MESSAGE)}, so building this exception from it ran a guest accessor while an error was
      * already in flight — the same defect the diagnostic path in {@link JSException} was hardened against, on the other
      * of the two routes an uncaught error takes out of the interpreter.
      *
@@ -100,7 +100,7 @@ public class JSVirtualMachineException extends RuntimeException {
      * @return the message, or the empty string when it is absent or is not a string
      */
     private static String diagnosticMessage(JSError jsError) {
-        return jsError.findDataPropertyForDiagnostics(PropertyKey.MESSAGE) instanceof JSString message
+        return jsError.findDataPropertyForDiagnostics(JSPropertyKey.MESSAGE) instanceof JSString message
                 ? message.value()
                 : "";
     }

@@ -17,11 +17,10 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 import java.util.*;
+
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.*;
 
 /** Intl.ListFormat construction and formatting of iterable string lists. */
@@ -50,15 +49,15 @@ final class IntlListFormatBuiltins {
             }
 
             String type = IntlFormatOptions.normalizeOption(
-                    IntlFormatOptions.readStringOption(context, optionsObj, PropertyKey.TYPE), "conjunction",
+                    IntlFormatOptions.readStringOption(context, optionsObj, JSPropertyKey.TYPE), "conjunction",
                     "conjunction", "disjunction", "unit");
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
 
             String style = IntlFormatOptions.normalizeOption(
-                    IntlFormatOptions.readStringOption(context, optionsObj, PropertyKey.STYLE), "long", "long", "short",
-                    "narrow");
+                    IntlFormatOptions.readStringOption(context, optionsObj, JSPropertyKey.STYLE), "long", "long",
+                    "short", "narrow");
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

@@ -17,22 +17,9 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.buffer.JSDataView;
-import com.caoccao.qjs4j.core.error.JSError;
-import com.caoccao.qjs4j.core.error.JSStackFrame;
-import com.caoccao.qjs4j.core.function.JSArguments;
-import com.caoccao.qjs4j.core.function.JSBoundFunction;
-import com.caoccao.qjs4j.core.function.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.function.JSCall;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
-import com.caoccao.qjs4j.core.regexp.JSRegExp;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
@@ -473,25 +460,25 @@ public final class VirtualMachine {
             return;
         }
 
-        Set<PropertyKey> excludedKeys = null;
+        Set<JSPropertyKey> excludedKeys = null;
         if (excludeListValue instanceof JSArray excludeArray) {
             excludedKeys = new HashSet<>();
             for (int i = 0; i < excludeArray.getLength(); i++) {
-                excludedKeys.add(PropertyKey.fromValue(context, excludeArray.get(i)));
+                excludedKeys.add(JSPropertyKey.fromValue(context, excludeArray.get(i)));
             }
         } else if (excludeListValue instanceof JSObject excludeObject) {
             excludedKeys = new HashSet<>();
             Collections.addAll(excludedKeys, excludeObject.ownPropertyKeys());
         } else if (excludeListValue != null && !excludeListValue.isNullOrUndefined()) {
             excludedKeys = new HashSet<>();
-            excludedKeys.add(PropertyKey.fromValue(context, excludeListValue));
+            excludedKeys.add(JSPropertyKey.fromValue(context, excludeListValue));
         }
 
-        for (PropertyKey key : sourceObject.getOwnPropertyKeys()) {
+        for (JSPropertyKey key : sourceObject.getOwnPropertyKeys()) {
             if (isExcludedPropertyKey(excludedKeys, key)) {
                 continue;
             }
-            PropertyDescriptor descriptor = sourceObject.getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor descriptor = sourceObject.getOwnPropertyDescriptor(key);
             if (descriptor == null || !descriptor.isEnumerable()) {
                 continue;
             }
@@ -548,7 +535,7 @@ public final class VirtualMachine {
     JSObject createReferenceObject(Opcode makeRefOpcode, int refIndex, String atomName) {
         StackFrame capturedFrame = currentFrame;
         JSObject referenceObject = new JSObject(context);
-        PropertyKey key = PropertyKey.fromString(atomName);
+        JSPropertyKey key = JSPropertyKey.fromString(atomName);
 
         JSNativeFunction getter = new JSNativeFunction(context, "get " + atomName, 0,
                 (childContext, thisArg, args) -> readReferenceValue(capturedFrame, makeRefOpcode, refIndex), false);
@@ -559,7 +546,7 @@ public final class VirtualMachine {
         }, false);
 
         referenceObject.defineProperty(key,
-                PropertyDescriptor.accessorDescriptor(getter, setter, PropertyDescriptor.AccessorState.All));
+                JSPropertyDescriptor.accessorDescriptor(getter, setter, JSPropertyDescriptor.AccessorState.All));
         return referenceObject;
     }
 
@@ -656,8 +643,8 @@ public final class VirtualMachine {
         }
 
         // Template objects may contain nested constant objects (e.g. template.raw array).
-        for (PropertyKey key : object.getOwnPropertyKeys()) {
-            PropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
+        for (JSPropertyKey key : object.getOwnPropertyKeys()) {
+            JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
             if (descriptor == null || !descriptor.hasValue()) {
                 continue;
             }
@@ -938,7 +925,7 @@ public final class VirtualMachine {
         if (keyValue instanceof JSSymbol symbol) {
             return symbolName(symbol);
         }
-        PropertyKey key = PropertyKey.fromValue(context, keyValue);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, keyValue);
         if (key.isSymbol()) {
             return symbolName(key.asSymbol());
         }
@@ -988,7 +975,7 @@ public final class VirtualMachine {
         };
     }
 
-    private boolean isExcludedPropertyKey(Set<PropertyKey> excludedKeys, PropertyKey key) {
+    private boolean isExcludedPropertyKey(Set<JSPropertyKey> excludedKeys, JSPropertyKey key) {
         if (excludedKeys == null || excludedKeys.isEmpty()) {
             return false;
         }
@@ -999,10 +986,10 @@ public final class VirtualMachine {
         if (canonicalIndex < 0 || canonicalIndex > Integer.MAX_VALUE) {
             return false;
         }
-        if (excludedKeys.contains(PropertyKey.fromIndex((int) canonicalIndex))) {
+        if (excludedKeys.contains(JSPropertyKey.fromIndex((int) canonicalIndex))) {
             return true;
         }
-        return excludedKeys.contains(PropertyKey.fromIndexString(canonicalIndex));
+        return excludedKeys.contains(JSPropertyKey.fromIndexString(canonicalIndex));
     }
 
     boolean isUninitialized(JSValue value) {
@@ -1038,7 +1025,7 @@ public final class VirtualMachine {
             return false;
         }
 
-        JSValue prototypeValue = constructorObject.get(PropertyKey.PROTOTYPE);
+        JSValue prototypeValue = constructorObject.get(JSPropertyKey.PROTOTYPE);
         if (context.hasPendingException()) {
             JSValue pendingException = context.getPendingException();
             if (pendingException instanceof JSError jsError) {
@@ -1262,11 +1249,11 @@ public final class VirtualMachine {
             return exception.toString();
         }
 
-        String message = ownDataPropertyAsString(exceptionObj, PropertyKey.MESSAGE);
+        String message = ownDataPropertyAsString(exceptionObj, JSPropertyKey.MESSAGE);
         if (message != null) {
             return message;
         }
-        String name = ownDataPropertyAsString(exceptionObj, PropertyKey.NAME);
+        String name = ownDataPropertyAsString(exceptionObj, JSPropertyKey.NAME);
         if (name != null) {
             return name;
         }
@@ -1319,10 +1306,10 @@ public final class VirtualMachine {
             return;
         }
         if (objectValue instanceof JSNativeFunction) {
-            object.defineProperty(PropertyKey.NAME, nameValue, PropertyDescriptor.DataState.Configurable);
+            object.defineProperty(JSPropertyKey.NAME, nameValue, JSPropertyDescriptor.DataState.Configurable);
             return;
         }
-        PropertyDescriptor existingNameDescriptor = object.getOwnPropertyDescriptor(PropertyKey.NAME);
+        JSPropertyDescriptor existingNameDescriptor = object.getOwnPropertyDescriptor(JSPropertyKey.NAME);
         if (existingNameDescriptor != null) {
             // Match QuickJS js_object_has_name():
             // - accessor or non-data descriptors count as already named
@@ -1340,7 +1327,7 @@ public final class VirtualMachine {
                 return;
             }
         }
-        object.defineProperty(PropertyKey.NAME, nameValue, PropertyDescriptor.DataState.Configurable);
+        object.defineProperty(JSPropertyKey.NAME, nameValue, JSPropertyDescriptor.DataState.Configurable);
     }
 
     JSValue shiftBigInt(JSBigInt value, JSBigInt shiftCount, boolean leftShiftOperator) {
@@ -1429,7 +1416,7 @@ public final class VirtualMachine {
      * Convert a runtime value to an ECMAScript property key value (string or symbol).
      */
     JSValue toPropertyKeyValue(JSValue rawKey) {
-        PropertyKey key = PropertyKey.fromValue(context, rawKey);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, rawKey);
         if (key.isSymbol()) {
             return key.asSymbol();
         }
@@ -1553,7 +1540,7 @@ public final class VirtualMachine {
      * @return the property rendered as a string, or {@code null} when it is absent, is an accessor, or belongs to a
      *         Proxy
      */
-    private static String ownDataPropertyAsString(JSObject object, PropertyKey key) {
+    private static String ownDataPropertyAsString(JSObject object, JSPropertyKey key) {
         JSValue value = object.getOwnDataPropertyForDiagnostics(key);
         if (value instanceof JSString stringValue) {
             return stringValue.value();

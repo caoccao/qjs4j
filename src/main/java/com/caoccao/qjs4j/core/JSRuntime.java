@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.builtins.buffer.AtomicsObject;
+import com.caoccao.qjs4j.core.collection.JSWeakEntryTable;
 
-import java.lang.ref.ReferenceQueue;
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -106,7 +106,7 @@ public final class JSRuntime implements AutoCloseable {
      * thread that is using the engine, which is the only thread allowed to touch anything reachable from a
      * {@link JSContext}.
      */
-    private final ReferenceQueue<Object> weakCollectionOwners = new ReferenceQueue<>();
+    private final JSWeakEntryTable.OwnerQueue weakCollectionOwners = new JSWeakEntryTable.OwnerQueue();
 
     /**
      * Create a new runtime with default options.
@@ -369,8 +369,8 @@ public final class JSRuntime implements AutoCloseable {
      * <p>
      * Cheap when there is nothing to do: an empty queue poll and no allocation.
      */
-    void releaseDeadWeakCollectionEntries() {
-        JSWeakEntryTable.releaseDeadEntries(weakCollectionOwners);
+    public void releaseDeadWeakCollectionEntries() {
+        weakCollectionOwners.releaseDeadEntries();
     }
 
     /**
@@ -443,7 +443,7 @@ public final class JSRuntime implements AutoCloseable {
      *
      * @return this runtime's queue of collected weak collections
      */
-    ReferenceQueue<Object> weakCollectionOwners() {
+    public JSWeakEntryTable.OwnerQueue weakCollectionOwners() {
         return weakCollectionOwners;
     }
 

@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.PropertyKey;
 
 /** Array-producing operations that honor the receiver’s Symbol.species constructor. */
 final class ArraySpecies {
@@ -105,7 +104,7 @@ final class ArraySpecies {
         if (resultArr != null) {
             resultArr.setLength(resultIndex);
         } else {
-            resultObj.set(PropertyKey.LENGTH, JSNumber.of(resultIndex));
+            resultObj.set(JSPropertyKey.LENGTH, JSNumber.of(resultIndex));
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -125,7 +124,7 @@ final class ArraySpecies {
     }
 
     static boolean define(JSContext context, JSObject target, long index, JSValue value) {
-        if (target.createDataProperty(PropertyKey.fromIndexString(index), value)) {
+        if (target.createDataProperty(JSPropertyKey.fromIndexString(index), value)) {
             return true;
         }
         if (!context.hasPendingException()) {
@@ -223,7 +222,7 @@ final class ArraySpecies {
         if (!(val instanceof JSObject obj)) {
             return false;
         }
-        JSValue spreadable = obj.get(PropertyKey.SYMBOL_IS_CONCAT_SPREADABLE);
+        JSValue spreadable = obj.get(JSPropertyKey.SYMBOL_IS_CONCAT_SPREADABLE);
         if (context.hasPendingException()) {
             return false;
         }

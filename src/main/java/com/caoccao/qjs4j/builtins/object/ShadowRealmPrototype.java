@@ -19,15 +19,6 @@ package com.caoccao.qjs4j.builtins.object;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.error.JSStackFrame;
-import com.caoccao.qjs4j.core.function.JSFunction;
-import com.caoccao.qjs4j.core.function.JSNativeFunction;
-import com.caoccao.qjs4j.core.module.IJSModuleLoader;
-import com.caoccao.qjs4j.core.promise.JSPromise;
-import com.caoccao.qjs4j.core.property.PropertyDescriptor;
-import com.caoccao.qjs4j.core.property.PropertyKey;
-import com.caoccao.qjs4j.core.proxy.JSProxy;
-import com.caoccao.qjs4j.core.realm.JSShadowRealm;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
@@ -64,12 +55,12 @@ public final class ShadowRealmPrototype {
 
         double wrappedLength = 0;
         try {
-            if (targetObject.hasOwnProperty(PropertyKey.LENGTH)) {
+            if (targetObject.hasOwnProperty(JSPropertyKey.LENGTH)) {
                 if (callerContext.hasPendingException() || targetContext.hasPendingException()) {
                     clearPendingExceptions(callerContext, targetContext);
                     throw new JSException(callerContext.throwTypeError("Cannot wrap callable"));
                 }
-                JSValue targetLength = targetObject.get(PropertyKey.LENGTH);
+                JSValue targetLength = targetObject.get(JSPropertyKey.LENGTH);
                 if (callerContext.hasPendingException() || targetContext.hasPendingException()) {
                     clearPendingExceptions(callerContext, targetContext);
                     throw new JSException(callerContext.throwTypeError("Cannot wrap callable"));
@@ -93,17 +84,17 @@ public final class ShadowRealmPrototype {
                 }
             }
 
-            JSValue targetName = targetObject.get(PropertyKey.NAME);
+            JSValue targetName = targetObject.get(JSPropertyKey.NAME);
             if (callerContext.hasPendingException() || targetContext.hasPendingException()) {
                 clearPendingExceptions(callerContext, targetContext);
                 throw new JSException(callerContext.throwTypeError("Cannot wrap callable"));
             }
             String wrappedName = targetName instanceof JSString targetNameString ? targetNameString.value() : "";
 
-            wrappedFunction.defineProperty(PropertyKey.LENGTH, JSNumber.of(wrappedLength),
-                    PropertyDescriptor.DataState.Configurable);
-            wrappedFunction.defineProperty(PropertyKey.NAME, new JSString(wrappedName),
-                    PropertyDescriptor.DataState.Configurable);
+            wrappedFunction.defineProperty(JSPropertyKey.LENGTH, JSNumber.of(wrappedLength),
+                    JSPropertyDescriptor.DataState.Configurable);
+            wrappedFunction.defineProperty(JSPropertyKey.NAME, new JSString(wrappedName),
+                    JSPropertyDescriptor.DataState.Configurable);
         } catch (JSException e) {
             if (callerContext.hasPendingException()) {
                 throw e;
@@ -208,12 +199,12 @@ public final class ShadowRealmPrototype {
             String transformedSource = exportVarMatcher
                     .replaceFirst("var " + exportName + " = " + exportVarMatcher.group(2) + ";");
             shadowContext.eval(transformedSource, filename, false);
-            JSValue exportValue = shadowContext.getGlobalObject().get(PropertyKey.fromString(exportName));
+            JSValue exportValue = shadowContext.getGlobalObject().get(JSPropertyKey.fromString(exportName));
             if (shadowContext.hasPendingException()) {
                 throw new JSException(shadowContext.getPendingException());
             }
-            exportsObject.defineProperty(PropertyKey.fromString(exportName), exportValue,
-                    PropertyDescriptor.DataState.ConfigurableWritable);
+            exportsObject.defineProperty(JSPropertyKey.fromString(exportName), exportValue,
+                    JSPropertyDescriptor.DataState.ConfigurableWritable);
             return exportsObject;
         }
 
@@ -281,12 +272,12 @@ public final class ShadowRealmPrototype {
             String moduleSource = moduleLoader.loadText(resolvedSpecifier);
             JSObject exportsObject = evaluateShadowRealmModule(shadowContext, moduleSource, resolvedSpecifier);
 
-            if (!exportsObject.hasOwnProperty(PropertyKey.fromString(exportName))) {
+            if (!exportsObject.hasOwnProperty(JSPropertyKey.fromString(exportName))) {
                 rejectWithCallerTypeError(callerContext, promise, "Requested export does not exist");
                 return promise;
             }
 
-            JSValue exportValue = exportsObject.get(PropertyKey.fromString(exportName));
+            JSValue exportValue = exportsObject.get(JSPropertyKey.fromString(exportName));
             JSValue wrappedExportValue = getWrappedValue(callerContext, shadowContext, exportValue);
             if (callerContext.hasPendingException()) {
                 JSValue error = callerContext.takePendingException();
