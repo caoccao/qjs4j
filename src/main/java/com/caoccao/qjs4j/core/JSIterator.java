@@ -244,7 +244,6 @@ public final class JSIterator extends JSObject {
      * Represents an iterator result: { value: any, done: boolean }
      */
     public static class IteratorResult {
-        private static final JSPropertyKey[] RESULT_KEYS = {JSPropertyKey.VALUE, JSPropertyKey.DONE};
         private final JSContext context;
         public final boolean done;
         public final JSValue value;
@@ -256,11 +255,7 @@ public final class JSIterator extends JSObject {
         }
 
         public JSObject toObject() {
-            JSValue doneValue = JSBoolean.valueOf(done);
-            JSObject obj = context.createJSObject();
-            obj.initProperties(RESULT_KEYS.clone(), new JSPropertyDescriptor[]{JSPropertyDescriptor.defaultData(value),
-                    JSPropertyDescriptor.defaultData(doneValue)}, new JSValue[]{value, doneValue});
-            return obj;
+            return context.createIteratorResult(value, done);
         }
 
         public static IteratorResult done(JSContext context) {

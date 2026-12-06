@@ -135,7 +135,7 @@ public final class AsyncFromSyncIterator {
         }
         if (method.isNullOrUndefined()) {
             JSPromise promise = context.createJSPromise();
-            promise.fulfill(JSIteratorHelper.createResult(context, JSValue.argumentOrUndefined(args, 0), true));
+            promise.fulfill(context.createIteratorResult(JSValue.argumentOrUndefined(args, 0), true));
             return promise;
         }
         if (!JSTypeChecking.isCallable(method)) {

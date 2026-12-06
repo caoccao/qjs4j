@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.iterator.AsyncFromSyncIterator;
 import com.caoccao.qjs4j.core.iterator.AsyncIteratorLoop;
-import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 /**
  * Represents an async iterator in JavaScript. Based on ES2018 async iteration protocol.
@@ -246,7 +245,7 @@ public class JSAsyncIterator extends JSObject {
      */
     public static JSPromise createIteratorResultPromise(JSContext context, JSValue value, boolean done) {
         JSPromise promise = context.createJSPromise();
-        JSObject result = JSIteratorHelper.createResult(context, value, done);
+        JSObject result = context.createIteratorResult(value, done);
         promise.fulfill(result);
         return promise;
     }
@@ -375,7 +374,7 @@ public class JSAsyncIterator extends JSObject {
     public static JSNativeFunction resultHandler(JSContext context, String name, JSPromise promise, boolean done) {
         return new JSNativeFunction(context, name, 1, (child, receiver, args) -> {
             JSValue value = JSValue.argumentOrUndefined(args, 0);
-            promise.fulfill(JSIteratorHelper.createResult(context, value, done));
+            promise.fulfill(context.createIteratorResult(value, done));
             return JSUndefined.INSTANCE;
         });
     }

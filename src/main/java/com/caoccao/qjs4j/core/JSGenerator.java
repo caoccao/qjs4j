@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
-import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.vm.YieldResult;
 
@@ -68,14 +67,7 @@ public final class JSGenerator extends JSObject {
         if (generatorState != null) {
             generatorState.setCompleted(true);
         }
-        return createIteratorResult(returnValue, true);
-    }
-
-    /**
-     * Create an iterator result object: { value: any, done: boolean }
-     */
-    private JSObject createIteratorResult(JSValue value, boolean isDone) {
-        return JSIteratorHelper.createResult(context, value, isDone);
+        return context.createIteratorResult(returnValue, true);
     }
 
     /**
@@ -91,11 +83,11 @@ public final class JSGenerator extends JSObject {
     public JSObject next(JSValue value) {
         if (state == State.EXECUTING) {
             context.throwTypeError("cannot invoke a running generator");
-            return createIteratorResult(JSUndefined.INSTANCE, true);
+            return context.createIteratorResult(JSUndefined.INSTANCE, true);
         }
 
         if (state == State.COMPLETED) {
-            return createIteratorResult(JSUndefined.INSTANCE, true);
+            return context.createIteratorResult(JSUndefined.INSTANCE, true);
         }
 
         state = State.EXECUTING;
@@ -110,7 +102,7 @@ public final class JSGenerator extends JSObject {
     private JSObject nextBytecode(JSValue value) {
         if (generatorState.isCompleted()) {
             state = State.COMPLETED;
-            return createIteratorResult(JSUndefined.INSTANCE, true);
+            return context.createIteratorResult(JSUndefined.INSTANCE, true);
         }
 
         // The first next resumes after INITIAL_YIELD, and every later one its saved frame, with this value. A generator
@@ -123,11 +115,11 @@ public final class JSGenerator extends JSObject {
             JSValue yieldValue = context.getVirtualMachine().executeGenerator(generatorState);
             if (generatorState.isAwaitSuspended()) {
                 state = State.SUSPENDED_YIELD;
-                return createIteratorResult(JSUndefined.INSTANCE, false);
+                return context.createIteratorResult(JSUndefined.INSTANCE, false);
             }
             if (generatorState.isCompleted()) {
                 state = State.COMPLETED;
-                return createIteratorResult(yieldValue, true);
+                return context.createIteratorResult(yieldValue, true);
             }
             return suspendedResult(yieldValue);
         } catch (RuntimeException e) {
@@ -141,7 +133,7 @@ public final class JSGenerator extends JSObject {
     private JSObject nextIterator() {
         if (done) {
             state = State.COMPLETED;
-            return createIteratorResult(returnValue, true);
+            return context.createIteratorResult(returnValue, true);
         }
 
         JSIterator.IteratorResult result = iteratorFunction.next();
@@ -150,10 +142,10 @@ public final class JSGenerator extends JSObject {
             done = true;
             state = State.COMPLETED;
             returnValue = result.value;
-            return createIteratorResult(result.value, true);
+            return context.createIteratorResult(result.value, true);
         } else {
             state = State.SUSPENDED_YIELD;
-            return createIteratorResult(result.value, false);
+            return context.createIteratorResult(result.value, false);
         }
     }
 
@@ -171,7 +163,7 @@ public final class JSGenerator extends JSObject {
     private JSObject resumeAbrupt(JSGeneratorState.ResumeKind kind, JSValue value) {
         if (state == State.EXECUTING) {
             context.throwTypeError("cannot invoke a running generator");
-            return createIteratorResult(JSUndefined.INSTANCE, true);
+            return context.createIteratorResult(JSUndefined.INSTANCE, true);
         }
         boolean throwing = kind == JSGeneratorState.ResumeKind.THROW;
         if (state == State.COMPLETED || state == State.SUSPENDED_START || generatorState == null) {
@@ -205,7 +197,7 @@ public final class JSGenerator extends JSObject {
             } else {
                 recordExecutionError(e);
             }
-            return createIteratorResult(JSUndefined.INSTANCE, true);
+            return context.createIteratorResult(JSUndefined.INSTANCE, true);
         }
     }
 
@@ -222,7 +214,7 @@ public final class JSGenerator extends JSObject {
         if (yield != null && yield.isYieldStar() && value instanceof JSObject iteratorResult) {
             return iteratorResult;
         }
-        return createIteratorResult(value, false);
+        return context.createIteratorResult(value, false);
     }
 
     /**

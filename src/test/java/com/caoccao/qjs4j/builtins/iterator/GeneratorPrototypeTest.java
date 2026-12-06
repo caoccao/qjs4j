@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -322,6 +323,56 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
     @Test
     public void testGeneratorWithReturn() {
         assertIntegerWithJavet("function* gen() { yield 1; return 99; } var g = gen(); g.next(); g.next().value");
+    }
+
+    @Test
+    public void testIteratorResultCacheStoresUndefinedForJavaNull() {
+        JSPropertyCache cache = new JSPropertyCache(JSPropertyKey.VALUE, JSPropertyCache.Operation.GET);
+        JSObject first = context.createIteratorResult(JSNumber.of(7), false);
+        assertThat(cache.recordGet(context, first)).isEqualTo(JSNumber.of(7));
+        JSObject next = context.createIteratorResult(null, false);
+        assertThat(cache.get(context, next)).isSameAs(JSUndefined.INSTANCE);
+        assertThat(cache.get(context, new JSIterator.IteratorResult(context, null, true).toObject()))
+                .isSameAs(JSUndefined.INSTANCE);
+    }
+
+    @Test
+    public void testIteratorResultsHaveIndependentOwnDataProperties() {
+        assertBooleanWithJavet("""
+                (() => {
+                  function* sequence() { yield 7; return 9; }
+                  const iterator = sequence();
+                  let calls = 0, first, last, exhausted;
+                  try {
+                    Object.defineProperties(Object.prototype, {
+                      value: { set() { calls++; }, configurable: true },
+                      done: { value: 'inherited', writable: false, configurable: true }
+                    });
+                    first = iterator.next();
+                    last = iterator.next();
+                    exhausted = iterator.next();
+                  } finally {
+                    delete Object.prototype.value;
+                    delete Object.prototype.done;
+                  }
+                  for (const result of [first, last, exhausted]) {
+                    if (Object.getPrototypeOf(result) !== Object.prototype ||
+                        Reflect.ownKeys(result).join(',') !== 'value,done') return false;
+                    for (const key of ['value', 'done']) {
+                      const d = Object.getOwnPropertyDescriptor(result, key);
+                      if (!d.writable || !d.enumerable || !d.configurable) return false;
+                    }
+                  }
+                  if (calls !== 0 || first.value !== 7 || first.done !== false ||
+                      last.value !== 9 || last.done !== true ||
+                      exhausted.value !== undefined || exhausted.done !== true) return false;
+                  Object.freeze(first);
+                  delete last.done;
+                  last.value = 42;
+                  return first.value === 7 && first.done === false && last.value === 42 &&
+                    !Object.hasOwn(last, 'done') && exhausted.done === true;
+                })()
+                """);
     }
 
     @Test
