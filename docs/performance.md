@@ -1,6 +1,6 @@
 # Performance
 
-We measured 84 JavaScript operations in QuickJS, qjs4j and V8 through Javet on 2 December 2026.
+We measured 84 JavaScript operations in QuickJS, qjs4j and V8 through Javet on 6 December 2026.
 All three engines ran the same benchmark script. The [test environment](#test-environment) lists
 the engine versions, and [Reproducing](#reproducing) gives the command for the comparison.
 
@@ -8,29 +8,27 @@ the engine versions, and [Reproducing](#reproducing) gives the command for the c
 
 | Comparison | Geometric mean of time ratios | Range | Left side faster in |
 |---|--:|--:|--:|
-| qjs4j ÷ QuickJS | **2.90×** | 0.19× – 8.86× | 14 of 84 |
-| qjs4j ÷ V8 | **46.5×** | 0.87× – 1,648× | 1 of 84 |
-| QuickJS ÷ V8 | **16.0×** | 0.98× – 824× | 1 of 84 |
+| qjs4j ÷ QuickJS | **2.14×** | 0.15× – 7.87× | 17 of 84 |
+| qjs4j ÷ V8 | **34.0×** | 0.84× – 1,570× | 2 of 84 |
+| QuickJS ÷ V8 | **15.9×** | 0.97× – 818× | 1 of 84 |
 
 Each ratio divides the first engine's time by the second engine's time for the same operation.
-Across the 84 operations, qjs4j took 2.90× as long as QuickJS and 46.5× as long as V8 by
-geometric mean. The range is wide. For example, qjs4j took 0.53× QuickJS's time to parse JSON
-and 8.86× its time for BigInt arithmetic. Date formatting was the only operation for which
-qjs4j recorded a lower median time than V8.
+The geometric mean gives all 84 operations equal weight. For example, qjs4j took
+0.44× QuickJS's time to parse JSON and 2.75× its time for a loop iteration.
 
 ## Test environment
 
 | Item | Value |
 |---|---|
-| Date | 2026-12-02 |
+| Date | 2026-12-06 |
 | Machine | MacBook Pro (Mac16,5), Apple M4 Max, 16 cores (12 performance, 4 efficiency), 64 GB memory |
 | Operating system | macOS 27.2.1 (build 26B131), arm64 |
 | Power | AC power, Low Power Mode off |
-| System load | Interactive desktop with other applications running. The 1-minute load average was between 9 and 30; every benchmark runs on a single thread. |
+| System load | Shared desktop. The 1-minute load average sampled every 30 seconds ranged from 20.8 to 30.6 during the three-engine run. |
 
 | Engine | Version | Configuration |
 |---|---|---|
-| qjs4j | 0.2.0, commit `34a08eff` | Default `JSRuntime` and `JSContext`. Amazon Corretto 17.0.16 (OpenJDK 64-Bit Server VM 17.0.16+8-LTS), `-Xmx2g -Xss8m`, default G1 garbage collector and tiered JIT compilation. |
+| qjs4j | 0.2.0, commit `9afd7ad2` | Default `JSRuntime` and `JSContext`. Amazon Corretto 17.0.16 (OpenJDK 64-Bit Server VM 17.0.16+8-LTS), `-Xmx2g -Xss8m`, default G1 garbage collector and tiered JIT compilation. |
 | QuickJS | 2025-09-13 (git `f1139494`) | `qjs` built with the source tree's Makefile (clang, `-O2`, no LTO), run as a child process. |
 | V8 | 15.8.62.52 | Javet 6.0.4, i18n build, default V8 flags: Ignition interpreter with the Sparkplug, Maglev and TurboFan compilers. Runs in the same JVM as qjs4j, never at the same time. |
 
@@ -53,16 +51,15 @@ For every engine:
 
 1. **Pre-warm.** Every benchmark runs for 50 ms before any of them is measured.
 2. **Verify.** Each benchmark runs once with `n = 64`. The runner compares the checksum from every
-   engine and every run, and refuses to report if any differ. An engine that skipped work or
-   computed a different result is caught this way.
+   engine and every run. All 84 verification checksums agreed across the nine engine runs.
 3. **Calibrate.** `n` grows until one run takes at least 20 ms. It is then scaled so that a run
    takes about 100 ms.
 4. **Warm up.** Runs repeat for 500 ms to give V8 and HotSpot time to compile hot code, then the
    harness calibrates `n` again.
 5. **Measure.** Five timed runs follow; the run reports the median time per operation.
 
-The whole procedure ran **three times**, interleaved (QuickJS, qjs4j, V8, then again), so a change
-in machine load affects every engine alike. Each run started a new QuickJS process, a new qjs4j
+The whole procedure ran **three times**, in the same interleaved order (QuickJS, qjs4j, V8) to spread
+changes in host load across the engines. Each run started a new QuickJS process, a new qjs4j
 `JSRuntime` and a new V8 runtime. The tables report the median of the three per-run medians.
 
 ### Keeping the comparison fair
@@ -80,8 +77,8 @@ in machine load affects every engine alike. Each run started a new QuickJS proce
 ### Reading the tables
 
 - Times are per operation; lower is better.
-- Rows whose code says "1,000 elements", "1,000 characters" or "1,000 entries" report time per
-  call of the whole operation. `fib(20)` reports time per call of `fib(20)`.
+- Rows that process a collection or search a string report the time for one complete call on
+  the indicated input. `fib(20)` reports time per call of `fib(20)`.
 - Every other row reports time per loop iteration, which includes the loop's own cost. That cost
   is shown in the **Loop iteration** row.
 - **qjs4j ÷ QuickJS** and **qjs4j ÷ V8** divide qjs4j's time by the other engine's. Below 1.00×,
@@ -93,155 +90,155 @@ in machine load affects every engine alike. Each run started a new QuickJS proce
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Loop iteration | `for (let i = 0; i < n; i++)` | 14.7 ns | 78.3 ns | 0.27 ns | 5.33× | 290× |
-| Integer arithmetic | `(s + (i * 31 ^ i >> 3)) \| 0` | 19.4 ns | 121 ns | 0.28 ns | 6.26× | 428× |
-| Floating-point arithmetic | `x = x * 0.999 + i * 0.001` | 23.5 ns | 89.3 ns | 1.45 ns | 3.80× | 61.6× |
-| Math functions | `Math.floor(Math.sqrt(i))` | 35.1 ns | 164 ns | 0.61 ns | 4.66× | 270× |
-| BigInt arithmetic | `b = (b * 3n + 1n) % 1000003n` | 21.4 ns | 190 ns | 5.20 ns | 8.86× | 36.6× |
-| Number to string | `String(i)` | 56.1 ns | 275 ns | 11.3 ns | 4.90× | 24.4× |
-| String to number | `parseInt('12345', 10)` | 60.0 ns | 196 ns | 4.83 ns | 3.26× | 40.5× |
-| Number formatting | `x.toFixed(2)` | 84.1 ns | 325 ns | 45.0 ns | 3.86× | 7.23× |
+| Loop iteration | `for (let i = 0; i < n; i++)` | 14.5 ns | 40.0 ns | 0.27 ns | 2.75× | 149× |
+| Integer arithmetic | `(s + (i * 31 ^ i >> 3)) \| 0` | 18.8 ns | 77.5 ns | 0.29 ns | 4.11× | 270× |
+| Floating-point arithmetic | `x = x * 0.999 + i * 0.001` | 22.9 ns | 60.6 ns | 1.45 ns | 2.65× | 41.8× |
+| Math functions | `Math.floor(Math.sqrt(i))` | 34.7 ns | 124 ns | 0.60 ns | 3.56× | 205× |
+| BigInt arithmetic | `b = (b * 3n + 1n) % 1000003n` | 21.0 ns | 166 ns | 5.15 ns | 7.87× | 32.2× |
+| Number to string | `String(i)` | 56.0 ns | 216 ns | 11.2 ns | 3.86× | 19.2× |
+| String to number | `parseInt('12345', 10)` | 56.4 ns | 123 ns | 4.80 ns | 2.17× | 25.5× |
+| Number formatting | `x.toFixed(2)` | 81.7 ns | 294 ns | 43.7 ns | 3.60× | 6.73× |
 
 ### Functions
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Global variable read and write | `g = (g + i) \| 0` | 15.8 ns | 113 ns | 6.82 ns | 7.18× | 16.6× |
-| Closure variable read and write | `c = (c + i) \| 0` | 15.6 ns | 110 ns | 6.82 ns | 7.06× | 16.2× |
-| Function call | `add(s, i)` | 23.9 ns | 198 ns | 4.67 ns | 8.29× | 42.4× |
-| Method call | `calc.add(i)` | 30.9 ns | 243 ns | 4.67 ns | 7.84× | 51.9× |
-| Closure creation | `holder[k] = () => i` | 173 ns | 176 ns | 5.20 ns | 1.01× | 33.8× |
-| Recursive calls, fib(20) | `fib(20) — 21,891 calls` | 371.32 µs | 3.23 ms | 46.57 µs | 8.71× | 69.4× |
-| Function.prototype.call | `add.call(null, s, i)` | 34.4 ns | 238 ns | 7.84 ns | 6.92× | 30.4× |
-| Rest parameters | `count(i, i, i)` | 110 ns | 262 ns | 0.32 ns | 2.38× | 818× |
-| Spread arguments | `add(...pair)` | 309 ns | 446 ns | 8.18 ns | 1.44× | 54.5× |
+| Global variable read and write | `g = (g + i) \| 0` | 15.2 ns | 75.8 ns | 6.70 ns | 5.00× | 11.3× |
+| Closure variable read and write | `c = (c + i) \| 0` | 15.2 ns | 45.8 ns | 6.75 ns | 3.01× | 6.78× |
+| Function call | `add(s, i)` | 23.6 ns | 115 ns | 4.61 ns | 4.87× | 25.0× |
+| Method call | `calc.add(i)` | 30.9 ns | 161 ns | 4.67 ns | 5.21× | 34.5× |
+| Closure creation | `holder[k] = () => i` | 170 ns | 146 ns | 5.05 ns | 0.86× | 29.0× |
+| Recursive calls, fib(20) | `fib(20) — 21,891 calls` | 362.93 µs | 2.27 ms | 46.57 µs | 6.26× | 48.8× |
+| Function.prototype.call | `add.call(null, s, i)` | 34.1 ns | 145 ns | 7.88 ns | 4.26× | 18.4× |
+| Rest parameters | `count(i, i, i)` | 111 ns | 247 ns | 0.31 ns | 2.22× | 806× |
+| Spread arguments | `add(...pair)` | 309 ns | 372 ns | 7.83 ns | 1.20× | 47.5× |
 
 ### Objects
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Object literal creation | `{ x: i, y: i }` | 119 ns | 127 ns | 3.10 ns | 1.07× | 41.1× |
-| Property read | `o.x — one shape` | 19.7 ns | 155 ns | 0.49 ns | 7.83× | 316× |
-| Property read, four shapes | `o.x — four shapes` | 19.6 ns | 164 ns | 0.84 ns | 8.37× | 195× |
-| Property write | `o.y = i` | 16.5 ns | 115 ns | 0.56 ns | 6.97× | 206× |
-| Computed property read | `o[key]` | 32.2 ns | 173 ns | 5.81 ns | 5.38× | 29.8× |
-| Property addition | `o = {}; o.a = i; o.b = i; o.c = i` | 173 ns | 187 ns | 3.57 ns | 1.08× | 52.5× |
-| Property deletion | `delete o.a` | 139 ns | 194 ns | 82.4 ns | 1.40× | 2.35× |
-| in operator | `key in o` | 32.7 ns | 161 ns | 6.75 ns | 4.92× | 23.8× |
-| Getter | `o.value — get value()` | 33.7 ns | 245 ns | 6.12 ns | 7.26× | 40.0× |
-| Inherited method call | `o.m() — 3 prototypes up` | 33.1 ns | 255 ns | 0.64 ns | 7.70× | 400× |
-| Object destructuring | `const { x, y } = o` | 36.2 ns | 268 ns | 0.54 ns | 7.38× | 495× |
-| Object spread | `{ ...o } — 4 properties` | 309 ns | 285 ns | 8.42 ns | 0.92× | 33.8× |
-| Object.keys | `Object.keys(o) — 8 properties` | 495 ns | 223 ns | 5.57 ns | 0.45× | 40.0× |
-| Object.fromEntries | `Object.fromEntries(entries) — 8 entries` | 727 ns | 600 ns | 277 ns | 0.83× | 2.16× |
-| Proxy get trap | `proxy.x` | 52.5 ns | 267 ns | 12.1 ns | 5.08× | 22.0× |
+| Object literal creation | `{ x: i, y: i }` | 117 ns | 85.0 ns | 3.03 ns | 0.72× | 28.1× |
+| Property read | `o.x — one shape` | 19.4 ns | 80.1 ns | 0.46 ns | 4.13× | 173× |
+| Property read, four shapes | `o.x — four shapes` | 19.3 ns | 79.9 ns | 0.79 ns | 4.14× | 101× |
+| Property write | `o.y = i` | 16.1 ns | 56.4 ns | 0.62 ns | 3.50× | 91.0× |
+| Computed property read | `o[key]` | 31.9 ns | 104 ns | 5.87 ns | 3.26× | 17.7× |
+| Property addition | `o = {}; o.a = i; o.b = i; o.c = i` | 168 ns | 146 ns | 3.55 ns | 0.87× | 41.2× |
+| Property deletion | `delete o.a` | 134 ns | 150 ns | 81.6 ns | 1.12× | 1.84× |
+| in operator | `key in o` | 31.8 ns | 100.0 ns | 6.88 ns | 3.14× | 14.5× |
+| Getter | `o.value — get value()` | 33.2 ns | 146 ns | 6.06 ns | 4.42× | 24.2× |
+| Inherited method call | `o.m() — 3 prototypes up` | 32.8 ns | 153 ns | 0.63 ns | 4.67× | 242× |
+| Object destructuring | `const { x, y } = o` | 35.9 ns | 165 ns | 0.56 ns | 4.60× | 294× |
+| Object spread | `{ ...o } — 4 properties` | 300 ns | 219 ns | 8.26 ns | 0.73× | 26.5× |
+| Object.keys | `Object.keys(o) — 8 properties` | 510 ns | 159 ns | 5.46 ns | 0.31× | 29.2× |
+| Object.fromEntries | `Object.fromEntries(entries) — 8 entries` | 732 ns | 530 ns | 279 ns | 0.72× | 1.90× |
+| Proxy get trap | `proxy.x` | 53.5 ns | 175 ns | 12.2 ns | 3.27× | 14.4× |
 
 ### Arrays
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Array literal creation | `[i, i + 1, i + 2]` | 104 ns | 233 ns | 4.55 ns | 2.24× | 51.3× |
-| Indexed read | `a[i & 1023]` | 18.3 ns | 142 ns | 0.35 ns | 7.76× | 402× |
-| Indexed write | `a[i & 1023] = i` | 14.4 ns | 107 ns | 0.37 ns | 7.42× | 287× |
-| push and pop | `a.push(i); a.pop()` | 49.3 ns | 230 ns | 4.80 ns | 4.65× | 47.8× |
-| Append to a growing array | `a.push(i) — up to 1,024 elements` | 31.2 ns | 145 ns | 1.72 ns | 4.64× | 84.3× |
-| for...of | `for (const v of a) — 1,000 elements` | 16.58 µs | 103.97 µs | 342 ns | 6.27× | 304× |
-| forEach | `a.forEach(f) — 1,000 elements` | 23.12 µs | 109.48 µs | 6.88 µs | 4.74× | 15.9× |
-| map | `a.map(f) — 1,000 elements` | 31.25 µs | 128.70 µs | 1.49 µs | 4.12× | 86.5× |
-| filter | `a.filter(f) — 1,000 elements` | 29.09 µs | 126.26 µs | 1.07 µs | 4.34× | 118× |
-| reduce | `a.reduce(f, 0) — 1,000 elements` | 20.42 µs | 78.36 µs | 302 ns | 3.84× | 259× |
-| sort | `a.slice().sort((x, y) => x - y) — 1,000 numbers` | 177.62 µs | 750.00 µs | 58.79 µs | 4.22× | 12.8× |
-| indexOf | `a.indexOf(999) — 1,000 elements` | 1.98 µs | 3.60 µs | 85.0 ns | 1.82× | 42.4× |
-| Spread copy | `[...a] — 1,000 elements` | 9.69 µs | 13.26 µs | 77.3 ns | 1.37× | 172× |
-| Array destructuring | `[x, y] = [y, x]` | 221 ns | 441 ns | 0.27 ns | 2.00× | 1,648× |
+| Array literal creation | `[i, i + 1, i + 2]` | 104 ns | 200 ns | 4.46 ns | 1.93× | 44.8× |
+| Indexed read | `a[i & 1023]` | 18.9 ns | 72.8 ns | 0.34 ns | 3.86× | 214× |
+| Indexed write | `a[i & 1023] = i` | 14.5 ns | 49.8 ns | 0.38 ns | 3.44× | 130× |
+| push and pop | `a.push(i); a.pop()` | 50.0 ns | 147 ns | 4.83 ns | 2.93× | 30.4× |
+| Append to a growing array | `a.push(i) — up to 1,024 elements` | 31.6 ns | 104 ns | 1.70 ns | 3.30× | 61.0× |
+| for...of | `for (const v of a) — 1,000 elements` | 16.66 µs | 92.68 µs | 338 ns | 5.56× | 274× |
+| forEach | `a.forEach(f) — 1,000 elements` | 23.12 µs | 92.52 µs | 6.73 µs | 4.00× | 13.7× |
+| map | `a.map(f) — 1,000 elements` | 31.53 µs | 98.41 µs | 1.48 µs | 3.12× | 66.5× |
+| filter | `a.filter(f) — 1,000 elements` | 28.75 µs | 96.02 µs | 1.05 µs | 3.34× | 91.5× |
+| reduce | `a.reduce(f, 0) — 1,000 elements` | 20.00 µs | 65.82 µs | 291 ns | 3.29× | 226× |
+| sort | `a.slice().sort((x, y) => x - y) — 1,000 numbers` | 176.37 µs | 704.23 µs | 59.21 µs | 3.99× | 11.9× |
+| indexOf | `a.indexOf(999) — 1,000 elements` | 1.97 µs | 3.86 µs | 83.7 ns | 1.96× | 46.2× |
+| Spread copy | `[...a] — 1,000 elements` | 9.68 µs | 11.50 µs | 79.0 ns | 1.19× | 146× |
+| Array destructuring | `[x, y] = [y, x]` | 220 ns | 423 ns | 0.27 ns | 1.92× | 1,570× |
 
 ### Strings
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Concatenation | `s += 'ab' — up to 2 KB` | 64.0 ns | 134 ns | 2.18 ns | 2.10× | 61.6× |
-| Template literal | `` `id-${i}-${k}` `` | 153 ns | 438 ns | 8.97 ns | 2.85× | 48.8× |
-| charCodeAt | `s.charCodeAt(i & 1023)` | 30.3 ns | 177 ns | 0.98 ns | 5.84× | 180× |
-| slice | `s.slice(k, k + 16)` | 77.5 ns | 287 ns | 2.46 ns | 3.71× | 117× |
-| indexOf | `s.indexOf(needle, k) — 1,000 characters` | 858 ns | 500 ns | 272 ns | 0.58× | 1.84× |
-| split and join | `line.split(',').join(';') — 8 fields` | 900 ns | 688 ns | 73.5 ns | 0.76× | 9.36× |
-| toUpperCase | `s.toUpperCase() — 16 characters` | 107 ns | 257 ns | 25.8 ns | 2.40× | 9.99× |
-| replace, string pattern | `s.replace('o', '0')` | 139 ns | 322 ns | 20.4 ns | 2.32× | 15.8× |
-| Spread into characters | `[...s] — 16 characters` | 1.12 µs | 539 ns | 35.7 ns | 0.48× | 15.1× |
+| Concatenation | `s += 'ab' — up to 2 KB` | 61.2 ns | 102 ns | 2.14 ns | 1.67× | 47.6× |
+| Template literal | `` `id-${i}-${k}` `` | 150 ns | 364 ns | 9.06 ns | 2.43× | 40.2× |
+| charCodeAt | `s.charCodeAt(i & 1023)` | 30.0 ns | 99.0 ns | 0.93 ns | 3.30× | 107× |
+| slice | `s.slice(k, k + 16)` | 76.7 ns | 195 ns | 2.46 ns | 2.55× | 79.3× |
+| indexOf | `s.indexOf(needle, k) — 1,006 characters` | 850 ns | 412 ns | 270 ns | 0.49× | 1.53× |
+| split and join | `line.split(',').join(';') — 8 fields` | 891 ns | 613 ns | 71.3 ns | 0.69× | 8.60× |
+| toUpperCase | `s.toUpperCase() — 16 characters` | 103 ns | 170 ns | 25.2 ns | 1.65× | 6.75× |
+| replace, string pattern | `s.replace('o', '0')` | 136 ns | 208 ns | 19.6 ns | 1.53× | 10.6× |
+| Spread into characters | `[...s] — 16 characters` | 1.12 µs | 478 ns | 35.0 ns | 0.43× | 13.7× |
 
 ### Regular expressions
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| test | `/^[a-z]+\d+$/.test(id)` | 159 ns | 464 ns | 10.8 ns | 2.91× | 42.9× |
-| exec with captures | `/(\d{4})-(\d{2})-(\d{2})/.exec(date)` | 373 ns | 682 ns | 35.5 ns | 1.83× | 19.2× |
-| Global replace | `s.replace(/a/g, 'A') — 100 characters` | 933 ns | 2.80 µs | 93.4 ns | 3.01× | 30.0× |
+| test | `/^[a-z]+\d+$/.test(id)` | 159 ns | 359 ns | 10.8 ns | 2.26× | 33.3× |
+| exec with captures | `/(\d{4})-(\d{2})-(\d{2})/.exec(date)` | 367 ns | 509 ns | 35.2 ns | 1.39× | 14.5× |
+| Global replace | `s.replace(/a/g, 'A') — 100 characters` | 900 ns | 2.30 µs | 94.0 ns | 2.55× | 24.4× |
 
 ### Classes
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Instance creation | `new Point(i, i)` | 146 ns | 296 ns | 3.24 ns | 2.02× | 91.3× |
-| Subclass instance creation | `new Point3(i, i, i) — calls super()` | 234 ns | 670 ns | 3.68 ns | 2.87× | 182× |
-| Method call | `p.sum()` | 40.8 ns | 273 ns | 0.59 ns | 6.70× | 467× |
-| Private field | `++this.#count` | 36.7 ns | 233 ns | 0.77 ns | 6.33× | 301× |
-| instanceof | `o instanceof Point` | 31.5 ns | 169 ns | 1.54 ns | 5.35× | 110× |
+| Instance creation | `new Point(i, i)` | 139 ns | 253 ns | 3.24 ns | 1.82× | 77.9× |
+| Subclass instance creation | `new Point3(i, i, i) — calls super()` | 230 ns | 587 ns | 3.68 ns | 2.55× | 160× |
+| Method call | `p.sum()` | 40.8 ns | 167 ns | 0.56 ns | 4.10× | 300× |
+| Private field | `++this.#count` | 36.4 ns | 184 ns | 0.76 ns | 5.05× | 242× |
+| instanceof | `o instanceof Point` | 30.6 ns | 109 ns | 1.53 ns | 3.56× | 71.4× |
 
 ### Collections
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Map set and get | `m.set(k, i); m.get(j) — integer keys` | 63.1 ns | 350 ns | 6.79 ns | 5.54× | 51.5× |
-| Map get, string keys | `m.get(key)` | 39.1 ns | 210 ns | 3.57 ns | 5.38× | 58.9× |
-| Set add and has | `set.add(k); set.has(j)` | 62.4 ns | 306 ns | 7.18 ns | 4.90× | 42.6× |
-| Map iteration | `for (const [k, v] of m) — 1,000 entries` | 218.61 µs | 357.14 µs | 5.43 µs | 1.63× | 65.7× |
-| Set from an array | `new Set(a) — 1,000 elements` | 55.01 µs | 38.74 µs | 9.18 µs | 0.70× | 4.22× |
-| Spread a Set | `[...set] — 1,000 values` | 14.49 µs | 12.24 µs | 767 ns | 0.84× | 16.0× |
-| Map.groupBy | `Map.groupBy(a, f) — 1,000 elements` | 43.73 µs | 123.74 µs | 11.61 µs | 2.83× | 10.7× |
+| Map set and get | `m.set(k, i); m.get(j) — integer keys` | 62.5 ns | 231 ns | 6.82 ns | 3.70× | 33.9× |
+| Map get, string keys | `m.get(key)` | 38.8 ns | 138 ns | 3.66 ns | 3.56× | 37.8× |
+| Set add and has | `set.add(k); set.has(j)` | 61.8 ns | 215 ns | 7.03 ns | 3.47× | 30.5× |
+| Map iteration | `for (const [k, v] of m) — 1,000 entries` | 217.11 µs | 353.36 µs | 5.39 µs | 1.63× | 65.6× |
+| Set from an array | `new Set(a) — 1,000 elements` | 54.15 µs | 19.57 µs | 9.40 µs | 0.36× | 2.08× |
+| Spread a Set | `[...set] — 1,000 values` | 14.23 µs | 10.70 µs | 783 ns | 0.75× | 13.7× |
+| Map.groupBy | `Map.groupBy(a, f) — 1,000 elements` | 44.56 µs | 89.21 µs | 11.72 µs | 2.00× | 7.61× |
 
 ### Control flow
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Generator | `for (const v of gen()) — per value` | 28.7 ns | 245 ns | 8.25 ns | 8.51× | 29.6× |
-| switch on strings | `switch (s) { case 'a': … }` | 52.5 ns | 262 ns | 1.07 ns | 5.00× | 245× |
-| try/catch, no throw | `try { … } catch (e) { … }` | 16.4 ns | 107 ns | 0.27 ns | 6.53× | 393× |
-| throw and catch an Error | `throw new Error('boom')` | 1.03 µs | 621 ns | 566 ns | 0.60× | 1.10× |
+| Generator | `for (const v of gen()) — per value` | 28.9 ns | 212 ns | 8.41 ns | 7.35× | 25.2× |
+| switch on strings | `switch (s) { case 'a': … }` | 53.0 ns | 189 ns | 1.09 ns | 3.57× | 173× |
+| try/catch, no throw | `try { … } catch (e) { … }` | 16.7 ns | 75.0 ns | 0.27 ns | 4.50× | 277× |
+| throw and catch an Error | `throw new Error('boom')` | 1.01 µs | 513 ns | 560 ns | 0.51× | 0.92× |
 
 ### JSON
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| JSON.stringify | `JSON.stringify(o) — 5 fields` | 1.39 µs | 743 ns | 72.8 ns | 0.53× | 10.2× |
-| JSON.parse | `JSON.parse(s) — 70 characters` | 1.43 µs | 765 ns | 234 ns | 0.53× | 3.28× |
+| JSON.stringify | `JSON.stringify(o) — 5 fields` | 1.39 µs | 743 ns | 73.2 ns | 0.53× | 10.1× |
+| JSON.parse | `JSON.parse(s) — 73 characters` | 1.42 µs | 630 ns | 235 ns | 0.44× | 2.68× |
 
 ### Typed arrays
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Float64Array read and write | `f[k] = f[j] * 0.5 + i` | 36.8 ns | 173 ns | 0.55 ns | 4.71× | 314× |
-| Uint8Array read and write | `u[k] = (u[j] + i) & 255` | 29.0 ns | 173 ns | 0.49 ns | 5.97× | 351× |
+| Float64Array read and write | `f[k] = f[j] * 0.5 + i` | 36.3 ns | 124 ns | 0.55 ns | 3.41× | 224× |
+| Uint8Array read and write | `u[k] = (u[j] + i) & 255` | 28.5 ns | 117 ns | 0.49 ns | 4.12× | 238× |
 
 ### Dates
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Date.now() | `Date.now()` | 23.5 ns | 109 ns | 24.0 ns | 4.63× | 4.54× |
-| Date construction | `new Date(ms).getUTCDay()` | 139 ns | 191 ns | 42.9 ns | 1.38× | 4.46× |
-| Date formatting | `new Date(ms).toISOString()` | 379 ns | 300 ns | 344 ns | 0.79× | 0.87× |
+| Date.now() | `Date.now()` | 23.1 ns | 71.4 ns | 23.9 ns | 3.09× | 2.99× |
+| Date construction | `new Date(ms).getUTCDay()` | 134 ns | 153 ns | 43.2 ns | 1.14× | 3.54× |
+| Date formatting | `new Date(ms).toISOString()` | 373 ns | 300 ns | 359 ns | 0.80× | 0.84× |
 
 ### Async
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| await a value | `await i` | 760 ns | 142 ns | 16.7 ns | 0.19× | 8.46× |
-| Promise.then | `p = p.then(f) — per reaction` | 658 ns | 441 ns | 12.5 ns | 0.67× | 35.4× |
+| await a value | `await i` | 727 ns | 109 ns | 16.4 ns | 0.15× | 6.63× |
+| Promise.then | `p = p.then(f) — per reaction` | 656 ns | 370 ns | 12.7 ns | 0.56× | 29.2× |
 
 ### Eval
 
 | Operation | Code | QuickJS | qjs4j | V8 (Javet) | qjs4j ÷ QuickJS | qjs4j ÷ V8 |
 |---|---|--:|--:|--:|--:|--:|
-| Indirect eval | `(0, eval)('1 + 2 * 3')` | 1.61 µs | 2.97 µs | 168 ns | 1.85× | 17.6× |
+| Indirect eval | `(0, eval)('1 + 2 * 3')` | 1.60 µs | 2.70 µs | 170 ns | 1.69× | 15.9× |
 
 ### Variation
 
@@ -252,62 +249,63 @@ How far the measurements of one operation lie apart, summarized over all 84 oper
 
 | Engine | Within a run, median | Between runs, median | Between runs, largest |
 |---|--:|--:|---|
-| QuickJS | 2.9% | 2.7% | 9.2% (Strings / Concatenation) |
-| qjs4j | 2.0% | 2.0% | 27.6% (Numbers / Number to string) |
-| V8 (Javet) | 3.1% | 2.7% | 17.7% (Strings / charCodeAt) |
+| QuickJS | 3.0% | 4.1% | 29.3% (Arrays / sort) |
+| qjs4j | 2.0% | 3.4% | 38.0% (Eval / Indirect eval) |
+| V8 (Javet) | 4.0% | 3.2% | 34.4% (Objects / Property read, four shapes) |
 
-The typical operation is reproducible to within 2–3%. Ratios between about 0.9× and 1.1× should
-be read as parity, not as a win.
+The median between-run spread was 3.2–4.1% across the engines. Individual operations varied
+more. For qjs4j, the largest spread was 38.0% on indirect eval.
 
 ## Analysis
 
-**Tight loops.** One loop iteration took 14.7 ns in QuickJS, 78.3 ns in qjs4j and 0.27 ns in
-V8. QuickJS and qjs4j interpret JavaScript bytecode, while V8 can compile the whole loop to
-machine code. The cost of the loop is included in each timing. For example, a property read on
-objects of one shape took 19.7 ns, 155 ns and 0.49 ns respectively.
+**Tight loops.** One loop iteration took 14.5 ns in QuickJS, 40.0 ns in qjs4j and 0.27 ns
+in V8. A property read on objects of one shape took 19.4 ns, 80.1 ns and 0.46 ns,
+respectively. Each timing includes the loop around the operation.
 
-**Allocation.** Creating a closure took 173 ns in QuickJS and 176 ns in qjs4j, a difference
-within the observed run-to-run variation. V8 took 5.20 ns. Creating an object literal showed a
-similar pattern at 119 ns in QuickJS, 127 ns in qjs4j and 3.10 ns in V8.
+**Allocation.** Creating a closure took 170 ns in QuickJS, 146 ns in qjs4j and 5.05 ns
+in V8. Creating an object literal took 117 ns, 85.0 ns and 3.03 ns, respectively.
 
-**Built-ins.** The ordering depends on the operation. Parsing a 70-character JSON string took
-1.43 µs in QuickJS, 765 ns in qjs4j and 234 ns in V8. Formatting a date as an ISO string took
-379 ns in QuickJS, 300 ns in qjs4j and 344 ns in V8.
+**Built-ins.** Parsing a 73-character JSON string took 1.42 µs in QuickJS, 630 ns in qjs4j
+and 235 ns in V8. Formatting a date as an ISO string took 373 ns in QuickJS,
+300 ns in qjs4j and 359 ns in V8.
 
 ### qjs4j compared with QuickJS
 
-qjs4j recorded a lower median than QuickJS on these 14 operations. Parsing and serializing
-JSON had the same rounded ratio and share a row. Object spread was within the 10% parity range.
+qjs4j recorded a lower median than QuickJS on these 17 operations.
 
 | Operation | qjs4j ÷ QuickJS |
 |---|--:|
-| `await` | 0.19× |
-| `Object.keys` | 0.45× |
-| spreading a string into characters | 0.48× |
-| `JSON.parse`, `JSON.stringify` | 0.53× |
-| string `indexOf` | 0.58× |
-| throwing an `Error` | 0.60× |
-| `Promise.then` | 0.67× |
-| `new Set(array)` | 0.70× |
-| `split`/`join` | 0.76× |
-| `Date` formatting | 0.79× |
-| `Object.fromEntries` | 0.83× |
-| spreading a `Set` | 0.84× |
-| object spread | 0.92× |
+| await a value | 0.15× |
+| Object.keys | 0.31× |
+| Set from an array | 0.36× |
+| Spread into characters | 0.43× |
+| JSON.parse | 0.44× |
+| Strings / indexOf | 0.49× |
+| throw and catch an Error | 0.51× |
+| JSON.stringify | 0.53× |
+| Promise.then | 0.56× |
+| split and join | 0.69× |
+| Object.fromEntries | 0.72× |
+| Object literal creation | 0.72× |
+| Object spread | 0.73× |
+| Spread a Set | 0.75× |
+| Date formatting | 0.80× |
+| Closure creation | 0.86× |
+| Property addition | 0.87× |
 
 ### qjs4j and QuickJS compared with V8
 
-These six operations had the smallest time ratios between qjs4j and V8. Date formatting took
-300 ns in qjs4j and 344 ns in V8. Throwing an error was near parity at 621 ns and 566 ns.
+Date formatting and throwing an error were the two operations with a lower median in qjs4j
+than in V8. The table shows the six lowest qjs4j-to-V8 time ratios.
 
 | Operation | qjs4j ÷ V8 |
 |---|--:|
-| `Date` formatting | 0.87× |
-| throwing an `Error` | 1.10× |
-| string `indexOf` | 1.84× |
-| `Object.fromEntries` | 2.16× |
-| `delete` | 2.35× |
-| `JSON.parse` | 3.28× |
+| Date formatting | 0.84× |
+| throw and catch an Error | 0.92× |
+| Strings / indexOf | 1.53× |
+| Property deletion | 1.84× |
+| Object.fromEntries | 1.90× |
+| Set from an array | 2.08× |
 
 ## Reproducing
 
@@ -358,8 +356,9 @@ interpreting small differences.
 
 ## Appendix: qjs4j measurements
 
-The following tables give the qjs4j timings by build and JDK on the same Apple M4 Max.
-In the before-and-after tables, a time ratio below 1 means the later build took less time.
+The JDK comparison uses the same revision as the three-engine results. The before-and-after
+measurements come from the original runs on the named commits. A ratio below 1 means the
+later build took less time.
 
 ### Iteration in built-ins
 
@@ -401,14 +400,25 @@ per build with eleven samples each. The measured ranges for that row overlapped 
 
 ### JDK version
 
-At `34a08eff`, we ran the same 84 operations on Corretto 17, 21 and 25. Each newer JDK had
-one run, compared with the median of three runs on JDK 17.
+On 6 December 2026 we ran all 84 operations once per JDK at `9afd7ad2`. Each
+run started a fresh JVM with `-Xmx2g -Xss8m` and used the qjs4j command-line interpreter
+with the same warm-up and five-sample defaults as the three-engine run.
+All 84 checksums matched on all three JDKs. The ratios compare the per-operation medians
+against the JDK 17 run from this series.
 
 | JDK | qjs4j time relative to JDK 17, geometric mean | Operations faster than on JDK 17 |
 |---|--:|--:|
 | Corretto 17.0.16 | 1.00 | — |
-| Corretto 21.0.9 | 0.97 | 47 of 84 |
-| Corretto 25.0.1 | 0.95 | 56 of 84 |
+| Corretto 21.0.9 | 1.06 | 30 of 84 |
+| Corretto 25.0.1 | 1.03 | 36 of 84 |
+
+To repeat the JDK comparison, run `./gradlew compileJava` and use each JDK's `java` executable
+with the following arguments.
+
+```bash
+java -Xmx2g -Xss8m -cp build/classes/java/main com.caoccao.qjs4j.cli.QuickJSInterpreter \
+  src/test/resources/performance/common-operations.js --tsv
+```
 
 ### Warm-up, steady state and memory
 
