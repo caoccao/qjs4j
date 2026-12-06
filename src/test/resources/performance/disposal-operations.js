@@ -1,9 +1,7 @@
 /*
  * Explicit resource management operations, timed with the harness of common-operations.js.
  *
- * QuickJS has no `using`, so these are not among the operations that compare QuickJS, V8 and
- * qjs4j. docs/performance.md compares two builds of qjs4j with them, running this file through
- * each build's command-line interpreter:
+ * Run this file with the qjs4j command-line interpreter:
  *   java -cp <classes> com.caoccao.qjs4j.cli.QuickJSInterpreter disposal-operations.js --tsv
  * Node runs it too. The harness below the benchmarks is common-operations.js's, unchanged, with
  * the same options and the same TSV output.

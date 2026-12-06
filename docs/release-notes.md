@@ -40,12 +40,6 @@ Recompile applications when upgrading from 0.1.1. Public embedding types retain 
 
 The interpreter accepts `--module`, `--eval`, and `--help`. Scripts can read their command-line arguments through `scriptArgs`. An uncaught error prints a stack trace and sets a nonzero exit status.
 
-### Performance
-
-- An 8,000-branch function compiled about five times faster in the large-function benchmark.
-- In a comparison of two 0.2.0 development builds across 84 common operations, the geometric mean execution time fell by 15% on JDK 17, 12% on JDK 21, and 18% on JDK 25. [Benchmark results and methodology](performance.md#steady-state)
-- On JDK 17, spreading a 1,000-element array fell from 62.19 µs to 14.30 µs in the iteration benchmark. [Iteration measurements](performance.md#iteration-in-built-ins)
-
 ## 0.1.1
 
 Initial release of qjs4j — a native Java implementation of QuickJS (JDK 17+, zero runtime dependencies).
