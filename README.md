@@ -164,7 +164,7 @@ try (JSRuntime runtime = new JSRuntime(options); JSContext context = runtime.cre
 Scripts can also use `new Packages.java.util.ArrayList()`, `new java.util.ArrayList()`, or
 `importClass(java.util.ArrayList)` followed by `new ArrayList()`. Public static and instance methods,
 overloaded constructors, varargs, public fields, JavaBean properties, and live Java array indices are
-supported. `SomeClass.class` exposes its `java.lang.Class` object; `instanceof` checks Java type
+supported. `StringBuilder.class` exposes its `java.lang.Class` object; `instanceof` checks Java type
 relationships. `context.getJavaInterop().wrap(value)` and `.unwrap(value)` support explicit conversion
 and preserve the identity of Java instances. Java method exceptions become catchable script errors
 with the original exception in `error.javaException`; Java `Error`s propagate to the host.
