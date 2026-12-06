@@ -37,14 +37,10 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
  * goes back to the top of the loop, where exceptions are unwound; otherwise the loop looks for one only after a
  * handler.
  * <p>
- * The inline set is kept to the opcodes the compiler emits and programs execute most, and the arithmetic, local and
- * branch cases call nothing the JIT compiler might decline to inline: a large loop method compiles to slower code, and
- * a call out of the loop makes the compiled code spill its state around the call. Operands are decoded in place, and
- * the helpers here — boxing a number, {@code ToInt32}, {@code ToBoolean} — are small enough to be inlined at every
- * site, reaching the general conversion only for an operand the fast case does not cover. The hottest cases come first,
- * because the compiler inlines in bytecode order until its budget runs out. A push does not check the operand stack's
- * room: it stores before it moves the stack pointer, and the array's own bounds check sends an instruction that finds
- * the stack full to its handler, which grows the stack.
+ * Consecutive local loads feed the next operation in one dispatch. A local increment or decrement can consume its
+ * following jump, and an integer literal can consume a numeric AND or OR. The program counter advances past each
+ * completed instruction so stack growth retries the right instruction. Named property and global instructions with a
+ * four-byte name operand share the cache path in {@link #tryCachedName}.
  * <p>
  * The interrupt counter is decremented on entry to an activation, every {@link #BACKWARD_JUMPS_PER_POLL} backward jumps
  * and before each handler, so a script cannot run without polling it: every loop jumps backwards and every recursion
@@ -112,7 +108,7 @@ final class Interpreter {
      * @return the value; null when the cache cannot answer, for the handler
      */
     private static JSValue cachedGlobal(StackFrame frame, Bytecode bytecode, JSContext context, byte[] code, int pc) {
-        if (frame.hasDynamicVarBindings()) {
+        if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
             return null;
         }
         GlobalVariableCache cache = bytecode.getGlobalVariableCache(ByteArrayAccess.read32(code, pc + 1));
@@ -134,9 +130,7 @@ final class Interpreter {
     /** Call a bytecode function from this activation, with the operand stack and program counter in the frame. */
     private static JSValue callDirect(StackFrame frame, JSBytecodeFunction function, int argumentCount, int sp,
             int pc) {
-        frame.virtualMachine.valueStack.stackTop = sp;
-        frame.sp = sp;
-        frame.pc = pc;
+        savePosition(frame, frame.virtualMachine.valueStack, sp, pc);
         return CallOpcodes.callBytecode(frame, function, argumentCount);
     }
 
@@ -148,6 +142,15 @@ final class Interpreter {
             case OpcodeCodes.GT -> x > y;
             default -> x >= y;
         };
+    }
+
+    /** Charge backward branches, including the branch consumed by a comparison or local increment. */
+    private static int countBackwardJump(VirtualMachine vm, int pc, int target, int remaining) {
+        if (target <= pc && --remaining == 0) {
+            pollInterrupt(vm, BACKWARD_JUMPS_PER_POLL);
+            return BACKWARD_JUMPS_PER_POLL;
+        }
+        return remaining;
     }
 
     /**
@@ -170,7 +173,7 @@ final class Interpreter {
      */
     private static GlobalVariableCache globalReference(StackFrame frame, Bytecode bytecode, JSContext context,
             byte[] code, int pc) {
-        if (frame.hasDynamicVarBindings()) {
+        if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
             return null;
         }
         GlobalVariableCache cache = bytecode.getGlobalVariableCache(ByteArrayAccess.read32(code, pc + 1));
@@ -191,8 +194,8 @@ final class Interpreter {
      */
     private static JSValue globalReferenceValue(StackFrame frame, JSContext context, JSStackValue[] stack, int sp) {
         GlobalVariableCache cache = frame.globalReference;
-        if (cache == null || stack[sp - 1] != cache.getNameValue() || frame.hasDynamicVarBindings()
-                || stack[sp - 2] != context.getGlobalObject()) {
+        if (!frame.resolvesFreeNamesGlobally() || cache == null || stack[sp - 1] != cache.getNameValue()
+                || frame.hasDynamicVarBindings() || stack[sp - 2] != context.getGlobalObject()) {
             return null;
         }
         return cache.get(context);
@@ -240,8 +243,9 @@ final class Interpreter {
      */
     private static boolean putGlobalReferenceValue(StackFrame frame, JSContext context, JSStackValue[] stack, int sp) {
         GlobalVariableCache cache = frame.globalReference;
-        return cache != null && stack[sp - 2] == cache.getNameValue() && !frame.hasDynamicVarBindings()
-                && stack[sp - 3] == context.getGlobalObject() && cache.put(context, value(stack[sp - 1]));
+        return frame.resolvesFreeNamesGlobally() && cache != null && stack[sp - 2] == cache.getNameValue()
+                && !frame.hasDynamicVarBindings() && stack[sp - 3] == context.getGlobalObject()
+                && cache.put(context, value(stack[sp - 1]));
     }
 
     /** Leave the frame with the value on top of the stack, and hand it to execute(), as the RETURN handler does. */
@@ -282,9 +286,7 @@ final class Interpreter {
         pollInterrupt(vm, 1 + (code.length - pc) / CODE_BYTES_PER_COUNT);
         activation : while (true) {
             if (vm.pendingException != null) {
-                valueStack.stackTop = sp;
-                frame.sp = sp;
-                frame.pc = pc;
+                savePosition(frame, valueStack, sp, pc);
                 if (ExceptionUnwinder.unwind(frame) == VirtualMachine.PendingExceptionAction.RETURN) {
                     return frame.returnValue;
                 }
@@ -296,20 +298,29 @@ final class Interpreter {
             while (true) {
                 try {
                     int opcode = code[pc] & 0xFF;
+                    // A run of local loads feeds the next operation without redispatching each load.
+                    // Advance after each successful push so a full stack retries just that instruction.
+                    while (opcode == OpcodeCodes.GET_LOC) {
+                        stack[sp] = locals[ByteArrayAccess.read16(code, pc + 1)];
+                        sp++;
+                        pc += OpcodeCodes.SIZE_U16;
+                        opcode = code[pc] & 0xFF;
+                    }
                     switch (opcode) {
-                        case OpcodeCodes.GET_LOC :
-                            stack[sp] = locals[ByteArrayAccess.read16(code, pc + 1)];
-                            sp++;
-                            pc += OpcodeCodes.SIZE_U16;
-                            continue;
                         case OpcodeCodes.DROP :
                             sp--;
                             pc++;
                             continue;
                         case OpcodeCodes.PUSH_I32 :
-                            stack[sp] = JSNumber.of(ByteArrayAccess.read32(code, pc + 1));
-                            sp++;
-                            pc += OpcodeCodes.SIZE_I32;
+                            int immediate = ByteArrayAccess.read32(code, pc + 1);
+                            int nextPc = pc + OpcodeCodes.SIZE_I32;
+                            if (tryBitwiseImmediate(code, nextPc, stack, sp, immediate)) {
+                                pc = nextPc + 1;
+                            } else {
+                                stack[sp] = JSNumber.of(immediate);
+                                sp++;
+                                pc = nextPc;
+                            }
                             continue;
                         case OpcodeCodes.PUT_LOC :
                             locals[ByteArrayAccess.read16(code, pc + 1)] = value(stack[--sp]);
@@ -320,19 +331,13 @@ final class Interpreter {
                             int target = truthy(stack[--sp]) == (opcode == OpcodeCodes.IF_TRUE)
                                     ? jumpTarget(code, pc)
                                     : pc + OpcodeCodes.SIZE_I32;
-                            if (target <= pc && --backwardJumps <= 0) {
-                                backwardJumps = BACKWARD_JUMPS_PER_POLL;
-                                pollInterrupt(vm, BACKWARD_JUMPS_PER_POLL);
-                            }
+                            backwardJumps = countBackwardJump(vm, pc, target, backwardJumps);
                             pc = target;
                             continue;
                         }
                         case OpcodeCodes.GOTO : {
                             int target = jumpTarget(code, pc);
-                            if (target <= pc && --backwardJumps <= 0) {
-                                backwardJumps = BACKWARD_JUMPS_PER_POLL;
-                                pollInterrupt(vm, BACKWARD_JUMPS_PER_POLL);
-                            }
+                            backwardJumps = countBackwardJump(vm, pc, target, backwardJumps);
                             pc = target;
                             continue;
                         }
@@ -367,10 +372,7 @@ final class Interpreter {
                                 int target = result == (next == OpcodeCodes.IF_TRUE)
                                         ? jumpTarget(code, pc + 1)
                                         : pc + 1 + OpcodeCodes.SIZE_I32;
-                                if (target <= pc && --backwardJumps <= 0) {
-                                    backwardJumps = BACKWARD_JUMPS_PER_POLL;
-                                    pollInterrupt(vm, BACKWARD_JUMPS_PER_POLL);
-                                }
+                                backwardJumps = countBackwardJump(vm, pc, target, backwardJumps);
                                 pc = target;
                                 continue;
                             }
@@ -429,6 +431,12 @@ final class Interpreter {
                             if (a != null) {
                                 locals[index] = number(a.value() + ((opcode - OpcodeCodes.DEC_LOC) * 2 - 1));
                                 pc += OpcodeCodes.SIZE_U8;
+                                // A loop increment commonly jumps straight back to the condition.
+                                if ((code[pc] & 0xFF) == OpcodeCodes.GOTO) {
+                                    int target = jumpTarget(code, pc);
+                                    backwardJumps = countBackwardJump(vm, pc, target, backwardJumps);
+                                    pc = target;
+                                }
                                 continue;
                             }
                             break;
@@ -531,66 +539,16 @@ final class Interpreter {
                         }
                         case OpcodeCodes.RETURN :
                             return returnFrom(vm, frame, sp, pc);
-                        // Named properties, through the instruction's inline cache. A miss looks the property up
-                        // without side effects and records it; what the cache cannot answer goes to the handler.
                         case OpcodeCodes.GET_FIELD :
-                        case OpcodeCodes.GET_FIELD2 : {
-                            JSValue value = cachedField(bytecode, context, code, pc, value(stack[sp - 1]));
-                            if (value != null) {
-                                // GET_FIELD replaces the receiver; GET_FIELD2, the next code, keeps it below the value,
-                                // for a method call.
-                                int kept = opcode - OpcodeCodes.GET_FIELD;
-                                stack[sp - 1 + kept] = value;
-                                sp += kept;
-                                pc += OpcodeCodes.SIZE_I32;
-                                continue;
-                            }
-                            break;
-                        }
+                        case OpcodeCodes.GET_FIELD2 :
                         case OpcodeCodes.PUT_FIELD :
-                            // value obj -> value
-                            if (stack[sp - 1] instanceof JSObject object
-                                    && cachedPut(bytecode, context, code, pc, object, value(stack[sp - 2]))) {
-                                sp--;
-                                pc += OpcodeCodes.SIZE_I32;
-                                continue;
-                            }
-                            break;
                         case OpcodeCodes.DEFINE_FIELD :
-                            // obj value -> obj
-                            if (stack[sp - 2] instanceof JSObject object
-                                    && bytecode.getDefineFieldCache(ByteArrayAccess.read32(code, pc + 1))
-                                            .define(context, object, value(stack[sp - 1]))) {
-                                sp--;
-                                pc += OpcodeCodes.SIZE_I32;
-                                continue;
-                            }
-                            break;
-                        // Global variables, through the name's cache, for code whose free names resolve in the
-                        // global scope alone, while eval code has declared no var in the frame a name could denote.
                         case OpcodeCodes.GET_VAR :
-                        case OpcodeCodes.GET_VAR_UNDEF : {
-                            JSValue value = frame.resolvesFreeNamesGlobally()
-                                    ? cachedGlobal(frame, bytecode, context, code, pc)
-                                    : null;
-                            if (value != null) {
-                                stack[sp] = value;
-                                sp++;
-                                pc += OpcodeCodes.SIZE_I32;
-                                continue;
-                            }
-                            break;
-                        }
+                        case OpcodeCodes.GET_VAR_UNDEF :
                         case OpcodeCodes.MAKE_VAR_REF : {
-                            // -> global name: a reference whose base is the global object. It takes two slots, and
-                            // the handler runs it when the operand stack has fewer free.
-                            GlobalVariableCache cache = frame.resolvesFreeNamesGlobally() && sp + 1 < stack.length
-                                    ? globalReference(frame, bytecode, context, code, pc)
-                                    : null;
-                            if (cache != null) {
-                                stack[sp] = context.getGlobalObject();
-                                stack[sp + 1] = cache.getNameValue();
-                                sp += 2;
+                            int nextSp = tryCachedName(frame, stack, sp, pc, opcode);
+                            if (nextSp >= 0) {
+                                sp = nextSp;
                                 pc += OpcodeCodes.SIZE_I32;
                                 continue;
                             }
@@ -598,9 +556,7 @@ final class Interpreter {
                         }
                         case OpcodeCodes.GET_REF_VALUE : {
                             // global name -> global name value
-                            JSValue value = frame.resolvesFreeNamesGlobally()
-                                    ? globalReferenceValue(frame, context, stack, sp)
-                                    : null;
+                            JSValue value = globalReferenceValue(frame, context, stack, sp);
                             if (value != null) {
                                 stack[sp] = value;
                                 sp++;
@@ -611,8 +567,7 @@ final class Interpreter {
                         }
                         case OpcodeCodes.PUT_REF_VALUE :
                             // global name value ->
-                            if (frame.resolvesFreeNamesGlobally()
-                                    && putGlobalReferenceValue(frame, context, stack, sp)) {
+                            if (putGlobalReferenceValue(frame, context, stack, sp)) {
                                 sp -= 3;
                                 pc++;
                                 continue;
@@ -659,17 +614,13 @@ final class Interpreter {
                     // array accesses, casts and dereferences is an engine defect, which leaves the loop from this
                     // instruction.
                     if (!(e instanceof ArrayIndexOutOfBoundsException) || sp < stack.length) {
-                        valueStack.stackTop = sp;
-                        frame.sp = sp;
-                        frame.pc = pc;
+                        savePosition(frame, valueStack, sp, pc);
                         throw e;
                     }
                 }
 
                 // Every other opcode, and the operands an inline case left alone, go to the opcode's handler.
-                valueStack.stackTop = sp;
-                frame.sp = sp;
-                frame.pc = pc;
+                savePosition(frame, valueStack, sp, pc);
                 if (runHandler(vm, frame)) {
                     return frame.returnValue;
                 }
@@ -715,6 +666,12 @@ final class Interpreter {
         return frame.opcodeRequestedReturn;
     }
 
+    private static void savePosition(StackFrame frame, CallStack valueStack, int sp, int pc) {
+        valueStack.stackTop = sp;
+        frame.sp = sp;
+        frame.pc = pc;
+    }
+
     /** IsStrictlyEqual, answering two numbers and the same value without a call. */
     private static boolean strictEquals(JSStackValue left, JSStackValue right) {
         JSNumber a = asNumber(left);
@@ -732,6 +689,92 @@ final class Interpreter {
             return true;
         }
         return value != JSBoolean.FALSE && JSTypeChecking.isTruthy((JSValue) value);
+    }
+
+    /**
+     * Fold a numeric mask such as x & 255 or x | 0 into the literal push. A full operand stack still takes the original
+     * push path so its growth and stack limit apply before the bitwise operation.
+     */
+    private static boolean tryBitwiseImmediate(byte[] code, int pc, JSStackValue[] stack, int sp, int immediate) {
+        if (pc >= code.length || sp <= 0 || sp >= stack.length) {
+            return false;
+        }
+        int op = code[pc] & 0xFF;
+        if (op != OpcodeCodes.AND && op != OpcodeCodes.OR) {
+            return false;
+        }
+        JSNumber number = asNumber(stack[sp - 1]);
+        if (number == null) {
+            return false;
+        }
+        int left = int32(number.value());
+        stack[sp - 1] = JSNumber.of(op == OpcodeCodes.AND ? left & immediate : left | immediate);
+        return true;
+    }
+
+    /**
+     * Try the inline cache of an instruction with a four-byte name operand. Returns the new stack depth on a hit, or -1
+     * to run the full handler at the same instruction.
+     */
+    private static int tryCachedName(StackFrame frame, JSStackValue[] stack, int sp, int pc, int opcode) {
+        Bytecode bytecode = frame.bytecode;
+        byte[] code = frame.instructions;
+        JSContext context = frame.virtualMachine.context;
+        switch (opcode) {
+            case OpcodeCodes.GET_FIELD :
+            case OpcodeCodes.GET_FIELD2 : {
+                JSValue value = cachedField(bytecode, context, code, pc, value(stack[sp - 1]));
+                if (value != null) {
+                    // GET_FIELD replaces the receiver; GET_FIELD2, the next code, keeps it below the value,
+                    // for a method call.
+                    int kept = opcode - OpcodeCodes.GET_FIELD;
+                    stack[sp - 1 + kept] = value;
+                    return sp + kept;
+                }
+                return -1;
+            }
+            case OpcodeCodes.PUT_FIELD :
+                // value obj -> value
+                if (stack[sp - 1] instanceof JSObject object
+                        && cachedPut(bytecode, context, code, pc, object, value(stack[sp - 2]))) {
+                    return sp - 1;
+                }
+                return -1;
+            case OpcodeCodes.DEFINE_FIELD :
+                // obj value -> obj
+                if (stack[sp - 2] instanceof JSObject object
+                        && bytecode.getDefineFieldCache(ByteArrayAccess.read32(code, pc + 1)).define(context, object,
+                                value(stack[sp - 1]))) {
+                    return sp - 1;
+                }
+                return -1;
+            // Global variables, through the name's cache, for code whose free names resolve in the
+            // global scope alone, while eval code has declared no var in the frame a name could denote.
+            case OpcodeCodes.GET_VAR :
+            case OpcodeCodes.GET_VAR_UNDEF : {
+                JSValue value = cachedGlobal(frame, bytecode, context, code, pc);
+                if (value != null) {
+                    stack[sp] = value;
+                    return sp + 1;
+                }
+                return -1;
+            }
+            case OpcodeCodes.MAKE_VAR_REF : {
+                // -> global name: a reference whose base is the global object. It takes two slots, and
+                // the handler runs it when the operand stack has fewer free.
+                GlobalVariableCache cache = sp + 1 < stack.length
+                        ? globalReference(frame, bytecode, context, code, pc)
+                        : null;
+                if (cache != null) {
+                    stack[sp] = context.getGlobalObject();
+                    stack[sp + 1] = cache.getNameValue();
+                    return sp + 2;
+                }
+                return -1;
+            }
+            default :
+                return -1;
+        }
     }
 
     /**

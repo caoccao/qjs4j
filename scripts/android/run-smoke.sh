@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Keep device paths and the remote classpath intact when adb runs from Git Bash.
+export MSYS_NO_PATHCONV=1
+
 api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 if [[ "$api" != "$ANDROID_TEST_API" ]]; then
   printf 'Expected Android API %s, got %s\n' "$ANDROID_TEST_API" "$api" >&2

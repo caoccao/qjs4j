@@ -7,6 +7,31 @@ public final class AndroidSmoke {
         checkByteArrayAccess();
         checkDesugaredLibrary();
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
+            check(context, "interpreter local loads, bitwise literals and loop jumps", """
+                    (function () {
+                      function combine(a, b, c) { return a + b + c; }
+                      let total = 0;
+                      for (let i = 0; i < 1000; i++) {
+                        total += combine(i, 2, 3) & 255;
+                      }
+                      let remaining = 10;
+                      while (remaining > 0) { remaining--; }
+                      return total === 125876 && remaining === 0
+                        && (4294967297 | 0) === 1 && (-1 & 255) === 255
+                        && (7n & 3n) === 3n && ('7' | 0) === 7;
+                    })();
+                    """);
+            check(context, "interpreter property and global caches", """
+                    var androidSmokeGlobal = 0;
+                    (function () {
+                      const object = {value: 0, read() { return this.value; }};
+                      for (let i = 0; i < 100; i++) {
+                        object.value = i;
+                        androidSmokeGlobal += object.read();
+                      }
+                      return androidSmokeGlobal === 4950 && object.value === 99;
+                    })();
+                    """);
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
             check(context, "Unicode lexer and RegExp", """
                     const\u2003\u03A9 = /(?<word>\\p{Script=Greek}+)/u.exec('\u03A9').groups.word;
