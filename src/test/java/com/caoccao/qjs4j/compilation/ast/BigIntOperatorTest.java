@@ -17,9 +17,28 @@
 package com.caoccao.qjs4j.compilation.ast;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSBigInt;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
 public class BigIntOperatorTest extends BaseJavetTest {
+    private void assertBigInt(String source, String expected) {
+        assertThat(context.eval(source)).as(source).isInstanceOfSatisfying(JSBigInt.class,
+                result -> assertThat(result.value()).isEqualTo(new BigInteger(expected)));
+    }
+
+    @Test
+    public void testBigIntAdditionAtInt32Limits() {
+        assertBigInt("2147483647n + 0n", "2147483647");
+        assertBigInt("2147483647n + 1n", "2147483648");
+        assertBigInt("-2147483648n + 0n", "-2147483648");
+        assertBigInt("-2147483648n + -1n", "-2147483649");
+        assertBigInt("(2147483647n + 1n) + -1n", "2147483647");
+    }
+
     @Test
     public void testBigIntArithmeticAndBitwiseOperators() {
         assertBooleanWithJavet("""
@@ -42,6 +61,33 @@ public class BigIntOperatorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBigIntArithmeticCoercionOrder() {
+        assertBooleanWithJavet("""
+                (() => {
+                  const calls = [];
+                  const a = { [Symbol.toPrimitive](hint) { calls.push('a ' + hint); return 17n; } };
+                  const b = { [Symbol.toPrimitive](hint) { calls.push('b ' + hint); return 5n; } };
+                  const expectedCalls = ['a default', 'b default', 'a number', 'b number',
+                    'a number', 'b number', 'a number', 'b number', 'a number', 'b number'];
+                  return a + b === 22n && a - b === 12n && a * b === 85n && a / b === 3n && a % b === 2n
+                    && calls.length === expectedCalls.length && calls.every((call, i) => call === expectedCalls[i]);
+                })()
+                """);
+    }
+
+    @Test
+    public void testBigIntBitwiseAndShiftBoundaries() {
+        assertBigInt("~(-2147483648n)", "2147483647");
+        assertBigInt("(-2147483648n | 1n) ^ 2147483647n", "-2");
+        assertBigInt("(-1n & (1n << 80n)) >> 80n", "1");
+        assertBigInt("-2147483648n << 32n", "-9223372036854775808");
+        assertBigInt("2147483647n << 33n", "18446744065119617024");
+        assertBigInt("-2147483648n >> 32n", "-1");
+        assertBigInt("2147483647n << -33n", "0");
+        assertBigInt("1n >> -32n", "4294967296");
+    }
+
+    @Test
     public void testBigIntComparisonAndEqualityOperators() {
         assertBooleanWithJavet("""
                 (() => {
@@ -55,6 +101,16 @@ public class BigIntOperatorTest extends BaseJavetTest {
                   && !('x' < 1n)
                   && !(1n < NaN);
                 })()""");
+    }
+
+    @Test
+    public void testBigIntDivisionAtInt32Limits() {
+        assertBigInt("-2147483648n / -1n", "2147483648");
+        assertBigInt("(-2147483648n / -1n) / 2n", "1073741824");
+        assertBigInt("-2147483648n / 3n", "-715827882");
+        assertBigInt("2147483647n / -3n", "-715827882");
+        assertBigInt("-7n / -3n", "2");
+        assertBigInt("1n / (1n << 100n)", "0");
     }
 
     @Test
@@ -80,6 +136,39 @@ public class BigIntOperatorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBigIntMultiplicationAtInt32Limits() {
+        assertBigInt("2147483647n * 1n", "2147483647");
+        assertBigInt("1073741824n * 2n", "2147483648");
+        assertBigInt("-1073741824n * 2n", "-2147483648");
+        assertBigInt("-715827883n * 3n", "-2147483649");
+        assertBigInt("46340n * 46340n", "2147395600");
+        assertBigInt("46341n * 46341n", "2147488281");
+        assertBigInt("-46341n * 46341n", "-2147488281");
+        assertBigInt("-2147483648n * -1n", "2147483648");
+        assertBigInt("2147483647n * 2147483647n", "4611686014132420609");
+        assertBigInt("-2147483648n * 2147483647n", "-4611686016279904256");
+        assertBigInt("(-2147483648n * -2147483648n) * 2n", "9223372036854775808");
+    }
+
+    @Test
+    public void testBigIntNegationAndIncrementAtInt32Limits() {
+        assertBigInt("-(-2147483648n)", "2147483648");
+        assertBooleanWithJavet("""
+                (() => {
+                  let n = 2147483647n;
+                  const previous = n++;
+                  return previous === 2147483647n && n === 2147483648n && --n === 2147483647n;
+                })()
+                """, """
+                (() => {
+                  let n = -2147483648n;
+                  const previous = n--;
+                  return previous === -2147483648n && n === -2147483649n && ++n === -2147483648n;
+                })()
+                """);
+    }
+
+    @Test
     public void testBigIntOperatorErrors() {
         assertBooleanWithJavet("""
                 (() => {
@@ -101,6 +190,15 @@ public class BigIntOperatorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBigIntPowerPromotion() {
+        assertBigInt("0n ** 0n", "1");
+        assertBigInt("(-3n) ** 5n", "-243");
+        assertBigInt("46341n ** 2n", "2147488281");
+        assertBigInt("(-2n) ** 63n", "-9223372036854775808");
+        assertBigInt("2n ** 100n", "1267650600228229401496703205376");
+    }
+
+    @Test
     public void testBigIntRangeErrors() {
         assertBooleanWithJavet("""
                 (() => {
@@ -109,6 +207,24 @@ public class BigIntOperatorTest extends BaseJavetTest {
                 try { 2n ** (-1n); return false; } catch (e) { if (!(e instanceof RangeError)) return false; }
                 return true;
                 })()""");
+    }
+
+    @Test
+    public void testBigIntRemainderAfterInt32Overflow() {
+        assertBigInt("-2147483648n % -1n", "0");
+        assertBigInt("(2147483647n + 1n) % 3n", "2");
+        assertBigInt("(-2147483648n + -1n) % 2n", "-1");
+        assertBigInt("(46341n * 46341n) % -2147483648n", "4633");
+        assertBigInt("((1n << 90n) + 2147483647n) % (1n << 90n)", "2147483647");
+    }
+
+    @Test
+    public void testBigIntSubtractionAtInt32Limits() {
+        assertBigInt("2147483647n - -1n", "2147483648");
+        assertBigInt("-2147483648n - 1n", "-2147483649");
+        assertBigInt("2147483647n - -2147483648n", "4294967295");
+        assertBigInt("-2147483648n - 2147483647n", "-4294967295");
+        assertBigInt("(2147483647n - -1n) - 1n", "2147483647");
     }
 
     @Test
