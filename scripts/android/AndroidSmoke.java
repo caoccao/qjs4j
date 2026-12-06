@@ -33,6 +33,33 @@ public final class AndroidSmoke {
                     })();
                     """);
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
+            check(context, "BigInt compact arithmetic and overflow promotion", """
+                    (() => {
+                      let value = 2147483647n;
+                      value++;
+                      if (value !== 2147483648n || --value !== 2147483647n) return false;
+                      return 2147483647n + 1n === 2147483648n
+                        && -2147483648n - 1n === -2147483649n
+                        && -2147483648n / -1n === 2147483648n
+                        && -2147483648n * -2147483648n === 4611686018427387904n
+                        && 2n ** 32n === 4294967296n
+                        && (1n << 32n) === 4294967296n
+                        && (-2147483648n >> 32n) === -1n
+                        && ~2147483647n === -2147483648n
+                        && (7n ^ 3n) === 4n && (4n | 3n) === 7n
+                        && String(2147483647n + 1n) === '2147483648';
+                    })();
+                    """);
+            check(context, "BigInt arithmetic errors", """
+                    (() => {
+                      let errors = 0;
+                      try { 1n / 0n; } catch (e) { if (e instanceof RangeError) errors++; }
+                      try { 1n % 0n; } catch (e) { if (e instanceof RangeError) errors++; }
+                      try { 2n ** -1n; } catch (e) { if (e instanceof RangeError) errors++; }
+                      try { 1n + 1; } catch (e) { if (e instanceof TypeError) errors++; }
+                      return errors === 4;
+                    })();
+                    """);
             check(context, "Unicode lexer and RegExp", """
                     const\u2003\u03A9 = /(?<word>\\p{Script=Greek}+)/u.exec('\u03A9').groups.word;
                     \u03A9 === '\u03A9';

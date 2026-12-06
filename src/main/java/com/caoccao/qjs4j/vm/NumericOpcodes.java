@@ -26,32 +26,35 @@ import java.math.BigInteger;
 
 /** Arithmetic, bitwise and comparison instructions on Number and BigInt operands. */
 final class NumericOpcodes {
+    private static final JSBigInt BIGINT_ZERO = new JSBigInt(0);
+
     private NumericOpcodes() {
     }
 
-    private static JSValue bigIntArithmetic(VirtualMachine vm, Opcode op, BigInteger left, BigInteger right) {
+    private static JSValue bigIntArithmetic(VirtualMachine vm, Opcode op, JSBigInt left, JSBigInt right) {
         switch (op) {
             case MUL :
-                return new JSBigInt(left.multiply(right));
+                return left.multiply(right);
             case SUB :
-                return new JSBigInt(left.subtract(right));
+                return left.subtract(right);
             case DIV :
             case MOD :
-                if (right.signum() == 0) {
+                if (right.equals(BIGINT_ZERO)) {
                     vm.pendingException = vm.context.throwRangeError("Division by zero");
                     return JSUndefined.INSTANCE;
                 }
-                return new JSBigInt(op == Opcode.DIV ? left.divide(right) : left.remainder(right));
+                return op == Opcode.DIV ? left.divide(right) : left.remainder(right);
             case POW :
-                if (right.signum() < 0) {
+                BigInteger exponent = right.value();
+                if (exponent.signum() < 0) {
                     vm.pendingException = vm.context.throwRangeError("Exponent must be positive");
                     return JSUndefined.INSTANCE;
                 }
-                if (right.bitLength() > 31) {
+                if (exponent.bitLength() > 31) {
                     vm.pendingException = vm.context.throwRangeError("BigInt exponent is too large");
                     return JSUndefined.INSTANCE;
                 }
-                return new JSBigInt(left.pow(right.intValue()));
+                return left.power(right);
             default :
                 throw new IllegalArgumentException("Unexpected arithmetic opcode " + op);
         }
@@ -80,14 +83,14 @@ final class NumericOpcodes {
             if (pair == null || vm.pendingException != null) {
                 stack.push(JSUndefined.INSTANCE);
             } else if (pair.bigInt()) {
-                BigInteger a = ((JSBigInt) pair.left()).value();
-                BigInteger b = ((JSBigInt) pair.right()).value();
-                stack.push(new JSBigInt(switch (op) {
+                JSBigInt a = (JSBigInt) pair.left();
+                JSBigInt b = (JSBigInt) pair.right();
+                stack.push(switch (op) {
                     case AND -> a.and(b);
                     case OR -> a.or(b);
                     case XOR -> a.xor(b);
                     default -> throw new IllegalArgumentException(op.name());
-                }));
+                });
             } else {
                 stack.push(JSNumber.of(bitwiseInt(op, JSTypeConversions.toInt32(vm.context, pair.left()),
                         JSTypeConversions.toInt32(vm.context, pair.right()))));
@@ -209,6 +212,11 @@ final class NumericOpcodes {
         if (leftValue instanceof JSNumber leftNumber && rightValue instanceof JSNumber rightNumber) {
             frame.set(1, JSNumber.of(leftNumber.value() + rightNumber.value()));
             frame.sp--;
+        } else if (leftValue instanceof JSBigInt left && rightValue instanceof JSBigInt right
+                && frame.virtualMachine.pendingException == null
+                && !frame.virtualMachine.context.hasPendingException()) {
+            frame.set(1, left.add(right));
+            frame.sp--;
         } else {
             frame.virtualMachine.valueStack.stackTop = sp;
             JSValue right = frame.virtualMachine.valueStack.pop();
@@ -304,7 +312,7 @@ final class NumericOpcodes {
         JSValue operand = operandStack.pop();
         JSValue numeric = frame.virtualMachine.toNumericValue(operand);
         if (numeric instanceof JSBigInt bigInt) {
-            operandStack.push(new JSBigInt(bigInt.value().negate()));
+            operandStack.push(BIGINT_ZERO.subtract(bigInt));
         } else {
             operandStack.push(JSNumber.of(-((JSNumber) numeric).value()));
         }
@@ -326,7 +334,7 @@ final class NumericOpcodes {
         } else if (frame.virtualMachine.pendingException != null) {
             operandStack.push(JSUndefined.INSTANCE);
         } else if (numeric instanceof JSBigInt bigInt) {
-            operandStack.push(new JSBigInt(bigInt.value().not()));
+            operandStack.push(bigInt.not());
         } else {
             int result = ~JSTypeConversions.toInt32(frame.virtualMachine.context, numeric);
             operandStack.push(JSNumber.of(result));
@@ -336,6 +344,15 @@ final class NumericOpcodes {
 
     static void handleNumericOperands(Opcode op, StackFrame frame) {
         VirtualMachine vm = frame.virtualMachine;
+        int sp = frame.sp;
+        JSStackValue[] stack = frame.stack();
+        if (sp >= 2 && stack[sp - 2] instanceof JSBigInt left && stack[sp - 1] instanceof JSBigInt right
+                && vm.pendingException == null && !vm.context.hasPendingException()) {
+            stack[sp - 2] = bigIntArithmetic(vm, op, left, right);
+            frame.sp = sp - 1;
+            frame.advance(op);
+            return;
+        }
         frame.beginStackOpcode();
         JSValue right = vm.valueStack.pop();
         JSValue left = vm.valueStack.pop();
@@ -343,7 +360,7 @@ final class NumericOpcodes {
         JSValue result = JSUndefined.INSTANCE;
         if (pair != null) {
             if (pair.bigInt()) {
-                result = bigIntArithmetic(vm, op, ((JSBigInt) pair.left()).value(), ((JSBigInt) pair.right()).value());
+                result = bigIntArithmetic(vm, op, (JSBigInt) pair.left(), (JSBigInt) pair.right());
             } else {
                 double x = ((JSNumber) pair.left()).value();
                 double y = ((JSNumber) pair.right()).value();

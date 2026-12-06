@@ -33,7 +33,7 @@ import java.util.*;
  * The JavaScript virtual machine bytecode interpreter. Executes compiled bytecode using a stack-based architecture.
  */
 public final class VirtualMachine {
-    static final BigInteger BIGINT_NEGATIVE_ONE = BigInteger.valueOf(-1);
+    private static final JSBigInt BIGINT_ONE = new JSBigInt(1);
     private static final JSStackValue[] EMPTY_SUSPENDED_STACK = new JSStackValue[0];
     /**
      * The exception value a generator's return completion travels through its {@code finally} blocks as.
@@ -195,7 +195,7 @@ public final class VirtualMachine {
             return JSUndefined.INSTANCE;
         }
         if (leftNumeric instanceof JSBigInt leftBigInt && rightNumeric instanceof JSBigInt rightBigInt) {
-            return new JSBigInt(leftBigInt.value().add(rightBigInt.value()));
+            return leftBigInt.add(rightBigInt);
         }
         if (leftNumeric instanceof JSBigInt || rightNumeric instanceof JSBigInt) {
             return throwMixedBigIntTypeError();
@@ -949,7 +949,7 @@ public final class VirtualMachine {
 
     JSValue incrementNumericValue(JSValue numeric, int delta) {
         if (numeric instanceof JSBigInt bigInt) {
-            return new JSBigInt(bigInt.value().add(delta >= 0 ? BigInteger.ONE : BIGINT_NEGATIVE_ONE));
+            return delta >= 0 ? bigInt.add(BIGINT_ONE) : bigInt.subtract(BIGINT_ONE);
         }
         return JSNumber.of(((JSNumber) numeric).value() + delta);
     }
@@ -1340,11 +1340,10 @@ public final class VirtualMachine {
                 pendingException = context.throwRangeError("BigInt shift count is too large");
                 return JSUndefined.INSTANCE;
             }
-            return new JSBigInt(value.value().signum() < 0 ? BIGINT_NEGATIVE_ONE : BigInteger.ZERO);
+            return new JSBigInt(value.value().signum() < 0 ? -1 : 0);
         }
         int shift = magnitude.intValue();
-        BigInteger result = performLeftShift ? value.value().shiftLeft(shift) : value.value().shiftRight(shift);
-        return new JSBigInt(result);
+        return performLeftShift ? value.shiftLeft(shift) : value.shiftRight(shift);
     }
 
     boolean shouldUseMappedArguments(JSFunction function) {

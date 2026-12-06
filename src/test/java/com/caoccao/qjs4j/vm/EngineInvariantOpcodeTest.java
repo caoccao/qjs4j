@@ -91,4 +91,20 @@ public class EngineInvariantOpcodeTest extends OpcodeTest {
             emitter.emitOpcode(Opcode.AWAIT);
         });
     }
+
+    @Test
+    public void testMissingPowerOperand() {
+        assertInvariantFailure("Stack underflow in pop: stackTop=0", emitter -> {
+            emitOpcodes(emitter, Opcode.PUSH_1, Opcode.POW);
+        });
+    }
+
+    @Test
+    public void testPowerOperandIsAnInternalMarker() {
+        assertInvariantFailure(
+                "Internal engine error: pop found JSCatchOffset where a value was expected, at stackTop=0", emitter -> {
+                    emitter.emitIntOperand(Opcode.CATCH, 0);
+                    emitOpcodes(emitter, Opcode.PUSH_1, Opcode.POW);
+                });
+    }
 }

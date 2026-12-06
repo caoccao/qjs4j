@@ -655,7 +655,7 @@ var benchGlobal = 0;
     };
   });
 
-  define('Strings', 'indexOf', 's.indexOf(needle, k) — 1,000 characters', () => {
+  define('Strings', 'indexOf', 's.indexOf(needle, k) — 1,006 characters', () => {
     const str = text(1000) + 'needle';
     return (n) => {
       let s = 0;
@@ -1005,7 +1005,7 @@ var benchGlobal = 0;
     return s;
   });
 
-  define('JSON', 'JSON.parse', 'JSON.parse(s) — 70 characters', () => (n) => {
+  define('JSON', 'JSON.parse', 'JSON.parse(s) — 73 characters', () => (n) => {
     let s = 0;
     for (let i = 0; i < n; i++) {
       s += JSON.parse(recordJson).id;
