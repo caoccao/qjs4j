@@ -137,8 +137,8 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     public void testFailureInAnInlineInstructionReportsItsProgramCounter() {
         // A local the frame does not have: an engine defect, reported at the instruction that failed.
         BytecodeEmitter emitter = new BytecodeEmitter();
-        emitter.emitIntOperand(Opcode.PUSH_I32, 1);
-        emitter.emitOpcode(Opcode.DROP);
+        emitter.emitIntOperand(Opcode.GET_LOC, 0);
+        emitter.emitIntOperand(Opcode.GET_LOC, 0);
         emitter.emitIntOperand(Opcode.GET_LOC, 200);
         emitter.emitOpcode(Opcode.RETURN);
         assertThatThrownBy(() -> execute(emitter, 1)).isInstanceOf(JSTerminationException.class)

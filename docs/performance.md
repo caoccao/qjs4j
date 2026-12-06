@@ -8,10 +8,9 @@ JavaScript operations:
 - **V8** through [Javet](https://github.com/caoccao/Javet), the engine of Chrome and Node.js,
   which compiles hot code to machine code.
 
-Every number below was measured on **2 December 2026** on the machine described in
-[Test environment](#test-environment), except those of
-[Warm-up, JIT behaviour and memory](#warm-up-jit-behaviour-and-memory), measured on 3 December
-2026 on the same machine. Numbers from other machines, operating systems or versions will differ.
+The three-engine comparison was measured on **2 December 2026** on the machine described in
+[Test environment](#test-environment). The same machine ran the [warm-up and memory comparison](#warm-up-jit-behaviour-and-memory)
+on 3 December and the [interpreter dispatch comparison](#interpreter-dispatch-on-hotspot) on 5 December.
 Run the same benchmark yourself as described in [Reproducing](#reproducing).
 
 ## Summary
@@ -639,6 +638,37 @@ of each kind:
 - An empty array allocates no storage until its first element.
 - `Map` and `Set` keep each entry in one node of their own hash table, with no wrapper object for
   the key, and a lookup allocates nothing.
+
+## Interpreter dispatch on HotSpot
+
+On 5 December 2026 we compared the dispatch redesign with `7df8cadd` on an Apple M4 Max.
+The two JARs differ only in `Interpreter.class`. The bytecode for `Interpreter.run` shrank from
+2,577 to 2,301 bytes. With `-XX:+PrintCompilation`, HotSpot reported level 4 (C2) for ordinary
+entry and on-stack replacement on JDK 17, 21 and 25 in both builds. OpenJDK’s default
+huge-method cutoff is 8,000 bytecode bytes. [HotSpot compiler settings](https://github.com/openjdk/jdk17u/blob/master/src/hotspot/share/compiler/compiler_globals.hpp) · [Compilation eligibility](https://github.com/openjdk/jdk17u/blob/master/src/hotspot/share/compiler/compilationPolicy.cpp)
+
+The loop consumes consecutive local loads in one dispatch. A local increment or decrement can
+consume the following jump, and a numeric mask such as `x & 255` can consume the integer literal
+and the bitwise operation together. Named property and global accesses share a separate cache path.
+[Research on combining interpreter instructions](https://doi.org/10.1145/1286821.1286828)
+
+| Corretto JDK | Integer arithmetic, before → after (ns/op) | Time across 84 operations | Faster by >3% | Slower by >3% | Time across 5 warm-up workloads |
+|---|---:|---:|---:|---:|---:|
+| 17 | 110.7 → 105.0 | -8.0% | 57 | 9 | -8.8% |
+| 21 | 111.8 → 90.6 | -14.7% | 69 | 1 | -9.0% |
+| 25 | 104.1 → 95.0 | -8.6% | 67 | 0 | -3.0% |
+
+All 84 verification checksums matched. Times across operations are geometric means of after/before
+ratios, with equal weight per operation. Each operation uses its median time across three fresh
+JVMs per build. We alternated which build ran first and ran one JVM at a time on a shared desktop.
+We used Corretto 17.0.16, 21.0.9 and 25.0.1 with `-Xmx2g -Xss8m`. The common-operations harness
+used `--tsv --prewarm-ms=30 --warmup-ms=250 --sample-ms=55 --samples=5`. Warm-up timings use
+the same calculation over total round times for each workload in six fresh JVMs per build.
+[Benchmark harness and comparison commands](#comparing-two-builds)
+
+BigInt arithmetic on JDK 17 varied with the workload. It took 141.1 → 176.4 ns/op in the full suite.
+Run in isolation with `--filter=BigInt arithmetic`, 150 ms of prewarm, 1.5 s of warm-up and nine
+150 ms samples, it took 166.9 → 127.4 ns/op across four fresh JVMs per build.
 
 ## Reproducing
 
