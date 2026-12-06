@@ -76,7 +76,7 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
         JSPromise request = context.createJSPromise();
         request.markHandled();
         if (state.isCompleted()) {
-            request.fulfill(JSIteratorHelper.createResult(context, JSUndefined.INSTANCE, true));
+            request.fulfill(context.createIteratorResult(JSUndefined.INSTANCE, true));
             return request;
         }
         try {

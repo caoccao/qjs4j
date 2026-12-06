@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-
 import java.util.ArrayDeque;
 import java.util.Queue;
 
@@ -80,8 +78,7 @@ public final class JSAsyncGenerator extends JSObject {
                 } else if (request.kind() == AsyncGeneratorRequestKind.THROW) {
                     request.promise().reject(request.value());
                 } else {
-                    request.promise().resolve(context,
-                            JSIteratorHelper.createResult(context, JSUndefined.INSTANCE, true));
+                    request.promise().resolve(context, context.createIteratorResult(JSUndefined.INSTANCE, true));
                 }
             }
             if (current == null && state == AsyncGeneratorState.DRAINING_QUEUE) {
@@ -142,7 +139,7 @@ public final class JSAsyncGenerator extends JSObject {
         state = AsyncGeneratorState.DRAINING_QUEUE;
         current = null;
         if (fulfilled) {
-            request.promise().resolve(context, JSIteratorHelper.createResult(context, value, true));
+            request.promise().resolve(context, context.createIteratorResult(value, true));
         } else {
             request.promise().reject(value);
         }
@@ -166,7 +163,7 @@ public final class JSAsyncGenerator extends JSObject {
     public JSPromise next(JSValue value) {
         JSPromise promise = context.createJSPromise();
         if (state == AsyncGeneratorState.COMPLETED) {
-            promise.resolve(context, JSIteratorHelper.createResult(context, JSUndefined.INSTANCE, true));
+            promise.resolve(context, context.createIteratorResult(JSUndefined.INSTANCE, true));
             return promise;
         }
         submit(new AsyncGeneratorRequest(AsyncGeneratorRequestKind.NEXT, value, promise));
@@ -302,8 +299,7 @@ public final class JSAsyncGenerator extends JSObject {
                 } else {
                     awaited.observe(context,
                             new JSNativeFunction(context, "onReturnFulfilled", 1, (ctx, receiver, args) -> {
-                                step.fulfill(JSIteratorHelper.createResult(context,
-                                        JSValue.argumentOrUndefined(args, 0), true));
+                                step.fulfill(context.createIteratorResult(JSValue.argumentOrUndefined(args, 0), true));
                                 return JSUndefined.INSTANCE;
                             }), step.rejectHandler(context, "onReturnRejected"));
                 }

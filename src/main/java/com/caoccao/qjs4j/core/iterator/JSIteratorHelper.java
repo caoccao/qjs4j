@@ -116,13 +116,6 @@ public final class JSIteratorHelper {
         }
     }
 
-    public static JSObject createResult(JSContext context, JSValue value, boolean done) {
-        JSObject result = context.createJSObject();
-        result.set(JSPropertyKey.VALUE, value);
-        result.set(JSPropertyKey.DONE, JSBoolean.valueOf(done));
-        return result;
-    }
-
     /**
      * GetIterator(value, sync) (ES2024 7.4.3): read {@code value[Symbol.iterator]} once (see
      * {@link #getIteratorMethod}), call it, and read the iterator's {@code next} once.

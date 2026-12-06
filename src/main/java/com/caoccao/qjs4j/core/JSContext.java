@@ -104,6 +104,7 @@ public final class JSContext implements AutoCloseable {
     // (which should throw TypeError) from property-based writes (which should succeed).
     private boolean inBareVariableAssignment;
     private boolean inCatchHandler;
+    private final JSShape iteratorResultShape;
     private JavaInterop javaInterop;
     private final JSGlobalObject jsGlobalObject;
     private int maxCallDepth;
@@ -149,6 +150,9 @@ public final class JSContext implements AutoCloseable {
      * Create a new execution context.
      */
     JSContext(JSRuntime runtime) {
+        // Reserve this shared layout before the root's bounded transition table can fill up.
+        this.iteratorResultShape = rootShape.addProperty(JSPropertyKey.VALUE, JSShape.DEFAULT_DATA)
+                .addProperty(JSPropertyKey.DONE, JSShape.DEFAULT_DATA);
         this.callStack = new ArrayDeque<>();
         this.arrayJoinStack = Collections.newSetFromMap(new IdentityHashMap<>());
         this.errorReporter = new JSErrorReporter(this);
@@ -328,6 +332,17 @@ public final class JSContext implements AutoCloseable {
      */
     public JSObject createImportMetaObject(String filename) {
         return moduleLoader.createImportMetaObject(filename);
+    }
+
+    /**
+     * Create an ordinary iterator result in this realm. Each result owns its value slots; its shape supplies the
+     * writable, enumerable and configurable attributes of both properties.
+     */
+    public JSObject createIteratorResult(JSValue value, boolean done) {
+        JSObject result = createJSObject();
+        result.shape = iteratorResultShape;
+        result.propertyValues = new JSValue[]{value != null ? value : JSUndefined.INSTANCE, JSBoolean.valueOf(done)};
+        return result;
     }
 
     public JSAggregateError createJSAggregateError(String message) {

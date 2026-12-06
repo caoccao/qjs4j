@@ -33,6 +33,40 @@ public final class AndroidSmoke {
                     })();
                     """);
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
+            check(context, "generator result properties and isolation", """
+                    (() => {
+                      function* values() { yield 1; yield 2; return 3; }
+                      const iterator = values();
+                      const first = iterator.next();
+                      const second = iterator.next();
+                      const descriptor = Object.getOwnPropertyDescriptor(first, 'value');
+                      if (Object.keys(first).join(',') !== 'value,done'
+                          || Object.getPrototypeOf(first) !== Object.prototype
+                          || !descriptor.writable || !descriptor.enumerable || !descriptor.configurable) return false;
+                      first.value = 99;
+                      delete first.done;
+                      const last = iterator.next();
+                      return first !== second && second.value === 2 && second.done === false
+                        && last.value === 3 && last.done === true && iterator.next().done === true;
+                    })();
+                    """);
+            context.eval("""
+                    var androidSmokeAsyncGeneratorOK = false;
+                    (async () => {
+                      async function* values() { yield 1; yield 2; return 3; }
+                      const iterator = values();
+                      const first = await iterator.next();
+                      const second = await iterator.next();
+                      first.value = 99;
+                      delete first.done;
+                      const last = await iterator.next();
+                      androidSmokeAsyncGeneratorOK = first !== second
+                        && second.value === 2 && second.done === false
+                        && last.value === 3 && last.done === true && (await iterator.next()).done === true;
+                    })();
+                    """);
+            context.processMicrotasks();
+            check(context, "async generator result isolation", "androidSmokeAsyncGeneratorOK === true");
             check(context, "BigInt compact arithmetic and overflow promotion", """
                     (() => {
                       let value = 2147483647n;

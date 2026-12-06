@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 /**
  * Prototype methods for async generator objects. Based on ES2018 AsyncGenerator.prototype specification.
@@ -50,7 +49,7 @@ public final class AsyncGeneratorPrototype {
             // In a real implementation, this would use setTimeout or similar
             // For now, we enqueue as a microtask to simulate async behavior
             context.enqueueMicrotask(() -> {
-                JSObject result = JSIteratorHelper.createResult(context, values[currentIndex], false);
+                JSObject result = context.createIteratorResult(values[currentIndex], false);
                 promise.fulfill(result);
             });
 
