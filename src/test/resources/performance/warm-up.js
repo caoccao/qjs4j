@@ -5,8 +5,7 @@
  *
  *   method-call	405 210 208 ...
  *
- * Run it once per JVM: only the first run of a process measures warm-up. docs/performance.md, section "Warm-up, JIT
- * behaviour and memory", shows how its results were gathered and read.
+ * Run the series once per fresh JVM to measure warm-up.
  */
 function series(name, fn, rounds) {
   var out = [];
