@@ -41,6 +41,8 @@ qjs4j includes features not present in the original QuickJS:
   `ListFormat`, `Locale`, `NumberFormat`, `PluralRules`, `RelativeTimeFormat`, `Segmenter`
 - **Temporal (runtime-gated)**: enabled via `JSRuntimeOptions.setTemporalEnabled(true)`
 - **Top-level await**: `await` at module scope
+- **Java interop (opt-in)**: Rhino-style `Packages` / `java` class access, `Java.type`, Java constructors,
+  public methods and fields, and injection of existing Java objects.
 
 ### Known limitations
 
@@ -136,6 +138,57 @@ try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createCont
     context.processMicrotasks();
 }
 ```
+
+## Java interop
+
+Enable Java class lookup for scripts, then inject application objects or classes as globals:
+
+```java
+JSRuntimeOptions options = new JSRuntimeOptions().setJavaInteropEnabled(true);
+try (JSRuntime runtime = new JSRuntime(options); JSContext context = runtime.createContext()) {
+    java.util.List<String> messages = new java.util.ArrayList<>();
+    context.setJavaGlobal("messages", messages);
+    context.setJavaGlobal("StringBuilder", StringBuilder.class);
+    context.eval("""
+            const ArrayList = Java.type('java.util.ArrayList');
+            const values = new ArrayList();
+            values.add('hello');
+            const builder = new StringBuilder();
+            builder.append(values.get(0));
+            messages.add(builder.toString());
+            """);
+    System.out.println(messages); // [hello]
+}
+```
+
+Scripts can also use `new Packages.java.util.ArrayList()`, `new java.util.ArrayList()`, or
+`importClass(java.util.ArrayList)` followed by `new ArrayList()`. Public static and instance methods,
+overloaded constructors, varargs, public fields, JavaBean properties, and live Java array indices are
+supported. `SomeClass.class` exposes its `java.lang.Class` object; `instanceof` checks Java type
+relationships. `context.getJavaInterop().wrap(value)` and `.unwrap(value)` support explicit conversion
+and preserve the identity of Java instances. Java method exceptions become catchable script errors
+with the original exception in `error.javaException`; Java `Error`s propagate to the host.
+
+Class lookup is disabled by default. `setJavaGlobal` also works without enabling it. Exposed Java
+objects and classes run with the host application's permissions. This is a reflection bridge; Java
+subclass generation and automatic conversion of script functions to Java interfaces are not provided.
+
+To expose private/protected/package members, configure
+`new JSRuntimeOptions().setJavaInteropEnabled(true).setJavaInteropPrivateAccessEnabled(true)` before
+creating contexts. Scripts can then read and write non-final fields and call private methods and
+constructors with the same syntax. Inherited private members are included; the most derived declaration
+wins for an identical field name or method signature. Final fields remain read-only. This mode attempts
+to preserve callable methods when a non-public field has the same name. It uses
+`setAccessible(true)` and cannot override Android hidden API restrictions or JVM module restrictions;
+reflection access failures become catchable script `TypeError`s. Method-local Java variables are not
+available through reflection.
+
+For **Android 10 (API 29)**, the bridge uses public reflection APIs available on that version. Use a
+modern Android Gradle Plugin / D8 toolchain supporting Java 17 and enable
+[core library desugaring](https://developer.android.com/studio/write/java8-support#library-desugaring)
+with a compatible `desugar_jdk_libs` dependency: the engine also uses newer collection factories and
+other Java library APIs. Preserve application classes and public members exposed to scripts in your
+R8/ProGuard configuration. API 29 device execution has not been verified by the JVM tests.
 
 ## Building from source
 
