@@ -763,7 +763,7 @@ public final class VirtualMachine {
                         continue tailCallLoop;
                     }
                     return result;
-                } catch (JSVirtualMachineException e) {
+                } catch (JSVirtualMachineException | JSTerminationException e) {
                     // Restore stack and strict mode on exception
                     frame.closeVarRefsOnExit();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
+import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSUndefined;
@@ -109,6 +110,56 @@ public class InterpreterInterruptTest extends OpcodeTest {
     }
 
     @Test
+    public void testInterruptAtDepthLimitLeavesFullDepthForNextEval() {
+        defineRequestInterrupt();
+        context.setMaxCallDepth(32);
+        try {
+            assertThatThrownBy(() -> context.eval("""
+                    function descend(n, interrupt) {
+                      if (n > 0) return 1 + descend(n - 1, interrupt);
+                      if (interrupt) {
+                        requestInterrupt();
+                        for (let i = 0; i < 100000; ++i) {}
+                      }
+                      return 0;
+                    }
+                    descend(30, true);
+                    """)).isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
+        } finally {
+            context.getRuntime().clearInterrupt();
+        }
+        assertNumberValue(context.eval("descend(30, false)"), 30);
+    }
+
+    @Test
+    public void testInterruptedNestedEvalRestoresItsCaller() {
+        defineRequestInterrupt();
+        context.getGlobalObject().set("runNested",
+                new JSNativeFunction(context, "runNested", 0, (callerContext, thisArg, args) -> {
+                    VirtualMachine vm = callerContext.getVirtualMachine();
+                    StackFrame caller = vm.getCurrentFrame();
+                    int stackTop = vm.valueStack.getStackTop();
+                    try {
+                        assertThatThrownBy(() -> callerContext.eval("""
+                                (function inner(n) {
+                                  "use strict";
+                                  if (n > 0) return 1 + inner(n - 1);
+                                  requestInterrupt();
+                                  for (let i = 0; i < 100000; ++i) {}
+                                })(4);
+                                """)).isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
+                    } finally {
+                        callerContext.getRuntime().clearInterrupt();
+                    }
+                    assertThat(vm.getCurrentFrame()).isSameAs(caller);
+                    assertThat(vm.valueStack.getStackTop()).isEqualTo(stackTop);
+                    assertThat(callerContext.isStrictMode()).isFalse();
+                    return JSNumber.of(2);
+                }));
+        assertNumberValue(context.eval("function outer() { return 40 + runNested(); } outer();"), 42);
+    }
+
+    @Test
     public void testLoopsCheckWithinTheInterval() {
         // The code asks for the interrupt on the hundredth iteration, and the check comes within 65,535 more jumps
         // back, before the loop would have finished. The loops keep their state in locals and an object, so only
@@ -184,5 +235,30 @@ public class InterpreterInterruptTest extends OpcodeTest {
         } finally {
             context.getRuntime().clearInterrupt();
         }
+    }
+
+    @Test
+    public void testTerminationReachesJavaCallerWithOriginalSignal() {
+        JSTerminationException signal = new JSTerminationException("stopped by host");
+        context.getGlobalObject().set("stop",
+                new JSNativeFunction(context, "stop", 0, (callerContext, thisArg, args) -> {
+                    throw signal;
+                }));
+        JSFunction descend = (JSFunction) context.eval("""
+                var handlersRun = 0;
+                (function descend(n) {
+                  try {
+                    if (n === 0) stop();
+                    return 1 + descend(n - 1);
+                  } catch (e) {
+                    ++handlersRun;
+                  } finally {
+                    ++handlersRun;
+                  }
+                });
+                """);
+        assertThatThrownBy(() -> descend.call(context, JSUndefined.INSTANCE, JSNumber.of(15))).isSameAs(signal);
+        assertThat(context.getVirtualMachine().getCurrentFrame()).isNull();
+        assertNumberValue(context.eval("handlersRun"), 0);
     }
 }
