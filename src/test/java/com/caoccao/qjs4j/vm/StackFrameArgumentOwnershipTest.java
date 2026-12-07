@@ -65,6 +65,47 @@ public class StackFrameArgumentOwnershipTest extends BaseJavetTest {
     }
 
     @Test
+    public void testExtraArgumentsLeaveBodyLocalsUndefined() {
+        assertStringWithJavet("""
+                function g(a) { var x; return typeof x }
+                g(1, 'str');""", """
+                function g() { var x, y; return [typeof x, typeof y, arguments.length, arguments[2]].join('/') }
+                g('one', 2, 'three');""", """
+                function g(a) {
+                  var x;
+                  arguments[1] = 'changed';
+                  a = 7;
+                  return [typeof x, a, arguments[0], arguments[1]].join('/');
+                }
+                g(1, 'extra');""", """
+                function g(a, b) { var x; return () => [a, b, typeof x].join('/') }
+                g(1, 2, 'extra')();""", """
+                function many(a, b, c, d, e, f, g, h, i) { var x; return [a, i, typeof x, arguments[10]].join('/') }
+                many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);""");
+    }
+
+    @Test
+    public void testExtraArgumentsWithNonSimpleParameters() {
+        assertStringWithJavet("""
+                function g(a = 1, b, {c}, ...rest) {
+                  var x;
+                  return [a, b, c, rest.join(','), typeof x, arguments.length].join('/');
+                }
+                g(undefined, 2, {c: 3}, 4, 5, 6, 7, 8);""", """
+                const g = ({a}, b) => { var x; return [a, b, typeof x].join('/') };
+                g({a: 1}, 2, 3, 4);""", """
+                class C {
+                  constructor(a, ...rest) { var x; this.result = [a, rest.length, typeof x].join('/') }
+                }
+                new C(1, 2, 3, 4).result;""", """
+                function* g(a = 0) { var x; yield a; return [typeof x, arguments[1]].join('/') }
+                const it = g(1, 'extra');
+                [it.next().value, it.next().value].join('/');""", """
+                async function g(a = 1) { var x; await 0; return [a, typeof x, arguments[1]].join('/') }
+                g(undefined, 'extra');""");
+    }
+
+    @Test
     public void testFrameDoesNotAliasTheCallersArgumentArray() {
         JSBytecodeFunction function = compile("(function () { return 1 })");
         JSValue[] sharedBuffer = {new JSString("original"), JSNumber.of(2)};
@@ -106,6 +147,19 @@ public class StackFrameArgumentOwnershipTest extends BaseJavetTest {
                   }
                   return outer(5, 6);
                 })()""");
+    }
+
+    @Test
+    public void testWritingAnArgumentOnlyUpdatesItsParameterLocal() {
+        JSBytecodeFunction function = compile("(function (a) { var x; return x })");
+        JSValue[] args = {JSNumber.of(1), JSNumber.of(2)};
+        StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, args, args.length, null, JSUndefined.INSTANCE,
+                0);
+
+        frame.setArgument(0, JSNumber.of(3));
+        frame.setArgument(1, JSNumber.of(4));
+        assertThat(frame.getLocals()).containsExactly(JSNumber.of(3), JSUndefined.INSTANCE);
+        assertThat(frame.getArguments()).containsExactly(JSNumber.of(3), JSNumber.of(4));
     }
 
     @Test

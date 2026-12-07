@@ -48,32 +48,29 @@ final class FunctionParametersCompiler {
         firstPattern = firstPatternIndex;
     }
 
-    private void emitDefaults(FunctionParams functionParams, ASTNode ast) {
+    private void emitParameterInitializers(FunctionParams functionParams, ASTNode ast) {
         List<Pattern> params = functionParams.params();
         List<Expression> defaults = functionParams.defaults();
-        if (defaults == null || defaults.isEmpty()) {
-            return;
-        }
-        if (slots.length < defaults.size()) {
+        if (defaults != null && slots.length < defaults.size()) {
             throw new JSCompilerException("Parameter slot indexes are not aligned with default parameters", ast);
         }
-
-        if (!functionParams.hasNonSimpleParameters()) {
+        if (slots.length == 0 || !functionParams.hasNonSimpleParameters()) {
             return;
         }
+
         Set<String> originalTdzLocals = new HashSet<>(functionContext.tdzLocals);
         Set<String> pendingParameterTdzNames = new HashSet<>();
         for (Pattern pattern : params) {
             pendingParameterTdzNames.addAll(pattern.getBoundNames());
         }
 
-        for (int i = 0; i < defaults.size(); i++) {
+        for (int i = 0; i < slots.length; i++) {
             int parameterSlotIndex = slots[i];
             functionContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, parameterSlotIndex);
         }
 
-        for (int i = 0; i < defaults.size(); i++) {
-            Expression defaultExpr = defaults.get(i);
+        for (int i = 0; i < slots.length; i++) {
+            Expression defaultExpr = defaults != null && i < defaults.size() ? defaults.get(i) : null;
             functionContext.tdzLocals.clear();
             functionContext.tdzLocals.addAll(originalTdzLocals);
             functionContext.tdzLocals.addAll(pendingParameterTdzNames);
@@ -137,7 +134,7 @@ final class FunctionParametersCompiler {
     }
 
     private <T extends ASTNode & FunctionNode> void initializeParameters(T node) {
-        emitDefaults(node.getFunctionParams(), node);
+        emitParameterInitializers(node.getFunctionParams(), node);
         if (node.getRestParameter() != null) {
             functionContext.emitter.emitIntOperand(Opcode.REST, slots.length);
             emitRestParameterBinding(node.getRestParameter());

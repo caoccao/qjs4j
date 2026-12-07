@@ -76,6 +76,8 @@ public final class VirtualMachine {
      * {@link #NO_EXECUTION_DEADLINE}.
      */
     long executionDeadlineNanoTime = NO_EXECUTION_DEADLINE;
+    /** Identifies the caller below a tail call driven from another realm. Nested ordinary calls drive their own. */
+    private Object foreignTailCaller;
     JSValue[] forOfTempValues;
     int generatorResumeIndex;
     List<JSGeneratorState.ResumeRecord> generatorResumeRecords;
@@ -106,51 +108,9 @@ public final class VirtualMachine {
             boolean savedStrictMode, JSGeneratorState generatorStateForExecution, boolean resumeGeneratorExecution) {
         frame.activate(this, previousFrame, frameStackBase, restoreStackTop, savedStrictMode);
         if (resumeGeneratorExecution) {
-            valueStack.stackTop = frameStackBase;
-            JSStackValue[] suspendedStackValues = generatorStateForExecution.getSuspendedStackValues();
-            if (suspendedStackValues != null && suspendedStackValues.length > 0) {
-                // The generator can resume above the depth it was suspended at.
-                valueStack.ensureCapacity(frameStackBase + suspendedStackValues.length);
-                System.arraycopy(suspendedStackValues, 0, valueStack.stack, frameStackBase,
-                        suspendedStackValues.length);
-            }
-            frame.sp = frameStackBase + (suspendedStackValues == null ? 0 : suspendedStackValues.length);
-            int suspendedProgramCounter = generatorStateForExecution.getSuspendedProgramCounter();
-            frame.pc = suspendedProgramCounter;
-            Opcode suspendedOpcode = Opcode.fromInt(frame.bytecode.readU8(suspendedProgramCounter));
-            boolean suspendedAtYieldStar = suspendedOpcode == Opcode.YIELD_STAR;
-            YieldResult suspendedYieldResult = generatorStateForExecution.getLastYieldResult();
-            boolean resumingActiveYieldStarDelegation = suspendedAtYieldStar && suspendedYieldResult != null
-                    && suspendedYieldResult.isYieldStar()
-                    && suspendedYieldResult.delegationProgramCounter() == suspendedProgramCounter
-                    && suspendedYieldResult.delegateIterator() != null;
-            JSGeneratorState.ResumeRecord pendingResumeRecord = generatorStateForExecution.consumePendingResumeRecord();
-            if (pendingResumeRecord != null) {
-                if (resumingActiveYieldStarDelegation) {
-                    generatorResumeRecords = List.of(pendingResumeRecord);
-                    generatorResumeIndex = 0;
-                } else if (suspendedYieldResult != null && suspendedYieldResult.isAsyncYieldStar()) {
-                    // An async yield* step resumes with what it received and how; its loop delegates the request.
-                    frame.push(pendingResumeRecord.value());
-                    frame.push(JSNumber.of(switch (pendingResumeRecord.kind()) {
-                        case NEXT -> 0;
-                        case RETURN -> 1;
-                        case THROW -> 2;
-                    }));
-                } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.THROW) {
-                    pendingException = pendingResumeRecord.value();
-                    context.setPendingException(pendingResumeRecord.value());
-                } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.RETURN) {
-                    generatorReturnValue = pendingResumeRecord.value();
-                    pendingException = GENERATOR_RETURN_SIGNAL;
-                    context.setPendingException(GENERATOR_RETURN_SIGNAL);
-                } else {
-                    frame.push(pendingResumeRecord.value());
-                }
-            }
+            restoreGeneratorFrame(frame, frameStackBase, generatorStateForExecution);
         } else {
             frame.sp = valueStack.stackTop;
-            frame.pc = 0;
         }
     }
 
@@ -684,12 +644,13 @@ public final class VirtualMachine {
         JSValue callerPendingException = pendingException;
         JSValue callerContextException = context.getPendingException();
         try {
-            pendingException = null;
-            context.clearPendingException();
-            // Outer loop for tail call optimization trampoline.
-            // When TAIL_CALL fires, it sets tailCallPending and returns from the inner loop.
-            // This outer loop then restarts execution with the new function/args without
-            // consuming an additional Java stack frame.
+            if (callerPendingException != null) {
+                pendingException = null;
+            }
+            if (callerContextException != null) {
+                context.clearPendingException();
+            }
+            // A tail call retires the current frame. Calls within this realm reuse the same Java frame.
             tailCallLoop : while (true) {
                 JSGeneratorState generatorStateForExecution = activeGeneratorState;
                 boolean resumeGeneratorExecution = generatorStateForExecution != null
@@ -730,6 +691,8 @@ public final class VirtualMachine {
                         currentFrameDepth = currentFrame.getFrameDepth();
                     }
                     if (currentFrameDepth >= context.getMaxCallDepth()) {
+                        // The rejected frame will never run the exit path that restores its caller's mode.
+                        restoreExecuteCallerState(restoreStackTop, currentFrame, savedStrictMode);
                         throw new JSVirtualMachineException(
                                 context.throwRangeError("Maximum call stack size exceeded"));
                     }
@@ -752,14 +715,21 @@ public final class VirtualMachine {
                             generatorStateForExecution, resumeGeneratorExecution);
                     JSValue result = Interpreter.run(this, frame);
                     if (tailCallPending != null) {
-                        // A tail call ended the activation: run the callee in this Java frame.
                         TailCallRequest request = tailCallPending;
-                        tailCallPending = null;
                         function = request.function();
+                        JSContext home = function.getHomeContext();
+                        if (home != null && home != context) {
+                            // The active driver can take this transfer only if it entered the frame that just retired.
+                            if (foreignTailCaller == tailCallBoundary()) {
+                                return result;
+                            }
+                            break tailCallLoop;
+                        }
+                        tailCallPending = null;
                         thisArg = request.receiver();
                         args = request.args();
                         argCount = request.argCount();
-                        newTarget = JSUndefined.INSTANCE;
+                        newTarget = function.getCallNewTarget();
                         continue tailCallLoop;
                     }
                     return result;
@@ -807,7 +777,7 @@ public final class VirtualMachine {
             }
         } finally {
             // Restore the caller's exception state, but never overwrite one this activation raised.
-            if (pendingException == null) {
+            if (callerPendingException != null && pendingException == null) {
                 pendingException = callerPendingException;
             }
             if (callerContextException != null && !context.hasPendingException()) {
@@ -817,6 +787,7 @@ public final class VirtualMachine {
                 runtime.setCurrentExecutingContext(previousExecutingContext);
             }
         }
+        return executeForeignTailCalls();
     }
 
     public JSValue execute(JSBytecodeFunction function, JSValue thisArg, JSValue[] args, JSValue newTarget) {
@@ -836,6 +807,27 @@ public final class VirtualMachine {
             activeGeneratorState = previousActiveGeneratorState;
             awaitSuspensionEnabled = previousAwaitSuspensionEnabled;
         }
+    }
+
+    /** Run each segment on its callee's VM. Even a chain that changes realms on every call has constant stack depth. */
+    private JSValue executeForeignTailCalls() {
+        VirtualMachine vm = this;
+        JSValue result;
+        do {
+            TailCallRequest request = vm.tailCallPending;
+            vm.tailCallPending = null;
+            JSBytecodeFunction function = request.function();
+            vm = function.getHomeContext().getVirtualMachine();
+            Object previous = vm.foreignTailCaller;
+            vm.foreignTailCaller = vm.tailCallBoundary();
+            try {
+                result = vm.execute(function, request.receiver(), request.args(), request.argCount(),
+                        function.getCallNewTarget());
+            } finally {
+                vm.foreignTailCaller = previous;
+            }
+        } while (vm.tailCallPending != null);
+        return result;
     }
 
     /**
@@ -1226,6 +1218,51 @@ public final class VirtualMachine {
         }
     }
 
+    private void restoreGeneratorFrame(StackFrame frame, int frameStackBase,
+            JSGeneratorState generatorStateForExecution) {
+        valueStack.stackTop = frameStackBase;
+        JSStackValue[] suspendedStackValues = generatorStateForExecution.getSuspendedStackValues();
+        if (suspendedStackValues != null && suspendedStackValues.length > 0) {
+            // The generator can resume above the depth it was suspended at.
+            valueStack.ensureCapacity(frameStackBase + suspendedStackValues.length);
+            System.arraycopy(suspendedStackValues, 0, valueStack.stack, frameStackBase, suspendedStackValues.length);
+        }
+        frame.sp = frameStackBase + (suspendedStackValues == null ? 0 : suspendedStackValues.length);
+        int suspendedProgramCounter = generatorStateForExecution.getSuspendedProgramCounter();
+        frame.pc = suspendedProgramCounter;
+        Opcode suspendedOpcode = Opcode.fromInt(frame.bytecode.readU8(suspendedProgramCounter));
+        boolean suspendedAtYieldStar = suspendedOpcode == Opcode.YIELD_STAR;
+        YieldResult suspendedYieldResult = generatorStateForExecution.getLastYieldResult();
+        boolean resumingActiveYieldStarDelegation = suspendedAtYieldStar && suspendedYieldResult != null
+                && suspendedYieldResult.isYieldStar()
+                && suspendedYieldResult.delegationProgramCounter() == suspendedProgramCounter
+                && suspendedYieldResult.delegateIterator() != null;
+        JSGeneratorState.ResumeRecord pendingResumeRecord = generatorStateForExecution.consumePendingResumeRecord();
+        if (pendingResumeRecord != null) {
+            if (resumingActiveYieldStarDelegation) {
+                generatorResumeRecords = List.of(pendingResumeRecord);
+                generatorResumeIndex = 0;
+            } else if (suspendedYieldResult != null && suspendedYieldResult.isAsyncYieldStar()) {
+                // An async yield* step resumes with what it received and how; its loop delegates the request.
+                frame.push(pendingResumeRecord.value());
+                frame.push(JSNumber.of(switch (pendingResumeRecord.kind()) {
+                    case NEXT -> 0;
+                    case RETURN -> 1;
+                    case THROW -> 2;
+                }));
+            } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.THROW) {
+                pendingException = pendingResumeRecord.value();
+                context.setPendingException(pendingResumeRecord.value());
+            } else if (pendingResumeRecord.kind() == JSGeneratorState.ResumeKind.RETURN) {
+                generatorReturnValue = pendingResumeRecord.value();
+                pendingException = GENERATOR_RETURN_SIGNAL;
+                context.setPendingException(GENERATOR_RETURN_SIGNAL);
+            } else {
+                frame.push(pendingResumeRecord.value());
+            }
+        }
+    }
+
     /**
      * Safely convert an exception object to a string without calling JavaScript methods. This is used when already in
      * an exception state to avoid cascading failures.
@@ -1277,7 +1314,7 @@ public final class VirtualMachine {
     }
 
     void setArgumentValue(int index, JSValue value) {
-        // setArgument writes to both arguments[] and locals[] to keep them in sync.
+        // A write through PUT_ARG also updates its corresponding simple parameter binding, if any.
         currentFrame.setArgument(index, value);
     }
 
@@ -1358,6 +1395,11 @@ public final class VirtualMachine {
     JSValue[] singleArg(JSValue value) {
         singleArgBuffer[0] = value;
         return singleArgBuffer;
+    }
+
+    /** The frame below a tail activation, or the VM itself at top level. Null means no driver is active. */
+    private Object tailCallBoundary() {
+        return currentFrame != null ? currentFrame : this;
     }
 
     JSValue throwMixedBigIntTypeError() {
@@ -1564,18 +1606,16 @@ public final class VirtualMachine {
         }
         return new JSString("[" + description + "]");
     }
-
     record NumericPair(JSValue left, JSValue right, boolean bigInt) {
     }
+
     enum PendingExceptionAction {
         CONTINUE,
         NONE,
         RETURN
     }
 
-    /**
-     * Tail call request used for trampoline-based tail call optimization.
-     */
+    /** Replacement activation prepared by a tail-call opcode. */
     record TailCallRequest(JSBytecodeFunction function, JSValue receiver, JSValue[] args, int argCount) {
     }
 }

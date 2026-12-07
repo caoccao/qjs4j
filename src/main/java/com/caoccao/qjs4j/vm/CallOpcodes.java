@@ -441,16 +441,17 @@ final class CallOpcodes {
 
     private static void tailCall(Opcode op, StackFrame frame, int count, boolean directEval) {
         VirtualMachine vm = frame.virtualMachine;
-        JSValue callee = frame.peek(count + (directEval ? 0 : 1));
-        if (callee instanceof JSBytecodeFunction function && !function.isClassConstructor() && !function.isAsync()
-                && !function.isGenerator()) {
+        JSStackValue[] stack = vm.valueStack.stack;
+        int firstArgument = frame.sp - count;
+        int calleeSlot = firstArgument - (directEval ? 1 : 2);
+        if (stack[calleeSlot] instanceof JSBytecodeFunction function && !function.isClassConstructor()
+                && !function.isAsync() && !function.isGenerator()) {
             JSValue[] args = vm.borrowArgsBuffer(count);
-            int firstArgument = frame.sp - count;
-            copyArguments(vm.valueStack.stack, firstArgument, args, count);
-            vm.valueStack.stackTop = firstArgument - (directEval ? 1 : 2);
-            JSValue receiver = directEval
-                    ? JSUndefined.INSTANCE
-                    : tailReceiver(vm.context, function, frame.peek(count));
+            copyArguments(stack, firstArgument, args, count);
+            vm.valueStack.stackTop = calleeSlot;
+            JSContext home = function.getHomeContext();
+            JSValue receiver = function.getCallReceiver(home != null ? home : vm.context,
+                    directEval ? JSUndefined.INSTANCE : (JSValue) stack[calleeSlot + 1]);
             vm.tailCallPending = new VirtualMachine.TailCallRequest(function, receiver, args, count);
         } else {
             call(frame, count, directEval);
@@ -463,15 +464,5 @@ final class CallOpcodes {
         vm.lastConstructorThisArg = frame.getThisArg();
         vm.finalizeExecuteReturn(frame);
         frame.opcodeRequestedReturn = true;
-    }
-
-    private static JSValue tailReceiver(JSContext context, JSBytecodeFunction function, JSValue receiver) {
-        if (function.isArrow() && function.getCapturedThisArg() != null) {
-            receiver = function.getCapturedThisArg();
-        }
-        if (function.isStrict() || receiver instanceof JSObject) {
-            return receiver;
-        }
-        return receiver.isNullOrUndefined() ? context.getGlobalObject() : JSTypeConversions.toObject(context, receiver);
     }
 }
