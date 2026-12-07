@@ -1,5 +1,17 @@
 # Release Notes
 
+## 0.3.0
+
+### Embedding JavaScript
+
+- After the host clears an interrupt, the next `JSContext.eval()` can use the full configured call depth again, even if the interrupted script was deep in recursion. If a host callback handles termination of a nested evaluation, the outer script resumes in its original strict mode.
+
+### JavaScript behavior
+
+- Calling `function g(a) { var x; return x; }` as `g(1, 'extra')` now returns `undefined`. Extra arguments remain available through `arguments` and rest parameters.
+- With `setProperTailCalls(true)`, a function called in tail position resolves globals in its own realm. Non-strict callees also use their own realm when boxing `this`. Arrow functions called in tail position retain their captured `new.target`.
+- A caller that catches a `RangeError` at the maximum call depth retains its own strict mode. A write to a read-only property still throws `TypeError` in a strict caller and is ignored in a non-strict caller.
+
 ## 0.2.0
 
 ### Embedding JavaScript
