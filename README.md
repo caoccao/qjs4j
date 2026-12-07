@@ -83,14 +83,11 @@ See [ASYNC_AWAIT_ENHANCEMENTS.md](docs/migration/archive/ASYNC_AWAIT_ENHANCEMENT
 
 ## Installation
 
-The snippets below use **0.1.1**, the latest release on Maven Central. The version in
-`build.gradle.kts` is the *next* version under development and is not published until it is tagged.
-
 ### Gradle (Kotlin DSL)
 
 ```kotlin
 dependencies {
-    implementation("com.caoccao.qjs4j:qjs4j:0.1.1")
+    implementation("com.caoccao.qjs4j:qjs4j:0.2.0")
 }
 ```
 
@@ -98,7 +95,7 @@ dependencies {
 
 ```groovy
 dependencies {
-    implementation 'com.caoccao.qjs4j:qjs4j:0.1.1'
+    implementation 'com.caoccao.qjs4j:qjs4j:0.2.0'
 }
 ```
 
@@ -108,7 +105,7 @@ dependencies {
 <dependency>
     <groupId>com.caoccao.qjs4j</groupId>
     <artifactId>qjs4j</artifactId>
-    <version>0.1.1</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
