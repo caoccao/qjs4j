@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -151,24 +152,23 @@ public final class StackFrame {
         }
 
         if (localCount > 0) {
-            // Create owned copy of arguments from the (possibly shared) buffer.
-            // Arguments and locals are separate arrays: GET_ARG reads arguments,
-            // GET_LOC reads locals. SET_LOC_UNINITIALIZED may overwrite locals
-            // for default-parameter TDZ, but arguments must retain original values.
-            this.arguments = new JSValue[argCount];
-            System.arraycopy(args, 0, this.arguments, 0, argCount);
-            this.locals = new JSValue[localCount];
-            System.arraycopy(args, 0, this.locals, 0, Math.min(argCount, localCount));
-            // Initialize remaining locals to undefined
-            for (int i = argCount; i < localCount; i++) {
-                this.locals[i] = JSUndefined.INSTANCE;
+            JSBytecodeFunction bytecodeFunction = (JSBytecodeFunction) function;
+            // Snapshot only the actual arguments from the caller's reusable buffer.
+            JSValue[] actualArguments = argCount == 0 ? JSValue.NO_ARGS : new JSValue[argCount];
+            System.arraycopy(args, 0, actualArguments, 0, argCount);
+            // A full array copy lets the JVM allocate and populate locals together. Retain only the supplied
+            // simple parameters. Missing parameters and body locals start as undefined.
+            JSValue[] bindings = Arrays.copyOf(actualArguments, localCount, JSValue[].class);
+            int suppliedParameters = Math.min(argCount, positionalParameterCount(bytecodeFunction));
+            for (int i = suppliedParameters; i < localCount; i++) {
+                bindings[i] = JSUndefined.INSTANCE;
             }
-            if (function instanceof JSBytecodeFunction bytecodeFunction) {
-                int selfLocalIndex = bytecodeFunction.getSelfLocalIndex();
-                if (selfLocalIndex >= 0 && selfLocalIndex < localCount) {
-                    this.locals[selfLocalIndex] = function;
-                }
+            int selfLocalIndex = bytecodeFunction.getSelfLocalIndex();
+            if (selfLocalIndex >= 0 && selfLocalIndex < localCount) {
+                bindings[selfLocalIndex] = function;
             }
+            this.arguments = actualArguments;
+            this.locals = bindings;
         } else if (function instanceof JSBytecodeFunction) {
             // A bytecode function with no locals still receives the VM's shared reusable buffer
             // (CallOpcodes.call borrows it whenever the callee is a JSBytecodeFunction). Aliasing
@@ -756,12 +756,13 @@ public final class StackFrame {
     }
 
     /**
-     * Write a single argument value by index. Writes to both arguments and locals to keep them in sync for PUT_ARG.
+     * Write an argument and its corresponding simple parameter binding, if any.
      */
     public void setArgument(int index, JSValue value) {
         if (index >= 0 && index < arguments.length) {
             arguments[index] = value;
-            if (index < locals.length) {
+            if (index < locals.length && function instanceof JSBytecodeFunction bytecodeFunction
+                    && index < positionalParameterCount(bytecodeFunction)) {
                 locals[index] = value;
             }
         }
@@ -866,5 +867,10 @@ public final class StackFrame {
             valueStack.ensureCapacity(sp + count);
         }
         return valueStack.stack;
+    }
+
+    /** The VM supplies simple parameter locals. Non-simple lists bind their locals from GET_ARG and REST. */
+    private static int positionalParameterCount(JSBytecodeFunction function) {
+        return function.hasParameterExpressions() ? 0 : Math.max(0, function.getLength());
     }
 }

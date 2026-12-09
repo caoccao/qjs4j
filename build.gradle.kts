@@ -80,7 +80,7 @@ object Config {
         const val JSCPD = "5.4.3"
         const val JSON_UNIT_ASSERTJ = "5.1.0"
         const val JUNIT = "6.0.1"
-        const val QJS4J = "0.2.0"
+        const val QJS4J = "0.3.0"
     }
 }
 

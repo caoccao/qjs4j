@@ -84,6 +84,41 @@ public class JSCallDepthTest extends BaseJavetTest {
     }
 
     @Test
+    public void testRejectedSloppyCallKeepsCallerStrict() {
+        context.setMaxCallDepth(2);
+        assertEvalString("""
+                const frozen = Object.freeze({ value: 1 });
+                function sloppy() { throw new Error('callee ran'); }
+                function caller() {
+                    'use strict';
+                    try { sloppy(); } catch (error) {
+                        try { frozen.value = 2; } catch (writeError) {
+                            return error.name + '/' + writeError.name;
+                        }
+                    }
+                    return 'write did not throw';
+                }
+                caller()
+                """, "RangeError/TypeError");
+    }
+
+    @Test
+    public void testRejectedStrictCallKeepsCallerSloppy() {
+        context.setMaxCallDepth(2);
+        assertEvalString("""
+                const frozen = Object.freeze({ value: 1 });
+                function strict() { 'use strict'; throw new Error('callee ran'); }
+                function caller() {
+                    try { strict(); } catch (error) {
+                        frozen.value = 2;
+                        return error.name + '/' + frozen.value;
+                    }
+                }
+                caller()
+                """, "RangeError/1");
+    }
+
+    @Test
     public void testTheDefaultDepthMatchesV8() throws JavetException, InterruptedException {
         assertThat(new JSRuntimeOptions().getMaxCallDepth()).isEqualTo(10_000);
         assertThat(context.getMaxCallDepth()).isEqualTo(10_000);

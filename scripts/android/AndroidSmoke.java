@@ -33,6 +33,24 @@ public final class AndroidSmoke {
                     })();
                     """);
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
+            check(context, "function argument and parameter binding boundaries", """
+                    (() => {
+                      function simple(a) { var local; return local === undefined && arguments[1] === 'extra'; }
+                      function rest(a, ...values) { var local; return local === undefined && values.join(',') === '2,3'; }
+                      function destructure({value}, [other]) { return value + other; }
+                      function defaults(a = 2, b = a + 1) { return a + b; }
+                      return simple(1, 'extra') && rest(1, 2, 3)
+                        && destructure({value: 4}, [5]) === 9 && defaults() === 5;
+                    })();
+                    """);
+            check(context, "delegated generator resume and return", """
+                    (() => {
+                      function* values() { yield* [1, 2]; return 3; }
+                      const iterator = values();
+                      return iterator.next().value === 1 && iterator.next().value === 2
+                        && iterator.next().value === 3 && iterator.next().done;
+                    })();
+                    """);
             check(context, "generator result properties and isolation", """
                     (() => {
                       function* values() { yield 1; yield 2; return 3; }

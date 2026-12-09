@@ -17,10 +17,14 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSFileSystemModuleLoader;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
+import com.caoccao.qjs4j.core.JSString;
 import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Only a call in tail position becomes a tail call.
@@ -121,6 +125,49 @@ public class TailCallPositionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDeepTailCallsAlternateRealms() {
+        try (JSContext foreign = context.getRuntime().createContext()) {
+            context.getGlobalObject().set("away", foreign.eval("""
+                    'use strict';
+                    const tag = 'away';
+                    function step(n, next) { return n === 0 ? tag : next(n - 1, step); }
+                    step
+                    """));
+            assertEvalString("""
+                    'use strict';
+                    const tag = 'home';
+                    function step(n, next) { return n === 0 ? tag : next(n - 1, step); }
+                    [step(20001, away), step(20000, away), tag].join()
+                    """, "away,home,home");
+        }
+    }
+
+    @Test
+    public void testReentrantTailCallsReturnToTheirOwnCaller() {
+        try (JSContext foreign = context.getRuntime().createContext()) {
+            context.getGlobalObject().set("outer", foreign.eval("""
+                    'use strict';
+                    const tag = 'foreign';
+                    function leaf() { return tag; }
+                    function inner(callback) { return callback(leaf); }
+                    function outer(callback, finish) {
+                      const value = inner(callback);
+                      return finish(value + ':' + tag);
+                    }
+                    outer
+                    """));
+            assertEvalString("""
+                    'use strict';
+                    const tag = 'home';
+                    function callback(leaf) { return leaf(); }
+                    function finish(value) { return value + ':' + tag; }
+                    function start() { return outer(callback, finish); }
+                    start()
+                    """, "foreign:foreign:home");
+        }
+    }
+
+    @Test
     public void testReturnsThatAreNotTailCalls() {
         // An optional call, a spread call and a bare return are not proper tail calls; each returns normally.
         assertStringWithJavet(
@@ -132,5 +179,75 @@ public class TailCallPositionTest extends BaseJavetTest {
                         function bare() { return; }
                         function conditional(c) { return c ? value(2) : 0; }
                         [optional({ f: value }), optional(undefined), spread([3]), bare(), conditional(true), conditional(false)].join()""");
+    }
+
+    @Test
+    public void testTailCallPreservesLexicalNewTarget() {
+        assertStringWithJavet("""
+                'use strict';
+                function capture() { return () => new.target; }
+                function Target() {}
+                const arrow = Reflect.construct(capture, [], Target);
+                function ordinary() { return new.target; }
+                function forward(fn) { return fn(); }
+                function fromConstructor(fn) { return forward(fn); }
+                [forward(arrow) === Target, new fromConstructor(arrow) === Target,
+                  forward(capture()) === undefined, forward(ordinary) === undefined].join()
+                """);
+    }
+
+    @Test
+    public void testTailCallsUseCalleeRealm() {
+        try (JSContext foreign = context.getRuntime().createContext()) {
+            context.getGlobalObject().set("foreign", foreign.eval("""
+                    var tag = 'foreign';
+                    const lexical = 'foreign lexical';
+                    function receiver() { return this; }
+                    function raise() { throw new TypeError(tag); }
+                    function capture() { return () => [new.target, tag]; }
+                    ({ receiver, raise, arrow: new capture(), capture, global: globalThis, String,
+                       read() { return [tag, lexical]; }, TypeError })
+                    """));
+            JSString pending = new JSString("pending in the foreign realm");
+            foreign.setPendingException(pending);
+            assertEvalString("""
+                    'use strict';
+                    var tag = 'caller';
+                    const lexical = 'caller lexical';
+                    function read() { return foreign.read(); }
+                    function invoke(fn) { return fn(); }
+                    function fail() { return foreign.raise(); }
+                    String.prototype.receiver = foreign.receiver;
+                    function boxed() { return 'value'.receiver(); }
+                    const result = invoke(foreign.arrow);
+                    let error;
+                    try { fail(); } catch (e) { error = e; }
+                    [read().join(), invoke(foreign.receiver) === foreign.global,
+                      result[0] === foreign.capture, result[1], error instanceof foreign.TypeError,
+                      error.message, boxed() instanceof foreign.String, tag, lexical].join('|')
+                    """, "foreign,foreign lexical|true|true|foreign|true|foreign|true|caller|caller lexical");
+            assertThat(foreign.getPendingException()).isSameAs(pending);
+        }
+    }
+
+    @Test
+    public void testTailEvalWithReplacedGlobalEval() {
+        try (JSContext foreign = context.getRuntime().createContext()) {
+            context.getGlobalObject().set("evaluate", foreign.eval("""
+                    var tag = 'foreign';
+                    function Capture() {
+                      return (n) => [tag, this instanceof Capture, new.target === Capture, n].join();
+                    }
+                    new Capture()
+                    """));
+            assertEvalString("""
+                    'use strict';
+                    var tag = 'caller';
+                    function forward() { return eval(42); }
+                    const original = globalThis.eval;
+                    globalThis.eval = evaluate;
+                    try { forward(); } finally { globalThis.eval = original; }
+                    """, "foreign,true,true,42");
+        }
     }
 }
