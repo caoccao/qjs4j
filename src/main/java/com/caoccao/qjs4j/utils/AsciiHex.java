@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.utils;
 
 import java.util.Arrays;
 
-/** Decodes a single ASCII hexadecimal digit, including in code-point input. */
+/** Decodes ASCII hexadecimal digits and byte strings. */
 public final class AsciiHex {
     private static final byte[] HEX_VALUES = hexValues();
 
@@ -37,6 +37,23 @@ public final class AsciiHex {
             }
         }
         return values;
+    }
+
+    public static byte[] parseHex(String text) {
+        int length = text.length();
+        if ((length & 1) != 0) {
+            throw new IllegalArgumentException("Hex text must have an even length");
+        }
+        byte[] bytes = new byte[length / 2];
+        for (int i = 0; i < length; i += 2) {
+            int high = value(text.charAt(i));
+            int low = value(text.charAt(i + 1));
+            if ((high | low) < 0) {
+                throw new IllegalArgumentException("Invalid ASCII hex digit at index " + (high < 0 ? i : i + 1));
+            }
+            bytes[i / 2] = (byte) ((high << 4) | low);
+        }
+        return bytes;
     }
 
     /** Read a fixed-width sequence of one to seven hexadecimal digits. */

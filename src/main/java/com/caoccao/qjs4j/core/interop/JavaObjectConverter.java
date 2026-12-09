@@ -28,6 +28,7 @@ import com.caoccao.qjs4j.core.JSPropertyKey;
 
 import java.time.ZonedDateTime;
 import java.util.*;
+import java.util.function.Function;
 
 /**
  * {@link JSValue#toJavaObject()} for an object graph: without recursion, and with every object converted once.
@@ -85,6 +86,7 @@ public final class JavaObjectConverter {
      * so a key nested in a key is not hashed again at every level.
      */
     private final IdentityHashMap<Object, Integer> keyHashes = new IdentityHashMap<>();
+    private final Function<JSObject, Object> leafConverter;
     private final IdentityHashMap<JSObject, Node> nodeOf = new IdentityHashMap<>();
     /**
      * The containers, in the order they were met.
@@ -92,7 +94,8 @@ public final class JavaObjectConverter {
     private final List<Node> nodes = new ArrayList<>();
     private final ArrayDeque<Node> pending = new ArrayDeque<>();
 
-    private JavaObjectConverter() {
+    private JavaObjectConverter(Function<JSObject, Object> leafConverter) {
+        this.leafConverter = leafConverter;
     }
 
     private void addMember(Node node, List<JSValue> list, JSValue member) {
@@ -154,7 +157,7 @@ public final class JavaObjectConverter {
         } else if (object instanceof JSSet) {
             addNode(object, Kind.SET);
         } else if (!CONVERTED_HERE.get(object.getClass())) {
-            converted.put(object, object.toJavaObject());
+            converted.put(object, leafConverter.apply(object));
         } else {
             addNode(object, object instanceof JSArray ? Kind.ARRAY : Kind.OBJECT);
         }
@@ -330,7 +333,11 @@ public final class JavaObjectConverter {
     }
 
     public static Object convert(JSObject root) {
-        JavaObjectConverter converter = new JavaObjectConverter();
+        return convert(root, JSObject::toJavaObject);
+    }
+
+    static Object convert(JSObject root, Function<JSObject, Object> leafConverter) {
+        JavaObjectConverter converter = new JavaObjectConverter(leafConverter);
         converter.discover(root);
         while (!converter.pending.isEmpty()) {
             converter.read(converter.pending.poll());
@@ -355,7 +362,7 @@ public final class JavaObjectConverter {
                 if (numberValue >= Integer.MIN_VALUE && numberValue <= Integer.MAX_VALUE) {
                     return (int) numberValue;
                 }
-                if (numberValue >= Long.MIN_VALUE && numberValue <= Long.MAX_VALUE) {
+                if (numberValue >= -0x1p63 && numberValue < 0x1p63) {
                     return (long) numberValue;
                 }
             }

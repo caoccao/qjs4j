@@ -16,12 +16,12 @@ name: Build
 # draft pull request.
 on:
   push:
-    branches:
-      - main
+    branches: [ origin ]
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
   pull_request:
+    branches: [ origin ]
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
@@ -41,8 +41,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         # Gradle compiles with JDK 17 and runs tests on the matrix JDK via -PtestJavaVersion.
         java: [ '17', '21', '25' ]
-    # Keep the existing check names while investigating stalls on Windows Server 2025.
-    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-2022' || matrix.os }}
+    # Keep existing check names; use Intel macOS to avoid the ARM64 runner capacity bottleneck.
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-2022' || matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
     # Successful builds take 4–6 minutes. Bound stalls so a failed runner cannot
     # hold the main-branch concurrency group for the default six-hour timeout.
     timeout-minutes: 20

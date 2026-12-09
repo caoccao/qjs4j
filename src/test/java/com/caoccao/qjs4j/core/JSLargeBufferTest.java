@@ -176,53 +176,26 @@ class JSLargeBufferTest extends BaseJavetTest {
     @Test
     void wideViewsAndBigIntsCrossPageAndIntegerBoundaries() {
         assertStringWithJavet("""
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new Int8Array(b,2**31,4);
-                a[0]=123;a[3]=7;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new Uint8ClampedArray(b,2**31,4);
-                a[0]=123;a[3]=7;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new Int16Array(b,2**31,4);
-                a[0]=123;a[3]=7;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new Uint16Array(b,2**31,4);
-                a[0]=123;a[3]=7;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new Int32Array(b,2**31,4);
-                a[0]=123;a[3]=7;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new Uint32Array(b,2**31,4);
-                a[0]=123;a[3]=7;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new Float16Array(b,2**31,4);
-                a[0]=123;a[3]=7;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new Float32Array(b,2**31,4);
-                a[0]=123;a[3]=7;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new Float64Array(b,2**31,4);
-                a[0]=123;a[3]=7;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new BigInt64Array(b,2**31,4);
-                a[0]=123n;a[3]=7n;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+64),a=new BigUint64Array(b,2**31,4);
-                a[0]=123n;a[3]=7n;return JSON.stringify([a.byteOffset,a.byteLength,a.length,
-                  String(a[0]),String(a.at(-1)),a.subarray(1).byteOffset]);})()
-                """, """
-                (()=>{const b=new ArrayBuffer(2**31+32),d=new DataView(b);
-                for(const p of [2**20-3,2**31-3])d.setFloat64(p,Math.PI,false);
-                return JSON.stringify([d.getFloat64(2**20-3,false),d.getFloat64(2**31-3,false)]);})()
+                (() => {
+                  const offset = 2**31;
+                  const buffer = new ArrayBuffer(offset + 64);
+                  const bytes = new Uint8Array(buffer, offset, 64);
+                  const results = [];
+                  for (const Type of [Int8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array,
+                    Uint32Array, Float16Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array]) {
+                    bytes.fill(0);
+                    const view = new Type(buffer, offset, 4);
+                    const big = Type === BigInt64Array || Type === BigUint64Array;
+                    view[0] = big ? 123n : 123;
+                    view[3] = big ? 7n : 7;
+                    results.push([view.byteOffset, view.byteLength, view.length, String(view[0]),
+                      String(view.at(-1)), view.subarray(1).byteOffset]);
+                  }
+                  const data = new DataView(buffer);
+                  for (const p of [2**20 - 3, offset - 3]) data.setFloat64(p, Math.PI, false);
+                  results.push([data.getFloat64(2**20 - 3, false), data.getFloat64(offset - 3, false)]);
+                  return JSON.stringify(results);
+                })()
                 """);
     }
 }

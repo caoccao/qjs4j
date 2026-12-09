@@ -16,14 +16,14 @@
 
 package com.caoccao.qjs4j.unicode;
 
-import java.util.HexFormat;
+import com.caoccao.qjs4j.utils.AsciiHex;
 
 /**
  * Script table data from QuickJS.
  */
 final class UnicodePropertyTablesScript {
 
-    static final byte[] SCRIPT_EXT_TABLE = HexFormat.of()
+    static final byte[] SCRIPT_EXT_TABLE = AsciiHex
             .parseHex("803600001006141b24262a2b302c2e334c5355748881830000070c1e214c519fa6090000020e4c000002020e"
                     + "4c000000024c51080000024c9f000000020e4c25000008181b1e2e4c7491960008181e2e4c7b9196a4000418"
                     + "1e4ca100052b4c91939f000b15181b1e2c2e4c7b93a1a400061b262b2c414c00051e2e4c74a100091b24384c"
@@ -55,7 +55,7 @@ final class UnicodePropertyTablesScript {
                     + "00022d9b360001022d9b8c120001022d9b000000022d9bc05c4b00030124963b001101339e5d00010133cecd"
                     + "2d00");
 
-    static final byte[] SCRIPT_TABLE = HexFormat.of()
+    static final byte[] SCRIPT_TABLE = AsciiHex
             .parseHex("c01a994c851a994cae1a804c8e1a804c841a964c801a9e4c801ae1604ca61a844c841a810e931ae00f3b832e"
                     + "801a822e01832e801a802e03802e801a802e801a822e00802e00932e00be2e8d1b8f2ee0241e813be0481e00"
                     + "a50501b10501820500b638079a380385380a8404801a8504801a8d04801a8204801a9f04801a89048a3b9904"

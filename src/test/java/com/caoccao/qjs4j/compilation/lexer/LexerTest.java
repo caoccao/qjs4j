@@ -191,6 +191,15 @@ class LexerTest {
     }
 
     @Test
+    void testUnicodeWhitespaceAndIdentifier() {
+        Lexer lexer = new Lexer("\u2003\u03a9");
+        Token token = lexer.nextToken();
+        assertThat(token.type()).isEqualTo(TokenType.IDENTIFIER);
+        assertThat(token.value()).isEqualTo("\u03a9");
+        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.EOF);
+    }
+
+    @Test
     void testUnterminatedCommentThrows() {
         assertThatThrownBy(() -> new Lexer("/*").nextToken()).isInstanceOf(JSSyntaxErrorException.class);
     }
