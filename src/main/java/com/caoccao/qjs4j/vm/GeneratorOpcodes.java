@@ -27,6 +27,9 @@ final class GeneratorOpcodes {
     private static final YieldResult INITIAL_YIELD = new YieldResult(YieldResult.Type.INITIAL_YIELD,
             JSUndefined.INSTANCE);
 
+    /** The activation returns the yielded value directly. Only delegation needs a per-step record. */
+    static final YieldResult PLAIN_YIELD = new YieldResult(YieldResult.Type.YIELD, JSUndefined.INSTANCE);
+
     private GeneratorOpcodes() {
     }
 
@@ -139,21 +142,13 @@ final class GeneratorOpcodes {
             vm.pendingException = resumeRecord.value();
             vm.context.setPendingException(resumeRecord.value());
             operandStack.push(resumeRecord.value());
-        } else {
-            // Pop the yielded value from stack
-            JSValue value = operandStack.pop();
-
-            // Create yield result to signal suspension.
-            vm.yieldResult = new YieldResult(YieldResult.Type.YIELD, value);
-
-            // Push the value back so it can be returned
-            operandStack.push(value);
+            frame.finishStackOpcode(op);
+            return;
         }
+        vm.yieldResult = PLAIN_YIELD;
         frame.finishStackOpcode(op);
-        if (vm.yieldResult != null) {
-            JSValue returnValue = frame.pop();
-            suspendGenerator(frame, returnValue);
-        }
+        // Exclude the value from the saved frame, leaving it inside the range the VM clears on suspension.
+        suspendGenerator(frame, frame.pop());
     }
 
     static void handleYieldStar(Opcode op, StackFrame frame) {
@@ -163,7 +158,7 @@ final class GeneratorOpcodes {
 
             // Check for RETURN/THROW resume (yield* delegation protocol per ES2024 27.5.3.3)
             JSGeneratorState.ResumeRecord resumeRecord = vm.currentGeneratorResumeRecord();
-            YieldResult lastYieldResult = vm.activeGeneratorState != null
+            YieldResult lastYieldResult = resumeRecord != null && vm.activeGeneratorState != null
                     ? vm.activeGeneratorState.getLastYieldResult()
                     : null;
             boolean reuseDelegateIterator = resumeRecord != null && lastYieldResult != null

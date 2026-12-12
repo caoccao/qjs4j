@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.value.JSInternalValue;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 
 /**
  * The synchronous iteration protocol as the built-ins and spread run it: GetIterator, IteratorStepValue, IterableToList
@@ -27,6 +29,9 @@ import com.caoccao.qjs4j.core.*;
  * that {@code next} is the intrinsic one for their kind; see {@link IteratorRecord}.
  */
 public final class JSIteratorHelper {
+    /** Distinct from every JavaScript value, including a yielded undefined. */
+    public static final JSInternalValue ITERATOR_DONE = new JSInternalValue("iterator done");
+
     private JSIteratorHelper() {
     }
 
@@ -223,6 +228,22 @@ public final class JSIteratorHelper {
     }
 
     /**
+     * Read an iterator result in order. A getter can throw or resume the generator again, so the result object itself
+     * determines completion. A completed step never reads value.
+     */
+    public static JSStackValue stepValue(JSContext context, JSObject result) {
+        JSValue done = result.get(JSPropertyKey.DONE);
+        if (context.hasPendingException() || JSTypeConversions.toBoolean(done).isBooleanTrue()) {
+            return ITERATOR_DONE;
+        }
+        JSValue value = result.get(JSPropertyKey.VALUE);
+        if (context.hasPendingException()) {
+            return ITERATOR_DONE;
+        }
+        return value == null ? JSUndefined.INSTANCE : value;
+    }
+
+    /**
      * Throw V8's TypeError for a value a built-in found no callable {@code Symbol.iterator} method on, such as
      * {@code number 5 is not iterable (cannot read property Symbol(Symbol.iterator))}.
      *
@@ -285,7 +306,7 @@ public final class JSIteratorHelper {
             this.nextMethod = nextMethod;
             intrinsicIterator = iterator instanceof JSIterator engineIterator
                     && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator) ? engineIterator : null;
-            intrinsicGenerator = iterator instanceof JSGenerator generator
+            intrinsicGenerator = iterator instanceof JSGenerator generator && generator.getContext() == context
                     && context.isGeneratorNextIntrinsic(nextMethod) ? generator : null;
         }
 
@@ -311,26 +332,25 @@ public final class JSIteratorHelper {
                     value = step.value;
                     return true;
                 }
-                JSValue result = intrinsicGenerator != null
-                        ? intrinsicGenerator.next(JSUndefined.INSTANCE)
-                        : JSCall.call(context, nextMethod, iterator);
-                if (context.hasPendingException()) {
+                JSStackValue step;
+                if (intrinsicGenerator != null) {
+                    step = intrinsicGenerator.step();
+                } else {
+                    JSValue result = JSCall.call(context, nextMethod, iterator);
+                    if (context.hasPendingException()) {
+                        return false;
+                    }
+                    if (!(result instanceof JSObject resultObject)) {
+                        context.throwTypeError("Iterator result " + JSAsyncIterator.describeIteratorResult(result)
+                                + " is not an object");
+                        return false;
+                    }
+                    step = stepValue(context, resultObject);
+                }
+                if (step == ITERATOR_DONE || context.hasPendingException()) {
                     return false;
                 }
-                if (!(result instanceof JSObject resultObject)) {
-                    context.throwTypeError(
-                            "Iterator result " + JSAsyncIterator.describeIteratorResult(result) + " is not an object");
-                    return false;
-                }
-                JSValue done = resultObject.get(JSPropertyKey.DONE);
-                if (context.hasPendingException() || JSTypeConversions.toBoolean(done).isBooleanTrue()) {
-                    return false;
-                }
-                JSValue stepValue = resultObject.get(JSPropertyKey.VALUE);
-                if (context.hasPendingException()) {
-                    return false;
-                }
-                value = stepValue;
+                value = (JSValue) step;
                 return true;
             } catch (RuntimeException exception) {
                 context.setPendingException(context.takeRejectionReason(exception));

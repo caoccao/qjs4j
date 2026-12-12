@@ -17,7 +17,15 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSGenerator;
 import com.caoccao.qjs4j.core.JSNativeFunction;
+import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.JSUndefined;
+import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
@@ -26,9 +34,9 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * {@code FOR_OF_NEXT}: an engine Array, Map, Set or String iterator whose {@code next} is the intrinsic one is stepped
- * without building a result object, and an iterator record's {@code [[Done]]} flag lives in the record rather than in a
- * VM-wide set keyed by the iterator object. Compared with V8.
+ * {@code FOR_OF_NEXT}: an engine iterator or generator whose {@code next} is the intrinsic one is stepped without
+ * building a result object, and an iterator record's {@code [[Done]]} flag lives in the record rather than in a VM-wide
+ * set keyed by the iterator object. Compared with V8.
  */
 public class ForOfIterationTest extends BaseJavetTest {
     @Test
@@ -186,5 +194,165 @@ public class ForOfIterationTest extends BaseJavetTest {
                 var ta = new Uint8Array(2);
                 try { for (const v of ta) { r.push('v' + v); ta.buffer.transfer(); } } catch (e) { r.push(e.name); }
                 r.join()""");
+    }
+
+    @Test
+    public void testGeneratorDelegatedResultGetters() {
+        // yield* reads done once. The consumer must read it again, and only then may it read value.
+        assertStringWithJavet("""
+                var log = [];
+                function* outer() {
+                  yield* {
+                    [Symbol.iterator]() { return this; },
+                    next() {
+                      return {
+                        get done() { log.push('done'); return false; },
+                        get value() { log.push('value'); return 42; }
+                      };
+                    },
+                    return() { log.push('close'); return {done: true}; }
+                  };
+                }
+                for (const v of outer()) { log.push(v); break; }
+                log.join()""", """
+                var log = [];
+                function* outer() {
+                  yield* {
+                    [Symbol.iterator]() { return this; },
+                    next() {
+                      if (this.started) return {done: true};
+                      this.started = true;
+                      let reads = 0;
+                      return {
+                        get done() { log.push('done'); return ++reads === 2; },
+                        get value() { throw new Error('unreachable'); }
+                      };
+                    }
+                  };
+                }
+                var it = outer();
+                for (const v of it) log.push(v);
+                log.push(...outer());
+                log.join()""", """
+                var log = [];
+                function* outer() {
+                  yield* {
+                    [Symbol.iterator]() { return this; },
+                    next() {
+                      return { done: false, get value() { throw 'value'; } };
+                    }
+                  };
+                }
+                var it = outer();
+                it.return = () => { log.push('closed'); return {}; };
+                try { for (const v of it) log.push(v); } catch (e) { log.push(e); }
+                try { log.push(...outer()); } catch (e) { log.push(e); }
+                log.join()""");
+    }
+
+    @Test
+    public void testGeneratorDelegatedValueGetterFailure() {
+        JSGenerator generator = (JSGenerator) context.eval("""
+                (function* () {
+                  yield* {
+                    [Symbol.iterator]() { return this; },
+                    next() { return { done: false, get value() { throw 'value'; } }; }
+                  };
+                })()""");
+        assertThat(generator.step()).isSameAs(JSIteratorHelper.ITERATOR_DONE);
+        assertThat(context.takePendingException()).isEqualTo(new JSString("value"));
+    }
+
+    @Test
+    public void testGeneratorNestedDestructuring() {
+        assertStringWithJavet("""
+                function* inner() { yield 1; yield 2; }
+                function* outer() {
+                  const [...a] = inner();
+                  yield a.join();
+                  yield 3;
+                }
+                const [...b] = outer();
+                JSON.stringify(b)""", """
+                var log = [];
+                function* fail() { yield 1; throw 'step'; }
+                function* outer() {
+                  try { yield 2; } finally { log.push('closed'); }
+                }
+                var it = fail();
+                it.return = () => { log.push('unexpected'); return {}; };
+                try {
+                  for (const x of outer()) { const [...rest] = it; }
+                } catch (e) { log.push(e); }
+                log.join()""");
+    }
+
+    @Test
+    public void testGeneratorNextIsCapturedOnce() {
+        assertStringWithJavet("""
+                function* g() { yield 1; yield 2; return 3; }
+                var it = g(), log = [], next = it.next;
+                Object.defineProperty(it, 'next', {
+                  configurable: true, get() { log.push('get'); return next; }
+                });
+                for (const x of it) {
+                  log.push(x);
+                  Object.defineProperty(it, 'next', {value() { throw 'replaced'; }});
+                }
+                try { for (const x of it) log.push(x); } catch (e) { log.push(e); }
+                log.join()""", """
+                var log = [];
+                var it = (function* () {
+                  try { for (const x of it) log.push(x); } catch (e) { log.push(e.name); }
+                  yield 7;
+                  throw 'step';
+                })();
+                it.return = () => { log.push('closed'); return {}; };
+                try { for (const x of it) log.push(x); } catch (e) { log.push(e); }
+                log.push(it.next().done);
+                log.join()""");
+    }
+
+    @Test
+    public void testGeneratorValuesAndResultIdentity() {
+        assertStringWithJavet("""
+                var obj = { get done() { throw 'done'; }, get value() { throw 'value'; } };
+                function* gen() { yield undefined; yield obj; yield null; return 77; }
+                var out = [];
+                for (const x of gen()) out.push(x === obj ? 'object' : String(x));
+                var [a, b, c, d] = gen();
+                var it = gen(), first = it.next(), second = it.next();
+                out.push(b === obj, c === null, d === undefined, first !== second,
+                         first.value === undefined, second.value === obj, ...[...gen()].map(x => x === obj));
+                out.join()""", """
+                function* gen(n) { yield n; yield n + 1; }
+                var out = [];
+                for (const x of gen(2)) {
+                  for (const y of gen(x)) out.push(x, y);
+                }
+                out.join()""");
+    }
+
+    @Test
+    public void testInitialResumeHasNoInputSlot() {
+        JSBytecodeFunction function = (JSBytecodeFunction) context
+                .eval("(function* () { yield 1; yield 2 + (yield 3); return 5; })");
+        JSGeneratorState state = new JSGeneratorState(function, JSUndefined.INSTANCE, JSValue.NO_ARGS);
+        context.getVirtualMachine().executeGenerator(state);
+        JSGenerator generator = new JSGenerator(context, state);
+        assertThat(generator.next(JSNumber.of(99)).get(JSPropertyKey.VALUE)).isEqualTo(JSNumber.of(1));
+        assertThat(state.getSuspendedStackValues()).isEmpty();
+        YieldResult first = state.getLastYieldResult();
+        assertThat(first.type()).isEqualTo(YieldResult.Type.YIELD);
+        assertThat(first.isYieldStar()).isFalse();
+        assertThat(first.isAsyncYieldStar()).isFalse();
+        assertThat(first.value()).isEqualTo(JSNumber.of(1));
+        assertThat(generator.step()).isEqualTo(JSNumber.of(3));
+        assertThat(state.getSuspendedStackValues()).containsExactly(JSNumber.of(2));
+        assertThat(generator.next(JSNumber.of(40)).get(JSPropertyKey.VALUE)).isEqualTo(JSNumber.of(42));
+        assertThat(first.value()).isEqualTo(JSNumber.of(1));
+        assertThat(generator.step()).isSameAs(JSIteratorHelper.ITERATOR_DONE);
+        assertThat(generator.step()).isSameAs(JSIteratorHelper.ITERATOR_DONE);
+        assertThat(state.getLastYieldResult()).isNull();
     }
 }
