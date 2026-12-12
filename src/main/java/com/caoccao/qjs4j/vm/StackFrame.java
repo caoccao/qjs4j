@@ -874,7 +874,7 @@ public final class StackFrame {
     }
 
     /** The VM supplies simple parameter locals. Non-simple lists bind their locals from GET_ARG and REST. */
-    private static int positionalParameterCount(JSBytecodeFunction function) {
+    static int positionalParameterCount(JSBytecodeFunction function) {
         return function.hasParameterExpressions() ? 0 : Math.max(0, function.getLength());
     }
 }

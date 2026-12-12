@@ -655,6 +655,21 @@ public final class VirtualMachine {
                         && generatorStateForExecution.getFunction() == function
                         && generatorStateForExecution.hasSuspendedExecutionState()
                         && generatorStateForExecution.hasPendingResumeRecord();
+                // Check the depth before changing strict mode or eliding a recursive frame. A resumed generator
+                // continues an existing frame.
+                if (!resumeGeneratorExecution && currentFrame != null) {
+                    if (currentFrame.getFrameDepth() >= context.getMaxCallDepth()) {
+                        throw new JSVirtualMachineException(
+                                context.throwRangeError("Maximum call stack size exceeded"));
+                    }
+                    if (function == currentFrame.getFunction()) {
+                        JSValue result = Interpreter.tryRecursiveReturn(this, function, args, argCount);
+                        if (result != null) {
+                            lastConstructorThisArg = thisArg;
+                            return result;
+                        }
+                    }
+                }
                 // Save the current caller stack position so function exit can restore it.
                 int callerStackTop = valueStack.getStackTop();
                 // Always use callerStackTop as the frame's operand stack base.
@@ -682,21 +697,7 @@ public final class VirtualMachine {
                     if (currentFrame != null && currentFrame == nativeCallFrame) {
                         frame.markEnteredThroughNative();
                     }
-                    int currentFrameDepth;
-                    if (currentFrame == null) {
-                        currentFrameDepth = 0;
-                    } else {
-                        currentFrameDepth = currentFrame.getFrameDepth();
-                    }
-                    if (currentFrameDepth >= context.getMaxCallDepth()) {
-                        // The rejected frame will never run the exit path that restores its caller's mode.
-                        restoreExecuteCallerState(restoreStackTop, currentFrame, savedStrictMode);
-                        throw new JSVirtualMachineException(
-                                context.throwRangeError("Maximum call stack size exceeded"));
-                    }
-                }
-                // For derived constructors, set up this TDZ tracking via shared VarRef
-                if (!resumeGeneratorExecution) {
+                    // For derived constructors, set up this TDZ tracking via shared VarRef
                     if (function.isDerivedConstructor()) {
                         frame.setDerivedThisRef(new VarRef(UNINITIALIZED_MARKER));
                     } else if (function.isArrow() && function.getCapturedDerivedThisRef() != null) {

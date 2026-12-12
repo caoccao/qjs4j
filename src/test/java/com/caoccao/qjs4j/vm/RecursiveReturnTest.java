@@ -1,0 +1,188 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.vm;
+
+import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
+import com.caoccao.qjs4j.core.JSBoolean;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSPromise;
+import com.caoccao.qjs4j.core.JSValue;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+public class RecursiveReturnTest extends BaseJavetTest {
+    @Test
+    public void testBaseCaseCountsAgainstCallDepth() {
+        context.setMaxCallDepth(2);
+        assertEvalString("""
+                function down(n) {
+                    if (n <= 0) return 7;
+                    return down(n - 1);
+                }
+                try { down(1); } catch (e) { e.name; }
+                """, "RangeError");
+        context.setMaxCallDepth(3);
+        assertEvalNumber("down(1)", 7);
+    }
+
+    @Test
+    public void testCoercionAndSideEffectsRunOnce() {
+        assertStringWithJavet("""
+                var log = [];
+                var key = { valueOf() { log.push('convert'); return 0; } };
+                function lookup(n) {
+                    if (n < 1) return n;
+                    return lookup(key);
+                }
+                function sum(n) {
+                    if (n <= 0) return 10 + log.push('base');
+                    return n + sum(n - 1);
+                }
+                [lookup(1) === key, sum(3), log.join('/')].join()
+                """);
+        assertStringWithJavet("""
+                function descend(n) {
+                    return n > 0 ? descend({ valueOf() { throw 'stop'; } }) : n;
+                }
+                try { descend(1); } catch (e) { String(e); }
+                """);
+    }
+
+    @Test
+    public void testIfTrueAndNonReturningIntegerLoad() {
+        // if (n > 0) return true; else return 100000 + n;
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.GET_LOC, 0);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 0);
+        emitter.emitOpcode(Opcode.GT);
+        int branch = emitter.emitJump(Opcode.IF_TRUE);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 100000);
+        emitter.emitIntOperand(Opcode.GET_LOC, 0);
+        emitter.emitOpcode(Opcode.ADD);
+        emitter.emitOpcode(Opcode.RETURN);
+        emitter.patchJump(branch, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.PUSH_TRUE);
+        emitter.emitOpcode(Opcode.RETURN);
+        JSBytecodeFunction function = new JSBytecodeFunction(context, emitter.build(1), "select", 1, JSValue.NO_ARGS,
+                null, false, false, false, false, true, "function select(n) { return n > 0 ? true : 100000 + n; }");
+        VirtualMachine vm = context.getVirtualMachine();
+        vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
+        assertThat(Interpreter.tryRecursiveReturn(vm, function, new JSValue[]{JSNumber.of(0)}, 1)).isNull();
+        assertThat(vm.interruptCounter).isEqualTo(VirtualMachine.INTERRUPT_CHECK_INTERVAL);
+        assertThat(Interpreter.tryRecursiveReturn(vm, function, new JSValue[]{JSNumber.of(1)}, 1))
+                .isSameAs(JSBoolean.TRUE);
+    }
+
+    @Test
+    public void testInterruptBudgetAndStackSpace() {
+        JSBytecodeFunction function = (JSBytecodeFunction) context.eval("""
+                function first(n, limit) { return n >= limit ? n : first(n + 1, limit); }
+                first
+                """);
+        VirtualMachine vm = context.getVirtualMachine();
+        int cost = 1 + function.getBytecode().getInstructions().length / Interpreter.CODE_BYTES_PER_COUNT;
+        JSValue[] args = {JSNumber.of(4), JSNumber.of(3)};
+        vm.interruptCounter = 2 * cost;
+        assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 1)).isNull();
+        assertThat(vm.interruptCounter).isEqualTo(2 * cost);
+        int top = vm.valueStack.stackTop;
+        vm.valueStack.stack[top] = function;
+        vm.valueStack.stack[top + 1] = context.createJSObject();
+        assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 2)).isSameAs(args[0]);
+        assertThat(vm.valueStack.stack[top]).isNull();
+        assertThat(vm.valueStack.stack[top + 1]).isNull();
+        assertThat(vm.valueStack.stackTop).isEqualTo(top);
+        assertThat(vm.interruptCounter).isEqualTo(cost);
+        // Hitting the poll boundary must run the full entry path, even for this same base case.
+        assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 2)).isNull();
+        assertThat(vm.interruptCounter).isEqualTo(cost);
+        vm.interruptCounter = 2 * cost;
+        vm.valueStack.setStackTop(vm.valueStack.stack.length - 1);
+        try {
+            assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 2)).isNull();
+            assertThat(vm.interruptCounter).isEqualTo(2 * cost);
+        } finally {
+            vm.valueStack.setStackTop(top);
+        }
+    }
+
+    @Test
+    public void testNestedCallsInSuspendingFunctions() {
+        JSPromise promise = (JSPromise) context.eval("""
+                function sum(n) { return n <= 0 ? 0 : n + sum(n - 1); }
+                function* values(n) {
+                    yield sum(n);
+                    if (n > 0) yield* values(n - 1);
+                }
+                (async function() {
+                    const before = sum(3);
+                    await 0;
+                    return [before, sum(4), ...values(3)].join();
+                })()
+                """);
+        assertThat(awaitPromise(promise)).isTrue();
+        assertThat(promise.getState()).isEqualTo(JSPromise.PromiseState.FULFILLED);
+        assertStringValue(promise.getResult(), "6,10,6,3,1,0");
+    }
+
+    @Test
+    public void testParameterBindings() {
+        assertStringWithJavet("""
+                function missing(n, value) { return n < 1 ? value : missing(n - 1); }
+                function extra(n) {
+                    var x;
+                    return n < 1 ? x : extra(n - 1, 'extra');
+                }
+                var calls = 0;
+                function defaults(n, x = ++calls) {
+                    return n < 1 ? x : defaults(n - 1);
+                }
+                [typeof missing(1, 42), typeof extra(1), defaults(2), calls].join()
+                """);
+    }
+
+    @Test
+    public void testRecursiveBranches() {
+        assertIntegerWithJavet("""
+                function fib(k) { return k < 2 ? k : fib(k - 1) + fib(k - 2); }
+                fib(20)
+                """);
+        assertStringWithJavet("""
+                function identity(n, limit, value) {
+                    if (n >= limit) return value;
+                    return identity(n + 1, limit, value);
+                }
+                function count(n) { return n > 0 ? 1 + count(n - 1) : 0; }
+                function positive(n) { return n <= 0 ? false : positive(n - 1); }
+                var obj = {};
+                [identity(1, 3, obj) === obj, count(5), positive(3)].join()
+                """);
+    }
+
+    @Test
+    public void testSpecialNumbersAndBigInt() {
+        assertStringWithJavet("""
+                function up(n, x) { return n < 0 ? up(x, x) : n; }
+                function down(n, x) { return n > 0 ? down(x, x) : n; }
+                [Object.is(down(1, -0), -0), Number.isNaN(up(-1, NaN)),
+                 up(-1, Infinity), down(1, -Infinity), typeof down(1, 0n)].join()
+                """);
+    }
+}

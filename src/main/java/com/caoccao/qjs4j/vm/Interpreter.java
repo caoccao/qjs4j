@@ -672,6 +672,36 @@ final class Interpreter {
         frame.pc = pc;
     }
 
+    /** A single load followed by RETURN or a jump to a shared RETURN. */
+    private static JSValue simpleReturn(byte[] code, int pc, JSValue[] args, int supplied) {
+        if (pc < 0 || pc >= code.length) {
+            return null;
+        }
+        int load = code[pc];
+        int size = switch (load) {
+            case OpcodeCodes.GET_LOC -> OpcodeCodes.SIZE_U16;
+            case OpcodeCodes.PUSH_I32 -> OpcodeCodes.SIZE_I32;
+            case OpcodeCodes.UNDEFINED, OpcodeCodes.NULL, OpcodeCodes.PUSH_FALSE, OpcodeCodes.PUSH_TRUE -> 1;
+            default -> 0;
+        };
+        if (size == 0 || pc >= code.length - size) {
+            return null;
+        }
+        int end = pc + size;
+        if (code[end] == OpcodeCodes.GOTO && end <= code.length - OpcodeCodes.SIZE_I32) {
+            end = jumpTarget(code, end);
+        }
+        if (end < 0 || end >= code.length || code[end] != OpcodeCodes.RETURN) {
+            return null;
+        }
+        // Only materialize an integer after checking that no other instruction consumes it.
+        if (load == OpcodeCodes.GET_LOC) {
+            int index = ByteArrayAccess.read16(code, pc + 1);
+            return index < supplied ? args[index] : null;
+        }
+        return load == OpcodeCodes.PUSH_I32 ? JSNumber.of(ByteArrayAccess.read32(code, pc + 1)) : literal(load);
+    }
+
     /** IsStrictlyEqual, answering two numbers and the same value without a call. */
     private static boolean strictEquals(JSStackValue left, JSStackValue right) {
         JSNumber a = asNumber(left);
@@ -775,6 +805,73 @@ final class Interpreter {
             default :
                 return -1;
         }
+    }
+
+    /** Compare a supplied parameter with an integer literal or another parameter, then follow IF_TRUE or IF_FALSE. */
+    private static JSValue tryConditionalReturn(byte[] code, JSValue[] args, int supplied) {
+        int pc = OpcodeCodes.SIZE_U16;
+        // Allow for the longer of the two second operands, the comparison and the whole branch.
+        if (code.length < pc + OpcodeCodes.SIZE_I32 + 1 + OpcodeCodes.SIZE_I32 || code[0] != OpcodeCodes.GET_LOC) {
+            return null;
+        }
+        int left = ByteArrayAccess.read16(code, 1);
+        if (left >= supplied || !(args[left] instanceof JSNumber number)) {
+            return null;
+        }
+        double right;
+        if (code[pc] == OpcodeCodes.PUSH_I32) {
+            right = ByteArrayAccess.read32(code, pc + 1);
+            pc += OpcodeCodes.SIZE_I32;
+        } else if (code[pc] == OpcodeCodes.GET_LOC) {
+            int index = ByteArrayAccess.read16(code, pc + 1);
+            if (index >= supplied || !(args[index] instanceof JSNumber operand)) {
+                return null;
+            }
+            right = operand.value();
+            pc += OpcodeCodes.SIZE_U16;
+        } else {
+            return null;
+        }
+        int comparison = code[pc++] & 0xFF;
+        int branch = code[pc];
+        if (comparison < OpcodeCodes.LT || comparison > OpcodeCodes.GTE
+                || (branch != OpcodeCodes.IF_FALSE && branch != OpcodeCodes.IF_TRUE)) {
+            return null;
+        }
+        pc = compare(comparison, number.value(), right) == (branch == OpcodeCodes.IF_TRUE)
+                ? jumpTarget(code, pc)
+                : pc + OpcodeCodes.SIZE_I32;
+        return simpleReturn(code, pc, args, supplied);
+    }
+
+    /**
+     * A recursive base case can return a parameter or literal without a frame. Follow just a comparison and a branch to
+     * a simple return. The two operands must fit on the stack, and a pending interrupt check needs the real callee.
+     * Leave either condition, coercion and parameter binding to the normal activation.
+     *
+     * @return the result or null to run the call normally, with the interrupt budget untouched
+     */
+    static JSValue tryRecursiveReturn(VirtualMachine vm, JSBytecodeFunction function, JSValue[] args, int count) {
+        Bytecode bytecode = function.getBytecode();
+        byte[] code = bytecode.getInstructions();
+        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
+        CallStack stack = vm.valueStack;
+        // An ordinary function may run under a suspended or async caller. Only the callee's kind matters here.
+        if (vm.interruptCounter <= charge || stack.stackTop > stack.stack.length - 2 || function.isGenerator()
+                || function.isAsync() || function.getSelfLocalIndex() >= 0 || count <= 0 || count > args.length) {
+            return null;
+        }
+        // Extra arguments cannot initialize body locals.
+        int supplied = Math.min(count,
+                Math.min(StackFrame.positionalParameterCount(function), bytecode.getLocalCount()));
+        JSValue result = tryConditionalReturn(code, args, supplied);
+        if (result != null) {
+            // The comparison would have overwritten both popped call operands, including the receiver.
+            stack.stack[stack.stackTop] = null;
+            stack.stack[stack.stackTop + 1] = null;
+            vm.interruptCounter -= charge;
+        }
+        return result;
     }
 
     /**
