@@ -42,7 +42,8 @@ public final class StackFrame {
     private static final byte FREE_NAMES_SCOPED = 2;
     /** {@link #freeNameScope}: not worked out yet. */
     private static final byte FREE_NAMES_UNKNOWN = 0;
-    final JSValue[] arguments;
+    /** The owned arguments, null while the only argument is held in {@link #singleArgument}. */
+    private JSValue[] arguments;
     /** The function's bytecode; null in the frame of a native function. */
     final Bytecode bytecode;
     private final StackFrame caller;
@@ -108,6 +109,7 @@ public final class StackFrame {
     JSValue returnValue;
     /** The caller's strict mode, restored when the current activation ends. */
     boolean savedStrictMode;
+    private JSValue singleArgument;
     /** The operand stack depth while a handler runs; the interpreter loop keeps it in a local in between. */
     int sp;
     private final int stackBase;
@@ -121,8 +123,7 @@ public final class StackFrame {
      * Create a stack frame for a function call.
      *
      * @param args
-     *            argument values — may be a reusable buffer; values are copied into arguments and locals, so the caller
-     *            can reuse the array after this returns.
+     *            argument values. A bytecode frame takes its own snapshot so the caller can reuse the buffer.
      * @param argCount
      *            the actual number of arguments (may be &lt; args.length when a shared buffer is used)
      */
@@ -132,80 +133,47 @@ public final class StackFrame {
         this.thisArg = thisArg;
         this.newTarget = newTarget;
         this.stackBase = stackBase;
-        if (caller == null) {
-            frameDepth = 1;
-        } else {
-            frameDepth = caller.frameDepth + 1;
-        }
+        this.caller = caller;
+        frameDepth = caller == null ? 1 : caller.frameDepth + 1;
 
-        // Allocate locals array based on function's local count
-        // For bytecode functions, get local count from bytecode metadata
-        // For native functions, just use args
-        int localCount = 0;
         if (function instanceof JSBytecodeFunction bytecodeFunc) {
-            this.bytecode = bytecodeFunc.getBytecode();
-            this.instructions = bytecode.getInstructions();
-            localCount = bytecode.getLocalCount();
-        } else {
-            this.bytecode = null;
-            this.instructions = null;
-        }
-
-        if (localCount > 0) {
-            JSBytecodeFunction bytecodeFunction = (JSBytecodeFunction) function;
-            // Snapshot only the actual arguments from the caller's reusable buffer.
-            JSValue[] actualArguments = argCount == 0 ? JSValue.NO_ARGS : new JSValue[argCount];
-            System.arraycopy(args, 0, actualArguments, 0, argCount);
-            // A full array copy lets the JVM allocate and populate locals together. Retain only the supplied
-            // simple parameters. Missing parameters and body locals start as undefined.
-            JSValue[] bindings = Arrays.copyOf(actualArguments, localCount, JSValue[].class);
-            int suppliedParameters = Math.min(argCount, positionalParameterCount(bytecodeFunction));
-            for (int i = suppliedParameters; i < localCount; i++) {
-                bindings[i] = JSUndefined.INSTANCE;
+            bytecode = bytecodeFunc.getBytecode();
+            instructions = bytecode.getInstructions();
+            int localCount = bytecode.getLocalCount();
+            // The caller can reuse args immediately. Keep a single argument in the frame until getArguments()
+            // needs an array. A frame without local slots uses the owned argument array as its locals.
+            if (argCount == 0) {
+                arguments = JSValue.NO_ARGS;
+            } else if (argCount == 1 && localCount > 0) {
+                singleArgument = args[0];
+            } else {
+                JSValue[] snapshot = new JSValue[argCount];
+                System.arraycopy(args, 0, snapshot, 0, argCount);
+                arguments = snapshot;
             }
-            int selfLocalIndex = bytecodeFunction.getSelfLocalIndex();
-            if (selfLocalIndex >= 0 && selfLocalIndex < localCount) {
-                bindings[selfLocalIndex] = function;
-            }
-            this.arguments = actualArguments;
-            this.locals = bindings;
-        } else if (function instanceof JSBytecodeFunction) {
-            // A bytecode function with no locals still receives the VM's shared reusable buffer
-            // (CallOpcodes.call borrows it whenever the callee is a JSBytecodeFunction). Aliasing
-            // it here would let the next borrow — by anything this frame calls — silently rewrite
-            // this frame's arguments. Take an owned copy; argCount is 0 or a handful of slots.
-            this.arguments = argCount == 0 ? JSValue.NO_ARGS : new JSValue[argCount];
-            System.arraycopy(args, 0, this.arguments, 0, argCount);
-            this.locals = this.arguments;
-        } else {
-            // Native functions are always passed an array allocated for the call, never the
-            // shared buffer, so it can be adopted directly.
-            this.arguments = args;
-            this.locals = args;
-        }
+            locals = localCount == 0 ? arguments : initializeLocals(bytecodeFunc, args, argCount, localCount);
 
-        // Initialize closure variable references
-        // Prefer VarRef[] (reference-based) over JSValue[] (value-based)
-        if (function instanceof JSBytecodeFunction bytecodeFunc) {
+            // Prefer reference-based captures over value-based captures.
             VarRef[] funcVarRefs = bytecodeFunc.getVarRefs();
             if (funcVarRefs != null) {
-                this.varRefs = funcVarRefs;
-                this.closureVars = JSValue.NO_ARGS;
-            } else if (bytecodeFunc.getClosureVars() != null) {
-                this.closureVars = bytecodeFunc.getClosureVars();
-                this.varRefs = EMPTY_VARREFS;
+                varRefs = funcVarRefs;
+                closureVars = JSValue.NO_ARGS;
             } else {
-                this.closureVars = JSValue.NO_ARGS;
-                this.varRefs = EMPTY_VARREFS;
+                varRefs = EMPTY_VARREFS;
+                JSValue[] captures = bytecodeFunc.getClosureVars();
+                closureVars = captures == null ? JSValue.NO_ARGS : captures;
             }
+            readsClosedLocals = bytecode.getVarRefOperandLimit() > varRefs.length;
         } else {
-            this.closureVars = JSValue.NO_ARGS;
-            this.varRefs = EMPTY_VARREFS;
+            // A native call already owns its arguments.
+            bytecode = null;
+            instructions = null;
+            arguments = args;
+            locals = args;
+            closureVars = JSValue.NO_ARGS;
+            varRefs = EMPTY_VARREFS;
+            readsClosedLocals = false;
         }
-        this.caller = caller;
-        this.dynamicVarBindings = null;
-        this.dynamicVarBindingLocalIndexes = null;
-        this.readsClosedLocals = bytecode != null && bytecode.getVarRefOperandLimit() > varRefs.length;
     }
 
     /**
@@ -413,10 +381,13 @@ public final class StackFrame {
     }
 
     /**
-     * Read a single argument value by index. Reads from the arguments array (not locals), so TDZ markers set by
+     * Read a single argument by index from the original arguments, independently of locals, so TDZ markers set by
      * SET_LOC_UNINITIALIZED do not affect the result.
      */
     public JSValue getArgument(int index) {
+        if (arguments == null) {
+            return index == 0 && singleArgument != null ? singleArgument : JSUndefined.INSTANCE;
+        }
         if (index >= 0 && index < arguments.length) {
             JSValue value = arguments[index];
             return value != null ? value : JSUndefined.INSTANCE;
@@ -428,7 +399,7 @@ public final class StackFrame {
      * Return the argument count (number of arguments actually passed to this call).
      */
     public int getArgumentCount() {
-        return arguments.length;
+        return arguments == null ? 1 : arguments.length;
     }
 
     /**
@@ -436,6 +407,10 @@ public final class StackFrame {
      * by LOC opcodes, preserving pre-default-parameter values.
      */
     public JSValue[] getArguments() {
+        if (arguments == null) {
+            arguments = new JSValue[]{singleArgument};
+            singleArgument = null;
+        }
         return arguments;
     }
 
@@ -759,8 +734,8 @@ public final class StackFrame {
      * Write an argument and its corresponding simple parameter binding, if any.
      */
     public void setArgument(int index, JSValue value) {
-        if (index >= 0 && index < arguments.length) {
-            arguments[index] = value;
+        if (index >= 0 && index < getArgumentCount()) {
+            getArguments()[index] = value;
             if (index < locals.length && function instanceof JSBytecodeFunction bytecodeFunction
                     && index < positionalParameterCount(bytecodeFunction)) {
                 locals[index] = value;
@@ -867,6 +842,35 @@ public final class StackFrame {
             valueStack.ensureCapacity(sp + count);
         }
         return valueStack.stack;
+    }
+
+    /** Only supplied simple parameters initialize bindings. Extra arguments never occupy body locals. */
+    private static JSValue[] initializeLocals(JSBytecodeFunction function, JSValue[] args, int argCount,
+            int localCount) {
+        JSValue[] bindings;
+        int supplied = argCount == 0 ? 0 : Math.min(argCount, positionalParameterCount(function));
+        if (supplied == 0) {
+            bindings = new JSValue[localCount];
+            Arrays.fill(bindings, JSUndefined.INSTANCE);
+        } else if (supplied == 1) {
+            bindings = new JSValue[localCount];
+            bindings[0] = args[0];
+            if (localCount > 1) {
+                Arrays.fill(bindings, 1, localCount, JSUndefined.INSTANCE);
+            }
+        } else if (supplied >= localCount) {
+            // Every slot is a supplied parameter. C2 can allocate and populate the array together.
+            bindings = Arrays.copyOf(args, localCount, JSValue[].class);
+        } else {
+            bindings = new JSValue[localCount];
+            System.arraycopy(args, 0, bindings, 0, supplied);
+            Arrays.fill(bindings, supplied, localCount, JSUndefined.INSTANCE);
+        }
+        int selfLocalIndex = function.getSelfLocalIndex();
+        if (selfLocalIndex >= 0 && selfLocalIndex < localCount) {
+            bindings[selfLocalIndex] = function;
+        }
+        return bindings;
     }
 
     /** The VM supplies simple parameter locals. Non-simple lists bind their locals from GET_ARG and REST. */

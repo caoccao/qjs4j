@@ -76,9 +76,9 @@ final class ExpressionCompiler {
 
     /**
      * Compile an expression whose value nobody reads, as an expression statement's or a for loop's update and
-     * initializer are. An assignment or an increment of a binding the compiler resolved to a slot stores without
-     * keeping a copy of the value, and each element of a comma expression is compiled the same way; any other
-     * expression is compiled and its value dropped.
+     * initializer are. Simple and compound identifier assignments and updates to resolved slots can store without
+     * keeping a copy of the value. Each element of a comma expression is compiled the same way. Other expressions are
+     * compiled and their values dropped.
      * <p>
      * Stack: (empty) -> (empty)
      */

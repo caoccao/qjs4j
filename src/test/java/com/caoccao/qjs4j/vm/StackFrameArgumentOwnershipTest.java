@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.*;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * A stack frame must own its arguments.
@@ -34,6 +35,15 @@ public class StackFrameArgumentOwnershipTest extends BaseJavetTest {
 
     private JSBytecodeFunction compile(String source) {
         return (JSBytecodeFunction) context.eval(source);
+    }
+
+    @Test
+    public void testArgumentCountExceedingBufferLength() {
+        JSBytecodeFunction function = compile("(function (a) { var x; return a })");
+        JSValue[] buffer = {JSNumber.of(1)};
+        assertThatThrownBy(
+                () -> new StackFrame(function, JSUndefined.INSTANCE, buffer, 2, null, JSUndefined.INSTANCE, 0))
+                .isInstanceOf(IndexOutOfBoundsException.class);
     }
 
     @Test
@@ -62,6 +72,19 @@ public class StackFrameArgumentOwnershipTest extends BaseJavetTest {
                   }
                   return outer(1, 2, 3);
                 })()""");
+    }
+
+    @Test
+    public void testExactParameterCopyAcceptsOtherValueTypes() {
+        JSBytecodeFunction function = compile("(function (a, b) { return a + b })");
+        JSNumber[] buffer = {JSNumber.of(1), JSNumber.of(2)};
+        StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, buffer, 2, null, JSUndefined.INSTANCE, 0);
+        assertThat(frame.getLocals()).containsExactly(JSNumber.of(1), JSNumber.of(2));
+        JSString changed = new JSString("changed");
+        frame.setArgument(1, changed);
+        assertThat(frame.getLocals()[1]).isSameAs(changed);
+        assertThat(frame.getArgument(1)).isSameAs(changed);
+        assertThat(buffer[1]).isEqualTo(JSNumber.of(2));
     }
 
     @Test
@@ -134,6 +157,111 @@ public class StackFrameArgumentOwnershipTest extends BaseJavetTest {
     }
 
     @Test
+    public void testOnlySuppliedParametersInitializeLocals() {
+        JSBytecodeFunction function = compile("(function (a, b, c) { var x; return x })");
+        JSNumber[] buffer = {JSNumber.of(1), JSNumber.of(2), JSNumber.of(3), JSNumber.of(4)};
+        StackFrame empty = new StackFrame(function, JSUndefined.INSTANCE, buffer, 0, null, JSUndefined.INSTANCE, 0);
+        assertThat(empty.getArguments()).isSameAs(JSValue.NO_ARGS);
+        assertThat(empty.getLocals()).containsExactly(JSUndefined.INSTANCE, JSUndefined.INSTANCE, JSUndefined.INSTANCE,
+                JSUndefined.INSTANCE);
+
+        StackFrame partial = new StackFrame(function, JSUndefined.INSTANCE, buffer, 2, null, JSUndefined.INSTANCE, 0);
+        buffer[0] = JSNumber.of(99);
+        assertThat(partial.getLocals()).containsExactly(JSNumber.of(1), JSNumber.of(2), JSUndefined.INSTANCE,
+                JSUndefined.INSTANCE);
+        assertThat(partial.getArguments()).containsExactly(JSNumber.of(1), JSNumber.of(2));
+        JSString changed = new JSString("changed");
+        partial.setArgument(1, changed);
+        assertThat(partial.getArgument(1)).isSameAs(changed);
+        assertThat(partial.getLocals()[1]).isSameAs(changed);
+        assertThat(buffer[1]).isEqualTo(JSNumber.of(2));
+    }
+
+    @Test
+    public void testRestArrayIsIndependentOfArguments() {
+        assertStringWithJavet("""
+                (function (...values) {
+                  values[0] = 'changed';
+                  arguments[1] = 'other';
+                  return [values.join(), arguments[0], arguments[1]].join('/');
+                })('a', 'b', 'c')""", """
+                (function (a, ...tail) {
+                  tail[0] = 'changed';
+                  arguments[2] = 'other';
+                  tail.push('last');
+                  return [a, tail.join(), arguments[1], arguments[2]].join('/');
+                })('a', 'b', 'c')""", """
+                function collect(a, b, ...tail) { return tail; }
+                const first = collect(1);
+                first.push(2);
+                [first.length, collect().length, collect(1, 2).length].join()""");
+    }
+
+    @Test
+    public void testSingleArgumentAcrossCallsAndParameterWrites() {
+        assertStringWithJavet("""
+                (function (a) {
+                  function inner(b) { return b + 1; }
+                  a = inner(8);
+                  return [a, arguments.length, arguments[0]].join();
+                })(3)""", """
+                (function (a = 7) {
+                  var x;
+                  a += 1;
+                  return [a, typeof x, arguments.length, typeof arguments[0]].join();
+                })(undefined)""", """
+                (function () {
+                  var x;
+                  return [typeof x, arguments.length, arguments[0]].join();
+                })('extra')""", """
+                (function (...values) {
+                  return [values.length, values[0], arguments[0]].join();
+                })(42)""", """
+                function* g(a) {
+                  yield a;
+                  a = 9;
+                  return [a, arguments[0]].join();
+                }
+                const it = g(3);
+                const first = it.next();
+                (function (b) { return b; })(42);
+                [first.value, it.next().value].join('/')""");
+    }
+
+    @Test
+    public void testSingleArgumentSnapshot() {
+        JSBytecodeFunction function = compile("(function (a) { var x; return a })");
+        JSValue[] sharedBuffer = {JSNumber.of(1), JSNumber.of(2)};
+        StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, sharedBuffer, 1, null, JSUndefined.INSTANCE,
+                0);
+        sharedBuffer[0] = JSNumber.of(99);
+        assertThat(frame.getLocals()).containsExactly(JSNumber.of(1), JSUndefined.INSTANCE);
+        frame.getLocals()[0] = JSNumber.of(7);
+        assertThat(frame.getArgumentCount()).isOne();
+        assertThat(frame.getArgument(-1)).isSameAs(JSUndefined.INSTANCE);
+        assertThat(frame.getArgument(0)).isEqualTo(JSNumber.of(1));
+        assertThat(frame.getArgument(1)).isSameAs(JSUndefined.INSTANCE);
+
+        JSValue[] snapshot = frame.getArguments();
+        assertThat(snapshot).containsExactly(JSNumber.of(1));
+        frame.setArgument(0, JSNumber.of(3));
+        assertThat(frame.getArguments()).isSameAs(snapshot);
+        assertThat(snapshot).containsExactly(JSNumber.of(3));
+        assertThat(frame.getArgument(0)).isEqualTo(JSNumber.of(3));
+        assertThat(frame.getLocals()).containsExactly(JSNumber.of(3), JSUndefined.INSTANCE);
+    }
+
+    @Test
+    public void testSingleArgumentWithoutLocals() {
+        JSBytecodeFunction function = compile("(function () { return 1 })");
+        JSValue[] buffer = {JSNumber.of(1), JSNumber.of(2)};
+        StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, buffer, 1, null, JSUndefined.INSTANCE, 0);
+        buffer[0] = JSNumber.of(99);
+        assertThat(frame.getArguments()).containsExactly(JSNumber.of(1));
+        assertThat(frame.getLocals()).isSameAs(frame.getArguments());
+    }
+
+    @Test
     public void testTailCallDoesNotCorruptArguments() {
         assertStringWithJavet("""
                 (function () {
@@ -163,11 +291,35 @@ public class StackFrameArgumentOwnershipTest extends BaseJavetTest {
     }
 
     @Test
+    public void testWritingSingleArgumentBeforeReadingArguments() {
+        JSBytecodeFunction function = compile("(function (a = 7) { return a })");
+        JSValue[] sharedBuffer = {JSNumber.of(1)};
+        StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, sharedBuffer, 1, null, JSUndefined.INSTANCE,
+                0);
+        frame.setArgument(0, JSNumber.of(5));
+        assertThat(frame.getArgument(0)).isEqualTo(JSNumber.of(5));
+        assertThat(frame.getLocals()[0]).isSameAs(JSUndefined.INSTANCE);
+        assertThat(frame.getArguments()).containsExactly(JSNumber.of(5));
+        assertThat(sharedBuffer).containsExactly(JSNumber.of(1));
+    }
+
+    @Test
+    public void testZeroArgumentDefaultAndFunctionName() {
+        assertStringWithJavet("""
+                (function self(a = self) {
+                  var x;
+                  return [a === self, typeof x, arguments.length].join();
+                })()""");
+    }
+
+    @Test
     public void testZeroArgumentFrameIsWellFormed() {
         JSBytecodeFunction function = compile("(function () { return 1 })");
         StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, JSValue.NO_ARGS, 0, null,
                 JSUndefined.INSTANCE, 0);
         assertThat(frame.getArgumentCount()).isZero();
+        assertThat(frame.getArguments()).isSameAs(JSValue.NO_ARGS);
+        assertThat(frame.getLocals()).isSameAs(JSValue.NO_ARGS);
         assertThat(frame.getArgument(0)).isEqualTo(JSUndefined.INSTANCE);
     }
 }

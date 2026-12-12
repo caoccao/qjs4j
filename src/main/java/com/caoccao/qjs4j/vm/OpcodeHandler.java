@@ -410,13 +410,19 @@ public final class OpcodeHandler {
     static void handleRest(Opcode op, StackFrame frame) {
         int pc = frame.pc;
         int firstRestArgumentIndex = frame.operandU16();
-        JSValue[] functionArguments = frame.getArguments();
-        int argumentCount = functionArguments.length;
-        int restStartIndex = Math.min(firstRestArgumentIndex, argumentCount);
-        int restCount = argumentCount - restStartIndex;
-        JSValue[] restArguments = new JSValue[restCount];
-        System.arraycopy(functionArguments, restStartIndex, restArguments, 0, restCount);
-        JSArray restArray = frame.virtualMachine.context.createJSArray(restArguments);
+        int argumentCount = frame.getArgumentCount();
+        JSContext context = frame.virtualMachine.context;
+        JSArray restArray;
+        if (firstRestArgumentIndex >= argumentCount) {
+            restArray = context.createJSArray();
+        } else if (firstRestArgumentIndex == 0) {
+            // The array constructor copies the values. The frame retains its original arguments.
+            restArray = context.createJSArray(frame.getArguments());
+        } else {
+            JSValue[] tail = new JSValue[argumentCount - firstRestArgumentIndex];
+            System.arraycopy(frame.getArguments(), firstRestArgumentIndex, tail, 0, tail.length);
+            restArray = context.createJSArray(tail, true);
+        }
         frame.push(restArray);
         frame.pc = pc + op.getSize();
     }
