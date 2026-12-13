@@ -42,6 +42,81 @@ public class InterpreterInterruptTest extends OpcodeTest {
     }
 
     @Test
+    public void testBackwardCatchExitStillChargesTheJump() {
+        // NIP_CATCH followed by a backward GOTO to DROP must count the back edge as well as both handlers.
+        int turns = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_I32, turns + 1);
+        emitter.emitIntOperand(Opcode.PUT_LOC, 0);
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        int loop = emitter.currentOffset();
+        emitter.emitOpcode(Opcode.DROP);
+        emitter.emitOpcodeU8(Opcode.DEC_LOC, 0);
+        emitter.emitIntOperand(Opcode.GET_LOC, 0);
+        int done = emitter.emitJump(Opcode.IF_FALSE);
+        int handler = emitter.emitJump(Opcode.CATCH);
+        emitOpcodes(emitter, Opcode.UNDEFINED, Opcode.NIP_CATCH);
+        emitter.patchJump(emitter.emitJump(Opcode.GOTO), loop);
+        emitter.patchJump(handler, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.THROW);
+        emitter.patchJump(done, emitter.currentOffset());
+        emitter.emitIntOperand(Opcode.GET_LOC, 0);
+        emitter.emitOpcode(Opcode.RETURN);
+
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        try {
+            int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
+            vm.interruptCounter = entry + 3 * turns + 1;
+            assertNumberValue(execute(emitter, 1), 0);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testCatchMarkerInterruptCharges() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_I32, 42);
+        int handler = emitter.emitJump(Opcode.CATCH);
+        // The exit must also remove temporaries between the marker and the completion.
+        emitter.emitIntOperand(Opcode.PUSH_I32, 7);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 99);
+        emitter.emitOpcode(Opcode.NIP_CATCH);
+        int exit = emitter.emitJump(Opcode.GOTO);
+        emitter.patchJump(handler, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.RETURN_UNDEF);
+        emitter.patchJump(exit, emitter.currentOffset());
+        emitOpcodes(emitter, Opcode.DROP, Opcode.RETURN);
+
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
+        try {
+            vm.interruptCounter = entry + 3;
+            assertNumberValue(execute(emitter, 0), 42);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+
+            // The poll is due at CATCH, then at NIP_CATCH with the marker still on the stack.
+            for (int untilPoll = 1; untilPoll <= 2; untilPoll++) {
+                vm.interruptCounter = entry + untilPoll;
+                context.getRuntime().requestInterrupt();
+                try {
+                    assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSTerminationException.class)
+                            .hasMessage("execution interrupted");
+                } finally {
+                    context.getRuntime().clearInterrupt();
+                }
+                assertThat(vm.valueStack.getStackTop()).isZero();
+                assertNumberValue(execute(emitter, 0), 42);
+            }
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
     public void testEveryJumpBackIsCharged() {
         // Code that asks for the interrupt itself, then loops forever: through a backward IF_TRUE, a comparison
         // feeding one, a backward GOTO, and GOTO8 to itself, which no inline case runs and the handler path counts.

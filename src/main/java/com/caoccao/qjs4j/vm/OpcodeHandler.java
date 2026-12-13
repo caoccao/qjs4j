@@ -130,13 +130,8 @@ public final class OpcodeHandler {
     }
 
     static void handleCatch(Opcode op, StackFrame frame) {
-        int pc = frame.pc;
-        int rawCatchOffset = frame.bytecode.readI32(pc + 1);
-        boolean isFinally = (rawCatchOffset & BytecodeOperands.CATCH_FINALLY_FLAG) != 0;
-        int catchOffset = rawCatchOffset & ~BytecodeOperands.CATCH_FINALLY_FLAG;
-        int catchHandlerProgramCounter = pc + op.getSize() + catchOffset;
-        frame.pushStackValue(frame.bytecode.getCatchOffsetMarker(pc, catchHandlerProgramCounter, isFinally));
-        frame.pc = pc + op.getSize();
+        frame.pushStackValue(frame.bytecode.getCatchOffsetMarker(frame.pc));
+        frame.advance(op);
     }
 
     static void handleCopyDataProperties(Opcode op, StackFrame frame) {
@@ -296,21 +291,27 @@ public final class OpcodeHandler {
     static void handleNipCatch(Opcode op, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
-        JSValue returnValue = (JSValue) stack[--sp];
-        boolean foundCatchMarker = false;
+        JSValue result = (JSValue) stack[--sp];
         while (sp > frame.frameStackBase) {
-            JSStackValue stackValue = stack[--sp];
-            if (stackValue instanceof JSCatchOffset) {
-                foundCatchMarker = true;
-                break;
+            if (!(stack[--sp] instanceof JSCatchOffset)) {
+                continue;
             }
-        }
-        if (!foundCatchMarker) {
-            frame.setErrorAsPending(frame.virtualMachine.context.throwError("nip_catch"));
+            // Stack: marker ... result -> result. When a normal try exit jumps over the catch block
+            // to DROP, discard the result here. Backward jumps must still poll for interrupts.
+            int next = frame.pc + op.getSize();
+            byte[] code = frame.instructions;
+            if (next <= code.length - OpcodeCodes.SIZE_I32 && code[next] == OpcodeCodes.GOTO) {
+                int target = next + OpcodeCodes.SIZE_I32 + frame.bytecode.readI32(next + 1);
+                if (target >= next + OpcodeCodes.SIZE_I32 && target < code.length && code[target] == OpcodeCodes.DROP) {
+                    frame.finishOpcode(target + 1, sp);
+                    return;
+                }
+            }
+            stack[sp] = result;
+            frame.finishOpcode(next, sp + 1);
             return;
         }
-        stack[sp++] = returnValue;
-        frame.finishOpcode(op, sp);
+        frame.setErrorAsPending(frame.virtualMachine.context.throwError("nip_catch"));
     }
 
     static void handleNop(Opcode op, StackFrame frame) {

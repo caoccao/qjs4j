@@ -184,18 +184,16 @@ public final class Bytecode {
      *
      * @param pc
      *            the instruction's program counter
-     * @param handlerProgramCounter
-     *            where its handler starts
-     * @param isFinally
-     *            whether the handler is a finally block
      * @return the shared marker
      */
-    JSCatchOffset getCatchOffsetMarker(int pc, int handlerProgramCounter, boolean isFinally) {
+    JSCatchOffset getCatchOffsetMarker(int pc) {
         JSStackValue[] markers = siteMarkers();
         if (markers[pc] instanceof JSCatchOffset existing) {
             return existing;
         }
-        JSCatchOffset marker = new JSCatchOffset(handlerProgramCounter, isFinally);
+        int operand = readI32(pc + 1);
+        int target = pc + OpcodeCodes.SIZE_I32 + (operand & ~BytecodeOperands.CATCH_FINALLY_FLAG);
+        JSCatchOffset marker = new JSCatchOffset(target, (operand & BytecodeOperands.CATCH_FINALLY_FLAG) != 0);
         markers[pc] = marker;
         return marker;
     }
