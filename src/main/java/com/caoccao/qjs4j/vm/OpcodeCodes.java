@@ -67,6 +67,7 @@ final class OpcodeCodes {
     static final int PUT_VAR_REF = 92;
     static final int PUT_VAR_REF_CHECK = 101;
     static final int RETURN = 40;
+    static final int RETURN_UNDEF = 41;
     static final int SAR = 159;
     static final int SET_LOC = 87;
     static final int SET_LOC_CHECK = 97;

@@ -111,6 +111,56 @@ public class StatementEmissionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBareReturnUnwindsBeforeCompleting() {
+        assertStringWithJavet("""
+                const log = [];
+                function* items() {
+                  try { yield 1; } finally { log.push('closed'); }
+                }
+                function run() {
+                  using outer = { [Symbol.dispose]() { log.push('outer'); } };
+                  for (const x of items()) {
+                    try {
+                      using inner = { [Symbol.dispose]() { log.push('inner'); } };
+                      return;
+                    } finally { log.push('finally'); }
+                  }
+                }
+                log.push(typeof run());
+                log.join()
+                """, """
+                (async () => {
+                  const log = [];
+                  async function run(stop) {
+                    await using r = { async [Symbol.asyncDispose]() { log.push(stop); } };
+                    if (stop) return;
+                  }
+                  log.push(typeof await run(true), typeof await run(false));
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testImplicitReturnsNeedNoTemporaryBinding() {
+        assertThat(opcodes("function f() {}")).containsExactly(Opcode.RETURN_UNDEF);
+        assertThat(opcodes("function f() { return; }")).containsExactly(Opcode.RETURN_UNDEF);
+        assertThat(opcodes("async function f() {}")).containsExactly(Opcode.UNDEFINED, Opcode.RETURN_ASYNC);
+        assertThat(opcodes("x => x")).containsExactly(Opcode.GET_LOC, Opcode.RETURN);
+        assertThat(opcodes("async x => x")).containsExactly(Opcode.GET_LOC, Opcode.RETURN_ASYNC);
+        assertThat(compileFirstFunction("({ setX(x) { this.x = x; } })").getLocalVarNames()).containsExactly("x");
+        assertStringWithJavet("""
+                class Base { constructor(x) { this.x = x; } }
+                class Child extends Base { constructor(x) { super(x); } }
+                function* g() { yield 1; }
+                const it = g();
+                it.next();
+                const end = it.next();
+                [new Child(7).x, end.done, typeof end.value, typeof (() => {})()].join()
+                """);
+    }
+
+    @Test
     public void testStatementsKeepNoCopyOfAValueNobodyReads() {
         assertThat(opcodes("function f(n) { var s = 0; s = s + n; s += 2; return s; }")).doesNotContain(Opcode.SET_LOC,
                 Opcode.SET_LOC_CHECK, Opcode.DROP);

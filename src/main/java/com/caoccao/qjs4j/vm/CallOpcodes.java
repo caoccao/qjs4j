@@ -86,9 +86,16 @@ final class CallOpcodes {
     static JSValue callBytecode(StackFrame frame, JSBytecodeFunction function, int argumentCount) {
         VirtualMachine virtualMachine = frame.virtualMachine;
         int firstArgument = frame.sp - argumentCount;
+        JSValue receiver = (JSValue) virtualMachine.valueStack.stack[firstArgument - 1];
+        if (receiver instanceof JSObject object) {
+            JSValue result = Interpreter.tryFieldMethod(frame, function, object, firstArgument);
+            if (result != null) {
+                virtualMachine.valueStack.setStackTop(firstArgument - 2);
+                return result;
+            }
+        }
         JSValue[] args = virtualMachine.borrowArgsBuffer(argumentCount);
         copyArguments(virtualMachine.valueStack.stack, firstArgument, args, argumentCount);
-        JSValue receiver = (JSValue) virtualMachine.valueStack.stack[firstArgument - 1];
         virtualMachine.valueStack.stackTop = firstArgument - 2;
         try {
             JSValue result = virtualMachine.execute(function,

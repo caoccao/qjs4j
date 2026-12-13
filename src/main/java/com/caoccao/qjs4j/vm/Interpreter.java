@@ -64,6 +64,8 @@ final class Interpreter {
      * about one instruction.
      */
     static final int CODE_BYTES_PER_COUNT = 4;
+    /** Bound how much of a field expression can be replayed when a later operation needs a frame. */
+    private static final int MAX_FIELD_METHOD_BYTES = 32;
 
     private Interpreter() {
     }
@@ -77,7 +79,7 @@ final class Interpreter {
         return operand instanceof JSNumber number ? number : null;
     }
 
-    /** a b -> a op b for two numbers: ADD, SUB, MUL and the bitwise operators. */
+    /** a b -> a op b for two numbers, or null for an operator left to the regular dispatch loop. */
     private static JSNumber binaryNumber(int opcode, double x, double y) {
         return switch (opcode) {
             case OpcodeCodes.ADD -> number(x + y);
@@ -87,7 +89,8 @@ final class Interpreter {
             case OpcodeCodes.OR -> JSNumber.of(int32(x) | int32(y));
             case OpcodeCodes.XOR -> JSNumber.of(int32(x) ^ int32(y));
             case OpcodeCodes.SHL -> JSNumber.of(int32(x) << int32(y));
-            default -> JSNumber.of(int32(x) >> int32(y));
+            case OpcodeCodes.SAR -> JSNumber.of(int32(x) >> int32(y));
+            default -> null;
         };
     }
 
@@ -165,6 +168,72 @@ final class Interpreter {
     }
 
     /**
+     * A straight-line expression starting with a cached read of this.x. The accumulator and each right operand fit in
+     * the two slots the call already occupied. Only data reads and numeric operations may precede the return or final
+     * assignment, so a miss can restart the function without repeating any observable work.
+     */
+    private static JSValue fieldExpression(StackFrame caller, JSBytecodeFunction function, JSObject receiver,
+            int firstArgument) {
+        Bytecode bytecode = function.getBytecode();
+        byte[] code = bytecode.getInstructions();
+        JSContext context = caller.virtualMachine.context;
+        JSValue value = readThisField(bytecode, context, code, 0, receiver);
+        int pc = 1 + OpcodeCodes.SIZE_I32;
+        while (value != null && pc < code.length) {
+            int op = code[pc] & 0xFF;
+            if (op == OpcodeCodes.RETURN) {
+                return value;
+            }
+            if (op == OpcodeCodes.PUSH_THIS && pc + 1 < code.length && code[pc + 1] == OpcodeCodes.PUT_FIELD) {
+                return finishFieldAssignment(bytecode, code, pc + 1, receiver, value);
+            }
+            if (!(value instanceof JSNumber left)) {
+                return null;
+            }
+            double right;
+            if (op == OpcodeCodes.PUSH_I32 && pc + OpcodeCodes.SIZE_I32 < code.length) {
+                right = ByteArrayAccess.read32(code, pc + 1);
+                pc += OpcodeCodes.SIZE_I32;
+            } else if (op == OpcodeCodes.GET_LOC && pc + OpcodeCodes.SIZE_U16 < code.length) {
+                int index = ByteArrayAccess.read16(code, pc + 1);
+                JSNumber argument = numericParameter(caller, function, firstArgument, index);
+                if (argument == null) {
+                    return null;
+                }
+                right = argument.value();
+                pc += OpcodeCodes.SIZE_U16;
+            } else if (op == OpcodeCodes.PUSH_THIS
+                    && readThisField(bytecode, context, code, pc, receiver) instanceof JSNumber field) {
+                right = field.value();
+                pc += 1 + OpcodeCodes.SIZE_I32;
+            } else {
+                return null;
+            }
+            value = binaryNumber(code[pc++] & 0xFF, left.value(), right);
+        }
+        return null;
+    }
+
+    /** Check the completion before committing the only write. A cache miss leaves the receiver untouched. */
+    private static JSValue finishFieldAssignment(Bytecode bytecode, byte[] code, int pc, JSObject receiver,
+            JSValue value) {
+        int end = pc + OpcodeCodes.SIZE_I32;
+        if (end >= code.length) {
+            return null;
+        }
+        boolean discard = code[end] == OpcodeCodes.DROP && end + 1 < code.length
+                && code[end + 1] == OpcodeCodes.RETURN_UNDEF;
+        if (!discard && code[end] != OpcodeCodes.RETURN) {
+            return null;
+        }
+        int atom = ByteArrayAccess.read32(code, pc + 1);
+        if (atom < 0 || atom >= bytecode.getAtoms().length || !bytecode.getPutFieldCache(atom).put(receiver, value)) {
+            return null;
+        }
+        return discard ? JSUndefined.INSTANCE : value;
+    }
+
+    /**
      * A reference to a global name, whose base is the global object, recorded in the frame for the read and write that
      * follow it.
      *
@@ -228,6 +297,15 @@ final class Interpreter {
         return intValue == value && intValue != 0 ? JSNumber.of(intValue) : JSNumber.of(value);
     }
 
+    /** Only supplied positional parameters have the same value in the caller's operands and the callee's locals. */
+    private static JSNumber numericParameter(StackFrame caller, JSBytecodeFunction function, int firstArgument,
+            int index) {
+        return index < caller.sp - firstArgument && index < function.getBytecode().getLocalCount()
+                && index < StackFrame.positionalParameterCount(function)
+                        ? asNumber(caller.stack()[firstArgument + index])
+                        : null;
+    }
+
     private static void pollInterrupt(VirtualMachine vm, int count) {
         vm.interruptCounter -= count;
         if (vm.interruptCounter <= 0) {
@@ -246,6 +324,16 @@ final class Interpreter {
         return frame.resolvesFreeNamesGlobally() && cache != null && stack[sp - 2] == cache.getNameValue()
                 && !frame.hasDynamicVarBindings() && stack[sp - 3] == context.getGlobalObject()
                 && cache.put(context, value(stack[sp - 1]));
+    }
+
+    private static JSValue readThisField(Bytecode bytecode, JSContext context, byte[] code, int pc, JSObject receiver) {
+        if (pc + 1 + OpcodeCodes.SIZE_I32 >= code.length || code[pc + 1] != OpcodeCodes.GET_FIELD) {
+            return null;
+        }
+        int atom = ByteArrayAccess.read32(code, pc + 2);
+        return atom >= 0 && atom < bytecode.getAtoms().length
+                ? bytecode.getGetFieldCache(atom).get(context, receiver)
+                : null;
     }
 
     /** Leave the frame with the value on top of the stack, and hand it to execute(), as the RETURN handler does. */
@@ -539,6 +627,10 @@ final class Interpreter {
                         }
                         case OpcodeCodes.RETURN :
                             return returnFrom(vm, frame, sp, pc);
+                        case OpcodeCodes.RETURN_UNDEF :
+                            savePosition(frame, valueStack, sp, pc);
+                            OpcodeHandler.handleReturnUndef(Opcode.RETURN_UNDEF, frame);
+                            return JSUndefined.INSTANCE;
                         case OpcodeCodes.GET_FIELD :
                         case OpcodeCodes.GET_FIELD2 :
                         case OpcodeCodes.PUT_FIELD :
@@ -842,6 +934,32 @@ final class Interpreter {
                 ? jumpTarget(code, pc)
                 : pc + OpcodeCodes.SIZE_I32;
         return simpleReturn(code, pc, args, supplied);
+    }
+
+    /**
+     * Try an ordinary directly callable method without constructing a frame. Leave depth errors, interrupt polls and
+     * special receiver bindings to the normal activation. A null result requests that activation.
+     */
+    static JSValue tryFieldMethod(StackFrame caller, JSBytecodeFunction function, JSObject receiver,
+            int firstArgument) {
+        byte[] code = function.getBytecode().getInstructions();
+        if (code.length < 2 || code.length > MAX_FIELD_METHOD_BYTES || code[0] != OpcodeCodes.PUSH_THIS
+                || code[1] != OpcodeCodes.GET_FIELD) {
+            return null;
+        }
+        VirtualMachine vm = caller.virtualMachine;
+        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
+        if (vm.interruptCounter <= charge || caller.getFrameDepth() >= vm.context.getMaxCallDepth()
+                || function.isArrow() || function.isDerivedConstructor() || function.getCapturedDerivedThisRef() != null
+                || function.getSelfLocalIndex() >= 0 || vm.context.hasPendingException()) {
+            return null;
+        }
+        JSValue result = fieldExpression(caller, function, receiver, firstArgument);
+        if (result != null) {
+            vm.interruptCounter -= charge;
+            vm.lastConstructorThisArg = receiver;
+        }
+        return result;
     }
 
     /**

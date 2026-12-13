@@ -454,6 +454,11 @@ public final class OpcodeHandler {
     }
 
     static void handleReturnUndef(Opcode op, StackFrame frame) {
+        // A dropped operand can still occupy the slot a value return would have overwritten and cleared.
+        JSStackValue[] stack = frame.stack();
+        if (frame.sp < stack.length) {
+            stack[frame.sp] = null;
+        }
         frame.virtualMachine.lastConstructorThisArg = frame.getThisArg();
         frame.virtualMachine.finalizeExecuteReturn(frame);
         frame.returnValue = JSUndefined.INSTANCE;
