@@ -67,6 +67,13 @@ final class Interpreter {
     /** Bound how much of a field expression can be replayed when a later operation needs a frame. */
     private static final int MAX_FIELD_METHOD_BYTES = 32;
 
+    /** Limit the number of self calls per expression as well as their nesting. */
+    private static final int MAX_RECURSIVE_BYTES = 64;
+    /** Bound both speculative work and Java stack use when following calls in a conditional expression. */
+    private static final int MAX_RECURSIVE_DEPTH = 8;
+    /** GET_VAR_REF[_CHECK], UNDEFINED, GET_LOC, PUSH_I32, binary operator, CALL. */
+    private static final int SELF_CALL_BYTES = 3 * OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_I32 + 2;
+
     private Interpreter() {
     }
 
@@ -900,7 +907,8 @@ final class Interpreter {
     }
 
     /** Compare a supplied parameter with an integer literal or another parameter, then follow IF_TRUE or IF_FALSE. */
-    private static JSValue tryConditionalReturn(byte[] code, JSValue[] args, int supplied) {
+    private static JSValue tryConditionalReturn(VirtualMachine vm, JSBytecodeFunction function, byte[] code,
+            JSValue[] args, int supplied) {
         int pc = OpcodeCodes.SIZE_U16;
         // Allow for the longer of the two second operands, the comparison and the whole branch.
         if (code.length < pc + OpcodeCodes.SIZE_I32 + 1 + OpcodeCodes.SIZE_I32 || code[0] != OpcodeCodes.GET_LOC) {
@@ -933,7 +941,11 @@ final class Interpreter {
         pc = compare(comparison, number.value(), right) == (branch == OpcodeCodes.IF_TRUE)
                 ? jumpTarget(code, pc)
                 : pc + OpcodeCodes.SIZE_I32;
-        return simpleReturn(code, pc, args, supplied);
+        JSValue result = simpleReturn(code, pc, args, supplied);
+        if (result != null || supplied != 1 || code[OpcodeCodes.SIZE_U16] != OpcodeCodes.PUSH_I32) {
+            return result;
+        }
+        return tryRecursiveExpression(vm, function, code, number, right, pc);
     }
 
     /**
@@ -963,9 +975,82 @@ final class Interpreter {
     }
 
     /**
-     * A recursive base case can return a parameter or literal without a frame. Follow just a comparison and a branch to
-     * a simple return. The two operands must fit on the stack, and a pending interrupt check needs the real callee.
-     * Leave either condition, coercion and parameter binding to the normal activation.
+     * Evaluate the selected arm of a numeric conditional. Stack: at most one running result and one operand. A self
+     * call can use the argument and an integer literal as its own argument expression. No operation here can invoke
+     * user code. A miss anywhere can therefore restart the outermost call.
+     */
+    private static JSNumber tryNumericExpression(VirtualMachine vm, JSBytecodeFunction function, byte[] code,
+            JSNumber argument, int pc, int depth, int space) {
+        JSNumber result = null;
+        while (pc >= 0 && pc < code.length) {
+            int op = code[pc] & 0xFF;
+            if (op == OpcodeCodes.RETURN) {
+                return result;
+            }
+            if (op == OpcodeCodes.GOTO && pc <= code.length - OpcodeCodes.SIZE_I32) {
+                int target = jumpTarget(code, pc);
+                return target > pc && target < code.length && code[target] == OpcodeCodes.RETURN ? result : null;
+            }
+            JSNumber operand;
+            if (op == OpcodeCodes.GET_LOC && pc <= code.length - OpcodeCodes.SIZE_U16
+                    && ByteArrayAccess.read16(code, pc + 1) == 0) {
+                operand = argument;
+                pc += OpcodeCodes.SIZE_U16;
+            } else if (op == OpcodeCodes.PUSH_I32 && pc <= code.length - OpcodeCodes.SIZE_I32) {
+                operand = JSNumber.of(ByteArrayAccess.read32(code, pc + 1));
+                pc += OpcodeCodes.SIZE_I32;
+            } else if (op == OpcodeCodes.GET_VAR_REF_CHECK || op == OpcodeCodes.GET_VAR_REF) {
+                // func, undefined, parameter, literal, binary operator, CALL 1
+                int available = result == null ? space : space - 1;
+                if (depth <= 1 || available < 4) {
+                    return null;
+                }
+                operand = trySelfCall(vm, function, code, argument, pc, depth - 1, available);
+                if (operand == null) {
+                    return null;
+                }
+                pc += SELF_CALL_BYTES;
+            } else {
+                return null;
+            }
+            if (result == null) {
+                result = operand;
+            } else if (pc < code.length) {
+                result = binaryNumber(code[pc++] & 0xFF, result.value(), operand.value());
+                if (result == null) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Try only short functions near the comparison boundary. A long recurrence would otherwise replay the same prefix
+     * before falling back at every level. The distance test favors unit steps and is only a cost heuristic. Each nested
+     * call spends its own interrupt charge. On a miss the real calls spend those charges instead.
+     */
+    private static JSNumber tryRecursiveExpression(VirtualMachine vm, JSBytecodeFunction function, byte[] code,
+            JSNumber argument, double limit, int pc) {
+        if (code.length > MAX_RECURSIVE_BYTES || !Double.isFinite(argument.value())
+                || Math.abs(argument.value() - limit) > MAX_RECURSIVE_DEPTH || vm.currentFrame == null
+                || !function.isDirectlyCallable(vm.context) || function.isArrow()) {
+            return null;
+        }
+        int depth = Math.min(MAX_RECURSIVE_DEPTH, vm.context.getMaxCallDepth() - vm.currentFrame.getFrameDepth());
+        int budget = vm.interruptCounter;
+        CallStack stack = vm.valueStack;
+        JSNumber result = tryNumericExpression(vm, function, code, argument, pc, depth,
+                stack.stack.length - stack.stackTop);
+        if (result == null) {
+            vm.interruptCounter = budget;
+        }
+        return result;
+    }
+
+    /**
+     * A recursive call can return a parameter, a literal or a short numeric expression without a frame. Leave coercion,
+     * parameter binding, depth errors, stack growth and interrupt polls to the normal activation.
      *
      * @return the result or null to run the call normally, with the interrupt budget untouched
      */
@@ -982,7 +1067,7 @@ final class Interpreter {
         // Extra arguments cannot initialize body locals.
         int supplied = Math.min(count,
                 Math.min(StackFrame.positionalParameterCount(function), bytecode.getLocalCount()));
-        JSValue result = tryConditionalReturn(code, args, supplied);
+        JSValue result = tryConditionalReturn(vm, function, code, args, supplied);
         if (result != null) {
             // The comparison would have overwritten both popped call operands, including the receiver.
             stack.stack[stack.stackTop] = null;
@@ -990,6 +1075,44 @@ final class Interpreter {
             vm.interruptCounter -= charge;
         }
         return result;
+    }
+
+    /**
+     * Follow a captured binding only while it still denotes this function. The outer call already validated the leading
+     * GET_LOC 0, PUSH_I32, comparison and conditional jump. Reserve its interrupt charge too.
+     */
+    private static JSNumber trySelfCall(VirtualMachine vm, JSBytecodeFunction function, byte[] code, JSNumber argument,
+            int pc, int depth, int space) {
+        int param = pc + OpcodeCodes.SIZE_U16 + 1;
+        int literal = param + OpcodeCodes.SIZE_U16;
+        int call = literal + OpcodeCodes.SIZE_I32 + 1;
+        if (pc > code.length - SELF_CALL_BYTES || code[param - 1] != OpcodeCodes.UNDEFINED
+                || code[param] != OpcodeCodes.GET_LOC || ByteArrayAccess.read16(code, param + 1) != 0
+                || code[literal] != OpcodeCodes.PUSH_I32 || code[call] != OpcodeCodes.CALL
+                || ByteArrayAccess.read16(code, call + 1) != 1) {
+            return null;
+        }
+        VarRef[] refs = function.getVarRefs();
+        int index = ByteArrayAccess.read16(code, pc + 1);
+        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
+        if (refs == null || index >= refs.length || refs[index] == null || refs[index].get() != function
+                || vm.interruptCounter <= 2 * charge) {
+            return null;
+        }
+        JSNumber next = binaryNumber(code[call - 1] & 0xFF, argument.value(),
+                ByteArrayAccess.read32(code, literal + 1));
+        if (next == null) {
+            return null;
+        }
+        vm.interruptCounter -= charge;
+        int comparison = OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_I32;
+        int branch = comparison + 1;
+        boolean test = compare(code[comparison] & 0xFF, next.value(),
+                ByteArrayAccess.read32(code, OpcodeCodes.SIZE_U16 + 1));
+        int target = test == (code[branch] == OpcodeCodes.IF_TRUE)
+                ? jumpTarget(code, branch)
+                : branch + OpcodeCodes.SIZE_I32;
+        return tryNumericExpression(vm, function, code, next, target, depth, space);
     }
 
     /**

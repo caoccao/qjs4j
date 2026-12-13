@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.JSBoolean;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSPromise;
+import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +41,24 @@ public class RecursiveReturnTest extends BaseJavetTest {
                 """, "RangeError");
         context.setMaxCallDepth(3);
         assertEvalNumber("down(1)", 7);
+    }
+
+    @Test
+    public void testCapturedCalleeCanChange() {
+        assertStringWithJavet("""
+                (() => {
+                    function f(n) { return n < 2 ? n : f(n - 1) + other(n - 2); }
+                    let other = f;
+                    const log = [f(6)];
+                    other = n => { log.push(n); return n * 2; };
+                    log.push(f(5));
+                    other = n => { log.push(n); throw 'stop'; };
+                    try { f(4); } catch (e) { log.push(e); }
+                    other = f;
+                    log.push(f(6));
+                    return log.join();
+                })()
+                """);
     }
 
     @Test
@@ -124,6 +143,75 @@ public class RecursiveReturnTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNestedArithmetic() {
+        assertStringWithJavet("""
+                (() => {
+                    function product(n) { return n <= 0 ? 1000000000 : n * product(n - 1); }
+                    function up(n) { return n >= 3 ? n : up(n + 1) - n; }
+                    function combine(n) { return n < 2 ? n : combine(n - 1) * 2 - combine(n - 2); }
+                    function bits(n) { return n < 1 ? 1 : bits(n - 1) << 6; }
+                    function down(n) { return n <= 0 ? 0 : 1 + down(n - 1); }
+                    return [product(5), up(-2), combine(8), bits(6), down(100)].join();
+                })()
+                """, """
+                (() => {
+                    function signed(n) { return n <= 0 ? n : signed(n - 1) * -1; }
+                    function pow(n) { return n < 1 ? 1n : pow(n - 1) * 2n; }
+                    function special(n) { return n > 0 ? special(n - 1) + n : n; }
+                    return [Object.is(signed(3), -0), pow(12), Number.isNaN(special(NaN)),
+                            special(-Infinity), special(2.5)].join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testNestedCallLimitsAndRollback() {
+        JSBytecodeFunction function = (JSBytecodeFunction) context.eval("""
+                (() => {
+                    function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+                    return fib;
+                })()
+                """);
+        VirtualMachine vm = context.getVirtualMachine();
+        JSValue[] args = {JSNumber.of(4)};
+        int cost = 1 + function.getBytecode().getInstructions().length / Interpreter.CODE_BYTES_PER_COUNT;
+        // fib(4) takes nine calls, four levels and six slots including the left result of each pending addition.
+        int budget = 9 * cost;
+        int top = vm.valueStack.getStackTop();
+        int originalBudget = vm.interruptCounter;
+        int originalLimit = context.getMaxCallDepth();
+        StackFrame caller = vm.currentFrame;
+        vm.currentFrame = new StackFrame(function, JSUndefined.INSTANCE, args, 1, caller, JSUndefined.INSTANCE, top);
+        try {
+            context.setMaxCallDepth(vm.currentFrame.getFrameDepth() + 4);
+            vm.interruptCounter = budget;
+            assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 1)).isNull();
+            assertThat(vm.interruptCounter).isEqualTo(budget);
+
+            vm.interruptCounter = budget + 1;
+            context.setMaxCallDepth(vm.currentFrame.getFrameDepth() + 3);
+            assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 1)).isNull();
+            assertThat(vm.interruptCounter).isEqualTo(budget + 1);
+
+            context.setMaxCallDepth(vm.currentFrame.getFrameDepth() + 4);
+            vm.valueStack.setStackTop(vm.valueStack.stack.length - 5);
+            assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 1)).isNull();
+            assertThat(vm.interruptCounter).isEqualTo(budget + 1);
+            assertThat(vm.valueStack.getStackTop()).isEqualTo(vm.valueStack.stack.length - 5);
+
+            vm.valueStack.setStackTop(vm.valueStack.stack.length - 6);
+            assertNumberValue(Interpreter.tryRecursiveReturn(vm, function, args, 1), 3);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(vm.valueStack.getStackTop()).isEqualTo(vm.valueStack.stack.length - 6);
+        } finally {
+            vm.currentFrame = caller;
+            vm.interruptCounter = originalBudget;
+            context.setMaxCallDepth(originalLimit);
+            vm.valueStack.setStackTop(top);
+        }
+    }
+
+    @Test
     public void testNestedCallsInSuspendingFunctions() {
         JSPromise promise = (JSPromise) context.eval("""
                 function sum(n) { return n <= 0 ? 0 : n + sum(n - 1); }
@@ -140,6 +228,20 @@ public class RecursiveReturnTest extends BaseJavetTest {
         assertThat(awaitPromise(promise)).isTrue();
         assertThat(promise.getState()).isEqualTo(JSPromise.PromiseState.FULFILLED);
         assertStringValue(promise.getResult(), "6,10,6,3,1,0");
+    }
+
+    @Test
+    public void testNestedDepthErrorRestoresCaller() {
+        context.setMaxCallDepth(5);
+        assertEvalString("""
+                const read = (() => {
+                    function sum(n) { return n <= 0 ? 0 : n + sum(n - 1); }
+                    return sum;
+                })();
+                let error;
+                try { read(4); } catch (e) { error = e.name; }
+                error + ':' + read(3)
+                """, "RangeError:6");
     }
 
     @Test
