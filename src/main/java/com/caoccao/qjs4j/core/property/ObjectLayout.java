@@ -20,6 +20,34 @@ import com.caoccao.qjs4j.core.*;
 
 /** Layout operations used by the bytecode caches after validating a property lookup. */
 public abstract class ObjectLayout {
+    /**
+     * Read (value is null) or write an own private data field. The private symbol is already the shape's lookup key. No
+     * prototype can supply a missing field, and freezing the receiver does not freeze its private fields. Return null
+     * without writing when the caller must use the full descriptor path.
+     */
+    public final JSValue accessPrivateField(JSObject object, JSSymbol name, JSValue value) {
+        if (object.getClass() != JSObject.class || !name.isPrivateName()) {
+            return null;
+        }
+        JSShape shape = shape(object);
+        int offset = shape.getPropertyOffsetByRawKey(name);
+        if (offset < 0) {
+            return null;
+        }
+        int flags = shape.getFlagsAt(offset);
+        if ((flags & JSShape.ACCESSOR) != 0) {
+            return null;
+        }
+        if (value == null) {
+            return read(object, offset);
+        }
+        if ((flags & JSShape.WRITABLE) == 0) {
+            return null;
+        }
+        write(object, offset, value);
+        return value;
+    }
+
     protected abstract void add(JSObject object, JSPropertyKey key, JSValue value);
 
     protected abstract void add(JSObject object, JSShape shape, JSValue value);

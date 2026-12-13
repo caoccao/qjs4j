@@ -349,9 +349,13 @@ public final class OpcodeHandler {
             if (symbolRemap != null) {
                 JSSymbol remappedSymbol = symbolRemap.get(symbol);
                 if (remappedSymbol != null) {
-                    constantValue = remappedSymbol;
+                    symbol = remappedSymbol;
                 }
             }
+            if (ClassPropertyOpcodes.tryPrivateField(frame, symbol, constIndex, pc + op.getSize())) {
+                return;
+            }
+            constantValue = symbol;
         }
         frame.virtualMachine.initializeConstantValueIfNeeded(constantValue);
         frame.push(constantValue);
