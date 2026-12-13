@@ -121,6 +121,19 @@ public final class JSIteratorHelper {
         }
     }
 
+    /** Read an indexed property for an array iterator, using dense storage only for plain own elements. */
+    public static JSValue getArrayLikeValue(JSObject arrayLike, long index) {
+        // A plain element in dense storage reads the same as [[Get]] without building a key; a hole, an accessor or
+        // an element kept in the shape takes the ordinary path.
+        if (arrayLike instanceof JSArray array && index >= 0 && index <= Integer.MAX_VALUE) {
+            JSValue element = array.getDenseElement((int) index);
+            if (element != null) {
+                return element;
+            }
+        }
+        return arrayLike.get(JSPropertyKey.fromIndexString(index));
+    }
+
     /**
      * GetIterator(value, sync) (ES2024 7.4.3): read {@code value[Symbol.iterator]} once (see
      * {@link #getIteratorMethod}), call it, and read the iterator's {@code next} once.
@@ -293,9 +306,11 @@ public final class JSIteratorHelper {
      * </ul>
      */
     public static final class IteratorRecord {
+        /** The array values iterator when a step can deliver the element directly. */
+        private final JSIterator intrinsicArrayIterator;
         /** The generator when a step may resume it directly, otherwise null. */
         private final JSGenerator intrinsicGenerator;
-        /** The iterator when a step may run it in Java, otherwise null. */
+        /** Other intrinsic iterators use their ordinary Java step. */
         private final JSIterator intrinsicIterator;
         private final JSObject iterator;
         private final JSValue nextMethod;
@@ -304,8 +319,11 @@ public final class JSIteratorHelper {
         IteratorRecord(JSContext context, JSObject iterator, JSValue nextMethod) {
             this.iterator = iterator;
             this.nextMethod = nextMethod;
-            intrinsicIterator = iterator instanceof JSIterator engineIterator
+            JSIterator intrinsic = iterator instanceof JSIterator engineIterator
                     && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator) ? engineIterator : null;
+            // Choose once so a Set or String spread need not check for array values on every step.
+            intrinsicArrayIterator = intrinsic != null && intrinsic.isArrayValuesIterator() ? intrinsic : null;
+            intrinsicIterator = intrinsicArrayIterator == null ? intrinsic : null;
             intrinsicGenerator = iterator instanceof JSGenerator generator && generator.getContext() == context
                     && context.isGeneratorNextIntrinsic(nextMethod) ? generator : null;
         }
@@ -333,7 +351,9 @@ public final class JSIteratorHelper {
                     return true;
                 }
                 JSStackValue step;
-                if (intrinsicGenerator != null) {
+                if (intrinsicArrayIterator != null) {
+                    step = intrinsicArrayIterator.stepValue();
+                } else if (intrinsicGenerator != null) {
                     step = intrinsicGenerator.step();
                 } else {
                     JSValue result = JSCall.call(context, nextMethod, iterator);

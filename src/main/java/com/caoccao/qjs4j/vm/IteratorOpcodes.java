@@ -25,6 +25,7 @@ import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 /** Iterator records, spread and for-of loops. */
 final class IteratorOpcodes {
@@ -173,19 +174,7 @@ final class IteratorOpcodes {
         JSStackValue step = ITERATOR_DONE;
         if (next != ITERATOR_DONE) {
             try {
-                JSContext context = frame.virtualMachine.context;
-                JSObject iterator = (JSObject) stack.stack[marker - 2];
-                JSValue nextMethod = (JSValue) next;
-                if (iterator instanceof JSIterator engineIterator
-                        && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator)) {
-                    JSIterator.IteratorResult result = engineIterator.step();
-                    step = result.done ? ITERATOR_DONE : result.value;
-                } else if (iterator instanceof JSGenerator generator && generator.getContext() == context
-                        && context.isGeneratorNextIntrinsic(nextMethod)) {
-                    step = generator.step();
-                } else {
-                    step = stepIterator(context, iterator, nextMethod);
-                }
+                step = stepIterator(frame.virtualMachine.context, (JSObject) stack.stack[marker - 2], (JSValue) next);
             } catch (RuntimeException exception) {
                 // A failed step never calls return() on this iterator. The interpreter unwinds the other records.
                 stack.stack[marker - 1] = ITERATOR_DONE;
@@ -198,6 +187,8 @@ final class IteratorOpcodes {
             }
             if (step == ITERATOR_DONE) {
                 stack.stack[marker - 1] = ITERATOR_DONE;
+            } else if (tryStoreLoopValue(frame, stack, (JSValue) step)) {
+                return;
             }
         }
         boolean done = step == ITERATOR_DONE;
@@ -427,6 +418,14 @@ final class IteratorOpcodes {
     }
 
     private static JSStackValue stepIterator(JSContext context, JSObject iterator, JSValue nextMethod) {
+        if (iterator instanceof JSIterator engineIterator
+                && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator)) {
+            return engineIterator.stepValue();
+        }
+        if (iterator instanceof JSGenerator generator && generator.getContext() == context
+                && context.isGeneratorNextIntrinsic(nextMethod)) {
+            return generator.step();
+        }
         if (!JSTypeChecking.isCallable(nextMethod)) {
             context.throwTypeError(JSCall.describeNonCallable(nextMethod) + " is not a function");
             return ITERATOR_DONE;
@@ -442,4 +441,25 @@ final class IteratorOpcodes {
         return JSIteratorHelper.stepValue(context, resultObject);
     }
 
+    /**
+     * A loop commonly consumes the done flag with IF_TRUE and the value with PUT_LOC. On a successful step the branch
+     * falls through. Store the value directly when both pushes would fit, leaving stack growth and overflow to the
+     * normal path.
+     */
+    private static boolean tryStoreLoopValue(StackFrame frame, CallStack stack, JSValue value) {
+        byte[] code = frame.instructions;
+        int branch = frame.pc + OpcodeCodes.SIZE_U8;
+        int store = branch + OpcodeCodes.SIZE_I32;
+        if (store > code.length - OpcodeCodes.SIZE_U16 || code[branch] != OpcodeCodes.IF_TRUE
+                || code[store] != OpcodeCodes.PUT_LOC || stack.stackTop > stack.stack.length - 2) {
+            return false;
+        }
+        int index = ByteArrayAccess.read16(code, store + 1);
+        if (index >= frame.locals.length) {
+            return false;
+        }
+        frame.locals[index] = value;
+        frame.finishStackOpcode(store + OpcodeCodes.SIZE_U16);
+        return true;
+    }
 }

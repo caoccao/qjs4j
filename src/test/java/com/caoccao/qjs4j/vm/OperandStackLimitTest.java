@@ -60,6 +60,13 @@ public class OperandStackLimitTest {
     }
 
     @Test
+    public void testForOfLocalBindingStillNeedsBothStepSlots() {
+        // The iterator record takes three slots. FOR_OF_NEXT needs two more even when its consumers are fused.
+        assertThat(outcomesByCeiling("(function (a) { for (const v of [a]) return v; })")).containsExactly(RANGE_ERROR,
+                RANGE_ERROR, RANGE_ERROR, RANGE_ERROR, "1", "1", "1");
+    }
+
+    @Test
     public void testLocalLoadsAtTheirOwnDepth() {
         // x + (y + z) holds three locals at once.
         assertThat(outcomesByCeiling("(function (a) { var x = a, y = a, z = a; return x + (y + z); })"))

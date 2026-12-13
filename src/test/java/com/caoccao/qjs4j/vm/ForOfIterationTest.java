@@ -17,7 +17,9 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSIterator;
 import com.caoccao.qjs4j.core.JSGenerator;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
@@ -137,6 +139,118 @@ public class ForOfIterationTest extends BaseJavetTest {
                 var seen = [];
                 for (var v of { [Symbol.iterator]() { return it; } }) seen.push(v);
                 String(seen.length)""");
+    }
+
+    @Test
+    public void testArrayIteratorExhaustedByGetterDuringSpread() {
+        assertStringWithJavet("""
+                (function () {
+                  const a = [10, 20];
+                  const it = a.values();
+                  const first = it.next();
+                  Object.defineProperty(a, 1, { get() {
+                    const done = it.next().done;
+                    a.push(30);
+                    return done;
+                  } });
+                  const rest = [...it];
+                  return [first.value, rest.length, rest[0], it.next().done].join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testArrayIteratorIndexDoesNotWrap() {
+        JSArray array = (JSArray) context.eval("""
+                const values = [1];
+                values[-1] = 2;
+                values[-4294967296] = 3;
+                values[4294967296] = 4;
+                values
+                """);
+        assertNumberValue(JSIteratorHelper.getArrayLikeValue(array, -1), 2);
+        assertNumberValue(JSIteratorHelper.getArrayLikeValue(array, -4294967296L), 3);
+        assertNumberValue(JSIteratorHelper.getArrayLikeValue(array, 4294967296L), 4);
+    }
+
+    @Test
+    public void testArrayIteratorSharesPositionWithNext() {
+        JSArray array = (JSArray) context.eval("[10, undefined, 30, 40]");
+        JSIterator iterator = JSIterator.arrayIterator(context, array);
+        JSIterator.IteratorResult first = iterator.step();
+        assertThat(iterator.stepValue()).isSameAs(JSUndefined.INSTANCE);
+        assertNumberValue(iterator.next().get("value"), 30);
+        assertNumberValue((JSValue) iterator.stepValue(), 40);
+        assertThat(iterator.stepValue()).isSameAs(JSIteratorHelper.ITERATOR_DONE);
+        array.push(JSNumber.of(50));
+        assertThat(iterator.step().done).isTrue();
+        assertThat(first.done).isFalse();
+        assertNumberValue(first.value, 10);
+    }
+
+    @Test
+    public void testArrayValuesAdvanceBeforeAnIndexedGetter() {
+        assertStringWithJavet("""
+                (function () {
+                  const log = [];
+                  const a = [0, 1, 2, 3];
+                  const it = a.values();
+                  Object.defineProperty(a, 0, { get() {
+                    log.push(it.next().value);
+                    return 'getter';
+                  } });
+                  Object.defineProperty(a, 2, { get() { throw 'stop'; } });
+                  it.return = () => { log.push('closed'); return {}; };
+                  try {
+                    for (const value of it) log.push(value);
+                  } catch (e) { log.push(e); }
+                  log.push(it.next().value, it.next().done);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testArrayValuesUseLiveElementsAndLength() {
+        assertStringWithJavet("""
+                (function () {
+                  const a = [1, 2, 3];
+                  const it = a.values();
+                  const log = [];
+                  for (const value of it) {
+                    log.push(value);
+                    if (value === 1) {
+                      delete a[1];
+                      Object.setPrototypeOf(a, { 1: 20, __proto__: Array.prototype });
+                      a.push(4, 5);
+                    } else if (value === 20) {
+                      Object.defineProperty(a, 2, { get() { return 30; } });
+                    } else if (value === 4) {
+                      a.length = 4;
+                    }
+                  }
+                  a.push(6);
+                  log.push(it.next().done);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testArrayValuesWithCapturedNextAndPerIterationBindings() {
+        assertStringWithJavet("""
+                (function () {
+                  const it = [1, 2, 3].values();
+                  const first = it.next();
+                  const callbacks = [];
+                  for (const value of it) {
+                    it.next = () => { throw 'replacement'; };
+                    callbacks.push(() => value);
+                  }
+                  const last = Object.getPrototypeOf(it).next.call(it);
+                  return [first !== last, first.value, first.done, last.done, ...callbacks.map(f => f())].join();
+                })()
+                """);
     }
 
     @Test
