@@ -513,6 +513,11 @@ public final class OpcodeHandler {
         int sp = frame.sp;
         JSStackValue[] stack = frame.stack();
         JSValue value = (JSValue) stack[sp - 1];
+        if (value instanceof JSObject source && sp - 2 >= frame.frameStackBase && stack[sp - 2] == source
+                && pc + 1 < frame.instructions.length && frame.instructions[pc + 1] == OpcodeCodes.DROP) {
+            initializeObjectBindings(frame, source, pc + 2);
+            return;
+        }
         JSObject object = frame.virtualMachine.toObject(value);
         if (object == null) {
             // An object pattern's check carries V8's message, which names the pattern's source and its first property.
@@ -649,6 +654,36 @@ public final class OpcodeHandler {
             closureFunction.setNewTargetAllowed(true);
         }
         closureFunction.initializePrototypeChain(activeFrame.virtualMachine.context);
+    }
+
+    /**
+     * Stack: source source -> source, or empty after the final DROP. The object pattern's TO_OBJECT and DROP check the
+     * duplicate. Each following DUP, GET_FIELD, PUT_LOC can reuse that same slot, so a cache hit can initialize the
+     * local directly. Leave the first unhandled binding intact for the interpreter.
+     */
+    private static void initializeObjectBindings(StackFrame frame, JSObject source, int pc) {
+        byte[] code = frame.instructions;
+        Bytecode bytecode = frame.bytecode;
+        JSContext context = frame.virtualMachine.context;
+        final int storeOffset = 1 + OpcodeCodes.SIZE_I32;
+        final int bindingSize = storeOffset + OpcodeCodes.SIZE_U16;
+        while (pc <= code.length - bindingSize && code[pc] == OpcodeCodes.DUP && code[pc + 1] == OpcodeCodes.GET_FIELD
+                && code[pc + storeOffset] == OpcodeCodes.PUT_LOC) {
+            JSValue value = bytecode.getGetFieldCache(bytecode.readU32(pc + 2)).get(context, source);
+            if (value == null) {
+                break;
+            }
+            frame.locals[bytecode.readU16(pc + storeOffset + 1)] = value;
+            pc += bindingSize;
+        }
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp - 1;
+        stack[sp] = null;
+        if (pc < code.length && code[pc] == OpcodeCodes.DROP) {
+            stack[--sp] = null;
+            pc++;
+        }
+        frame.finishOpcode(pc, sp);
     }
 
     static void jumpCompact(Opcode op, StackFrame frame) {
