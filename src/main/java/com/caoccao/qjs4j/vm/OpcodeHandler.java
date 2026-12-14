@@ -30,6 +30,8 @@ import java.util.Set;
 
 public final class OpcodeHandler {
 
+    /** Limit the work that a failed attempt at a protected numeric expression can repeat. */
+    private static final int MAX_TRY_EXPRESSION_BYTES = 32;
     private static final JSString TYPEOF_BIGINT = new JSString("bigint");
     private static final JSString TYPEOF_BOOLEAN = new JSString("boolean");
     private static final JSString TYPEOF_FUNCTION = new JSString("function");
@@ -82,6 +84,21 @@ public final class OpcodeHandler {
         return varRefs;
     }
 
+    private static void finishCatch(StackFrame frame, int next, int sp, JSValue result) {
+        // Stack: marker ... result -> result. When a normal try exit jumps over the catch block
+        // to DROP, discard the result here. Backward jumps must still poll for interrupts.
+        byte[] code = frame.instructions;
+        if (next <= code.length - OpcodeCodes.SIZE_I32 && code[next] == OpcodeCodes.GOTO) {
+            int target = next + OpcodeCodes.SIZE_I32 + frame.bytecode.readI32(next + 1);
+            if (target >= next + OpcodeCodes.SIZE_I32 && target < code.length && code[target] == OpcodeCodes.DROP) {
+                frame.finishOpcode(target + 1, sp);
+                return;
+            }
+        }
+        frame.stack()[sp] = result;
+        frame.finishOpcode(next, sp + 1);
+    }
+
     /**
      * The private-name remap of the class being defined in this frame, found on the frame's own operand stack, or the
      * remap the running function was created with.
@@ -130,13 +147,17 @@ public final class OpcodeHandler {
     }
 
     static void handleCatch(Opcode op, StackFrame frame) {
-        int pc = frame.pc;
-        int rawCatchOffset = frame.bytecode.readI32(pc + 1);
-        boolean isFinally = (rawCatchOffset & BytecodeOperands.CATCH_FINALLY_FLAG) != 0;
-        int catchOffset = rawCatchOffset & ~BytecodeOperands.CATCH_FINALLY_FLAG;
-        int catchHandlerProgramCounter = pc + op.getSize() + catchOffset;
-        frame.pushStackValue(frame.bytecode.getCatchOffsetMarker(pc, catchHandlerProgramCounter, isFinally));
-        frame.pc = pc + op.getSize();
+        int start = frame.pc + op.getSize();
+        // A load or literal can start a protected numeric expression. Other blocks need their marker directly.
+        if (start < frame.instructions.length) {
+            int first = frame.instructions[start];
+            if ((first == OpcodeCodes.GET_LOC || first == OpcodeCodes.GET_LOC_CHECK || first == OpcodeCodes.PUSH_I32)
+                    && tryNumericBlock(frame, start)) {
+                return;
+            }
+        }
+        frame.pushStackValue(frame.bytecode.getCatchOffsetMarker(frame.pc));
+        frame.pc = start;
     }
 
     static void handleCopyDataProperties(Opcode op, StackFrame frame) {
@@ -296,21 +317,15 @@ public final class OpcodeHandler {
     static void handleNipCatch(Opcode op, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
-        JSValue returnValue = (JSValue) stack[--sp];
-        boolean foundCatchMarker = false;
+        JSValue result = (JSValue) stack[--sp];
         while (sp > frame.frameStackBase) {
-            JSStackValue stackValue = stack[--sp];
-            if (stackValue instanceof JSCatchOffset) {
-                foundCatchMarker = true;
-                break;
+            if (!(stack[--sp] instanceof JSCatchOffset)) {
+                continue;
             }
-        }
-        if (!foundCatchMarker) {
-            frame.setErrorAsPending(frame.virtualMachine.context.throwError("nip_catch"));
+            finishCatch(frame, frame.pc + op.getSize(), sp, result);
             return;
         }
-        stack[sp++] = returnValue;
-        frame.finishOpcode(op, sp);
+        frame.setErrorAsPending(frame.virtualMachine.context.throwError("nip_catch"));
     }
 
     static void handleNop(Opcode op, StackFrame frame) {
@@ -349,9 +364,13 @@ public final class OpcodeHandler {
             if (symbolRemap != null) {
                 JSSymbol remappedSymbol = symbolRemap.get(symbol);
                 if (remappedSymbol != null) {
-                    constantValue = remappedSymbol;
+                    symbol = remappedSymbol;
                 }
             }
+            if (ClassPropertyOpcodes.tryPrivateField(frame, symbol, constIndex, pc + op.getSize())) {
+                return;
+            }
+            constantValue = symbol;
         }
         frame.virtualMachine.initializeConstantValueIfNeeded(constantValue);
         frame.push(constantValue);
@@ -410,13 +429,19 @@ public final class OpcodeHandler {
     static void handleRest(Opcode op, StackFrame frame) {
         int pc = frame.pc;
         int firstRestArgumentIndex = frame.operandU16();
-        JSValue[] functionArguments = frame.getArguments();
-        int argumentCount = functionArguments.length;
-        int restStartIndex = Math.min(firstRestArgumentIndex, argumentCount);
-        int restCount = argumentCount - restStartIndex;
-        JSValue[] restArguments = new JSValue[restCount];
-        System.arraycopy(functionArguments, restStartIndex, restArguments, 0, restCount);
-        JSArray restArray = frame.virtualMachine.context.createJSArray(restArguments);
+        int argumentCount = frame.getArgumentCount();
+        JSContext context = frame.virtualMachine.context;
+        JSArray restArray;
+        if (firstRestArgumentIndex >= argumentCount) {
+            restArray = context.createJSArray();
+        } else if (firstRestArgumentIndex == 0) {
+            // The array constructor copies the values. The frame retains its original arguments.
+            restArray = context.createJSArray(frame.getArguments());
+        } else {
+            JSValue[] tail = new JSValue[argumentCount - firstRestArgumentIndex];
+            System.arraycopy(frame.getArguments(), firstRestArgumentIndex, tail, 0, tail.length);
+            restArray = context.createJSArray(tail, true);
+        }
         frame.push(restArray);
         frame.pc = pc + op.getSize();
     }
@@ -448,6 +473,11 @@ public final class OpcodeHandler {
     }
 
     static void handleReturnUndef(Opcode op, StackFrame frame) {
+        // A dropped operand can still occupy the slot a value return would have overwritten and cleared.
+        JSStackValue[] stack = frame.stack();
+        if (frame.sp < stack.length) {
+            stack[frame.sp] = null;
+        }
         frame.virtualMachine.lastConstructorThisArg = frame.getThisArg();
         frame.virtualMachine.finalizeExecuteReturn(frame);
         frame.returnValue = JSUndefined.INSTANCE;
@@ -498,6 +528,11 @@ public final class OpcodeHandler {
         int sp = frame.sp;
         JSStackValue[] stack = frame.stack();
         JSValue value = (JSValue) stack[sp - 1];
+        if (value instanceof JSObject source && sp - 2 >= frame.frameStackBase && stack[sp - 2] == source
+                && pc + 1 < frame.instructions.length && frame.instructions[pc + 1] == OpcodeCodes.DROP) {
+            initializeObjectBindings(frame, source, pc + 2);
+            return;
+        }
         JSObject object = frame.virtualMachine.toObject(value);
         if (object == null) {
             // An object pattern's check carries V8's message, which names the pattern's source and its first property.
@@ -636,6 +671,36 @@ public final class OpcodeHandler {
         closureFunction.initializePrototypeChain(activeFrame.virtualMachine.context);
     }
 
+    /**
+     * Stack: source source -> source, or empty after the final DROP. The object pattern's TO_OBJECT and DROP check the
+     * duplicate. Each following DUP, GET_FIELD, PUT_LOC can reuse that same slot, so a cache hit can initialize the
+     * local directly. Leave the first unhandled binding intact for the interpreter.
+     */
+    private static void initializeObjectBindings(StackFrame frame, JSObject source, int pc) {
+        byte[] code = frame.instructions;
+        Bytecode bytecode = frame.bytecode;
+        JSContext context = frame.virtualMachine.context;
+        final int storeOffset = 1 + OpcodeCodes.SIZE_I32;
+        final int bindingSize = storeOffset + OpcodeCodes.SIZE_U16;
+        while (pc <= code.length - bindingSize && code[pc] == OpcodeCodes.DUP && code[pc + 1] == OpcodeCodes.GET_FIELD
+                && code[pc + storeOffset] == OpcodeCodes.PUT_LOC) {
+            JSValue value = bytecode.getGetFieldCache(bytecode.readU32(pc + 2)).get(context, source);
+            if (value == null) {
+                break;
+            }
+            frame.locals[bytecode.readU16(pc + storeOffset + 1)] = value;
+            pc += bindingSize;
+        }
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp - 1;
+        stack[sp] = null;
+        if (pc < code.length && code[pc] == OpcodeCodes.DROP) {
+            stack[--sp] = null;
+            pc++;
+        }
+        frame.finishOpcode(pc, sp);
+    }
+
     static void jumpCompact(Opcode op, StackFrame frame) {
         frame.pc += op.getSize() + frame.signedCompactOperand(op);
     }
@@ -747,6 +812,74 @@ public final class OpcodeHandler {
         }
         Opcode nextOpcode = Opcode.decode(frame.instructions[nextPc]);
         return nextOpcode == Opcode.DEFINE_CLASS || nextOpcode == Opcode.DEFINE_CLASS_COMPUTED;
+    }
+
+    /**
+     * A protected numeric expression can complete without installing a catch marker. Only initialized numbers, integer
+     * literals and the interpreter's non-throwing binary operators are allowed. Delay the optional local store until
+     * the entire expression and its exit are known, so a miss can start at the original CATCH.
+     */
+    private static boolean tryNumericBlock(StackFrame frame, int pc) {
+        // Keep room for the marker and two operands. A poll at NIP_CATCH needs the real stack and PC.
+        if (frame.sp > frame.stack().length - 3 || frame.virtualMachine.interruptCounter <= 1) {
+            return false;
+        }
+        byte[] code = frame.instructions;
+        int end = pc + Math.min(code.length - pc, MAX_TRY_EXPRESSION_BYTES);
+        JSNumber result = null;
+        while (pc < end) {
+            int op = code[pc] & 0xFF;
+            double right;
+            if ((op == OpcodeCodes.GET_LOC || op == OpcodeCodes.GET_LOC_CHECK) && pc < end - OpcodeCodes.SIZE_U16) {
+                int index = frame.bytecode.readU16(pc + 1);
+                if (index >= frame.locals.length || !(frame.locals[index] instanceof JSNumber number)) {
+                    return false;
+                }
+                pc += OpcodeCodes.SIZE_U16;
+                if (result == null) {
+                    result = number;
+                    continue;
+                }
+                right = number.value();
+            } else if (op == OpcodeCodes.PUSH_I32 && pc < end - OpcodeCodes.SIZE_I32) {
+                int immediate = frame.bytecode.readI32(pc + 1);
+                pc += OpcodeCodes.SIZE_I32;
+                if (result == null) {
+                    result = JSNumber.of(immediate);
+                    continue;
+                }
+                right = immediate;
+            } else {
+                break;
+            }
+            result = Interpreter.binaryNumber(code[pc++] & 0xFF, result.value(), right);
+            if (result == null) {
+                return false;
+            }
+        }
+        if (result == null || pc >= end) {
+            return false;
+        }
+        int store = -1;
+        if (code[pc] == OpcodeCodes.SET_LOC || code[pc] == OpcodeCodes.SET_LOC_CHECK) {
+            if (pc >= end - OpcodeCodes.SIZE_U16) {
+                return false;
+            }
+            store = frame.bytecode.readU16(pc + 1);
+            if (store >= frame.locals.length || frame.locals[store] == VirtualMachine.UNINITIALIZED_MARKER) {
+                return false;
+            }
+            pc += OpcodeCodes.SIZE_U16;
+        }
+        if (code[pc] != Opcode.NIP_CATCH.getCode()) {
+            return false;
+        }
+        if (store >= 0) {
+            frame.locals[store] = result;
+        }
+        frame.virtualMachine.interruptCounter--;
+        finishCatch(frame, pc + 1, frame.sp, result);
+        return true;
     }
 
     /**

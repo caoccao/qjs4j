@@ -137,8 +137,7 @@ final class ClassElementCompiler {
                     privateInstanceMethodFunctions, instanceFields);
         }
 
-        FunctionBodyCompiler.METHOD.compile(functionContext, functionExpression, functionExpression.getBody(),
-                functionExpression.isAsync());
+        FunctionBodyCompiler.METHOD.compile(functionContext, functionExpression, functionExpression.getBody());
 
         Bytecode methodBytecode = functionContext.finishFunctionScope();
 

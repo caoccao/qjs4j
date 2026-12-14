@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 
 /**
  * Represents a JavaScript Iterator object. Based on ES2020 Iterator protocol.
@@ -97,6 +99,11 @@ public final class JSIterator extends JSObject {
         return toStringTag;
     }
 
+    /** Identifies the array values cursor. Direct steps also require the captured {@code next} to be intrinsic. */
+    public boolean isArrayValuesIterator() {
+        return iteratorFunction instanceof ArrayValues;
+    }
+
     /**
      * Get the next value in the iteration. Returns an object with 'value' and 'done' properties.
      */
@@ -106,8 +113,7 @@ public final class JSIterator extends JSObject {
 
     /**
      * Advance the iteration without building the {@code {value, done}} result object: what {@link #next()} does before
-     * wrapping the answer. A {@code for...of} over an engine iterator whose {@code next} is the intrinsic one steps
-     * through here.
+     * wrapping the answer.
      *
      * @return the step's value and done flag
      */
@@ -120,6 +126,20 @@ public final class JSIterator extends JSObject {
             exhausted = true;
         }
         return result;
+    }
+
+    /**
+     * Advance an iterator whose captured next method is intrinsic. Array values can go straight to the consumer without
+     * allocating an {@link IteratorResult} per element.
+     *
+     * @return the value, or {@link JSIteratorHelper#ITERATOR_DONE} on completion
+     */
+    public JSStackValue stepValue() {
+        if (iteratorFunction instanceof ArrayValues values) {
+            return values.nextValue();
+        }
+        IteratorResult result = step();
+        return result.done ? JSIteratorHelper.ITERATOR_DONE : result.value;
     }
 
     @Override
@@ -135,16 +155,7 @@ public final class JSIterator extends JSObject {
     }
 
     static IteratorFunction arrayValues(JSContext context, JSArray array) {
-        return new IteratorFunction() {
-            private int index;
-
-            @Override
-            public IteratorResult next() {
-                return index < array.getLength()
-                        ? IteratorResult.of(context, array.get(index++))
-                        : IteratorResult.done(context);
-            }
-        };
+        return new ArrayValues(context, array);
     }
 
     /**
@@ -225,6 +236,36 @@ public final class JSIterator extends JSObject {
             }
             return IteratorResult.done(context);
         }, "String Iterator", false);
+    }
+
+    /** The same cursor backs direct iteration and calls to next(), including calls from an element getter. */
+    private static final class ArrayValues implements IteratorFunction {
+        /** Cleared on exhaustion, so a retained iterator releases its array and stays done if the array grows. */
+        private JSArray array;
+        private final JSContext context;
+        private long index;
+
+        private ArrayValues(JSContext context, JSArray array) {
+            this.context = context;
+            this.array = array;
+        }
+
+        @Override
+        public IteratorResult next() {
+            JSStackValue value = nextValue();
+            return value == JSIteratorHelper.ITERATOR_DONE
+                    ? IteratorResult.done(context)
+                    : IteratorResult.of(context, (JSValue) value);
+        }
+
+        private JSStackValue nextValue() {
+            if (array == null || index >= array.getLength()) {
+                array = null;
+                return JSIteratorHelper.ITERATOR_DONE;
+            }
+            // Advance before [[Get]], which may throw or re-enter this iterator.
+            return JSIteratorHelper.getArrayLikeValue(array, index++);
+        }
     }
 
     /**

@@ -64,6 +64,15 @@ final class Interpreter {
      * about one instruction.
      */
     static final int CODE_BYTES_PER_COUNT = 4;
+    /** Bound how much of a field expression can be replayed when a later operation needs a frame. */
+    private static final int MAX_FIELD_METHOD_BYTES = 32;
+
+    /** Limit the number of self calls per expression as well as their nesting. */
+    private static final int MAX_RECURSIVE_BYTES = 64;
+    /** Bound both speculative work and Java stack use when following calls in a conditional expression. */
+    private static final int MAX_RECURSIVE_DEPTH = 8;
+    /** GET_VAR_REF[_CHECK], UNDEFINED, GET_LOC, PUSH_I32, binary operator, CALL. */
+    private static final int SELF_CALL_BYTES = 3 * OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_I32 + 2;
 
     private Interpreter() {
     }
@@ -77,8 +86,8 @@ final class Interpreter {
         return operand instanceof JSNumber number ? number : null;
     }
 
-    /** a b -> a op b for two numbers: ADD, SUB, MUL and the bitwise operators. */
-    private static JSNumber binaryNumber(int opcode, double x, double y) {
+    /** a b -> a op b for two numbers, or null for an operator left to the regular dispatch loop. */
+    static JSNumber binaryNumber(int opcode, double x, double y) {
         return switch (opcode) {
             case OpcodeCodes.ADD -> number(x + y);
             case OpcodeCodes.SUB -> number(x - y);
@@ -87,7 +96,8 @@ final class Interpreter {
             case OpcodeCodes.OR -> JSNumber.of(int32(x) | int32(y));
             case OpcodeCodes.XOR -> JSNumber.of(int32(x) ^ int32(y));
             case OpcodeCodes.SHL -> JSNumber.of(int32(x) << int32(y));
-            default -> JSNumber.of(int32(x) >> int32(y));
+            case OpcodeCodes.SAR -> JSNumber.of(int32(x) >> int32(y));
+            default -> null;
         };
     }
 
@@ -165,6 +175,72 @@ final class Interpreter {
     }
 
     /**
+     * A straight-line expression starting with a cached read of this.x. The accumulator and each right operand fit in
+     * the two slots the call already occupied. Only data reads and numeric operations may precede the return or final
+     * assignment, so a miss can restart the function without repeating any observable work.
+     */
+    private static JSValue fieldExpression(StackFrame caller, JSBytecodeFunction function, JSObject receiver,
+            int firstArgument) {
+        Bytecode bytecode = function.getBytecode();
+        byte[] code = bytecode.getInstructions();
+        JSContext context = caller.virtualMachine.context;
+        JSValue value = readThisField(bytecode, context, code, 0, receiver);
+        int pc = 1 + OpcodeCodes.SIZE_I32;
+        while (value != null && pc < code.length) {
+            int op = code[pc] & 0xFF;
+            if (op == OpcodeCodes.RETURN) {
+                return value;
+            }
+            if (op == OpcodeCodes.PUSH_THIS && pc + 1 < code.length && code[pc + 1] == OpcodeCodes.PUT_FIELD) {
+                return finishFieldAssignment(bytecode, code, pc + 1, receiver, value);
+            }
+            if (!(value instanceof JSNumber left)) {
+                return null;
+            }
+            double right;
+            if (op == OpcodeCodes.PUSH_I32 && pc + OpcodeCodes.SIZE_I32 < code.length) {
+                right = ByteArrayAccess.read32(code, pc + 1);
+                pc += OpcodeCodes.SIZE_I32;
+            } else if (op == OpcodeCodes.GET_LOC && pc + OpcodeCodes.SIZE_U16 < code.length) {
+                int index = ByteArrayAccess.read16(code, pc + 1);
+                JSNumber argument = numericParameter(caller, function, firstArgument, index);
+                if (argument == null) {
+                    return null;
+                }
+                right = argument.value();
+                pc += OpcodeCodes.SIZE_U16;
+            } else if (op == OpcodeCodes.PUSH_THIS
+                    && readThisField(bytecode, context, code, pc, receiver) instanceof JSNumber field) {
+                right = field.value();
+                pc += 1 + OpcodeCodes.SIZE_I32;
+            } else {
+                return null;
+            }
+            value = binaryNumber(code[pc++] & 0xFF, left.value(), right);
+        }
+        return null;
+    }
+
+    /** Check the completion before committing the only write. A cache miss leaves the receiver untouched. */
+    private static JSValue finishFieldAssignment(Bytecode bytecode, byte[] code, int pc, JSObject receiver,
+            JSValue value) {
+        int end = pc + OpcodeCodes.SIZE_I32;
+        if (end >= code.length) {
+            return null;
+        }
+        boolean discard = code[end] == OpcodeCodes.DROP && end + 1 < code.length
+                && code[end + 1] == OpcodeCodes.RETURN_UNDEF;
+        if (!discard && code[end] != OpcodeCodes.RETURN) {
+            return null;
+        }
+        int atom = ByteArrayAccess.read32(code, pc + 1);
+        if (atom < 0 || atom >= bytecode.getAtoms().length || !bytecode.getPutFieldCache(atom).put(receiver, value)) {
+            return null;
+        }
+        return discard ? JSUndefined.INSTANCE : value;
+    }
+
+    /**
      * A reference to a global name, whose base is the global object, recorded in the frame for the read and write that
      * follow it.
      *
@@ -228,6 +304,15 @@ final class Interpreter {
         return intValue == value && intValue != 0 ? JSNumber.of(intValue) : JSNumber.of(value);
     }
 
+    /** Only supplied positional parameters have the same value in the caller's operands and the callee's locals. */
+    private static JSNumber numericParameter(StackFrame caller, JSBytecodeFunction function, int firstArgument,
+            int index) {
+        return index < caller.sp - firstArgument && index < function.getBytecode().getLocalCount()
+                && index < StackFrame.positionalParameterCount(function)
+                        ? asNumber(caller.stack()[firstArgument + index])
+                        : null;
+    }
+
     private static void pollInterrupt(VirtualMachine vm, int count) {
         vm.interruptCounter -= count;
         if (vm.interruptCounter <= 0) {
@@ -246,6 +331,16 @@ final class Interpreter {
         return frame.resolvesFreeNamesGlobally() && cache != null && stack[sp - 2] == cache.getNameValue()
                 && !frame.hasDynamicVarBindings() && stack[sp - 3] == context.getGlobalObject()
                 && cache.put(context, value(stack[sp - 1]));
+    }
+
+    private static JSValue readThisField(Bytecode bytecode, JSContext context, byte[] code, int pc, JSObject receiver) {
+        if (pc + 1 + OpcodeCodes.SIZE_I32 >= code.length || code[pc + 1] != OpcodeCodes.GET_FIELD) {
+            return null;
+        }
+        int atom = ByteArrayAccess.read32(code, pc + 2);
+        return atom >= 0 && atom < bytecode.getAtoms().length
+                ? bytecode.getGetFieldCache(atom).get(context, receiver)
+                : null;
     }
 
     /** Leave the frame with the value on top of the stack, and hand it to execute(), as the RETURN handler does. */
@@ -539,6 +634,10 @@ final class Interpreter {
                         }
                         case OpcodeCodes.RETURN :
                             return returnFrom(vm, frame, sp, pc);
+                        case OpcodeCodes.RETURN_UNDEF :
+                            savePosition(frame, valueStack, sp, pc);
+                            OpcodeHandler.handleReturnUndef(Opcode.RETURN_UNDEF, frame);
+                            return JSUndefined.INSTANCE;
                         case OpcodeCodes.GET_FIELD :
                         case OpcodeCodes.GET_FIELD2 :
                         case OpcodeCodes.PUT_FIELD :
@@ -672,6 +771,36 @@ final class Interpreter {
         frame.pc = pc;
     }
 
+    /** A single load followed by RETURN or a jump to a shared RETURN. */
+    private static JSValue simpleReturn(byte[] code, int pc, JSValue[] args, int supplied) {
+        if (pc < 0 || pc >= code.length) {
+            return null;
+        }
+        int load = code[pc];
+        int size = switch (load) {
+            case OpcodeCodes.GET_LOC -> OpcodeCodes.SIZE_U16;
+            case OpcodeCodes.PUSH_I32 -> OpcodeCodes.SIZE_I32;
+            case OpcodeCodes.UNDEFINED, OpcodeCodes.NULL, OpcodeCodes.PUSH_FALSE, OpcodeCodes.PUSH_TRUE -> 1;
+            default -> 0;
+        };
+        if (size == 0 || pc >= code.length - size) {
+            return null;
+        }
+        int end = pc + size;
+        if (code[end] == OpcodeCodes.GOTO && end <= code.length - OpcodeCodes.SIZE_I32) {
+            end = jumpTarget(code, end);
+        }
+        if (end < 0 || end >= code.length || code[end] != OpcodeCodes.RETURN) {
+            return null;
+        }
+        // Only materialize an integer after checking that no other instruction consumes it.
+        if (load == OpcodeCodes.GET_LOC) {
+            int index = ByteArrayAccess.read16(code, pc + 1);
+            return index < supplied ? args[index] : null;
+        }
+        return load == OpcodeCodes.PUSH_I32 ? JSNumber.of(ByteArrayAccess.read32(code, pc + 1)) : literal(load);
+    }
+
     /** IsStrictlyEqual, answering two numbers and the same value without a call. */
     private static boolean strictEquals(JSStackValue left, JSStackValue right) {
         JSNumber a = asNumber(left);
@@ -775,6 +904,215 @@ final class Interpreter {
             default :
                 return -1;
         }
+    }
+
+    /** Compare a supplied parameter with an integer literal or another parameter, then follow IF_TRUE or IF_FALSE. */
+    private static JSValue tryConditionalReturn(VirtualMachine vm, JSBytecodeFunction function, byte[] code,
+            JSValue[] args, int supplied) {
+        int pc = OpcodeCodes.SIZE_U16;
+        // Allow for the longer of the two second operands, the comparison and the whole branch.
+        if (code.length < pc + OpcodeCodes.SIZE_I32 + 1 + OpcodeCodes.SIZE_I32 || code[0] != OpcodeCodes.GET_LOC) {
+            return null;
+        }
+        int left = ByteArrayAccess.read16(code, 1);
+        if (left >= supplied || !(args[left] instanceof JSNumber number)) {
+            return null;
+        }
+        double right;
+        if (code[pc] == OpcodeCodes.PUSH_I32) {
+            right = ByteArrayAccess.read32(code, pc + 1);
+            pc += OpcodeCodes.SIZE_I32;
+        } else if (code[pc] == OpcodeCodes.GET_LOC) {
+            int index = ByteArrayAccess.read16(code, pc + 1);
+            if (index >= supplied || !(args[index] instanceof JSNumber operand)) {
+                return null;
+            }
+            right = operand.value();
+            pc += OpcodeCodes.SIZE_U16;
+        } else {
+            return null;
+        }
+        int comparison = code[pc++] & 0xFF;
+        int branch = code[pc];
+        if (comparison < OpcodeCodes.LT || comparison > OpcodeCodes.GTE
+                || (branch != OpcodeCodes.IF_FALSE && branch != OpcodeCodes.IF_TRUE)) {
+            return null;
+        }
+        pc = compare(comparison, number.value(), right) == (branch == OpcodeCodes.IF_TRUE)
+                ? jumpTarget(code, pc)
+                : pc + OpcodeCodes.SIZE_I32;
+        JSValue result = simpleReturn(code, pc, args, supplied);
+        if (result != null || supplied != 1 || code[OpcodeCodes.SIZE_U16] != OpcodeCodes.PUSH_I32) {
+            return result;
+        }
+        return tryRecursiveExpression(vm, function, code, number, right, pc);
+    }
+
+    /**
+     * Try an ordinary directly callable method without constructing a frame. Leave depth errors, interrupt polls and
+     * special receiver bindings to the normal activation. A null result requests that activation.
+     */
+    static JSValue tryFieldMethod(StackFrame caller, JSBytecodeFunction function, JSObject receiver,
+            int firstArgument) {
+        byte[] code = function.getBytecode().getInstructions();
+        if (code.length < 2 || code.length > MAX_FIELD_METHOD_BYTES || code[0] != OpcodeCodes.PUSH_THIS
+                || code[1] != OpcodeCodes.GET_FIELD) {
+            return null;
+        }
+        VirtualMachine vm = caller.virtualMachine;
+        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
+        if (vm.interruptCounter <= charge || caller.getFrameDepth() >= vm.context.getMaxCallDepth()
+                || function.isArrow() || function.isDerivedConstructor() || function.getCapturedDerivedThisRef() != null
+                || function.getSelfLocalIndex() >= 0 || vm.context.hasPendingException()) {
+            return null;
+        }
+        JSValue result = fieldExpression(caller, function, receiver, firstArgument);
+        if (result != null) {
+            vm.interruptCounter -= charge;
+            vm.lastConstructorThisArg = receiver;
+        }
+        return result;
+    }
+
+    /**
+     * Evaluate the selected arm of a numeric conditional. Stack: at most one running result and one operand. A self
+     * call can use the argument and an integer literal as its own argument expression. No operation here can invoke
+     * user code. A miss anywhere can therefore restart the outermost call.
+     */
+    private static JSNumber tryNumericExpression(VirtualMachine vm, JSBytecodeFunction function, byte[] code,
+            JSNumber argument, int pc, int depth, int space) {
+        JSNumber result = null;
+        while (pc >= 0 && pc < code.length) {
+            int op = code[pc] & 0xFF;
+            if (op == OpcodeCodes.RETURN) {
+                return result;
+            }
+            if (op == OpcodeCodes.GOTO && pc <= code.length - OpcodeCodes.SIZE_I32) {
+                int target = jumpTarget(code, pc);
+                return target > pc && target < code.length && code[target] == OpcodeCodes.RETURN ? result : null;
+            }
+            JSNumber operand;
+            if (op == OpcodeCodes.GET_LOC && pc <= code.length - OpcodeCodes.SIZE_U16
+                    && ByteArrayAccess.read16(code, pc + 1) == 0) {
+                operand = argument;
+                pc += OpcodeCodes.SIZE_U16;
+            } else if (op == OpcodeCodes.PUSH_I32 && pc <= code.length - OpcodeCodes.SIZE_I32) {
+                operand = JSNumber.of(ByteArrayAccess.read32(code, pc + 1));
+                pc += OpcodeCodes.SIZE_I32;
+            } else if (op == OpcodeCodes.GET_VAR_REF_CHECK || op == OpcodeCodes.GET_VAR_REF) {
+                // func, undefined, parameter, literal, binary operator, CALL 1
+                int available = result == null ? space : space - 1;
+                if (depth <= 1 || available < 4) {
+                    return null;
+                }
+                operand = trySelfCall(vm, function, code, argument, pc, depth - 1, available);
+                if (operand == null) {
+                    return null;
+                }
+                pc += SELF_CALL_BYTES;
+            } else {
+                return null;
+            }
+            if (result == null) {
+                result = operand;
+            } else if (pc < code.length) {
+                result = binaryNumber(code[pc++] & 0xFF, result.value(), operand.value());
+                if (result == null) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Try only short functions near the comparison boundary. A long recurrence would otherwise replay the same prefix
+     * before falling back at every level. The distance test favors unit steps and is only a cost heuristic. Each nested
+     * call spends its own interrupt charge. On a miss the real calls spend those charges instead.
+     */
+    private static JSNumber tryRecursiveExpression(VirtualMachine vm, JSBytecodeFunction function, byte[] code,
+            JSNumber argument, double limit, int pc) {
+        if (code.length > MAX_RECURSIVE_BYTES || !Double.isFinite(argument.value())
+                || Math.abs(argument.value() - limit) > MAX_RECURSIVE_DEPTH || vm.currentFrame == null
+                || !function.isDirectlyCallable(vm.context) || function.isArrow()) {
+            return null;
+        }
+        int depth = Math.min(MAX_RECURSIVE_DEPTH, vm.context.getMaxCallDepth() - vm.currentFrame.getFrameDepth());
+        int budget = vm.interruptCounter;
+        CallStack stack = vm.valueStack;
+        JSNumber result = tryNumericExpression(vm, function, code, argument, pc, depth,
+                stack.stack.length - stack.stackTop);
+        if (result == null) {
+            vm.interruptCounter = budget;
+        }
+        return result;
+    }
+
+    /**
+     * A recursive call can return a parameter, a literal or a short numeric expression without a frame. Leave coercion,
+     * parameter binding, depth errors, stack growth and interrupt polls to the normal activation.
+     *
+     * @return the result or null to run the call normally, with the interrupt budget untouched
+     */
+    static JSValue tryRecursiveReturn(VirtualMachine vm, JSBytecodeFunction function, JSValue[] args, int count) {
+        Bytecode bytecode = function.getBytecode();
+        byte[] code = bytecode.getInstructions();
+        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
+        CallStack stack = vm.valueStack;
+        // An ordinary function may run under a suspended or async caller. Only the callee's kind matters here.
+        if (vm.interruptCounter <= charge || stack.stackTop > stack.stack.length - 2 || function.isGenerator()
+                || function.isAsync() || function.getSelfLocalIndex() >= 0 || count <= 0 || count > args.length) {
+            return null;
+        }
+        // Extra arguments cannot initialize body locals.
+        int supplied = Math.min(count,
+                Math.min(StackFrame.positionalParameterCount(function), bytecode.getLocalCount()));
+        JSValue result = tryConditionalReturn(vm, function, code, args, supplied);
+        if (result != null) {
+            // The comparison would have overwritten both popped call operands, including the receiver.
+            stack.stack[stack.stackTop] = null;
+            stack.stack[stack.stackTop + 1] = null;
+            vm.interruptCounter -= charge;
+        }
+        return result;
+    }
+
+    /**
+     * Follow a captured binding only while it still denotes this function. The outer call already validated the leading
+     * GET_LOC 0, PUSH_I32, comparison and conditional jump. Reserve its interrupt charge too.
+     */
+    private static JSNumber trySelfCall(VirtualMachine vm, JSBytecodeFunction function, byte[] code, JSNumber argument,
+            int pc, int depth, int space) {
+        int param = pc + OpcodeCodes.SIZE_U16 + 1;
+        int literal = param + OpcodeCodes.SIZE_U16;
+        int call = literal + OpcodeCodes.SIZE_I32 + 1;
+        if (pc > code.length - SELF_CALL_BYTES || code[param - 1] != OpcodeCodes.UNDEFINED
+                || code[param] != OpcodeCodes.GET_LOC || ByteArrayAccess.read16(code, param + 1) != 0
+                || code[literal] != OpcodeCodes.PUSH_I32 || code[call] != OpcodeCodes.CALL
+                || ByteArrayAccess.read16(code, call + 1) != 1) {
+            return null;
+        }
+        VarRef[] refs = function.getVarRefs();
+        int index = ByteArrayAccess.read16(code, pc + 1);
+        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
+        if (refs == null || index >= refs.length || refs[index] == null || refs[index].get() != function
+                || vm.interruptCounter <= 2 * charge) {
+            return null;
+        }
+        JSNumber next = binaryNumber(code[call - 1] & 0xFF, argument.value(),
+                ByteArrayAccess.read32(code, literal + 1));
+        if (next == null) {
+            return null;
+        }
+        vm.interruptCounter -= charge;
+        int comparison = OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_I32;
+        int branch = comparison + 1;
+        boolean test = compare(code[comparison] & 0xFF, next.value(),
+                ByteArrayAccess.read32(code, OpcodeCodes.SIZE_U16 + 1));
+        int target = test == (code[branch] == OpcodeCodes.IF_TRUE)
+                ? jumpTarget(code, branch)
+                : branch + OpcodeCodes.SIZE_I32;
+        return tryNumericExpression(vm, function, code, next, target, depth, space);
     }
 
     /**

@@ -44,6 +44,7 @@ public final class JSGeneratorState {
     // VirtualMachine.createExecutionContext restores from.
     private boolean isCompleted;
     private YieldResult lastYieldResult;
+    private JSValue lastYieldValue;
     private ResumeKind pendingResumeKind;
     private JSValue pendingResumeValue;
     private final List<ResumeRecord> resumeRecords;
@@ -94,8 +95,20 @@ public final class JSGeneratorState {
         return function;
     }
 
+    /** Materialize the record for an ordinary yield only if a caller requests it. */
     public YieldResult getLastYieldResult() {
+        if (lastYieldValue != null) {
+            lastYieldResult = new YieldResult(YieldResult.Type.YIELD, lastYieldValue);
+            lastYieldValue = null;
+        }
         return lastYieldResult;
+    }
+
+    public YieldResult.Type getLastYieldType() {
+        if (lastYieldValue != null) {
+            return YieldResult.Type.YIELD;
+        }
+        return lastYieldResult == null ? null : lastYieldResult.type();
     }
 
     public List<ResumeRecord> getResumeRecords() {
@@ -172,12 +185,18 @@ public final class JSGeneratorState {
             pendingResumeKind = null;
             pendingResumeValue = null;
             awaitSuspended = false;
-            lastYieldResult = null;
+            setLastYieldResult(null);
         }
     }
 
     public void setLastYieldResult(YieldResult lastYieldResult) {
         this.lastYieldResult = lastYieldResult;
+        lastYieldValue = null;
+    }
+
+    public void setLastYieldValue(JSValue value) {
+        lastYieldResult = null;
+        lastYieldValue = value;
     }
 
     public void setPendingResumeRecord(ResumeKind kind, JSValue value) {

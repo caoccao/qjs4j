@@ -140,6 +140,41 @@ public class InterpreterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNestedCatchExits() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  for (let i = 0; i < 6; ++i) {
+                    try {
+                      try {
+                        if (i & 1) throw i;
+                        log.push('ok' + i);
+                      } catch (e) {
+                        log.push('inner' + e);
+                      }
+                      if (i === 2 || i === 3) throw i;
+                    } catch (e) {
+                      log.push('outer' + e);
+                    } finally {
+                      log.push('finally' + i);
+                    }
+                  }
+                  return log.join();
+                })()""", """
+                (() => {
+                  function* values() {
+                    try {
+                      try { yield 'open'; } catch (e) { yield 'caught'; }
+                    } finally {
+                      yield 'closed';
+                    }
+                  }
+                  const it = values();
+                  return [it.next().value, it.return('done').value, it.next().value].join();
+                })()""");
+    }
+
+    @Test
     public void testOperandStackGrowsWhenAPushFindsItFull() {
         // Each level keeps operands on the stack across the recursive call, so the stack outgrows its first
         // allocation in the middle of a push.
@@ -167,5 +202,45 @@ public class InterpreterTest extends BaseJavetTest {
                     })()""");
             assertThat(value.toJavaObject()).isEqualTo("RangeError");
         }
+    }
+
+    @Test
+    public void testProtectedNumericExpressions() {
+        assertStringWithJavet("""
+                (() => {
+                  function update(x, y) {
+                    try {
+                      x = ((x + y) * 3) | 0;
+                    } catch (e) {
+                      return e.name;
+                    }
+                    return x;
+                  }
+                  let calls = 0;
+                  const value = { valueOf() { ++calls; throw new RangeError(); } };
+                  const results = [1, 2147483647, -2147483648, 1.5, Infinity, NaN, '3', 4n, value, 2]
+                    .map(y => update(6, y));
+                  return results.join() + ' ' + calls;
+                })()""", """
+                (() => {
+                  let x = 1;
+                  try {
+                    x = x + 3;
+                    throw x;
+                  } catch (e) {
+                    x += e;
+                  } finally {
+                    x *= 2;
+                  }
+                  return String(x);
+                })()""", """
+                (() => {
+                  const log = [];
+                  let x = 3;
+                  try { x = x + y; } catch (e) { log.push(e.name); }
+                  try { y = x * 2; } catch (e) { log.push(e.name); }
+                  let y = 4;
+                  return [x, y, ...log].join();
+                })()""");
     }
 }

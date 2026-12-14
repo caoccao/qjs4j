@@ -408,7 +408,7 @@ public enum Opcode {
     /** return from async function, resolve promise */
     RETURN_ASYNC(47, 1, 1, 0, OpcodeHandler::handleReturnAsync),
     /** return undefined from function */
-    RETURN_UNDEF(41, 1, 0, 0, OpcodeHandler::handleReturnUndef),
+    RETURN_UNDEF(OpcodeCodes.RETURN_UNDEF, 1, 0, 0, OpcodeHandler::handleReturnUndef),
     /** x a b -> a b x */
     ROT3L(29, 1, 3, 3, (op, ctx) -> StackOpcodes.rotateLeft(ctx, 3)),
     /** a b x -> x a b */

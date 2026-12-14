@@ -94,7 +94,7 @@ final class ArrowFunctionExpressionCompiler {
             }
 
             try {
-                FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block, arrowExpr.isAsync());
+                FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block);
             } finally {
                 if (enteredBodyScope) {
                     functionContext.varDeclarationScopeOverride = savedVarDeclarationScopeOverride;
@@ -103,7 +103,7 @@ final class ArrowFunctionExpressionCompiler {
         } else if (arrowExpr.getBody() instanceof Expression expr) {
             // Expression body - implicitly returns the expression value
             functionContext.compileExpression(expr);
-            FunctionBodyCompiler.ARROW.emitReturn(functionContext, arrowExpr.isAsync());
+            functionContext.emitter.emitOpcode(arrowExpr.isAsync() ? Opcode.RETURN_ASYNC : Opcode.RETURN);
         }
 
         Bytecode functionBytecode = functionContext.finishFunctionScope();

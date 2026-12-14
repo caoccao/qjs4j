@@ -41,6 +41,9 @@ public final class IteratorPrototype {
         if (arrayLike == null) {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
+        if (kind == ArrayIteration.VALUES && arrayLike instanceof JSArray array) {
+            return JSIterator.arrayIterator(context, array);
+        }
         long[] index = {0};
         return new JSIterator(context, () -> {
             if (arrayLike instanceof JSTypedArray typed && typed.isOutOfBounds()) {
@@ -55,11 +58,11 @@ public final class IteratorPrototype {
                 return JSIterator.IteratorResult.of(context, JSNumber.of(index[0]++));
             }
             if (kind == ArrayIteration.VALUES) {
-                return JSIterator.IteratorResult.of(context, getArrayLikeValue(context, arrayLike, index[0]++));
+                return JSIterator.IteratorResult.of(context, JSIteratorHelper.getArrayLikeValue(arrayLike, index[0]++));
             }
             JSArray pair = context.createJSArray();
             pair.push(JSNumber.of(index[0]));
-            pair.push(getArrayLikeValue(context, arrayLike, index[0]));
+            pair.push(JSIteratorHelper.getArrayLikeValue(arrayLike, index[0]));
             index[0]++;
             return JSIterator.IteratorResult.of(context, pair);
         }, "Array Iterator", false);
@@ -303,18 +306,6 @@ public final class IteratorPrototype {
             return array.getLength();
         }
         return JSTypeConversions.toLength(context, arrayLike.get(JSPropertyKey.LENGTH));
-    }
-
-    private static JSValue getArrayLikeValue(JSContext context, JSObject arrayLike, long index) {
-        // A plain element in dense storage reads the same as [[Get]] without building a key; a hole, an accessor or
-        // an element kept in the shape takes the ordinary path.
-        if (arrayLike instanceof JSArray array && index <= Integer.MAX_VALUE) {
-            JSValue element = array.getDenseElement((int) index);
-            if (element != null) {
-                return element;
-            }
-        }
-        return arrayLike.get(JSPropertyKey.fromIndexString(index));
     }
 
     /**

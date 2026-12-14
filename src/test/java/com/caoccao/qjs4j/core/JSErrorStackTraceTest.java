@@ -238,6 +238,32 @@ public class JSErrorStackTraceTest extends BaseJavetTest {
     }
 
     @Test
+    public void testRepeatedCaptureAtTheSameSite() throws JavetException {
+        assertStackWithJavet("""
+                function capture(message) { return new Error(message); }
+                const errors = [];
+                for (let i = 0; i < 5; i++) {
+                  if (i === 2) Object.defineProperty(capture, 'name', { value: 'renamed' });
+                  Error.stackTraceLimit = i === 3 ? 1 : 2;
+                  const error = capture(String(i));
+                  if (i === 0) error.stack = 'overridden';
+                  errors.push(error.stack);
+                }
+                errors.join('|')""", """
+                function capture() { return new Error('test'); }
+                function a() { return capture(); }
+                function b() { return capture(); }
+                const errors = [a(), b(), capture(), capture()];
+                errors.map(e => e.stack).join('|')""", """
+                function capture(skip) {
+                  const target = {};
+                  Error.captureStackTrace(target, skip);
+                  return target.stack;
+                }
+                [capture(), capture(capture), capture(function absent() {})].join('|')""");
+    }
+
+    @Test
     public void testRuntimeErrorsReportTheFailingPosition() throws JavetException {
         assertStackWithJavet("try { undefined.foo } catch (e) { e.stack }", "try { null[0] } catch (e) { e.stack }",
                 "try { null [ 0 ] } catch (e) { e.stack }", "var o = {}; try { o.a.b } catch (e) { e.stack }", """

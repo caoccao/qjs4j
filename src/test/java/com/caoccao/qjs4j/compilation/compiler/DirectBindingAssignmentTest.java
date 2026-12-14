@@ -66,6 +66,55 @@ public class DirectBindingAssignmentTest extends BaseJavetTest {
     }
 
     @Test
+    public void testGlobalAssignmentBytecode() {
+        JSBytecodeFunction discarded = (JSBytecodeFunction) context.eval("""
+                (function (n) {
+                  for (counter = 0; counter < n; counter += 1) {
+                    total = total + counter, last = counter;
+                  }
+                  return total;
+                })""");
+        Bytecode bytecode = discarded.getBytecode();
+        assertThat(containsOpcode(bytecode, Opcode.MAKE_VAR_REF)).isTrue();
+        assertThat(containsOpcode(bytecode, Opcode.GET_REF_VALUE)).isTrue();
+        assertThat(containsOpcode(bytecode, Opcode.PUT_REF_VALUE)).isTrue();
+        assertThat(containsOpcode(bytecode, Opcode.INSERT3)).isFalse();
+        assertThat(containsOpcode(bytecode, Opcode.DROP)).isFalse();
+
+        JSBytecodeFunction returned = (JSBytecodeFunction) context.eval("(function (n) { return total += n; })");
+        assertThat(containsOpcode(returned.getBytecode(), Opcode.INSERT3)).isTrue();
+    }
+
+    @Test
+    public void testGlobalAssignmentResults() {
+        assertStringWithJavet("""
+                (function () {
+                  const log = [];
+                  Object.defineProperty(globalThis, 'tracked', {
+                    configurable: true,
+                    get() { log.push('get'); return 3; },
+                    set(v) { log.push('set ' + v); }
+                  });
+                  try {
+                    tracked = 1;
+                    tracked += (log.push('rhs'), 2);
+                    log.push(tracked = 7);
+                    log.push(tracked += 8);
+                    return log.join();
+                  } finally {
+                    delete globalThis.tracked;
+                  }
+                })()""", """
+                var counter, total, last;
+                (function () {
+                  for (counter = total = 0; counter < 4; counter += 1) {
+                    total = total + counter, last = counter;
+                  }
+                  return [counter, total, last, eval('total += 2')].join();
+                })()""");
+    }
+
+    @Test
     public void testNamingWithAndEscapedEval() {
         assertStringWithJavet("""
                 (function () {

@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.vm.YieldResult;
 
@@ -77,36 +79,26 @@ public final class JSGenerator extends JSObject {
         return state;
     }
 
+    private boolean isDelegating() {
+        return generatorState != null && generatorState.getLastYieldType() == YieldResult.Type.YIELD_STAR;
+    }
+
     /**
      * Generator.prototype.next(value) Based on QuickJS js_generator_next with GEN_MAGIC_NEXT.
      */
     public JSObject next(JSValue value) {
-        if (state == State.EXECUTING) {
-            context.throwTypeError("cannot invoke a running generator");
-            return context.createIteratorResult(JSUndefined.INSTANCE, true);
-        }
-
-        if (state == State.COMPLETED) {
-            return context.createIteratorResult(JSUndefined.INSTANCE, true);
-        }
-
-        state = State.EXECUTING;
-
-        if (generatorState != null) {
-            return nextBytecode(value);
-        } else {
-            return nextIterator();
-        }
+        JSValue result = resumeNext(value);
+        return state == State.SUSPENDED_YIELD ? suspendedResult(result) : context.createIteratorResult(result, true);
     }
 
-    private JSObject nextBytecode(JSValue value) {
+    private JSValue nextBytecode(JSValue value) {
         if (generatorState.isCompleted()) {
             state = State.COMPLETED;
-            return context.createIteratorResult(JSUndefined.INSTANCE, true);
+            return JSUndefined.INSTANCE;
         }
 
-        // The first next resumes after INITIAL_YIELD, and every later one its saved frame, with this value. A generator
-        // has a saved frame from INITIAL_YIELD on, so next() keeps no replay record: one per call would only grow.
+        // A generator resumes its saved frame from INITIAL_YIELD on. Only the next input is needed, never a
+        // growing history of inputs to replay.
         if (generatorState.hasSuspendedExecutionState() && !generatorState.hasPendingResumeRecord()) {
             generatorState.setPendingResumeRecord(JSGeneratorState.ResumeKind.NEXT, value);
         }
@@ -115,13 +107,14 @@ public final class JSGenerator extends JSObject {
             JSValue yieldValue = context.getVirtualMachine().executeGenerator(generatorState);
             if (generatorState.isAwaitSuspended()) {
                 state = State.SUSPENDED_YIELD;
-                return context.createIteratorResult(JSUndefined.INSTANCE, false);
+                return JSUndefined.INSTANCE;
             }
             if (generatorState.isCompleted()) {
                 state = State.COMPLETED;
-                return context.createIteratorResult(yieldValue, true);
+                return yieldValue;
             }
-            return suspendedResult(yieldValue);
+            state = State.SUSPENDED_YIELD;
+            return yieldValue;
         } catch (RuntimeException e) {
             state = State.COMPLETED;
             generatorState.setCompleted(true);
@@ -130,10 +123,10 @@ public final class JSGenerator extends JSObject {
         }
     }
 
-    private JSObject nextIterator() {
+    private JSValue nextIterator() {
         if (done) {
             state = State.COMPLETED;
-            return context.createIteratorResult(returnValue, true);
+            return returnValue;
         }
 
         JSIterator.IteratorResult result = iteratorFunction.next();
@@ -142,11 +135,10 @@ public final class JSGenerator extends JSObject {
             done = true;
             state = State.COMPLETED;
             returnValue = result.value;
-            return context.createIteratorResult(result.value, true);
         } else {
             state = State.SUSPENDED_YIELD;
-            return context.createIteratorResult(result.value, false);
         }
+        return result.value == null ? JSUndefined.INSTANCE : result.value;
     }
 
     private void recordExecutionError(RuntimeException e) {
@@ -185,6 +177,7 @@ public final class JSGenerator extends JSObject {
             if (generatorState.isCompleted()) {
                 return completeReturnWithoutResume(result);
             }
+            state = State.SUSPENDED_YIELD;
             return suspendedResult(result);
         } catch (RuntimeException e) {
             state = State.COMPLETED;
@@ -201,6 +194,25 @@ public final class JSGenerator extends JSObject {
         }
     }
 
+    private JSValue resumeNext(JSValue value) {
+        if (state == State.EXECUTING) {
+            context.throwTypeError("cannot invoke a running generator");
+            return JSUndefined.INSTANCE;
+        }
+
+        if (state == State.COMPLETED) {
+            return JSUndefined.INSTANCE;
+        }
+
+        state = State.EXECUTING;
+
+        if (generatorState != null) {
+            return nextBytecode(value);
+        } else {
+            return nextIterator();
+        }
+    }
+
     /**
      * Generator.prototype.return(value) Based on QuickJS js_generator_next with GEN_MAGIC_RETURN.
      */
@@ -208,10 +220,25 @@ public final class JSGenerator extends JSObject {
         return resumeAbrupt(JSGeneratorState.ResumeKind.RETURN, value == null ? JSUndefined.INSTANCE : value);
     }
 
+    /**
+     * Step the intrinsic next for a synchronous iterator consumer. As in QuickJS JS_IteratorNext, only yield* can
+     * return an observable result object. Its done and value properties must be read after resuming the generator.
+     *
+     * @return the yielded value, or {@link JSIteratorHelper#ITERATOR_DONE} on completion or a pending exception
+     */
+    public JSStackValue step() {
+        JSValue value = resumeNext(JSUndefined.INSTANCE);
+        if (state != State.SUSPENDED_YIELD || context.hasPendingException()) {
+            return JSIteratorHelper.ITERATOR_DONE;
+        }
+        if (value instanceof JSObject result && isDelegating()) {
+            return JSIteratorHelper.stepValue(context, result);
+        }
+        return value;
+    }
+
     private JSObject suspendedResult(JSValue value) {
-        state = State.SUSPENDED_YIELD;
-        YieldResult yield = generatorState.getLastYieldResult();
-        if (yield != null && yield.isYieldStar() && value instanceof JSObject iteratorResult) {
+        if (value instanceof JSObject iteratorResult && isDelegating()) {
             return iteratorResult;
         }
         return context.createIteratorResult(value, false);

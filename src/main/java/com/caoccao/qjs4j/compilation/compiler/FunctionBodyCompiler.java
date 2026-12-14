@@ -26,17 +26,11 @@ import java.util.Set;
 
 /** Bytecode for block-bodied functions, including hoisting and completion. */
 enum FunctionBodyCompiler {
-    ARROW("#arrow_return_"),
-    METHOD("#method_return_"),
-    ORDINARY("#function_return_");
+    ARROW,
+    METHOD,
+    ORDINARY;
 
-    private final String returnLocalPrefix;
-
-    FunctionBodyCompiler(String returnLocalPrefix) {
-        this.returnLocalPrefix = returnLocalPrefix;
-    }
-
-    void compile(CompilerContext context, FunctionNode function, BlockStatement block, boolean async) {
+    void compile(CompilerContext context, FunctionNode function, BlockStatement block) {
         List<Statement> statements = block.getBody();
         // V8 gives the body's vars a scope of their own for any non-simple parameter list, which only an eval in the
         // body can tell from a single scope when the parameters contain no expression.
@@ -74,8 +68,9 @@ enum FunctionBodyCompiler {
                 context.emitter.emitOpcode(Opcode.NIP_CATCH);
                 context.emitter.emitOpcode(Opcode.DROP);
             }
-            context.emitter.emitOpcode(Opcode.UNDEFINED);
-            emitReturn(context, async);
+            // Fallthrough has no value to preserve while the body's resources are disposed.
+            UsingScopeCompiler.emitCurrentScopeUsingDisposal(context);
+            ReturnStatementCompiler.emitReturnUndefined(context);
         }
         if (usingCatch >= 0) {
             int end = context.emitter.emitJump(Opcode.GOTO);
@@ -89,15 +84,6 @@ enum FunctionBodyCompiler {
             context.varDeclarationScopeOverride = savedVarDeclarationScopeOverride;
             context.scopeManager.exitScope();
         }
-    }
-
-    void emitReturn(CompilerContext context, boolean async) {
-        int result = context.scopeManager.currentScope()
-                .declareLocal(returnLocalPrefix + context.emitter.currentOffset());
-        context.emitter.emitPutLocal(result);
-        UsingScopeCompiler.emitCurrentScopeUsingDisposal(context);
-        context.emitter.emitGetLocal(result);
-        context.emitter.emitOpcode(async ? Opcode.RETURN_ASYNC : Opcode.RETURN);
     }
 
     /**

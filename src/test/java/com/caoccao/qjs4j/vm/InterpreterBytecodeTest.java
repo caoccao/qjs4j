@@ -80,6 +80,27 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     }
 
     @Test
+    public void testCatchAtStackCapacityKeepsCompletion() {
+        CallStack stack = context.getVirtualMachine().valueStack;
+        int capacity = stack.stack.length;
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        for (int i = 0; i < capacity; i++) {
+            emitter.emitIntOperand(Opcode.PUSH_I32, i);
+        }
+        int handler = emitter.emitJump(Opcode.CATCH);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 42);
+        emitter.emitOpcode(Opcode.NIP_CATCH);
+        int exit = emitter.emitJump(Opcode.GOTO);
+        emitter.patchJump(handler, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.RETURN_UNDEF);
+        emitter.patchJump(exit, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.RETURN);
+        assertNumberValue(execute(emitter, 0), 42);
+        assertThat(stack.stack.length).isGreaterThan(capacity);
+        assertThat(stack.getStackTop()).isZero();
+    }
+
+    @Test
     public void testClosedLocalReadThroughAClosureVariableIndex() {
         // An index past the frame's own closure variables reads the value the local had when CLOSE_LOC closed it.
         BytecodeEmitter emitter = new BytecodeEmitter();

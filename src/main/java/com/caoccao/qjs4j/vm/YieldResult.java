@@ -20,11 +20,11 @@ import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSValue;
 
 /**
- * Special return value to indicate generator yield. Based on QuickJS FUNC_RET_YIELD constants.
- * <p>
- * When the VM encounters a yield opcode, it returns this special value instead of a regular JSValue. The generator
- * execution logic can then detect this and suspend execution properly.
+ * Identifies a suspension, like the QuickJS FUNC_RET_* constants. The activation returns the value directly, so
+ * ordinary yields can share a marker. A synchronous yield* also records the iterator to resume.
  *
+ * @param type
+ *            The kind of suspension
  * @param value
  *            The yielded value
  * @param delegateIterator

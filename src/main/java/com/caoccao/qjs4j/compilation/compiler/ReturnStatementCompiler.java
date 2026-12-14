@@ -28,6 +28,12 @@ final class ReturnStatementCompiler {
     }
 
     static void compile(CompilerContext compilerContext, ReturnStatement retStmt) {
+        if (retStmt.getArgument() == null) {
+            // A bare return leaves the same boundaries as a value return, with no value to save.
+            UnwindCompiler.emitUnwind(compilerContext, 0, null);
+            emitReturnUndefined(compilerContext);
+            return;
+        }
         // Tail call optimization: when the return argument has a call in tail position in strict mode, emit TAIL_CALL
         // instead of CALL + RETURN (ES2015 14.6.1 HasCallInTailPosition). Nothing may be left to run after the call:
         // no finally block, try handler, iterator to close, resource to dispose, or async completion.
@@ -50,19 +56,10 @@ final class ReturnStatementCompiler {
         // For non-direct-call expressions with tail calls in sub-positions
         // (e.g., return a ?? f(), return 0, f(), return a ? f() : g()),
         // set emitTailCalls and fall through to emit RETURN for non-tail paths.
-        boolean enableTco = tailCallsAllowed && retStmt.getArgument() != null
-                && retStmt.getArgument().hasTailCallInTailPosition();
-
-        if (retStmt.getArgument() != null) {
-            if (enableTco) {
-                compilerContext.emitTailCalls = true;
-            }
-            compilerContext.compileExpression(retStmt.getArgument());
-            compilerContext.emitTailCalls = false;
-        } else {
-            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-        }
-        emitReturnOfValue(compilerContext, retStmt.getArgument() != null);
+        compilerContext.emitTailCalls = tailCallsAllowed && retStmt.getArgument().hasTailCallInTailPosition();
+        compilerContext.compileExpression(retStmt.getArgument());
+        compilerContext.emitTailCalls = false;
+        emitReturnOfValue(compilerContext, true);
     }
 
     /**
@@ -94,5 +91,15 @@ final class ReturnStatementCompiler {
 
         compilerContext.emitter.emitGetLocal(returnValueIndex);
         compilerContext.emitter.emitOpcode(returnOpcode);
+    }
+
+    /** Complete a fallthrough or a bare return after cleanup. Async completion consumes a stack value. */
+    static void emitReturnUndefined(CompilerContext compilerContext) {
+        if (compilerContext.isInAsyncFunction) {
+            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
+            compilerContext.emitter.emitOpcode(Opcode.RETURN_ASYNC);
+        } else {
+            compilerContext.emitter.emitOpcode(Opcode.RETURN_UNDEF);
+        }
     }
 }

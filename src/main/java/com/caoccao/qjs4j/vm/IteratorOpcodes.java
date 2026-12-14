@@ -25,6 +25,7 @@ import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 /** Iterator records, spread and for-of loops. */
 final class IteratorOpcodes {
@@ -35,7 +36,7 @@ final class IteratorOpcodes {
      * flag belongs to the record: a VM-wide weak set of exhausted iterator objects would cost a {@code WeakHashMap}
      * probe per step and share one flag between every record of the same iterator object.
      */
-    static final JSInternalValue ITERATOR_DONE = new JSInternalValue("iterator done");
+    static final JSInternalValue ITERATOR_DONE = JSIteratorHelper.ITERATOR_DONE;
 
     private IteratorOpcodes() {
     }
@@ -79,18 +80,6 @@ final class IteratorOpcodes {
             return null;
         }
         return JSNumber.of(position);
-    }
-
-    private static boolean captureForOfStepException(StackFrame frame, JSStackValue[] preservedMarkers,
-            int preservedMarkerCount, int depth, int nextPc) {
-        VirtualMachine vm = frame.virtualMachine;
-        if (!vm.context.hasPendingException()) {
-            return false;
-        }
-        restoreForOfStateWithoutIteratorCloseMarker(frame, preservedMarkers, preservedMarkerCount, depth);
-        vm.pendingException = vm.context.takePendingException();
-        frame.finishStackOpcode(nextPc);
-        return true;
     }
 
     private static int findIteratorCloseMarker(JSStackValue[] stack, int top, int base) {
@@ -167,137 +156,45 @@ final class IteratorOpcodes {
         frame.finishStackOpcode(op);
     }
 
+    /**
+     * Stack: iterator next close [operands] -> iterator next close [operands] value done. As in QuickJS js_for_of_next,
+     * leave the record and operands in place. A nested step can run arbitrary JavaScript, including another
+     * destructuring pattern that needs its own operands.
+     */
     static void handleForOfNext(Opcode op, StackFrame frame) {
-        int pc = frame.pc;
-        int nextPc = pc + op.getSize();
-        VirtualMachine vm = frame.virtualMachine;
-        int depth = frame.bytecode.readU8(pc + 1);
-        CallStack operandStack = frame.beginStackOpcode();
-        // Stack layout: ... iter next catch_offset [depth values] (bottom to top)
-        // The depth parameter tells us how many values are between catch_offset and top
-        // Following QuickJS: offset = -3 - depth
-
-        // Pop depth values temporarily
-        if (vm.forOfTempValues.length < depth) {
-            vm.forOfTempValues = new JSValue[Math.max(depth, vm.forOfTempValues.length * 2)];
-        }
-        for (int i = 0; i < depth; i++) {
-            vm.forOfTempValues[i] = operandStack.pop();
-        }
-        int markerIndex = findIteratorCloseMarker(operandStack.stack, operandStack.stackTop, frame.frameStackBase);
-        if (markerIndex < 2) {
-            frame.setErrorAsPending(vm.context.throwError("Invalid iterator state in FOR_OF_NEXT"));
+        int depth = frame.operandU8();
+        CallStack stack = frame.beginStackOpcode();
+        int marker = findIteratorCloseMarker(stack.stack, frame.sp - depth, frame.frameStackBase);
+        if (marker < frame.frameStackBase + 2) {
+            frame.setErrorAsPending(frame.virtualMachine.context.throwError("Invalid iterator state in FOR_OF_NEXT"));
             return;
         }
 
-        int preservedMarkerCount = operandStack.stackTop - markerIndex - 1;
-        JSStackValue[] preservedMarkers = preservedMarkerCount > 0 ? new JSStackValue[preservedMarkerCount] : null;
-        for (int markerOffset = 0; markerOffset < preservedMarkerCount; markerOffset++) {
-            preservedMarkers[markerOffset] = operandStack.popStackValue();
-        }
-
-        JSStackValue catchOffset = operandStack.popStackValue();
-
-        int stackTop = operandStack.stackTop;
-        if (stackTop < 2) {
-            frame.setErrorAsPending(vm.context.throwError("Invalid iterator stack depth in FOR_OF_NEXT"));
-            return;
-        }
-        JSStackValue nextMethodStackValue = operandStack.stack[stackTop - 1];
-        JSStackValue iteratorStackValue = operandStack.stack[stackTop - 2];
-        JSValue nextMethod = nextMethodStackValue instanceof JSValue jsValue ? jsValue : null;
-        JSValue iterator = iteratorStackValue instanceof JSValue jsValue ? jsValue : null;
-
-        boolean done = false;
-        JSValue value = JSUndefined.INSTANCE;
-        boolean iteratorAlreadyDone = nextMethodStackValue == ITERATOR_DONE;
-
-        if (!iteratorAlreadyDone && iterator instanceof JSIterator engineIterator
-                && vm.context.isIteratorNextIntrinsicFor(nextMethod, engineIterator)) {
-            // The engine's own Array, Map, Set or String iterator with the intrinsic next of its own kind: step it in
-            // Java, without building the {value, done} object that next() would return and reading both back.
-            JSIterator.IteratorResult step = engineIterator.step();
-            if (captureForOfStepException(frame, preservedMarkers, preservedMarkerCount, depth, nextPc)) {
-                return;
-            }
-            done = step.done;
-            if (done) {
-                operandStack.stack[stackTop - 1] = ITERATOR_DONE;
-            } else {
-                value = step.value;
-            }
-        } else if (!iteratorAlreadyDone) {
-            // Call iterator.next()
-            if (!JSTypeChecking.isCallable(nextMethod)) {
-                restoreForOfStateWithoutIteratorCloseMarker(frame, preservedMarkers, preservedMarkerCount, depth);
-                vm.pendingException = vm.context
-                        .throwTypeError(JSCall.describeNonCallable(nextMethod) + " is not a function");
-                frame.finishStackOpcode(nextPc);
-                return;
-            }
-
-            JSValue result;
+        JSStackValue next = stack.stack[marker - 1];
+        JSStackValue step = ITERATOR_DONE;
+        if (next != ITERATOR_DONE) {
             try {
-                result = JSCall.call(vm.context, nextMethod, iterator);
-            } catch (JSException e) {
-                restoreForOfStateWithoutIteratorCloseMarker(frame, preservedMarkers, preservedMarkerCount, depth);
-                vm.pendingException = e.getErrorValue();
-                vm.context.clearPendingException();
-                frame.finishStackOpcode(nextPc);
-                return;
-            } catch (JSVirtualMachineException e) {
-                restoreForOfStateWithoutIteratorCloseMarker(frame, preservedMarkers, preservedMarkerCount, depth);
-                vm.captureVMException(e);
-                frame.finishStackOpcode(nextPc);
+                step = stepIterator(frame.virtualMachine.context, (JSObject) stack.stack[marker - 2], (JSValue) next);
+            } catch (RuntimeException exception) {
+                // A failed step never calls return() on this iterator. The interpreter unwinds the other records.
+                stack.stack[marker - 1] = ITERATOR_DONE;
+                throw exception;
+            }
+            // A call can grow the stack. Write through its current array.
+            if (frame.capturePendingException()) {
+                stack.stack[marker - 1] = ITERATOR_DONE;
                 return;
             }
-
-            // Check for pending exception (e.g., TypedArray detachment during iteration)
-            if (captureForOfStepException(frame, preservedMarkers, preservedMarkerCount, depth, nextPc)) {
+            if (step == ITERATOR_DONE) {
+                stack.stack[marker - 1] = ITERATOR_DONE;
+            } else if (tryStoreLoopValue(frame, stack, (JSValue) step)) {
                 return;
             }
-
-            if (!(result instanceof JSObject resultObj)) {
-                restoreForOfStateWithoutIteratorCloseMarker(frame, preservedMarkers, preservedMarkerCount, depth);
-                vm.pendingException = vm.context.throwTypeError("Iterator result must be an object");
-                frame.finishStackOpcode(nextPc);
-                return;
-            }
-
-            // Get the done property
-            JSValue doneValue = resultObj.get(JSPropertyKey.DONE);
-            if (captureForOfStepException(frame, preservedMarkers, preservedMarkerCount, depth, nextPc)) {
-                return;
-            }
-            done = JSTypeConversions.toBoolean(doneValue) == JSBoolean.TRUE;
-            if (done) {
-                // The record's [[Done]]: later steps answer done without calling next, and no close calls return().
-                operandStack.stack[stackTop - 1] = ITERATOR_DONE;
-            } else {
-                value = resultObj.get(JSPropertyKey.VALUE);
-                if (captureForOfStepException(frame, preservedMarkers, preservedMarkerCount, depth, nextPc)) {
-                    return;
-                }
-                if (value == null) {
-                    value = JSUndefined.INSTANCE;
-                }
-            }
-        } else {
-            done = true;
         }
-
-        // Push catch_offset back, then restore temp values, then push value and done
-        operandStack.pushStackValue(catchOffset);
-        for (int markerOffset = preservedMarkerCount - 1; markerOffset >= 0; markerOffset--) {
-            operandStack.pushStackValue(preservedMarkers[markerOffset]);
-        }
-        for (int i = depth - 1; i >= 0; i--) {
-            operandStack.push(vm.forOfTempValues[i]);
-            vm.forOfTempValues[i] = null;
-        }
-        operandStack.push(value);
-        operandStack.push(done ? JSBoolean.TRUE : JSBoolean.FALSE);
-        frame.finishStackOpcode(nextPc);
+        boolean done = step == ITERATOR_DONE;
+        stack.push(done ? JSUndefined.INSTANCE : (JSValue) step);
+        stack.push(JSBoolean.valueOf(done));
+        frame.finishStackOpcode(op);
     }
 
     static void handleForOfStart(Opcode op, StackFrame frame) {
@@ -459,18 +356,6 @@ final class IteratorOpcodes {
         return notIterableMessage(frame, iterable);
     }
 
-    private static void restoreForOfStateWithoutIteratorCloseMarker(StackFrame frame, JSStackValue[] preservedMarkers,
-            int preservedMarkerCount, int depth) {
-        if (preservedMarkers != null) {
-            for (int markerOffset = preservedMarkerCount - 1; markerOffset >= 0; markerOffset--) {
-                frame.virtualMachine.valueStack.pushStackValue(preservedMarkers[markerOffset]);
-            }
-        }
-        for (int valueOffset = 0; valueOffset < depth; valueOffset++) {
-            frame.virtualMachine.forOfTempValues[valueOffset] = null;
-        }
-    }
-
     private static void startForOf(StackFrame frame, JSValue iterable, boolean async) {
         VirtualMachine vm = frame.virtualMachine;
         JSContext context = vm.context;
@@ -532,4 +417,49 @@ final class IteratorOpcodes {
                 async ? JSCatchOffset.ASYNC_ITERATOR_CLOSE_MARKER : JSCatchOffset.ITERATOR_CLOSE_MARKER);
     }
 
+    private static JSStackValue stepIterator(JSContext context, JSObject iterator, JSValue nextMethod) {
+        if (iterator instanceof JSIterator engineIterator
+                && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator)) {
+            return engineIterator.stepValue();
+        }
+        if (iterator instanceof JSGenerator generator && generator.getContext() == context
+                && context.isGeneratorNextIntrinsic(nextMethod)) {
+            return generator.step();
+        }
+        if (!JSTypeChecking.isCallable(nextMethod)) {
+            context.throwTypeError(JSCall.describeNonCallable(nextMethod) + " is not a function");
+            return ITERATOR_DONE;
+        }
+        JSValue result = JSCall.call(context, nextMethod, iterator);
+        if (context.hasPendingException()) {
+            return ITERATOR_DONE;
+        }
+        if (!(result instanceof JSObject resultObject)) {
+            context.throwTypeError("Iterator result must be an object");
+            return ITERATOR_DONE;
+        }
+        return JSIteratorHelper.stepValue(context, resultObject);
+    }
+
+    /**
+     * A loop commonly consumes the done flag with IF_TRUE and the value with PUT_LOC. On a successful step the branch
+     * falls through. Store the value directly when both pushes would fit, leaving stack growth and overflow to the
+     * normal path.
+     */
+    private static boolean tryStoreLoopValue(StackFrame frame, CallStack stack, JSValue value) {
+        byte[] code = frame.instructions;
+        int branch = frame.pc + OpcodeCodes.SIZE_U8;
+        int store = branch + OpcodeCodes.SIZE_I32;
+        if (store > code.length - OpcodeCodes.SIZE_U16 || code[branch] != OpcodeCodes.IF_TRUE
+                || code[store] != OpcodeCodes.PUT_LOC || stack.stackTop > stack.stack.length - 2) {
+            return false;
+        }
+        int index = ByteArrayAccess.read16(code, store + 1);
+        if (index >= frame.locals.length) {
+            return false;
+        }
+        frame.locals[index] = value;
+        frame.finishStackOpcode(store + OpcodeCodes.SIZE_U16);
+        return true;
+    }
 }

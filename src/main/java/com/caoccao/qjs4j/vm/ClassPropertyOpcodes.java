@@ -36,6 +36,10 @@ final class ClassPropertyOpcodes {
                     : "Cannot read private member from a non-object");
             return value;
         }
+        JSValue result = JSObject.PROPERTY_LAYOUT.accessPrivateField(object, symbol, write ? value : null);
+        if (result != null) {
+            return result;
+        }
         JSPropertyKey key = JSPropertyKey.fromSymbol(symbol);
         JSPropertyDescriptor descriptor = object instanceof JSProxy proxy
                 ? proxy.getOwnPrivatePropertyDescriptorDirect(key)
@@ -189,5 +193,67 @@ final class ClassPropertyOpcodes {
             object.setWithReceiverAndException(key, value, receiver);
         }
         vm.capturePendingExceptionFromContext(object.getContext());
+    }
+
+    /**
+     * Stack: receiver [value] -> value. Consume the following private read or write with its name constant. Only an own
+     * data field can complete here. Preserve the normal push for stack growth, accessors and errors.
+     */
+    static boolean tryPrivateField(StackFrame frame, JSSymbol name, int index, int nextPc) {
+        if (nextPc >= frame.instructions.length) {
+            return false;
+        }
+        int op = frame.instructions[nextPc] & 0xFF;
+        boolean write = op == Opcode.PUT_PRIVATE_FIELD.getCode();
+        if (!write && op != Opcode.GET_PRIVATE_FIELD.getCode()) {
+            return false;
+        }
+        JSStackValue[] stack = frame.stack();
+        int slot = frame.sp - (write ? 2 : 1);
+        if (frame.sp >= stack.length || slot < frame.frameStackBase || !(stack[slot] instanceof JSObject receiver)) {
+            return false;
+        }
+        JSValue result = JSObject.PROPERTY_LAYOUT.accessPrivateField(receiver, name,
+                write ? (JSValue) stack[slot + 1] : null);
+        if (result == null) {
+            return false;
+        }
+        // The name would have overwritten a dropped operand, which must not remain reachable.
+        stack[frame.sp] = null;
+        if (!write && slot > frame.frameStackBase && stack[slot - 1] == receiver
+                && tryPrivateUpdate(frame, receiver, name, index, result, nextPc + 1)) {
+            return true;
+        }
+        stack[slot] = result;
+        frame.finishOpcode(nextPc + 1, slot + 1);
+        return true;
+    }
+
+    /**
+     * A prefix update keeps a second copy of the receiver below the field value. Consume INC or DEC and the assignment
+     * only if it uses the same name constant. Both name pushes use the same available stack slot.
+     */
+    private static boolean tryPrivateUpdate(StackFrame frame, JSObject receiver, JSSymbol name, int index,
+            JSValue value, int pc) {
+        byte[] code = frame.instructions;
+        int put = pc + 1 + OpcodeCodes.SIZE_I32;
+        if (put >= code.length || code[pc + 1] != OpcodeCodes.PUSH_CONST
+                || code[put] != Opcode.PUT_PRIVATE_FIELD.getCode() || frame.bytecode.readU32(pc + 2) != index) {
+            return false;
+        }
+        int op = code[pc] & 0xFF;
+        if ((op != OpcodeCodes.INC && op != OpcodeCodes.DEC)
+                || !(value instanceof JSNumber || value instanceof JSBigInt)) {
+            return false;
+        }
+        JSValue next = frame.virtualMachine.incrementNumericValue(value, op == OpcodeCodes.INC ? 1 : -1);
+        if (JSObject.PROPERTY_LAYOUT.accessPrivateField(receiver, name, next) == null) {
+            return false;
+        }
+        JSStackValue[] stack = frame.stack();
+        stack[frame.sp - 2] = next;
+        stack[frame.sp - 1] = null;
+        frame.finishOpcode(put + 1, frame.sp - 1);
+        return true;
     }
 }

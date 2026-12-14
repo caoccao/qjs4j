@@ -48,7 +48,7 @@ final class AssignmentExpressionCompiler {
         }
 
         if (left instanceof Identifier identifier) {
-            compileIdentifierAssignmentExpression(compilerContext, assignExpr, identifier);
+            compileIdentifierAssignmentExpression(compilerContext, assignExpr, identifier, true);
             return;
         }
 
@@ -93,7 +93,7 @@ final class AssignmentExpressionCompiler {
      * specification orders it. (A sloppy direct eval in the right-hand side can declare a nearer binding, and the
      * assignment must still go to the one resolved first, so code that may contain one keeps references.)
      * <p>
-     * Stack: value
+     * Stack: (empty) -> value if keepValue, otherwise (empty)
      */
     private static void compileDirectBindingAssignment(CompilerContext compilerContext, AssignmentExpression assignExpr,
             String name, CaptureResolver.CaptureSource slot, boolean keepValue) {
@@ -108,9 +108,8 @@ final class AssignmentExpressionCompiler {
     }
 
     /**
-     * Compile an assignment whose value nobody reads, as an expression statement's is: an assignment to a binding the
-     * compiler resolved to a slot then stores without keeping a copy of the value ({@code PUT_LOC}, not {@code SET_LOC}
-     * and {@code DROP}).
+     * Compile an identifier assignment whose result is unused. Both direct stores and reference stores can consume the
+     * assigned value without leaving a copy on the stack.
      * <p>
      * Stack: (empty) -> (empty) when it returns true; nothing is emitted when it returns false
      *
@@ -124,18 +123,12 @@ final class AssignmentExpressionCompiler {
                 || !(assignExpr.getLeft() instanceof Identifier identifier)) {
             return false;
         }
-        String name = identifier.getName();
-        var slot = compilerContext.captureResolver.resolveSlot(name);
-        if (slot == null || slot.functionName() || slot.immutable() || compilerContext.mayContainDirectEval
-                || compilerContext.withObjectManager.hasVisibleWithObject()) {
-            return false;
-        }
-        compileDirectBindingAssignment(compilerContext, assignExpr, name, slot, false);
+        compileIdentifierAssignmentExpression(compilerContext, assignExpr, identifier, false);
         return true;
     }
 
     private static void compileIdentifierAssignmentExpression(CompilerContext compilerContext,
-            AssignmentExpression assignExpr, Identifier identifier) {
+            AssignmentExpression assignExpr, Identifier identifier, boolean keepValue) {
         BytecodeEmitter emitter = compilerContext.emitter;
         String name = identifier.getName();
         AssignmentOperator operator = assignExpr.getOperator();
@@ -146,7 +139,7 @@ final class AssignmentExpressionCompiler {
             }
             compilerContext.compileExpression(assignExpr.getRight());
             finishAssignmentValue(compilerContext, assignExpr, name);
-            emitFunctionNameStore(compilerContext, slot, name, true);
+            emitFunctionNameStore(compilerContext, slot, name, keepValue);
             return;
         }
         if (slot != null && slot.immutable()) {
@@ -162,7 +155,7 @@ final class AssignmentExpressionCompiler {
         }
         if (slot != null && !compilerContext.mayContainDirectEval
                 && !compilerContext.withObjectManager.hasVisibleWithObject()) {
-            compileDirectBindingAssignment(compilerContext, assignExpr, name, slot, true);
+            compileDirectBindingAssignment(compilerContext, assignExpr, name, slot, keepValue);
             return;
         }
 
@@ -172,7 +165,10 @@ final class AssignmentExpressionCompiler {
         }
 
         compileAssignmentValue(compilerContext, assignExpr, name);
-        emitter.emitOpcode(Opcode.INSERT3);
+        // QuickJS folds INSERT3, PUT_REF_VALUE, DROP into PUT_REF_VALUE when the result is unused.
+        if (keepValue) {
+            emitter.emitOpcode(Opcode.INSERT3);
+        }
         emitter.emitOpcode(Opcode.PUT_REF_VALUE);
     }
 

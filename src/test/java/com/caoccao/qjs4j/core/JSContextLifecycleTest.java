@@ -37,9 +37,14 @@ public class JSContextLifecycleTest {
             assertThat(context.pushStackFrame(frame)).isTrue();
             context.getCallStack().clear();
             context.throwTypeError("failure");
-            assertThat(context.getErrorStackTrace()).extracting(StackTraceElement::getMethodName)
-                    .containsExactly("caller");
             assertThat(context.popStackFrame()).isSameAs(frame);
+            StackTraceElement expected = new StackTraceElement("JavaScript", "caller", "caller.js", 12);
+            assertThat(context.getErrorStackTrace()).containsExactly(expected);
+            context.getErrorStackTrace().clear();
+            assertThat(context.getErrorStackTrace()).containsExactly(expected);
+            context.clearPendingException();
+            context.throwTypeError("next failure");
+            assertThat(context.getErrorStackTrace()).isEmpty();
         }
     }
 

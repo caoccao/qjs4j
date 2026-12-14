@@ -78,7 +78,6 @@ public final class VirtualMachine {
     long executionDeadlineNanoTime = NO_EXECUTION_DEADLINE;
     /** Identifies the caller below a tail call driven from another realm. Nested ordinary calls drive their own. */
     private Object foreignTailCaller;
-    JSValue[] forOfTempValues;
     int generatorResumeIndex;
     List<JSGeneratorState.ResumeRecord> generatorResumeRecords;
     JSValue generatorReturnValue; // The value of the return completion GENERATOR_RETURN_SIGNAL stands for
@@ -97,7 +96,6 @@ public final class VirtualMachine {
         this.valueStack = new CallStack(context.getRuntime().getOptions().getMaxOperandStackSize());
         this.context = context;
         this.generatorResumeRecords = Collections.emptyList();
-        this.forOfTempValues = JSValue.NO_ARGS;
     }
 
     /**
@@ -657,6 +655,21 @@ public final class VirtualMachine {
                         && generatorStateForExecution.getFunction() == function
                         && generatorStateForExecution.hasSuspendedExecutionState()
                         && generatorStateForExecution.hasPendingResumeRecord();
+                // Check the depth before changing strict mode or eliding a recursive frame. A resumed generator
+                // continues an existing frame.
+                if (!resumeGeneratorExecution && currentFrame != null) {
+                    if (currentFrame.getFrameDepth() >= context.getMaxCallDepth()) {
+                        throw new JSVirtualMachineException(
+                                context.throwRangeError("Maximum call stack size exceeded"));
+                    }
+                    if (function == currentFrame.getFunction()) {
+                        JSValue result = Interpreter.tryRecursiveReturn(this, function, args, argCount);
+                        if (result != null) {
+                            lastConstructorThisArg = thisArg;
+                            return result;
+                        }
+                    }
+                }
                 // Save the current caller stack position so function exit can restore it.
                 int callerStackTop = valueStack.getStackTop();
                 // Always use callerStackTop as the frame's operand stack base.
@@ -684,21 +697,7 @@ public final class VirtualMachine {
                     if (currentFrame != null && currentFrame == nativeCallFrame) {
                         frame.markEnteredThroughNative();
                     }
-                    int currentFrameDepth;
-                    if (currentFrame == null) {
-                        currentFrameDepth = 0;
-                    } else {
-                        currentFrameDepth = currentFrame.getFrameDepth();
-                    }
-                    if (currentFrameDepth >= context.getMaxCallDepth()) {
-                        // The rejected frame will never run the exit path that restores its caller's mode.
-                        restoreExecuteCallerState(restoreStackTop, currentFrame, savedStrictMode);
-                        throw new JSVirtualMachineException(
-                                context.throwRangeError("Maximum call stack size exceeded"));
-                    }
-                }
-                // For derived constructors, set up this TDZ tracking via shared VarRef
-                if (!resumeGeneratorExecution) {
+                    // For derived constructors, set up this TDZ tracking via shared VarRef
                     if (function.isDerivedConstructor()) {
                         frame.setDerivedThisRef(new VarRef(UNINITIALIZED_MARKER));
                     } else if (function.isArrow() && function.getCapturedDerivedThisRef() != null) {
@@ -880,11 +879,13 @@ public final class VirtualMachine {
 
         // Check if generator yielded
         if (currentYieldResult != null) {
-            // Generator yielded - increment count and update state
             state.setState(JSGeneratorState.State.SUSPENDED_YIELD);
-            // Save yield result per-generator so each generator tracks its own yield* state
-            state.setLastYieldResult(currentYieldResult);
-            return currentYieldResult.value();
+            if (currentYieldResult == GeneratorOpcodes.PLAIN_YIELD) {
+                state.setLastYieldValue(result);
+            } else {
+                state.setLastYieldResult(currentYieldResult);
+            }
+            return result;
         } else if (awaitSuspensionPromise != null) {
             state.setAwaitSuspended(true);
             state.setState(JSGeneratorState.State.SUSPENDED_YIELD);
@@ -1198,7 +1199,6 @@ public final class VirtualMachine {
         pendingException = null;
         awaitSuspensionPromise = null;
         yieldResult = null;
-        forOfTempValues = null;
         lastConstructorThisArg = null;
         tailCallPending = null;
         generatorReturnValue = null;
@@ -1230,19 +1230,13 @@ public final class VirtualMachine {
         frame.sp = frameStackBase + (suspendedStackValues == null ? 0 : suspendedStackValues.length);
         int suspendedProgramCounter = generatorStateForExecution.getSuspendedProgramCounter();
         frame.pc = suspendedProgramCounter;
-        Opcode suspendedOpcode = Opcode.fromInt(frame.bytecode.readU8(suspendedProgramCounter));
-        boolean suspendedAtYieldStar = suspendedOpcode == Opcode.YIELD_STAR;
-        YieldResult suspendedYieldResult = generatorStateForExecution.getLastYieldResult();
-        boolean resumingActiveYieldStarDelegation = suspendedAtYieldStar && suspendedYieldResult != null
-                && suspendedYieldResult.isYieldStar()
-                && suspendedYieldResult.delegationProgramCounter() == suspendedProgramCounter
-                && suspendedYieldResult.delegateIterator() != null;
+        YieldResult.Type yieldType = generatorStateForExecution.getLastYieldType();
         JSGeneratorState.ResumeRecord pendingResumeRecord = generatorStateForExecution.consumePendingResumeRecord();
         if (pendingResumeRecord != null) {
-            if (resumingActiveYieldStarDelegation) {
+            if (yieldType == YieldResult.Type.YIELD_STAR) {
                 generatorResumeRecords = Collections.singletonList(pendingResumeRecord);
                 generatorResumeIndex = 0;
-            } else if (suspendedYieldResult != null && suspendedYieldResult.isAsyncYieldStar()) {
+            } else if (yieldType == YieldResult.Type.ASYNC_YIELD_STAR) {
                 // An async yield* step resumes with what it received and how; its loop delegates the request.
                 frame.push(pendingResumeRecord.value());
                 frame.push(JSNumber.of(switch (pendingResumeRecord.kind()) {
@@ -1257,7 +1251,9 @@ public final class VirtualMachine {
                 generatorReturnValue = pendingResumeRecord.value();
                 pendingException = GENERATOR_RETURN_SIGNAL;
                 context.setPendingException(GENERATOR_RETURN_SIGNAL);
-            } else {
+            } else if (yieldType != YieldResult.Type.INITIAL_YIELD) {
+                // INITIAL_YIELD starts the body with no input (QuickJS exec_no_arg). Only a yield expression
+                // or an await consumes the value supplied on resumption.
                 frame.push(pendingResumeRecord.value());
             }
         }

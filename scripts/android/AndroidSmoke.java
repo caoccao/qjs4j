@@ -51,6 +51,40 @@ public final class AndroidSmoke {
                         && iterator.next().value === 3 && iterator.next().done;
                     })();
                     """);
+            check(context, "for-of closes delegated generators on break", """
+                    (() => {
+                      let closed = false;
+                      function* inner() { try { yield 1; yield 2; } finally { closed = true; } }
+                      function* outer() { yield* inner(); }
+                      for (const value of outer()) {
+                        if (value !== 1) return false;
+                        break;
+                      }
+                      return closed;
+                    })();
+                    """);
+            check(context, "repeated error stack capture", """
+                    (() => {
+                      function capture(message) { return new Error(message).stack; }
+                      for (let i = 0; i < 3; i++) {
+                        const stack = capture('trace' + i);
+                        if (!stack.startsWith('Error: trace' + i + '\\n') || !stack.includes('at capture (')) return false;
+                      }
+                      return true;
+                    })();
+                    """);
+            check(context, "private updates and destructuring in numeric try blocks", """
+                    (() => {
+                      class Counter { #value = 0; next() { return ++this.#value; } }
+                      const counter = new Counter();
+                      let sum = 0;
+                      for (let i = 0; i < 10; i++) {
+                        const {value} = {value: counter.next()};
+                        try { sum = sum + value; } catch (e) { return false; }
+                      }
+                      return sum === 55;
+                    })();
+                    """);
             check(context, "generator result properties and isolation", """
                     (() => {
                       function* values() { yield 1; yield 2; return 3; }

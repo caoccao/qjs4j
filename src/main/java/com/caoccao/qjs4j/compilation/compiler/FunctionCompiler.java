@@ -132,7 +132,7 @@ final class FunctionCompiler {
                     "#function_expression_name_" + selfName);
         }
 
-        FunctionBodyCompiler.ORDINARY.compile(functionContext, node, node.getBody(), node.isAsync());
+        FunctionBodyCompiler.ORDINARY.compile(functionContext, node, node.getBody());
 
         Bytecode functionBytecode = functionContext.finishFunctionScope();
 

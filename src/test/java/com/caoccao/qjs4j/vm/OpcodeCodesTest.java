@@ -55,7 +55,7 @@ public class OpcodeCodesTest {
         }
         for (Opcode opcode : List.of(Opcode.PUSH_I32, Opcode.PUSH_CONST, Opcode.IF_FALSE, Opcode.IF_TRUE, Opcode.GOTO,
                 Opcode.GET_FIELD, Opcode.GET_FIELD2, Opcode.PUT_FIELD, Opcode.DEFINE_FIELD, Opcode.GET_VAR,
-                Opcode.GET_VAR_UNDEF, Opcode.MAKE_VAR_REF)) {
+                Opcode.GET_VAR_UNDEF, Opcode.MAKE_VAR_REF, Opcode.CATCH)) {
             assertThat(opcode.getSize()).as(opcode.name()).isEqualTo(OpcodeCodes.SIZE_I32);
         }
     }
