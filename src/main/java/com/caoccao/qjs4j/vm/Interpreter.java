@@ -87,7 +87,7 @@ final class Interpreter {
     }
 
     /** a b -> a op b for two numbers, or null for an operator left to the regular dispatch loop. */
-    private static JSNumber binaryNumber(int opcode, double x, double y) {
+    static JSNumber binaryNumber(int opcode, double x, double y) {
         return switch (opcode) {
             case OpcodeCodes.ADD -> number(x + y);
             case OpcodeCodes.SUB -> number(x - y);

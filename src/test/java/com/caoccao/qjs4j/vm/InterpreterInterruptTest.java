@@ -33,6 +33,33 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * {@link VirtualMachine#INTERRUPT_CHECK_INTERVAL} of those whether the code loops or not.
  */
 public class InterpreterInterruptTest extends OpcodeTest {
+    private void assertCatchInterruptCharges(BytecodeEmitter emitter, int expected) {
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
+        try {
+            vm.interruptCounter = entry + 3;
+            assertNumberValue(execute(emitter, 0), expected);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+
+            // The poll is due at CATCH, then at NIP_CATCH with the marker still on the stack.
+            for (int untilPoll = 1; untilPoll <= 2; untilPoll++) {
+                vm.interruptCounter = entry + untilPoll;
+                context.getRuntime().requestInterrupt();
+                try {
+                    assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSTerminationException.class)
+                            .hasMessage("execution interrupted");
+                } finally {
+                    context.getRuntime().clearInterrupt();
+                }
+                assertThat(vm.valueStack.getStackTop()).isZero();
+                assertNumberValue(execute(emitter, 0), expected);
+            }
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
     private void defineRequestInterrupt() {
         context.getGlobalObject().set("requestInterrupt",
                 new JSNativeFunction(context, "requestInterrupt", 0, (callerContext, thisArg, args) -> {
@@ -90,30 +117,7 @@ public class InterpreterInterruptTest extends OpcodeTest {
         emitter.patchJump(exit, emitter.currentOffset());
         emitOpcodes(emitter, Opcode.DROP, Opcode.RETURN);
 
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
-        int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
-        try {
-            vm.interruptCounter = entry + 3;
-            assertNumberValue(execute(emitter, 0), 42);
-            assertThat(vm.interruptCounter).isEqualTo(1);
-
-            // The poll is due at CATCH, then at NIP_CATCH with the marker still on the stack.
-            for (int untilPoll = 1; untilPoll <= 2; untilPoll++) {
-                vm.interruptCounter = entry + untilPoll;
-                context.getRuntime().requestInterrupt();
-                try {
-                    assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSTerminationException.class)
-                            .hasMessage("execution interrupted");
-                } finally {
-                    context.getRuntime().clearInterrupt();
-                }
-                assertThat(vm.valueStack.getStackTop()).isZero();
-                assertNumberValue(execute(emitter, 0), 42);
-            }
-        } finally {
-            vm.interruptCounter = saved;
-        }
+        assertCatchInterruptCharges(emitter, 42);
     }
 
     @Test
@@ -285,6 +289,20 @@ public class InterpreterInterruptTest extends OpcodeTest {
         assertThat(((JSNumber) context.eval("progress.backwardBranch")).value()).isBetween(100.0, 99_999.0);
         assertThat(((JSNumber) context.eval("progress.comparisonBranch")).value()).isBetween(100.0, 99_999.0);
         assertThat(((JSNumber) context.eval("progress.jump")).value()).isBetween(100.0, 99_999.0);
+    }
+
+    @Test
+    public void testProtectedNumericExpressionKeepsCompletionAndPollsOnExit() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_I32, 7);
+        int handler = emitter.emitJump(Opcode.CATCH);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 8);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 3);
+        emitOpcodes(emitter, Opcode.SUB, Opcode.NIP_CATCH, Opcode.ADD, Opcode.RETURN);
+        emitter.patchJump(handler, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.THROW);
+
+        assertCatchInterruptCharges(emitter, 12);
     }
 
     @Test

@@ -43,6 +43,8 @@ import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Objects;
 import java.util.List;
 
 /**
@@ -57,9 +59,15 @@ import java.util.List;
  * {@code context.throwTypeError(...)} call sites in builtins and the VM are untouched.
  */
 public final class JSErrorReporter {
+    /** Keep at most one short trace per context, even for scripts with very long filenames. */
+    private static final int MAX_CACHED_TRACE_LENGTH = 4096;
     private final JSContext context;
+
     // Stack trace capture
-    private final List<StackTraceElement> errorStackTrace = new ArrayList<>();
+    private final List<JSStackFrame> errorFrames = new ArrayList<>();
+    private List<StackTraceElement> errorStackTrace;
+    private List<TraceFrame> lastFrames = List.of();
+    private String lastFrameText = "";
     private JSNativeFunction stackGetter;
     private JSNativeFunction stackSetter;
 
@@ -68,13 +76,12 @@ public final class JSErrorReporter {
     }
 
     /**
-     * Capture stack trace when exception is thrown.
+     * Snapshot the immutable frames at throw time. Only a host reading the trace needs Java stack elements.
      */
     public void captureErrorStackTrace(Iterable<JSStackFrame> callStack) {
-        clearErrorStackTrace();
+        clearHostTrace();
         for (JSStackFrame frame : callStack) {
-            errorStackTrace.add(
-                    new StackTraceElement("JavaScript", frame.functionName(), frame.filename(), frame.lineNumber()));
+            errorFrames.add(frame);
         }
     }
 
@@ -116,7 +123,14 @@ public final class JSErrorReporter {
     }
 
     public void clearErrorStackTrace() {
-        errorStackTrace.clear();
+        clearHostTrace();
+        lastFrames = List.of();
+        lastFrameText = "";
+    }
+
+    private void clearHostTrace() {
+        errorFrames.clear();
+        errorStackTrace = null;
     }
 
     /**
@@ -139,8 +153,32 @@ public final class JSErrorReporter {
         // An eval called from eval code is located by that code's own origin, without a position.
         String callerLocation = function.getEvalOrigin() != null
                 ? function.getEvalOrigin()
-                : formatFrameLocation(caller, function);
+                : appendFrameLocation(new StringBuilder(), function.getImportMetaFilename(), null,
+                        function.getBytecode().getSourcePosition(caller.getProgramCounter())).toString();
         return "eval at " + (callerName.isEmpty() ? "<anonymous>" : callerName) + " (" + callerLocation + ")";
+    }
+
+    private String formatCapturedFrames(List<TraceFrame> frames) {
+        StringBuilder text = new StringBuilder();
+        for (TraceFrame frame : frames) {
+            if (!text.isEmpty()) {
+                text.append('\n');
+            }
+            text.append("    at ");
+            if (frame.name() != null) {
+                text.append(frame.name()).append(" (");
+            }
+            appendFrameLocation(text, frame.filename(), frame.evalOrigin(), frame.position());
+            if (frame.name() != null) {
+                text.append(')');
+            }
+        }
+        String formatted = text.toString();
+        if (frames.size() <= JSError.DEFAULT_STACK_TRACE_LIMIT && formatted.length() <= MAX_CACHED_TRACE_LENGTH) {
+            lastFrames = frames;
+            lastFrameText = formatted;
+        }
+        return formatted;
     }
 
     /**
@@ -156,29 +194,59 @@ public final class JSErrorReporter {
         if (limit < 0) {
             return null;
         }
-        StringBuilder stackTrace = new StringBuilder();
         VirtualMachine virtualMachine = context.getVirtualMachine();
+        if (limit == 0 || virtualMachine.getCurrentFrame() == null) {
+            return "";
+        }
+        // A loop may create many errors at the same site. Compare each displayed name and location anew:
+        // names, receivers, callers and the stack limit can all change between captures.
+        List<TraceFrame> previous = lastFrames;
+        String previousText = lastFrameText;
+        List<TraceFrame> frames = null;
         boolean skipping = skipFunction != null;
-        long count = 0;
+        int count = 0;
         for (StackFrame frame = virtualMachine.getCurrentFrame(); frame != null
                 && count < limit; frame = frame.getCaller()) {
             if (skipping) {
                 skipping = frame.getFunction() != skipFunction;
                 continue;
             }
-            if (count > 0) {
-                stackTrace.append('\n');
+            JSBytecodeFunction function = (JSBytecodeFunction) frame.getFunction();
+            String origin = function.getEvalOrigin();
+            String filename = origin == null ? function.getImportMetaFilename() : null;
+            int[] position = function.getBytecode().getSourcePosition(frame.getProgramCounter());
+            String name = getStackFrameName(frame, function, context.getGlobalObject());
+            if (frames == null && count < previous.size()
+                    && previous.get(count).matches(name, filename, origin, position)) {
+                count++;
+                continue;
             }
-            appendStackFrame(stackTrace, frame, context.getGlobalObject());
+            if (frames == null) {
+                frames = new ArrayList<>(previous.subList(0, count));
+            }
+            frames.add(new TraceFrame(name, filename, origin, position));
             count++;
         }
-        return stackTrace.toString();
+        if (frames == null) {
+            if (count == previous.size()) {
+                return previousText;
+            }
+            frames = new ArrayList<>(previous.subList(0, count));
+        }
+        return formatCapturedFrames(frames);
     }
 
     /**
      * Get the error stack trace.
      */
     public List<StackTraceElement> getErrorStackTrace() {
+        if (errorStackTrace == null) {
+            errorStackTrace = new ArrayList<>(errorFrames.size());
+            for (JSStackFrame frame : errorFrames) {
+                errorStackTrace.add(new StackTraceElement("JavaScript", frame.functionName(), frame.filename(),
+                        frame.lineNumber()));
+            }
+        }
         return new ArrayList<>(errorStackTrace);
     }
 
@@ -322,36 +390,21 @@ public final class JSErrorReporter {
         return throwError(jsError);
     }
 
-    private static void appendStackFrame(StringBuilder stackTrace, StackFrame frame, JSObject globalObject) {
-        // Only bytecode functions get a frame of their own.
-        JSBytecodeFunction function = (JSBytecodeFunction) frame.getFunction();
-        String location = formatFrameLocation(frame, function);
-        String frameName = getStackFrameName(frame, function, globalObject);
-        stackTrace.append("    at ");
-        if (frameName == null) {
-            stackTrace.append(location);
-        } else {
-            stackTrace.append(frameName).append(" (").append(location).append(')');
-        }
-    }
-
     /**
      * Where a frame is, in V8's form: {@code file:line:column}, with the file of code that came from {@code eval} given
      * as {@code eval at caller (location), <anonymous>}.
      */
-    private static String formatFrameLocation(StackFrame frame, JSBytecodeFunction function) {
-        StringBuilder location = new StringBuilder();
-        if (function.getEvalOrigin() != null) {
-            location.append(function.getEvalOrigin()).append(", <anonymous>");
+    private static StringBuilder appendFrameLocation(StringBuilder location, String filename, String evalOrigin,
+            int[] sourcePosition) {
+        if (evalOrigin != null) {
+            location.append(evalOrigin).append(", <anonymous>");
         } else {
-            String filename = function.getImportMetaFilename();
             location.append(filename == null || filename.isEmpty() ? "<anonymous>" : filename);
         }
-        int[] sourcePosition = function.getBytecode().getSourcePosition(frame.getProgramCounter());
         if (sourcePosition != null) {
             location.append(':').append(sourcePosition[0]).append(':').append(sourcePosition[1]);
         }
-        return location.toString();
+        return location;
     }
 
     /**
@@ -427,5 +480,13 @@ public final class JSErrorReporter {
             return getReceiverTypeName(receiver) + "." + (functionName.isEmpty() ? "<anonymous>" : functionName);
         }
         return functionName.isEmpty() ? null : functionName;
+    }
+
+    /** Only the rendered frame data is shared. Never retain a function, receiver or live VM frame. */
+    private record TraceFrame(String name, String filename, String evalOrigin, int[] position) {
+        boolean matches(String name, String filename, String evalOrigin, int[] position) {
+            return Objects.equals(this.name, name) && Objects.equals(this.filename, filename)
+                    && Objects.equals(this.evalOrigin, evalOrigin) && Arrays.equals(this.position, position);
+        }
     }
 }

@@ -73,6 +73,15 @@ public class OperandStackLimitTest {
                 .containsExactly(RANGE_ERROR, RANGE_ERROR, "3", "3", "3");
     }
 
+    @Test
+    public void testProtectedExpressionStillNeedsMarkerAndBothOperands() {
+        assertThat(outcomesByCeiling("""
+                (function (a) {
+                  try { a = (a + a) | 0; } catch (e) { throw e; }
+                  return a;
+                })""")).containsExactly(RANGE_ERROR, RANGE_ERROR, "2", "2", "2");
+    }
+
     /**
      * Call the function the script evaluates to with the argument 1, under each ceiling from one slot up, until it has
      * returned under three consecutive ceilings.

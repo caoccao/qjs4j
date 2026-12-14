@@ -203,4 +203,44 @@ public class InterpreterTest extends BaseJavetTest {
             assertThat(value.toJavaObject()).isEqualTo("RangeError");
         }
     }
+
+    @Test
+    public void testProtectedNumericExpressions() {
+        assertStringWithJavet("""
+                (() => {
+                  function update(x, y) {
+                    try {
+                      x = ((x + y) * 3) | 0;
+                    } catch (e) {
+                      return e.name;
+                    }
+                    return x;
+                  }
+                  let calls = 0;
+                  const value = { valueOf() { ++calls; throw new RangeError(); } };
+                  const results = [1, 2147483647, -2147483648, 1.5, Infinity, NaN, '3', 4n, value, 2]
+                    .map(y => update(6, y));
+                  return results.join() + ' ' + calls;
+                })()""", """
+                (() => {
+                  let x = 1;
+                  try {
+                    x = x + 3;
+                    throw x;
+                  } catch (e) {
+                    x += e;
+                  } finally {
+                    x *= 2;
+                  }
+                  return String(x);
+                })()""", """
+                (() => {
+                  const log = [];
+                  let x = 3;
+                  try { x = x + y; } catch (e) { log.push(e.name); }
+                  try { y = x * 2; } catch (e) { log.push(e.name); }
+                  let y = 4;
+                  return [x, y, ...log].join();
+                })()""");
+    }
 }
