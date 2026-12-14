@@ -44,6 +44,21 @@ public final class OpcodeHandler {
     private OpcodeHandler() {
     }
 
+    /** Return null for the ordinary handler, including division by zero at the operator's own PC. */
+    private static JSBigInt bigIntImmediate(int opcode, JSBigInt left, int value) {
+        return switch (opcode) {
+            case OpcodeCodes.ADD -> left.add(new JSBigInt(value));
+            case OpcodeCodes.SUB -> left.subtract(new JSBigInt(value));
+            case OpcodeCodes.MUL -> left.multiply(new JSBigInt(value));
+            case OpcodeCodes.DIV -> value == 0 ? null : left.divide(new JSBigInt(value));
+            case OpcodeCodes.MOD -> value == 0 ? null : left.remainder(new JSBigInt(value));
+            case OpcodeCodes.AND -> left.and(new JSBigInt(value));
+            case OpcodeCodes.OR -> left.or(new JSBigInt(value));
+            case OpcodeCodes.XOR -> left.xor(new JSBigInt(value));
+            default -> null;
+        };
+    }
+
     static void branchIf(Opcode op, StackFrame frame, boolean expected, boolean shortOffset) {
         int pc = frame.pc;
         int next = pc + op.getSize();
@@ -350,8 +365,48 @@ public final class OpcodeHandler {
         frame.pc = pc + op.getSize();
     }
 
+    /**
+     * Combine consecutive literal/operator pairs when both operands are BigInts. The operators cannot invoke user code,
+     * so only the final result needs to go back on the stack.
+     */
     static void handlePushBigintI32(Opcode op, StackFrame frame) {
-        frame.push(new JSBigInt(frame.bytecode.readI32(frame.pc + 1)));
+        VirtualMachine vm = frame.virtualMachine;
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        int pc = frame.pc;
+        // The literal still needs a free slot. Leave stack growth and overflow to the checked push.
+        if (sp > frame.frameStackBase && sp < stack.length && stack[sp - 1] instanceof JSBigInt left
+                && vm.pendingException == null && !vm.context.hasPendingException()) {
+            byte[] code = frame.instructions;
+            // Dispatch already charged the first push. Each subsequent pair costs two handler calls.
+            // Stop before a poll so it sees the ordinary stack and PC at the instruction that owes it.
+            int charge = 1;
+            while (vm.interruptCounter > charge && pc < code.length - OpcodeCodes.SIZE_I32) {
+                int next = pc + OpcodeCodes.SIZE_I32;
+                int value = frame.bytecode.readI32(pc + 1);
+                JSBigInt result = bigIntImmediate(code[next] & 0xFF, left, value);
+                if (result == null) {
+                    // Keep the decoded literal. The operator will pay for its own poll.
+                    vm.interruptCounter -= charge - 1;
+                    frame.push(new JSBigInt(value));
+                    pc = next;
+                    break;
+                }
+                vm.interruptCounter -= charge;
+                left = result;
+                pc = next + 1;
+                if (pc >= code.length || (code[pc] & 0xFF) != op.getCode()) {
+                    break;
+                }
+                charge = 2;
+            }
+            if (pc != frame.pc) {
+                stack[sp - 1] = left;
+                frame.pc = pc;
+                return;
+            }
+        }
+        frame.push(new JSBigInt(frame.bytecode.readI32(pc + 1)));
         frame.advance(op);
     }
 

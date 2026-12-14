@@ -17,10 +17,12 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
+import com.caoccao.qjs4j.core.JSBigInt;
 import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSUndefined;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
@@ -33,17 +35,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * {@link VirtualMachine#INTERRUPT_CHECK_INTERVAL} of those whether the code loops or not.
  */
 public class InterpreterInterruptTest extends OpcodeTest {
-    private void assertCatchInterruptCharges(BytecodeEmitter emitter, int expected) {
+    private void assertHandlerInterruptCharges(BytecodeEmitter emitter, int handlers, JSValue expected) {
         VirtualMachine vm = context.getVirtualMachine();
         int saved = vm.interruptCounter;
         int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
         try {
-            vm.interruptCounter = entry + 3;
-            assertNumberValue(execute(emitter, 0), expected);
+            vm.interruptCounter = entry + handlers + 1;
+            assertThat(execute(emitter, 0)).isEqualTo(expected);
             assertThat(vm.interruptCounter).isEqualTo(1);
 
-            // The poll is due at CATCH, then at NIP_CATCH with the marker still on the stack.
-            for (int untilPoll = 1; untilPoll <= 2; untilPoll++) {
+            // Put the poll at each handler in turn, including those normally skipped by the interpreter.
+            for (int untilPoll = 1; untilPoll <= handlers; untilPoll++) {
                 vm.interruptCounter = entry + untilPoll;
                 context.getRuntime().requestInterrupt();
                 try {
@@ -53,7 +55,7 @@ public class InterpreterInterruptTest extends OpcodeTest {
                     context.getRuntime().clearInterrupt();
                 }
                 assertThat(vm.valueStack.getStackTop()).isZero();
-                assertNumberValue(execute(emitter, 0), expected);
+                assertThat(execute(emitter, 0)).isEqualTo(expected);
             }
         } finally {
             vm.interruptCounter = saved;
@@ -103,6 +105,23 @@ public class InterpreterInterruptTest extends OpcodeTest {
     }
 
     @Test
+    public void testBigIntLiteralInterruptCharges() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, 7);
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, 3);
+        emitter.emitOpcode(Opcode.MUL);
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, 1);
+        emitter.emitOpcode(Opcode.ADD);
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, 5);
+        emitter.emitOpcode(Opcode.MOD);
+        // The last literal is consumed, but POW must still run and pay for its own poll.
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, 3);
+        emitOpcodes(emitter, Opcode.POW, Opcode.RETURN);
+
+        assertHandlerInterruptCharges(emitter, 9, new JSBigInt(8));
+    }
+
+    @Test
     public void testCatchMarkerInterruptCharges() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitIntOperand(Opcode.PUSH_I32, 42);
@@ -117,7 +136,7 @@ public class InterpreterInterruptTest extends OpcodeTest {
         emitter.patchJump(exit, emitter.currentOffset());
         emitOpcodes(emitter, Opcode.DROP, Opcode.RETURN);
 
-        assertCatchInterruptCharges(emitter, 42);
+        assertHandlerInterruptCharges(emitter, 2, JSNumber.of(42));
     }
 
     @Test
@@ -302,7 +321,7 @@ public class InterpreterInterruptTest extends OpcodeTest {
         emitter.patchJump(handler, emitter.currentOffset());
         emitter.emitOpcode(Opcode.THROW);
 
-        assertCatchInterruptCharges(emitter, 12);
+        assertHandlerInterruptCharges(emitter, 2, JSNumber.of(12));
     }
 
     @Test

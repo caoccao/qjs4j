@@ -29,6 +29,7 @@ final class OpcodeCodes {
     static final int DEC = 140;
     static final int DEC_LOC = 144;
     static final int DEFINE_FIELD = 73;
+    static final int DIV = 153;
     static final int DROP = 14;
     static final int DUP = 17;
     static final int GET_FIELD = 61;
@@ -51,6 +52,7 @@ final class OpcodeCodes {
     static final int LT = 161;
     static final int LTE = 162;
     static final int MAKE_VAR_REF = 121;
+    static final int MOD = 154;
     static final int MUL = 152;
     static final int NULL = 7;
     static final int OR = 173;

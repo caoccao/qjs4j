@@ -29,6 +29,41 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class InterpreterTest extends BaseJavetTest {
     @Test
+    public void testBigIntLiteralArithmetic() {
+        assertStringWithJavet("""
+                (() => {
+                  function calculate(x) {
+                    return [x + 1n, x - 1n, x * 2147483647n, x / 3n, x % 7n,
+                            (x * 3n + 1n) % 1000003n, ((x - 5n) / 3n & 255n) ^ 9n | 2n];
+                  }
+                  return [2147483647n, -2147483648n, 0n, 1n << 130n, -(1n << 130n)]
+                    .map(calculate).join(';');
+                })()""", """
+                (x => [(x + 1n) ** 2n, (x * 5n) << 3n, x * 3n + 4n * 5n, x + 1n < 7n].join())(4n)""");
+    }
+
+    @Test
+    public void testBigIntLiteralFallbacks() {
+        assertStringWithJavet("""
+                (() => {
+                  let calls = 0;
+                  function add(x) { return x + 3n + 1n; }
+                  const obj = { valueOf() { calls++; return 4n; } };
+                  const out = [add(4n), add('a'), add(obj), calls];
+                  try { add(4); } catch (e) { out.push(e.name); }
+                  try { add({ valueOf() { throw 'conversion'; } }); } catch (e) { out.push(e); }
+                  return out.join();
+                })()""", """
+                (x => {
+                  const out = [];
+                  try { out.push(x / 0n); } catch (e) { out.push(e.name); }
+                  try { out.push((x * 3n + 1n) % 0n); } catch (e) { out.push(e.name); }
+                  try { out.push((x - 1n) / 0n); } catch (e) { out.push(e.name); }
+                  return out.concat(x * 3n + 1n).join();
+                })(7n)""");
+    }
+
+    @Test
     public void testCallsBetweenBytecodeFunctions() {
         // A direct call returns its value, throws to the caller's handler, and binds this as the callee's mode says.
         assertIntegerWithJavet("""

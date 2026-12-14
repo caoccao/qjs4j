@@ -59,6 +59,8 @@ final class Interpreter {
      * loop polls at the cadence it would by decrementing the counter on every jump, without a memory write per jump.
      */
     static final int BACKWARD_JUMPS_PER_POLL = 256;
+    /** GET_LOC, GET_LOC, a one-byte binary operator and RETURN. */
+    static final int BINARY_RETURN_BYTES = 2 * OpcodeCodes.SIZE_U16 + 2;
     /**
      * Bytes of an activation's code that count as one decrement of the interrupt counter as the activation starts:
      * about one instruction.
@@ -818,6 +820,44 @@ final class Interpreter {
             return true;
         }
         return value != JSBoolean.FALSE && JSTypeChecking.isTruthy((JSValue) value);
+    }
+
+    /**
+     * Return a binary operation on two numeric parameters without copying arguments or entering a frame. The caller has
+     * checked that the body is exactly {@link #BINARY_RETURN_BYTES} bytes. The two popped call slots cover both loads.
+     * Any coercion, depth error or due interrupt needs the real call.
+     */
+    static JSNumber tryBinaryReturn(StackFrame caller, JSBytecodeFunction function, JSValue receiver,
+            int firstArgument) {
+        Bytecode body = function.getBytecode();
+        int operator = 2 * OpcodeCodes.SIZE_U16;
+        if (body.readOpcode(0) != OpcodeCodes.GET_LOC || body.readOpcode(OpcodeCodes.SIZE_U16) != OpcodeCodes.GET_LOC
+                || body.readOpcode(operator + 1) != OpcodeCodes.RETURN) {
+            return null;
+        }
+        VirtualMachine vm = caller.virtualMachine;
+        int opcode = body.readOpcode(operator);
+        // DIV and MOD go through a handler, which costs one poll count in addition to entry.
+        boolean division = opcode == OpcodeCodes.DIV || opcode == OpcodeCodes.MOD;
+        int charge = 1 + BINARY_RETURN_BYTES / CODE_BYTES_PER_COUNT + (division ? 1 : 0);
+        if (vm.interruptCounter <= charge || caller.getFrameDepth() >= vm.context.getMaxCallDepth()
+                || function.getSelfLocalIndex() >= 0 || function.isDerivedConstructor()
+                || function.getCapturedDerivedThisRef() != null || vm.context.hasPendingException()) {
+            return null;
+        }
+        JSNumber left = numericParameter(caller, function, firstArgument, body.readU16(1));
+        JSNumber right = numericParameter(caller, function, firstArgument, body.readU16(OpcodeCodes.SIZE_U16 + 1));
+        if (left == null || right == null) {
+            return null;
+        }
+        JSNumber result = division
+                ? NumericOpcodes.divideOrRemainder(opcode == OpcodeCodes.DIV ? Opcode.DIV : Opcode.MOD, left, right)
+                : binaryNumber(opcode, left.value(), right.value());
+        if (result != null) {
+            vm.lastConstructorThisArg = function.getCallReceiver(vm.context, receiver);
+            vm.interruptCounter -= charge;
+        }
+        return result;
     }
 
     /**

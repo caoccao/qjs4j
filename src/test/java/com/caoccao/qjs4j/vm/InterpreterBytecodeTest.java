@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSBigInt;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
@@ -181,5 +182,17 @@ public class InterpreterBytecodeTest extends OpcodeTest {
             emitter.emitOpcode(Opcode.RETURN);
             assertNumberValue(execute(emitter, 0), 41);
         }
+    }
+
+    @Test
+    public void testSignedBigIntLiterals() {
+        // Negative immediates exercise the signed operands directly, without a separate NEG instruction.
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, Integer.MIN_VALUE);
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, -1);
+        emitter.emitOpcode(Opcode.DIV);
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, Integer.MIN_VALUE);
+        emitOpcodes(emitter, Opcode.SUB, Opcode.RETURN);
+        assertThat(execute(emitter, 0)).isEqualTo(new JSBigInt(4294967296L));
     }
 }

@@ -34,6 +34,12 @@ public class OperandStackLimitTest {
     private static final String RANGE_ERROR = "RangeError: Maximum call stack size exceeded";
 
     @Test
+    public void testBigIntLiteralStillNeedsItsOperandSlot() {
+        assertThat(outcomesByCeiling("(function () { return 7n * 3n + 1n; })")).containsExactly(RANGE_ERROR, "22", "22",
+                "22");
+    }
+
+    @Test
     public void testBitwiseLiteralStillNeedsItsOperandSlot() {
         assertThat(outcomesByCeiling("(function (a) { return a | 2; })")).containsExactly(RANGE_ERROR, "3", "3", "3");
         assertThat(outcomesByCeiling("(function (a) { return a & 1; })")).containsExactly(RANGE_ERROR, "1", "1", "1");

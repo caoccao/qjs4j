@@ -41,6 +41,34 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
     }
 
     @Test
+    public void testBigIntLiteralChainStopsAtZeroDivisor() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, 3);
+        emitter.emitOpcode(Opcode.MUL);
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, 1);
+        emitter.emitOpcode(Opcode.ADD);
+        emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, 0);
+        int division = emitter.currentOffset();
+        emitOpcodes(emitter, Opcode.DIV, Opcode.RETURN);
+
+        StackFrame frame = activate(emitter, 0, JSUndefined.INSTANCE);
+        frame.push(new JSBigInt(7));
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        try {
+            vm.interruptCounter = 6;
+            Opcode.PUSH_BIGINT_I32.getHandler().call(Opcode.PUSH_BIGINT_I32, frame);
+            assertThat(frame.pc).isEqualTo(division);
+            assertThat(frame.sp).isEqualTo(frame.frameStackBase + 2);
+            assertThat(frame.peek(1)).isEqualTo(new JSBigInt(22));
+            assertThat(frame.peek(0)).isEqualTo(new JSBigInt(0));
+            assertThat(vm.interruptCounter).isEqualTo(2);
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
     public void testClosingAndReenteringALocalsScope() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitIntOperand(Opcode.CLOSE_LOC, 0);
