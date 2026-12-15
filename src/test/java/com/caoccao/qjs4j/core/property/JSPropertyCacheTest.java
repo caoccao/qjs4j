@@ -18,12 +18,15 @@ package com.caoccao.qjs4j.core.property;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.ReclamationCheck;
+import com.caoccao.qjs4j.core.JSBoolean;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.Bytecode;
 import org.junit.jupiter.api.Test;
 
@@ -155,6 +158,29 @@ public class JSPropertyCacheTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCachedFieldChanges() {
+        assertStringWithJavet("""
+                (() => {
+                  const rows = [{x: 1}, {a: 0, x: 2}, {a: 0, b: 0, x: 3}, {a: 0, b: 0, c: 0, x: 4}];
+                  function read(i) { return rows[i].x; }
+                  const log = [];
+                  for (let i = 0; i < 12; ++i) log.push(read(i % 4));
+                  rows[1].x = 20;
+                  log.push(read(1));
+                  rows[2] = {a: 1, b: 2, x: 30};
+                  log.push(read(2));
+                  delete rows[0].x;
+                  log.push(String(read(0)));
+                  Object.defineProperty(rows[3], 'x', {get() { log.push('getter'); return this.c + 40; }});
+                  log.push(read(3));
+                  rows[2] = new Proxy(rows[2], {get(o, key) { log.push(key); return o[key] + 1; }});
+                  log.push(read(2));
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testCacheDoesNotKeepAPrototypeAlive() throws InterruptedException {
         // The read recorded the prototype it inherited the property from; once nothing else refers to it, it goes.
         context.eval("function readTag(o) { return o.tag; }");
@@ -244,6 +270,24 @@ public class JSPropertyCacheTest extends BaseJavetTest {
         JSPropertyCache cache = bytecode.getGetFieldCache(Arrays.asList(bytecode.getAtoms()).indexOf("value"));
         JSObject plain = (JSObject) context.eval("({ value: 3 })");
         assertThat(cache.get(context, plain).toJavaObject()).isEqualTo(3.0);
+    }
+
+    @Test
+    public void testPrimitiveAndObjectReadCache() {
+        JSPropertyCache cache = new JSPropertyCache(JSPropertyKey.TO_STRING, JSPropertyCache.Operation.GET);
+        JSValue[] receivers = {JSString.of('a'), JSNumber.of(1), JSBoolean.TRUE, context.createJSObject()};
+        JSValue[] methods = {context.eval("String.prototype.toString"), context.eval("Number.prototype.toString"),
+                context.eval("Boolean.prototype.toString"), context.eval("Object.prototype.toString")};
+        for (int i = 0; i < receivers.length; i++) {
+            assertThat(cache.recordGet(context, receivers[i])).isSameAs(methods[i]);
+        }
+        try (JSRuntime runtime = new JSRuntime(); JSContext other = runtime.createContext()) {
+            assertThat(cache.get(other, JSNumber.of(1))).isNull();
+            assertThat(cache.recordGet(other, JSNumber.of(1))).isNull();
+        }
+        for (int i = 0; i < receivers.length; i++) {
+            assertThat(cache.get(context, receivers[i])).isSameAs(methods[i]);
+        }
     }
 
     @Test

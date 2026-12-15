@@ -39,6 +39,12 @@ final class CallOpcodes {
         // Peek at callee to decide buffer strategy (callee is below receiver and args)
         int calleeIndex = directEvalSyntax ? (sp - argCount - 1) : (sp - argCount - 2);
         JSValue calleePreview = (JSValue) stack[calleeIndex];
+        if (!directEvalSyntax && virtualMachine.context.isFunctionCallIntrinsic(calleePreview)
+                && stack[calleeIndex + 1] instanceof JSBytecodeFunction target
+                && target.isDirectlyCallable(virtualMachine.context)) {
+            callIntrinsic(frame, target, argCount, calleeIndex);
+            return;
+        }
         boolean useBorrowedBuffer = calleePreview instanceof JSBytecodeFunction;
 
         // Pop arguments from stack — reuse buffer for bytecode functions
@@ -69,11 +75,7 @@ final class CallOpcodes {
 
     /**
      * Call a bytecode function that {@link JSBytecodeFunction#isDirectlyCallable can be called directly}, as
-     * {@code CALL} and {@code CALL_METHOD} do: with the receiver and arguments on the operand stack above the callee,
-     * and nothing between the interpreter and the VM but this method, which keeps the Java stack a call takes small.
-     * The general path reaches the same {@link VirtualMachine#execute} through the function's own call method.
-     * <p>
-     * Stack: func receiver args -&gt; (the caller stores the result in the callee's slot)
+     * {@code CALL} and {@code CALL_METHOD} do. The stack holds the function, receiver and arguments, in that order.
      *
      * @param frame
      *            the calling frame, with its operand stack depth published
@@ -84,9 +86,18 @@ final class CallOpcodes {
      * @return the result, or undefined with an exception pending
      */
     static JSValue callBytecode(StackFrame frame, JSBytecodeFunction function, int argumentCount) {
+        int calleeSlot = frame.sp - argumentCount - 2;
+        return callBytecode(frame, function, (JSValue) frame.stack()[calleeSlot + 1], argumentCount, calleeSlot);
+    }
+
+    /**
+     * The arguments end at the top of the operand stack in both layouts. The base for the callee and its result must be
+     * explicit because {@code fn.call(thisArg, ...args)} has an extra operand below the arguments.
+     */
+    private static JSValue callBytecode(StackFrame frame, JSBytecodeFunction function, JSValue receiver,
+            int argumentCount, int calleeSlot) {
         VirtualMachine virtualMachine = frame.virtualMachine;
         int firstArgument = frame.sp - argumentCount;
-        JSValue receiver = (JSValue) virtualMachine.valueStack.stack[firstArgument - 1];
         JSValue direct = receiver instanceof JSObject object
                 ? Interpreter.tryFieldMethod(frame, function, object, firstArgument)
                 : null;
@@ -95,12 +106,12 @@ final class CallOpcodes {
             direct = Interpreter.tryBinaryReturn(frame, function, receiver, firstArgument);
         }
         if (direct != null) {
-            virtualMachine.valueStack.setStackTop(firstArgument - 2);
+            virtualMachine.valueStack.setStackTop(calleeSlot);
             return direct;
         }
         JSValue[] args = virtualMachine.borrowArgsBuffer(argumentCount);
         copyArguments(virtualMachine.valueStack.stack, firstArgument, args, argumentCount);
-        virtualMachine.valueStack.stackTop = firstArgument - 2;
+        virtualMachine.valueStack.stackTop = calleeSlot;
         try {
             JSValue result = virtualMachine.execute(function,
                     function.getCallReceiver(virtualMachine.context, receiver), args, argumentCount,
@@ -111,6 +122,18 @@ final class CallOpcodes {
             virtualMachine.captureVMException(e);
             return JSUndefined.INSTANCE;
         }
+    }
+
+    /** Forward the original Function.prototype.call to a target in this realm. */
+    private static void callIntrinsic(StackFrame frame, JSBytecodeFunction target, int argCount, int calleeSlot) {
+        VirtualMachine vm = frame.virtualMachine;
+        // Match the native entry check even when the interpreter's next poll is not due.
+        vm.checkExecutionInterrupt();
+        JSValue receiver = argCount == 0 ? JSUndefined.INSTANCE : (JSValue) frame.stack()[calleeSlot + 2];
+        JSValue result = callBytecode(frame, target, receiver, Math.max(0, argCount - 1), calleeSlot);
+        vm.valueStack.stack[calleeSlot] = result;
+        frame.sp = calleeSlot + 1;
+        vm.valueStack.stackTop = frame.sp;
     }
 
     private static JSValue callResult(VirtualMachine vm, JSValue result) {

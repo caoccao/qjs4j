@@ -249,9 +249,11 @@ public final class JSPropertyCache {
             shape = null;
             type = receiver.getClass();
         }
-        for (Entry entry : entries) {
+        // A read cache only contains data properties. Check the shape before the class at polymorphic sites.
+        for (int i = 0; i < MAX_ENTRIES; i++) {
+            Entry entry = entries[i];
             // A primitive reads through its realm's intrinsic prototype, so its entry is the realm's.
-            if (entry != null && entry.type == type && entry.shape == shape && entry.newShape == null
+            if (entry != null && entry.shape == shape && entry.type == type
                     && (shape == null ? entry.realm == context : shape.getVersion() == entry.version)) {
                 JSObject holder = entry.validChainEnd(start);
                 if (holder != null) {

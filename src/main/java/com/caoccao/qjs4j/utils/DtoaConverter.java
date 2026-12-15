@@ -32,10 +32,14 @@ import java.math.RoundingMode;
  */
 public final class DtoaConverter {
 
+    // 10^22 is the largest exact power of ten in a double. Its odd factor 5^22 fits in 53 bits.
+    private static final double[] FIXED_SCALES = {1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13,
+            1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
     public static final double FIXED_THRESHOLD = 1e21;
+    private static final String FIXED_ZERO_PREFIX = "0." + "0".repeat(22);
+
     public static final int MAX_DIGITS = 100;
     public static final int MAX_PRECISION = 100;
-
     private static final MathContext[] NEAREST = shortestRoundingContexts();
 
     private static void appendExponential(StringBuilder result, String digits, int exponent) {
@@ -126,36 +130,35 @@ public final class DtoaConverter {
      * @param fractionDigits
      *            Number of digits after decimal point (0-100)
      * @return The formatted string in fixed notation
-     * @throws IllegalArgumentException
+     * @throws JSRangeErrorException
      *             if fractionDigits is out of range
      */
     public static String convertFixed(double value, int fractionDigits) {
         checkFractionDigits(fractionDigits);
 
-        // Handle special values
-        if (Double.isNaN(value)) {
-            return "NaN";
+        double magnitude = Math.abs(value);
+        if (fractionDigits < FIXED_SCALES.length) {
+            double scale = FIXED_SCALES[fractionDigits];
+            double scaled = magnitude * scale;
+            // Below 2^52 every half-integer is representable. Rounding the product to double can land
+            // on the midpoint but cannot cross it. In that case recover the exact side with a single
+            // fused operation, rounding a true tie away from zero.
+            if (scaled < 0x1.0p52) {
+                long rounded = (long) scaled;
+                double midpoint = rounded + 0.5;
+                if (scaled > midpoint || (scaled == midpoint && Math.fma(magnitude, scale, -midpoint) >= 0)) {
+                    rounded++;
+                }
+                return formatFixed(rounded, fractionDigits, value < 0);
+            }
         }
-        if (Double.isInfinite(value)) {
-            return value > 0 ? "Infinity" : "-Infinity";
-        }
-
-        // JavaScript uses exponential notation for very large numbers in toFixed
-        if (Math.abs(value) >= FIXED_THRESHOLD) {
+        if (!Double.isFinite(value) || magnitude >= FIXED_THRESHOLD) {
             return convert(value);
         }
-
-        boolean negativeNonZeroInput = value < 0.0;
-        // Use BigDecimal for precise fixed-point formatting
-        // Note: Use new BigDecimal(value) instead of BigDecimal.valueOf(value)
-        // to preserve the exact binary representation of the double, including
-        // floating-point rounding errors, which matches JavaScript behavior.
-        BigDecimal bigDecimal = new BigDecimal(value);
-        bigDecimal = bigDecimal.setScale(fractionDigits, RoundingMode.HALF_UP);
-        if (negativeNonZeroInput && bigDecimal.signum() == 0) {
-            return "-" + bigDecimal.abs().toPlainString();
-        }
-        return bigDecimal.toPlainString();
+        // Round the exact binary value, including any error in the original decimal input.
+        BigDecimal decimal = new BigDecimal(value).setScale(fractionDigits, RoundingMode.HALF_UP);
+        String result = decimal.toPlainString();
+        return value < 0 && decimal.signum() == 0 ? "-" + result : result;
     }
 
     /**
@@ -362,6 +365,29 @@ public final class DtoaConverter {
         String result = mantissaStr + 'e' + (exponent >= 0 ? '+' : "") + exponent;
 
         return result;
+    }
+
+    private static String formatFixed(long rounded, int fractionDigits, boolean negative) {
+        if (fractionDigits == 0) {
+            if (negative && rounded == 0) {
+                return "-0";
+            }
+            return formatInteger(negative ? -rounded : rounded);
+        }
+        // At most a sign, a leading zero, a decimal point and 22 fractional digits.
+        StringBuilder result = new StringBuilder(25);
+        if (negative) {
+            result.append('-');
+        }
+        int start = result.length();
+        result.append(rounded);
+        int point = result.length() - fractionDigits;
+        if (point > start) {
+            result.insert(point, '.');
+        } else {
+            result.insert(start, FIXED_ZERO_PREFIX, 0, 2 + start - point);
+        }
+        return result.toString();
     }
 
     /**
