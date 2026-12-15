@@ -35,11 +35,11 @@ final class ObjectEntries {
             return false;
         }
         try {
-            JSValue keyValue = entry.get(JSPropertyKey.ZERO);
+            JSValue keyValue = readEntryElement(entry, JSPropertyKey.ZERO);
             if (context.hasPendingException()) {
                 return false;
             }
-            JSValue entryValue = entry.get(JSPropertyKey.ONE);
+            JSValue entryValue = readEntryElement(entry, JSPropertyKey.ONE);
             if (context.hasPendingException()) {
                 return false;
             }
@@ -117,5 +117,16 @@ final class ObjectEntries {
             }
         }
         return context.hasPendingException() ? JSUndefined.INSTANCE : result;
+    }
+
+    /** Read index 0 or 1 directly for plain array elements. A hole or accessor still needs ordinary [[Get]]. */
+    private static JSValue readEntryElement(JSObject entry, JSPropertyKey key) {
+        if (entry instanceof JSArray array) {
+            JSValue value = array.getDenseElement(key.toIndex());
+            if (value != null) {
+                return value;
+            }
+        }
+        return entry.get(key);
     }
 }

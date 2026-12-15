@@ -33,6 +33,33 @@ public final class AndroidSmoke {
                     })();
                     """);
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
+            check(context, "Object.fromEntries dense and inherited values", """
+                    (() => {
+                      const entry = ['old', 1];
+                      Object.defineProperty(entry, 0, {get() { this[1] = 2; return 'a'; }});
+                      const hole = ['b', ,];
+                      Object.setPrototypeOf(hole, {get 1() { return 3; }});
+                      const result = Object.fromEntries([['a', 0], entry, hole]);
+                      return result.a === 2 && result.b === 3;
+                    })();
+                    """);
+            check(context, "decimal conversion at the safe integer boundary", """
+                    String(Number.MAX_SAFE_INTEGER) === '9007199254740991'
+                      && String(Number.MIN_SAFE_INTEGER) === '-9007199254740991'
+                      && String(1000000000000000128) === '1000000000000000100'
+                      && String(-0) === '0' && (-0).toExponential() === '0e+0';
+                    """);
+            check(context, "numeric calls and literal chains", """
+                    (() => {
+                      function divide(x, y) { return x / y; }
+                      function mask(x, y) { return (x + y) & 255; }
+                      function mix(x, y) { return x ^ (y << 3); }
+                      function big(x) { return (x + 1n) * 3n / 2n % 5n; }
+                      return Object.is(divide(0, -2), -0) && divide('9', 2) === 4.5
+                        && mask(2147483647, 2) === 1 && mix(5, 3) === 29
+                        && big(2147483647n) === 2n;
+                    })();
+                    """);
             check(context, "function argument and parameter binding boundaries", """
                     (() => {
                       function simple(a) { var local; return local === undefined && arguments[1] === 'extra'; }
@@ -41,6 +68,16 @@ public final class AndroidSmoke {
                       function defaults(a = 2, b = a + 1) { return a + b; }
                       return simple(1, 'extra') && rest(1, 2, 3)
                         && destructure({value: 4}, [5]) === 9 && defaults() === 5;
+                    })();
+                    """);
+            check(context, "counted generator resume across the int32 boundary", """
+                    (() => {
+                      function* range(i, end) { for (; i < end; i++) yield i; return i; }
+                      function resume(it) { return it.next(42); }
+                      const it = range(2147483646, 2147483649);
+                      const a = it.next(), b = resume(it), c = it.next(), last = it.next();
+                      return !a.done && a.value === 2147483646 && !b.done && b.value === 2147483647
+                        && !c.done && c.value === 2147483648 && last.done && last.value === 2147483649;
                     })();
                     """);
             check(context, "delegated generator resume and return", """

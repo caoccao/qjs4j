@@ -38,9 +38,9 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
  * handler.
  * <p>
  * Consecutive local loads feed the next operation in one dispatch. A local increment or decrement can consume its
- * following jump, and an integer literal can consume a numeric AND or OR. The program counter advances past each
- * completed instruction so stack growth retries the right instruction. Named property and global instructions with a
- * four-byte name operand share the cache path in {@link #tryCachedName}.
+ * following jump, and a numeric literal can consume consecutive numeric operations. The program counter advances past
+ * each completed instruction so stack growth retries the right instruction. Named property and global instructions with
+ * a four-byte name operand share the cache path in {@link #tryCachedName}.
  * <p>
  * The interrupt counter is decremented on entry to an activation, every {@link #BACKWARD_JUMPS_PER_POLL} backward jumps
  * and before each handler, so a script cannot run without polling it: every loop jumps backwards and every recursion
@@ -59,6 +59,8 @@ final class Interpreter {
      * loop polls at the cadence it would by decrementing the counter on every jump, without a memory write per jump.
      */
     static final int BACKWARD_JUMPS_PER_POLL = 256;
+    /** GET_LOC, GET_LOC, a one-byte binary operator and RETURN. */
+    static final int BINARY_RETURN_BYTES = 2 * OpcodeCodes.SIZE_U16 + 2;
     /**
      * Bytes of an activation's code that count as one decrement of the interrupt counter as the activation starts:
      * about one instruction.
@@ -86,12 +88,9 @@ final class Interpreter {
         return operand instanceof JSNumber number ? number : null;
     }
 
-    /** a b -> a op b for two numbers, or null for an operator left to the regular dispatch loop. */
-    static JSNumber binaryNumber(int opcode, double x, double y) {
+    /** Keep the less common integer conversions out of the arithmetic path in binaryNumber. */
+    private static JSNumber binaryBitwise(int opcode, double x, double y) {
         return switch (opcode) {
-            case OpcodeCodes.ADD -> number(x + y);
-            case OpcodeCodes.SUB -> number(x - y);
-            case OpcodeCodes.MUL -> number(x * y);
             case OpcodeCodes.AND -> JSNumber.of(int32(x) & int32(y));
             case OpcodeCodes.OR -> JSNumber.of(int32(x) | int32(y));
             case OpcodeCodes.XOR -> JSNumber.of(int32(x) ^ int32(y));
@@ -99,6 +98,17 @@ final class Interpreter {
             case OpcodeCodes.SAR -> JSNumber.of(int32(x) >> int32(y));
             default -> null;
         };
+    }
+
+    /** a b -> a op b for two numbers, or null for an operator left to the regular dispatch loop. */
+    static JSNumber binaryNumber(int opcode, double x, double y) {
+        if (opcode == OpcodeCodes.ADD || opcode == OpcodeCodes.SUB) {
+            return number(opcode == OpcodeCodes.ADD ? x + y : x - y);
+        }
+        if (opcode == OpcodeCodes.MUL) {
+            return number(x * y);
+        }
+        return binaryBitwise(opcode, x, y);
     }
 
     /**
@@ -322,6 +332,46 @@ final class Interpreter {
     }
 
     /**
+     * A number or a string needs neither a private-name remap nor a realm prototype.
+     *
+     * @return the number of operators consumed, or -1 to leave the constant to its handler
+     */
+    private static int pushConstant(JSValue[] constants, byte[] code, int pc, JSStackValue[] stack, int sp, int base) {
+        JSValue value = constants[ByteArrayAccess.read32(code, pc + 1)];
+        if (value instanceof JSNumber number) {
+            if (sp > base && sp < stack.length) {
+                int count = tryNumericChain(code, pc + OpcodeCodes.SIZE_I32, stack, sp, number.value(), base);
+                if (count > 0) {
+                    return count;
+                }
+            }
+        } else if (!(value instanceof JSString)) {
+            return -1;
+        }
+        stack[sp] = value;
+        return 0;
+    }
+
+    /**
+     * Push an integer literal, folding any numeric operators that consume it. At capacity the store must still reach
+     * the stack growth or RangeError path at the original push instruction.
+     *
+     * @return the number of one-byte operators consumed, zero for an ordinary push
+     */
+    private static int pushInteger(byte[] code, int pc, JSStackValue[] stack, int sp, int base) {
+        int value = ByteArrayAccess.read32(code, pc + 1);
+        int next = pc + OpcodeCodes.SIZE_I32;
+        if (sp > base && sp < stack.length && next < code.length) {
+            int count = tryNumericImmediate(code, next, stack, sp, value, base);
+            if (count > 0) {
+                return count;
+            }
+        }
+        stack[sp] = JSNumber.of(value);
+        return 0;
+    }
+
+    /**
      * Write a global reference that {@link #globalReference} made, when it is still the one on the stack.
      *
      * @return true when written; false for the handler
@@ -407,15 +457,10 @@ final class Interpreter {
                             pc++;
                             continue;
                         case OpcodeCodes.PUSH_I32 :
-                            int immediate = ByteArrayAccess.read32(code, pc + 1);
-                            int nextPc = pc + OpcodeCodes.SIZE_I32;
-                            if (tryBitwiseImmediate(code, nextPc, stack, sp, immediate)) {
-                                pc = nextPc + 1;
-                            } else {
-                                stack[sp] = JSNumber.of(immediate);
-                                sp++;
-                                pc = nextPc;
-                            }
+                            // The literal adds one slot, each binary operator removes one.
+                            int count = pushInteger(code, pc, stack, sp, frame.frameStackBase);
+                            pc += OpcodeCodes.SIZE_I32 + count;
+                            sp += 1 - count;
                             continue;
                         case OpcodeCodes.PUT_LOC :
                             locals[ByteArrayAccess.read16(code, pc + 1)] = value(stack[--sp]);
@@ -488,9 +533,22 @@ final class Interpreter {
                             JSNumber a = asNumber(stack[sp - 2]);
                             JSNumber b = asNumber(stack[sp - 1]);
                             if (a != null && b != null) {
+                                // Apply a mask such as (x + y) | 0 before boxing the sum.
+                                if (code[pc + 1] == OpcodeCodes.PUSH_I32 && opcode == OpcodeCodes.ADD) {
+                                    JSNumber masked = tryMask(code, pc + 1, a.value() + b.value());
+                                    if (masked != null) {
+                                        stack[sp - 2] = masked;
+                                        sp--;
+                                        pc += OpcodeCodes.SIZE_I32 + 2;
+                                        continue;
+                                    }
+                                }
                                 stack[sp - 2] = binaryNumber(opcode, a.value(), b.value());
                                 sp--;
                                 pc++;
+                                if (code[pc] == OpcodeCodes.RETURN) {
+                                    return returnFrom(vm, frame, sp, pc);
+                                }
                                 continue;
                             }
                             break;
@@ -593,12 +651,10 @@ final class Interpreter {
                             pc++;
                             continue;
                         case OpcodeCodes.PUSH_CONST : {
-                            // A number or a string needs neither a private-name remap nor a realm prototype.
-                            JSValue constant = constants[ByteArrayAccess.read32(code, pc + 1)];
-                            if (constant instanceof JSString || constant instanceof JSNumber) {
-                                stack[sp] = constant;
-                                sp++;
-                                pc += OpcodeCodes.SIZE_I32;
+                            int consumed = pushConstant(constants, code, pc, stack, sp, frame.frameStackBase);
+                            if (consumed >= 0) {
+                                pc += OpcodeCodes.SIZE_I32 + consumed;
+                                sp += 1 - consumed;
                                 continue;
                             }
                             break;
@@ -821,24 +877,41 @@ final class Interpreter {
     }
 
     /**
-     * Fold a numeric mask such as x & 255 or x | 0 into the literal push. A full operand stack still takes the original
-     * push path so its growth and stack limit apply before the bitwise operation.
+     * Return a binary operation on two numeric parameters without copying arguments or entering a frame. The caller has
+     * checked that the body is exactly {@link #BINARY_RETURN_BYTES} bytes. The two popped call slots cover both loads.
+     * Any coercion, depth error or due interrupt needs the real call.
      */
-    private static boolean tryBitwiseImmediate(byte[] code, int pc, JSStackValue[] stack, int sp, int immediate) {
-        if (pc >= code.length || sp <= 0 || sp >= stack.length) {
-            return false;
+    static JSNumber tryBinaryReturn(StackFrame caller, JSBytecodeFunction function, JSValue receiver,
+            int firstArgument) {
+        Bytecode body = function.getBytecode();
+        int operator = 2 * OpcodeCodes.SIZE_U16;
+        if (body.readOpcode(0) != OpcodeCodes.GET_LOC || body.readOpcode(OpcodeCodes.SIZE_U16) != OpcodeCodes.GET_LOC
+                || body.readOpcode(operator + 1) != OpcodeCodes.RETURN) {
+            return null;
         }
-        int op = code[pc] & 0xFF;
-        if (op != OpcodeCodes.AND && op != OpcodeCodes.OR) {
-            return false;
+        VirtualMachine vm = caller.virtualMachine;
+        int opcode = body.readOpcode(operator);
+        // DIV and MOD go through a handler, which costs one poll count in addition to entry.
+        boolean division = opcode == OpcodeCodes.DIV || opcode == OpcodeCodes.MOD;
+        int charge = 1 + BINARY_RETURN_BYTES / CODE_BYTES_PER_COUNT + (division ? 1 : 0);
+        if (vm.interruptCounter <= charge || caller.getFrameDepth() >= vm.context.getMaxCallDepth()
+                || function.getSelfLocalIndex() >= 0 || function.isDerivedConstructor()
+                || function.getCapturedDerivedThisRef() != null || vm.context.hasPendingException()) {
+            return null;
         }
-        JSNumber number = asNumber(stack[sp - 1]);
-        if (number == null) {
-            return false;
+        JSNumber left = numericParameter(caller, function, firstArgument, body.readU16(1));
+        JSNumber right = numericParameter(caller, function, firstArgument, body.readU16(OpcodeCodes.SIZE_U16 + 1));
+        if (left == null || right == null) {
+            return null;
         }
-        int left = int32(number.value());
-        stack[sp - 1] = JSNumber.of(op == OpcodeCodes.AND ? left & immediate : left | immediate);
-        return true;
+        JSNumber result = division
+                ? NumericOpcodes.divideOrRemainder(opcode == OpcodeCodes.DIV ? Opcode.DIV : Opcode.MOD, left, right)
+                : binaryNumber(opcode, left.value(), right.value());
+        if (result != null) {
+            vm.lastConstructorThisArg = function.getCallReceiver(vm.context, receiver);
+            vm.interruptCounter -= charge;
+        }
+        return result;
     }
 
     /**
@@ -974,6 +1047,56 @@ final class Interpreter {
         return result;
     }
 
+    /** The binary operation has freed the slot needed to push the mask. */
+    private static JSNumber tryMask(byte[] code, int pc, double value) {
+        int next = pc + OpcodeCodes.SIZE_I32;
+        if (next >= code.length) {
+            return null;
+        }
+        int op = code[next] & 0xFF;
+        if (op != OpcodeCodes.AND && op != OpcodeCodes.OR) {
+            return null;
+        }
+        int mask = ByteArrayAccess.read32(code, pc + 1);
+        int left = int32(value);
+        return JSNumber.of(op == OpcodeCodes.AND ? left & mask : left | mask);
+    }
+
+    /**
+     * Each operator takes its left operand from the stack and the previous result as its right operand. Keep the result
+     * unboxed until the first non-number or unsupported operator. Only the operators that run inline without a handler
+     * or interrupt poll can be consumed here.
+     */
+    private static int tryNumericChain(byte[] code, int pc, JSStackValue[] stack, int sp, double immediate, int base) {
+        int count = 0;
+        double right = immediate;
+        operators : while (count < sp - base && count < code.length - pc) {
+            JSNumber left = asNumber(stack[sp - count - 1]);
+            if (left == null) {
+                break;
+            }
+            double x = left.value();
+            switch (code[pc + count] & 0xFF) {
+                case OpcodeCodes.ADD -> right = x + right;
+                case OpcodeCodes.SUB -> right = x - right;
+                case OpcodeCodes.MUL -> right = x * right;
+                case OpcodeCodes.SHL -> right = int32(x) << int32(right);
+                case OpcodeCodes.SAR -> right = int32(x) >> int32(right);
+                case OpcodeCodes.AND -> right = int32(x) & int32(right);
+                case OpcodeCodes.OR -> right = int32(x) | int32(right);
+                case OpcodeCodes.XOR -> right = int32(x) ^ int32(right);
+                default -> {
+                    break operators;
+                }
+            }
+            count++;
+        }
+        if (count != 0) {
+            stack[sp - count] = number(right);
+        }
+        return count;
+    }
+
     /**
      * Evaluate the selected arm of a numeric conditional. Stack: at most one running result and one operand. A self
      * call can use the argument and an integer literal as its own argument expression. No operation here can invoke
@@ -1023,6 +1146,36 @@ final class Interpreter {
             }
         }
         return null;
+    }
+
+    /**
+     * The frame has a left operand and room for the literal. Keep masks such as x & 255 and x | 0 in integer
+     * arithmetic.
+     */
+    private static int tryNumericImmediate(byte[] code, int pc, JSStackValue[] stack, int sp, int immediate, int base) {
+        int op = code[pc] & 0xFF;
+        if (op == OpcodeCodes.AND || op == OpcodeCodes.OR) {
+            JSNumber number = asNumber(stack[sp - 1]);
+            if (number == null) {
+                return 0;
+            }
+            int left = int32(number.value());
+            stack[sp - 1] = JSNumber.of(op == OpcodeCodes.AND ? left & immediate : left | immediate);
+            return 1;
+        }
+        // A step such as n - 1 needs only one operation. Leave the chain scan for shifts and XOR.
+        if (op == OpcodeCodes.ADD || op == OpcodeCodes.SUB || op == OpcodeCodes.MUL) {
+            JSNumber left = asNumber(stack[sp - 1]);
+            if (left == null) {
+                return 0;
+            }
+            stack[sp - 1] = binaryNumber(op, left.value(), immediate);
+            return 1;
+        }
+        if (op != OpcodeCodes.SAR && op != OpcodeCodes.SHL && op != OpcodeCodes.XOR) {
+            return 0;
+        }
+        return tryNumericChain(code, pc, stack, sp, immediate, base);
     }
 
     /**
@@ -1116,6 +1269,68 @@ final class Interpreter {
     }
 
     /**
+     * Resume a counted loop from one yield statement to the same yield. The input is dropped, the counter is stepped,
+     * and a numeric test falls through to a single local load and YIELD. No user code can run in between. Leave the
+     * frame untouched on any other path, including the last step, which can run arbitrary exit code. Stack: empty at
+     * both suspensions, at most two operands in between.
+     */
+    static JSValue tryYieldLoop(VirtualMachine vm, StackFrame frame, int resume) {
+        byte[] code = frame.instructions;
+        int load = resume - 1 - OpcodeCodes.SIZE_U16;
+        // Reject yields of expressions before inspecting the loop or charging the activation.
+        if (load < 0 || resume >= code.length || code[load] != OpcodeCodes.GET_LOC || code[resume] != OpcodeCodes.DROP
+                || (code[resume - 1] & 0xFF) != Opcode.YIELD.getCode()) {
+            return null;
+        }
+        // Entry and the YIELD handler each poll. The single backward jump cannot reach the back-edge poll.
+        int charge = 2 + (code.length - resume) / CODE_BYTES_PER_COUNT;
+        int base = vm.valueStack.stackTop;
+        if (vm.interruptCounter <= charge || base > vm.valueStack.stack.length - 2 || vm.pendingException != null
+                || vm.context.hasPendingException()) {
+            return null;
+        }
+        JSValue result = tryYieldLoopStep(code, frame.locals, resume, load);
+        if (result == null) {
+            return null;
+        }
+        vm.interruptCounter -= charge;
+        // A different caller can resume the same generator. Keep the saved frame relative to that caller.
+        frame.activate(vm, vm.currentFrame, base, base, vm.context.isStrictMode());
+        frame.pc = resume;
+        frame.sp = base;
+        frame.opcodeRequestedReturn = true;
+        frame.returnValue = result;
+        return result;
+    }
+
+    /** Match the loop update and back edge. The test must fall through to the load at the same yield. */
+    private static JSValue tryYieldLoopStep(byte[] code, JSValue[] locals, int resume, int load) {
+        int jump = resume + 1 + OpcodeCodes.SIZE_U8;
+        if (jump > code.length - OpcodeCodes.SIZE_I32 || code[jump] != OpcodeCodes.GOTO) {
+            return null;
+        }
+        int step = code[resume + 1] & 0xFF;
+        if (step != OpcodeCodes.INC_LOC && step != OpcodeCodes.DEC_LOC) {
+            return null;
+        }
+        int index = code[resume + 2] & 0xFF;
+        if (index >= locals.length || !(locals[index] instanceof JSNumber counter)) {
+            return null;
+        }
+        double next = counter.value() + (step == OpcodeCodes.INC_LOC ? 1 : -1);
+        int comparison = load - OpcodeCodes.SIZE_I32 - 1;
+        if (!yieldLoopContinues(code, jumpTarget(code, jump), comparison, locals, index, next)) {
+            return null;
+        }
+        int source = ByteArrayAccess.read16(code, load + 1);
+        if (source >= locals.length || locals[source] == null) {
+            return null;
+        }
+        locals[index] = number(next);
+        return locals[source];
+    }
+
+    /**
      * An operand as a value: every store from the operand stack into a local, a captured variable or a property casts
      * through here. A cast is profiled where it is written, and a cast site that has seen one or two classes is
      * compiled to expect only those and deoptimizes the whole loop when another arrives; here every store shares one
@@ -1123,5 +1338,32 @@ final class Interpreter {
      */
     private static JSValue value(JSStackValue operand) {
         return (JSValue) operand;
+    }
+
+    /** Test the stepped counter against a local or an integer literal without committing the step. */
+    private static boolean yieldLoopContinues(byte[] code, int test, int comparison, JSValue[] locals, int index,
+            double next) {
+        int right = test + OpcodeCodes.SIZE_U16;
+        if (test < 0 || test > comparison - 2 * OpcodeCodes.SIZE_U16 || code[test] != OpcodeCodes.GET_LOC
+                || ByteArrayAccess.read16(code, test + 1) != index) {
+            return false;
+        }
+        double limit;
+        if (code[right] == OpcodeCodes.GET_LOC && right == comparison - OpcodeCodes.SIZE_U16) {
+            int bound = ByteArrayAccess.read16(code, right + 1);
+            if (bound >= locals.length || !(locals[bound] instanceof JSNumber value)) {
+                return false;
+            }
+            limit = bound == index ? next : value.value();
+        } else if (code[right] == OpcodeCodes.PUSH_I32 && right == comparison - OpcodeCodes.SIZE_I32) {
+            limit = ByteArrayAccess.read32(code, right + 1);
+        } else {
+            return false;
+        }
+        int op = code[comparison] & 0xFF;
+        int branch = code[comparison + 1];
+        return op >= OpcodeCodes.LT && op <= OpcodeCodes.GTE
+                && (branch == OpcodeCodes.IF_FALSE || branch == OpcodeCodes.IF_TRUE)
+                && compare(op, next, limit) == (branch == OpcodeCodes.IF_FALSE);
     }
 }

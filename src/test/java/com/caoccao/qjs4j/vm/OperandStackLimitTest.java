@@ -34,6 +34,12 @@ public class OperandStackLimitTest {
     private static final String RANGE_ERROR = "RangeError: Maximum call stack size exceeded";
 
     @Test
+    public void testBigIntLiteralStillNeedsItsOperandSlot() {
+        assertThat(outcomesByCeiling("(function () { return 7n * 3n + 1n; })")).containsExactly(RANGE_ERROR, "22", "22",
+                "22");
+    }
+
+    @Test
     public void testBitwiseLiteralStillNeedsItsOperandSlot() {
         assertThat(outcomesByCeiling("(function (a) { return a | 2; })")).containsExactly(RANGE_ERROR, "3", "3", "3");
         assertThat(outcomesByCeiling("(function (a) { return a & 1; })")).containsExactly(RANGE_ERROR, "1", "1", "1");
@@ -71,6 +77,16 @@ public class OperandStackLimitTest {
         // x + (y + z) holds three locals at once.
         assertThat(outcomesByCeiling("(function (a) { var x = a, y = a, z = a; return x + (y + z); })"))
                 .containsExactly(RANGE_ERROR, RANGE_ERROR, "3", "3", "3");
+    }
+
+    @Test
+    public void testNumericLiteralChainStillNeedsAllOperands() {
+        assertThat(outcomesByCeiling("(function (a) { return a + a * 0.5; })")).containsExactly(RANGE_ERROR,
+                RANGE_ERROR, "1.5", "1.5", "1.5");
+        assertThat(outcomesByCeiling("(function (a) { return (a + a) & 3; })")).containsExactly(RANGE_ERROR, "2", "2",
+                "2");
+        assertThat(outcomesByCeiling("(function (a) { return a - (a ^ (a >> 1)); })")).containsExactly(RANGE_ERROR,
+                RANGE_ERROR, RANGE_ERROR, "0", "0", "0");
     }
 
     @Test

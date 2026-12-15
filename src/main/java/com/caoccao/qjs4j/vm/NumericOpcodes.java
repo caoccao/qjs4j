@@ -165,7 +165,7 @@ final class NumericOpcodes {
         frame.sp = operandStack.stackTop;
     }
 
-    private static JSNumber divideOrRemainder(Opcode op, JSNumber dividend, JSNumber divisor) {
+    static JSNumber divideOrRemainder(Opcode op, JSNumber dividend, JSNumber divisor) {
         double x = dividend.value();
         double y = divisor.value();
         if (op == Opcode.DIV) {

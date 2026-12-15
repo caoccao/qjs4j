@@ -94,7 +94,7 @@ public enum Opcode {
     /** -> bool (delete variable by atom name) */
     DELETE_VAR(151, 5, 0, 1, BindingOpcodes::handleDeleteVar),
     /** a b -> a/b */
-    DIV(153, 1, 2, 1, NumericOpcodes::handleDivisionOrRemainder),
+    DIV(OpcodeCodes.DIV, 1, 2, 1, NumericOpcodes::handleDivisionOrRemainder),
     /** a -> */
     DROP(OpcodeCodes.DROP, 1, 1, 0, StackOpcodes::drop),
     /** a -> a a */
@@ -260,7 +260,7 @@ public enum Opcode {
     /** -> obj prop (make closure var reference, atom+u16) */
     MAKE_VAR_REF_REF(120, 7, 0, 2, BindingOpcodes::handleMakeScopedRef),
     /** a b -> a%b */
-    MOD(154, 1, 2, 1, NumericOpcodes::handleDivisionOrRemainder),
+    MOD(OpcodeCodes.MOD, 1, 2, 1, NumericOpcodes::handleDivisionOrRemainder),
     /** a b -> a*b */
     MUL(OpcodeCodes.MUL, 1, 2, 1, NumericOpcodes::multiplyOrSubtract),
     /** val -> -val (unary minus) */

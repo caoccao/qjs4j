@@ -29,6 +29,41 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class InterpreterTest extends BaseJavetTest {
     @Test
+    public void testBigIntLiteralArithmetic() {
+        assertStringWithJavet("""
+                (() => {
+                  function calculate(x) {
+                    return [x + 1n, x - 1n, x * 2147483647n, x / 3n, x % 7n,
+                            (x * 3n + 1n) % 1000003n, ((x - 5n) / 3n & 255n) ^ 9n | 2n];
+                  }
+                  return [2147483647n, -2147483648n, 0n, 1n << 130n, -(1n << 130n)]
+                    .map(calculate).join(';');
+                })()""", """
+                (x => [(x + 1n) ** 2n, (x * 5n) << 3n, x * 3n + 4n * 5n, x + 1n < 7n].join())(4n)""");
+    }
+
+    @Test
+    public void testBigIntLiteralFallbacks() {
+        assertStringWithJavet("""
+                (() => {
+                  let calls = 0;
+                  function add(x) { return x + 3n + 1n; }
+                  const obj = { valueOf() { calls++; return 4n; } };
+                  const out = [add(4n), add('a'), add(obj), calls];
+                  try { add(4); } catch (e) { out.push(e.name); }
+                  try { add({ valueOf() { throw 'conversion'; } }); } catch (e) { out.push(e); }
+                  return out.join();
+                })()""", """
+                (x => {
+                  const out = [];
+                  try { out.push(x / 0n); } catch (e) { out.push(e.name); }
+                  try { out.push((x * 3n + 1n) % 0n); } catch (e) { out.push(e.name); }
+                  try { out.push((x - 1n) / 0n); } catch (e) { out.push(e.name); }
+                  return out.concat(x * 3n + 1n).join();
+                })(7n)""");
+    }
+
+    @Test
     public void testCallsBetweenBytecodeFunctions() {
         // A direct call returns its value, throws to the caller's handler, and binds this as the callee's mode says.
         assertIntegerWithJavet("""
@@ -171,6 +206,43 @@ public class InterpreterTest extends BaseJavetTest {
                   }
                   const it = values();
                   return [it.next().value, it.return('done').value, it.next().value].join();
+                })()""");
+    }
+
+    @Test
+    public void testNumericLiteralChains() {
+        assertStringWithJavet("""
+                (() => {
+                  function calculate(x, y) {
+                    return [x + 1, x - 1, x * 31, x - (y - 7), x * (y + 1),
+                            (x + y) & 255, (x + y) | 0, (x + y) ^ 1, (x + y) * 2,
+                            x + y * 0.125, x * 0.999 + y * 0.001, x | (y * 1.5), x << 33.25,
+                            x + ((y * 31) ^ (y >> 3)), (x + (y ^ 255)) | 0,
+                            x & (y | 1), x & (y << 1), x | (y >> 1), x - (y ^ 1), x * (y ^ 1),
+                            x << (y ^ 31), x >> (y << 1), x >>> (y & 31), x >>> (y - 1), x >>> (y ^ 2)]
+                      .map(n => Object.is(n, -0) ? '-0' : String(n)).join();
+                  }
+                  return [[2147483647, 33], [-2147483648, -1], [4294967297, 0],
+                          [9007199254740991, 2147483647], [-0, 0], [-3.5, 2.75],
+                          [Infinity, NaN], [NaN, -Infinity]].map(([x, y]) => calculate(x, y)).join(';');
+                })()""");
+    }
+
+    @Test
+    public void testNumericLiteralFallbacks() {
+        assertStringWithJavet("""
+                (() => {
+                  function add(a, b) { return a + (b << 3); }
+                  const log = [];
+                  const left = { valueOf() { log.push('left'); return 4; } };
+                  const right = { valueOf() { log.push('right'); return 2; } };
+                  function scale(a, b) { return a + b * 0.125; }
+                  log.push(scale(left, 2), scale('str', 2), scale(left, right));
+                  log.push(add(5, 2), add(left, 2), add(left, right), add('str', 2));
+                  try { add(1n, 2); } catch (e) { log.push(e.name); }
+                  try { add(left, 2n); } catch (e) { log.push(e.name); }
+                  try { add({ valueOf() { throw 'stop'; } }, 2); } catch (e) { log.push(e); }
+                  return log.concat(add(1, 3)).join();
                 })()""");
     }
 
