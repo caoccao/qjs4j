@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.utils;
 
+import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.math.BigDecimal;
@@ -56,12 +57,17 @@ public final class DtoaConverter {
      * toString() behavior.
      */
     public static String convert(double value) {
-        return convert(value, false);
+        // A safe integer has a unique integer spelling and is always printed in fixed notation.
+        // Larger integers may round-trip through a shorter decimal than their exact value.
+        long integer = (long) value;
+        if (integer == value && Math.abs(value) <= NumberPrototype.MAX_SAFE_INTEGER) {
+            return formatInteger(integer);
+        }
+        return formatShortest(value, false);
     }
 
     /**
-     * Convert a double to string with optional minus zero handling. Implements the ES2024 Number::toString algorithm
-     * using BigDecimal to find the shortest decimal representation, independent of JDK version.
+     * Convert a double to string with optional minus zero handling.
      *
      * @param value
      *            The value to convert
@@ -69,7 +75,10 @@ public final class DtoaConverter {
      *            If true, show "-0" for negative zero
      */
     public static String convert(double value, boolean showMinusZero) {
-        return formatShortest(value, showMinusZero, false);
+        if (showMinusZero && Double.doubleToRawLongBits(value) == Double.doubleToRawLongBits(-0.0)) {
+            return "-0";
+        }
+        return convert(value);
     }
 
     /**
@@ -106,7 +115,7 @@ public final class DtoaConverter {
      * @return The formatted string in exponential notation
      */
     public static String convertExponentialWithoutFractionDigits(double value) {
-        return formatShortest(value, false, true);
+        return formatShortest(value, true);
     }
 
     /**
@@ -396,7 +405,11 @@ public final class DtoaConverter {
         return negative ? "-" + str : str;
     }
 
-    private static String formatShortest(double value, boolean showMinusZero, boolean exponential) {
+    private static String formatInteger(long integer) {
+        return integer == 0 ? "0" : Long.toString(integer);
+    }
+
+    private static String formatShortest(double value, boolean exponential) {
         // Handle special values
         if (Double.isNaN(value)) {
             return "NaN";
@@ -405,10 +418,6 @@ public final class DtoaConverter {
             return value > 0 ? "Infinity" : "-Infinity";
         }
         if (value == 0.0) {
-            // Check for negative zero
-            if (showMinusZero && Double.doubleToRawLongBits(value) == Double.doubleToRawLongBits(-0.0)) {
-                return "-0";
-            }
             return exponential ? "0e+0" : "0";
         }
 

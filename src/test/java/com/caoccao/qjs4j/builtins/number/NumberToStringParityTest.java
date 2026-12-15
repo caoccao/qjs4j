@@ -37,6 +37,34 @@ public class NumberToStringParityTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDecimalIntegerBoundaries() {
+        assertStringWithJavet("""
+                (() => {
+                  const values = [0, 1, 1200, 2147483647, 2147483648, 4294967296,
+                                  2 ** 52 - 0.5, 2 ** 52, Number.MAX_SAFE_INTEGER,
+                                  2 ** 53, 2 ** 53 + 2, 1000000000000000128, 2 ** 63,
+                                  1e20, 1e21, Infinity, NaN];
+                  const out = [];
+                  for (const x of values) {
+                    for (const n of [x, -x]) {
+                      out.push(String(n), n.toString(), n.toPrecision(), n.toExponential());
+                    }
+                  }
+                  return out.join();
+                })()""");
+        assertThat(DtoaConverter.convert(1000000000000000128d, true)).isEqualTo("1000000000000000100");
+    }
+
+    @Test
+    public void testMinusZeroFormatting() {
+        assertThat(DtoaConverter.convert(-0.0)).isEqualTo("0");
+        assertThat(DtoaConverter.convert(-0.0, false)).isEqualTo("0");
+        assertThat(DtoaConverter.convert(-0.0, true)).isEqualTo("-0");
+        assertThat(DtoaConverter.convert(0.0, true)).isEqualTo("0");
+        assertThat(DtoaConverter.convertExponentialWithoutFractionDigits(-0.0)).isEqualTo("0e+0");
+    }
+
+    @Test
     public void testPowersOfTwoUseTheShortestDigits() {
         assertStringWithJavet("String(2 ** -24)", "String(new Float16Array([2 ** -24])[0])", """
                 var out = [];
