@@ -373,6 +373,25 @@ public class ObjectConstructorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testFromEntriesReadsEachElementInOrder() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  const accessor = ['old', 1];
+                  Object.defineProperty(accessor, 0, {
+                    get() { log.push('key'); this[1] = 2; return 'a'; }
+                  });
+                  const hole = ['b', ,];
+                  Object.setPrototypeOf(hole, { get 1() { log.push('inherited'); return 3; } });
+                  const proxy = new Proxy(['c', 4], {
+                    get(target, key) { log.push(typeof key, key); return target[key]; }
+                  });
+                  const result = Object.fromEntries([['x', 1], accessor, hole, proxy, ['x', 5]]);
+                  return JSON.stringify([result, log]);
+                })()""");
+    }
+
+    @Test
     public void testGetOwnPropertyDescriptor() {
         JSObject obj = new JSObject(context);
         obj.set("testProp", new JSString("testValue"));

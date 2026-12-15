@@ -80,6 +80,16 @@ public class OperandStackLimitTest {
     }
 
     @Test
+    public void testNumericLiteralChainStillNeedsAllOperands() {
+        assertThat(outcomesByCeiling("(function (a) { return a + a * 0.5; })")).containsExactly(RANGE_ERROR,
+                RANGE_ERROR, "1.5", "1.5", "1.5");
+        assertThat(outcomesByCeiling("(function (a) { return (a + a) & 3; })")).containsExactly(RANGE_ERROR, "2", "2",
+                "2");
+        assertThat(outcomesByCeiling("(function (a) { return a - (a ^ (a >> 1)); })")).containsExactly(RANGE_ERROR,
+                RANGE_ERROR, RANGE_ERROR, "0", "0", "0");
+    }
+
+    @Test
     public void testProtectedExpressionStillNeedsMarkerAndBothOperands() {
         assertThat(outcomesByCeiling("""
                 (function (a) {

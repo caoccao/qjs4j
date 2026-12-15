@@ -210,6 +210,43 @@ public class InterpreterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNumericLiteralChains() {
+        assertStringWithJavet("""
+                (() => {
+                  function calculate(x, y) {
+                    return [x + 1, x - 1, x * 31, x - (y - 7), x * (y + 1),
+                            (x + y) & 255, (x + y) | 0, (x + y) ^ 1, (x + y) * 2,
+                            x + y * 0.125, x * 0.999 + y * 0.001, x | (y * 1.5), x << 33.25,
+                            x + ((y * 31) ^ (y >> 3)), (x + (y ^ 255)) | 0,
+                            x & (y | 1), x & (y << 1), x | (y >> 1), x - (y ^ 1), x * (y ^ 1),
+                            x << (y ^ 31), x >> (y << 1), x >>> (y & 31), x >>> (y - 1), x >>> (y ^ 2)]
+                      .map(n => Object.is(n, -0) ? '-0' : String(n)).join();
+                  }
+                  return [[2147483647, 33], [-2147483648, -1], [4294967297, 0],
+                          [9007199254740991, 2147483647], [-0, 0], [-3.5, 2.75],
+                          [Infinity, NaN], [NaN, -Infinity]].map(([x, y]) => calculate(x, y)).join(';');
+                })()""");
+    }
+
+    @Test
+    public void testNumericLiteralFallbacks() {
+        assertStringWithJavet("""
+                (() => {
+                  function add(a, b) { return a + (b << 3); }
+                  const log = [];
+                  const left = { valueOf() { log.push('left'); return 4; } };
+                  const right = { valueOf() { log.push('right'); return 2; } };
+                  function scale(a, b) { return a + b * 0.125; }
+                  log.push(scale(left, 2), scale('str', 2), scale(left, right));
+                  log.push(add(5, 2), add(left, 2), add(left, right), add('str', 2));
+                  try { add(1n, 2); } catch (e) { log.push(e.name); }
+                  try { add(left, 2n); } catch (e) { log.push(e.name); }
+                  try { add({ valueOf() { throw 'stop'; } }, 2); } catch (e) { log.push(e); }
+                  return log.concat(add(1, 3)).join();
+                })()""");
+    }
+
+    @Test
     public void testOperandStackGrowsWhenAPushFindsItFull() {
         // Each level keeps operands on the stack across the recursive call, so the stack outgrows its first
         // allocation in the middle of a push.

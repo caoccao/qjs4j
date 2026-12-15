@@ -311,6 +311,33 @@ public class InterpreterInterruptTest extends OpcodeTest {
     }
 
     @Test
+    public void testNumericConstantAndMaskInterruptCharges() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_I32, 7);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 9);
+        emitter.emitPushConstant(JSNumber.of(0.5));
+        emitOpcodes(emitter, Opcode.MUL, Opcode.DUP, Opcode.ADD);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 3);
+        emitOpcodes(emitter, Opcode.AND, Opcode.SUB, Opcode.RETURN);
+
+        // 7 - ((4.5 + 4.5) & 3), where 4.5 is 9 * 0.5. All operators run inline.
+        assertHandlerInterruptCharges(emitter, 0, JSNumber.of(6));
+    }
+
+    @Test
+    public void testNumericLiteralInterruptCharges() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_I32, 81);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 3);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 5);
+        emitter.emitIntOperand(Opcode.PUSH_I32, -31);
+        emitOpcodes(emitter, Opcode.SAR, Opcode.ADD, Opcode.MOD, Opcode.RETURN);
+
+        // 81 % (3 + (5 >> -31)). Only MOD runs through a handler and pays for a poll.
+        assertHandlerInterruptCharges(emitter, 1, JSNumber.of(1));
+    }
+
+    @Test
     public void testProtectedNumericExpressionKeepsCompletionAndPollsOnExit() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitIntOperand(Opcode.PUSH_I32, 7);
