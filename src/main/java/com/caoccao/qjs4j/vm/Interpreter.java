@@ -194,7 +194,7 @@ final class Interpreter {
         Bytecode bytecode = function.getBytecode();
         byte[] code = bytecode.getInstructions();
         JSContext context = caller.virtualMachine.context;
-        JSValue value = readThisField(bytecode, context, code, 0, receiver);
+        JSValue value = bytecode.readCachedField(context, 1, receiver);
         int pc = 1 + OpcodeCodes.SIZE_I32;
         while (value != null && pc < code.length) {
             int op = code[pc] & 0xFF;
@@ -220,7 +220,7 @@ final class Interpreter {
                 right = argument.value();
                 pc += OpcodeCodes.SIZE_U16;
             } else if (op == OpcodeCodes.PUSH_THIS
-                    && readThisField(bytecode, context, code, pc, receiver) instanceof JSNumber field) {
+                    && bytecode.readCachedField(context, pc + 1, receiver) instanceof JSNumber field) {
                 right = field.value();
                 pc += 1 + OpcodeCodes.SIZE_I32;
             } else {
@@ -381,16 +381,6 @@ final class Interpreter {
         return frame.resolvesFreeNamesGlobally() && cache != null && stack[sp - 2] == cache.getNameValue()
                 && !frame.hasDynamicVarBindings() && stack[sp - 3] == context.getGlobalObject()
                 && cache.put(context, value(stack[sp - 1]));
-    }
-
-    private static JSValue readThisField(Bytecode bytecode, JSContext context, byte[] code, int pc, JSObject receiver) {
-        if (pc + 1 + OpcodeCodes.SIZE_I32 >= code.length || code[pc + 1] != OpcodeCodes.GET_FIELD) {
-            return null;
-        }
-        int atom = ByteArrayAccess.read32(code, pc + 2);
-        return atom >= 0 && atom < bytecode.getAtoms().length
-                ? bytecode.getGetFieldCache(atom).get(context, receiver)
-                : null;
     }
 
     /** Leave the frame with the value on top of the stack, and hand it to execute(), as the RETURN handler does. */

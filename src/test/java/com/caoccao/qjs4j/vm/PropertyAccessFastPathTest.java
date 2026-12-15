@@ -52,6 +52,73 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
     }
 
     @Test
+    public void testArrayElementFieldReads() {
+        assertStringWithJavet("""
+                (() => {
+                  const proto = { x: 4 };
+                  const a = [{ x: 1 }, { y: 0, x: 2 }, Object.create(proto), { x: undefined }];
+                  const log = [];
+                  function read(i) { return a[i].x; }
+                  for (let i = 0; i < 12; i++) log.push(read(i & 3));
+                  a[0].x = 5;
+                  proto.x = 6;
+                  log.push(read(-0), read(2));
+                  Object.setPrototypeOf(a[2], { x: 7 });
+                  delete a[1].x;
+                  log.push(read(2), read(1));
+                  Object.defineProperty(a[0], 'x', { get() { log.push(this === a[0]); throw 42; } });
+                  try { read(0); } catch (e) { log.push(e); }
+                  a[0] = new Proxy({ x: 8 }, { get(t, k) { log.push(k); return t[k]; } });
+                  log.push(read(0));
+                  return JSON.stringify(log);
+                })()
+                """, """
+                (() => {
+                  const log = [];
+                  const point = { x: 3, m() { return this.x; } };
+                  const a = [point, null, , 'abc'];
+                  function read(i) { return a[i].x; }
+                  function call(i) { return a[i].m(); }
+                  log.push(read(0), read(0), call(0), call(0), read(3));
+                  for (const i of [1, 2, 4]) {
+                    try { read(i); } catch (e) { log.push(e.name); }
+                  }
+                  Object.defineProperty(a, 0, { get() { log.push('index'); return point; } });
+                  log.push(read({ toString() { log.push('key'); return '0'; } }), read(0));
+                  return JSON.stringify(log);
+                })()
+                """);
+    }
+
+    @Test
+    public void testArrayElementPrimitiveFields() {
+        assertStringWithJavet("""
+                (() => {
+                  const a = [1, 'text', false, { x: 4 }];
+                  const log = [];
+                  function read(i) { return a[i].x; }
+                  try {
+                    Number.prototype.x = 1;
+                    String.prototype.x = 2;
+                    Boolean.prototype.x = 3;
+                    for (let i = 0; i < 12; i++) log.push(read(i & 3));
+                    Number.prototype.x = 5;
+                    delete Boolean.prototype.x;
+                    Object.defineProperty(String.prototype, 'x', {
+                      configurable: true, get() { 'use strict'; log.push(typeof this); return this.length; }
+                    });
+                    log.push(read(0), read(1), read(2));
+                    return JSON.stringify(log);
+                  } finally {
+                    delete Number.prototype.x;
+                    delete String.prototype.x;
+                    delete Boolean.prototype.x;
+                  }
+                })()
+                """);
+    }
+
+    @Test
     public void testArrayElementReads() {
         assertStringWithJavet("""
                 var a = [10, , 30, 'x', { k: 1 }];

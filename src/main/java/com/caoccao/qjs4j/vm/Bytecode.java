@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
@@ -456,6 +457,23 @@ public final class Bytecode {
     /** Decode a four-byte atom-pool index and resolve the name at that operand. */
     String readAtom(int offset) {
         return getAtom(readU32(offset));
+    }
+
+    /**
+     * Read a following GET_FIELD only if its cache already knows the answer. Leave cache creation, recording and any
+     * read that can run script to normal dispatch at the field instruction.
+     */
+    JSValue readCachedField(JSContext context, int pc, JSValue receiver) {
+        if (pc >= instructions.length - OpcodeCodes.SIZE_I32 || instructions[pc] != OpcodeCodes.GET_FIELD) {
+            return null;
+        }
+        JSPropertyCache[] caches = getFieldCaches;
+        if (caches == null) {
+            return null;
+        }
+        int atom = readI32(pc + 1);
+        JSPropertyCache cache = atom >= 0 && atom < caches.length ? caches[atom] : null;
+        return cache == null ? null : cache.get(context, receiver);
     }
 
     public int readI32(int offset) {

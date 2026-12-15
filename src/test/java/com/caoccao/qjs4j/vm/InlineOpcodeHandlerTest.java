@@ -41,6 +41,62 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
     }
 
     @Test
+    public void testArrayElementConsumesOnlyACachedField() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitOpcode(Opcode.GET_ARRAY_EL);
+        int field = emitter.currentOffset();
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD, "x");
+        int end = emitter.currentOffset();
+        emitter.emitOpcode(Opcode.RETURN);
+        JSObject point = context.createJSObject();
+        point.set("x", JSNumber.of(7));
+        JSArray array = context.createJSArray(point);
+        StackFrame frame = activate(emitter, 0, JSUndefined.INSTANCE);
+        frame.push(array);
+        frame.push(JSNumber.of(0));
+        PropertyOpcodes.handleGetArrayEl(Opcode.GET_ARRAY_EL, frame);
+        assertThat(frame.pc).isEqualTo(field);
+        assertThat(frame.sp).isEqualTo(frame.frameStackBase + 1);
+        assertThat(frame.pop()).isSameAs(point);
+
+        assertNumberValue(frame.bytecode.getGetFieldCache(0).recordGet(context, point), 7);
+        point.set("x", JSNumber.of(9));
+        frame.pc = 0;
+        frame.push(array);
+        frame.push(JSNumber.of(0));
+        PropertyOpcodes.handleGetArrayEl(Opcode.GET_ARRAY_EL, frame);
+        assertThat(frame.sp).isEqualTo(frame.frameStackBase + 1);
+        if (Runtime.version().feature() < 25) {
+            assertThat(frame.pc).isEqualTo(end);
+            assertNumberValue(frame.peek(0), 9);
+        } else {
+            assertThat(frame.pc).isEqualTo(field);
+            assertThat(frame.peek(0)).isSameAs(point);
+        }
+    }
+
+    @Test
+    public void testArrayElementWithReceiverLeavesCachedFieldForDispatch() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitOpcode(Opcode.GET_ARRAY_EL2);
+        int field = emitter.currentOffset();
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD, "x");
+        emitter.emitOpcode(Opcode.RETURN);
+        JSObject point = context.createJSObject();
+        point.set("x", JSNumber.of(7));
+        JSArray array = context.createJSArray(point);
+        StackFrame frame = activate(emitter, 0, JSUndefined.INSTANCE);
+        assertNumberValue(frame.bytecode.getGetFieldCache(0).recordGet(context, point), 7);
+        frame.push(array);
+        frame.push(JSNumber.of(0));
+        PropertyOpcodes.handleGetArrayEl2(Opcode.GET_ARRAY_EL2, frame);
+        assertThat(frame.pc).isEqualTo(field);
+        assertThat(frame.sp).isEqualTo(frame.frameStackBase + 2);
+        assertThat(frame.peek(0)).isSameAs(point);
+        assertThat(frame.peek(1)).isSameAs(array);
+    }
+
+    @Test
     public void testBigIntLiteralChainStopsAtZeroDivisor() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, 3);

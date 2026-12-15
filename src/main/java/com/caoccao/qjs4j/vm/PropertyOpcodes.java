@@ -23,6 +23,9 @@ import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 /** Bytecode operations on indexed and named properties. */
 final class PropertyOpcodes {
+    // JDK 25 C2 runs separate indexed and named reads faster. The JIT folds this choice at compilation.
+    private static final boolean FUSE_INDEXED_FIELD_READ = Runtime.version().feature() < 25;
+
     private PropertyOpcodes() {
     }
 
@@ -96,8 +99,17 @@ final class PropertyOpcodes {
             int index = (int) numericIndex;
             JSValue element = index == numericIndex && index >= 0 ? array.getDenseElement(index) : null;
             if (element != null) {
+                // Stack: array index -> element.field on a cache hit. GET_ARRAY_EL2 keeps the receiver.
+                int nextPc = frame.pc + op.getSize();
+                JSValue field = FUSE_INDEXED_FIELD_READ && !preserveReceiver
+                        ? frame.bytecode.readCachedField(vm.context, nextPc, element)
+                        : null;
+                if (field != null) {
+                    element = field;
+                    nextPc += OpcodeCodes.SIZE_I32;
+                }
                 stack[resultIndex] = element;
-                frame.finishOpcode(op, resultIndex + 1);
+                frame.finishOpcode(nextPc, resultIndex + 1);
                 return;
             }
         }

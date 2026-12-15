@@ -252,8 +252,12 @@ public final class JSPropertyCache {
         // A read cache only contains data properties. Check the shape before the class at polymorphic sites.
         for (int i = 0; i < MAX_ENTRIES; i++) {
             Entry entry = entries[i];
+            // Entries fill from slot zero. A getter or proxy may leave the entire cache empty.
+            if (entry == null) {
+                return null;
+            }
             // A primitive reads through its realm's intrinsic prototype, so its entry is the realm's.
-            if (entry != null && entry.shape == shape && entry.type == type
+            if (entry.shape == shape && entry.type == type
                     && (shape == null ? entry.realm == context : shape.getVersion() == entry.version)) {
                 JSObject holder = entry.validChainEnd(start);
                 if (holder != null) {
@@ -436,6 +440,7 @@ public final class JSPropertyCache {
     private boolean triesRecording() {
         if (megamorphic && (++skippedLookups & (LOOKUPS_PER_MEGAMORPHIC_RETRY - 1)) == 0) {
             Arrays.fill(entries, null);
+            nextEntry = 0;
             evictions = 0;
             megamorphic = false;
         }
