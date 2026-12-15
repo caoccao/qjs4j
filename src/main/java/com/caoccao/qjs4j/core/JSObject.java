@@ -217,6 +217,12 @@ public non-sealed class JSObject extends JSValue {
                     : context;
         }
         try {
+            if (getter instanceof JSBytecodeFunction function && receiver instanceof JSObject object) {
+                JSValue value = readerContext.getVirtualMachine().tryFieldGetter(function, object);
+                if (value != null) {
+                    return value;
+                }
+            }
             JSValue result = getter.call(readerContext, receiver);
             if (readerContext.hasPendingException()) {
                 return result != null ? result : readerContext.getPendingException();

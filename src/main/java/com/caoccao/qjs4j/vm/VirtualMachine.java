@@ -1481,6 +1481,32 @@ public final class VirtualMachine {
         return new JSString(keyString != null ? keyString : key.toPropertyString());
     }
 
+    /**
+     * Try a getter whose entire body is PUSH_THIS, GET_FIELD, RETURN. An implicit call has no argument slots to reuse,
+     * so the receiver must fit above the caller's published stack top. The field method checks the receiver binding,
+     * depth and interrupt budget and reads only cached data properties.
+     *
+     * @return the field value, or null to call the getter normally
+     */
+    public JSValue tryFieldGetter(JSBytecodeFunction function, JSObject receiver) {
+        byte[] code = function.getBytecode().getInstructions();
+        if (code.length != 1 + OpcodeCodes.SIZE_I32 + 1 || code[code.length - 1] != OpcodeCodes.RETURN) {
+            return null;
+        }
+        StackFrame caller = currentFrame;
+        int top = valueStack.stackTop;
+        if (caller == null || pendingException != null || top >= valueStack.stack.length
+                || !function.isDirectlyCallable(context)) {
+            return null;
+        }
+        JSValue result = Interpreter.tryFieldMethod(caller, function, receiver, caller.sp);
+        if (result != null) {
+            // PUSH_THIS would overwrite a discarded operand here and RETURN would release it.
+            valueStack.stack[top] = null;
+        }
+        return result;
+    }
+
     void writeReferenceValue(StackFrame frame, Opcode makeRefOpcode, int refIndex, JSValue value) {
         switch (makeRefOpcode) {
             case MAKE_LOC_REF -> {
