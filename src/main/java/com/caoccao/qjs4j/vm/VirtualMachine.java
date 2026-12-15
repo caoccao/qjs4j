@@ -900,6 +900,23 @@ public final class VirtualMachine {
         }
     }
 
+    /** Resume a synchronous generator with next(value). Only a plain yield can discard that input. */
+    public JSValue executeGeneratorNext(JSGeneratorState state, JSValue value) {
+        if (state.hasSuspendedExecutionState() && !state.hasPendingResumeRecord()) {
+            if (state.getLastYieldType() == YieldResult.Type.YIELD && state.getSuspendedStackValues().length == 0
+                    && !state.getFunction().isAsync()) {
+                JSValue yielded = Interpreter.tryYieldLoop(this, state.getSuspendedFrame(),
+                        state.getSuspendedProgramCounter());
+                if (yielded != null) {
+                    state.setLastYieldValue(yielded);
+                    return yielded;
+                }
+            }
+            state.setPendingResumeRecord(JSGeneratorState.ResumeKind.NEXT, value);
+        }
+        return executeGenerator(state);
+    }
+
     /**
      * Leave the frame of a bytecode activation for good, by a return, a tail call or an exception that no handler in it
      * catches. A suspension (yield, await) is not an exit: it goes through {@link #requestOpcodeReturnFromExecute} and

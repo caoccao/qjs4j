@@ -97,14 +97,8 @@ public final class JSGenerator extends JSObject {
             return JSUndefined.INSTANCE;
         }
 
-        // A generator resumes its saved frame from INITIAL_YIELD on. Only the next input is needed, never a
-        // growing history of inputs to replay.
-        if (generatorState.hasSuspendedExecutionState() && !generatorState.hasPendingResumeRecord()) {
-            generatorState.setPendingResumeRecord(JSGeneratorState.ResumeKind.NEXT, value);
-        }
-
         try {
-            JSValue yieldValue = context.getVirtualMachine().executeGenerator(generatorState);
+            JSValue yieldValue = context.getVirtualMachine().executeGeneratorNext(generatorState, value);
             if (generatorState.isAwaitSuspended()) {
                 state = State.SUSPENDED_YIELD;
                 return JSUndefined.INSTANCE;

@@ -1269,6 +1269,68 @@ final class Interpreter {
     }
 
     /**
+     * Resume a counted loop from one yield statement to the same yield. The input is dropped, the counter is stepped,
+     * and a numeric test falls through to a single local load and YIELD. No user code can run in between. Leave the
+     * frame untouched on any other path, including the last step, which can run arbitrary exit code. Stack: empty at
+     * both suspensions, at most two operands in between.
+     */
+    static JSValue tryYieldLoop(VirtualMachine vm, StackFrame frame, int resume) {
+        byte[] code = frame.instructions;
+        int load = resume - 1 - OpcodeCodes.SIZE_U16;
+        // Reject yields of expressions before inspecting the loop or charging the activation.
+        if (load < 0 || resume >= code.length || code[load] != OpcodeCodes.GET_LOC || code[resume] != OpcodeCodes.DROP
+                || (code[resume - 1] & 0xFF) != Opcode.YIELD.getCode()) {
+            return null;
+        }
+        // Entry and the YIELD handler each poll. The single backward jump cannot reach the back-edge poll.
+        int charge = 2 + (code.length - resume) / CODE_BYTES_PER_COUNT;
+        int base = vm.valueStack.stackTop;
+        if (vm.interruptCounter <= charge || base > vm.valueStack.stack.length - 2 || vm.pendingException != null
+                || vm.context.hasPendingException()) {
+            return null;
+        }
+        JSValue result = tryYieldLoopStep(code, frame.locals, resume, load);
+        if (result == null) {
+            return null;
+        }
+        vm.interruptCounter -= charge;
+        // A different caller can resume the same generator. Keep the saved frame relative to that caller.
+        frame.activate(vm, vm.currentFrame, base, base, vm.context.isStrictMode());
+        frame.pc = resume;
+        frame.sp = base;
+        frame.opcodeRequestedReturn = true;
+        frame.returnValue = result;
+        return result;
+    }
+
+    /** Match the loop update and back edge. The test must fall through to the load at the same yield. */
+    private static JSValue tryYieldLoopStep(byte[] code, JSValue[] locals, int resume, int load) {
+        int jump = resume + 1 + OpcodeCodes.SIZE_U8;
+        if (jump > code.length - OpcodeCodes.SIZE_I32 || code[jump] != OpcodeCodes.GOTO) {
+            return null;
+        }
+        int step = code[resume + 1] & 0xFF;
+        if (step != OpcodeCodes.INC_LOC && step != OpcodeCodes.DEC_LOC) {
+            return null;
+        }
+        int index = code[resume + 2] & 0xFF;
+        if (index >= locals.length || !(locals[index] instanceof JSNumber counter)) {
+            return null;
+        }
+        double next = counter.value() + (step == OpcodeCodes.INC_LOC ? 1 : -1);
+        int comparison = load - OpcodeCodes.SIZE_I32 - 1;
+        if (!yieldLoopContinues(code, jumpTarget(code, jump), comparison, locals, index, next)) {
+            return null;
+        }
+        int source = ByteArrayAccess.read16(code, load + 1);
+        if (source >= locals.length || locals[source] == null) {
+            return null;
+        }
+        locals[index] = number(next);
+        return locals[source];
+    }
+
+    /**
      * An operand as a value: every store from the operand stack into a local, a captured variable or a property casts
      * through here. A cast is profiled where it is written, and a cast site that has seen one or two classes is
      * compiled to expect only those and deoptimizes the whole loop when another arrives; here every store shares one
@@ -1276,5 +1338,32 @@ final class Interpreter {
      */
     private static JSValue value(JSStackValue operand) {
         return (JSValue) operand;
+    }
+
+    /** Test the stepped counter against a local or an integer literal without committing the step. */
+    private static boolean yieldLoopContinues(byte[] code, int test, int comparison, JSValue[] locals, int index,
+            double next) {
+        int right = test + OpcodeCodes.SIZE_U16;
+        if (test < 0 || test > comparison - 2 * OpcodeCodes.SIZE_U16 || code[test] != OpcodeCodes.GET_LOC
+                || ByteArrayAccess.read16(code, test + 1) != index) {
+            return false;
+        }
+        double limit;
+        if (code[right] == OpcodeCodes.GET_LOC && right == comparison - OpcodeCodes.SIZE_U16) {
+            int bound = ByteArrayAccess.read16(code, right + 1);
+            if (bound >= locals.length || !(locals[bound] instanceof JSNumber value)) {
+                return false;
+            }
+            limit = bound == index ? next : value.value();
+        } else if (code[right] == OpcodeCodes.PUSH_I32 && right == comparison - OpcodeCodes.SIZE_I32) {
+            limit = ByteArrayAccess.read32(code, right + 1);
+        } else {
+            return false;
+        }
+        int op = code[comparison] & 0xFF;
+        int branch = code[comparison + 1];
+        return op >= OpcodeCodes.LT && op <= OpcodeCodes.GTE
+                && (branch == OpcodeCodes.IF_FALSE || branch == OpcodeCodes.IF_TRUE)
+                && compare(op, next, limit) == (branch == OpcodeCodes.IF_FALSE);
     }
 }
