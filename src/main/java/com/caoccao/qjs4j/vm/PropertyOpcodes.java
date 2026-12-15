@@ -17,9 +17,11 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 /** Bytecode operations on indexed and named properties. */
 final class PropertyOpcodes {
@@ -102,7 +104,7 @@ final class PropertyOpcodes {
                 // Stack: array index -> element.field on a cache hit. GET_ARRAY_EL2 keeps the receiver.
                 int nextPc = frame.pc + op.getSize();
                 JSValue field = FUSE_INDEXED_FIELD_READ && !preserveReceiver
-                        ? frame.bytecode.readCachedField(vm.context, nextPc, element)
+                        ? readCachedField(frame.caches, vm.context, frame.instructions, nextPc, element)
                         : null;
                 if (field != null) {
                     element = field;
@@ -207,7 +209,7 @@ final class PropertyOpcodes {
         JSValue objectValue = (JSValue) stack[--sp];
 
         if (objectValue instanceof JSObject object) {
-            JSPropertyKey fieldKey = frame.bytecode.getCachedPropertyKey(fieldNameAtom);
+            JSPropertyKey fieldKey = frame.caches.getPropertyKey(fieldNameAtom);
             boolean defineSucceeded = object.defineProperty(fieldKey, value, JSPropertyDescriptor.DataState.All);
             if (!defineSucceeded) {
                 frame.raiseTypeError("Cannot redefine property: " + fieldKey.toPropertyString());
@@ -305,8 +307,8 @@ final class PropertyOpcodes {
             return;
         }
 
-        frame.push(getNamedProperty(frame, objectValue, frame.bytecode.getCachedPropertyKey(atomIndex), fieldName,
-                objectValue));
+        frame.push(
+                getNamedProperty(frame, objectValue, frame.caches.getPropertyKey(atomIndex), fieldName, objectValue));
         frame.pc = pc + op.getSize();
     }
 
@@ -349,7 +351,7 @@ final class PropertyOpcodes {
         String fieldName = frame.bytecode.getAtom(atomIndex);
         JSValue objectValue = frame.pop();
         JSValue fieldValue = frame.peek(0);
-        JSPropertyKey propertyKey = frame.bytecode.getCachedPropertyKey(atomIndex);
+        JSPropertyKey propertyKey = frame.caches.getPropertyKey(atomIndex);
 
         putProperty(frame, objectValue, propertyKey, fieldName, null, fieldValue);
         frame.pc = pc + op.getSize();
@@ -402,6 +404,15 @@ final class PropertyOpcodes {
             return;
         }
         putPrimitiveProperty(frame, receiver, key, fieldName, index, value);
+    }
+
+    /** Consume a following GET_FIELD only on a hit. Normal dispatch handles misses and reads that can run script. */
+    static JSValue readCachedField(FunctionCaches caches, JSContext context, byte[] code, int pc, JSValue receiver) {
+        if (pc >= code.length - OpcodeCodes.SIZE_I32 || code[pc] != OpcodeCodes.GET_FIELD) {
+            return null;
+        }
+        JSPropertyCache cache = caches.findFieldReadCache(ByteArrayAccess.read32(code, pc + 1));
+        return cache == null ? null : cache.get(context, receiver);
     }
 
     static void setObjectProperty(VirtualMachine vm, JSObject target, JSPropertyKey key, JSValue value) {

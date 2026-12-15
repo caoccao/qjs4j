@@ -59,7 +59,7 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
         assertThat(frame.sp).isEqualTo(frame.frameStackBase + 1);
         assertThat(frame.pop()).isSameAs(point);
 
-        assertNumberValue(frame.bytecode.getGetFieldCache(0).recordGet(context, point), 7);
+        assertNumberValue(frame.caches.getFieldReadCache(0).recordGet(context, point), 7);
         point.set("x", JSNumber.of(9));
         frame.pc = 0;
         frame.push(array);
@@ -86,7 +86,7 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
         point.set("x", JSNumber.of(7));
         JSArray array = context.createJSArray(point);
         StackFrame frame = activate(emitter, 0, JSUndefined.INSTANCE);
-        assertNumberValue(frame.bytecode.getGetFieldCache(0).recordGet(context, point), 7);
+        assertNumberValue(frame.caches.getFieldReadCache(0).recordGet(context, point), 7);
         frame.push(array);
         frame.push(JSNumber.of(0));
         PropertyOpcodes.handleGetArrayEl2(Opcode.GET_ARRAY_EL2, frame);

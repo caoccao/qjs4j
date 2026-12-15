@@ -167,7 +167,9 @@ where two of them need each other (the transformer and linker call back into the
 - **Opcode**: Enumeration of the bytecode instruction set; each constant's handler implements the opcode in full
 - **StackFrame**: Call frame and activation state in one object (QuickJS `JSStackFrame`): locals, arguments, captures, program counter and operand stack depth
 - **CallStack**: Value stack for operand manipulation
-- **Bytecode**: Instructions and pools, plus the inline caches of the names its instructions use
+- **Bytecode** holds the encoded instructions and operand pools. **BytecodeMetadata** describes local slots, source positions, call names and direct eval scopes.
+- **BytecodeAnalysis** scans instructions and nested captures for direct eval and closure variable usage.
+- **FunctionTemplate** shares the bytecode, analysis, creation scope and **FunctionCaches** across closures. Independent functions can execute the same bytecode with separate name caches and stack markers.
 - Critical opcodes: `RETURN_ASYNC` (async return), `FOR_OF_START/NEXT` (sync iteration), `FOR_AWAIT_OF_START/NEXT` (async iteration), `CALL`, `NEW`, `GET_FIELD`, `SET_FIELD`
 
 #### Shapes and inline caches (core/)

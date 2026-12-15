@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseTest;
-import com.caoccao.qjs4j.core.JSValue;
 import org.junit.jupiter.api.Test;
 
 import java.util.BitSet;
@@ -40,19 +39,18 @@ public class BytecodeDirectEvalScopeTest extends BaseTest {
         outerLocalIndexes.set(0);
         DirectEvalScope recorded = new DirectEvalScope(new int[]{0, 2}, constantLocalIndexes, lexicalLocalIndexes,
                 outerLocalIndexes, null, true);
-        Bytecode bytecode = new Bytecode(new byte[0], JSValue.NO_ARGS, new String[0], 3);
-        assertThat(bytecode.getDirectEvalScopes()).isNull();
-        assertThat(bytecode.getCreationScope()).isNull();
-        DirectEvalScope fallback = bytecode.getDirectEvalScope(0);
+        assertThat(new BytecodeMetadata(3, null).hasDirectEvalScopes()).isFalse();
+        BytecodeMetadata metadata = new BytecodeMetadata(3, null, new int[0], null, Map.of(4, recorded));
+        assertThat(metadata.hasDirectEvalScopes()).isTrue();
+        DirectEvalScope fallback = metadata.getDirectEvalScope(0);
         assertThat(fallback.getLocalIndexes()).containsExactly(0, 1, 2);
         assertThat(fallback.isConstant(2)).isFalse();
         assertThat(fallback.isLexical(2)).isFalse();
         assertThat(fallback.isOuter(0)).isFalse();
         assertThat(fallback.isInParameterList()).isFalse();
-        assertThat(bytecode.getDirectEvalScope(7)).isSameAs(fallback);
+        assertThat(metadata.getDirectEvalScope(7)).isSameAs(fallback);
 
-        bytecode.setDirectEvalScopes(Map.of(4, recorded));
-        assertThat(bytecode.getDirectEvalScope(4)).isSameAs(recorded);
+        assertThat(metadata.getDirectEvalScope(4)).isSameAs(recorded);
         assertThat(recorded.getLocalIndexes()).containsExactly(0, 2);
         assertThat(recorded.isConstant(0)).isFalse();
         assertThat(recorded.isConstant(2)).isTrue();
@@ -61,10 +59,8 @@ public class BytecodeDirectEvalScopeTest extends BaseTest {
         assertThat(recorded.isOuter(0)).isTrue();
         assertThat(recorded.isOuter(2)).isFalse();
         assertThat(recorded.isInParameterList()).isTrue();
-        assertThat(bytecode.getDirectEvalScope(5)).isSameAs(fallback);
+        assertThat(metadata.getDirectEvalScope(5)).isSameAs(fallback);
 
-        bytecode.setCreationScope(recorded);
-        assertThat(bytecode.getCreationScope()).isSameAs(recorded);
         assertThat(DirectEvalScope.NONE.getLocalIndexes()).isEmpty();
     }
 }

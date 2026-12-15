@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.vm.BytecodeMetadata;
 import com.caoccao.qjs4j.vm.BytecodeOperands;
 import com.caoccao.qjs4j.vm.DirectEvalScope;
 import com.caoccao.qjs4j.vm.Opcode;
@@ -100,22 +101,22 @@ public final class BytecodeEmitter {
         JSValue[] constants = constantPool.toArray(JSValue.NO_ARGS);
         String[] atoms = atomPool.toArray(new String[0]);
 
-        Bytecode bytecode = new Bytecode(instructions, constants, atoms, localCount, localVarNames);
-        bytecode.setSourcePositions(Arrays.copyOf(sourcePositions, sourcePositionsSize));
-        bytecode.setCallDescriptions(callDescriptions);
+        Map<Integer, DirectEvalScope> directEvalScopes = null;
         if (directEvalScopeChains != null) {
-            Map<Integer, DirectEvalScope> directEvalScopes = new HashMap<>();
-            directEvalScopeChains.forEach(
-                    (pc, openScopes) -> directEvalScopes.put(pc, ScopeManager.resolveDirectEvalScope(openScopes)));
-            bytecode.setDirectEvalScopes(directEvalScopes);
+            directEvalScopes = new HashMap<>();
+            for (var entry : directEvalScopeChains.entrySet()) {
+                directEvalScopes.put(entry.getKey(), ScopeManager.resolveDirectEvalScope(entry.getValue()));
+            }
         }
         if (closureScopeChains != null) {
             for (ClosureScopeChain chain : closureScopeChains) {
-                chain.function().getBytecode()
+                chain.function().getTemplate()
                         .setCreationScope(ScopeManager.resolveDirectEvalScope(chain.openScopes()));
             }
         }
-        return bytecode;
+        BytecodeMetadata metadata = new BytecodeMetadata(localCount, localVarNames,
+                Arrays.copyOf(sourcePositions, sourcePositionsSize), callDescriptions, directEvalScopes);
+        return new Bytecode(instructions, constants, atoms, metadata);
     }
 
     /**

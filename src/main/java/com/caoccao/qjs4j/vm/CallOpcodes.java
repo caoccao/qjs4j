@@ -155,7 +155,7 @@ final class CallOpcodes {
      * ({@code o.a.b is not a function}), or, for a literal callee, by its value.
      */
     private static String describeCallee(StackFrame frame, JSValue callee) {
-        String description = frame.bytecode.getCallDescription(frame.pc);
+        String description = frame.bytecode.getMetadata().getCallDescription(frame.pc);
         if (description != null) {
             return description;
         }
@@ -189,7 +189,7 @@ final class CallOpcodes {
             if (isConstructorCall != 0) {
                 // A `new` with spread arguments names its callee; a super(...) call has no description, and names the
                 // super constructor and the class, as V8 does.
-                String description = frame.bytecode.getCallDescription(pc);
+                String description = frame.bytecode.getMetadata().getCallDescription(pc);
                 if (!JSTypeChecking.isConstructor(functionValue)) {
                     frame.raiseTypeError(description != null
                             ? description + " is not a constructor"
@@ -289,7 +289,7 @@ final class CallOpcodes {
         } else if (constructor instanceof JSFunction jsFunction) {
             // Check if the function is constructable
             if (!JSTypeChecking.isConstructor(jsFunction)) {
-                String description = frame.bytecode.getCallDescription(frame.pc);
+                String description = frame.bytecode.getMetadata().getCallDescription(frame.pc);
                 context.throwTypeError(
                         (description != null ? description : jsFunction.getName()) + " is not a constructor");
                 virtualMachine.pendingException = context.getPendingException();
@@ -361,7 +361,7 @@ final class CallOpcodes {
         JSContext context = virtualMachine.context;
         // A class's static initializer runs once, with the class as its receiver and its home object.
         if (function instanceof JSBytecodeFunction bytecodeFunction && receiver instanceof JSObject receiverObject
-                && bytecodeFunction.getBytecode().isStaticInitializer()) {
+                && bytecodeFunction.getTemplate().isStaticInitializer()) {
             bytecodeFunction.setHomeObject(receiverObject);
         }
 

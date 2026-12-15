@@ -28,14 +28,14 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
  * The loop switches on each instruction byte, as QuickJS does, and keeps the program counter, the operand stack depth
  * and the operand stack array in locals. The opcodes that make up most executed code run inline in the {@code switch}
  * on that state: locals, constants, branches, number arithmetic and comparisons, captured variables and the common
- * stack shuffles; named property access and global variables, through the inline caches of {@link Bytecode}, which the
- * realm that first records into them owns; calls from one bytecode function to another, which go straight to the VM;
- * and returns. An inline case either completes the opcode or, before it has changed anything, leaves it to the opcode's
- * {@link Opcode#getHandler() handler}, which receives the state through the {@link StackFrame} and implements the whole
- * of the opcode's semantics: an operand that needs coercion, a binding in its temporal dead zone, a receiver the cache
- * does not know, a full operand stack. A direct call is the one inline case that can leave an exception pending, and it
- * goes back to the top of the loop, where exceptions are unwound; otherwise the loop looks for one only after a
- * handler.
+ * stack shuffles; named property access and global variables, through the inline caches of {@link FunctionCaches},
+ * which the realm that first records into them owns; calls from one bytecode function to another, which go straight to
+ * the VM; and returns. An inline case either completes the opcode or, before it has changed anything, leaves it to the
+ * opcode's {@link Opcode#getHandler() handler}, which receives the state through the {@link StackFrame} and implements
+ * the whole of the opcode's semantics: an operand that needs coercion, a binding in its temporal dead zone, a receiver
+ * the cache does not know, a full operand stack. A direct call is the one inline case that can leave an exception
+ * pending, and it goes back to the top of the loop, where exceptions are unwound; otherwise the loop looks for one only
+ * after a handler.
  * <p>
  * Consecutive local loads feed the next operation in one dispatch. A local increment or decrement can consume its
  * following jump, and a numeric literal can consume consecutive numeric operations. The program counter advances past
@@ -116,8 +116,9 @@ final class Interpreter {
      *
      * @return the value; null when the cache cannot answer, for the handler
      */
-    private static JSValue cachedField(Bytecode bytecode, JSContext context, byte[] code, int pc, JSValue receiver) {
-        JSPropertyCache cache = bytecode.getGetFieldCache(ByteArrayAccess.read32(code, pc + 1));
+    private static JSValue cachedField(FunctionCaches caches, JSContext context, byte[] code, int pc,
+            JSValue receiver) {
+        JSPropertyCache cache = caches.getFieldReadCache(ByteArrayAccess.read32(code, pc + 1));
         JSValue value = cache.get(context, receiver);
         return value != null ? value : cache.recordGet(context, receiver);
     }
@@ -127,11 +128,12 @@ final class Interpreter {
      *
      * @return the value; null when the cache cannot answer, for the handler
      */
-    private static JSValue cachedGlobal(StackFrame frame, Bytecode bytecode, JSContext context, byte[] code, int pc) {
+    private static JSValue cachedGlobal(StackFrame frame, FunctionCaches caches, JSContext context, byte[] code,
+            int pc) {
         if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
             return null;
         }
-        GlobalVariableCache cache = bytecode.getGlobalVariableCache(ByteArrayAccess.read32(code, pc + 1));
+        GlobalVariableCache cache = caches.getGlobalVariableCache(ByteArrayAccess.read32(code, pc + 1));
         JSValue value = cache.get(context);
         return value != null ? value : cache.record(context);
     }
@@ -141,9 +143,9 @@ final class Interpreter {
      *
      * @return true when written; false when the cache cannot answer, for the handler
      */
-    private static boolean cachedPut(Bytecode bytecode, JSContext context, byte[] code, int pc, JSObject object,
+    private static boolean cachedPut(FunctionCaches caches, JSContext context, byte[] code, int pc, JSObject object,
             JSValue value) {
-        JSPropertyCache cache = bytecode.getPutFieldCache(ByteArrayAccess.read32(code, pc + 1));
+        JSPropertyCache cache = caches.getFieldWriteCache(ByteArrayAccess.read32(code, pc + 1));
         return cache.put(object, value) || cache.recordPut(context, object, value);
     }
 
@@ -191,10 +193,10 @@ final class Interpreter {
      */
     private static JSValue fieldExpression(StackFrame caller, JSBytecodeFunction function, JSObject receiver,
             int firstArgument) {
-        Bytecode bytecode = function.getBytecode();
-        byte[] code = bytecode.getInstructions();
+        FunctionCaches caches = function.getTemplate().getCaches();
+        byte[] code = function.getBytecode().getInstructions();
         JSContext context = caller.virtualMachine.context;
-        JSValue value = bytecode.readCachedField(context, 1, receiver);
+        JSValue value = PropertyOpcodes.readCachedField(caches, context, code, 1, receiver);
         int pc = 1 + OpcodeCodes.SIZE_I32;
         while (value != null && pc < code.length) {
             int op = code[pc] & 0xFF;
@@ -202,7 +204,7 @@ final class Interpreter {
                 return value;
             }
             if (op == OpcodeCodes.PUSH_THIS && pc + 1 < code.length && code[pc + 1] == OpcodeCodes.PUT_FIELD) {
-                return finishFieldAssignment(bytecode, code, pc + 1, receiver, value);
+                return finishFieldAssignment(caches, code, pc + 1, receiver, value);
             }
             if (!(value instanceof JSNumber left)) {
                 return null;
@@ -219,8 +221,8 @@ final class Interpreter {
                 }
                 right = argument.value();
                 pc += OpcodeCodes.SIZE_U16;
-            } else if (op == OpcodeCodes.PUSH_THIS
-                    && bytecode.readCachedField(context, pc + 1, receiver) instanceof JSNumber field) {
+            } else if (op == OpcodeCodes.PUSH_THIS && PropertyOpcodes.readCachedField(caches, context, code, pc + 1,
+                    receiver) instanceof JSNumber field) {
                 right = field.value();
                 pc += 1 + OpcodeCodes.SIZE_I32;
             } else {
@@ -232,7 +234,7 @@ final class Interpreter {
     }
 
     /** Check the completion before committing the only write. A cache miss leaves the receiver untouched. */
-    private static JSValue finishFieldAssignment(Bytecode bytecode, byte[] code, int pc, JSObject receiver,
+    private static JSValue finishFieldAssignment(FunctionCaches caches, byte[] code, int pc, JSObject receiver,
             JSValue value) {
         int end = pc + OpcodeCodes.SIZE_I32;
         if (end >= code.length) {
@@ -243,8 +245,8 @@ final class Interpreter {
         if (!discard && code[end] != OpcodeCodes.RETURN) {
             return null;
         }
-        int atom = ByteArrayAccess.read32(code, pc + 1);
-        if (atom < 0 || atom >= bytecode.getAtoms().length || !bytecode.getPutFieldCache(atom).put(receiver, value)) {
+        JSPropertyCache cache = caches.findFieldWriteCache(ByteArrayAccess.read32(code, pc + 1));
+        if (cache == null || !cache.put(receiver, value)) {
             return null;
         }
         return discard ? JSUndefined.INSTANCE : value;
@@ -257,12 +259,12 @@ final class Interpreter {
      * @return the name's cache; null when the name does not resolve to a global binding the cache knows, for the
      *         handler
      */
-    private static GlobalVariableCache globalReference(StackFrame frame, Bytecode bytecode, JSContext context,
+    private static GlobalVariableCache globalReference(StackFrame frame, FunctionCaches caches, JSContext context,
             byte[] code, int pc) {
         if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
             return null;
         }
-        GlobalVariableCache cache = bytecode.getGlobalVariableCache(ByteArrayAccess.read32(code, pc + 1));
+        GlobalVariableCache cache = caches.getGlobalVariableCache(ByteArrayAccess.read32(code, pc + 1));
         if (!cache.isGlobalReference(context)) {
             cache.record(context);
             if (!cache.isGlobalReference(context)) {
@@ -909,13 +911,13 @@ final class Interpreter {
      * to run the full handler at the same instruction.
      */
     private static int tryCachedName(StackFrame frame, JSStackValue[] stack, int sp, int pc, int opcode) {
-        Bytecode bytecode = frame.bytecode;
+        FunctionCaches caches = frame.caches;
         byte[] code = frame.instructions;
         JSContext context = frame.virtualMachine.context;
         switch (opcode) {
             case OpcodeCodes.GET_FIELD :
             case OpcodeCodes.GET_FIELD2 : {
-                JSValue value = cachedField(bytecode, context, code, pc, value(stack[sp - 1]));
+                JSValue value = cachedField(caches, context, code, pc, value(stack[sp - 1]));
                 if (value != null) {
                     // GET_FIELD replaces the receiver; GET_FIELD2, the next code, keeps it below the value,
                     // for a method call.
@@ -928,14 +930,14 @@ final class Interpreter {
             case OpcodeCodes.PUT_FIELD :
                 // value obj -> value
                 if (stack[sp - 1] instanceof JSObject object
-                        && cachedPut(bytecode, context, code, pc, object, value(stack[sp - 2]))) {
+                        && cachedPut(caches, context, code, pc, object, value(stack[sp - 2]))) {
                     return sp - 1;
                 }
                 return -1;
             case OpcodeCodes.DEFINE_FIELD :
                 // obj value -> obj
                 if (stack[sp - 2] instanceof JSObject object
-                        && bytecode.getDefineFieldCache(ByteArrayAccess.read32(code, pc + 1)).define(context, object,
+                        && caches.getFieldDefinitionCache(ByteArrayAccess.read32(code, pc + 1)).define(context, object,
                                 value(stack[sp - 1]))) {
                     return sp - 1;
                 }
@@ -944,7 +946,7 @@ final class Interpreter {
             // global scope alone, while eval code has declared no var in the frame a name could denote.
             case OpcodeCodes.GET_VAR :
             case OpcodeCodes.GET_VAR_UNDEF : {
-                JSValue value = cachedGlobal(frame, bytecode, context, code, pc);
+                JSValue value = cachedGlobal(frame, caches, context, code, pc);
                 if (value != null) {
                     stack[sp] = value;
                     return sp + 1;
@@ -955,7 +957,7 @@ final class Interpreter {
                 // -> global name: a reference whose base is the global object. It takes two slots, and
                 // the handler runs it when the operand stack has fewer free.
                 GlobalVariableCache cache = sp + 1 < stack.length
-                        ? globalReference(frame, bytecode, context, code, pc)
+                        ? globalReference(frame, caches, context, code, pc)
                         : null;
                 if (cache != null) {
                     stack[sp] = context.getGlobalObject();

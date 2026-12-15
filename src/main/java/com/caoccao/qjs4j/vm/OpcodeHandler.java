@@ -171,7 +171,7 @@ public final class OpcodeHandler {
                 return;
             }
         }
-        frame.pushStackValue(frame.bytecode.getCatchOffsetMarker(frame.pc));
+        frame.pushStackValue(frame.caches.getCatchOffsetMarker(frame.pc));
         frame.pc = start;
     }
 
@@ -203,7 +203,7 @@ public final class OpcodeHandler {
         int offset = frame.operandI32();
         // Push return address (instruction after this GOSUB) onto the stack
         int returnAddress = pc + op.getSize();
-        frame.pushStackValue(frame.bytecode.getReturnAddressMarker(pc, returnAddress));
+        frame.pushStackValue(frame.caches.getReturnAddressMarker(pc, returnAddress));
         // Jump to the finally block
         frame.pc = pc + op.getSize() + offset;
     }
@@ -591,7 +591,7 @@ public final class OpcodeHandler {
         JSObject object = frame.virtualMachine.toObject(value);
         if (object == null) {
             // An object pattern's check carries V8's message, which names the pattern's source and its first property.
-            String template = frame.bytecode.getCallDescription(pc);
+            String template = frame.bytecode.getMetadata().getCallDescription(pc);
             frame.virtualMachine.context.throwTypeError(template != null
                     ? template.replace("%s", value instanceof JSNull ? "null" : "undefined")
                     : "Cannot convert undefined or null to object");
@@ -660,7 +660,7 @@ public final class OpcodeHandler {
             closureFunction.setClassPrivateSymbolRemap(symbolRemap);
         }
         StackFrame evalDynamicScopeFrame = resolveEvalDynamicScopeFrame(activeFrame);
-        if (evalDynamicScopeFrame == null && closureTemplate.getBytecode().hasDirectEvalCall()) {
+        if (evalDynamicScopeFrame == null && closureTemplate.getTemplate().getAnalysis().hasDirectEvalCall()) {
             evalDynamicScopeFrame = activeFrame;
         }
         if (evalDynamicScopeFrame != null) {
@@ -739,7 +739,7 @@ public final class OpcodeHandler {
         final int bindingSize = storeOffset + OpcodeCodes.SIZE_U16;
         while (pc <= code.length - bindingSize && code[pc] == OpcodeCodes.DUP && code[pc + 1] == OpcodeCodes.GET_FIELD
                 && code[pc + storeOffset] == OpcodeCodes.PUT_LOC) {
-            JSValue value = bytecode.getGetFieldCache(bytecode.readU32(pc + 2)).get(context, source);
+            JSValue value = frame.caches.getFieldReadCache(bytecode.readU32(pc + 2)).get(context, source);
             if (value == null) {
                 break;
             }
@@ -781,7 +781,7 @@ public final class OpcodeHandler {
             JSBytecodeFunction closureFunction;
             if (captureInfos != null) {
                 VarRef[] capturedVarRefs = createVarRefsFromCaptures(captureInfos, frame,
-                        closureTemplate.getBytecode().isCreatedByParameterList());
+                        closureTemplate.getEvalDynamicScope().isInParameterList());
                 closureFunction = closureTemplate.copyWithVarRefs(capturedVarRefs);
                 int selfIndex = bindSelf ? closureTemplate.getSelfCaptureIndex() : -1;
                 if (selfIndex >= 0 && selfIndex < capturedVarRefs.length) {

@@ -27,7 +27,6 @@ import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.vm.Bytecode;
 import org.junit.jupiter.api.Test;
 
 import java.lang.ref.WeakReference;
@@ -266,8 +265,9 @@ public class JSPropertyCacheTest extends BaseJavetTest {
                 for (let i = 0; i < 200; i++) {
                   read(null, { value: 2 });
                 }""");
-        Bytecode bytecode = ((JSBytecodeFunction) context.eval("read")).getBytecode();
-        JSPropertyCache cache = bytecode.getGetFieldCache(Arrays.asList(bytecode.getAtoms()).indexOf("value"));
+        JSBytecodeFunction read = (JSBytecodeFunction) context.eval("read");
+        int atom = Arrays.asList(read.getBytecode().getAtoms()).indexOf("value");
+        JSPropertyCache cache = read.getTemplate().getCaches().getFieldReadCache(atom);
         JSObject plain = (JSObject) context.eval("({ value: 3 })");
         assertThat(cache.get(context, plain).toJavaObject()).isEqualTo(3.0);
     }

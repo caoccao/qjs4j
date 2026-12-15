@@ -607,8 +607,8 @@ public final class EvalRunner {
             func.setDirectEvalCode(directEvalCallerFrame != null);
             if (directEvalCallerFrame != null) {
                 // The caller's bindings the code sees, which the functions it creates keep seeing after it returns.
-                func.getBytecode().setCreationScope(((JSBytecodeFunction) directEvalCallerFrame.getFunction())
-                        .getBytecode().getDirectEvalScope(directEvalCallerFrame.getProgramCounter()));
+                func.getTemplate().setCreationScope(((JSBytecodeFunction) directEvalCallerFrame.getFunction())
+                        .getBytecode().getMetadata().getDirectEvalScope(directEvalCallerFrame.getProgramCounter()));
             }
         }
 
