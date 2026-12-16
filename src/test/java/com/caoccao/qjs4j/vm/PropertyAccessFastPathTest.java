@@ -163,11 +163,81 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDenseIndexFallbacks() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  function read(a, i) { return a[i & 3]; }
+                  const a = [11, 12, 13];
+                  log.push(read(a, 5));
+                  delete a[1];
+                  Object.setPrototypeOf(a, { get 1() { log.push(this === a); return 27; } });
+                  log.push(read(a, 5), a[1], read(a, 3));
+                  Object.defineProperty(a, 1, { get() { throw 'getter'; } });
+                  try { read(a, 5); } catch (e) { log.push(e); }
+                  const b = [7, 8, 9];
+                  const key = { valueOf() { log.push('key'); b[1] = 17; return 5; } };
+                  log.push(read(b, key), read('abc', 6), read(new Uint8Array([5, 6]), 5));
+                  const proxy = new Proxy(b, { get(t, k) { log.push(typeof k, k); return t[k]; } });
+                  log.push(read(proxy, 5), proxy[1]);
+                  for (const x of [1n, Symbol()]) {
+                    try { read(b, x); } catch (e) { log.push(e.name); }
+                  }
+                  try { read(null, 5); } catch (e) { log.push(e.name); }
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testDenseIntegerIndices() {
+        assertStringWithJavet("""
+                (() => {
+                  const a = [-0, 7, NaN, 11];
+                  a[-1] = 'negative';
+                  const log = [Object.is(a[0], -0), Number.isNaN(a[2])];
+                  for (const i of [0, -0, 1, -1, 2.75, 2 ** 32 + 3, -(2 ** 32) + 1,
+                                   -2147483648, 2147483647, Infinity, NaN]) {
+                    log.push(10 + a[i & 3], a[i | 0]);
+                  }
+                  const obj = { value: 42, read() { return this.value; } };
+                  a[1] = obj;
+                  const index = 5;
+                  log.push(a[index & 3] === obj, a[index & 3].read());
+                  a[3] = 4;
+                  log.push(a[index | 0], ++a[index & 2], a[0], a[3] += 5);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testIndexKeysBuildTheirStringOnlyWhenAsked() {
         JSPropertyKey key = JSPropertyKey.fromIndex(123456);
         assertThat(key.asIndex()).isEqualTo(123456);
         assertThat(key.toPropertyString()).isEqualTo("123456");
         assertThat(key.toPropertyString()).isSameAs(key.toPropertyString());
+    }
+
+    @Test
+    public void testMaskedIndexFollowedByFieldRead() {
+        assertStringWithJavet("""
+                (() => {
+                  const rows = [{x: 1}, {a: 0, x: 2}, {b: 0, x: 3}, {c: 0, x: 4}];
+                  function read(i) { return rows[i & 3].x; }
+                  let total = 0;
+                  for (let i = 0; i < 64; ++i) total += read(i);
+                  rows[1].x = 17;
+                  const log = [total, read(5)];
+                  Object.defineProperty(rows[1], 'x', {
+                    get() { log.push(this === rows[1]); return 29; }
+                  });
+                  log.push(read(9));
+                  rows[1] = null;
+                  try { read(13); } catch (e) { log.push(e.name); }
+                  return log.join();
+                })()
+                """);
     }
 
     @Test

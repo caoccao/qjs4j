@@ -355,16 +355,16 @@ final class Interpreter {
     }
 
     /**
-     * Push an integer literal, folding any numeric operators that consume it. At capacity the store must still reach
-     * the stack growth or RangeError path at the original push instruction.
+     * Push an integer literal and fold numeric operators or a dense array read that consume it. At capacity the store
+     * must still reach the stack growth or RangeError path at the original push instruction.
      *
-     * @return the number of one-byte operators consumed, zero for an ordinary push
+     * @return the number of one-byte instructions consumed, zero for an ordinary push
      */
-    private static int pushInteger(byte[] code, int pc, JSStackValue[] stack, int sp, int base) {
+    private static int pushInteger(byte[] code, int pc, JSStackValue[] stack, int sp, StackFrame frame) {
         int value = ByteArrayAccess.read32(code, pc + 1);
         int next = pc + OpcodeCodes.SIZE_I32;
-        if (sp > base && sp < stack.length && next < code.length) {
-            int count = tryNumericImmediate(code, next, stack, sp, value, base);
+        if (sp > frame.frameStackBase && sp < stack.length && next < code.length) {
+            int count = tryNumericImmediate(code, next, stack, sp, value, frame);
             if (count > 0) {
                 return count;
             }
@@ -449,8 +449,8 @@ final class Interpreter {
                             pc++;
                             continue;
                         case OpcodeCodes.PUSH_I32 :
-                            // The literal adds one slot, each binary operator removes one.
-                            int count = pushInteger(code, pc, stack, sp, frame.frameStackBase);
+                            // The literal adds one slot, each folded instruction removes one.
+                            int count = pushInteger(code, pc, stack, sp, frame);
                             pc += OpcodeCodes.SIZE_I32 + count;
                             sp += 1 - count;
                             continue;
@@ -1014,6 +1014,22 @@ final class Interpreter {
     }
 
     /**
+     * Replace the array with its dense element before boxing a literal or masked index. Only charge GET_ARRAY_EL on a
+     * hit. Misses and due interrupt polls must run the handler with the original receiver and computed key.
+     */
+    private static boolean tryDenseIndex(StackFrame frame, JSStackValue[] stack, int slot, int index) {
+        if (index >= 0 && stack[slot] instanceof JSArray array && frame.virtualMachine.interruptCounter > 1) {
+            JSValue element = array.getDenseElement(index);
+            if (element != null) {
+                frame.virtualMachine.interruptCounter--;
+                stack[slot] = element;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Try an ordinary directly callable method without constructing a frame. Leave depth errors, interrupt polls and
      * special receiver bindings to the normal activation. A null result requests that activation.
      */
@@ -1144,7 +1160,9 @@ final class Interpreter {
      * The frame has a left operand and room for the literal. Keep masks such as x & 255 and x | 0 in integer
      * arithmetic.
      */
-    private static int tryNumericImmediate(byte[] code, int pc, JSStackValue[] stack, int sp, int immediate, int base) {
+    private static int tryNumericImmediate(byte[] code, int pc, JSStackValue[] stack, int sp, int immediate,
+            StackFrame frame) {
+        int base = frame.frameStackBase;
         int op = code[pc] & 0xFF;
         if (op == OpcodeCodes.AND || op == OpcodeCodes.OR) {
             JSNumber number = asNumber(stack[sp - 1]);
@@ -1152,8 +1170,16 @@ final class Interpreter {
                 return 0;
             }
             int left = int32(number.value());
-            stack[sp - 1] = JSNumber.of(op == OpcodeCodes.AND ? left & immediate : left | immediate);
+            int result = op == OpcodeCodes.AND ? left & immediate : left | immediate;
+            if (pc + 1 < code.length && code[pc + 1] == OpcodeCodes.GET_ARRAY_EL && sp - 2 >= base
+                    && tryDenseIndex(frame, stack, sp - 2, result)) {
+                return 2;
+            }
+            stack[sp - 1] = JSNumber.of(result);
             return 1;
+        }
+        if (op == OpcodeCodes.GET_ARRAY_EL) {
+            return tryDenseIndex(frame, stack, sp - 1, immediate) ? 1 : 0;
         }
         // A step such as n - 1 needs only one operation. Leave the chain scan for shifts and XOR.
         if (op == OpcodeCodes.ADD || op == OpcodeCodes.SUB || op == OpcodeCodes.MUL) {

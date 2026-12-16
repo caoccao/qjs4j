@@ -142,6 +142,28 @@ public class InterpreterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDenseReadRequiresSpaceForTheIndexLiteral() {
+        // A catch marker, 1, the array and i fill four slots. PUSH_I32 still needs the fifth slot.
+        for (int slots : new int[]{4, 5}) {
+            try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(slots));
+                    var limited = runtime.createContext()) {
+                JSValue result = limited.eval("""
+                        (() => {
+                          const a = [7, 8], i = 1;
+                          try { return 1 + a[i & 1]; }
+                          catch (e) { return e.name; }
+                        })()
+                        """);
+                if (slots == 4) {
+                    assertThat(result.toJavaObject()).isEqualTo("RangeError");
+                } else {
+                    assertNumberValue(result, 9);
+                }
+            }
+        }
+    }
+
+    @Test
     public void testDestructuringAssignmentToCheckedLocal() {
         assertIntegerWithJavet("""
                 (() => {

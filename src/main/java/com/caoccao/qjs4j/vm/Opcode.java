@@ -136,7 +136,7 @@ public enum Opcode {
     /** -> val (get argument 3) */
     GET_ARG3(210, 1, 0, 1, (op, ctx) -> BindingOpcodes.getArgument(ctx, 3, 1)),
     /** obj prop -> val (get computed property) */
-    GET_ARRAY_EL(67, 1, 2, 1, PropertyOpcodes::handleGetArrayEl),
+    GET_ARRAY_EL(OpcodeCodes.GET_ARRAY_EL, 1, 2, 1, PropertyOpcodes::handleGetArrayEl),
     /** obj prop -> obj val (get computed, keep object) */
     GET_ARRAY_EL2(68, 1, 2, 2, PropertyOpcodes::handleGetArrayEl2),
     /** obj prop -> obj prop1 val */

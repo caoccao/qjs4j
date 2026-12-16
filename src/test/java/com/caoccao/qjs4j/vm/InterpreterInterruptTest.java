@@ -141,6 +141,22 @@ public class InterpreterInterruptTest extends OpcodeTest {
     }
 
     @Test
+    public void testDenseIndexInterruptCharges() {
+        JSValue array = context.eval("[11, 17]");
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitPushConstant(array);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 0);
+        emitter.emitOpcode(Opcode.GET_ARRAY_EL);
+        emitter.emitPushConstant(array);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 5);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 1);
+        emitOpcodes(emitter, Opcode.AND, Opcode.GET_ARRAY_EL, Opcode.ADD, Opcode.RETURN);
+
+        // PUSH_CONST of an array and GET_ARRAY_EL each charge one poll, even on a dense hit.
+        assertHandlerInterruptCharges(emitter, 4, JSNumber.of(28));
+    }
+
+    @Test
     public void testEveryJumpBackIsCharged() {
         // Code that asks for the interrupt itself, then loops forever: through a backward IF_TRUE, a comparison
         // feeding one, a backward GOTO, and GOTO8 to itself, which no inline case runs and the handler path counts.
