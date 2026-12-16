@@ -22,6 +22,8 @@ import com.caoccao.qjs4j.core.*;
  * Implementation of Date constructor static methods.
  */
 public final class DateConstructor {
+    /** The VM recognizes the built-in by callback identity, even when aliased. */
+    public static final JSNativeCallback NOW = DateConstructor::now;
 
     public static JSValue call(JSContext context, JSValue thisArg, JSValue[] args) {
         JSDate date = context.createJSDate(JSDate.dateNow());

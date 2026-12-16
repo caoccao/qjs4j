@@ -59,15 +59,6 @@ public final class OpcodeHandler {
         };
     }
 
-    static void branchIf(Opcode op, StackFrame frame, boolean expected, boolean shortOffset) {
-        int pc = frame.pc;
-        int next = pc + op.getSize();
-        if (JSTypeChecking.isTruthy(frame.pop()) == expected) {
-            next += shortOffset ? frame.instructions[pc + 1] : frame.bytecode.readU32(pc + 1);
-        }
-        frame.pc = next;
-    }
-
     /**
      * Create VarRef array from capture source info during FCLOSURE. For LOCAL sources, creates/reuses a VarRef pointing
      * to the parent's local slot: for a function the parameter list creates, one of its own that an eval in the body
@@ -145,6 +136,10 @@ public final class OpcodeHandler {
         return null;
     }
 
+    static void handleAddBrand(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
+    }
+
     static void handleArrayFrom(Opcode op, StackFrame frame) {
         int count = frame.operandU16();
         JSStackValue[] stack = frame.stack();
@@ -173,6 +168,18 @@ public final class OpcodeHandler {
         }
         frame.pushStackValue(frame.caches.getCatchOffsetMarker(frame.pc));
         frame.pc = start;
+    }
+
+    static void handleCheckBrand(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
+    }
+
+    static void handleCheckCtor(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
+    }
+
+    static void handleCheckCtorReturn(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
     }
 
     static void handleCopyDataProperties(Opcode op, StackFrame frame) {
@@ -206,6 +213,42 @@ public final class OpcodeHandler {
         frame.pushStackValue(frame.caches.getReturnAddressMarker(pc, returnAddress));
         // Jump to the finally block
         frame.pc = pc + op.getSize() + offset;
+    }
+
+    static void handleIfFalse(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int next = pc + 5;
+        if (!JSTypeChecking.isTruthy(frame.pop())) {
+            next += frame.bytecode.readU32(pc + 1);
+        }
+        frame.pc = next;
+    }
+
+    static void handleIfFalse8(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int next = pc + 2;
+        if (!JSTypeChecking.isTruthy(frame.pop())) {
+            next += frame.instructions[pc + 1];
+        }
+        frame.pc = next;
+    }
+
+    static void handleIfTrue(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int next = pc + 5;
+        if (JSTypeChecking.isTruthy(frame.pop())) {
+            next += frame.bytecode.readU32(pc + 1);
+        }
+        frame.pc = next;
+    }
+
+    static void handleIfTrue8(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int next = pc + 2;
+        if (JSTypeChecking.isTruthy(frame.pop())) {
+            next += frame.instructions[pc + 1];
+        }
+        frame.pc = next;
     }
 
     static void handleIn(Opcode op, StackFrame frame) {
@@ -282,19 +325,7 @@ public final class OpcodeHandler {
     }
 
     static void handleInvalid(Opcode op, StackFrame frame) {
-        // A byte that decodes to no instruction means miscompiled or corrupted bytecode. That is an
-        // engine defect, so it must not be routed to the script's catch handlers as if it were a
-        // guest error. Report the surrounding bytes: 0x00 doubles as the extended-opcode prefix, so
-        // a trailing 0x00 and a truncated two-byte instruction look identical without them.
-        int pc = frame.pc;
-        byte[] instructions = frame.instructions;
-        StringBuilder message = new StringBuilder("Internal engine error: invalid opcode at pc=").append(pc)
-                .append(" (bytes:");
-        for (int offset = pc; offset < Math.min(instructions.length, pc + 4); offset++) {
-            message.append(String.format(" %02x", instructions[offset] & 0xFF));
-        }
-        message.append(", length=").append(instructions.length).append(')');
-        throw new JSTerminationException(message.toString());
+        throw invalidOpcode(frame);
     }
 
     static void handleIsNull(Opcode op, StackFrame frame) {
@@ -329,6 +360,10 @@ public final class OpcodeHandler {
         frame.finishStackOpcode(op);
     }
 
+    static void handleNip1(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
+    }
+
     static void handleNipCatch(Opcode op, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
@@ -355,6 +390,46 @@ public final class OpcodeHandler {
     static void handleObjectNew(Opcode op, StackFrame frame) {
         frame.push(frame.virtualMachine.context.createJSObject());
         frame.advance(op);
+    }
+
+    static void handlePush0(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(0));
+        frame.pc++;
+    }
+
+    static void handlePush1(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(1));
+        frame.pc++;
+    }
+
+    static void handlePush2(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(2));
+        frame.pc++;
+    }
+
+    static void handlePush3(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(3));
+        frame.pc++;
+    }
+
+    static void handlePush4(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(4));
+        frame.pc++;
+    }
+
+    static void handlePush5(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(5));
+        frame.pc++;
+    }
+
+    static void handlePush6(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(6));
+        frame.pc++;
+    }
+
+    static void handlePush7(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(7));
+        frame.pc++;
     }
 
     static void handlePushAtomValue(Opcode op, StackFrame frame) {
@@ -411,25 +486,11 @@ public final class OpcodeHandler {
     }
 
     static void handlePushConst(Opcode op, StackFrame frame) {
-        int pc = frame.pc;
-        int constIndex = op == Opcode.PUSH_CONST8 ? frame.bytecode.readU8(pc + 1) : frame.bytecode.readU32(pc + 1);
-        JSValue constantValue = frame.bytecode.getConstants()[constIndex];
-        if (constantValue instanceof JSSymbol symbol) {
-            IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = getActivePrivateSymbolRemap(frame, frame.sp);
-            if (symbolRemap != null) {
-                JSSymbol remappedSymbol = symbolRemap.get(symbol);
-                if (remappedSymbol != null) {
-                    symbol = remappedSymbol;
-                }
-            }
-            if (ClassPropertyOpcodes.tryPrivateField(frame, symbol, constIndex, pc + op.getSize())) {
-                return;
-            }
-            constantValue = symbol;
-        }
-        frame.virtualMachine.initializeConstantValueIfNeeded(constantValue);
-        frame.push(constantValue);
-        frame.pc = pc + op.getSize();
+        pushConstant(frame, frame.operandI32(), frame.pc + OpcodeCodes.SIZE_I32);
+    }
+
+    static void handlePushConst8(Opcode op, StackFrame frame) {
+        pushConstant(frame, frame.operandU8(), frame.pc + 2);
     }
 
     static void handlePushEmptyString(Opcode op, StackFrame frame) {
@@ -439,6 +500,11 @@ public final class OpcodeHandler {
 
     static void handlePushFalse(Opcode op, StackFrame frame) {
         frame.push(JSBoolean.FALSE);
+        frame.pc++;
+    }
+
+    static void handlePushMinus1(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(-1));
         frame.pc++;
     }
 
@@ -650,6 +716,26 @@ public final class OpcodeHandler {
         frame.pc++;
     }
 
+    static void handleWithDeleteVar(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
+    }
+
+    static void handleWithGetRef(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
+    }
+
+    static void handleWithGetVar(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
+    }
+
+    static void handleWithMakeRef(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
+    }
+
+    static void handleWithPutVar(Opcode op, StackFrame frame) {
+        throw invalidOpcode(frame);
+    }
+
     /**
      * Attach lexical state and realm metadata shared by both closure opcodes. Stack: unchanged; the caller pushes the
      * initialized closure.
@@ -756,13 +842,33 @@ public final class OpcodeHandler {
         frame.finishOpcode(pc, sp);
     }
 
-    static void jumpCompact(Opcode op, StackFrame frame) {
-        frame.pc += op.getSize() + frame.signedCompactOperand(op);
+    private static JSTerminationException invalidOpcode(StackFrame frame) {
+        // A byte that decodes to no instruction means miscompiled or corrupted bytecode. That is an
+        // engine defect, so it must not be routed to the script's catch handlers as if it were a
+        // guest error. Report the surrounding bytes: 0x00 doubles as the extended-opcode prefix, so
+        // a trailing 0x00 and a truncated two-byte instruction look identical without them.
+        int pc = frame.pc;
+        byte[] instructions = frame.instructions;
+        StringBuilder message = new StringBuilder("Internal engine error: invalid opcode at pc=").append(pc)
+                .append(" (bytes:");
+        for (int offset = pc; offset < Math.min(instructions.length, pc + 4); offset++) {
+            message.append(String.format(" %02x", instructions[offset] & 0xFF));
+        }
+        message.append(", length=").append(instructions.length).append(')');
+        return new JSTerminationException(message.toString());
+    }
+
+    static void jumpI16(Opcode op, StackFrame frame) {
+        frame.pc += 3 + (short) frame.operandU16();
     }
 
     // The common 32-bit form has a fixed width on the VM loop hot path.
     static void jumpI32(Opcode op, StackFrame frame) {
         frame.pc += 5 + frame.operandI32();
+    }
+
+    static void jumpI8(Opcode op, StackFrame frame) {
+        frame.pc += 2 + frame.instructions[frame.pc + 1];
     }
 
     private static void pushClosure(Opcode op, StackFrame frame, int functionIndex, boolean bindSelf) {
@@ -812,9 +918,29 @@ public final class OpcodeHandler {
         frame.pc = pc + op.getSize();
     }
 
-    static void pushCompactInteger(Opcode op, StackFrame frame) {
-        frame.push(JSNumber.of(frame.signedCompactOperand(op)));
-        frame.advance(op);
+    private static void pushConstant(StackFrame frame, int constIndex, int nextPc) {
+        JSValue constantValue = frame.bytecode.getConstants()[constIndex];
+        if (constantValue instanceof JSSymbol symbol) {
+            IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = getActivePrivateSymbolRemap(frame, frame.sp);
+            if (symbolRemap != null) {
+                JSSymbol remappedSymbol = symbolRemap.get(symbol);
+                if (remappedSymbol != null) {
+                    symbol = remappedSymbol;
+                }
+            }
+            if (ClassPropertyOpcodes.tryPrivateField(frame, symbol, constIndex, nextPc)) {
+                return;
+            }
+            constantValue = symbol;
+        }
+        frame.virtualMachine.initializeConstantValueIfNeeded(constantValue);
+        frame.push(constantValue);
+        frame.pc = nextPc;
+    }
+
+    static void pushI16(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of((short) frame.operandU16()));
+        frame.pc += 3;
     }
 
     static void pushI32(Opcode op, StackFrame frame) {
@@ -822,10 +948,9 @@ public final class OpcodeHandler {
         frame.pc += 5;
     }
 
-    /** {@code PUSH_MINUS1} and {@code PUSH_0}..{@code PUSH_7}, each with its constant fixed. Stack: -> value */
-    static void pushSmallInteger(StackFrame frame, int value) {
-        frame.push(JSNumber.of(value));
-        frame.pc++;
+    static void pushI8(Opcode op, StackFrame frame) {
+        frame.push(JSNumber.of(frame.instructions[frame.pc + 1]));
+        frame.pc += 2;
     }
 
     private static StackFrame resolveEvalDynamicScopeFrame(StackFrame activeFrame) {

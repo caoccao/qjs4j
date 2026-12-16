@@ -118,7 +118,7 @@ public class PrivateFieldOpcodeTest extends BaseJavetTest {
         vm.valueStack.setStackTop(caller.sp);
         context.getRuntime().requestInterrupt();
         try {
-            assertThatThrownBy(() -> CallOpcodes.callBytecode(caller, inc, 0))
+            assertThatThrownBy(() -> CallOpcodes.callBytecode(caller, inc, receiver, 0, base))
                     .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
         } finally {
             context.getRuntime().clearInterrupt();
@@ -133,7 +133,7 @@ public class PrivateFieldOpcodeTest extends BaseJavetTest {
         caller.push(JSNumber.of(42));
         vm.valueStack.setStackTop(caller.sp);
         vm.interruptCounter = cost + 1;
-        assertNumberValue(CallOpcodes.callBytecode(caller, inc, 1), 8);
+        assertNumberValue(CallOpcodes.callBytecode(caller, inc, receiver, 1, base), 8);
         assertThat(buffer[0]).isSameAs(JSUndefined.INSTANCE);
         assertThat(vm.valueStack.getStackTop()).isEqualTo(base);
         assertThat(caller.stack()[base + 2]).isNull();

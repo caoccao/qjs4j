@@ -148,7 +148,7 @@ enum IntrinsicFunctions {
     }),
     DATE_CONSTRUCTOR(properties -> {
         properties.method("UTC", 7, DateConstructor::UTC);
-        properties.method("now", 0, DateConstructor::now);
+        properties.method("now", 0, DateConstructor.NOW);
         properties.method("parse", 1, DateConstructor::parse);
     }),
     DATE_PROTOTYPE(properties -> {
@@ -217,7 +217,7 @@ enum IntrinsicFunctions {
     FUNCTION_PROTOTYPE(properties -> {
         properties.method("apply", 2, FunctionPrototype::apply);
         properties.method("bind", 1, FunctionPrototype::bind);
-        properties.method("call", 1, FunctionPrototype::call);
+        properties.method("call", 1, FunctionPrototype.CALL);
         properties.method("toString", 0, FunctionPrototype::toString_);
     }),
     GENERATOR_PROTOTYPE(properties -> {

@@ -84,6 +84,8 @@ public final class VirtualMachine {
     final Interpreter interpreter;
     int interruptCounter;
     JSValue lastConstructorThisArg; // Saved from frame before return for derived constructor check
+    /** Immutable box for the most recent Date.now() reading in this VM. */
+    private JSNumber lastDateNow;
     /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
     StackFrame nativeCallFrame;
     JSValue pendingException;
@@ -591,6 +593,15 @@ public final class VirtualMachine {
                 : null;
     }
 
+    /** Read the clock on every call, reusing only the immutable number when the millisecond is unchanged. */
+    public JSNumber dateNow() {
+        long millis = JSDate.dateNow();
+        if (lastDateNow == null || lastDateNow.value() != millis) {
+            lastDateNow = JSNumber.of(millis);
+        }
+        return lastDateNow;
+    }
+
     void ensureConstantObjectPrototype(JSObject object) {
         if (!object.markConstantPrototypeInitialized()) {
             return;
@@ -696,6 +707,14 @@ public final class VirtualMachine {
                         ? generatorStateForExecution.getSuspendedFrame()
                         : new StackFrame(function, thisArg, args, argCount, currentFrame, newTarget, callerStackTop);
                 if (!resumeGeneratorExecution) {
+                    // A fresh frame already has the initial pc and return state. Its operands start at the
+                    // caller's stack top, which is also the depth to restore on return.
+                    frame.virtualMachine = this;
+                    frame.previousFrame = currentFrame;
+                    frame.frameStackBase = callerStackTop;
+                    frame.restoreStackTop = callerStackTop;
+                    frame.sp = callerStackTop;
+                    frame.savedStrictMode = savedStrictMode;
                     if (currentFrame != null && currentFrame == nativeCallFrame) {
                         frame.markEnteredThroughNative();
                     }
@@ -712,8 +731,10 @@ public final class VirtualMachine {
                 currentFrame = frame;
 
                 try {
-                    activateFrame(frame, previousFrame, frameStackBase, restoreStackTop, savedStrictMode,
-                            generatorStateForExecution, resumeGeneratorExecution);
+                    if (resumeGeneratorExecution) {
+                        activateFrame(frame, previousFrame, frameStackBase, restoreStackTop, savedStrictMode,
+                                generatorStateForExecution, true);
+                    }
                     JSValue result = interpreter.run(frame);
                     if (tailCallPending != null) {
                         TailCallRequest request = tailCallPending;

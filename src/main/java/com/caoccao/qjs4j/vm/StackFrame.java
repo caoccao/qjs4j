@@ -198,11 +198,7 @@ public final class StackFrame {
         this.sp = 0;
     }
 
-    /**
-     * Move past the current instruction. Handlers advance the program counter in one of three ways: a handler of a
-     * single one-byte opcode increments {@link #pc}; a handler shared by opcodes of different sizes calls this; and a
-     * handler that read {@link #pc} into a local before decoding its operands stores {@code pc + op.getSize()}.
-     */
+    /** Advance by the encoded instruction width, including any operands. */
     void advance(Opcode op) {
         pc += op.getSize();
     }
@@ -614,11 +610,6 @@ public final class StackFrame {
         return dynamicVarBindings != null || dynamicVarBindingLocalIndexes != null;
     }
 
-    /** Decode an index from the four compact opcodes or the following u16 operand. */
-    int indexOperand(Opcode op, Opcode firstCompact) {
-        return op.getSize() == 1 ? op.getCode() - firstCompact.getCode() : operandU16();
-    }
-
     boolean isDefiningPrivateNameClass() {
         return definingPrivateNameClass;
     }
@@ -811,11 +802,6 @@ public final class StackFrame {
         if (index >= 0 && index < closureVars.length) {
             closureVars[index] = value;
         }
-    }
-
-    /** Compact integer and jump instructions carry a signed byte or short. */
-    int signedCompactOperand(Opcode op) {
-        return op.getSize() == 2 ? instructions[pc + 1] : (short) operandU16();
     }
 
     /**

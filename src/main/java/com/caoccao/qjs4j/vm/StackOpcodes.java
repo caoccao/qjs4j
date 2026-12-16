@@ -28,28 +28,135 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void duplicate(StackFrame frame, int depth, int count) {
-        JSStackValue[] stack = frame.stackWithRoom(count);
+    static void handleDup(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stackWithRoom(1);
         int sp = frame.sp;
-        int first = sp - depth;
-        stack[sp] = stack[first];
-        if (count >= 2) {
-            stack[sp + 1] = stack[first + 1];
-        }
-        if (count == 3) {
-            stack[sp + 2] = stack[first + 2];
-        }
-        frame.sp = sp + count;
+        stack[sp] = stack[sp - 1];
+        frame.sp = sp + 1;
         frame.pc++;
     }
 
-    static void insertTop(StackFrame frame, int depth) {
+    static void handleDup1(Opcode op, StackFrame frame) {
         JSStackValue[] stack = frame.stackWithRoom(1);
-        int first = frame.sp - depth;
+        int sp = frame.sp;
+        stack[sp] = stack[sp - 2];
+        frame.sp = sp + 1;
+        frame.pc++;
+    }
+
+    static void handleDup2(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stackWithRoom(2);
+        int sp = frame.sp;
+        stack[sp] = stack[sp - 2];
+        stack[sp + 1] = stack[sp - 1];
+        frame.sp = sp + 2;
+        frame.pc++;
+    }
+
+    static void handleDup3(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stackWithRoom(3);
+        int sp = frame.sp;
+        stack[sp] = stack[sp - 3];
+        stack[sp + 1] = stack[sp - 2];
+        stack[sp + 2] = stack[sp - 1];
+        frame.sp = sp + 3;
+        frame.pc++;
+    }
+
+    static void handleInsert2(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stackWithRoom(1);
+        int first = frame.sp - 2;
         JSStackValue top = stack[frame.sp - 1];
-        System.arraycopy(stack, first, stack, first + 1, depth);
+        System.arraycopy(stack, first, stack, first + 1, 2);
         stack[first] = top;
         frame.sp++;
+        frame.pc++;
+    }
+
+    static void handleInsert3(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stackWithRoom(1);
+        int first = frame.sp - 3;
+        JSStackValue top = stack[frame.sp - 1];
+        System.arraycopy(stack, first, stack, first + 1, 3);
+        stack[first] = top;
+        frame.sp++;
+        frame.pc++;
+    }
+
+    static void handleInsert4(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stackWithRoom(1);
+        int first = frame.sp - 4;
+        JSStackValue top = stack[frame.sp - 1];
+        System.arraycopy(stack, first, stack, first + 1, 4);
+        stack[first] = top;
+        frame.sp++;
+        frame.pc++;
+    }
+
+    static void handlePerm3(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        JSStackValue top = stack[sp - 2];
+        stack[sp - 2] = stack[sp - 3];
+        stack[sp - 3] = top;
+        frame.pc++;
+    }
+
+    static void handlePerm4(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        JSStackValue top = stack[sp - 2];
+        stack[sp - 2] = stack[sp - 3];
+        stack[sp - 3] = stack[sp - 4];
+        stack[sp - 4] = top;
+        frame.pc++;
+    }
+
+    static void handlePerm5(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        JSStackValue top = stack[sp - 2];
+        stack[sp - 2] = stack[sp - 3];
+        stack[sp - 3] = stack[sp - 4];
+        stack[sp - 4] = stack[sp - 5];
+        stack[sp - 5] = top;
+        frame.pc++;
+    }
+
+    static void handleRot3L(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int first = frame.sp - 3;
+        JSStackValue bottom = stack[first];
+        System.arraycopy(stack, first + 1, stack, first, 2);
+        stack[frame.sp - 1] = bottom;
+        frame.pc++;
+    }
+
+    static void handleRot3R(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        JSStackValue top = stack[sp - 1];
+        stack[sp - 1] = stack[sp - 2];
+        stack[sp - 2] = stack[sp - 3];
+        stack[sp - 3] = top;
+        frame.pc++;
+    }
+
+    static void handleRot4L(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int first = frame.sp - 4;
+        JSStackValue bottom = stack[first];
+        System.arraycopy(stack, first + 1, stack, first, 3);
+        stack[frame.sp - 1] = bottom;
+        frame.pc++;
+    }
+
+    static void handleRot5L(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int first = frame.sp - 5;
+        JSStackValue bottom = stack[first];
+        System.arraycopy(stack, first + 1, stack, first, 4);
+        stack[frame.sp - 1] = bottom;
         frame.pc++;
     }
 
@@ -58,31 +165,6 @@ final class StackOpcodes {
         int sp = frame.sp;
         stack[sp - 2] = stack[sp - 1];
         frame.sp = sp - 1;
-        frame.pc++;
-    }
-
-    static void rotateLeft(StackFrame frame, int depth) {
-        JSStackValue[] stack = frame.stack();
-        int first = frame.sp - depth;
-        JSStackValue bottom = stack[first];
-        System.arraycopy(stack, first + 1, stack, first, depth - 1);
-        stack[frame.sp - 1] = bottom;
-        frame.pc++;
-    }
-
-    /** PERM rotates the operands below the top, ROT3R includes the top. */
-    static void rotateRight(StackFrame frame, int width, int topOffset) {
-        JSStackValue[] stack = frame.stack();
-        int first = frame.sp - topOffset - width;
-        JSStackValue top = stack[first + width - 1];
-        if (width == 4) {
-            stack[first + 3] = stack[first + 2];
-        }
-        if (width >= 3) {
-            stack[first + 2] = stack[first + 1];
-        }
-        stack[first + 1] = stack[first];
-        stack[first] = top;
         frame.pc++;
     }
 
