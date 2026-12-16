@@ -251,6 +251,24 @@ public class JSPropertyCacheTest extends BaseJavetTest {
     }
 
     @Test
+    public void testKeyedCollectionReadCache() {
+        JSPropertyCache methods = new JSPropertyCache(JSPropertyKey.HAS, JSPropertyCache.Operation.GET);
+        JSPropertyCache size = new JSPropertyCache(JSPropertyKey.fromString("size"), JSPropertyCache.Operation.GET);
+        JSObject[] receivers = {context.createJSMap(), context.createJSSet()};
+        for (JSObject receiver : receivers) {
+            assertThat(methods.recordGet(context, receiver)).isSameAs(receiver.get("has"));
+            // The inherited size getter must read the live collection.
+            assertThat(size.recordGet(context, receiver)).isNull();
+        }
+        for (JSObject receiver : receivers) {
+            assertThat(methods.get(context, receiver)).isSameAs(receiver.get("has"));
+            receiver.set("has", JSBoolean.FALSE);
+            assertThat(methods.get(context, receiver)).isNull();
+            assertThat(methods.recordGet(context, receiver)).isSameAs(JSBoolean.FALSE);
+        }
+    }
+
+    @Test
     public void testMissesAtOneInstructionDoNotDisableAnother() {
         // Two reads of one name share its cache. The first meets only getters, whose misses use up the cache's budget
         // before the second runs at all; the second, which meets plain objects, is cached all the same: past the

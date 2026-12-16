@@ -35,23 +35,31 @@ public final class CollectionInitializer {
     private static boolean addItem(JSContext context, JSObject collection, JSValue adder, JSValue item,
             boolean entries) {
         try {
-            if (!entries) {
-                JSCall.call(context, adder, collection, item);
-                return !context.hasPendingException();
+            JSValue key = item;
+            JSValue value = JSUndefined.INSTANCE;
+            if (entries) {
+                if (!(item instanceof JSObject entry)) {
+                    context.throwTypeError("Iterator value " + JSCall.describeValue(item) + " is not an entry object");
+                    return false;
+                }
+                key = entry.get(JSPropertyKey.ZERO);
+                if (context.hasPendingException()) {
+                    return false;
+                }
+                value = entry.get(JSPropertyKey.ONE);
+                if (context.hasPendingException()) {
+                    return false;
+                }
             }
-            if (!(item instanceof JSObject entry)) {
-                context.throwTypeError("Iterator value " + JSCall.describeValue(item) + " is not an entry object");
-                return false;
+            // Use the adder captured before iteration. A replacement must receive exactly one or two arguments.
+            if (!(adder instanceof JSNativeFunction function)
+                    || function.tryCallCollection(context, collection, key, value) == null) {
+                if (entries) {
+                    JSCall.call(context, adder, collection, key, value);
+                } else {
+                    JSCall.call(context, adder, collection, key);
+                }
             }
-            JSValue key = entry.get(JSPropertyKey.ZERO);
-            if (context.hasPendingException()) {
-                return false;
-            }
-            JSValue value = entry.get(JSPropertyKey.ONE);
-            if (context.hasPendingException()) {
-                return false;
-            }
-            JSCall.call(context, adder, collection, key, value);
             return !context.hasPendingException();
         } catch (RuntimeException exception) {
             // A script error that left a bytecode getter or adder as a Java exception; an engine defect is rethrown.

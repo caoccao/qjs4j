@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.builtins.number.BigIntConstructor;
 import com.caoccao.qjs4j.builtins.object.SymbolConstructor;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.collection.JSKeyedCollection;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.core.value.JSStackValue;
@@ -47,8 +48,12 @@ final class CallOpcodes {
         }
 
         virtualMachine.valueStack.stackTop = calleeIndex;
-        JSValue result;
-        if (argCount == 1 && !directEvalSyntax && callee instanceof JSNativeFunction function) {
+        JSValue result = receiver instanceof JSKeyedCollection
+                ? tryCollectionCall(virtualMachine, callee, receiver, stack, firstArgument, argCount)
+                : null;
+        if (result != null) {
+            result = callResult(virtualMachine, result);
+        } else if (argCount == 1 && !directEvalSyntax && callee instanceof JSNativeFunction function) {
             result = invokeUnaryNative(virtualMachine, function, receiver, (JSValue) stack[firstArgument]);
         } else {
             JSValue[] args = JSValue.NO_ARGS;
@@ -507,5 +512,16 @@ final class CallOpcodes {
         vm.lastConstructorThisArg = frame.getThisArg();
         vm.finalizeExecuteReturn(frame);
         frame.opcodeRequestedReturn = true;
+    }
+
+    /** Stack: function receiver args -> result. All arguments have already been evaluated. */
+    private static JSValue tryCollectionCall(VirtualMachine vm, JSValue callee, JSValue receiver, JSStackValue[] stack,
+            int firstArgument, int argCount) {
+        if (!(callee instanceof JSNativeFunction function)) {
+            return null;
+        }
+        JSValue key = argCount > 0 ? (JSValue) stack[firstArgument] : JSUndefined.INSTANCE;
+        JSValue value = argCount > 1 ? (JSValue) stack[firstArgument + 1] : JSUndefined.INSTANCE;
+        return function.tryCallCollection(vm.context, receiver, key, value);
     }
 }
