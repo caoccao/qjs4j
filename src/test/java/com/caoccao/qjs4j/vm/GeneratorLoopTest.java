@@ -166,12 +166,12 @@ public class GeneratorLoopTest extends BaseJavetTest {
             StackFrame frame = state.getSuspendedFrame();
             int resume = state.getSuspendedProgramCounter();
             vm.valueStack.stackTop = vm.valueStack.stack.length - 1;
-            assertThat(Interpreter.tryYieldLoop(vm, frame, resume)).isNull();
+            assertThat(vm.interpreter.tryYieldLoop(frame, resume)).isNull();
             assertThat(vm.interruptCounter).isEqualTo(VirtualMachine.INTERRUPT_CHECK_INTERVAL);
             vm.valueStack.stackTop = base;
-            assertThat(Interpreter.tryYieldLoop(vm, frame, resume)).isEqualTo(JSNumber.of(1));
+            assertThat(vm.interpreter.tryYieldLoop(frame, resume)).isEqualTo(JSNumber.of(1));
             assertThat(generator.step()).isEqualTo(JSNumber.of(2));
-            assertThat(Interpreter.tryYieldLoop(vm, frame, resume)).isNull();
+            assertThat(vm.interpreter.tryYieldLoop(frame, resume)).isNull();
             assertThat(generator.next(JSUndefined.INSTANCE).get("done")).isEqualTo(JSBoolean.TRUE);
         } finally {
             vm.valueStack.stackTop = base;

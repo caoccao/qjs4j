@@ -81,6 +81,7 @@ public final class VirtualMachine {
     int generatorResumeIndex;
     List<JSGeneratorState.ResumeRecord> generatorResumeRecords;
     JSValue generatorReturnValue; // The value of the return completion GENERATOR_RETURN_SIGNAL stands for
+    final Interpreter interpreter;
     int interruptCounter;
     JSValue lastConstructorThisArg; // Saved from frame before return for derived constructor check
     /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
@@ -95,6 +96,7 @@ public final class VirtualMachine {
     public VirtualMachine(JSContext context) {
         this.valueStack = new CallStack(context.getRuntime().getOptions().getMaxOperandStackSize());
         this.context = context;
+        this.interpreter = new Interpreter(this);
         this.generatorResumeRecords = Collections.emptyList();
     }
 
@@ -663,7 +665,7 @@ public final class VirtualMachine {
                                 context.throwRangeError("Maximum call stack size exceeded"));
                     }
                     if (function == currentFrame.getFunction()) {
-                        JSValue result = Interpreter.tryRecursiveReturn(this, function, args, argCount);
+                        JSValue result = interpreter.tryRecursiveReturn(function, args, argCount);
                         if (result != null) {
                             lastConstructorThisArg = thisArg;
                             return result;
@@ -712,7 +714,7 @@ public final class VirtualMachine {
                 try {
                     activateFrame(frame, previousFrame, frameStackBase, restoreStackTop, savedStrictMode,
                             generatorStateForExecution, resumeGeneratorExecution);
-                    JSValue result = Interpreter.run(this, frame);
+                    JSValue result = interpreter.run(frame);
                     if (tailCallPending != null) {
                         TailCallRequest request = tailCallPending;
                         function = request.function();
@@ -905,7 +907,7 @@ public final class VirtualMachine {
         if (state.hasSuspendedExecutionState() && !state.hasPendingResumeRecord()) {
             if (state.getLastYieldType() == YieldResult.Type.YIELD && state.getSuspendedStackValues().length == 0
                     && !state.getFunction().isAsync()) {
-                JSValue yielded = Interpreter.tryYieldLoop(this, state.getSuspendedFrame(),
+                JSValue yielded = interpreter.tryYieldLoop(state.getSuspendedFrame(),
                         state.getSuspendedProgramCounter());
                 if (yielded != null) {
                     state.setLastYieldValue(yielded);
@@ -1479,6 +1481,32 @@ public final class VirtualMachine {
         }
         String keyString = key.asString();
         return new JSString(keyString != null ? keyString : key.toPropertyString());
+    }
+
+    /**
+     * Try a getter whose entire body is PUSH_THIS, GET_FIELD, RETURN. An implicit call has no argument slots to reuse,
+     * so the receiver must fit above the caller's published stack top. The field method checks the receiver binding,
+     * depth and interrupt budget and reads only cached data properties.
+     *
+     * @return the field value, or null to call the getter normally
+     */
+    public JSValue tryFieldGetter(JSBytecodeFunction function, JSObject receiver) {
+        byte[] code = function.getBytecode().getInstructions();
+        if (code.length != 1 + OpcodeCodes.SIZE_I32 + 1 || code[code.length - 1] != OpcodeCodes.RETURN) {
+            return null;
+        }
+        StackFrame caller = currentFrame;
+        int top = valueStack.stackTop;
+        if (caller == null || pendingException != null || top >= valueStack.stack.length
+                || !function.isDirectlyCallable(context)) {
+            return null;
+        }
+        JSValue result = Interpreter.tryFieldMethod(caller, function, receiver, caller.sp);
+        if (result != null) {
+            // PUSH_THIS would overwrite a discarded operand here and RETURN would release it.
+            valueStack.stack[top] = null;
+        }
+        return result;
     }
 
     void writeReferenceValue(StackFrame frame, Opcode makeRefOpcode, int refIndex, JSValue value) {

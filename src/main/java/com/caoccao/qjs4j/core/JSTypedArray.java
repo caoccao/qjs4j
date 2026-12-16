@@ -401,6 +401,15 @@ public sealed abstract class JSTypedArray extends JSObject
         return !buffer.isDetached() && canonicalNumericIndex < getLength();
     }
 
+    /** Conversion can throw, resize or detach. Check the index against the same length used for the view. */
+    private JSByteBuffer indexedWriteView(long index) {
+        if (context.hasPendingException() || index < 0) {
+            return null;
+        }
+        long currentLength = getLength();
+        return index < currentLength ? bufferView(buffer.getBuffer(), currentLength * kind.bytesPerElement) : null;
+    }
+
     /**
      * IntegerIndexedElementSet per ES spec. Converts value to the appropriate type (ToNumber or ToBigInt), then writes
      * to the buffer only if it is still valid (not detached and index in bounds). This handles the case where
@@ -409,11 +418,9 @@ public sealed abstract class JSTypedArray extends JSObject
      */
     protected void integerIndexedElementSet(long index, JSValue value) {
         double numValue = JSTypeConversions.toDouble(context, value);
-        if (context.hasPendingException()) {
-            return;
-        }
-        if (!buffer.isDetached() && index >= 0 && index < getLength()) {
-            setElement(index, numValue);
+        JSByteBuffer view = indexedWriteView(index);
+        if (view != null) {
+            kind.writeNumber(view, index, numValue);
         }
     }
 
@@ -480,6 +487,12 @@ public sealed abstract class JSTypedArray extends JSObject
 
     JSValue readJSElement(JSByteBuffer view, long index) {
         return JSNumber.of(readElement(view, index));
+    }
+
+    /** A numeric index is already canonical. Even an invalid index must convert the assigned value. */
+    @Override
+    public final void set(int index, JSValue value) {
+        integerIndexedElementSet(index, value);
     }
 
     @Override
@@ -576,9 +589,9 @@ public sealed abstract class JSTypedArray extends JSObject
             context.throwSyntaxError(e.getMessage(), e.getSourceLocation());
             return;
         }
-        if (!buffer.isDetached() && index >= 0 && index < getLength()) {
-            JSByteBuffer buf = getByteBuffer();
-            buf.putLong(index * Long.BYTES, longVal);
+        JSByteBuffer view = indexedWriteView(index);
+        if (view != null) {
+            view.putLong(index * Long.BYTES, longVal);
         }
     }
 

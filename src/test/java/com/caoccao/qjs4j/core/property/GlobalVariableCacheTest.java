@@ -146,8 +146,7 @@ public class GlobalVariableCacheTest extends BaseJavetTest {
 
     @Test
     public void testRealmsSharingCodeKeepToTheirOwnGlobals() {
-        // One compiled code that functions of two realms run: each reads its own realm's global. The realm that runs
-        // it first owns its cache; the other looks the name up through the general path, and cannot record into it.
+        // Independent functions can share the instruction stream and cache each realm's global separately.
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitOpcodeAtom(Opcode.GET_VAR, "shared");
         emitter.emitOpcode(Opcode.RETURN);
@@ -166,7 +165,11 @@ public class GlobalVariableCacheTest extends BaseJavetTest {
                         other.getVirtualMachine().execute(second, JSUndefined.INSTANCE, JSValue.NO_ARGS).toJavaObject())
                         .isEqualTo("second");
             }
-            GlobalVariableCache cache = bytecode.getGlobalVariableCache(0);
+            GlobalVariableCache cache = first.getTemplate().getCaches().getGlobalVariableCache(0);
+            GlobalVariableCache otherCache = second.getTemplate().getCaches().getGlobalVariableCache(0);
+            assertThat(otherCache).isNotSameAs(cache);
+            assertThat(otherCache.get(other).toJavaObject()).isEqualTo("second");
+            assertThat(otherCache.get(context)).isNull();
             assertThat(cache.get(context).toJavaObject()).isEqualTo("first");
             assertThat(cache.get(other)).isNull();
             assertThat(cache.record(other)).isNull();

@@ -263,7 +263,7 @@ final class BindingOpcodes {
         // The operand is always an atom; closure variables have their own opcodes (GET_VAR_REF*).
         int atomIndex = frame.operandI32();
         Bytecode bytecode = frame.bytecode;
-        JSValue value = readVariable(frame, bytecode.getAtom(atomIndex), bytecode.getCachedPropertyKey(atomIndex),
+        JSValue value = readVariable(frame, bytecode.getAtom(atomIndex), frame.caches.getPropertyKey(atomIndex),
                 allowMissing);
         frame.push(value);
         frame.advance(op);
@@ -462,14 +462,14 @@ final class BindingOpcodes {
             dynamicBindingFrame.setDynamicVarBinding(variableName, value);
             if (context.hasEvalOverlayFrames() && context.hasEvalOverlayBinding(variableName)) {
                 JSObject globalObject = context.getGlobalObject();
-                JSPropertyKey variableKey = frame.bytecode.getCachedPropertyKey(atomIndex);
+                JSPropertyKey variableKey = frame.caches.getPropertyKey(atomIndex);
                 globalObject.set(variableKey, value);
                 frame.capturePendingException();
             }
             frame.pc = pc + op.getSize();
             return;
         }
-        JSPropertyKey variableKey = frame.bytecode.getCachedPropertyKey(atomIndex);
+        JSPropertyKey variableKey = frame.caches.getPropertyKey(atomIndex);
         JSObject globalObject = context.getGlobalObject();
         JSEvalOverlayBinding overlayBinding = resolveVisibleEvalOverlayBinding(frame, variableName);
         if (overlayBinding != null && (overlayBinding.isDisplaced() || globalObject.has(variableKey))) {

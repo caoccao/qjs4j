@@ -44,14 +44,14 @@ public final class MathObject {
      * Math.abs(x) ES2020 20.2.2.1
      */
     public static JSValue abs(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.abs(numberArgument(context, args)));
+        return Unary.ABS.call(context, thisArg, args);
     }
 
     /**
      * Math.acos(x) ES2020 20.2.2.2
      */
     public static JSValue acos(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.acos(numberArgument(context, args)));
+        return Unary.ACOS.call(context, thisArg, args);
     }
 
     /**
@@ -88,7 +88,7 @@ public final class MathObject {
      * Math.asin(x) ES2020 20.2.2.4
      */
     public static JSValue asin(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.asin(numberArgument(context, args)));
+        return Unary.ASIN.call(context, thisArg, args);
     }
 
     /**
@@ -120,7 +120,7 @@ public final class MathObject {
      * Math.atan(x) ES2020 20.2.2.6
      */
     public static JSValue atan(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.atan(numberArgument(context, args)));
+        return Unary.ATAN.call(context, thisArg, args);
     }
 
     /**
@@ -168,14 +168,14 @@ public final class MathObject {
      * Math.cbrt(x) ES2020 20.2.2.9
      */
     public static JSValue cbrt(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.cbrt(numberArgument(context, args)));
+        return Unary.CBRT.call(context, thisArg, args);
     }
 
     /**
      * Math.ceil(x) ES2020 20.2.2.10
      */
     public static JSValue ceil(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.ceil(numberArgument(context, args)));
+        return Unary.CEIL.call(context, thisArg, args);
     }
 
     /**
@@ -193,14 +193,14 @@ public final class MathObject {
      * Math.cos(x) ES2020 20.2.2.12
      */
     public static JSValue cos(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.cos(numberArgument(context, args)));
+        return Unary.COS.call(context, thisArg, args);
     }
 
     /**
      * Math.cosh(x) ES2020 20.2.2.13
      */
     public static JSValue cosh(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.cosh(numberArgument(context, args)));
+        return Unary.COSH.call(context, thisArg, args);
     }
 
     /**
@@ -221,7 +221,7 @@ public final class MathObject {
      * Math.expm1(x) ES2020 20.2.2.15 Returns e^x - 1
      */
     public static JSValue expm1(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.expm1(numberArgument(context, args)));
+        return Unary.EXPM1.call(context, thisArg, args);
     }
 
     private static JSValue extremum(JSContext context, JSValue[] args, boolean maximum) {
@@ -250,7 +250,7 @@ public final class MathObject {
      * Math.floor(x) ES2020 20.2.2.16
      */
     public static JSValue floor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.floor(numberArgument(context, args)));
+        return Unary.FLOOR.call(context, thisArg, args);
     }
 
     /**
@@ -293,21 +293,21 @@ public final class MathObject {
      * Math.log(x) ES2020 20.2.2.20
      */
     public static JSValue log(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.log(numberArgument(context, args)));
+        return Unary.LOG.call(context, thisArg, args);
     }
 
     /**
      * Math.log10(x) ES2020 20.2.2.22
      */
     public static JSValue log10(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.log10(numberArgument(context, args)));
+        return Unary.LOG10.call(context, thisArg, args);
     }
 
     /**
      * Math.log1p(x) ES2020 20.2.2.21 Returns ln(1 + x)
      */
     public static JSValue log1p(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.log1p(numberArgument(context, args)));
+        return Unary.LOG1P.call(context, thisArg, args);
     }
 
     /**
@@ -376,28 +376,28 @@ public final class MathObject {
      * Math.sign(x) ES2020 20.2.2.29
      */
     public static JSValue sign(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.signum(numberArgument(context, args)));
+        return Unary.SIGN.call(context, thisArg, args);
     }
 
     /**
      * Math.sin(x) ES2020 20.2.2.30
      */
     public static JSValue sin(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.sin(numberArgument(context, args)));
+        return Unary.SIN.call(context, thisArg, args);
     }
 
     /**
      * Math.sinh(x) ES2020 20.2.2.31
      */
     public static JSValue sinh(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.sinh(numberArgument(context, args)));
+        return Unary.SINH.call(context, thisArg, args);
     }
 
     /**
      * Math.sqrt(x) ES2020 20.2.2.32
      */
     public static JSValue sqrt(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.sqrt(numberArgument(context, args)));
+        return Unary.SQRT.call(context, thisArg, args);
     }
 
     /**
@@ -442,14 +442,14 @@ public final class MathObject {
      * Math.tan(x) ES2020 20.2.2.33
      */
     public static JSValue tan(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.tan(numberArgument(context, args)));
+        return Unary.TAN.call(context, thisArg, args);
     }
 
     /**
      * Math.tanh(x) ES2020 20.2.2.34
      */
     public static JSValue tanh(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.tanh(numberArgument(context, args)));
+        return Unary.TANH.call(context, thisArg, args);
     }
 
     /**
@@ -631,5 +631,62 @@ public final class MathObject {
         INFINITY,
         MINUS_INFINITY,
         NAN,
+    }
+
+    /**
+     * QuickJS's JS_CFUNC_f_f calling convention for the Math built-ins that directly wrap a Java double operation. With
+     * a Number argument these callbacks cannot run script or observe the receiver. Other inputs still go through
+     * ToNumber in the native call frame.
+     */
+    public enum Unary implements JSNativeCallback {
+        ABS,
+        ACOS,
+        ASIN,
+        ATAN,
+        CBRT,
+        CEIL,
+        COS,
+        COSH,
+        EXPM1,
+        FLOOR,
+        LOG,
+        LOG10,
+        LOG1P,
+        SIGN,
+        SIN,
+        SINH,
+        SQRT,
+        TAN,
+        TANH;
+
+        public JSNumber apply(double value) {
+            // Use direct calls even when the same script mixes many different Math functions.
+            return JSNumber.of(switch (this) {
+                case ABS -> Math.abs(value);
+                case ACOS -> Math.acos(value);
+                case ASIN -> Math.asin(value);
+                case ATAN -> Math.atan(value);
+                case CBRT -> Math.cbrt(value);
+                case CEIL -> Math.ceil(value);
+                case COS -> Math.cos(value);
+                case COSH -> Math.cosh(value);
+                case EXPM1 -> Math.expm1(value);
+                case FLOOR -> Math.floor(value);
+                case LOG -> Math.log(value);
+                case LOG10 -> Math.log10(value);
+                case LOG1P -> Math.log1p(value);
+                case SIGN -> Math.signum(value);
+                case SIN -> Math.sin(value);
+                case SINH -> Math.sinh(value);
+                case SQRT -> Math.sqrt(value);
+                case TAN -> Math.tan(value);
+                case TANH -> Math.tanh(value);
+            });
+        }
+
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return apply(numberArgument(context, args));
+        }
     }
 }

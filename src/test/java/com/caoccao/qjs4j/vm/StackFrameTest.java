@@ -28,6 +28,23 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class StackFrameTest extends BaseTest {
     @Test
+    public void testFrameUsesFunctionValueCaptures() {
+        Bytecode bytecode = new Bytecode(new byte[]{(byte) Opcode.RETURN_UNDEF.getCode()}, JSValue.NO_ARGS,
+                new String[0], 0);
+        JSValue[] captures = {JSNumber.of(1)};
+        JSBytecodeFunction function = new JSBytecodeFunction(context, bytecode, "f", 0, captures, null, false, false,
+                false, false, true, "function f() { [bytecode] }");
+        StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, JSValue.NO_ARGS, 0, null,
+                JSUndefined.INSTANCE, 0);
+        assertThat(frame.getVarRef(0)).isSameAs(captures[0]);
+        JSValue updated = JSNumber.of(2);
+        frame.setVarRef(0, updated);
+        assertThat(captures[0]).isSameAs(updated);
+        assertThat(frame.getVarRef(1)).isSameAs(JSUndefined.INSTANCE);
+        assertThat(frame.caches).isSameAs(function.getTemplate().getCaches());
+    }
+
+    @Test
     public void testNativeFunctionFrameAdoptsItsArguments() {
         JSNativeFunction function = new JSNativeFunction(context, "native", 0,
                 (ctx, thisArg, args) -> JSUndefined.INSTANCE);
@@ -37,6 +54,8 @@ public class StackFrameTest extends BaseTest {
         assertThat(frame.getArguments()).isSameAs(args);
         assertThat(frame.getLocals()).isSameAs(args);
         assertThat(frame.bytecode).isNull();
+        assertThat(frame.caches).isNull();
+        assertThat(frame.getVarRef(0)).isSameAs(JSUndefined.INSTANCE);
         assertThat(frame.instructions).isNull();
         assertThat(frame.getFrameDepth()).isEqualTo(1);
     }

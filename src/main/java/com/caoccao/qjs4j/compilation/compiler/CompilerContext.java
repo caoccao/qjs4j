@@ -223,7 +223,7 @@ final class CompilerContext {
      *            the function template
      */
     void emitClosure(JSBytecodeFunction function) {
-        if (evalMode || function.getBytecode().getDirectEvalScopes() != null
+        if (evalMode || function.getBytecode().getMetadata().hasDirectEvalScopes()
                 || inParameterList && mayContainDirectEval) {
             emitter.emitClosureScope(scopeManager, function);
         }

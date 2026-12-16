@@ -20,6 +20,9 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.utils.DtoaConverter;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -53,6 +56,42 @@ public class NumberToStringParityTest extends BaseJavetTest {
                   return out.join();
                 })()""");
         assertThat(DtoaConverter.convert(1000000000000000128d, true)).isEqualTo("1000000000000000100");
+    }
+
+    @Test
+    public void testFixedDecimalBoundaries() {
+        assertStringWithJavet("""
+                (() => {
+                  const values = [0, Number.MIN_VALUE, 0.05, 0.15, 0.125, 0.375, 0.5, 1.005, 2.675,
+                                  9.999, 99.5, 1e-22, 2 ** 52 - 0.5, 2 ** 52, 2 ** 53, 1e20, 1e21,
+                                  Number.MAX_VALUE, Infinity, NaN];
+                  const out = [];
+                  for (const x of values) {
+                    for (const f of [0, 1, 2, 6, 15, 21, 22, 23, 100]) {
+                      out.push(x.toFixed(f), (-x).toFixed(f));
+                    }
+                  }
+                  return out.join();
+                })()""");
+    }
+
+    @Test
+    public void testFixedRoundingNearMidpoints() {
+        // Check adjacent doubles around decimal ties and the limit for exact half-integers.
+        for (int digits = 0; digits <= 23; digits++) {
+            double scale = Math.pow(10, digits);
+            for (double scaled : new double[]{0.5, 1.5, 9.5, 12.5, 99.5, 267.5, 0x1.0p31 - 0.5, 0x1.0p52 - 0.5,
+                    0x1.0p52, 0x1.0p53}) {
+                double middle = scaled / scale;
+                for (double value : new double[]{Math.nextDown(middle), middle, Math.nextUp(middle)}) {
+                    String expected = new BigDecimal(value).setScale(digits, RoundingMode.HALF_UP).toPlainString();
+                    assertThat(DtoaConverter.convertFixed(value, digits)).as("%s.toFixed(%d)", value, digits)
+                            .isEqualTo(expected);
+                    assertThat(DtoaConverter.convertFixed(-value, digits)).as("(-%s).toFixed(%d)", value, digits)
+                            .isEqualTo("-" + expected);
+                }
+            }
+        }
     }
 
     @Test

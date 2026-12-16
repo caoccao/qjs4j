@@ -18,9 +18,11 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class PrivateFieldOpcodeTest extends BaseJavetTest {
     @Test
@@ -89,6 +91,77 @@ public class PrivateFieldOpcodeTest extends BaseJavetTest {
                 """);
         assertEvalString("try { nested(); } catch (e) { e.name + ':' + c.read(); }", "RangeError:0");
         assertEvalNumber("c.inc(); c.read()", 1);
+    }
+
+    @Test
+    public void testDirectMethodChecksBudgetBeforeWriting() {
+        JSObject receiver = (JSObject) context.eval("""
+                class Counter {
+                  #n = 7;
+                  inc() { return ++this.#n; }
+                  dec() { --this.#n; }
+                  read() { return this.#n; }
+                }
+                new Counter()
+                """);
+        JSBytecodeFunction inc = (JSBytecodeFunction) receiver.get("inc");
+        JSBytecodeFunction dec = (JSBytecodeFunction) receiver.get("dec");
+        JSBytecodeFunction read = (JSBytecodeFunction) receiver.get("read");
+        VirtualMachine vm = context.getVirtualMachine();
+        int base = vm.valueStack.getStackTop();
+        StackFrame caller = new StackFrame(inc, receiver, JSValue.NO_ARGS, 0, null, JSUndefined.INSTANCE, base);
+        vm.activateFrame(caller, null, base, base, false, null, false);
+        int cost = 2 + inc.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+        vm.interruptCounter = cost;
+        caller.push(inc);
+        caller.push(receiver);
+        vm.valueStack.setStackTop(caller.sp);
+        context.getRuntime().requestInterrupt();
+        try {
+            assertThatThrownBy(() -> CallOpcodes.callBytecode(caller, inc, 0))
+                    .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
+        } finally {
+            context.getRuntime().clearInterrupt();
+        }
+        assertThat(vm.valueStack.getStackTop()).isEqualTo(base);
+        // A full call would copy this extra argument into the VM's reusable buffer.
+        JSValue[] buffer = vm.borrowArgsBuffer(1);
+        buffer[0] = JSUndefined.INSTANCE;
+        caller.sp = base;
+        caller.push(inc);
+        caller.push(receiver);
+        caller.push(JSNumber.of(42));
+        vm.valueStack.setStackTop(caller.sp);
+        vm.interruptCounter = cost + 1;
+        assertNumberValue(CallOpcodes.callBytecode(caller, inc, 1), 8);
+        assertThat(buffer[0]).isSameAs(JSUndefined.INSTANCE);
+        assertThat(vm.valueStack.getStackTop()).isEqualTo(base);
+        assertThat(caller.stack()[base + 2]).isNull();
+        assertThat(vm.interruptCounter).isEqualTo(1);
+        assertThat(vm.getLastConstructorThisArg()).isSameAs(receiver);
+        vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
+        caller.stack()[base + 2] = context.createJSObject();
+        assertThat(ClassPropertyOpcodes.tryPrivateMethod(caller, dec, receiver, base)).isSameAs(JSUndefined.INSTANCE);
+        assertThat(caller.stack()[base + 2]).isNull();
+        assertNumberValue(ClassPropertyOpcodes.tryPrivateMethod(caller, read, receiver, base), 7);
+    }
+
+    @Test
+    public void testDirectMethodUsesCalleeReceiverAndName() {
+        assertStringWithJavet("""
+                class Counter {
+                  #n = 1;
+                  inc() { return ++this.#n; }
+                  read() { return this.#n; }
+                  incrementer() { return () => ++this.#n; }
+                  withDefault(n = this.inc()) { return ++this.#n; }
+                }
+                const a = new Counter(), b = new Counter();
+                const log = [a.inc.call(b, 5), a.incrementer().call(b), a.withDefault()];
+                try { a.inc.call({}); } catch (e) { log.push(e.name); }
+                log.push(a.read(), b.read());
+                log.join()
+                """);
     }
 
     @Test

@@ -129,7 +129,7 @@ public class InterpreterBytecodeTest extends OpcodeTest {
         emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF_REF, "reference");
         emitter.emitU16(6);
         emitter.emitOpcode(Opcode.RETURN_UNDEF);
-        assertThat(emitter.build(0).getVarRefOperandLimit()).isEqualTo(7);
+        assertThat(BytecodeAnalysis.analyze(emitter.build(0)).varRefOperandLimit()).isEqualTo(7);
 
         // middle names no closure variable itself; the arrow function it creates captures middle's first.
         JSBytecodeFunction middle = (JSBytecodeFunction) context.eval("""
@@ -139,7 +139,7 @@ public class InterpreterBytecodeTest extends OpcodeTest {
                     return () => a;
                   };
                 })()""");
-        assertThat(middle.getBytecode().getVarRefOperandLimit()).isEqualTo(1);
+        assertThat(middle.getTemplate().getAnalysis().varRefOperandLimit()).isEqualTo(1);
     }
 
     @Test

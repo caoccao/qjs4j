@@ -155,7 +155,7 @@ public final class JSErrorReporter {
         String callerLocation = function.getEvalOrigin() != null
                 ? function.getEvalOrigin()
                 : appendFrameLocation(new StringBuilder(), function.getImportMetaFilename(), null,
-                        function.getBytecode().getSourcePosition(caller.getProgramCounter())).toString();
+                        function.getBytecode().getMetadata().getSourcePosition(caller.getProgramCounter())).toString();
         return "eval at " + (callerName.isEmpty() ? "<anonymous>" : callerName) + " (" + callerLocation + ")";
     }
 
@@ -215,7 +215,7 @@ public final class JSErrorReporter {
             JSBytecodeFunction function = (JSBytecodeFunction) frame.getFunction();
             String origin = function.getEvalOrigin();
             String filename = origin == null ? function.getImportMetaFilename() : null;
-            int[] position = function.getBytecode().getSourcePosition(frame.getProgramCounter());
+            int[] position = function.getBytecode().getMetadata().getSourcePosition(frame.getProgramCounter());
             String name = getStackFrameName(frame, function, context.getGlobalObject());
             if (frames == null && count < previous.size()
                     && previous.get(count).matches(name, filename, origin, position)) {
@@ -472,7 +472,7 @@ public final class JSErrorReporter {
         if (!(frame.getNewTarget() instanceof JSUndefined)) {
             return "new " + (functionName.isEmpty() ? "<anonymous>" : functionName);
         }
-        if (function.getBytecode().isStaticInitializer()) {
+        if (function.getTemplate().isStaticInitializer()) {
             // V8 runs static blocks and static field initializers as one `<static_initializer>`.
             return "<static_initializer>";
         }

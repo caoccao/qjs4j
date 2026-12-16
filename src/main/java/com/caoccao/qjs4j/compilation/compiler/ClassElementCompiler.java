@@ -491,9 +491,9 @@ final class ClassElementCompiler {
 
     private static JSBytecodeFunction finishStaticInitializer(CompilerContext compilerContext, CompilerContext ctx,
             Bytecode bytecode, String name, String source) {
-        bytecode.markStaticInitializer();
         JSBytecodeFunction initializer = new JSBytecodeFunction(compilerContext.requireRealm("A class", null), bytecode,
                 name, 0, JSValue.NO_ARGS, null, false, false, false, false, true, source);
+        initializer.getTemplate().markStaticInitializer();
         ctx.captureResolver.initializeTemplate(initializer);
         return initializer;
     }

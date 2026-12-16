@@ -74,11 +74,9 @@ public class ClosureCreationTest extends BaseJavetTest {
                 }
                 outer()""");
         JSBytecodeFunction withEval = (JSBytecodeFunction) context.eval("(function () { return eval('1'); })");
-        assertThat(withEval.getBytecode().hasDirectEvalCall()).isTrue();
-        assertThat(withEval.getBytecode().hasDirectEvalCall()).isTrue();
+        assertThat(withEval.getTemplate().getAnalysis().hasDirectEvalCall()).isTrue();
         JSBytecodeFunction withoutEval = (JSBytecodeFunction) context.eval("(function () { return 'evaluate'; })");
-        assertThat(withoutEval.getBytecode().hasDirectEvalCall()).isFalse();
-        assertThat(withoutEval.getBytecode().hasDirectEvalCall()).isFalse();
+        assertThat(withoutEval.getTemplate().getAnalysis().hasDirectEvalCall()).isFalse();
     }
 
     @Test

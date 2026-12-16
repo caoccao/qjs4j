@@ -337,7 +337,7 @@ final class IteratorOpcodes {
     }
 
     private static String notIterableMessage(StackFrame frame, JSValue iterable) {
-        String message = frame.bytecode.getCallDescription(frame.pc);
+        String message = frame.bytecode.getMetadata().getCallDescription(frame.pc);
         return message != null
                 ? message
                 : JSCall.describeNonCallable(iterable)

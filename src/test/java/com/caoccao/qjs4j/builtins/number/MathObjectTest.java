@@ -17,10 +17,15 @@
 package com.caoccao.qjs4j.builtins.number;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNativeCallback;
+import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.function.JSConstructorType;
 import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.offset;
@@ -585,5 +590,103 @@ public class MathObjectTest extends BaseJavetTest {
 
         // Edge case: no arguments
         assertMath(MathObject::trunc, Double.NaN);
+    }
+
+    @Test
+    public void testUnaryCalleeIdentity() {
+        assertStringWithJavet("""
+                (() => {
+                  const original = Object.getOwnPropertyDescriptor(Math, 'sqrt');
+                  const sqrt = Math.sqrt;
+                  const log = [];
+                  function read(x) { return Math.sqrt(x); }
+                  try {
+                    log.push(read(9));
+                    Math.sqrt = function sqrt(n) { return this === Math ? n + 1 : -1; };
+                    log.push(read(9), sqrt(9));
+                    Math.sqrt = new Proxy(sqrt, { apply(fn, receiver, args) { return args[0] * 2; } });
+                    log.push(read(9));
+                    Object.defineProperty(Math, 'sqrt', {
+                      get() { log.push('get'); return Math.floor; }
+                    });
+                    return log.concat(read(4.5), ({ f: sqrt }).f(25)).join();
+                  } finally {
+                    Object.defineProperty(Math, 'sqrt', original);
+                  }
+                })()
+                """);
+    }
+
+    @Test
+    public void testUnaryCoercionAndArity() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  const x = { valueOf() { log.push('convert'); return Math.sqrt(81); } };
+                  const bad = { valueOf() { throw this; } };
+                  log.push(Math.sqrt(), Math.sqrt(x), Math.sqrt('25'), Math.floor(2.5, log.push('extra')));
+                  try { Math.sqrt(bad); } catch (e) { log.push(e === bad); }
+                  for (const value of [1n, Symbol()]) {
+                    try { Math.floor(value); } catch (e) { log.push(e.name); }
+                  }
+                  return log.concat(1 + Math.floor(Math.sqrt(36))).join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testUnaryNativeDispatch() {
+        JSNumber argument = JSNumber.of(9);
+        JSNativeFunction sqrt = (JSNativeFunction) context.eval("Math.sqrt");
+        assertNumberValue(sqrt.tryCallNumber(context, argument), 3);
+        try (JSContext foreign = context.getRuntime().createContext()) {
+            assertThat(sqrt.tryCallNumber(foreign, argument)).isNull();
+            foreign.getGlobalObject().set("sqrt", sqrt);
+            assertNumberValue(foreign.eval("sqrt(9)"), 3);
+        }
+        var calls = new ArrayList<JSValue[]>();
+        JSNativeFunction replacement = new JSNativeFunction(context, "sqrt", 1, (cx, receiver, args) -> {
+            calls.add(args);
+            return args[0];
+        });
+        assertThat(replacement.tryCallNumber(context, argument)).isNull();
+        context.getGlobalObject().set("sqrt", replacement);
+        assertNumberValue(context.eval("sqrt(9) + sqrt(16)"), 25);
+        assertThat(calls).hasSize(2);
+        assertThat(calls.get(0)).containsExactly(JSNumber.of(9));
+        assertThat(calls.get(1)).containsExactly(JSNumber.of(16));
+        JSNativeFunction constructor = new JSNativeFunction(context, "sqrt", 1, MathObject.Unary.SQRT, true, true);
+        assertThat(constructor.tryCallNumber(context, argument)).isNull();
+        JSNativeFunction tagged = new JSNativeFunction(context, "sqrt", 1, MathObject.Unary.SQRT);
+        tagged.setConstructorType(JSConstructorType.BIG_INT_OBJECT);
+        assertThat(tagged.tryCallNumber(context, argument)).isNull();
+    }
+
+    @Test
+    public void testUnaryNumberArguments() {
+        // Check each registration independently of the generic native call path. The last bits of
+        // transcendental results can differ between Java and V8.
+        assertStringWithJavet("""
+                (() => {
+                  const names = ['abs', 'acos', 'asin', 'atan', 'cbrt', 'ceil', 'cos', 'cosh', 'expm1',
+                                 'floor', 'log', 'log1p', 'log10', 'sign', 'sin', 'sinh', 'sqrt', 'tan', 'tanh'];
+                  return names.map(name => [Math[name](0.75).toFixed(8), Math[name](2.25).toFixed(8)]).join();
+                })()
+                """);
+        assertBooleanWithJavet("""
+                (() => {
+                  const names = ['abs', 'acos', 'asin', 'atan', 'cbrt', 'ceil', 'cos', 'cosh', 'expm1',
+                                 'floor', 'log', 'log1p', 'log10', 'sign', 'sin', 'sinh', 'sqrt', 'tan', 'tanh'];
+                  for (const name of names) {
+                    const fn = Math[name];
+                    for (const x of [-Infinity, -2147483649, -1.5, -0, 0, Number.MIN_VALUE, 0.75,
+                                     2147483648, Number.MAX_VALUE, Infinity, NaN]) {
+                      if (!Object.is(fn(x), Reflect.apply(fn, null, [x]))) return false;
+                    }
+                  }
+                  return Object.is(Math.sqrt(-0), -0) && Object.is(Math.floor(-0), -0)
+                    && Number.isNaN(Math.sqrt(-1)) && Math.floor(Math.sqrt(99)) === 9;
+                })()
+                """);
     }
 }

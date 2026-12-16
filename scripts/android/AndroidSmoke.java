@@ -32,6 +32,25 @@ public final class AndroidSmoke {
                       return androidSmokeGlobal === 4950 && object.value === 99;
                     })();
                     """);
+            check(context, "indexed getters, private fields and typed array calls", """
+                    (() => {
+                      class Counter {
+                        #value = 0;
+                        get value() { return this.#value; }
+                        add(n) { this.#value += Math.abs(n); }
+                      }
+                      const counters = [new Counter(), new Counter()];
+                      const values = new Int16Array([-2, 3]);
+                      for (let i = 0; i < 100; i++) {
+                        Counter.prototype.add.call(counters[i & 1], values[i & 1]);
+                      }
+                      return counters[0].value === 100 && counters[1].value === 150;
+                    })();
+                    """);
+            check(context, "fixed decimal rounding", """
+                    (2.675).toFixed(2) === '2.67' && (0.125).toFixed(2) === '0.13'
+                      && (1e-22).toFixed(22) === '0.0000000000000000000001';
+                    """);
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
             check(context, "Object.fromEntries dense and inherited values", """
                     (() => {

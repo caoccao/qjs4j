@@ -32,6 +32,7 @@ final class OpcodeCodes {
     static final int DIV = 153;
     static final int DROP = 14;
     static final int DUP = 17;
+    static final int GET_ARRAY_EL = 67;
     static final int GET_FIELD = 61;
     static final int GET_FIELD2 = 62;
     static final int GET_LOC = 85;

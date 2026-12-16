@@ -44,11 +44,11 @@ public final class StackFrame {
     private static final byte FREE_NAMES_UNKNOWN = 0;
     /** The owned arguments, null while the only argument is held in {@link #singleArgument}. */
     private JSValue[] arguments;
-    /** The function's bytecode; null in the frame of a native function. */
+    /** The function's bytecode and shared execution caches, both null for a native call. */
     final Bytecode bytecode;
+    final FunctionCaches caches;
     private final StackFrame caller;
     private VarRef[] closedVarRefs;
-    private final JSValue[] closureVars;
     /**
      * Whether this frame has started defining a class with private names. Only then can its operand stack hold the
      * constructor whose private-name remap the class body's closures and private names take, so a frame that has not
@@ -137,7 +137,9 @@ public final class StackFrame {
         frameDepth = caller == null ? 1 : caller.frameDepth + 1;
 
         if (function instanceof JSBytecodeFunction bytecodeFunc) {
-            bytecode = bytecodeFunc.getBytecode();
+            FunctionTemplate template = bytecodeFunc.getTemplate();
+            bytecode = template.bytecode;
+            caches = template.caches;
             instructions = bytecode.getInstructions();
             int localCount = bytecode.getLocalCount();
             // The caller can reuse args immediately. Keep a single argument in the frame until getArguments()
@@ -155,22 +157,15 @@ public final class StackFrame {
 
             // Prefer reference-based captures over value-based captures.
             VarRef[] funcVarRefs = bytecodeFunc.getVarRefs();
-            if (funcVarRefs != null) {
-                varRefs = funcVarRefs;
-                closureVars = JSValue.NO_ARGS;
-            } else {
-                varRefs = EMPTY_VARREFS;
-                JSValue[] captures = bytecodeFunc.getClosureVars();
-                closureVars = captures == null ? JSValue.NO_ARGS : captures;
-            }
-            readsClosedLocals = bytecode.getVarRefOperandLimit() > varRefs.length;
+            varRefs = funcVarRefs != null ? funcVarRefs : EMPTY_VARREFS;
+            readsClosedLocals = template.getAnalysis().varRefOperandLimit() > varRefs.length;
         } else {
             // A native call already owns its arguments.
             bytecode = null;
+            caches = null;
             instructions = null;
             arguments = args;
             locals = args;
-            closureVars = JSValue.NO_ARGS;
             varRefs = EMPTY_VARREFS;
             readsClosedLocals = false;
         }
@@ -251,7 +246,8 @@ public final class StackFrame {
 
     /** Close a local no closure captured, for code that reads it afterwards by a closure variable index. */
     private void closeUncapturedLocal(int index) {
-        if (index >= varRefs.length && index < locals.length && index < bytecode.getVarRefOperandLimit()) {
+        if (index >= varRefs.length && index < locals.length
+                && index < ((JSBytecodeFunction) function).getTemplate().getAnalysis().varRefOperandLimit()) {
             closeVarRef(index, getOrCreateLocalVarRef(index));
         }
     }
@@ -578,7 +574,7 @@ public final class StackFrame {
                 return ref.get();
             }
         }
-        // Fall back to direct JSValue access (class methods, legacy)
+        JSValue[] closureVars = valueCaptures();
         if (index >= 0 && index < closureVars.length) {
             JSValue value = closureVars[index];
             return value != null ? value : JSUndefined.INSTANCE;
@@ -811,7 +807,7 @@ public final class StackFrame {
                 return;
             }
         }
-        // Fall back to direct JSValue access (class methods, legacy)
+        JSValue[] closureVars = valueCaptures();
         if (index >= 0 && index < closureVars.length) {
             closureVars[index] = value;
         }
@@ -842,6 +838,13 @@ public final class StackFrame {
             valueStack.ensureCapacity(sp + count);
         }
         return valueStack.stack;
+    }
+
+    /** Only the legacy fallback uses captures by value. The function owns that array for its lifetime. */
+    private JSValue[] valueCaptures() {
+        return function instanceof JSBytecodeFunction bytecodeFunction && bytecodeFunction.getVarRefs() == null
+                ? bytecodeFunction.getClosureVars()
+                : JSValue.NO_ARGS;
     }
 
     /** Only supplied simple parameters initialize bindings. Extra arguments never occupy body locals. */

@@ -105,6 +105,8 @@ public final class RealmIntrinsics {
     private JSObject disposeCapabilityPrototype;
     /** {@code %Error.prototype.toString%}, or null before the realm has finished initializing. */
     private JSValue errorPrototypeToString;
+    /** The original Function.prototype.call, independent of later property changes. */
+    private JSValue functionPrototypeCall;
     // Generator prototype chain (not exposed in global scope)
     private JSObject generatorFunctionPrototype;
     /** {@code %GeneratorPrototype%.next}, or null before the realm is initialized. */
@@ -183,6 +185,7 @@ public final class RealmIntrinsics {
         // Array.prototype and its @@iterator, %Array.prototype.values%, exist once the realm is initialized.
         arrayPrototypeValues = (JSObject) intrinsicPrototypes.get(JSArray.NAME).get(JSPropertyKey.SYMBOL_ITERATOR);
         errorPrototypeToString = intrinsicPrototypes.get(JSError.NAME).get(JSPropertyKey.TO_STRING);
+        functionPrototypeCall = intrinsicPrototypes.get(JSFunction.NAME).get("call");
         objectPrototypeToString = intrinsicPrototypes.get(JSObject.NAME).get(JSPropertyKey.TO_STRING);
     }
 
@@ -452,6 +455,10 @@ public final class RealmIntrinsics {
         return function != null && function == errorPrototypeToString;
     }
 
+    public boolean isFunctionCallIntrinsic(JSValue function) {
+        return function != null && function == functionPrototypeCall;
+    }
+
     public boolean isGeneratorNextIntrinsic(JSValue function) {
         return function != null && function == generatorNextIntrinsic;
     }
@@ -501,6 +508,7 @@ public final class RealmIntrinsics {
         defaultLocaleCompareCollatorLocale = null;
         disposeCapabilityPrototype = null;
         errorPrototypeToString = null;
+        functionPrototypeCall = null;
         objectPrototypeToString = null;
         booleanPrototype = null;
         numberPrototype = null;

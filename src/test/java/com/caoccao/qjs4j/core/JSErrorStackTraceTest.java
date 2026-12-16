@@ -307,12 +307,12 @@ public class JSErrorStackTraceTest extends BaseJavetTest {
 
         // A function that recorded no source position — bytecode built by hand — prints its file alone.
         Bytecode bytecode = new Bytecode(new byte[0], JSValue.NO_ARGS, new String[0], 0);
-        assertThat(bytecode.getSourcePosition(0)).isNull();
+        assertThat(bytecode.getMetadata().getSourcePosition(0)).isNull();
         Bytecode compiled = new Compiler("""
                 1;
                 new Error('x');""", "test.js").setContext(context).compile(false).function().getBytecode();
-        assertThat(compiled.getSourcePositions()).isNotEmpty();
-        assertThat(compiled.getSourcePosition(0)).containsExactly(1, 1);
+        assertThat(compiled.getMetadata().getSourcePositions()).isNotEmpty();
+        assertThat(compiled.getMetadata().getSourcePosition(0)).containsExactly(1, 1);
     }
 
     @Test

@@ -17,12 +17,21 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 /** Bytecode operations on indexed and named properties. */
 final class PropertyOpcodes {
+    // JDK 25 C2 runs separate indexed and named reads faster. The JIT folds this choice at compilation.
+    private static final boolean FUSE_INDEXED_FIELD_READ = Double
+            .parseDouble(System.getProperty("java.specification.version", "17")) < 25;
+
+    /** Bound the work discarded when a numeric expression does not end in a store. */
+    private static final int MAX_STORE_EXPRESSION_BYTES = 32;
+
     private PropertyOpcodes() {
     }
 
@@ -96,8 +105,17 @@ final class PropertyOpcodes {
             int index = (int) numericIndex;
             JSValue element = index == numericIndex && index >= 0 ? array.getDenseElement(index) : null;
             if (element != null) {
+                // Stack: array index -> element.field on a cache hit. GET_ARRAY_EL2 keeps the receiver.
+                int nextPc = frame.pc + op.getSize();
+                JSValue field = FUSE_INDEXED_FIELD_READ && !preserveReceiver
+                        ? readCachedField(frame.caches, vm.context, frame.instructions, nextPc, element)
+                        : null;
+                if (field != null) {
+                    element = field;
+                    nextPc += OpcodeCodes.SIZE_I32;
+                }
                 stack[resultIndex] = element;
-                frame.finishOpcode(op, resultIndex + 1);
+                frame.finishOpcode(nextPc, resultIndex + 1);
                 return;
             }
         }
@@ -105,6 +123,21 @@ final class PropertyOpcodes {
             int index = (int) number.value();
             if (index == number.value() && index >= 0 && index < string.value().length()) {
                 stack[resultIndex] = JSString.of(string.value().charAt(index));
+                frame.finishOpcode(op, resultIndex + 1);
+                return;
+            }
+        }
+
+        if (objectValue instanceof JSTypedArray array && indexValue instanceof JSNumber number) {
+            int index = (int) number.value();
+            if (index == number.value()) {
+                // Numeric -0 names element zero. A string "-0" goes through the canonical index rules below.
+                JSValue element = array.getElementOrUndefined(index);
+                if (!preserveReceiver && element instanceof JSNumber value
+                        && tryTypedArrayStore(frame, stack, resultIndex, value)) {
+                    return;
+                }
+                stack[resultIndex] = element;
                 frame.finishOpcode(op, resultIndex + 1);
                 return;
             }
@@ -195,7 +228,7 @@ final class PropertyOpcodes {
         JSValue objectValue = (JSValue) stack[--sp];
 
         if (objectValue instanceof JSObject object) {
-            JSPropertyKey fieldKey = frame.bytecode.getCachedPropertyKey(fieldNameAtom);
+            JSPropertyKey fieldKey = frame.caches.getPropertyKey(fieldNameAtom);
             boolean defineSucceeded = object.defineProperty(fieldKey, value, JSPropertyDescriptor.DataState.All);
             if (!defineSucceeded) {
                 frame.raiseTypeError("Cannot redefine property: " + fieldKey.toPropertyString());
@@ -293,8 +326,8 @@ final class PropertyOpcodes {
             return;
         }
 
-        frame.push(getNamedProperty(frame, objectValue, frame.bytecode.getCachedPropertyKey(atomIndex), fieldName,
-                objectValue));
+        frame.push(
+                getNamedProperty(frame, objectValue, frame.caches.getPropertyKey(atomIndex), fieldName, objectValue));
         frame.pc = pc + op.getSize();
     }
 
@@ -337,10 +370,25 @@ final class PropertyOpcodes {
         String fieldName = frame.bytecode.getAtom(atomIndex);
         JSValue objectValue = frame.pop();
         JSValue fieldValue = frame.peek(0);
-        JSPropertyKey propertyKey = frame.bytecode.getCachedPropertyKey(atomIndex);
+        JSPropertyKey propertyKey = frame.caches.getPropertyKey(atomIndex);
 
         putProperty(frame, objectValue, propertyKey, fieldName, null, fieldValue);
         frame.pc = pc + op.getSize();
+    }
+
+    private static JSNumber numericOperand(StackFrame frame, int load, int operand) {
+        JSValue[] values;
+        int index;
+        if (load == OpcodeCodes.GET_LOC) {
+            values = frame.locals;
+            index = frame.bytecode.readU16(operand);
+        } else if (load == OpcodeCodes.PUSH_CONST) {
+            values = frame.bytecode.getConstants();
+            index = frame.bytecode.readU32(operand);
+        } else {
+            return null;
+        }
+        return index >= 0 && index < values.length && values[index] instanceof JSNumber number ? number : null;
     }
 
     private static void putPrimitiveProperty(StackFrame frame, JSValue receiver, JSPropertyKey key, String fieldName,
@@ -379,10 +427,15 @@ final class PropertyOpcodes {
         VirtualMachine vm = frame.virtualMachine;
         if (receiver instanceof JSObject object) {
             try {
-                if (key == null) {
-                    key = JSPropertyKey.fromValue(vm.context, index);
+                if (index instanceof JSNumber number && object instanceof JSTypedArray array
+                        && (int) number.value() == number.value()) {
+                    array.set((int) number.value(), value);
+                } else {
+                    if (key == null) {
+                        key = JSPropertyKey.fromValue(vm.context, index);
+                    }
+                    setObjectProperty(vm, object, key, value);
                 }
-                setObjectProperty(vm, object, key, value);
                 vm.capturePendingExceptionFromContext(object.getContext());
             } catch (JSVirtualMachineException e) {
                 vm.captureVMException(e);
@@ -392,11 +445,93 @@ final class PropertyOpcodes {
         putPrimitiveProperty(frame, receiver, key, fieldName, index, value);
     }
 
+    /** Consume a following GET_FIELD only on a hit. Normal dispatch handles misses and reads that can run script. */
+    static JSValue readCachedField(FunctionCaches caches, JSContext context, byte[] code, int pc, JSValue receiver) {
+        if (pc >= code.length - OpcodeCodes.SIZE_I32 || code[pc] != OpcodeCodes.GET_FIELD) {
+            return null;
+        }
+        JSPropertyCache cache = caches.findFieldReadCache(ByteArrayAccess.read32(code, pc + 1));
+        return cache == null ? null : cache.get(context, receiver);
+    }
+
     static void setObjectProperty(VirtualMachine vm, JSObject target, JSPropertyKey key, JSValue value) {
         if (target instanceof JSProxy proxy) {
             proxy.proxySet(vm.context, key, value);
         } else {
             target.set(key, value);
         }
+    }
+
+    /** Keep sums and products unboxed. Reuse the element or the final bitwise result when it is already boxed. */
+    private static boolean storeNumericExpression(StackFrame frame, JSTypedArray target, int index, int slot,
+            JSNumber element) {
+        byte[] code = frame.instructions;
+        int pc = frame.pc + 1;
+        int end = pc + Math.min(code.length - pc, MAX_STORE_EXPRESSION_BYTES);
+        JSNumber boxed = element;
+        double result = element.value();
+        while (pc < end && code[pc] != Opcode.PUT_ARRAY_EL.getCode()) {
+            int load = code[pc] & 0xFF;
+            int operator = pc + (load == OpcodeCodes.GET_LOC ? OpcodeCodes.SIZE_U16 : OpcodeCodes.SIZE_I32);
+            if (operator >= end) {
+                return false;
+            }
+            double right;
+            if (load == OpcodeCodes.PUSH_I32) {
+                right = frame.bytecode.readI32(pc + 1);
+            } else {
+                JSNumber operand = numericOperand(frame, load, pc + 1);
+                if (operand == null) {
+                    return false;
+                }
+                right = operand.value();
+            }
+            int op = code[operator] & 0xFF;
+            boxed = null;
+            if (op == OpcodeCodes.ADD) {
+                result += right;
+            } else if (op == OpcodeCodes.SUB) {
+                result -= right;
+            } else if (op == OpcodeCodes.MUL) {
+                result *= right;
+            } else {
+                boxed = Interpreter.binaryNumber(op, result, right);
+                if (boxed == null) {
+                    return false;
+                }
+                result = boxed.value();
+            }
+            pc = operator + 1;
+        }
+        if (pc >= end) {
+            return false;
+        }
+        JSNumber assigned = boxed != null ? boxed : JSNumber.of(result);
+        frame.virtualMachine.interruptCounter--;
+        target.set(index, assigned);
+        JSStackValue[] stack = frame.stack();
+        stack[slot - 2] = assigned;
+        stack[slot - 1] = null;
+        stack[slot] = null;
+        stack[slot + 1] = null;
+        frame.finishOpcode(pc + 1, slot - 1);
+        return true;
+    }
+
+    /**
+     * Stack: destination index source index -> assigned value. Each numeric operation between the read and the store
+     * needs only the slot freed by the read. No coercion or store can run before the expression is known. Leave a due
+     * interrupt to PUT_ARRAY_EL with its own PC and operands.
+     */
+    private static boolean tryTypedArrayStore(StackFrame frame, JSStackValue[] stack, int slot, JSNumber value) {
+        VirtualMachine vm = frame.virtualMachine;
+        if (slot < frame.frameStackBase + 2 || !(stack[slot - 2] instanceof JSTypedArray target)
+                || !(stack[slot - 1] instanceof JSNumber key) || (int) key.value() != key.value()
+                || target instanceof JSBigInt64Array || target instanceof JSBigUint64Array || vm.interruptCounter <= 1
+                || vm.pendingException != null || vm.context.hasPendingException()
+                || target.getContext() != vm.context) {
+            return false;
+        }
+        return storeNumericExpression(frame, target, (int) key.value(), slot, value);
     }
 }

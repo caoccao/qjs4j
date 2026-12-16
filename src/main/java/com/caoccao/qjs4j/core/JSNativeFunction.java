@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -117,6 +118,19 @@ public final class JSNativeFunction extends JSFunction {
         // QuickJS/V8 native function string form is single-line.
         String displayName = (name != null) ? name : "";
         return "function " + displayName + "() { [native code] }";
+    }
+
+    /**
+     * Call a pure unary Math built-in with an already numeric argument. Return null if the caller must perform a full
+     * native call, including any realm switch or constructor checks.
+     */
+    public JSNumber tryCallNumber(JSContext context, JSNumber argument) {
+        if (callback instanceof MathObject.Unary operation && getRealmContext() == context && !requiresNew
+                && getConstructorType() == null) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            return operation.apply(argument.value());
+        }
+        return null;
     }
 
     @Override

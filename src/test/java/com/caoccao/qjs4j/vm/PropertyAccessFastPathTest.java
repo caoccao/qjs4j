@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The property-access fast paths: {@code a[i]} and {@code a[i] = v} on plain dense array elements, and named reads on
+ * The property-access fast paths: {@code a[i]} and {@code a[i] = v} on dense and typed arrays, and named reads on
  * primitives that start at the intrinsic prototype instead of boxing the receiver. Each case that must leave the fast
  * path is compared with V8.
  */
@@ -49,6 +49,73 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
                         var c = [1]; Object.defineProperty(c, 'length', { writable: false }); var cErr = 'none';
                         try { c[1] = 2; } catch (e) { cErr = e.name; }
                         JSON.stringify([a, b, c, bErr, cErr])""");
+    }
+
+    @Test
+    public void testArrayElementFieldReads() {
+        assertStringWithJavet("""
+                (() => {
+                  const proto = { x: 4 };
+                  const a = [{ x: 1 }, { y: 0, x: 2 }, Object.create(proto), { x: undefined }];
+                  const log = [];
+                  function read(i) { return a[i].x; }
+                  for (let i = 0; i < 12; i++) log.push(read(i & 3));
+                  a[0].x = 5;
+                  proto.x = 6;
+                  log.push(read(-0), read(2));
+                  Object.setPrototypeOf(a[2], { x: 7 });
+                  delete a[1].x;
+                  log.push(read(2), read(1));
+                  Object.defineProperty(a[0], 'x', { get() { log.push(this === a[0]); throw 42; } });
+                  try { read(0); } catch (e) { log.push(e); }
+                  a[0] = new Proxy({ x: 8 }, { get(t, k) { log.push(k); return t[k]; } });
+                  log.push(read(0));
+                  return JSON.stringify(log);
+                })()
+                """, """
+                (() => {
+                  const log = [];
+                  const point = { x: 3, m() { return this.x; } };
+                  const a = [point, null, , 'abc'];
+                  function read(i) { return a[i].x; }
+                  function call(i) { return a[i].m(); }
+                  log.push(read(0), read(0), call(0), call(0), read(3));
+                  for (const i of [1, 2, 4]) {
+                    try { read(i); } catch (e) { log.push(e.name); }
+                  }
+                  Object.defineProperty(a, 0, { get() { log.push('index'); return point; } });
+                  log.push(read({ toString() { log.push('key'); return '0'; } }), read(0));
+                  return JSON.stringify(log);
+                })()
+                """);
+    }
+
+    @Test
+    public void testArrayElementPrimitiveFields() {
+        assertStringWithJavet("""
+                (() => {
+                  const a = [1, 'text', false, { x: 4 }];
+                  const log = [];
+                  function read(i) { return a[i].x; }
+                  try {
+                    Number.prototype.x = 1;
+                    String.prototype.x = 2;
+                    Boolean.prototype.x = 3;
+                    for (let i = 0; i < 12; i++) log.push(read(i & 3));
+                    Number.prototype.x = 5;
+                    delete Boolean.prototype.x;
+                    Object.defineProperty(String.prototype, 'x', {
+                      configurable: true, get() { 'use strict'; log.push(typeof this); return this.length; }
+                    });
+                    log.push(read(0), read(1), read(2));
+                    return JSON.stringify(log);
+                  } finally {
+                    delete Number.prototype.x;
+                    delete String.prototype.x;
+                    delete Boolean.prototype.x;
+                  }
+                })()
+                """);
     }
 
     @Test
@@ -96,11 +163,81 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDenseIndexFallbacks() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  function read(a, i) { return a[i & 3]; }
+                  const a = [11, 12, 13];
+                  log.push(read(a, 5));
+                  delete a[1];
+                  Object.setPrototypeOf(a, { get 1() { log.push(this === a); return 27; } });
+                  log.push(read(a, 5), a[1], read(a, 3));
+                  Object.defineProperty(a, 1, { get() { throw 'getter'; } });
+                  try { read(a, 5); } catch (e) { log.push(e); }
+                  const b = [7, 8, 9];
+                  const key = { valueOf() { log.push('key'); b[1] = 17; return 5; } };
+                  log.push(read(b, key), read('abc', 6), read(new Uint8Array([5, 6]), 5));
+                  const proxy = new Proxy(b, { get(t, k) { log.push(typeof k, k); return t[k]; } });
+                  log.push(read(proxy, 5), proxy[1]);
+                  for (const x of [1n, Symbol()]) {
+                    try { read(b, x); } catch (e) { log.push(e.name); }
+                  }
+                  try { read(null, 5); } catch (e) { log.push(e.name); }
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testDenseIntegerIndices() {
+        assertStringWithJavet("""
+                (() => {
+                  const a = [-0, 7, NaN, 11];
+                  a[-1] = 'negative';
+                  const log = [Object.is(a[0], -0), Number.isNaN(a[2])];
+                  for (const i of [0, -0, 1, -1, 2.75, 2 ** 32 + 3, -(2 ** 32) + 1,
+                                   -2147483648, 2147483647, Infinity, NaN]) {
+                    log.push(10 + a[i & 3], a[i | 0]);
+                  }
+                  const obj = { value: 42, read() { return this.value; } };
+                  a[1] = obj;
+                  const index = 5;
+                  log.push(a[index & 3] === obj, a[index & 3].read());
+                  a[3] = 4;
+                  log.push(a[index | 0], ++a[index & 2], a[0], a[3] += 5);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testIndexKeysBuildTheirStringOnlyWhenAsked() {
         JSPropertyKey key = JSPropertyKey.fromIndex(123456);
         assertThat(key.asIndex()).isEqualTo(123456);
         assertThat(key.toPropertyString()).isEqualTo("123456");
         assertThat(key.toPropertyString()).isSameAs(key.toPropertyString());
+    }
+
+    @Test
+    public void testMaskedIndexFollowedByFieldRead() {
+        assertStringWithJavet("""
+                (() => {
+                  const rows = [{x: 1}, {a: 0, x: 2}, {b: 0, x: 3}, {c: 0, x: 4}];
+                  function read(i) { return rows[i & 3].x; }
+                  let total = 0;
+                  for (let i = 0; i < 64; ++i) total += read(i);
+                  rows[1].x = 17;
+                  const log = [total, read(5)];
+                  Object.defineProperty(rows[1], 'x', {
+                    get() { log.push(this === rows[1]); return 29; }
+                  });
+                  log.push(read(9));
+                  rows[1] = null;
+                  try { read(13); } catch (e) { log.push(e.name); }
+                  return log.join();
+                })()
+                """);
     }
 
     @Test
@@ -130,5 +267,60 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
                         delete Object.prototype.inherited;
                         JSON.stringify(r)""");
         assertErrorWithJavet("null.x", "undefined.x", "var u; u.y");
+    }
+
+    @Test
+    public void testTypedArrayIndices() {
+        assertStringWithJavet("""
+                const a = new Uint8Array(2);
+                const log = [a[-0] = 257, a[0], a[0] += 256, a[-0]];
+                a['-0'] = 7;
+                a[1.5] = 8;
+                a['01'] = 9;
+                Object.setPrototypeOf(a, { 2: 10, '-1': 11 });
+                log.push(a[0], a['-0'], a[1.5], a['01'], a[2], a[-1], a[2 ** 32]);
+                const b = new BigInt64Array(1);
+                b[0] = -3n;
+                log.push(b[0]++, b[0]);
+                try { b[0] = { valueOf() { throw 42; } }; } catch (e) { log.push(e, b[0]); }
+                try { b[2] = 1; } catch (e) { log.push(e.name); }
+                try { a[0] = 1n; } catch (e) { log.push(e.name); }
+                log.join()
+                """, """
+                const buffer = new ArrayBuffer(16, {maxByteLength: 32});
+                const a = new Float64Array(buffer, 8);
+                const log = [];
+                a[0] = { valueOf() { log.push('shrink'); buffer.resize(8); return 1; } };
+                log.push(a[0]);
+                a[1] = { valueOf() { log.push('grow'); buffer.resize(24); return -0; } };
+                log.push(a[0], Object.is(a[1], -0));
+                a[-1] = { valueOf() { log.push('negative'); return 3; } };
+                a[0] = { valueOf() { log.push('detach'); buffer.transfer(); return 4; } };
+                log.push(a[0], a[1] = 5, a[1]);
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testTypedArrayStoreExpressions() {
+        assertStringWithJavet("""
+                function copy(dst, src, x) { return dst[0] = src[1] * 0.5 + x; }
+                const src = new Float64Array([2, 6]), dst = new Uint8Array(1);
+                const log = [copy(dst, src, 256), dst[0], copy(src, src, 1.5), src[0]];
+                log.push(copy(dst, src, { valueOf() { log.push('convert'); return 7; } }), dst[0]);
+                log.push(copy(dst, src, '2'), dst[0], dst[0] = src[1] / 2, dst[0]);
+                const big = new BigUint64Array([0n, 6n]);
+                try { copy(big, src, 2); } catch (e) { log.push(e.name, big[0]); }
+                try { copy(dst, big, 2); } catch (e) { log.push(e.name, dst[0]); }
+                log.push(dst[2] = src[1], dst[2], dst[0] = src[5], dst[0]);
+                log.join()
+                """, """
+                const a = new Float64Array([-0, 0, Infinity, 2 ** 53]);
+                const negativeZero = a[1] = a[0] * 2;
+                const nan = a[2] = a[2] * 0;
+                const rounded = a[3] = a[3] + 1 - 9007199254740992;
+                [Object.is(negativeZero, -0), Object.is(a[1], -0), Number.isNaN(nan),
+                 Number.isNaN(a[2]), rounded, a[3]].join()
+                """);
     }
 }

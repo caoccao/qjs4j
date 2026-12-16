@@ -1455,6 +1455,11 @@ public final class JSContext implements AutoCloseable {
         return evaluatingImportedModule;
     }
 
+    /** Whether the callee is this realm's original {@code Function.prototype.call}. */
+    public boolean isFunctionCallIntrinsic(JSValue function) {
+        return realmIntrinsics.isFunctionCallIntrinsic(function);
+    }
+
     /**
      * Whether a function is this realm's intrinsic {@code %GeneratorPrototype%.next}, which steps a generator with
      * {@code undefined} as the value sent in.

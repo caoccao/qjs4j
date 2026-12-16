@@ -62,6 +62,18 @@ public class BytecodeEmitterTest extends BaseTest {
     }
 
     @Test
+    public void testBuiltCallDescriptionsAreIndependentOfTheEmitter() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitCallDescription("first");
+        Bytecode first = emitter.build(0);
+        emitter.emitCallDescription("second");
+        Bytecode second = emitter.build(0);
+        assertThat(first.getMetadata().getCallDescription(0)).isEqualTo("first");
+        assertThat(second.getMetadata().getCallDescription(0)).isEqualTo("second");
+        assertThat(first.getMetadata().getCallDescription(1)).isNull();
+    }
+
+    @Test
     public void testConstantPoolDeduplicatesRepeatedConstants() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         assertThat(emitter.emitConstant(new JSString("a"))).isZero();
@@ -189,16 +201,18 @@ public class BytecodeEmitterTest extends BaseTest {
             emitter.emitU8(0);
         }
         Bytecode bytecode = emitter.build(0);
-        int[] positions = bytecode.getSourcePositions();
+        int[] positions = bytecode.getMetadata().getSourcePositions();
         assertThat(positions.length).isEqualTo(3 * 40);
         assertThat(positions[0]).isZero();
         assertThat(positions[1]).isEqualTo(1);
         assertThat(positions[2]).isEqualTo(5);
-        assertThat(bytecode.getSourcePosition(0)).containsExactly(1, 5);
-        assertThat(bytecode.getSourcePosition(1)).as("between entries, the earlier one applies").containsExactly(1, 5);
-        assertThat(bytecode.getSourcePosition(2)).containsExactly(2, 3);
-        assertThat(bytecode.getSourcePosition(1000)).containsExactly(40, 3);
-        assertThat(new BytecodeEmitter().build(0).getSourcePosition(0)).as("no position recorded").isNull();
+        assertThat(bytecode.getMetadata().getSourcePosition(0)).containsExactly(1, 5);
+        assertThat(bytecode.getMetadata().getSourcePosition(1)).as("between entries, the earlier one applies")
+                .containsExactly(1, 5);
+        assertThat(bytecode.getMetadata().getSourcePosition(2)).containsExactly(2, 3);
+        assertThat(bytecode.getMetadata().getSourcePosition(1000)).containsExactly(40, 3);
+        assertThat(new BytecodeEmitter().build(0).getMetadata().getSourcePosition(0)).as("no position recorded")
+                .isNull();
     }
 
     @Test

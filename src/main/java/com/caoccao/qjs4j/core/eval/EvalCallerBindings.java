@@ -62,7 +62,7 @@ final class EvalCallerBindings {
         this.callerFrame = frame;
         this.callerBytecodeFunction = function;
         localVarNames = function.getBytecode().getLocalVarNames();
-        directEvalScope = function.getBytecode().getDirectEvalScope(frame.getProgramCounter());
+        directEvalScope = function.getBytecode().getMetadata().getDirectEvalScope(frame.getProgramCounter());
         functionNameLocalIndex = function.getSelfLocalIndex();
         // A sloppy named function expression that may call eval declares it.
         functionNameVarLocalIndex = functionNameLocalIndex >= 0
