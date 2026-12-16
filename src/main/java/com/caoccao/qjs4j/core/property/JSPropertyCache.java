@@ -58,10 +58,10 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * another thread sees each one whole.
  * <p>
  * Only objects whose named properties are ordinary are cached ({@link JSObject#hasOrdinaryNamedProperties()}): plain
- * objects, arrays, functions and the primitive wrappers, for a name that is not an array index, {@code length},
- * {@code caller} or {@code arguments}, each of which some of them answer for themselves. Only data properties are
- * cached; a read that would run a getter, or anything else the cache does not know, goes to the interpreter's general
- * path.
+ * objects, arrays, maps, sets, functions and the primitive wrappers, for a name that is not an array index,
+ * {@code length}, {@code caller} or {@code arguments}, each of which some of them answer for themselves. Only data
+ * properties are cached; a read that would run a getter, or anything else the cache does not know, goes to the
+ * interpreter's general path.
  */
 public final class JSPropertyCache {
     /**

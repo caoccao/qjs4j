@@ -126,6 +126,29 @@ public class CollectionInitializationTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCapturedAdderAndArgumentCount() {
+        assertStringWithJavet("""
+                const log = [];
+                class Table extends Map {}
+                class Values extends Set {}
+                function* items(type, name, value) {
+                  type.prototype[name] = function (...args) {
+                    log.push(name, args.length);
+                    return type === Table ? Map.prototype.set.apply(this, args) : Set.prototype.add.apply(this, args);
+                  };
+                  yield value;
+                }
+                const table = new Table(items(Table, 'set', ['x', 1]));
+                const values = new Values(items(Values, 'add', 2));
+                log.push(table.get('x'), values.has(2));
+                const nextTable = new Table([['y', 3]]);
+                const nextValues = new Values([4]);
+                log.push(nextTable.get('y'), nextValues.has(4));
+                log.join()
+                """);
+    }
+
+    @Test
     public void testEmptyInputSkipsAdderAndInvalidAdderSkipsIterator() {
         assertStringWithJavet("""
                 (() => {

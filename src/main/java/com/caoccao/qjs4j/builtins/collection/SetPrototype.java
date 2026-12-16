@@ -22,6 +22,9 @@ import com.caoccao.qjs4j.core.*;
  * Implementation of Set.prototype methods. Based on ES2020 Set specification.
  */
 public final class SetPrototype {
+    // The native call path recognizes these callbacks by identity, even when a method is aliased.
+    public static final JSNativeCallback ADD = SetPrototype::add;
+    public static final JSNativeCallback HAS = SetPrototype::has;
 
     /**
      * Set.prototype.add(value) ES2020 23.2.3.1 Adds the value to the Set. Returns the Set object.

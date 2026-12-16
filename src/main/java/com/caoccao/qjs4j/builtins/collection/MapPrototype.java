@@ -22,6 +22,10 @@ import com.caoccao.qjs4j.core.*;
  * Implementation of Map.prototype methods. Based on ES2020 Map specification.
  */
 public final class MapPrototype {
+    // The native call path recognizes these callbacks by identity, even when a method is aliased.
+    public static final JSNativeCallback GET = MapPrototype::get;
+    public static final JSNativeCallback HAS = MapPrototype::has;
+    public static final JSNativeCallback SET = MapPrototype::set;
 
     /**
      * Map.prototype.clear() ES2020 23.1.3.1 Removes all elements from the Map.

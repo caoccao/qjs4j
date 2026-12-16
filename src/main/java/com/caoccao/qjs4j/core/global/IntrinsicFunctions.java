@@ -290,11 +290,11 @@ enum IntrinsicFunctions {
         properties.method(Method.CLEAR, MapPrototype::clear);
         properties.method(Method.DELETE, MapPrototype::delete);
         properties.method(Method.FOR_EACH, MapPrototype::forEach);
-        properties.method("get", 1, MapPrototype::get);
+        properties.method("get", 1, MapPrototype.GET);
         properties.method(Method.GET_OR_INSERT, MapPrototype::getOrInsert);
         properties.method(Method.GET_OR_INSERT_COMPUTED, MapPrototype::getOrInsertComputed);
-        properties.method("has", 1, MapPrototype::has);
-        properties.method("set", 2, MapPrototype::set);
+        properties.method("has", 1, MapPrototype.HAS);
+        properties.method("set", 2, MapPrototype.SET);
     }),
     MATH(properties -> {
         properties.method("abs", 1, MathObject.Unary.ABS);
@@ -452,13 +452,13 @@ enum IntrinsicFunctions {
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::segmenterResolvedOptions);
     }),
     SET_PROTOTYPE(properties -> {
-        properties.method(Method.ADD, SetPrototype::add);
+        properties.method(Method.ADD, SetPrototype.ADD);
         properties.method(Method.CLEAR, SetPrototype::clear);
         properties.method(Method.DELETE, SetPrototype::delete);
         properties.method("difference", 1, SetPrototype::difference);
         properties.method("entries", 0, SetPrototype::entries);
         properties.method(Method.FOR_EACH, SetPrototype::forEach);
-        properties.method("has", 1, SetPrototype::has);
+        properties.method("has", 1, SetPrototype.HAS);
         properties.method("intersection", 1, SetPrototype::intersection);
         properties.method("isDisjointFrom", 1, SetPrototype::isDisjointFrom);
         properties.method("isSubsetOf", 1, SetPrototype::isSubsetOf);

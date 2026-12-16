@@ -39,6 +39,11 @@ public final class JSSet extends JSKeyedCollection {
         return new IterationCursor(data.cursor());
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public JSValue nextIterationValue(IterationCursor cursor) {
         return cursor.cursor.next();
     }

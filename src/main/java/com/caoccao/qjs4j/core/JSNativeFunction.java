@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.builtins.collection.MapPrototype;
+import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
@@ -118,6 +120,43 @@ public final class JSNativeFunction extends JSFunction {
         // QuickJS/V8 native function string form is single-line.
         String displayName = (name != null) ? name : "";
         return "function " + displayName + "() { [native code] }";
+    }
+
+    /**
+     * The built-in keyed operations neither coerce their operands nor call script. Check the actual callback and
+     * receiver before bypassing the native argument array. Return null to leave a miss to the ordinary call.
+     */
+    public JSValue tryCallCollection(JSContext context, JSValue receiver, JSValue key, JSValue value) {
+        // A host-supplied BigInteger can override hashCode or equals and re-enter the VM.
+        if (key instanceof JSBigInt || getRealmContext() != context || requiresNew || getConstructorType() != null) {
+            return null;
+        }
+        if (receiver instanceof JSMap map) {
+            if (callback == MapPrototype.GET) {
+                context.getVirtualMachine().checkExecutionInterrupt();
+                return map.mapGet(key);
+            }
+            if (callback == MapPrototype.SET) {
+                context.getVirtualMachine().checkExecutionInterrupt();
+                map.mapSet(key, value);
+                return map;
+            }
+            if (callback == MapPrototype.HAS) {
+                context.getVirtualMachine().checkExecutionInterrupt();
+                return JSBoolean.valueOf(map.mapHas(key));
+            }
+        } else if (receiver instanceof JSSet set) {
+            if (callback == SetPrototype.ADD) {
+                context.getVirtualMachine().checkExecutionInterrupt();
+                set.setAdd(key);
+                return set;
+            }
+            if (callback == SetPrototype.HAS) {
+                context.getVirtualMachine().checkExecutionInterrupt();
+                return JSBoolean.valueOf(set.setHas(key));
+            }
+        }
+        return null;
     }
 
     /**

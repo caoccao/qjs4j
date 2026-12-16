@@ -51,6 +51,11 @@ public final class JSMap extends JSKeyedCollection {
         return entries;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Get all keys as an iterable.
      */
