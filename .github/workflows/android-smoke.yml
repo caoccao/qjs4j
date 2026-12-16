@@ -1,6 +1,8 @@
 name: Android ART smoke test
 
 on:
+  push:
+    branches: [ origin ]
   workflow_dispatch:
     inputs:
       api-level:
@@ -17,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      ANDROID_TEST_API: ${{ inputs.api-level }}
+      ANDROID_TEST_API: ${{ inputs.api-level || '29' }}
       ANDROID_MIN_API: '29'
       ANDROID_COMPILE_API: '35'
       ANDROID_SOURCE_REVISION: ${{ github.sha }}
@@ -50,7 +52,7 @@ jobs:
       - name: Run Java embedder on Android ART
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
-          api-level: ${{ inputs.api-level }}
+          api-level: ${{ env.ANDROID_TEST_API }}
           arch: x86_64
           target: google_apis
           script: bash scripts/android/run-smoke.sh
@@ -59,7 +61,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: android-art-api-${{ inputs.api-level }}
+          name: android-art-api-${{ env.ANDROID_TEST_API }}
           path: |
             build/android-smoke/art.log
             build/android-smoke/build-info.txt
