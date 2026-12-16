@@ -43,8 +43,8 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
  * <p>
  * Consecutive local loads feed the next operation in one dispatch. A local increment or decrement can consume its
  * following jump, and a numeric literal can consume consecutive numeric operations. The program counter advances past
- * each completed instruction so stack growth retries the right instruction. Named property and global instructions with
- * a four-byte name operand share the cache path in {@link #tryCachedName}.
+ * each completed instruction so stack growth retries the right instruction. A cached global reference can consume a
+ * simple assignment or a numeric update without pushing the reference and operands.
  * <p>
  * The interrupt counter is decremented on entry to an activation, every {@link #BACKWARD_JUMPS_PER_POLL} backward jumps
  * and before each handler, so a script cannot run without polling it: every loop jumps backwards and every recursion
@@ -153,27 +153,72 @@ final class Interpreter {
         return remaining;
     }
 
-    /**
-     * A reference to a global name, whose base is the global object, recorded in the frame for the read and write that
-     * follow it.
-     *
-     * @return the name's cache; null when the name does not resolve to a global binding the cache knows, for the
-     *         handler
-     */
-    private GlobalVariableCache globalReference(StackFrame frame, int pc) {
-        if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
-            return null;
+    /** Read the first operand without running script. A read of the target can reuse its resolution. */
+    private JSValue globalOperand(StackFrame frame, int pc, int atom, JSValue current) {
+        byte[] code = frame.instructions;
+        if (code[pc] == OpcodeCodes.GET_REF_VALUE) {
+            return current;
         }
-        GlobalVariableCache cache = frame.caches
-                .getGlobalVariableCache(ByteArrayAccess.read32(frame.instructions, pc + 1));
-        if (!cache.isGlobalReference(context)) {
+        if (code[pc] == OpcodeCodes.GET_VAR && pc <= code.length - OpcodeCodes.SIZE_I32) {
+            int source = ByteArrayAccess.read32(code, pc + 1);
+            if (source == atom) {
+                return current;
+            }
+            return source >= 0 && source < frame.bytecode.getAtoms().length
+                    ? frame.caches.getGlobalVariableCache(source).get(context)
+                    : null;
+        }
+        if (code[pc] == OpcodeCodes.GET_LOC && pc <= code.length - OpcodeCodes.SIZE_U16) {
+            int index = ByteArrayAccess.read16(code, pc + 1);
+            JSValue value = index < frame.locals.length ? frame.locals[index] : null;
+            return value != VirtualMachine.UNINITIALIZED_MARKER ? value : null;
+        }
+        return null;
+    }
+
+    /**
+     * Stack: ... -> ... global name [value], or unchanged if a store consumed the reference. A local or a cached global
+     * can supply the first operand without running script. Return the next pc and leave the new stack depth in the
+     * frame, or return zero to run the handler.
+     */
+    private int globalReference(StackFrame frame, int pc, int sp) {
+        JSStackValue[] stack = valueStack.stack;
+        if (sp + 1 >= stack.length || !frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
+            return 0;
+        }
+        byte[] code = frame.instructions;
+        int atom = ByteArrayAccess.read32(code, pc + 1);
+        GlobalVariableCache cache = frame.caches.getGlobalVariableCache(atom);
+        int next = pc + OpcodeCodes.SIZE_I32;
+        int pushed = 2;
+        JSValue current = cache.get(context);
+        if (current == null) {
             cache.record(context);
             if (!cache.isGlobalReference(context)) {
-                return null;
+                return 0;
+            }
+        } else if (sp + 2 < stack.length && next < code.length) {
+            JSValue left = globalOperand(frame, next, atom, current);
+            if (left != null) {
+                next += switch (code[next]) {
+                    case OpcodeCodes.GET_VAR -> OpcodeCodes.SIZE_I32;
+                    case OpcodeCodes.GET_LOC -> OpcodeCodes.SIZE_U16;
+                    default -> 1; // GET_REF_VALUE
+                };
+                int end = tryGlobalStore(frame, next, cache, left, sp + 3 < stack.length);
+                if (end != 0) {
+                    frame.sp = sp;
+                    return end;
+                }
+                pushed = 3;
+                stack[sp + 2] = left;
             }
         }
         frame.globalReference = cache;
-        return cache;
+        stack[sp] = context.getGlobalObject();
+        stack[sp + 1] = cache.getNameValue();
+        frame.sp = sp + pushed;
+        return next;
     }
 
     /**
@@ -559,13 +604,21 @@ final class Interpreter {
                             return returnFrom(frame, sp, pc);
                         case OpcodeCodes.RETURN_UNDEF :
                             return returnUndefined(frame, sp, pc);
+                        case OpcodeCodes.MAKE_VAR_REF : {
+                            int next = globalReference(frame, pc, sp);
+                            if (next != 0) {
+                                sp = frame.sp;
+                                pc = next;
+                                continue;
+                            }
+                            break;
+                        }
                         case OpcodeCodes.GET_FIELD :
                         case OpcodeCodes.GET_FIELD2 :
                         case OpcodeCodes.PUT_FIELD :
                         case OpcodeCodes.DEFINE_FIELD :
                         case OpcodeCodes.GET_VAR :
-                        case OpcodeCodes.GET_VAR_UNDEF :
-                        case OpcodeCodes.MAKE_VAR_REF : {
+                        case OpcodeCodes.GET_VAR_UNDEF : {
                             int nextSp = tryCachedName(frame, sp, pc, opcode);
                             if (nextSp >= 0) {
                                 sp = nextSp;
@@ -717,17 +770,6 @@ final class Interpreter {
                 }
                 return -1;
             }
-            case OpcodeCodes.MAKE_VAR_REF : {
-                // -> global name: a reference whose base is the global object. It takes two slots, and
-                // the handler runs it when the operand stack has fewer free.
-                GlobalVariableCache cache = sp + 1 < stack.length ? globalReference(frame, pc) : null;
-                if (cache != null) {
-                    stack[sp] = context.getGlobalObject();
-                    stack[sp + 1] = cache.getNameValue();
-                    return sp + 2;
-                }
-                return -1;
-            }
             default :
                 return -1;
         }
@@ -772,6 +814,56 @@ final class Interpreter {
             return result;
         }
         return tryRecursiveExpression(function, code, number, right, pc);
+    }
+
+    /**
+     * Skip pushing the reference and operands for a simple assignment or a numeric update. A second operand needs
+     * another free slot so stack growth still occurs at the right instruction. On a miss or a rejected store, the
+     * caller keeps the reference and first operand on the stack and resumes at pc.
+     */
+    private int tryGlobalStore(StackFrame frame, int pc, GlobalVariableCache cache, JSValue value,
+            boolean roomForRight) {
+        byte[] code = frame.instructions;
+        if (pc < code.length && code[pc] == OpcodeCodes.PUT_REF_VALUE) {
+            return cache.put(context, value) ? pc + 1 : 0;
+        }
+        JSNumber left = asNumber(value);
+        if (!roomForRight || left == null) {
+            return 0;
+        }
+        double right;
+        if (pc < code.length - OpcodeCodes.SIZE_U16 && code[pc] == OpcodeCodes.GET_LOC) {
+            int index = ByteArrayAccess.read16(code, pc + 1);
+            JSNumber local = index < frame.locals.length ? asNumber(frame.locals[index]) : null;
+            if (local == null) {
+                return 0;
+            }
+            right = local.value();
+            pc += OpcodeCodes.SIZE_U16;
+        } else if (pc < code.length - OpcodeCodes.SIZE_I32 && code[pc] == OpcodeCodes.PUSH_I32) {
+            right = ByteArrayAccess.read32(code, pc + 1);
+            pc += OpcodeCodes.SIZE_I32;
+        } else {
+            return 0;
+        }
+        int operator = code[pc++] & 0xFF;
+        if (pc >= code.length) {
+            return 0;
+        }
+        JSNumber result;
+        if (code[pc] == OpcodeCodes.PUT_REF_VALUE) {
+            result = binaryNumber(operator, left.value(), right);
+        } else if (operator == OpcodeCodes.ADD && code[pc] == OpcodeCodes.PUSH_I32) {
+            int store = pc + OpcodeCodes.SIZE_I32 + 1;
+            if (store >= code.length || code[store] != OpcodeCodes.PUT_REF_VALUE) {
+                return 0;
+            }
+            result = tryMask(code, pc, left.value() + right);
+            pc = store;
+        } else {
+            return 0;
+        }
+        return result != null && cache.put(context, result) ? pc + 1 : 0;
     }
 
     /**

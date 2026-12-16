@@ -151,13 +151,16 @@ final class ArrayMutation {
      * Array.prototype.push(...items) ES2024 23.1.3.23.
      */
     static JSValue push(JSContext context, JSValue thisArg, JSValue[] args) {
+        if (thisArg instanceof JSArray array && !context.hasPendingException()) {
+            JSNumber result = array.pushDenseAndGetLength(args);
+            if (result != null) {
+                return result;
+            }
+        }
         JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "push");
         long length = ArrayPrototype.checkedLength(context, obj);
         if (length < 0) {
             return context.getPendingException();
-        }
-        if (obj instanceof JSArray array && array.pushDense(args)) {
-            return JSNumber.of(array.getLength());
         }
         // Step 4: a length past 2^53 - 1 is a TypeError, in V8's wording. The message is built only then.
         long newLen = length + args.length;

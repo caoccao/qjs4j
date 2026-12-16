@@ -93,6 +93,29 @@ public class GlobalVariableCacheTest extends BaseJavetTest {
     }
 
     @Test
+    public void testGlobalAssignmentChecksSourceAndTarget() {
+        assertStringWithJavet("""
+                globalThis.sourceValue = 7;
+                globalThis.destination = 0;
+                function copy(n) { destination = sourceValue + n; return destination; }
+                function assign(v) { destination = v; return destination === v; }
+                const log = [copy(1), copy(2), copy(3), assign('text'), assign({})];
+                Object.defineProperty(globalThis, 'sourceValue', {
+                  configurable: true, get() { log.push('read'); return 40; }
+                });
+                log.push(copy(4));
+                Object.defineProperty(globalThis, 'destination', { writable: false });
+                for (const n of [5, 6]) {
+                  try { log.push(assign(n)); } catch (e) { log.push(e.name); }
+                }
+                delete globalThis.sourceValue;
+                try { copy(6); } catch (e) { log.push(e.name); }
+                log.push(destination);
+                log.join()
+                """);
+    }
+
+    @Test
     public void testGlobalLexicalBindings() {
         assertStringWithJavet("""
                 let counter = 0;
@@ -142,6 +165,100 @@ public class GlobalVariableCacheTest extends BaseJavetTest {
                 readShadowed();""");
         context.eval("let shadowed = 'lexical';");
         assertThat(context.eval("readShadowed()").toJavaObject()).isEqualTo("lexical");
+    }
+
+    @Test
+    public void testGlobalUpdateFallsBackBeforeCoercion() {
+        assertStringWithJavet("""
+                globalThis.updateTarget = 1;
+                function change(n) { updateTarget = updateTarget + n; }
+                change(1);
+                change(2);
+                const log = [];
+                change({ valueOf() {
+                  log.push('convert', updateTarget);
+                  Object.defineProperty(globalThis, 'updateTarget', {
+                    configurable: true,
+                    get() { log.push('get'); return 10; },
+                    set(v) { log.push('set', v); }
+                  });
+                  return 3;
+                }});
+                change(4);
+                delete globalThis.updateTarget;
+                try { change(5); } catch (e) { log.push(e.name); }
+                log.join()
+                """, """
+                let total = 0;
+                function add(v) { total += v; return total; }
+                [add(1), add(2), add('3'), add(4)].join()
+                """, """
+                var count = 1;
+                function update(n) { return count += n; }
+                function reset() { count = 40; return 3; }
+                const log = [update(1), update(2), count++, ++count];
+                count += reset();
+                log.push(count, update(5), count);
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testGlobalUpdateRejectsInvalidWrites() {
+        assertStringWithJavet("""
+                globalThis.fixedNumber = 4;
+                function increase(n) { fixedNumber += n; }
+                increase(1);
+                increase(1);
+                Object.defineProperty(globalThis, 'fixedNumber', { writable: false });
+                const log = [];
+                for (let i = 0; i < 3; i++) {
+                  try { increase(i); } catch (e) { log.push(e.name); }
+                  log.push(fixedNumber);
+                }
+                log.join()
+                """, """
+                const log = [];
+                function increase() { locked = locked + 1; }
+                try { increase(); } catch (e) { log.push(e.name); }
+                const locked = 42;
+                for (let i = 0; i < 2; i++) {
+                  try { increase(); } catch (e) { log.push(e.name); }
+                }
+                log.push(locked);
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testNumericGlobalUpdates() {
+        assertStringWithJavet("""
+                var numericTotal = 0;
+                let numericBits = 0;
+                function update(n) {
+                  numericTotal = (numericTotal + n) | 0;
+                  numericBits = (numericBits + n) & 255;
+                  numericBits ^= 3;
+                  numericBits *= -1;
+                  return numericTotal + ':' + numericBits;
+                }
+                [1, 2, 2147483647, 0.5, -1, NaN, Infinity, 4294967301].map(update).join()
+                """, """
+                let product = 1;
+                function multiply(n) {
+                  product *= n;
+                  return Object.is(product, -0) ? '-0' : String(product);
+                }
+                [1, -2, 0, -1, Infinity].map(multiply).join()
+                """, """
+                var firstNumber = 2, secondNumber = 10;
+                function change(n) {
+                  firstNumber = secondNumber + n;
+                  secondNumber = secondNumber / n;
+                  return [firstNumber, secondNumber].join();
+                }
+                [change(2), change(4), change(0)].join()
+                """);
     }
 
     @Test
