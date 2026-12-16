@@ -51,7 +51,7 @@ public class ObjectDestructuringOpcodeTest extends BaseJavetTest {
         assertThat(frame.sp).isEqualTo(base);
         assertThat(frame.stack()[base]).isNull();
         assertThat(frame.stack()[base + 1]).isNull();
-        assertNumberValue(Interpreter.run(vm, frame), 4);
+        assertNumberValue(vm.interpreter.run(frame), 4);
     }
 
     @Test

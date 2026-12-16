@@ -91,9 +91,13 @@ final class CallOpcodes {
             int argumentCount, int calleeSlot) {
         VirtualMachine virtualMachine = frame.virtualMachine;
         int firstArgument = frame.sp - argumentCount;
-        JSValue direct = receiver instanceof JSObject object
-                ? Interpreter.tryFieldMethod(frame, function, object, firstArgument)
-                : null;
+        JSValue direct = null;
+        if (receiver instanceof JSObject object) {
+            direct = Interpreter.tryFieldMethod(frame, function, object, firstArgument);
+            if (direct == null && function.getClassPrivateSymbolRemap() != null) {
+                direct = ClassPropertyOpcodes.tryPrivateMethod(frame, function, object, calleeSlot);
+            }
+        }
         if (direct == null && argumentCount > 0
                 && function.getBytecode().getLength() == Interpreter.BINARY_RETURN_BYTES) {
             direct = Interpreter.tryBinaryReturn(frame, function, receiver, firstArgument);

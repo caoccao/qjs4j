@@ -176,4 +176,52 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
         emitter.emitOpcode(Opcode.RETURN_UNDEF);
         assertThat(execute(emitter, 0)).isSameAs(JSUndefined.INSTANCE);
     }
+
+    @Test
+    public void testTypedArrayStorePreservesAssignmentAndPoll() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitOpcode(Opcode.GET_ARRAY_EL);
+        emitter.emitOpcodeConstant(Opcode.PUSH_CONST, JSNumber.of(0.5));
+        emitter.emitOpcode(Opcode.MUL);
+        emitter.emitIntOperand(Opcode.GET_LOC, 0);
+        emitter.emitOpcode(Opcode.ADD);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 511);
+        emitter.emitOpcode(Opcode.AND);
+        emitter.emitOpcode(Opcode.PUT_ARRAY_EL);
+        int end = emitter.currentOffset();
+        emitter.emitOpcode(Opcode.RETURN);
+        StackFrame frame = activate(emitter, 1, JSUndefined.INSTANCE);
+        JSUint8Array target = context.createJSUint8Array(1);
+        JSFloat64Array source = context.createJSFloat64Array(1);
+        source.setElement(0, 6);
+        frame.locals[0] = JSNumber.of(256);
+        VirtualMachine vm = frame.virtualMachine;
+        int saved = vm.interruptCounter;
+        try {
+            for (int budget = 1; budget <= 2; budget++) {
+                frame.pc = 0;
+                frame.sp = frame.frameStackBase;
+                frame.push(target);
+                frame.push(JSNumber.of(0));
+                frame.push(source);
+                frame.push(JSNumber.of(0));
+                vm.interruptCounter = budget;
+                PropertyOpcodes.handleGetArrayEl(Opcode.GET_ARRAY_EL, frame);
+                assertThat(vm.interruptCounter).isEqualTo(1);
+                if (budget == 1) {
+                    assertThat(frame.pc).isEqualTo(1);
+                    assertThat(frame.sp).isEqualTo(frame.frameStackBase + 3);
+                    assertNumberValue(frame.peek(0), 6);
+                    assertThat(target.getElement(0)).isZero();
+                } else {
+                    assertThat(frame.pc).isEqualTo(end);
+                    assertThat(frame.sp).isEqualTo(frame.frameStackBase + 1);
+                    assertNumberValue(frame.peek(0), 259);
+                    assertThat(target.getElement(0)).isEqualTo(3);
+                }
+            }
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
 }

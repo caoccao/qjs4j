@@ -25,6 +25,10 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
 /**
  * The interpreter loop: the dispatch of QuickJS {@code JS_CallInternal}.
  * <p>
+ * Each VM owns one interpreter. Its context and operand stack are stable across calls. Each activation supplies its own
+ * {@link StackFrame} and keeps its hot registers in Java locals, so a call back into this interpreter needs no Java
+ * object allocation to save or restore the dispatch state. Only the stack array can change on a nested call.
+ * <p>
  * The loop switches on each instruction byte, as QuickJS does, and keeps the program counter, the operand stack depth
  * and the operand stack array in locals. The opcodes that make up most executed code run inline in the {@code switch}
  * on that state: locals, constants, branches, number arithmetic and comparisons, captured variables and the common
@@ -76,7 +80,934 @@ final class Interpreter {
     /** GET_VAR_REF[_CHECK], UNDEFINED, GET_LOC, PUSH_I32, binary operator, CALL. */
     private static final int SELF_CALL_BYTES = 3 * OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_I32 + 2;
 
-    private Interpreter() {
+    private final JSContext context;
+    private final CallStack valueStack;
+    private final VirtualMachine vm;
+
+    Interpreter(VirtualMachine vm) {
+        this.vm = vm;
+        context = vm.context;
+        valueStack = vm.valueStack;
+    }
+
+    /**
+     * A property read through the instruction's inline cache, recording the receiver's layout on a miss.
+     *
+     * @return the value; null when the cache cannot answer, for the handler
+     */
+    private JSValue cachedField(StackFrame frame, int pc, JSValue receiver) {
+        JSPropertyCache cache = frame.caches.getFieldReadCache(ByteArrayAccess.read32(frame.instructions, pc + 1));
+        JSValue value = cache.get(context, receiver);
+        return value != null ? value : cache.recordGet(context, receiver);
+    }
+
+    /**
+     * A global variable read through the name's cache, while eval code has declared no var in the frame.
+     *
+     * @return the value; null when the cache cannot answer, for the handler
+     */
+    private JSValue cachedGlobal(StackFrame frame, int pc) {
+        if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
+            return null;
+        }
+        GlobalVariableCache cache = frame.caches
+                .getGlobalVariableCache(ByteArrayAccess.read32(frame.instructions, pc + 1));
+        JSValue value = cache.get(context);
+        return value != null ? value : cache.record(context);
+    }
+
+    /**
+     * A property write through the instruction's inline cache, recording the receiver's layout on a miss.
+     *
+     * @return true when written; false when the cache cannot answer, for the handler
+     */
+    private boolean cachedPut(StackFrame frame, int pc, JSObject object, JSValue value) {
+        JSPropertyCache cache = frame.caches.getFieldWriteCache(ByteArrayAccess.read32(frame.instructions, pc + 1));
+        return cache.put(object, value) || cache.recordPut(context, object, value);
+    }
+
+    /** Call a bytecode function from this activation, with the operand stack and program counter in the frame. */
+    private JSValue callDirect(StackFrame frame, JSBytecodeFunction function, int argumentCount, int sp, int pc) {
+        savePosition(frame, sp, pc);
+        return CallOpcodes.callBytecode(frame, function, argumentCount);
+    }
+
+    private void captureHandlerException(StackFrame frame, RuntimeException e) {
+        // Single error channel: an engine error raised as a Java exception from inside an opcode handler becomes a
+        // pending exception so the loop can offer it to the script's own catch handlers. The operand stack stays
+        // where the handler left it: the catch-offset markers pushed by TRY live below it, and unwinding discards
+        // whatever operands the partially executed handler left behind.
+        if (!vm.captureHandlerException(e)) {
+            throw e;
+        }
+        frame.sp = valueStack.stackTop;
+        frame.opcodeRequestedReturn = false;
+    }
+
+    /** Charge backward branches, including the branch consumed by a comparison or local increment. */
+    private int countBackwardJump(int pc, int target, int remaining) {
+        if (target <= pc && --remaining == 0) {
+            pollInterrupt(BACKWARD_JUMPS_PER_POLL);
+            return BACKWARD_JUMPS_PER_POLL;
+        }
+        return remaining;
+    }
+
+    /**
+     * A reference to a global name, whose base is the global object, recorded in the frame for the read and write that
+     * follow it.
+     *
+     * @return the name's cache; null when the name does not resolve to a global binding the cache knows, for the
+     *         handler
+     */
+    private GlobalVariableCache globalReference(StackFrame frame, int pc) {
+        if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
+            return null;
+        }
+        GlobalVariableCache cache = frame.caches
+                .getGlobalVariableCache(ByteArrayAccess.read32(frame.instructions, pc + 1));
+        if (!cache.isGlobalReference(context)) {
+            cache.record(context);
+            if (!cache.isGlobalReference(context)) {
+                return null;
+            }
+        }
+        frame.globalReference = cache;
+        return cache;
+    }
+
+    /**
+     * Read a global reference that {@link #globalReference} made, when it is still the one on the stack.
+     *
+     * @return the value; null for the handler
+     */
+    private JSValue globalReferenceValue(StackFrame frame, int sp) {
+        JSStackValue[] stack = valueStack.stack;
+        GlobalVariableCache cache = frame.globalReference;
+        if (!frame.resolvesFreeNamesGlobally() || cache == null || stack[sp - 1] != cache.getNameValue()
+                || frame.hasDynamicVarBindings() || stack[sp - 2] != context.getGlobalObject()) {
+            return null;
+        }
+        return cache.get(context);
+    }
+
+    private void pollInterrupt(int count) {
+        vm.interruptCounter -= count;
+        if (vm.interruptCounter <= 0) {
+            vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
+            vm.checkExecutionInterrupt();
+        }
+    }
+
+    private boolean pushCapture(StackFrame frame, int pc, int sp, int opcode) {
+        VarRef ref = directVarRef(frame, pc);
+        if (ref == null) {
+            return false;
+        }
+        JSValue operand = ref.get();
+        if (opcode == OpcodeCodes.GET_VAR_REF_CHECK && operand == VirtualMachine.UNINITIALIZED_MARKER) {
+            return false;
+        }
+        valueStack.stack[sp] = operand;
+        return true;
+    }
+
+    /**
+     * A number or a string needs neither a private-name remap nor a realm prototype.
+     *
+     * @return the number of operators consumed, or -1 to leave the constant to its handler
+     */
+    private int pushConstant(StackFrame frame, int pc, int sp) {
+        byte[] code = frame.instructions;
+        JSStackValue[] stack = valueStack.stack;
+        JSValue[] constants = frame.bytecode.getConstants();
+        int base = frame.frameStackBase;
+        JSValue value = constants[ByteArrayAccess.read32(code, pc + 1)];
+        if (value instanceof JSNumber number) {
+            if (sp > base && sp < stack.length) {
+                int count = tryNumericChain(code, pc + OpcodeCodes.SIZE_I32, stack, sp, number.value(), base);
+                if (count > 0) {
+                    return count;
+                }
+            }
+        } else if (!(value instanceof JSString)) {
+            return -1;
+        }
+        stack[sp] = value;
+        return 0;
+    }
+
+    private boolean putCapture(StackFrame frame, int pc, int sp, int opcode) {
+        VarRef ref = directVarRef(frame, pc);
+        if (ref == null
+                || opcode == OpcodeCodes.PUT_VAR_REF_CHECK && ref.get() == VirtualMachine.UNINITIALIZED_MARKER) {
+            return false;
+        }
+        ref.set(value(valueStack.stack[sp - 1]));
+        return true;
+    }
+
+    /**
+     * Write a global reference that {@link #globalReference} made, when it is still the one on the stack.
+     *
+     * @return true when written; false for the handler
+     */
+    private boolean putGlobalReferenceValue(StackFrame frame, int sp) {
+        JSStackValue[] stack = valueStack.stack;
+        GlobalVariableCache cache = frame.globalReference;
+        return frame.resolvesFreeNamesGlobally() && cache != null && stack[sp - 2] == cache.getNameValue()
+                && !frame.hasDynamicVarBindings() && stack[sp - 3] == context.getGlobalObject()
+                && cache.put(context, value(stack[sp - 1]));
+    }
+
+    /** Leave the frame with the value on top of the stack, and hand it to execute(), as the RETURN handler does. */
+    private JSValue returnFrom(StackFrame frame, int sp, int pc) {
+        valueStack.stackTop = sp;
+        JSValue returnValue = (JSValue) valueStack.stack[sp - 1];
+        frame.sp = sp - 1;
+        frame.pc = pc;
+        vm.lastConstructorThisArg = frame.getThisArg();
+        vm.finalizeExecuteReturn(frame);
+        frame.returnValue = returnValue;
+        frame.opcodeRequestedReturn = true;
+        return returnValue;
+    }
+
+    private JSValue returnUndefined(StackFrame frame, int sp, int pc) {
+        savePosition(frame, sp, pc);
+        OpcodeHandler.handleReturnUndef(Opcode.RETURN_UNDEF, frame);
+        return JSUndefined.INSTANCE;
+    }
+
+    /**
+     * Run the current activation of a frame until it returns, suspends or hands over to a tail call.
+     *
+     * @param frame
+     *            the frame, activated with its program counter and operand stack depth
+     * @return the activation's result: its return value, the value it yielded or awaited, or what an uncaught exception
+     *         left as the frame's return value
+     */
+    JSValue run(StackFrame frame) {
+        final byte[] code = frame.instructions;
+        final JSValue[] locals = frame.locals;
+        JSStackValue[] stack = valueStack.stack;
+        int sp = frame.sp;
+        int pc = frame.pc;
+        int backwardJumps = BACKWARD_JUMPS_PER_POLL;
+        pollInterrupt(1 + (code.length - pc) / CODE_BYTES_PER_COUNT);
+        activation : while (true) {
+            if (vm.pendingException != null) {
+                savePosition(frame, sp, pc);
+                if (ExceptionUnwinder.unwind(frame) == VirtualMachine.PendingExceptionAction.RETURN) {
+                    return frame.returnValue;
+                }
+                sp = frame.sp;
+                pc = frame.pc;
+                stack = valueStack.stack;
+                continue;
+            }
+            while (true) {
+                try {
+                    int opcode = code[pc] & 0xFF;
+                    // A run of local loads feeds the next operation without redispatching each load.
+                    // Advance after each successful push so a full stack retries just that instruction.
+                    while (opcode == OpcodeCodes.GET_LOC) {
+                        stack[sp] = locals[ByteArrayAccess.read16(code, pc + 1)];
+                        sp++;
+                        pc += OpcodeCodes.SIZE_U16;
+                        opcode = code[pc] & 0xFF;
+                    }
+                    switch (opcode) {
+                        case OpcodeCodes.DROP :
+                            sp--;
+                            pc++;
+                            continue;
+                        case OpcodeCodes.PUSH_I32 :
+                            // The literal adds one slot, each folded instruction removes one.
+                            int count = pushInteger(code, pc, stack, sp, frame);
+                            pc += OpcodeCodes.SIZE_I32 + count;
+                            sp += 1 - count;
+                            continue;
+                        case OpcodeCodes.PUT_LOC :
+                            locals[ByteArrayAccess.read16(code, pc + 1)] = value(stack[--sp]);
+                            pc += OpcodeCodes.SIZE_U16;
+                            continue;
+                        case OpcodeCodes.IF_FALSE :
+                        case OpcodeCodes.IF_TRUE : {
+                            int target = truthy(stack[--sp]) == (opcode == OpcodeCodes.IF_TRUE)
+                                    ? jumpTarget(code, pc)
+                                    : pc + OpcodeCodes.SIZE_I32;
+                            backwardJumps = countBackwardJump(pc, target, backwardJumps);
+                            pc = target;
+                            continue;
+                        }
+                        case OpcodeCodes.GOTO : {
+                            int target = jumpTarget(code, pc);
+                            backwardJumps = countBackwardJump(pc, target, backwardJumps);
+                            pc = target;
+                            continue;
+                        }
+                        // The checked forms leave a binding in its temporal dead zone to the handler, which throws.
+                        case OpcodeCodes.GET_LOC_CHECK : {
+                            JSValue value = locals[ByteArrayAccess.read16(code, pc + 1)];
+                            if (value != VirtualMachine.UNINITIALIZED_MARKER) {
+                                stack[sp] = value;
+                                sp++;
+                                pc += OpcodeCodes.SIZE_U16;
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.LT :
+                        case OpcodeCodes.LTE :
+                        case OpcodeCodes.GT :
+                        case OpcodeCodes.GTE : {
+                            JSNumber a = asNumber(stack[sp - 2]);
+                            JSNumber b = asNumber(stack[sp - 1]);
+                            if (a != null && b != null) {
+                                boolean result = compare(opcode, a.value(), b.value());
+                                int next = code[pc + 1] & 0xFF;
+                                if (next != OpcodeCodes.IF_FALSE && next != OpcodeCodes.IF_TRUE) {
+                                    stack[sp - 2] = result ? JSBoolean.TRUE : JSBoolean.FALSE;
+                                    sp--;
+                                    pc++;
+                                    continue;
+                                }
+                                // The branch that consumes the comparison, taken here without its operand.
+                                sp -= 2;
+                                int target = result == (next == OpcodeCodes.IF_TRUE)
+                                        ? jumpTarget(code, pc + 1)
+                                        : pc + 1 + OpcodeCodes.SIZE_I32;
+                                backwardJumps = countBackwardJump(pc, target, backwardJumps);
+                                pc = target;
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.CLOSE_LOC :
+                            frame.closeLocal(ByteArrayAccess.read16(code, pc + 1));
+                            pc += OpcodeCodes.SIZE_U16;
+                            continue;
+                        case OpcodeCodes.ADD :
+                        case OpcodeCodes.SUB :
+                        case OpcodeCodes.MUL :
+                        case OpcodeCodes.AND :
+                        case OpcodeCodes.OR :
+                        case OpcodeCodes.XOR :
+                        case OpcodeCodes.SHL :
+                        case OpcodeCodes.SAR : {
+                            JSNumber a = asNumber(stack[sp - 2]);
+                            JSNumber b = asNumber(stack[sp - 1]);
+                            if (a != null && b != null) {
+                                // Apply a mask such as (x + y) | 0 before boxing the sum.
+                                if (code[pc + 1] == OpcodeCodes.PUSH_I32 && opcode == OpcodeCodes.ADD) {
+                                    JSNumber masked = tryMask(code, pc + 1, a.value() + b.value());
+                                    if (masked != null) {
+                                        stack[sp - 2] = masked;
+                                        sp--;
+                                        pc += OpcodeCodes.SIZE_I32 + 2;
+                                        continue;
+                                    }
+                                }
+                                stack[sp - 2] = binaryNumber(opcode, a.value(), b.value());
+                                sp--;
+                                pc++;
+                                if (code[pc] == OpcodeCodes.RETURN) {
+                                    return returnFrom(frame, sp, pc);
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.INC :
+                        case OpcodeCodes.DEC : {
+                            // a -> a+1 or a-1: DEC and INC are consecutive codes, so the step needs no branch.
+                            JSNumber a = asNumber(stack[sp - 1]);
+                            if (a != null) {
+                                stack[sp - 1] = number(a.value() + ((opcode - OpcodeCodes.DEC) * 2 - 1));
+                                pc++;
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.POST_INC : {
+                            // a -> a a+1
+                            JSNumber a = asNumber(stack[sp - 1]);
+                            if (a != null) {
+                                stack[sp] = number(a.value() + 1);
+                                sp++;
+                                pc++;
+                                continue;
+                            }
+                            break;
+                        }
+                        // A statement's x++ or x-- on a local: updated in place, with no copy on the stack. DEC_LOC and
+                        // INC_LOC are consecutive codes, so the step needs no branch.
+                        case OpcodeCodes.INC_LOC :
+                        case OpcodeCodes.DEC_LOC : {
+                            int index = code[pc + 1] & 0xFF;
+                            JSNumber a = asNumber(locals[index]);
+                            if (a != null) {
+                                JSNumber updated = number(a.value() + ((opcode - OpcodeCodes.DEC_LOC) * 2 - 1));
+                                locals[index] = updated;
+                                pc += OpcodeCodes.SIZE_U8;
+                                // A loop increment commonly jumps straight back to the condition.
+                                if ((code[pc] & 0xFF) == OpcodeCodes.GOTO) {
+                                    int target = jumpTarget(code, pc);
+                                    backwardJumps = countBackwardJump(pc, target, backwardJumps);
+                                    pc = tryLoopTest(frame, target, sp, index, updated);
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.GET_VAR_REF :
+                        case OpcodeCodes.GET_VAR_REF_CHECK :
+                            if (pushCapture(frame, pc, sp, opcode)) {
+                                sp++;
+                                pc += OpcodeCodes.SIZE_U16;
+                                continue;
+                            }
+                            break;
+                        case OpcodeCodes.PUT_VAR_REF :
+                        case OpcodeCodes.PUT_VAR_REF_CHECK :
+                            if (putCapture(frame, pc, sp, opcode)) {
+                                sp--;
+                                pc += OpcodeCodes.SIZE_U16;
+                                continue;
+                            }
+                            break;
+                        case OpcodeCodes.SET_LOC :
+                            locals[ByteArrayAccess.read16(code, pc + 1)] = value(stack[sp - 1]);
+                            pc += OpcodeCodes.SIZE_U16;
+                            continue;
+                        case OpcodeCodes.SET_LOC_CHECK :
+                        case OpcodeCodes.PUT_LOC_CHECK : {
+                            int index = ByteArrayAccess.read16(code, pc + 1);
+                            if (locals[index] != VirtualMachine.UNINITIALIZED_MARKER) {
+                                if (opcode == OpcodeCodes.SET_LOC_CHECK) {
+                                    locals[index] = value(stack[sp - 1]);
+                                } else {
+                                    locals[index] = value(stack[--sp]);
+                                }
+                                pc += OpcodeCodes.SIZE_U16;
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.SWAP : {
+                            JSStackValue value = stack[sp - 1];
+                            stack[sp - 1] = stack[sp - 2];
+                            stack[sp - 2] = value;
+                            pc++;
+                            continue;
+                        }
+                        case OpcodeCodes.DUP :
+                        case OpcodeCodes.PUSH_CONST : {
+                            if (opcode == OpcodeCodes.DUP) {
+                                stack[sp] = stack[sp - 1];
+                                sp++;
+                                pc++;
+                                if (code[pc] != OpcodeCodes.PUSH_CONST) {
+                                    continue;
+                                }
+                                int next = tryStringCases(frame, pc, sp);
+                                if (next != pc) {
+                                    pc = next;
+                                    sp--;
+                                    continue;
+                                }
+                            }
+                            int consumed = pushConstant(frame, pc, sp);
+                            if (consumed >= 0) {
+                                pc += OpcodeCodes.SIZE_I32 + consumed;
+                                sp += 1 - consumed;
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.UNDEFINED :
+                        case OpcodeCodes.NULL :
+                        case OpcodeCodes.PUSH_FALSE :
+                        case OpcodeCodes.PUSH_TRUE :
+                            stack[sp] = literal(opcode);
+                            sp++;
+                            pc++;
+                            continue;
+                        case OpcodeCodes.CALL :
+                        case OpcodeCodes.CALL_METHOD : {
+                            // func receiver args -> result. An ordinary bytecode function is called with nothing
+                            // between this loop and the VM; any other callee goes through the handler.
+                            int argumentCount = ByteArrayAccess.read16(code, pc + 1);
+                            int calleeSlot = sp - argumentCount - 2;
+                            if (stack[calleeSlot] instanceof JSBytecodeFunction function
+                                    && function.isDirectlyCallable(context)) {
+                                JSValue result = callDirect(frame, function, argumentCount, sp, pc);
+                                // The callee can have replaced the backing array.
+                                stack = valueStack.stack;
+                                stack[calleeSlot] = result;
+                                sp = calleeSlot + 1;
+                                pc += OpcodeCodes.SIZE_U16;
+                                if (vm.pendingException != null) {
+                                    continue activation;
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.RETURN :
+                            return returnFrom(frame, sp, pc);
+                        case OpcodeCodes.RETURN_UNDEF :
+                            return returnUndefined(frame, sp, pc);
+                        case OpcodeCodes.GET_FIELD :
+                        case OpcodeCodes.GET_FIELD2 :
+                        case OpcodeCodes.PUT_FIELD :
+                        case OpcodeCodes.DEFINE_FIELD :
+                        case OpcodeCodes.GET_VAR :
+                        case OpcodeCodes.GET_VAR_UNDEF :
+                        case OpcodeCodes.MAKE_VAR_REF : {
+                            int nextSp = tryCachedName(frame, sp, pc, opcode);
+                            if (nextSp >= 0) {
+                                sp = nextSp;
+                                pc += OpcodeCodes.SIZE_I32;
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.GET_REF_VALUE : {
+                            // global name -> global name value
+                            JSValue value = globalReferenceValue(frame, sp);
+                            if (value != null) {
+                                stack[sp] = value;
+                                sp++;
+                                pc++;
+                                continue;
+                            }
+                            break;
+                        }
+                        case OpcodeCodes.PUT_REF_VALUE :
+                            // global name value ->
+                            if (putGlobalReferenceValue(frame, sp)) {
+                                sp -= 3;
+                                pc++;
+                                continue;
+                            }
+                            break;
+                        case OpcodeCodes.PUSH_THIS :
+                            // A derived constructor's this is in its temporal dead zone until super() returns.
+                            if (frame.getDerivedThisRef() == null) {
+                                stack[sp] = frame.getThisArg();
+                                sp++;
+                                pc++;
+                                continue;
+                            }
+                            break;
+                        case OpcodeCodes.STRICT_EQ :
+                        case OpcodeCodes.STRICT_NEQ :
+                            stack[sp - 2] = strictEquals(stack[sp - 2],
+                                    stack[sp - 1]) == (opcode == OpcodeCodes.STRICT_EQ)
+                                            ? JSBoolean.TRUE
+                                            : JSBoolean.FALSE;
+                            sp--;
+                            pc++;
+                            continue;
+                        case OpcodeCodes.SET_LOC_UNINITIALIZED : {
+                            // Entering the scope that declares the binding again starts a new one; closures from the
+                            // previous entry keep the old one.
+                            int index = ByteArrayAccess.read16(code, pc + 1);
+                            frame.detachLocalVarRef(index);
+                            locals[index] = VirtualMachine.UNINITIALIZED_MARKER;
+                            pc += OpcodeCodes.SIZE_U16;
+                            continue;
+                        }
+                        case OpcodeCodes.LNOT :
+                            stack[sp - 1] = truthy(stack[sp - 1]) ? JSBoolean.FALSE : JSBoolean.TRUE;
+                            pc++;
+                            continue;
+                        default :
+                            break;
+                    }
+                } catch (ArrayIndexOutOfBoundsException | ClassCastException | NullPointerException e) {
+                    // A push that found the operand stack full: each stores its value before moving the stack
+                    // pointer, so nothing has changed, and the handler runs the instruction, growing the stack or
+                    // raising the RangeError a stack at its ceiling gets. Any other failure of an inline case's own
+                    // array accesses, casts and dereferences is an engine defect, which leaves the loop from this
+                    // instruction.
+                    if (!(e instanceof ArrayIndexOutOfBoundsException) || sp < stack.length) {
+                        savePosition(frame, sp, pc);
+                        throw e;
+                    }
+                }
+
+                // Every other opcode, and the operands an inline case left alone, go to the opcode's handler.
+                savePosition(frame, sp, pc);
+                Opcode op = Opcode.decode(code[pc]);
+                pollInterrupt(1);
+                frame.opcodeRequestedReturn = false;
+                try {
+                    // A call, the commonest opcode a handler runs, without the indirect dispatch.
+                    if (op == Opcode.CALL || op == Opcode.CALL_METHOD) {
+                        CallOpcodes.handleCall(op, frame);
+                    } else {
+                        op.getHandler().call(op, frame);
+                    }
+                } catch (RuntimeException e) {
+                    captureHandlerException(frame, e);
+                }
+                if (frame.opcodeRequestedReturn) {
+                    return frame.returnValue;
+                }
+                sp = frame.sp;
+                pc = frame.pc;
+                stack = valueStack.stack;
+                if (vm.pendingException != null) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private void savePosition(StackFrame frame, int sp, int pc) {
+        valueStack.stackTop = sp;
+        frame.sp = sp;
+        frame.pc = pc;
+    }
+
+    /**
+     * Try the inline cache of an instruction with a four-byte name operand. Returns the new stack depth on a hit, or -1
+     * to run the full handler at the same instruction.
+     */
+    private int tryCachedName(StackFrame frame, int sp, int pc, int opcode) {
+        JSStackValue[] stack = valueStack.stack;
+        switch (opcode) {
+            case OpcodeCodes.GET_FIELD :
+            case OpcodeCodes.GET_FIELD2 : {
+                JSValue value = cachedField(frame, pc, value(stack[sp - 1]));
+                if (value != null) {
+                    // GET_FIELD replaces the receiver; GET_FIELD2, the next code, keeps it below the value,
+                    // for a method call.
+                    int kept = opcode - OpcodeCodes.GET_FIELD;
+                    stack[sp - 1 + kept] = value;
+                    return sp + kept;
+                }
+                return -1;
+            }
+            case OpcodeCodes.PUT_FIELD :
+                // value obj -> value
+                if (stack[sp - 1] instanceof JSObject object && cachedPut(frame, pc, object, value(stack[sp - 2]))) {
+                    return sp - 1;
+                }
+                return -1;
+            case OpcodeCodes.DEFINE_FIELD :
+                // obj value -> obj
+                if (stack[sp - 2] instanceof JSObject object
+                        && frame.caches.getFieldDefinitionCache(ByteArrayAccess.read32(frame.instructions, pc + 1))
+                                .define(context, object, value(stack[sp - 1]))) {
+                    return sp - 1;
+                }
+                return -1;
+            // Global variables, through the name's cache, for code whose free names resolve in the
+            // global scope alone, while eval code has declared no var in the frame a name could denote.
+            case OpcodeCodes.GET_VAR :
+            case OpcodeCodes.GET_VAR_UNDEF : {
+                JSValue value = cachedGlobal(frame, pc);
+                if (value != null) {
+                    stack[sp] = value;
+                    return sp + 1;
+                }
+                return -1;
+            }
+            case OpcodeCodes.MAKE_VAR_REF : {
+                // -> global name: a reference whose base is the global object. It takes two slots, and
+                // the handler runs it when the operand stack has fewer free.
+                GlobalVariableCache cache = sp + 1 < stack.length ? globalReference(frame, pc) : null;
+                if (cache != null) {
+                    stack[sp] = context.getGlobalObject();
+                    stack[sp + 1] = cache.getNameValue();
+                    return sp + 2;
+                }
+                return -1;
+            }
+            default :
+                return -1;
+        }
+    }
+
+    /** Compare a supplied parameter with an integer literal or another parameter, then follow IF_TRUE or IF_FALSE. */
+    private JSValue tryConditionalReturn(JSBytecodeFunction function, byte[] code, JSValue[] args, int supplied) {
+        int pc = OpcodeCodes.SIZE_U16;
+        // Allow for the longer of the two second operands, the comparison and the whole branch.
+        if (code.length < pc + OpcodeCodes.SIZE_I32 + 1 + OpcodeCodes.SIZE_I32 || code[0] != OpcodeCodes.GET_LOC) {
+            return null;
+        }
+        int left = ByteArrayAccess.read16(code, 1);
+        if (left >= supplied || !(args[left] instanceof JSNumber number)) {
+            return null;
+        }
+        double right;
+        if (code[pc] == OpcodeCodes.PUSH_I32) {
+            right = ByteArrayAccess.read32(code, pc + 1);
+            pc += OpcodeCodes.SIZE_I32;
+        } else if (code[pc] == OpcodeCodes.GET_LOC) {
+            int index = ByteArrayAccess.read16(code, pc + 1);
+            if (index >= supplied || !(args[index] instanceof JSNumber operand)) {
+                return null;
+            }
+            right = operand.value();
+            pc += OpcodeCodes.SIZE_U16;
+        } else {
+            return null;
+        }
+        int comparison = code[pc++] & 0xFF;
+        int branch = code[pc];
+        if (comparison < OpcodeCodes.LT || comparison > OpcodeCodes.GTE
+                || (branch != OpcodeCodes.IF_FALSE && branch != OpcodeCodes.IF_TRUE)) {
+            return null;
+        }
+        pc = compare(comparison, number.value(), right) == (branch == OpcodeCodes.IF_TRUE)
+                ? jumpTarget(code, pc)
+                : pc + OpcodeCodes.SIZE_I32;
+        JSValue result = simpleReturn(code, pc, args, supplied);
+        if (result != null || supplied != 1 || code[OpcodeCodes.SIZE_U16] != OpcodeCodes.PUSH_I32) {
+            return result;
+        }
+        return tryRecursiveExpression(function, code, number, right, pc);
+    }
+
+    /**
+     * A counted loop often jumps back to GET_LOC counter, GET_LOC limit, LT, IF_FALSE. Use the value just stored by the
+     * step. On any other header, a taken branch, a non-number or a full stack, dispatch the original loads. They handle
+     * stack growth, coercion and any second backward jump.
+     */
+    private int tryLoopTest(StackFrame frame, int pc, int sp, int index, JSNumber updated) {
+        final int comparison = 2 * OpcodeCodes.SIZE_U16;
+        final int size = comparison + 1 + OpcodeCodes.SIZE_I32;
+        byte[] code = frame.instructions;
+        if (pc < 0 || pc > code.length - size || sp > valueStack.stack.length - 2 || code[pc] != OpcodeCodes.GET_LOC
+                || ByteArrayAccess.read16(code, pc + 1) != index
+                || code[pc + OpcodeCodes.SIZE_U16] != OpcodeCodes.GET_LOC
+                || (code[pc + comparison] & 0xFF) != OpcodeCodes.LT
+                || code[pc + comparison + 1] != OpcodeCodes.IF_FALSE) {
+            return pc;
+        }
+        int limit = ByteArrayAccess.read16(code, pc + OpcodeCodes.SIZE_U16 + 1);
+        return limit < frame.locals.length && frame.locals[limit] instanceof JSNumber bound
+                && updated.value() < bound.value() ? pc + size : pc;
+    }
+
+    /**
+     * Evaluate the selected arm of a numeric conditional. Stack: at most one running result and one operand. A self
+     * call can use the argument and an integer literal as its own argument expression. No operation here can invoke
+     * user code. A miss anywhere can therefore restart the outermost call.
+     */
+    private JSNumber tryNumericExpression(JSBytecodeFunction function, byte[] code, JSNumber argument, int pc,
+            int depth, int space) {
+        JSNumber result = null;
+        while (pc >= 0 && pc < code.length) {
+            int op = code[pc] & 0xFF;
+            if (op == OpcodeCodes.RETURN) {
+                return result;
+            }
+            if (op == OpcodeCodes.GOTO && pc <= code.length - OpcodeCodes.SIZE_I32) {
+                int target = jumpTarget(code, pc);
+                return target > pc && target < code.length && code[target] == OpcodeCodes.RETURN ? result : null;
+            }
+            JSNumber operand;
+            if (op == OpcodeCodes.GET_LOC && pc <= code.length - OpcodeCodes.SIZE_U16
+                    && ByteArrayAccess.read16(code, pc + 1) == 0) {
+                operand = argument;
+                pc += OpcodeCodes.SIZE_U16;
+            } else if (op == OpcodeCodes.PUSH_I32 && pc <= code.length - OpcodeCodes.SIZE_I32) {
+                operand = JSNumber.of(ByteArrayAccess.read32(code, pc + 1));
+                pc += OpcodeCodes.SIZE_I32;
+            } else if (op == OpcodeCodes.GET_VAR_REF_CHECK || op == OpcodeCodes.GET_VAR_REF) {
+                // func, undefined, parameter, literal, binary operator, CALL 1
+                int available = result == null ? space : space - 1;
+                if (depth <= 1 || available < 4) {
+                    return null;
+                }
+                operand = trySelfCall(function, code, argument, pc, depth - 1, available);
+                if (operand == null) {
+                    return null;
+                }
+                pc += SELF_CALL_BYTES;
+            } else {
+                return null;
+            }
+            if (result == null) {
+                result = operand;
+            } else if (pc < code.length) {
+                result = binaryNumber(code[pc++] & 0xFF, result.value(), operand.value());
+                if (result == null) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Try only short functions near the comparison boundary. A long recurrence would otherwise replay the same prefix
+     * before falling back at every level. The distance test favors unit steps and is only a cost heuristic. Each nested
+     * call spends its own interrupt charge. On a miss the real calls spend those charges instead.
+     */
+    private JSNumber tryRecursiveExpression(JSBytecodeFunction function, byte[] code, JSNumber argument, double limit,
+            int pc) {
+        if (code.length > MAX_RECURSIVE_BYTES || !Double.isFinite(argument.value())
+                || Math.abs(argument.value() - limit) > MAX_RECURSIVE_DEPTH || vm.currentFrame == null
+                || !function.isDirectlyCallable(context) || function.isArrow()) {
+            return null;
+        }
+        int depth = Math.min(MAX_RECURSIVE_DEPTH, context.getMaxCallDepth() - vm.currentFrame.getFrameDepth());
+        int budget = vm.interruptCounter;
+        CallStack stack = valueStack;
+        JSNumber result = tryNumericExpression(function, code, argument, pc, depth,
+                stack.stack.length - stack.stackTop);
+        if (result == null) {
+            vm.interruptCounter = budget;
+        }
+        return result;
+    }
+
+    /**
+     * A recursive call can return a parameter, a literal or a short numeric expression without a frame. Leave coercion,
+     * parameter binding, depth errors, stack growth and interrupt polls to the normal activation.
+     *
+     * @return the result or null to run the call normally, with the interrupt budget untouched
+     */
+    JSValue tryRecursiveReturn(JSBytecodeFunction function, JSValue[] args, int count) {
+        Bytecode bytecode = function.getBytecode();
+        byte[] code = bytecode.getInstructions();
+        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
+        CallStack stack = valueStack;
+        // An ordinary function may run under a suspended or async caller. Only the callee's kind matters here.
+        if (vm.interruptCounter <= charge || stack.stackTop > stack.stack.length - 2 || function.isGenerator()
+                || function.isAsync() || function.getSelfLocalIndex() >= 0 || count <= 0 || count > args.length) {
+            return null;
+        }
+        // Extra arguments cannot initialize body locals.
+        int supplied = Math.min(count,
+                Math.min(StackFrame.positionalParameterCount(function), bytecode.getLocalCount()));
+        JSValue result = tryConditionalReturn(function, code, args, supplied);
+        if (result != null) {
+            // The comparison would have overwritten both popped call operands, including the receiver.
+            stack.stack[stack.stackTop] = null;
+            stack.stack[stack.stackTop + 1] = null;
+            vm.interruptCounter -= charge;
+        }
+        return result;
+    }
+
+    /**
+     * Follow a captured binding only while it still denotes this function. The outer call already validated the leading
+     * GET_LOC 0, PUSH_I32, comparison and conditional jump. Reserve its interrupt charge too.
+     */
+    private JSNumber trySelfCall(JSBytecodeFunction function, byte[] code, JSNumber argument, int pc, int depth,
+            int space) {
+        int param = pc + OpcodeCodes.SIZE_U16 + 1;
+        int literal = param + OpcodeCodes.SIZE_U16;
+        int call = literal + OpcodeCodes.SIZE_I32 + 1;
+        if (pc > code.length - SELF_CALL_BYTES || code[param - 1] != OpcodeCodes.UNDEFINED
+                || code[param] != OpcodeCodes.GET_LOC || ByteArrayAccess.read16(code, param + 1) != 0
+                || code[literal] != OpcodeCodes.PUSH_I32 || code[call] != OpcodeCodes.CALL
+                || ByteArrayAccess.read16(code, call + 1) != 1) {
+            return null;
+        }
+        VarRef[] refs = function.getVarRefs();
+        int index = ByteArrayAccess.read16(code, pc + 1);
+        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
+        if (refs == null || index >= refs.length || refs[index] == null || refs[index].get() != function
+                || vm.interruptCounter <= 2 * charge) {
+            return null;
+        }
+        JSNumber next = binaryNumber(code[call - 1] & 0xFF, argument.value(),
+                ByteArrayAccess.read32(code, literal + 1));
+        if (next == null) {
+            return null;
+        }
+        vm.interruptCounter -= charge;
+        int comparison = OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_I32;
+        int branch = comparison + 1;
+        boolean test = compare(code[comparison] & 0xFF, next.value(),
+                ByteArrayAccess.read32(code, OpcodeCodes.SIZE_U16 + 1));
+        int target = test == (code[branch] == OpcodeCodes.IF_TRUE)
+                ? jumpTarget(code, branch)
+                : branch + OpcodeCodes.SIZE_I32;
+        return tryNumericExpression(function, code, next, target, depth, space);
+    }
+
+    /**
+     * The first DUP of a switch has already run. Each PUSH_CONST, STRICT_EQ, IF_FALSE consumes the duplicate, leaving
+     * the discriminant on either path. Follow consecutive literal tests while their jumps go forward. On a partial
+     * match resume at the next DUP, before it changes the stack.
+     */
+    private int tryStringCases(StackFrame frame, int pc, int sp) {
+        byte[] code = frame.instructions;
+        JSStackValue[] stack = valueStack.stack;
+        JSValue[] constants = frame.bytecode.getConstants();
+        // The preceding DUP has already pushed an identical operand.
+        if (sp >= stack.length || !(stack[sp - 1] instanceof JSString string)) {
+            return pc;
+        }
+        int literal = pc;
+        final int branchOffset = OpcodeCodes.SIZE_I32 + 1;
+        while (literal <= code.length - (branchOffset + OpcodeCodes.SIZE_I32)
+                && (code[literal + OpcodeCodes.SIZE_I32] & 0xFF) == OpcodeCodes.STRICT_EQ
+                && code[literal + branchOffset] == OpcodeCodes.IF_FALSE) {
+            int index = ByteArrayAccess.read32(code, literal + 1);
+            if (index < 0 || index >= constants.length || !(constants[index] instanceof JSString label)) {
+                break;
+            }
+            int branch = literal + branchOffset;
+            if (string.length() == label.length() && string.equals(label)) {
+                return branch + OpcodeCodes.SIZE_I32;
+            }
+            int next = jumpTarget(code, branch);
+            if (next <= branch || next >= code.length) {
+                break;
+            }
+            pc = next;
+            if (pc + 1 >= code.length || code[pc] != OpcodeCodes.DUP || code[pc + 1] != OpcodeCodes.PUSH_CONST) {
+                break;
+            }
+            literal = pc + 1;
+        }
+        return pc;
+    }
+
+    /**
+     * Resume a counted loop from one yield statement to the same yield. The input is dropped, the counter is stepped,
+     * and a numeric test falls through to a single local load and YIELD. No user code can run in between. Leave the
+     * frame untouched on any other path, including the last step, which can run arbitrary exit code. Stack: empty at
+     * both suspensions, at most two operands in between.
+     */
+    JSValue tryYieldLoop(StackFrame frame, int resume) {
+        byte[] code = frame.instructions;
+        int load = resume - 1 - OpcodeCodes.SIZE_U16;
+        // Reject yields of expressions before inspecting the loop or charging the activation.
+        if (load < 0 || resume >= code.length || code[load] != OpcodeCodes.GET_LOC || code[resume] != OpcodeCodes.DROP
+                || (code[resume - 1] & 0xFF) != Opcode.YIELD.getCode()) {
+            return null;
+        }
+        // Entry and the YIELD handler each poll. The single backward jump cannot reach the back-edge poll.
+        int charge = 2 + (code.length - resume) / CODE_BYTES_PER_COUNT;
+        int base = valueStack.stackTop;
+        if (vm.interruptCounter <= charge || base > valueStack.stack.length - 2 || vm.pendingException != null
+                || context.hasPendingException()) {
+            return null;
+        }
+        JSValue result = tryYieldLoopStep(code, frame.locals, resume, load);
+        if (result == null) {
+            return null;
+        }
+        vm.interruptCounter -= charge;
+        // A different caller can resume the same generator. Keep the saved frame relative to that caller.
+        frame.activate(vm, vm.currentFrame, base, base, context.isStrictMode());
+        frame.pc = resume;
+        frame.sp = base;
+        frame.opcodeRequestedReturn = true;
+        frame.returnValue = result;
+        return result;
     }
 
     /**
@@ -111,51 +1042,6 @@ final class Interpreter {
         return binaryBitwise(opcode, x, y);
     }
 
-    /**
-     * A property read through the instruction's inline cache, recording the receiver's layout on a miss.
-     *
-     * @return the value; null when the cache cannot answer, for the handler
-     */
-    private static JSValue cachedField(FunctionCaches caches, JSContext context, byte[] code, int pc,
-            JSValue receiver) {
-        JSPropertyCache cache = caches.getFieldReadCache(ByteArrayAccess.read32(code, pc + 1));
-        JSValue value = cache.get(context, receiver);
-        return value != null ? value : cache.recordGet(context, receiver);
-    }
-
-    /**
-     * A global variable read through the name's cache, while eval code has declared no var in the frame.
-     *
-     * @return the value; null when the cache cannot answer, for the handler
-     */
-    private static JSValue cachedGlobal(StackFrame frame, FunctionCaches caches, JSContext context, byte[] code,
-            int pc) {
-        if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
-            return null;
-        }
-        GlobalVariableCache cache = caches.getGlobalVariableCache(ByteArrayAccess.read32(code, pc + 1));
-        JSValue value = cache.get(context);
-        return value != null ? value : cache.record(context);
-    }
-
-    /**
-     * A property write through the instruction's inline cache, recording the receiver's layout on a miss.
-     *
-     * @return true when written; false when the cache cannot answer, for the handler
-     */
-    private static boolean cachedPut(FunctionCaches caches, JSContext context, byte[] code, int pc, JSObject object,
-            JSValue value) {
-        JSPropertyCache cache = caches.getFieldWriteCache(ByteArrayAccess.read32(code, pc + 1));
-        return cache.put(object, value) || cache.recordPut(context, object, value);
-    }
-
-    /** Call a bytecode function from this activation, with the operand stack and program counter in the frame. */
-    private static JSValue callDirect(StackFrame frame, JSBytecodeFunction function, int argumentCount, int sp,
-            int pc) {
-        savePosition(frame, frame.virtualMachine.valueStack, sp, pc);
-        return CallOpcodes.callBytecode(frame, function, argumentCount);
-    }
-
     /** The relational operators on two numbers. */
     private static boolean compare(int opcode, double x, double y) {
         return switch (opcode) {
@@ -166,22 +1052,15 @@ final class Interpreter {
         };
     }
 
-    /** Charge backward branches, including the branch consumed by a comparison or local increment. */
-    private static int countBackwardJump(VirtualMachine vm, int pc, int target, int remaining) {
-        if (target <= pc && --remaining == 0) {
-            pollInterrupt(vm, BACKWARD_JUMPS_PER_POLL);
-            return BACKWARD_JUMPS_PER_POLL;
-        }
-        return remaining;
-    }
-
     /**
      * The captured variable an instruction names, when no eval code has declared a var in the frame that the name could
      * denote instead.
      *
      * @return the variable; null for the handler
      */
-    private static VarRef directVarRef(StackFrame frame, VarRef[] varRefs, byte[] code, int pc) {
+    private static VarRef directVarRef(StackFrame frame, int pc) {
+        VarRef[] varRefs = frame.varRefs;
+        byte[] code = frame.instructions;
         int index = ByteArrayAccess.read16(code, pc + 1);
         return index < varRefs.length && !frame.hasDynamicVarBindings() ? varRefs[index] : null;
     }
@@ -252,43 +1131,6 @@ final class Interpreter {
         return discard ? JSUndefined.INSTANCE : value;
     }
 
-    /**
-     * A reference to a global name, whose base is the global object, recorded in the frame for the read and write that
-     * follow it.
-     *
-     * @return the name's cache; null when the name does not resolve to a global binding the cache knows, for the
-     *         handler
-     */
-    private static GlobalVariableCache globalReference(StackFrame frame, FunctionCaches caches, JSContext context,
-            byte[] code, int pc) {
-        if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
-            return null;
-        }
-        GlobalVariableCache cache = caches.getGlobalVariableCache(ByteArrayAccess.read32(code, pc + 1));
-        if (!cache.isGlobalReference(context)) {
-            cache.record(context);
-            if (!cache.isGlobalReference(context)) {
-                return null;
-            }
-        }
-        frame.globalReference = cache;
-        return cache;
-    }
-
-    /**
-     * Read a global reference that {@link #globalReference} made, when it is still the one on the stack.
-     *
-     * @return the value; null for the handler
-     */
-    private static JSValue globalReferenceValue(StackFrame frame, JSContext context, JSStackValue[] stack, int sp) {
-        GlobalVariableCache cache = frame.globalReference;
-        if (!frame.resolvesFreeNamesGlobally() || cache == null || stack[sp - 1] != cache.getNameValue()
-                || frame.hasDynamicVarBindings() || stack[sp - 2] != context.getGlobalObject()) {
-            return null;
-        }
-        return cache.get(context);
-    }
-
     /** ToInt32 of a number, without a call when it already holds an int32. */
     private static int int32(double value) {
         int intValue = (int) value;
@@ -325,35 +1167,6 @@ final class Interpreter {
                         : null;
     }
 
-    private static void pollInterrupt(VirtualMachine vm, int count) {
-        vm.interruptCounter -= count;
-        if (vm.interruptCounter <= 0) {
-            vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
-            vm.checkExecutionInterrupt();
-        }
-    }
-
-    /**
-     * A number or a string needs neither a private-name remap nor a realm prototype.
-     *
-     * @return the number of operators consumed, or -1 to leave the constant to its handler
-     */
-    private static int pushConstant(JSValue[] constants, byte[] code, int pc, JSStackValue[] stack, int sp, int base) {
-        JSValue value = constants[ByteArrayAccess.read32(code, pc + 1)];
-        if (value instanceof JSNumber number) {
-            if (sp > base && sp < stack.length) {
-                int count = tryNumericChain(code, pc + OpcodeCodes.SIZE_I32, stack, sp, number.value(), base);
-                if (count > 0) {
-                    return count;
-                }
-            }
-        } else if (!(value instanceof JSString)) {
-            return -1;
-        }
-        stack[sp] = value;
-        return 0;
-    }
-
     /**
      * Push an integer literal and fold numeric operators or a dense array read that consume it. At capacity the store
      * must still reach the stack growth or RangeError path at the original push instruction.
@@ -371,452 +1184,6 @@ final class Interpreter {
         }
         stack[sp] = JSNumber.of(value);
         return 0;
-    }
-
-    /**
-     * Write a global reference that {@link #globalReference} made, when it is still the one on the stack.
-     *
-     * @return true when written; false for the handler
-     */
-    private static boolean putGlobalReferenceValue(StackFrame frame, JSContext context, JSStackValue[] stack, int sp) {
-        GlobalVariableCache cache = frame.globalReference;
-        return frame.resolvesFreeNamesGlobally() && cache != null && stack[sp - 2] == cache.getNameValue()
-                && !frame.hasDynamicVarBindings() && stack[sp - 3] == context.getGlobalObject()
-                && cache.put(context, value(stack[sp - 1]));
-    }
-
-    /** Leave the frame with the value on top of the stack, and hand it to execute(), as the RETURN handler does. */
-    private static JSValue returnFrom(VirtualMachine vm, StackFrame frame, int sp, int pc) {
-        vm.valueStack.stackTop = sp;
-        JSValue returnValue = (JSValue) vm.valueStack.stack[sp - 1];
-        frame.sp = sp - 1;
-        frame.pc = pc;
-        vm.lastConstructorThisArg = frame.getThisArg();
-        vm.finalizeExecuteReturn(frame);
-        frame.returnValue = returnValue;
-        frame.opcodeRequestedReturn = true;
-        return returnValue;
-    }
-
-    /**
-     * Run the current activation of a frame until it returns, suspends or hands over to a tail call.
-     *
-     * @param vm
-     *            the VM running the activation
-     * @param frame
-     *            the frame, activated with its program counter and operand stack depth
-     * @return the activation's result: its return value, the value it yielded or awaited, or what an uncaught exception
-     *         left as the frame's return value
-     */
-    static JSValue run(VirtualMachine vm, StackFrame frame) {
-        final byte[] code = frame.instructions;
-        final JSValue[] locals = frame.locals;
-        final VarRef[] varRefs = frame.varRefs;
-        final Bytecode bytecode = frame.bytecode;
-        final JSValue[] constants = bytecode.getConstants();
-        final JSContext context = vm.context;
-        final CallStack valueStack = vm.valueStack;
-        JSStackValue[] stack = valueStack.stack;
-        int sp = frame.sp;
-        int pc = frame.pc;
-        int backwardJumps = BACKWARD_JUMPS_PER_POLL;
-        pollInterrupt(vm, 1 + (code.length - pc) / CODE_BYTES_PER_COUNT);
-        activation : while (true) {
-            if (vm.pendingException != null) {
-                savePosition(frame, valueStack, sp, pc);
-                if (ExceptionUnwinder.unwind(frame) == VirtualMachine.PendingExceptionAction.RETURN) {
-                    return frame.returnValue;
-                }
-                sp = frame.sp;
-                pc = frame.pc;
-                stack = valueStack.stack;
-                continue;
-            }
-            while (true) {
-                try {
-                    int opcode = code[pc] & 0xFF;
-                    // A run of local loads feeds the next operation without redispatching each load.
-                    // Advance after each successful push so a full stack retries just that instruction.
-                    while (opcode == OpcodeCodes.GET_LOC) {
-                        stack[sp] = locals[ByteArrayAccess.read16(code, pc + 1)];
-                        sp++;
-                        pc += OpcodeCodes.SIZE_U16;
-                        opcode = code[pc] & 0xFF;
-                    }
-                    switch (opcode) {
-                        case OpcodeCodes.DROP :
-                            sp--;
-                            pc++;
-                            continue;
-                        case OpcodeCodes.PUSH_I32 :
-                            // The literal adds one slot, each folded instruction removes one.
-                            int count = pushInteger(code, pc, stack, sp, frame);
-                            pc += OpcodeCodes.SIZE_I32 + count;
-                            sp += 1 - count;
-                            continue;
-                        case OpcodeCodes.PUT_LOC :
-                            locals[ByteArrayAccess.read16(code, pc + 1)] = value(stack[--sp]);
-                            pc += OpcodeCodes.SIZE_U16;
-                            continue;
-                        case OpcodeCodes.IF_FALSE :
-                        case OpcodeCodes.IF_TRUE : {
-                            int target = truthy(stack[--sp]) == (opcode == OpcodeCodes.IF_TRUE)
-                                    ? jumpTarget(code, pc)
-                                    : pc + OpcodeCodes.SIZE_I32;
-                            backwardJumps = countBackwardJump(vm, pc, target, backwardJumps);
-                            pc = target;
-                            continue;
-                        }
-                        case OpcodeCodes.GOTO : {
-                            int target = jumpTarget(code, pc);
-                            backwardJumps = countBackwardJump(vm, pc, target, backwardJumps);
-                            pc = target;
-                            continue;
-                        }
-                        // The checked forms leave a binding in its temporal dead zone to the handler, which throws.
-                        case OpcodeCodes.GET_LOC_CHECK : {
-                            JSValue value = locals[ByteArrayAccess.read16(code, pc + 1)];
-                            if (value != VirtualMachine.UNINITIALIZED_MARKER) {
-                                stack[sp] = value;
-                                sp++;
-                                pc += OpcodeCodes.SIZE_U16;
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.LT :
-                        case OpcodeCodes.LTE :
-                        case OpcodeCodes.GT :
-                        case OpcodeCodes.GTE : {
-                            JSNumber a = asNumber(stack[sp - 2]);
-                            JSNumber b = asNumber(stack[sp - 1]);
-                            if (a != null && b != null) {
-                                boolean result = compare(opcode, a.value(), b.value());
-                                int next = code[pc + 1] & 0xFF;
-                                if (next != OpcodeCodes.IF_FALSE && next != OpcodeCodes.IF_TRUE) {
-                                    stack[sp - 2] = result ? JSBoolean.TRUE : JSBoolean.FALSE;
-                                    sp--;
-                                    pc++;
-                                    continue;
-                                }
-                                // The branch that consumes the comparison, taken here without its operand.
-                                sp -= 2;
-                                int target = result == (next == OpcodeCodes.IF_TRUE)
-                                        ? jumpTarget(code, pc + 1)
-                                        : pc + 1 + OpcodeCodes.SIZE_I32;
-                                backwardJumps = countBackwardJump(vm, pc, target, backwardJumps);
-                                pc = target;
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.CLOSE_LOC :
-                            frame.closeLocal(ByteArrayAccess.read16(code, pc + 1));
-                            pc += OpcodeCodes.SIZE_U16;
-                            continue;
-                        case OpcodeCodes.ADD :
-                        case OpcodeCodes.SUB :
-                        case OpcodeCodes.MUL :
-                        case OpcodeCodes.AND :
-                        case OpcodeCodes.OR :
-                        case OpcodeCodes.XOR :
-                        case OpcodeCodes.SHL :
-                        case OpcodeCodes.SAR : {
-                            JSNumber a = asNumber(stack[sp - 2]);
-                            JSNumber b = asNumber(stack[sp - 1]);
-                            if (a != null && b != null) {
-                                // Apply a mask such as (x + y) | 0 before boxing the sum.
-                                if (code[pc + 1] == OpcodeCodes.PUSH_I32 && opcode == OpcodeCodes.ADD) {
-                                    JSNumber masked = tryMask(code, pc + 1, a.value() + b.value());
-                                    if (masked != null) {
-                                        stack[sp - 2] = masked;
-                                        sp--;
-                                        pc += OpcodeCodes.SIZE_I32 + 2;
-                                        continue;
-                                    }
-                                }
-                                stack[sp - 2] = binaryNumber(opcode, a.value(), b.value());
-                                sp--;
-                                pc++;
-                                if (code[pc] == OpcodeCodes.RETURN) {
-                                    return returnFrom(vm, frame, sp, pc);
-                                }
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.INC :
-                        case OpcodeCodes.DEC : {
-                            // a -> a+1 or a-1: DEC and INC are consecutive codes, so the step needs no branch.
-                            JSNumber a = asNumber(stack[sp - 1]);
-                            if (a != null) {
-                                stack[sp - 1] = number(a.value() + ((opcode - OpcodeCodes.DEC) * 2 - 1));
-                                pc++;
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.POST_INC : {
-                            // a -> a a+1
-                            JSNumber a = asNumber(stack[sp - 1]);
-                            if (a != null) {
-                                stack[sp] = number(a.value() + 1);
-                                sp++;
-                                pc++;
-                                continue;
-                            }
-                            break;
-                        }
-                        // A statement's x++ or x-- on a local: updated in place, with no copy on the stack. DEC_LOC and
-                        // INC_LOC are consecutive codes, so the step needs no branch.
-                        case OpcodeCodes.INC_LOC :
-                        case OpcodeCodes.DEC_LOC : {
-                            int index = code[pc + 1] & 0xFF;
-                            JSNumber a = asNumber(locals[index]);
-                            if (a != null) {
-                                locals[index] = number(a.value() + ((opcode - OpcodeCodes.DEC_LOC) * 2 - 1));
-                                pc += OpcodeCodes.SIZE_U8;
-                                // A loop increment commonly jumps straight back to the condition.
-                                if ((code[pc] & 0xFF) == OpcodeCodes.GOTO) {
-                                    int target = jumpTarget(code, pc);
-                                    backwardJumps = countBackwardJump(vm, pc, target, backwardJumps);
-                                    pc = target;
-                                }
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.GET_VAR_REF :
-                        case OpcodeCodes.GET_VAR_REF_CHECK : {
-                            // Eval code can declare a var a captured name then denotes; the handler resolves it.
-                            VarRef varRef = directVarRef(frame, varRefs, code, pc);
-                            if (varRef != null) {
-                                JSValue value = varRef.get();
-                                if (value != VirtualMachine.UNINITIALIZED_MARKER || opcode == OpcodeCodes.GET_VAR_REF) {
-                                    stack[sp] = value;
-                                    sp++;
-                                    pc += OpcodeCodes.SIZE_U16;
-                                    continue;
-                                }
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.PUT_VAR_REF :
-                        case OpcodeCodes.PUT_VAR_REF_CHECK : {
-                            VarRef varRef = directVarRef(frame, varRefs, code, pc);
-                            if (varRef != null && (opcode == OpcodeCodes.PUT_VAR_REF
-                                    || varRef.get() != VirtualMachine.UNINITIALIZED_MARKER)) {
-                                varRef.set(value(stack[--sp]));
-                                pc += OpcodeCodes.SIZE_U16;
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.SET_LOC :
-                            locals[ByteArrayAccess.read16(code, pc + 1)] = value(stack[sp - 1]);
-                            pc += OpcodeCodes.SIZE_U16;
-                            continue;
-                        case OpcodeCodes.SET_LOC_CHECK :
-                        case OpcodeCodes.PUT_LOC_CHECK : {
-                            int index = ByteArrayAccess.read16(code, pc + 1);
-                            if (locals[index] != VirtualMachine.UNINITIALIZED_MARKER) {
-                                if (opcode == OpcodeCodes.SET_LOC_CHECK) {
-                                    locals[index] = value(stack[sp - 1]);
-                                } else {
-                                    locals[index] = value(stack[--sp]);
-                                }
-                                pc += OpcodeCodes.SIZE_U16;
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.SWAP : {
-                            JSStackValue value = stack[sp - 1];
-                            stack[sp - 1] = stack[sp - 2];
-                            stack[sp - 2] = value;
-                            pc++;
-                            continue;
-                        }
-                        case OpcodeCodes.DUP :
-                            stack[sp] = stack[sp - 1];
-                            sp++;
-                            pc++;
-                            continue;
-                        case OpcodeCodes.PUSH_CONST : {
-                            int consumed = pushConstant(constants, code, pc, stack, sp, frame.frameStackBase);
-                            if (consumed >= 0) {
-                                pc += OpcodeCodes.SIZE_I32 + consumed;
-                                sp += 1 - consumed;
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.UNDEFINED :
-                        case OpcodeCodes.NULL :
-                        case OpcodeCodes.PUSH_FALSE :
-                        case OpcodeCodes.PUSH_TRUE :
-                            stack[sp] = literal(opcode);
-                            sp++;
-                            pc++;
-                            continue;
-                        case OpcodeCodes.CALL :
-                        case OpcodeCodes.CALL_METHOD : {
-                            // func receiver args -> result. An ordinary bytecode function is called with nothing
-                            // between this loop and the VM; any other callee goes through the handler.
-                            int argumentCount = ByteArrayAccess.read16(code, pc + 1);
-                            int calleeSlot = sp - argumentCount - 2;
-                            if (stack[calleeSlot] instanceof JSBytecodeFunction function
-                                    && function.isDirectlyCallable(context)) {
-                                JSValue result = callDirect(frame, function, argumentCount, sp, pc);
-                                // The callee can have replaced the backing array.
-                                stack = valueStack.stack;
-                                stack[calleeSlot] = result;
-                                sp = calleeSlot + 1;
-                                pc += OpcodeCodes.SIZE_U16;
-                                if (vm.pendingException != null) {
-                                    continue activation;
-                                }
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.RETURN :
-                            return returnFrom(vm, frame, sp, pc);
-                        case OpcodeCodes.RETURN_UNDEF :
-                            savePosition(frame, valueStack, sp, pc);
-                            OpcodeHandler.handleReturnUndef(Opcode.RETURN_UNDEF, frame);
-                            return JSUndefined.INSTANCE;
-                        case OpcodeCodes.GET_FIELD :
-                        case OpcodeCodes.GET_FIELD2 :
-                        case OpcodeCodes.PUT_FIELD :
-                        case OpcodeCodes.DEFINE_FIELD :
-                        case OpcodeCodes.GET_VAR :
-                        case OpcodeCodes.GET_VAR_UNDEF :
-                        case OpcodeCodes.MAKE_VAR_REF : {
-                            int nextSp = tryCachedName(frame, stack, sp, pc, opcode);
-                            if (nextSp >= 0) {
-                                sp = nextSp;
-                                pc += OpcodeCodes.SIZE_I32;
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.GET_REF_VALUE : {
-                            // global name -> global name value
-                            JSValue value = globalReferenceValue(frame, context, stack, sp);
-                            if (value != null) {
-                                stack[sp] = value;
-                                sp++;
-                                pc++;
-                                continue;
-                            }
-                            break;
-                        }
-                        case OpcodeCodes.PUT_REF_VALUE :
-                            // global name value ->
-                            if (putGlobalReferenceValue(frame, context, stack, sp)) {
-                                sp -= 3;
-                                pc++;
-                                continue;
-                            }
-                            break;
-                        case OpcodeCodes.PUSH_THIS :
-                            // A derived constructor's this is in its temporal dead zone until super() returns.
-                            if (frame.getDerivedThisRef() == null) {
-                                stack[sp] = frame.getThisArg();
-                                sp++;
-                                pc++;
-                                continue;
-                            }
-                            break;
-                        case OpcodeCodes.STRICT_EQ :
-                        case OpcodeCodes.STRICT_NEQ :
-                            stack[sp - 2] = strictEquals(stack[sp - 2],
-                                    stack[sp - 1]) == (opcode == OpcodeCodes.STRICT_EQ)
-                                            ? JSBoolean.TRUE
-                                            : JSBoolean.FALSE;
-                            sp--;
-                            pc++;
-                            continue;
-                        case OpcodeCodes.SET_LOC_UNINITIALIZED : {
-                            // Entering the scope that declares the binding again starts a new one; closures from the
-                            // previous entry keep the old one.
-                            int index = ByteArrayAccess.read16(code, pc + 1);
-                            frame.detachLocalVarRef(index);
-                            locals[index] = VirtualMachine.UNINITIALIZED_MARKER;
-                            pc += OpcodeCodes.SIZE_U16;
-                            continue;
-                        }
-                        case OpcodeCodes.LNOT :
-                            stack[sp - 1] = truthy(stack[sp - 1]) ? JSBoolean.FALSE : JSBoolean.TRUE;
-                            pc++;
-                            continue;
-                        default :
-                            break;
-                    }
-                } catch (ArrayIndexOutOfBoundsException | ClassCastException | NullPointerException e) {
-                    // A push that found the operand stack full: each stores its value before moving the stack
-                    // pointer, so nothing has changed, and the handler runs the instruction, growing the stack or
-                    // raising the RangeError a stack at its ceiling gets. Any other failure of an inline case's own
-                    // array accesses, casts and dereferences is an engine defect, which leaves the loop from this
-                    // instruction.
-                    if (!(e instanceof ArrayIndexOutOfBoundsException) || sp < stack.length) {
-                        savePosition(frame, valueStack, sp, pc);
-                        throw e;
-                    }
-                }
-
-                // Every other opcode, and the operands an inline case left alone, go to the opcode's handler.
-                savePosition(frame, valueStack, sp, pc);
-                if (runHandler(vm, frame)) {
-                    return frame.returnValue;
-                }
-                sp = frame.sp;
-                pc = frame.pc;
-                stack = valueStack.stack;
-                if (vm.pendingException != null) {
-                    break;
-                }
-            }
-        }
-    }
-
-    /**
-     * Run the handler of the instruction at the frame's program counter, with the operand stack and program counter in
-     * the frame: the path of every opcode the loop does not run inline, and of the operands an inline case leaves
-     * alone. It is a method of its own so that the loop stays small.
-     *
-     * @return true when the instruction ended the activation, with its result in the frame's return value
-     */
-    private static boolean runHandler(VirtualMachine vm, StackFrame frame) {
-        Opcode op = Opcode.decode(frame.instructions[frame.pc]);
-        pollInterrupt(vm, 1);
-        frame.opcodeRequestedReturn = false;
-        try {
-            // A call, the commonest opcode a handler runs, without the indirect dispatch.
-            if (op == Opcode.CALL || op == Opcode.CALL_METHOD) {
-                CallOpcodes.handleCall(op, frame);
-            } else {
-                op.getHandler().call(op, frame);
-            }
-        } catch (RuntimeException e) {
-            // Single error channel: an engine error raised as a Java exception from inside an opcode handler becomes a
-            // pending exception so the loop can offer it to the script's own catch handlers. The operand stack stays
-            // where the handler left it: the catch-offset markers pushed by TRY live below it, and unwinding discards
-            // whatever operands the partially executed handler left behind.
-            if (!vm.captureHandlerException(e)) {
-                throw e;
-            }
-            frame.sp = vm.valueStack.stackTop;
-            return false;
-        }
-        return frame.opcodeRequestedReturn;
-    }
-
-    private static void savePosition(StackFrame frame, CallStack valueStack, int sp, int pc) {
-        valueStack.stackTop = sp;
-        frame.sp = sp;
-        frame.pc = pc;
     }
 
     /** A single load followed by RETURN or a jump to a shared RETURN. */
@@ -904,113 +1271,6 @@ final class Interpreter {
             vm.interruptCounter -= charge;
         }
         return result;
-    }
-
-    /**
-     * Try the inline cache of an instruction with a four-byte name operand. Returns the new stack depth on a hit, or -1
-     * to run the full handler at the same instruction.
-     */
-    private static int tryCachedName(StackFrame frame, JSStackValue[] stack, int sp, int pc, int opcode) {
-        FunctionCaches caches = frame.caches;
-        byte[] code = frame.instructions;
-        JSContext context = frame.virtualMachine.context;
-        switch (opcode) {
-            case OpcodeCodes.GET_FIELD :
-            case OpcodeCodes.GET_FIELD2 : {
-                JSValue value = cachedField(caches, context, code, pc, value(stack[sp - 1]));
-                if (value != null) {
-                    // GET_FIELD replaces the receiver; GET_FIELD2, the next code, keeps it below the value,
-                    // for a method call.
-                    int kept = opcode - OpcodeCodes.GET_FIELD;
-                    stack[sp - 1 + kept] = value;
-                    return sp + kept;
-                }
-                return -1;
-            }
-            case OpcodeCodes.PUT_FIELD :
-                // value obj -> value
-                if (stack[sp - 1] instanceof JSObject object
-                        && cachedPut(caches, context, code, pc, object, value(stack[sp - 2]))) {
-                    return sp - 1;
-                }
-                return -1;
-            case OpcodeCodes.DEFINE_FIELD :
-                // obj value -> obj
-                if (stack[sp - 2] instanceof JSObject object
-                        && caches.getFieldDefinitionCache(ByteArrayAccess.read32(code, pc + 1)).define(context, object,
-                                value(stack[sp - 1]))) {
-                    return sp - 1;
-                }
-                return -1;
-            // Global variables, through the name's cache, for code whose free names resolve in the
-            // global scope alone, while eval code has declared no var in the frame a name could denote.
-            case OpcodeCodes.GET_VAR :
-            case OpcodeCodes.GET_VAR_UNDEF : {
-                JSValue value = cachedGlobal(frame, caches, context, code, pc);
-                if (value != null) {
-                    stack[sp] = value;
-                    return sp + 1;
-                }
-                return -1;
-            }
-            case OpcodeCodes.MAKE_VAR_REF : {
-                // -> global name: a reference whose base is the global object. It takes two slots, and
-                // the handler runs it when the operand stack has fewer free.
-                GlobalVariableCache cache = sp + 1 < stack.length
-                        ? globalReference(frame, caches, context, code, pc)
-                        : null;
-                if (cache != null) {
-                    stack[sp] = context.getGlobalObject();
-                    stack[sp + 1] = cache.getNameValue();
-                    return sp + 2;
-                }
-                return -1;
-            }
-            default :
-                return -1;
-        }
-    }
-
-    /** Compare a supplied parameter with an integer literal or another parameter, then follow IF_TRUE or IF_FALSE. */
-    private static JSValue tryConditionalReturn(VirtualMachine vm, JSBytecodeFunction function, byte[] code,
-            JSValue[] args, int supplied) {
-        int pc = OpcodeCodes.SIZE_U16;
-        // Allow for the longer of the two second operands, the comparison and the whole branch.
-        if (code.length < pc + OpcodeCodes.SIZE_I32 + 1 + OpcodeCodes.SIZE_I32 || code[0] != OpcodeCodes.GET_LOC) {
-            return null;
-        }
-        int left = ByteArrayAccess.read16(code, 1);
-        if (left >= supplied || !(args[left] instanceof JSNumber number)) {
-            return null;
-        }
-        double right;
-        if (code[pc] == OpcodeCodes.PUSH_I32) {
-            right = ByteArrayAccess.read32(code, pc + 1);
-            pc += OpcodeCodes.SIZE_I32;
-        } else if (code[pc] == OpcodeCodes.GET_LOC) {
-            int index = ByteArrayAccess.read16(code, pc + 1);
-            if (index >= supplied || !(args[index] instanceof JSNumber operand)) {
-                return null;
-            }
-            right = operand.value();
-            pc += OpcodeCodes.SIZE_U16;
-        } else {
-            return null;
-        }
-        int comparison = code[pc++] & 0xFF;
-        int branch = code[pc];
-        if (comparison < OpcodeCodes.LT || comparison > OpcodeCodes.GTE
-                || (branch != OpcodeCodes.IF_FALSE && branch != OpcodeCodes.IF_TRUE)) {
-            return null;
-        }
-        pc = compare(comparison, number.value(), right) == (branch == OpcodeCodes.IF_TRUE)
-                ? jumpTarget(code, pc)
-                : pc + OpcodeCodes.SIZE_I32;
-        JSValue result = simpleReturn(code, pc, args, supplied);
-        if (result != null || supplied != 1 || code[OpcodeCodes.SIZE_U16] != OpcodeCodes.PUSH_I32) {
-            return result;
-        }
-        return tryRecursiveExpression(vm, function, code, number, right, pc);
     }
 
     /**
@@ -1106,57 +1366,6 @@ final class Interpreter {
     }
 
     /**
-     * Evaluate the selected arm of a numeric conditional. Stack: at most one running result and one operand. A self
-     * call can use the argument and an integer literal as its own argument expression. No operation here can invoke
-     * user code. A miss anywhere can therefore restart the outermost call.
-     */
-    private static JSNumber tryNumericExpression(VirtualMachine vm, JSBytecodeFunction function, byte[] code,
-            JSNumber argument, int pc, int depth, int space) {
-        JSNumber result = null;
-        while (pc >= 0 && pc < code.length) {
-            int op = code[pc] & 0xFF;
-            if (op == OpcodeCodes.RETURN) {
-                return result;
-            }
-            if (op == OpcodeCodes.GOTO && pc <= code.length - OpcodeCodes.SIZE_I32) {
-                int target = jumpTarget(code, pc);
-                return target > pc && target < code.length && code[target] == OpcodeCodes.RETURN ? result : null;
-            }
-            JSNumber operand;
-            if (op == OpcodeCodes.GET_LOC && pc <= code.length - OpcodeCodes.SIZE_U16
-                    && ByteArrayAccess.read16(code, pc + 1) == 0) {
-                operand = argument;
-                pc += OpcodeCodes.SIZE_U16;
-            } else if (op == OpcodeCodes.PUSH_I32 && pc <= code.length - OpcodeCodes.SIZE_I32) {
-                operand = JSNumber.of(ByteArrayAccess.read32(code, pc + 1));
-                pc += OpcodeCodes.SIZE_I32;
-            } else if (op == OpcodeCodes.GET_VAR_REF_CHECK || op == OpcodeCodes.GET_VAR_REF) {
-                // func, undefined, parameter, literal, binary operator, CALL 1
-                int available = result == null ? space : space - 1;
-                if (depth <= 1 || available < 4) {
-                    return null;
-                }
-                operand = trySelfCall(vm, function, code, argument, pc, depth - 1, available);
-                if (operand == null) {
-                    return null;
-                }
-                pc += SELF_CALL_BYTES;
-            } else {
-                return null;
-            }
-            if (result == null) {
-                result = operand;
-            } else if (pc < code.length) {
-                result = binaryNumber(code[pc++] & 0xFF, result.value(), operand.value());
-                if (result == null) {
-                    return null;
-                }
-            }
-        }
-        return null;
-    }
-
-    /**
      * The frame has a left operand and room for the literal. Keep masks such as x & 255 and x | 0 in integer
      * arithmetic.
      */
@@ -1194,131 +1403,6 @@ final class Interpreter {
             return 0;
         }
         return tryNumericChain(code, pc, stack, sp, immediate, base);
-    }
-
-    /**
-     * Try only short functions near the comparison boundary. A long recurrence would otherwise replay the same prefix
-     * before falling back at every level. The distance test favors unit steps and is only a cost heuristic. Each nested
-     * call spends its own interrupt charge. On a miss the real calls spend those charges instead.
-     */
-    private static JSNumber tryRecursiveExpression(VirtualMachine vm, JSBytecodeFunction function, byte[] code,
-            JSNumber argument, double limit, int pc) {
-        if (code.length > MAX_RECURSIVE_BYTES || !Double.isFinite(argument.value())
-                || Math.abs(argument.value() - limit) > MAX_RECURSIVE_DEPTH || vm.currentFrame == null
-                || !function.isDirectlyCallable(vm.context) || function.isArrow()) {
-            return null;
-        }
-        int depth = Math.min(MAX_RECURSIVE_DEPTH, vm.context.getMaxCallDepth() - vm.currentFrame.getFrameDepth());
-        int budget = vm.interruptCounter;
-        CallStack stack = vm.valueStack;
-        JSNumber result = tryNumericExpression(vm, function, code, argument, pc, depth,
-                stack.stack.length - stack.stackTop);
-        if (result == null) {
-            vm.interruptCounter = budget;
-        }
-        return result;
-    }
-
-    /**
-     * A recursive call can return a parameter, a literal or a short numeric expression without a frame. Leave coercion,
-     * parameter binding, depth errors, stack growth and interrupt polls to the normal activation.
-     *
-     * @return the result or null to run the call normally, with the interrupt budget untouched
-     */
-    static JSValue tryRecursiveReturn(VirtualMachine vm, JSBytecodeFunction function, JSValue[] args, int count) {
-        Bytecode bytecode = function.getBytecode();
-        byte[] code = bytecode.getInstructions();
-        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
-        CallStack stack = vm.valueStack;
-        // An ordinary function may run under a suspended or async caller. Only the callee's kind matters here.
-        if (vm.interruptCounter <= charge || stack.stackTop > stack.stack.length - 2 || function.isGenerator()
-                || function.isAsync() || function.getSelfLocalIndex() >= 0 || count <= 0 || count > args.length) {
-            return null;
-        }
-        // Extra arguments cannot initialize body locals.
-        int supplied = Math.min(count,
-                Math.min(StackFrame.positionalParameterCount(function), bytecode.getLocalCount()));
-        JSValue result = tryConditionalReturn(vm, function, code, args, supplied);
-        if (result != null) {
-            // The comparison would have overwritten both popped call operands, including the receiver.
-            stack.stack[stack.stackTop] = null;
-            stack.stack[stack.stackTop + 1] = null;
-            vm.interruptCounter -= charge;
-        }
-        return result;
-    }
-
-    /**
-     * Follow a captured binding only while it still denotes this function. The outer call already validated the leading
-     * GET_LOC 0, PUSH_I32, comparison and conditional jump. Reserve its interrupt charge too.
-     */
-    private static JSNumber trySelfCall(VirtualMachine vm, JSBytecodeFunction function, byte[] code, JSNumber argument,
-            int pc, int depth, int space) {
-        int param = pc + OpcodeCodes.SIZE_U16 + 1;
-        int literal = param + OpcodeCodes.SIZE_U16;
-        int call = literal + OpcodeCodes.SIZE_I32 + 1;
-        if (pc > code.length - SELF_CALL_BYTES || code[param - 1] != OpcodeCodes.UNDEFINED
-                || code[param] != OpcodeCodes.GET_LOC || ByteArrayAccess.read16(code, param + 1) != 0
-                || code[literal] != OpcodeCodes.PUSH_I32 || code[call] != OpcodeCodes.CALL
-                || ByteArrayAccess.read16(code, call + 1) != 1) {
-            return null;
-        }
-        VarRef[] refs = function.getVarRefs();
-        int index = ByteArrayAccess.read16(code, pc + 1);
-        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
-        if (refs == null || index >= refs.length || refs[index] == null || refs[index].get() != function
-                || vm.interruptCounter <= 2 * charge) {
-            return null;
-        }
-        JSNumber next = binaryNumber(code[call - 1] & 0xFF, argument.value(),
-                ByteArrayAccess.read32(code, literal + 1));
-        if (next == null) {
-            return null;
-        }
-        vm.interruptCounter -= charge;
-        int comparison = OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_I32;
-        int branch = comparison + 1;
-        boolean test = compare(code[comparison] & 0xFF, next.value(),
-                ByteArrayAccess.read32(code, OpcodeCodes.SIZE_U16 + 1));
-        int target = test == (code[branch] == OpcodeCodes.IF_TRUE)
-                ? jumpTarget(code, branch)
-                : branch + OpcodeCodes.SIZE_I32;
-        return tryNumericExpression(vm, function, code, next, target, depth, space);
-    }
-
-    /**
-     * Resume a counted loop from one yield statement to the same yield. The input is dropped, the counter is stepped,
-     * and a numeric test falls through to a single local load and YIELD. No user code can run in between. Leave the
-     * frame untouched on any other path, including the last step, which can run arbitrary exit code. Stack: empty at
-     * both suspensions, at most two operands in between.
-     */
-    static JSValue tryYieldLoop(VirtualMachine vm, StackFrame frame, int resume) {
-        byte[] code = frame.instructions;
-        int load = resume - 1 - OpcodeCodes.SIZE_U16;
-        // Reject yields of expressions before inspecting the loop or charging the activation.
-        if (load < 0 || resume >= code.length || code[load] != OpcodeCodes.GET_LOC || code[resume] != OpcodeCodes.DROP
-                || (code[resume - 1] & 0xFF) != Opcode.YIELD.getCode()) {
-            return null;
-        }
-        // Entry and the YIELD handler each poll. The single backward jump cannot reach the back-edge poll.
-        int charge = 2 + (code.length - resume) / CODE_BYTES_PER_COUNT;
-        int base = vm.valueStack.stackTop;
-        if (vm.interruptCounter <= charge || base > vm.valueStack.stack.length - 2 || vm.pendingException != null
-                || vm.context.hasPendingException()) {
-            return null;
-        }
-        JSValue result = tryYieldLoopStep(code, frame.locals, resume, load);
-        if (result == null) {
-            return null;
-        }
-        vm.interruptCounter -= charge;
-        // A different caller can resume the same generator. Keep the saved frame relative to that caller.
-        frame.activate(vm, vm.currentFrame, base, base, vm.context.isStrictMode());
-        frame.pc = resume;
-        frame.sp = base;
-        frame.opcodeRequestedReturn = true;
-        frame.returnValue = result;
-        return result;
     }
 
     /** Match the loop update and back edge. The test must fall through to the load at the same yield. */
@@ -1384,4 +1468,5 @@ final class Interpreter {
                 && (branch == OpcodeCodes.IF_FALSE || branch == OpcodeCodes.IF_TRUE)
                 && compare(op, next, limit) == (branch == OpcodeCodes.IF_FALSE);
     }
+
 }

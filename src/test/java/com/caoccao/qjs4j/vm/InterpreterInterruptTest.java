@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
@@ -99,6 +100,44 @@ public class InterpreterInterruptTest extends OpcodeTest {
             int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
             vm.interruptCounter = entry + 3 * turns + 1;
             assertNumberValue(execute(emitter, 1), 0);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testBackwardStringCaseStillChargesTheJump() {
+        int turns = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_I32, turns + 1);
+        emitter.emitIntOperand(Opcode.PUT_LOC, 0);
+        JSString discriminant = new JSString("a");
+        emitter.emitPushConstant(discriminant);
+        int loop = emitter.currentOffset();
+        emitter.emitOpcodeU8(Opcode.DEC_LOC, 0);
+        emitter.emitIntOperand(Opcode.GET_LOC, 0);
+        int done = emitter.emitJump(Opcode.IF_FALSE);
+        // A forward miss leads to a second test whose backward miss must still be counted.
+        emitter.emitOpcode(Opcode.DUP);
+        emitter.emitPushConstant(new JSString("c"));
+        emitter.emitOpcode(Opcode.STRICT_EQ);
+        int nextCase = emitter.emitJump(Opcode.IF_FALSE);
+        emitter.emitOpcode(Opcode.RETURN);
+        emitter.patchJump(nextCase, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.DUP);
+        emitter.emitPushConstant(new JSString("b"));
+        emitter.emitOpcode(Opcode.STRICT_EQ);
+        emitter.patchJump(emitter.emitJump(Opcode.IF_FALSE), loop);
+        emitter.patchJump(done, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.RETURN);
+
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        try {
+            int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
+            vm.interruptCounter = entry + turns + 1;
+            assertThat(execute(emitter, 1)).isSameAs(discriminant);
             assertThat(vm.interruptCounter).isEqualTo(1);
         } finally {
             vm.interruptCounter = saved;

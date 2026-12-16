@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The property-access fast paths: {@code a[i]} and {@code a[i] = v} on plain dense array elements, and named reads on
+ * The property-access fast paths: {@code a[i]} and {@code a[i] = v} on dense and typed arrays, and named reads on
  * primitives that start at the intrinsic prototype instead of boxing the receiver. Each case that must leave the fast
  * path is compared with V8.
  */
@@ -267,5 +267,60 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
                         delete Object.prototype.inherited;
                         JSON.stringify(r)""");
         assertErrorWithJavet("null.x", "undefined.x", "var u; u.y");
+    }
+
+    @Test
+    public void testTypedArrayIndices() {
+        assertStringWithJavet("""
+                const a = new Uint8Array(2);
+                const log = [a[-0] = 257, a[0], a[0] += 256, a[-0]];
+                a['-0'] = 7;
+                a[1.5] = 8;
+                a['01'] = 9;
+                Object.setPrototypeOf(a, { 2: 10, '-1': 11 });
+                log.push(a[0], a['-0'], a[1.5], a['01'], a[2], a[-1], a[2 ** 32]);
+                const b = new BigInt64Array(1);
+                b[0] = -3n;
+                log.push(b[0]++, b[0]);
+                try { b[0] = { valueOf() { throw 42; } }; } catch (e) { log.push(e, b[0]); }
+                try { b[2] = 1; } catch (e) { log.push(e.name); }
+                try { a[0] = 1n; } catch (e) { log.push(e.name); }
+                log.join()
+                """, """
+                const buffer = new ArrayBuffer(16, {maxByteLength: 32});
+                const a = new Float64Array(buffer, 8);
+                const log = [];
+                a[0] = { valueOf() { log.push('shrink'); buffer.resize(8); return 1; } };
+                log.push(a[0]);
+                a[1] = { valueOf() { log.push('grow'); buffer.resize(24); return -0; } };
+                log.push(a[0], Object.is(a[1], -0));
+                a[-1] = { valueOf() { log.push('negative'); return 3; } };
+                a[0] = { valueOf() { log.push('detach'); buffer.transfer(); return 4; } };
+                log.push(a[0], a[1] = 5, a[1]);
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testTypedArrayStoreExpressions() {
+        assertStringWithJavet("""
+                function copy(dst, src, x) { return dst[0] = src[1] * 0.5 + x; }
+                const src = new Float64Array([2, 6]), dst = new Uint8Array(1);
+                const log = [copy(dst, src, 256), dst[0], copy(src, src, 1.5), src[0]];
+                log.push(copy(dst, src, { valueOf() { log.push('convert'); return 7; } }), dst[0]);
+                log.push(copy(dst, src, '2'), dst[0], dst[0] = src[1] / 2, dst[0]);
+                const big = new BigUint64Array([0n, 6n]);
+                try { copy(big, src, 2); } catch (e) { log.push(e.name, big[0]); }
+                try { copy(dst, big, 2); } catch (e) { log.push(e.name, dst[0]); }
+                log.push(dst[2] = src[1], dst[2], dst[0] = src[5], dst[0]);
+                log.join()
+                """, """
+                const a = new Float64Array([-0, 0, Infinity, 2 ** 53]);
+                const negativeZero = a[1] = a[0] * 2;
+                const nan = a[2] = a[2] * 0;
+                const rounded = a[3] = a[3] + 1 - 9007199254740992;
+                [Object.is(negativeZero, -0), Object.is(a[1], -0), Number.isNaN(nan),
+                 Number.isNaN(a[2]), rounded, a[3]].join()
+                """);
     }
 }

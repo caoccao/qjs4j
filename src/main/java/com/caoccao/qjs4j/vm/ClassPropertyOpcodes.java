@@ -21,6 +21,9 @@ import com.caoccao.qjs4j.core.value.JSStackValue;
 
 /** Class property bytecodes for private brands and super receivers. */
 final class ClassPropertyOpcodes {
+    /** INC or DEC, PUSH_CONST, PUT_PRIVATE_FIELD. */
+    private static final int UPDATE_BYTES = 1 + OpcodeCodes.SIZE_I32 + 1;
+
     private ClassPropertyOpcodes() {
     }
 
@@ -182,6 +185,39 @@ final class ClassPropertyOpcodes {
         frame.finishWithResult(op, sp, result);
     }
 
+    /** Only a terminal read or a terminal update of the same private data property can complete here. */
+    private static JSValue privateExpression(VirtualMachine vm, JSBytecodeFunction function, JSObject receiver,
+            boolean update) {
+        Bytecode body = function.getBytecode();
+        byte[] code = body.getInstructions();
+        int push = update ? 2 : 1;
+        int get = push + OpcodeCodes.SIZE_I32;
+        int end = get + 1 + (update ? UPDATE_BYTES : 0);
+        boolean discard = update && code.length == end + 2 && code[end] == OpcodeCodes.DROP
+                && code[end + 1] == OpcodeCodes.RETURN_UNDEF;
+        if (!discard && (code.length != end + 1 || code[end] != OpcodeCodes.RETURN)) {
+            return null;
+        }
+        if (code[push] != OpcodeCodes.PUSH_CONST || code[get] != Opcode.GET_PRIVATE_FIELD.getCode()) {
+            return null;
+        }
+        int index = body.readU32(push + 1);
+        JSValue[] constants = body.getConstants();
+        if (index < 0 || index >= constants.length || !(constants[index] instanceof JSSymbol name)) {
+            return null;
+        }
+        // A fresh activation has only the callee's private bindings, never the caller's class definition.
+        JSSymbol mapped = function.getClassPrivateSymbolRemap().get(name);
+        if (mapped != null) {
+            name = mapped;
+        }
+        JSValue value = JSObject.PROPERTY_LAYOUT.accessPrivateField(receiver, name, null);
+        if (update) {
+            value = tryPrivateUpdate(vm, body, receiver, name, index, value, get + 1);
+        }
+        return discard && value != null ? JSUndefined.INSTANCE : value;
+    }
+
     private static void putSuper(VirtualMachine vm, JSObject object, JSPropertyKey key, JSValue receiverValue,
             JSValue value) {
         JSObject receiver = receiverValue instanceof JSObject target ? target : vm.toObject(receiverValue);
@@ -220,9 +256,15 @@ final class ClassPropertyOpcodes {
         }
         // The name would have overwritten a dropped operand, which must not remain reachable.
         stack[frame.sp] = null;
-        if (!write && slot > frame.frameStackBase && stack[slot - 1] == receiver
-                && tryPrivateUpdate(frame, receiver, name, index, result, nextPc + 1)) {
-            return true;
+        if (!write && slot > frame.frameStackBase && stack[slot - 1] == receiver) {
+            JSValue next = tryPrivateUpdate(frame.virtualMachine, frame.bytecode, receiver, name, index, result,
+                    nextPc + 1);
+            if (next != null) {
+                stack[slot - 1] = next;
+                stack[slot] = null;
+                frame.finishOpcode(nextPc + 1 + UPDATE_BYTES, slot);
+                return true;
+            }
         }
         stack[slot] = result;
         frame.finishOpcode(nextPc + 1, slot + 1);
@@ -230,30 +272,53 @@ final class ClassPropertyOpcodes {
     }
 
     /**
-     * A prefix update keeps a second copy of the receiver below the field value. Consume INC or DEC and the assignment
-     * only if it uses the same name constant. Both name pushes use the same available stack slot.
+     * A directly callable method can return this.#x or update it with a prefix operator without entering a frame.
+     * Stack: function receiver args -> result. The ordinary call owns stack growth, interrupts and any operation that
+     * can run user code. Validate the completion before committing a write so a miss can restart the call.
      */
-    private static boolean tryPrivateUpdate(StackFrame frame, JSObject receiver, JSSymbol name, int index,
-            JSValue value, int pc) {
-        byte[] code = frame.instructions;
-        int put = pc + 1 + OpcodeCodes.SIZE_I32;
+    static JSValue tryPrivateMethod(StackFrame caller, JSBytecodeFunction function, JSObject receiver, int base) {
+        byte[] code = function.getBytecode().getInstructions();
+        if (code.length < 2 || code[0] != OpcodeCodes.PUSH_THIS) {
+            return null;
+        }
+        boolean update = code[1] == OpcodeCodes.DUP;
+        VirtualMachine vm = caller.virtualMachine;
+        // Entry plus the PUSH_CONST handler. A prefix update also needs a third slot for the name.
+        int charge = 2 + code.length / Interpreter.CODE_BYTES_PER_COUNT;
+        if (vm.interruptCounter <= charge || caller.getFrameDepth() >= vm.context.getMaxCallDepth()
+                || (update && base > caller.stack().length - 3) || function.isArrow() || function.isDerivedConstructor()
+                || function.getCapturedDerivedThisRef() != null || function.getSelfLocalIndex() >= 0
+                || vm.pendingException != null || vm.context.hasPendingException()) {
+            return null;
+        }
+        JSValue value = privateExpression(vm, function, receiver, update);
+        if (value == null) {
+            return null;
+        }
+        if (update) {
+            // The name push would have overwritten a dropped operand above a zero-argument call.
+            caller.stack()[base + 2] = null;
+        }
+        vm.interruptCounter -= charge;
+        vm.lastConstructorThisArg = receiver;
+        return value;
+    }
+
+    /** Both name pushes in a prefix update must use the same constant. A miss leaves the field untouched. */
+    private static JSValue tryPrivateUpdate(VirtualMachine vm, Bytecode body, JSObject receiver, JSSymbol name,
+            int index, JSValue value, int pc) {
+        byte[] code = body.getInstructions();
+        int put = pc + UPDATE_BYTES - 1;
         if (put >= code.length || code[pc + 1] != OpcodeCodes.PUSH_CONST
-                || code[put] != Opcode.PUT_PRIVATE_FIELD.getCode() || frame.bytecode.readU32(pc + 2) != index) {
-            return false;
+                || code[put] != Opcode.PUT_PRIVATE_FIELD.getCode() || body.readU32(pc + 2) != index) {
+            return null;
         }
         int op = code[pc] & 0xFF;
         if ((op != OpcodeCodes.INC && op != OpcodeCodes.DEC)
                 || !(value instanceof JSNumber || value instanceof JSBigInt)) {
-            return false;
+            return null;
         }
-        JSValue next = frame.virtualMachine.incrementNumericValue(value, op == OpcodeCodes.INC ? 1 : -1);
-        if (JSObject.PROPERTY_LAYOUT.accessPrivateField(receiver, name, next) == null) {
-            return false;
-        }
-        JSStackValue[] stack = frame.stack();
-        stack[frame.sp - 2] = next;
-        stack[frame.sp - 1] = null;
-        frame.finishOpcode(put + 1, frame.sp - 1);
-        return true;
+        JSValue next = vm.incrementNumericValue(value, op == OpcodeCodes.INC ? 1 : -1);
+        return JSObject.PROPERTY_LAYOUT.accessPrivateField(receiver, name, next);
     }
 }

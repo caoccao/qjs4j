@@ -103,9 +103,9 @@ public class RecursiveReturnTest extends BaseJavetTest {
                 null, false, false, false, false, true, "function select(n) { return n > 0 ? true : 100000 + n; }");
         VirtualMachine vm = context.getVirtualMachine();
         vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
-        assertThat(Interpreter.tryRecursiveReturn(vm, function, new JSValue[]{JSNumber.of(0)}, 1)).isNull();
+        assertThat(vm.interpreter.tryRecursiveReturn(function, new JSValue[]{JSNumber.of(0)}, 1)).isNull();
         assertThat(vm.interruptCounter).isEqualTo(VirtualMachine.INTERRUPT_CHECK_INTERVAL);
-        assertThat(Interpreter.tryRecursiveReturn(vm, function, new JSValue[]{JSNumber.of(1)}, 1))
+        assertThat(vm.interpreter.tryRecursiveReturn(function, new JSValue[]{JSNumber.of(1)}, 1))
                 .isSameAs(JSBoolean.TRUE);
     }
 
@@ -119,23 +119,23 @@ public class RecursiveReturnTest extends BaseJavetTest {
         int cost = 1 + function.getBytecode().getInstructions().length / Interpreter.CODE_BYTES_PER_COUNT;
         JSValue[] args = {JSNumber.of(4), JSNumber.of(3)};
         vm.interruptCounter = 2 * cost;
-        assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 1)).isNull();
+        assertThat(vm.interpreter.tryRecursiveReturn(function, args, 1)).isNull();
         assertThat(vm.interruptCounter).isEqualTo(2 * cost);
         int top = vm.valueStack.stackTop;
         vm.valueStack.stack[top] = function;
         vm.valueStack.stack[top + 1] = context.createJSObject();
-        assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 2)).isSameAs(args[0]);
+        assertThat(vm.interpreter.tryRecursiveReturn(function, args, 2)).isSameAs(args[0]);
         assertThat(vm.valueStack.stack[top]).isNull();
         assertThat(vm.valueStack.stack[top + 1]).isNull();
         assertThat(vm.valueStack.stackTop).isEqualTo(top);
         assertThat(vm.interruptCounter).isEqualTo(cost);
         // Hitting the poll boundary must run the full entry path, even for this same base case.
-        assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 2)).isNull();
+        assertThat(vm.interpreter.tryRecursiveReturn(function, args, 2)).isNull();
         assertThat(vm.interruptCounter).isEqualTo(cost);
         vm.interruptCounter = 2 * cost;
         vm.valueStack.setStackTop(vm.valueStack.stack.length - 1);
         try {
-            assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 2)).isNull();
+            assertThat(vm.interpreter.tryRecursiveReturn(function, args, 2)).isNull();
             assertThat(vm.interruptCounter).isEqualTo(2 * cost);
         } finally {
             vm.valueStack.setStackTop(top);
@@ -185,22 +185,22 @@ public class RecursiveReturnTest extends BaseJavetTest {
         try {
             context.setMaxCallDepth(vm.currentFrame.getFrameDepth() + 4);
             vm.interruptCounter = budget;
-            assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 1)).isNull();
+            assertThat(vm.interpreter.tryRecursiveReturn(function, args, 1)).isNull();
             assertThat(vm.interruptCounter).isEqualTo(budget);
 
             vm.interruptCounter = budget + 1;
             context.setMaxCallDepth(vm.currentFrame.getFrameDepth() + 3);
-            assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 1)).isNull();
+            assertThat(vm.interpreter.tryRecursiveReturn(function, args, 1)).isNull();
             assertThat(vm.interruptCounter).isEqualTo(budget + 1);
 
             context.setMaxCallDepth(vm.currentFrame.getFrameDepth() + 4);
             vm.valueStack.setStackTop(vm.valueStack.stack.length - 5);
-            assertThat(Interpreter.tryRecursiveReturn(vm, function, args, 1)).isNull();
+            assertThat(vm.interpreter.tryRecursiveReturn(function, args, 1)).isNull();
             assertThat(vm.interruptCounter).isEqualTo(budget + 1);
             assertThat(vm.valueStack.getStackTop()).isEqualTo(vm.valueStack.stack.length - 5);
 
             vm.valueStack.setStackTop(vm.valueStack.stack.length - 6);
-            assertNumberValue(Interpreter.tryRecursiveReturn(vm, function, args, 1), 3);
+            assertNumberValue(vm.interpreter.tryRecursiveReturn(function, args, 1), 3);
             assertThat(vm.interruptCounter).isEqualTo(1);
             assertThat(vm.valueStack.getStackTop()).isEqualTo(vm.valueStack.stack.length - 6);
         } finally {

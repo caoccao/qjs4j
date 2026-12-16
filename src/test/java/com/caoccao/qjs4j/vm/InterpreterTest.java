@@ -337,4 +337,90 @@ public class InterpreterTest extends BaseJavetTest {
                   return [x, y, ...log].join();
                 })()""");
     }
+
+    @Test
+    public void testStringSwitchCases() {
+        assertStringWithJavet("""
+                (() => {
+                  function choose(value) {
+                    let result = '';
+                    switch (value) {
+                      case 'Aa': result += 'first'; break;
+                      case 'BB': result += 'second';
+                      default: result += 'default'; break;
+                      case 'Aa': result += 'duplicate'; break;
+                      case '': result += 'empty'; break;
+                      case 'x\\0y': result += 'nul'; break;
+                      case '😀': result += 'pair'; break;
+                      case '\\uD800': result += 'single'; break;
+                    }
+                    return result;
+                  }
+                  return [['A', 'a'].join(''), 'BB', '', 'x\\0y', 'x\\0z', '😀', '\\uD800', '\\uD801',
+                          new String('Aa'), Symbol('BB'), {toString() { throw 1; }}].map(choose).join();
+                })()""");
+    }
+
+    @Test
+    public void testStringSwitchComputedCases() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  function label(value) {
+                    log.push(value);
+                    if (value === 'throw') throw new Error(value);
+                    return value;
+                  }
+                  for (const value of ['one', 'two', 'three', 1.5, 'four', 'five', 'other']) {
+                    try {
+                      switch (value) {
+                        case 'one': log.push(1); break;
+                        case 'two': log.push(2); break;
+                        case 1.5: log.push('number'); break;
+                        case label('three'): log.push(3); break;
+                        case 'four': log.push(4); break;
+                        case 'fi' + label('ve'): log.push(5); break;
+                        case label('throw'): break;
+                      }
+                    } catch (e) { log.push(e.message); }
+                  }
+                  return log.join();
+                })()""");
+    }
+
+    @Test
+    public void testStringSwitchConcatenatedStrings() {
+        assertStringWithJavet("""
+                (() => {
+                  const prefix = 'ab'.repeat(150);
+                  const choose = new Function('s', `switch (s) {
+                    case 'short': return 1;
+                    case '${prefix}x': return 2;
+                    case '${prefix}y': return 3;
+                    default: return 4;
+                  }`);
+                  return ['x', 'y', 'z'].map(end => choose(prefix + end)).join();
+                })()""");
+    }
+
+    @Test
+    public void testStringSwitchRequiresSpaceForBothPushes() {
+        // The catch marker and discriminant take two slots, then DUP and the case literal need one each.
+        for (int slots : new int[]{2, 3, 4}) {
+            try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(slots));
+                    var limited = runtime.createContext()) {
+                JSValue result = limited.eval("""
+                        (() => {
+                          try {
+                            switch ('second') {
+                              case 'first': return 'first';
+                              case 'second': return 'second';
+                            }
+                          } catch (e) { return e.name; }
+                        })()
+                        """);
+                assertThat(result.toJavaObject()).isEqualTo(slots < 4 ? "RangeError" : "second");
+            }
+        }
+    }
 }
