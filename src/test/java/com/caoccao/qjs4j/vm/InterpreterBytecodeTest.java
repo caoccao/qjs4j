@@ -185,6 +185,30 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     }
 
     @Test
+    public void testGlobalUpdateGrowsStackForRightOperand() {
+        context.eval("var sum = 40");
+        CallStack stack = context.getVirtualMachine().valueStack;
+        int capacity = stack.stack.length;
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        // Warm the cache, then leave room for the reference and the read but not the right operand.
+        emitter.emitOpcodeAtom(Opcode.GET_VAR, "sum");
+        emitter.emitOpcode(Opcode.DROP);
+        for (int i = 0; i < capacity - 3; i++) {
+            emitter.emitOpcode(Opcode.UNDEFINED);
+        }
+        emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF, "sum");
+        emitter.emitOpcodeAtom(Opcode.GET_VAR, "sum");
+        emitter.emitIntOperand(Opcode.PUSH_I32, 2);
+        emitter.emitOpcode(Opcode.ADD);
+        emitter.emitOpcode(Opcode.PUT_REF_VALUE);
+        emitter.emitOpcodeAtom(Opcode.GET_VAR, "sum");
+        emitter.emitOpcode(Opcode.RETURN);
+        assertNumberValue(execute(emitter, 0), 42);
+        assertThat(stack.stack.length).isGreaterThan(capacity);
+        assertThat(stack.getStackTop()).isZero();
+    }
+
+    @Test
     public void testSignedBigIntLiterals() {
         // Negative immediates exercise the signed operands directly, without a separate NEG instruction.
         BytecodeEmitter emitter = new BytecodeEmitter();

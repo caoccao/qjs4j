@@ -32,6 +32,33 @@ public final class AndroidSmoke {
                       return androidSmokeGlobal === 4950 && object.value === 99;
                     })();
                     """);
+            check(context, "cached global updates and accessor replacement", """
+                    globalThis.androidSmokeTotal = 0;
+                    (() => {
+                      function add(n) { androidSmokeTotal += n; }
+                      for (let i = 0; i < 100; i++) add(i);
+                      if (androidSmokeTotal !== 4950) return false;
+                      let written;
+                      Object.defineProperty(globalThis, 'androidSmokeTotal', {
+                        configurable: true, get() { return 40; }, set(v) { written = v; }
+                      });
+                      add(2);
+                      delete globalThis.androidSmokeTotal;
+                      return written === 42;
+                    })();
+                    """);
+            check(context, "dense array push and read-only length", """
+                    (() => {
+                      const values = [];
+                      for (let i = 0; i < 1024; i++) values.push(i);
+                      if (values.push('end') !== 1025 || values[1023] !== 1023 || values[1024] !== 'end') return false;
+                      Object.defineProperty(values, 'length', {writable: false});
+                      try { values.push(0); } catch (e) {
+                        return e instanceof TypeError && values.length === 1025 && !(1025 in values);
+                      }
+                      return false;
+                    })();
+                    """);
             check(context, "indexed getters, private fields and typed array calls", """
                     (() => {
                       class Counter {

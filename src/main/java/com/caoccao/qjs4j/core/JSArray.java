@@ -162,6 +162,15 @@ public final class JSArray extends JSObject {
         initializeLengthProperty();
     }
 
+    /** Append one element after {@link #canAppendDense()} and share the updated length with the push result. */
+    JSNumber appendDense(JSValue value) {
+        int index = (int) length;
+        ensureDenseCapacity(index + 1);
+        setDenseValue(index, value);
+        length = index + 1L;
+        return updateLengthProperty();
+    }
+
     /**
      * Turn dense storage into references for good, the first time a value other than a number is stored.
      */
@@ -176,6 +185,11 @@ public final class JSArray extends JSObject {
         }
         denseArray = values;
         doubleArray = null;
+    }
+
+    /** Whether appending one element needs no inherited setter, proxy trap or other observable operation. */
+    boolean canAppendDense() {
+        return length < MAX_DENSE_CAPACITY && hasFastElements();
     }
 
     /**
@@ -899,8 +913,13 @@ public final class JSArray extends JSObject {
     }
 
     private boolean isLengthWritable() {
-        int offset = shape.getPropertyOffset(JSPropertyKey.LENGTH);
+        int offset = lengthOffset();
         return offset < 0 || (shape.getFlagsAt(offset) & JSShape.WRITABLE) != 0;
+    }
+
+    /** Arrays define their non-configurable length first. Check the slot before using it on a custom shape. */
+    private int lengthOffset() {
+        return shape.getPropertyKeyAt(0) == JSPropertyKey.LENGTH ? 0 : shape.getPropertyOffset(JSPropertyKey.LENGTH);
     }
 
     /**
@@ -1030,20 +1049,25 @@ public final class JSArray extends JSObject {
      * @return true when the values were appended, false when the caller must run the generic algorithm
      */
     public boolean pushDense(JSValue[] values) {
+        return pushDenseAndGetLength(values) != null;
+    }
+
+    /** Return the updated length property itself, or null if push must use the generic algorithm. */
+    public JSNumber pushDenseAndGetLength(JSValue[] values) {
         long newLength = length + values.length;
         if (newLength > MAX_DENSE_CAPACITY || !hasFastElements()) {
-            return false;
+            return null;
         }
-        if (values.length > 0) {
-            ensureDenseCapacity((int) newLength);
-            int index = (int) length;
-            for (JSValue value : values) {
-                setDenseValue(index++, value);
-            }
-            length = newLength;
-            updateLengthProperty();
+        if (values.length == 0) {
+            return JSNumber.of(length);
         }
-        return true;
+        ensureDenseCapacity((int) newLength);
+        int index = (int) length;
+        for (JSValue value : values) {
+            setDenseValue(index++, value);
+        }
+        length = newLength;
+        return updateLengthProperty();
     }
 
     /**
@@ -1220,13 +1244,10 @@ public final class JSArray extends JSObject {
             setDenseValue(index, value);
             return true;
         }
-        if (index != length || index >= MAX_DENSE_CAPACITY || !hasFastElements()) {
+        if (index != length || !canAppendDense()) {
             return false;
         }
-        ensureDenseCapacity(index + 1);
-        setDenseValue(index, value);
-        length = index + 1L;
-        updateLengthProperty();
+        appendDense(value);
         return true;
     }
 
@@ -1550,11 +1571,13 @@ public final class JSArray extends JSObject {
     /**
      * Update the length property value.
      */
-    private void updateLengthProperty() {
-        int offset = shape.getPropertyOffset(JSPropertyKey.LENGTH);
+    private JSNumber updateLengthProperty() {
+        int offset = lengthOffset();
+        JSNumber value = JSNumber.of(length);
         if (offset >= 0) {
-            propertyValues[offset] = JSNumber.of(length);
+            propertyValues[offset] = value;
         }
+        return value;
     }
 
     /**

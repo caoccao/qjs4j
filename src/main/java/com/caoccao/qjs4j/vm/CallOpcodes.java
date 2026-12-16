@@ -54,6 +54,9 @@ final class CallOpcodes {
         if (result != null) {
             result = callResult(virtualMachine, result);
         } else if (argCount == 1 && !directEvalSyntax && callee instanceof JSNativeFunction function) {
+            if (function.isArrayPush() && tryArrayPush(frame, function)) {
+                return;
+            }
             result = invokeUnaryNative(virtualMachine, function, receiver, (JSValue) stack[firstArgument]);
         } else {
             JSValue[] args = JSValue.NO_ARGS;
@@ -512,6 +515,40 @@ final class CallOpcodes {
         vm.lastConstructorThisArg = frame.getThisArg();
         vm.finalizeExecuteReturn(frame);
         frame.opcodeRequestedReturn = true;
+    }
+
+    /**
+     * Stack: push, receiver, argument. All operands have been evaluated. Leave them untouched on a miss, so the normal
+     * native call can run any setters or proxy traps with its own argument array and caller frame.
+     */
+    private static boolean tryArrayPush(StackFrame frame, JSNativeFunction function) {
+        VirtualMachine vm = frame.virtualMachine;
+        int slot = vm.valueStack.stackTop;
+        JSStackValue[] stack = frame.stack();
+        if (!(stack[slot + 1] instanceof JSArray array)) {
+            return false;
+        }
+        JSNumber length = function.tryCallArrayPush(vm.context, array, (JSValue) stack[slot + 2]);
+        if (length == null) {
+            return false;
+        }
+
+        // call() already lowered stackTop, so clear the consumed operands here. The handler advances past
+        // CALL_METHOD. Skip only the extra byte for DROP, which runs without an interrupt poll.
+        stack[slot + 1] = null;
+        stack[slot + 2] = null;
+        byte[] code = frame.instructions;
+        int next = frame.pc + OpcodeCodes.SIZE_U16;
+        if (code[frame.pc] == OpcodeCodes.CALL_METHOD && next < code.length && code[next] == OpcodeCodes.DROP) {
+            frame.pc++;
+            stack[slot] = null;
+            frame.sp = slot;
+        } else {
+            stack[slot] = length;
+            frame.sp = slot + 1;
+            vm.valueStack.stackTop = frame.sp;
+        }
+        return true;
     }
 
     /** Stack: function receiver args -> result. All arguments have already been evaluated. */

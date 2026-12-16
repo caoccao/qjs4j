@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.builtins.number.MathObject;
@@ -91,6 +92,11 @@ public final class JSNativeFunction extends JSFunction {
         return true;
     }
 
+    /** Whether this is the original push callback, independent of its property name or receiver. */
+    public boolean isArrayPush() {
+        return callback == ArrayPrototype.PUSH;
+    }
+
     /**
      * Whether a function this one calls sees its caller through it, for the legacy {@code caller} accessor: true for
      * the built-ins that only forward a call, {@code Function.prototype.call} and {@code apply}, {@code Reflect.apply}
@@ -120,6 +126,19 @@ public final class JSNativeFunction extends JSFunction {
         // QuickJS/V8 native function string form is single-line.
         String displayName = (name != null) ? name : "";
         return "function " + displayName + "() { [native code] }";
+    }
+
+    /**
+     * A single dense append cannot run script. Leave other callbacks, realms and observable writes to the native call,
+     * which supplies the argument array and sets up the caller for any setter or proxy trap.
+     */
+    public JSNumber tryCallArrayPush(JSContext context, JSArray array, JSValue value) {
+        if (!isArrayPush() || getRealmContext() != context || requiresNew || getConstructorType() != null
+                || context.hasPendingException() || !array.canAppendDense()) {
+            return null;
+        }
+        context.getVirtualMachine().checkExecutionInterrupt();
+        return array.appendDense(value);
     }
 
     /**
