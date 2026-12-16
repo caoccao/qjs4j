@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.JSBigInt;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
@@ -399,5 +400,25 @@ public class InterpreterInterruptTest extends OpcodeTest {
         assertThatThrownBy(() -> descend.call(context, JSUndefined.INSTANCE, JSNumber.of(15))).isSameAs(signal);
         assertThat(context.getVirtualMachine().getCurrentFrame()).isNull();
         assertNumberValue(context.eval("handlersRun"), 0);
+    }
+
+    @Test
+    public void testUnaryMathChecksInterruptAtNativeEntry() {
+        JSBytecodeFunction caller = (JSBytecodeFunction) context.eval("(function (f) { return f(9); })");
+        JSValue[] args = {context.eval("Math.sqrt")};
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        try {
+            // The interpreter's periodic poll is not due. The native entry must still notice the request.
+            vm.interruptCounter = 1000;
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> vm.execute(caller, JSUndefined.INSTANCE, args))
+                    .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+        assertThat(vm.valueStack.getStackTop()).isZero();
+        assertNumberValue(vm.execute(caller, JSUndefined.INSTANCE, args), 3);
     }
 }
