@@ -960,8 +960,12 @@ public final class OpcodeHandler {
     }
 
     static void pushI8(Opcode op, StackFrame frame) {
-        frame.push(JSNumber.of(frame.instructions[frame.pc + 1]));
-        frame.pc += 2;
+        int value = frame.instructions[frame.pc + 1];
+        int next = frame.pc + OpcodeCodes.SIZE_U8;
+        if (!PropertyOpcodes.tryOffsetIndex(frame, next, value)) {
+            frame.push(JSNumber.of(value));
+            frame.pc = next;
+        }
     }
 
     private static StackFrame resolveEvalDynamicScopeFrame(StackFrame activeFrame) {

@@ -376,6 +376,44 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
     }
 
     @Test
+    public void testMaskedOffsetIndex() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  function read(a, i) { return a[(i + 1) & 7]; }
+                  function prev(a, i) { return a[(i - 1) & 7]; }
+                  const dense = [11, 12, 13, 14, 15, 16, 17, 18];
+                  const bytes = new Uint8Array(dense);
+                  const big = new BigInt64Array([3n, 4n]);
+                  for (const i of [-1.75, 0.75, 2 ** 31 - 1, 2 ** 32, 2 ** 53, Infinity, NaN, '3']) {
+                    log.push(read(bytes, i), prev(dense, i), read(dense, i), prev(bytes, i));
+                  }
+                  log.push(String(read(big, 0)), read(big, 2), read('abc', 0));
+                  const key = { valueOf() { log.push('key'); bytes[1] = 77; return 0; } };
+                  log.push(read(bytes, key));
+                  for (const x of [1n, Symbol()]) {
+                    try { read(dense, x); } catch (e) { log.push(e.name); }
+                  }
+                  delete dense[1];
+                  Object.setPrototypeOf(dense, {get 1() {log.push(this === dense); return 42;}});
+                  const proxy = new Proxy(dense, {get(t, k) {log.push(typeof k, k); return 99;}});
+                  log.push(read(dense, 0), read(proxy, 0), read({1: 27}, 0));
+                  const throwing = new Proxy(dense, {get() { throw 'trap'; }});
+                  try { read(throwing, 0); } catch (e) { log.push(e); }
+                  try { read(null, 0); } catch (e) { log.push(e.name); }
+                  const nested = {get 1() {return read(bytes, 0);}};
+                  log.push(5 + read(nested, 0));
+                  const o = {1() {return this === o;}};
+                  function call(a, i) { return a[(i + 1) & 7](); }
+                  log.push(call(o, 0));
+                  function update(a, i) { return a[0] = (a[(i + 1) & 7] + i) & 511; }
+                  log.push(update(bytes, 256), bytes[0]);
+                  return JSON.stringify(log);
+                })()
+                """);
+    }
+
+    @Test
     public void testPrimitiveReadsStartAtTheIntrinsicPrototype() {
         assertStringWithJavet(
                 """
