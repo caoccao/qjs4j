@@ -120,6 +120,32 @@ public final class BytecodeEmitter {
     }
 
     /**
+     * Use QuickJS's short local load for the key in base[local & mask].field. Match from the start of the receiver so
+     * only a straight-line expression is shortened. Its only position-dependent metadata is the source map.
+     */
+    void compactIndexedFieldRead(int start) {
+        int local = start + Opcode.GET_LOC.getSize();
+        int mask = local + Opcode.GET_LOC.getSize();
+        int and = mask + Opcode.PUSH_I32.getSize();
+        if (codeSize != and + 2 || code[local] != Opcode.GET_LOC.getCode() || code[local + 2] != 0
+                || code[mask] != Opcode.PUSH_I32.getCode() || Opcode.decode(code[and]) != Opcode.AND
+                || code[and + 1] != Opcode.GET_ARRAY_EL.getCode()) {
+            return;
+        }
+        Opcode base = Opcode.decode(code[start]);
+        if (base != Opcode.GET_LOC && base != Opcode.GET_LOC_CHECK && base != Opcode.GET_VAR_REF
+                && base != Opcode.GET_VAR_REF_CHECK) {
+            return;
+        }
+        code[local] = (byte) Opcode.GET_LOC8.getCode();
+        System.arraycopy(code, mask, code, mask - 1, codeSize - mask);
+        codeSize--;
+        for (int i = sourcePositionsSize - 3; i >= 0 && sourcePositions[i] >= mask; i -= 3) {
+            sourcePositions[i]--;
+        }
+    }
+
+    /**
      * Get the current bytecode offset.
      */
     public int currentOffset() {

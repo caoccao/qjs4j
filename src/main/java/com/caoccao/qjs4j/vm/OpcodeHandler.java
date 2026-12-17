@@ -979,19 +979,17 @@ public final class OpcodeHandler {
     private static IdentityHashMap<JSSymbol, JSSymbol> resolvePrivateSymbolRemap(StackFrame frame,
             JSBytecodeFunction templateFunction, int pc, Opcode op, int sp) {
         IdentityHashMap<JSSymbol, JSSymbol> activeRemap = getActivePrivateSymbolRemap(frame, sp);
-        if (startsClassDefinition(frame, pc, op)) {
-            Set<JSSymbol> classPrivateSymbols = templateFunction.getClassPrivateSymbols();
-            if (classPrivateSymbols != null && !classPrivateSymbols.isEmpty()) {
-                frame.markDefiningPrivateNameClass();
-                IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = new IdentityHashMap<>();
-                if (activeRemap != null && !activeRemap.isEmpty()) {
-                    symbolRemap.putAll(activeRemap);
-                }
-                for (JSSymbol privateSymbol : classPrivateSymbols) {
-                    symbolRemap.put(privateSymbol, privateSymbol.freshClassKey());
-                }
-                return symbolRemap;
+        Set<JSSymbol> classPrivateSymbols = templateFunction.getClassPrivateSymbols();
+        if (classPrivateSymbols != null && !classPrivateSymbols.isEmpty() && startsClassDefinition(frame, pc, op)) {
+            frame.markDefiningPrivateNameClass();
+            IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = new IdentityHashMap<>();
+            if (activeRemap != null && !activeRemap.isEmpty()) {
+                symbolRemap.putAll(activeRemap);
             }
+            for (JSSymbol privateSymbol : classPrivateSymbols) {
+                symbolRemap.put(privateSymbol, privateSymbol.freshClassKey());
+            }
+            return symbolRemap;
         }
         return activeRemap;
     }

@@ -252,8 +252,13 @@ final class BindingOpcodes {
 
     /** {@code GET_LOC8} with an 8-bit index. Stack: -> value */
     static void handleGetLoc8(Opcode op, StackFrame frame) {
-        frame.push(frame.locals[frame.operandU8()]);
-        frame.pc += 2;
+        JSValue local = frame.locals[frame.instructions[frame.pc + 1] & 0xFF];
+        int next = frame.pc + OpcodeCodes.SIZE_U8;
+        if (local instanceof JSNumber number && PropertyOpcodes.tryIndexedField(frame, next, number)) {
+            return;
+        }
+        frame.push(local);
+        frame.pc = next;
     }
 
     static void handleGetLocCheck(Opcode op, StackFrame frame) {

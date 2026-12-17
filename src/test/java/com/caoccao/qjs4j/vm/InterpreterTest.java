@@ -98,6 +98,29 @@ public class InterpreterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCapturedArrayFieldNeedsIntermediateStackSpace() {
+        for (int slots : new int[]{4, 5}) {
+            try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(slots));
+                    var limited = runtime.createContext()) {
+                JSValue result = limited.eval("""
+                        (() => {
+                          const rows = [{x: 7}, {x: 8}];
+                          return function read(i) {
+                            try { return 1 + rows[i & 1].x; }
+                            catch (e) { return e.name; }
+                          };
+                        })()(3)
+                        """);
+                if (slots == 4) {
+                    assertThat(result.toJavaObject()).isEqualTo("RangeError");
+                } else {
+                    assertNumberValue(result, 9);
+                }
+            }
+        }
+    }
+
+    @Test
     public void testCapturedVariableEvalDeclaredAgain() {
         // In sloppy code the eval declares a var of the inner function that the captured name then denotes.
         assertStringWithJavet("""

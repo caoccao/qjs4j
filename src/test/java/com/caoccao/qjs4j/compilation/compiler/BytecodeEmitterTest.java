@@ -74,6 +74,35 @@ public class BytecodeEmitterTest extends BaseTest {
     }
 
     @Test
+    public void testCompactIndexedFieldRead() {
+        for (int local : new int[]{255, 256}) {
+            BytecodeEmitter emitter = new BytecodeEmitter();
+            emitter.emitGetLocal(0);
+            emitter.emitGetLocal(local);
+            emitter.emitSourcePosition(new SourceLocation(1, 10, 9));
+            emitter.emitIntOperand(Opcode.PUSH_I32, 7);
+            emitter.emitOpcode(Opcode.AND);
+            emitter.emitSourcePosition(new SourceLocation(1, 5, 4));
+            emitter.emitOpcode(Opcode.GET_ARRAY_EL);
+            emitter.compactIndexedFieldRead(0);
+            emitter.emitSourcePosition(new SourceLocation(1, 13, 12));
+            emitter.emitOpcodeAtom(Opcode.GET_FIELD, "x");
+
+            Bytecode bytecode = emitter.build(local + 1);
+            Opcode load = local == 255 ? Opcode.GET_LOC8 : Opcode.GET_LOC;
+            int key = Opcode.GET_LOC.getSize();
+            int mask = key + load.getSize();
+            int read = mask + Opcode.PUSH_I32.getSize() + Opcode.AND.getSize();
+            assertThat(bytecode.readOpcode(key)).isEqualTo(load.getCode());
+            assertThat(local == 255 ? bytecode.readU8(key + 1) : bytecode.readU16(key + 1)).isEqualTo(local);
+            assertThat(bytecode.readI32(mask + 1)).isEqualTo(7);
+            assertThat(bytecode.readOpcode(read)).isEqualTo(Opcode.GET_ARRAY_EL.getCode());
+            assertThat(bytecode.getMetadata().getSourcePositions()).containsExactly(mask, 1, 10, read, 1, 5, read + 1,
+                    1, 13);
+        }
+    }
+
+    @Test
     public void testConstantPoolDeduplicatesRepeatedConstants() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         assertThat(emitter.emitConstant(new JSString("a"))).isZero();

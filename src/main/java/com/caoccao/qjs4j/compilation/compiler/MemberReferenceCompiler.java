@@ -51,7 +51,13 @@ final class MemberReferenceCompiler {
 
     static void compileLink(CompilerContext compilerContext, MemberExpression memberExpr, boolean keepReceiver) {
         // Stack: -> value
+        int start = compilerContext.emitter.currentOffset();
         OptionalChainCompiler.compileOptionalChainLinkTarget(compilerContext, memberExpr, memberExpr.getObject());
+        if (!keepReceiver && !memberExpr.isOptional() && !memberExpr.isComputed()
+                && memberExpr.getProperty() instanceof Identifier
+                && memberExpr.getObject() instanceof MemberExpression index && index.isComputed()) {
+            compilerContext.emitter.compactIndexedFieldRead(start);
+        }
         if (memberExpr.isOptional()) {
             OptionalChainCompiler.emitOptionalChainTest(compilerContext, 1);
         }

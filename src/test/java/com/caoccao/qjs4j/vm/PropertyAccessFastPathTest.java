@@ -163,6 +163,73 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCapturedArrayFieldInSum() {
+        assertStringWithJavet("""
+                (() => {
+                  const rows = [{x: 2.5}, {x: 0xffffffff}];
+                  function add(i, left) { return (left + rows[i & 1].x) | 0; }
+                  function mask(i) { return (5 + rows[i & 1].x) & 7; }
+                  const log = [add(0, 3), add(1, 1), mask(0), mask(1), add(0, '6')];
+                  rows[0].x = {valueOf() { log.push('right'); return 8; }};
+                  log.push(add(0, {valueOf() { log.push('left'); return 4; }}));
+                  rows[0].x = 1n;
+                  try { add(0, 1); } catch (e) { log.push(e.name); }
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testCapturedArrayIndexAndFieldFallbacks() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  let rows = [{x: 2}, {x: 7}];
+                  function read(i) { return rows[i & 3].x; }
+                  for (const i of [0, 5, NaN, 1.9, 2 ** 32 + 1, -3]) log.push(read(i));
+                  const key = { valueOf() {
+                    log.push('key');
+                    rows = [{x: 11}];
+                    return 1;
+                  } };
+                  log.push(read(key), read(0));
+                  Object.setPrototypeOf(rows, {
+                    get 1() { log.push(this === rows); return {x: 13}; }
+                  });
+                  log.push(read(5));
+                  rows[0] = new Proxy({x: 17}, {
+                    get(o, k) { log.push(k); return o[k]; }
+                  });
+                  log.push(read(0));
+                  rows[0] = { get x() { throw 19; } };
+                  try { read(0); } catch (e) { log.push(e); }
+                  for (const i of [2, 1n, Symbol()]) {
+                    try { read(i); } catch (e) { log.push(e.name); }
+                  }
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  const rows = [{x: 2}];
+                  function read(i) { return rows[i & 0x80000001].x; }
+                  rows[-2147483647] = {x: 3};
+                  return [read(0), read(-1)].join();
+                })()
+                """, """
+                (() => {
+                  const rows = [{x: 2, m() { return this.x; }}];
+                  function update(i) {
+                    const m = rows[i & 3].m;
+                    const previous = rows[i & 3].m();
+                    rows[i & 3] = {x: previous + 1, m};
+                    return rows[i & 3].m();
+                  }
+                  return [update(4), update(0), rows[0].x].join();
+                })()
+                """);
+    }
+
+    @Test
     public void testDenseIndexFallbacks() {
         assertStringWithJavet("""
                 (() => {

@@ -91,6 +91,26 @@ final class PropertyOpcodes {
         return null;
     }
 
+    /**
+     * Finish a data read and apply the interpreter's usual masked-add optimization to a numeric result. The addition
+     * frees the slot for the mask. Leave any conversion that could run script to normal dispatch.
+     */
+    private static void finishFieldRead(StackFrame frame, JSStackValue[] stack, int sp, int pc, JSValue field) {
+        byte[] code = frame.instructions;
+        if (pc <= code.length - (OpcodeCodes.SIZE_I32 + 2) && (code[pc] & 0xFF) == OpcodeCodes.ADD
+                && code[pc + 1] == OpcodeCodes.PUSH_I32 && sp - 2 >= frame.frameStackBase
+                && field instanceof JSNumber right && stack[sp - 2] instanceof JSNumber left) {
+            JSNumber sum = Interpreter.tryMask(code, pc + 1, left.value() + right.value());
+            if (sum != null) {
+                stack[sp - 2] = sum;
+                frame.finishOpcode(pc + OpcodeCodes.SIZE_I32 + 2, sp - 1);
+                return;
+            }
+        }
+        stack[sp - 1] = field;
+        frame.pc = pc;
+    }
+
     private static void getIndexedValue(Opcode op, StackFrame frame, boolean preserveReceiver) {
         VirtualMachine vm = frame.virtualMachine;
         JSStackValue[] stack = vm.valueStack.stack;
@@ -538,6 +558,51 @@ final class PropertyOpcodes {
         stack[slot] = null;
         stack[slot + 1] = null;
         frame.finishOpcode(pc + 1, slot - 1);
+        return true;
+    }
+
+    /**
+     * Read base[local & mask].field from the compact local load. Check the full instruction sequence because GET_LOC8
+     * is also valid on its own. Reserve the intermediate stack space and leave due polls to the original handlers.
+     */
+    static boolean tryIndexedField(StackFrame frame, int pc, JSNumber local) {
+        byte[] code = frame.instructions;
+        int and = pc + OpcodeCodes.SIZE_I32;
+        int fieldPc = and + 2;
+        int sp = frame.sp;
+        VirtualMachine vm = frame.virtualMachine;
+        JSStackValue[] stack = vm.valueStack.stack;
+        if (pc > code.length - (OpcodeCodes.SIZE_I32 * 2 + 2) || code[pc] != OpcodeCodes.PUSH_I32
+                || (code[and] & 0xFF) != OpcodeCodes.AND || code[and + 1] != OpcodeCodes.GET_ARRAY_EL
+                || code[fieldPc] != OpcodeCodes.GET_FIELD || sp <= frame.frameStackBase || sp > stack.length - 2
+                || vm.interruptCounter <= 2 || !(stack[sp - 1] instanceof JSArray array)) {
+            return false;
+        }
+        int index = JSTypeConversions.toInt32(local.value()) & ByteArrayAccess.read32(code, pc + 1);
+        JSValue element = index >= 0 ? array.getDenseElement(index) : null;
+        if (element == null) {
+            return false;
+        }
+        int atom = ByteArrayAccess.read32(code, fieldPc + 1);
+        if (atom < 0 || atom >= frame.bytecode.getAtoms().length) {
+            return false;
+        }
+        // GET_LOC8 has already polled. Charge GET_ARRAY_EL and look up the field once, as in Interpreter.cachedField.
+        vm.interruptCounter--;
+        JSPropertyCache cache = frame.caches.getFieldReadCache(atom);
+        JSValue field = cache.get(vm.context, element);
+        if (field == null) {
+            field = cache.recordGet(vm.context, element);
+        }
+        if (field != null) {
+            finishFieldRead(frame, stack, sp, fieldPc + OpcodeCodes.SIZE_I32, field);
+        } else {
+            // Accessors and proxies need the GET_FIELD handler with its own PC, receiver and interrupt charge.
+            stack[sp - 1] = element;
+            frame.pc = fieldPc;
+            vm.interruptCounter--;
+            handleGetField(Opcode.GET_FIELD, frame);
+        }
         return true;
     }
 

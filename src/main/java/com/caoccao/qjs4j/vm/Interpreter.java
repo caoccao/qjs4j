@@ -1417,7 +1417,7 @@ final class Interpreter {
     }
 
     /** The binary operation has freed the slot needed to push the mask. */
-    private static JSNumber tryMask(byte[] code, int pc, double value) {
+    static JSNumber tryMask(byte[] code, int pc, double value) {
         int next = pc + OpcodeCodes.SIZE_I32;
         if (next >= code.length) {
             return null;

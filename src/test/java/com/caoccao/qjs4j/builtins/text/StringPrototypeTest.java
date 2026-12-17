@@ -18,10 +18,12 @@ package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Unit tests for StringPrototype methods.
@@ -58,6 +60,69 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testBold() {
         assertStringWithJavet("'test'.bold()", "'hello world'.bold()", "''.bold()");
+    }
+
+    @Test
+    public void testCharacterAccessCalls() {
+        assertStringWithJavet("""
+                const s = '😀a';
+                const log = [];
+                for (const i of [NaN, -0, -0.5, 0, 1, 2.9, 3, -1, 2 ** 32, Infinity, -Infinity]) {
+                    log.push(s.charCodeAt(i), s.charAt(i).charCodeAt(0), s.codePointAt(i));
+                }
+                log.push(s.charCodeAt(), ''.charCodeAt(0), s.charCodeAt(1, log.push('arg')));
+                log.push(s.charCodeAt(2, 1, 2), s.charCodeAt(0, 1, 2, log.push('last')));
+                JSON.stringify(log)
+                """, """
+                const log = [], original = String.prototype.charCodeAt;
+                function read(s, i) { return s.charCodeAt(i); }
+                const index = { valueOf() { log.push('index'); return 1; } };
+                const receiver = { charCodeAt: original, toString() { log.push('receiver'); return 'abc'; } };
+                log.push(read('xyz', 1), read(receiver, index), read(new String('abc'), '2'));
+                receiver.toString = () => { throw 42; };
+                try { read(receiver, 1n); } catch (e) { log.push(String(e)); }
+                try { read(receiver, index); } catch (e) { log.push(String(e)); }
+                try { read('xyz', 1n); } catch (e) { log.push(e.name); }
+                try { read('abc', { valueOf() { throw 42; } }); } catch (e) { log.push(e); }
+                try {
+                    String.prototype.charCodeAt = function(i) { 'use strict'; return this + i; };
+                    log.push(read('abc', 1));
+                    String.prototype.charCodeAt = String.prototype.codePointAt;
+                    log.push(read('😀', 0));
+                } finally {
+                    String.prototype.charCodeAt = original;
+                }
+                log.push(read('abc', 0));
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testCharacterAccessConvention() {
+        JSNativeFunction code = (JSNativeFunction) context.eval("String.prototype.charCodeAt");
+        JSNumber index = JSNumber.of(1);
+        assertNumberValue(code.tryCallUnary(context, str, index), 101);
+        assertThat(code.tryCallUnary(context, str, new JSString("1"))).isNull();
+        assertThat(code.tryCallUnary(context, index, index)).isNull();
+        try (JSContext foreign = context.getRuntime().createContext()) {
+            assertThat(code.tryCallUnary(foreign, str, index)).isNull();
+        }
+        try {
+            context.setPendingException(index);
+            assertThat(code.tryCallUnary(context, str, index)).isNull();
+            assertThat(context.getPendingException()).isSameAs(index);
+        } finally {
+            context.clearPendingException();
+        }
+        try {
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> code.tryCallUnary(context, str, index)).isInstanceOf(JSTerminationException.class);
+        } finally {
+            context.getRuntime().clearInterrupt();
+        }
+        JSNativeFunction host = new JSNativeFunction(context, "charCodeAt", 1, StringPrototype::charCodeAt);
+        assertThat(host.getCallingConvention()).isEqualTo(JSNativeFunction.CallingConvention.CALLBACK);
+        assertThat(host.tryCallUnary(context, str, index)).isNull();
     }
 
     @Test

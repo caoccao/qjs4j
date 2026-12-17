@@ -163,6 +163,47 @@ public class InterpreterInterruptTest extends OpcodeTest {
     }
 
     @Test
+    public void testCapturedArrayFieldInterruptCharge() {
+        JSBytecodeFunction read = (JSBytecodeFunction) context.eval("""
+                (() => {
+                  const rows = [{x: 17}, {}];
+                  return function read(i) { return rows[i & 7].x; };
+                })()
+                """);
+        byte[] code = read.getBytecode().getInstructions();
+        assertThat(Opcode.decode(code[Opcode.GET_VAR_REF_CHECK.getSize()])).isEqualTo(Opcode.GET_LOC8);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int entry = 1 + code.length / Interpreter.CODE_BYTES_PER_COUNT;
+        try {
+            // Warm the field cache. The hit charges both GET_LOC8 and GET_ARRAY_EL.
+            assertNumberValue(read.call(context, JSUndefined.INSTANCE, JSNumber.of(8)), 17);
+            vm.interruptCounter = entry + 4;
+            assertNumberValue(read.call(context, JSUndefined.INSTANCE, JSNumber.of(8)), 17);
+            assertThat(vm.interruptCounter).isEqualTo(2);
+
+            // A missing property also runs the GET_FIELD handler.
+            vm.interruptCounter = entry + 4;
+            assertThat(read.call(context, JSUndefined.INSTANCE, JSNumber.of(9))).isSameAs(JSUndefined.INSTANCE);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+
+            for (int untilPoll = 1; untilPoll <= 3; untilPoll++) {
+                vm.interruptCounter = entry + untilPoll;
+                context.getRuntime().requestInterrupt();
+                try {
+                    assertThatThrownBy(() -> read.call(context, JSUndefined.INSTANCE, JSNumber.of(9)))
+                            .isInstanceOf(JSTerminationException.class);
+                } finally {
+                    context.getRuntime().clearInterrupt();
+                }
+                assertThat(vm.valueStack.getStackTop()).isZero();
+            }
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
     public void testCatchMarkerInterruptCharges() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitIntOperand(Opcode.PUSH_I32, 42);
@@ -178,6 +219,32 @@ public class InterpreterInterruptTest extends OpcodeTest {
         emitOpcodes(emitter, Opcode.DROP, Opcode.RETURN);
 
         assertHandlerInterruptCharges(emitter, 2, JSNumber.of(42));
+    }
+
+    @Test
+    public void testCompactNegativeIndexUsesNamedProperty() {
+        JSArray array = context.createJSArray();
+        array.set("-1", context.eval("({ x: 3 })"));
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitIntOperand(Opcode.PUSH_I32, -1);
+        emitter.emitIntOperand(Opcode.PUT_LOC, 0);
+        emitter.emitPushConstant(array);
+        emitter.emitIntOperand(Opcode.GET_LOC8, 0);
+        emitter.emitIntOperand(Opcode.PUSH_I32, -1);
+        emitOpcodes(emitter, Opcode.AND, Opcode.GET_ARRAY_EL);
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD, "x");
+        emitter.emitOpcode(Opcode.RETURN);
+
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        try {
+            // PUSH_CONST, GET_LOC8 and the indexed property lookup each charge one poll.
+            vm.interruptCounter = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT + 4;
+            assertNumberValue(execute(emitter, 1), 3);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+        } finally {
+            vm.interruptCounter = saved;
+        }
     }
 
     @Test
