@@ -25,6 +25,19 @@ public class JSErrorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testMessageProperty() {
+        assertStringWithJavet("""
+                const a = new Error('one'), b = new TypeError('two', { cause: a });
+                const d = Object.getOwnPropertyDescriptor(a, 'message');
+                a.message = 'changed';
+                const log = [d.value, d.writable, d.enumerable, d.configurable, a.message, b.message, b.cause === a];
+                log.push(delete a.message, Object.hasOwn(a, 'message'), Object.hasOwn(new Error(), 'message'),
+                    Object.hasOwn(new Error(''), 'message'), b.message);
+                log.join()
+                """);
+    }
+
+    @Test
     public void testNativeErrorPrototypeChains() {
         assertBooleanWithJavet("Object.getPrototypeOf(AggregateError) === Error",
                 "Object.getPrototypeOf(AggregateError.prototype) === Error.prototype",

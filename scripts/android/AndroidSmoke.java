@@ -120,6 +120,20 @@ public final class AndroidSmoke {
                       && (1e-22).toFixed(22) === '0.0000000000000000000001';
                     """);
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
+            check(context, "sort callbacks retain comparison arguments", """
+                    (() => {
+                      const saved = [];
+                      function compare(a, b) {
+                        saved.push({args: arguments, a, b});
+                        return a - b;
+                      }
+                      const values = [10, 2, undefined, 1].sort(compare);
+                      const typed = new Int32Array([3, -1, 2]).sort(compare);
+                      return values.join() === '1,2,10,' && typed.join() === '-1,2,3'
+                        && saved.length > 1 && saved.every(({args, a, b}) =>
+                          args[0] === a && args[1] === b && a !== undefined && b !== undefined);
+                    })();
+                    """);
             check(context, "Object.fromEntries dense and inherited values", """
                     (() => {
                       const entry = ['old', 1];

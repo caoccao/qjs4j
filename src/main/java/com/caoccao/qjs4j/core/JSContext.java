@@ -104,6 +104,7 @@ public final class JSContext implements AutoCloseable {
     // (which should throw TypeError) from property-based writes (which should succeed).
     private boolean inBareVariableAssignment;
     private boolean inCatchHandler;
+    private final JSShape initialArrayShape;
     private final JSShape iteratorResultShape;
     private JavaInterop javaInterop;
     private final JSGlobalObject jsGlobalObject;
@@ -150,9 +151,10 @@ public final class JSContext implements AutoCloseable {
      * Create a new execution context.
      */
     JSContext(JSRuntime runtime) {
-        // Reserve this shared layout before the root's bounded transition table can fill up.
+        // Reserve these shared layouts before the root's bounded transition table can fill up.
         this.iteratorResultShape = rootShape.addProperty(JSPropertyKey.VALUE, JSShape.DEFAULT_DATA)
                 .addProperty(JSPropertyKey.DONE, JSShape.DEFAULT_DATA);
+        this.initialArrayShape = rootShape.addProperty(JSPropertyKey.LENGTH, JSShape.WRITABLE);
         this.callStack = new ArrayDeque<>();
         this.arrayJoinStack = Collections.newSetFromMap(new IdentityHashMap<>());
         this.errorReporter = new JSErrorReporter(this);
@@ -1096,6 +1098,11 @@ public final class JSContext implements AutoCloseable {
      */
     public int getImportedModuleBodyEvaluationCount() {
         return importedModuleBodyEvaluationCount;
+    }
+
+    /** The shared layout of an array with just its writable, non-enumerable, non-configurable length. */
+    JSShape getInitialArrayShape() {
+        return initialArrayShape;
     }
 
     public String getIntrinsicDefaultPrototypeName(JSFunction function) {

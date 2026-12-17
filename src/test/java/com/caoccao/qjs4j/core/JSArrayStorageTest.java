@@ -88,6 +88,40 @@ public class JSArrayStorageTest extends BaseJavetTest {
     }
 
     @Test
+    public void testIndexedDescriptorDisablesDenseAppend() {
+        JSArray array = (JSArray) context.eval("Object.defineProperty([1], '0', {get() { return 7; }})");
+        assertThat(array.hasFastElements()).isFalse();
+        assertThat(array.tryAppendDense(context, JSNumber.of(2))).isNull();
+        assertNumberValue(array.get("length"), 1);
+    }
+
+    @Test
+    public void testInitialLengthShapeAndIndependentValues() {
+        JSArray empty = context.createJSArray();
+        JSArray numbers = context.createJSArray(JSNumber.of(11), JSNumber.of(22));
+        JSArray holes = context.createJSArray(5);
+        assertThat(empty.shape).isSameAs(numbers.shape).isSameAs(holes.shape);
+        assertThat(empty.propertyValues).isNotSameAs(numbers.propertyValues);
+        assertThat(empty.pushDenseAndGetLength(new JSValue[]{JSNumber.of(7)})).isEqualTo(JSNumber.of(1));
+        assertNumberValue(numbers.get("length"), 2);
+        assertNumberValue(holes.get("length"), 5);
+
+        assertStringWithJavet("""
+                const a = [], b = [1], c = new Array(4), log = [];
+                const length = x => Object.getOwnPropertyDescriptor(x, 'length');
+                for (const x of [a, b, c]) {
+                  const d = length(x);
+                  log.push(d.value, d.writable, d.enumerable, d.configurable);
+                }
+                Object.defineProperty(a, 'length', {writable: false});
+                try { a.push(9); } catch (e) { log.push(e.name); }
+                b.extra = 8;
+                log.push(b.push(2), b.extra, c.push(3), 0 in c, a.length, length(b).writable);
+                log.join()
+                """);
+    }
+
+    @Test
     public void testPopRemovesAnElementPastTheIntRange() {
         JSArray array = context.createJSArray();
         array.set(4_294_967_294L, new JSString("last"));

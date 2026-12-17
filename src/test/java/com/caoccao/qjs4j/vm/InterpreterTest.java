@@ -165,6 +165,30 @@ public class InterpreterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCountedLoopBounds() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  function append(n) {
+                    const a = [];
+                    for (let i = 0; i < n; i++) a.push(i);
+                    return a.join();
+                  }
+                  log.push(append(4), append(0), append(2.5), append(NaN));
+                  let calls = 0;
+                  log.push(append({ valueOf() { calls++; return 3; } }), calls);
+                  let limit = 5;
+                  for (let i = 0; i < limit; i++) {
+                    if (i === 1) limit = 2;
+                    log.push(i);
+                  }
+                  for (let j = 0; j <= limit; j++) log.push(j);
+                  for (let k = 0; k < 2; k++) log.push(k);
+                  return log.join('|');
+                })()""");
+    }
+
+    @Test
     public void testDenseReadRequiresSpaceForTheIndexLiteral() {
         // A catch marker, 1, the array and i fill four slots. PUSH_I32 still needs the fifth slot.
         for (int slots : new int[]{4, 5}) {
