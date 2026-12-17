@@ -146,6 +146,67 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
     }
 
     @Test
+    public void testDenseWriteConsumesOnlyADiscardedResult() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitOpcodes(emitter, Opcode.PUT_ARRAY_EL, Opcode.DROP);
+        int second = emitter.currentOffset();
+        emitOpcodes(emitter, Opcode.PUT_ARRAY_EL, Opcode.RETURN);
+        StackFrame frame = activate(emitter, 0, JSUndefined.INSTANCE);
+        JSArray array = context.createJSArray(JSNumber.of(0));
+        JSObject value = context.createJSObject();
+        frame.push(array);
+        frame.push(JSNumber.of(1));
+        frame.push(value);
+        frame.push(array);
+        frame.push(JSNumber.of(0));
+        frame.push(JSNumber.of(7));
+        PropertyOpcodes.handlePutArrayEl(Opcode.PUT_ARRAY_EL, frame);
+        assertThat(frame.pc).isEqualTo(second);
+        assertThat(frame.sp).isEqualTo(frame.frameStackBase + 3);
+        assertNumberValue(array.get(0), 7);
+
+        PropertyOpcodes.handlePutArrayEl(Opcode.PUT_ARRAY_EL, frame);
+        assertThat(Opcode.decode(frame.instructions[frame.pc])).isEqualTo(Opcode.RETURN);
+        assertThat(frame.sp).isEqualTo(frame.frameStackBase + 1);
+        assertThat(frame.peek(0)).isSameAs(value);
+        assertThat(array.get(1)).isSameAs(value);
+    }
+
+    @Test
+    public void testObjectBindingLoadsStopAtTheOriginalDepth() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitOpcodes(emitter, Opcode.TO_OBJECT, Opcode.DROP, Opcode.DROP);
+        emitter.emitIntOperand(Opcode.GET_LOC_CHECK, 0);
+        int second = emitter.currentOffset();
+        emitter.emitIntOperand(Opcode.GET_LOC_CHECK, 1);
+        int third = emitter.currentOffset();
+        emitter.emitIntOperand(Opcode.GET_LOC_CHECK, 2);
+        emitter.emitOpcode(Opcode.RETURN);
+        StackFrame frame = activate(emitter, 3, JSUndefined.INSTANCE);
+        JSObject source = context.createJSObject();
+        frame.locals[0] = JSNumber.of(11);
+        frame.locals[1] = VirtualMachine.UNINITIALIZED_MARKER;
+        frame.locals[2] = JSNumber.of(33);
+        frame.push(source);
+        frame.push(source);
+        OpcodeHandler.handleToObject(Opcode.TO_OBJECT, frame);
+        assertThat(frame.pc).isEqualTo(second);
+        assertThat(frame.sp).isEqualTo(frame.frameStackBase + 1);
+        assertNumberValue(frame.pop(), 11);
+        assertThat(frame.stack()[frame.frameStackBase + 1]).isNull();
+
+        frame.pc = 0;
+        frame.locals[1] = JSNumber.of(22);
+        frame.push(source);
+        frame.push(source);
+        OpcodeHandler.handleToObject(Opcode.TO_OBJECT, frame);
+        assertThat(frame.pc).isEqualTo(third);
+        assertThat(frame.sp).isEqualTo(frame.frameStackBase + 2);
+        assertNumberValue(frame.pop(), 22);
+        assertNumberValue(frame.pop(), 11);
+    }
+
+    @Test
     public void testPushingThisAndReturningIt() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitOpcode(Opcode.PUSH_THIS);

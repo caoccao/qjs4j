@@ -30,6 +30,44 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class ArrayPushCallTest extends BaseJavetTest {
     @Test
+    public void testAppendAcrossCapacityAndStorageChanges() {
+        assertStringWithJavet("""
+                const a = [];
+                const log = [];
+                for (let i = 0; i < 8; i++) a[i] = i;
+                const marker = {};
+                log.push(a.push(marker), a[8] === marker, a[7]);
+                for (let i = 9; i < 16; i++) a.push(i);
+                a[16] = 'end';
+                log.push(a.length, a[15], a[16], Object.getOwnPropertyDescriptor(a, 'length').value);
+                a.length = 1;
+                log.push(a.push('again'), a[1], 8 in a);
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testAppendChecksTheWholePrototypeChain() {
+        assertStringWithJavet("""
+                const a = [], log = [];
+                const parent = Object.create(Array.prototype);
+                const first = Object.create(parent);
+                Object.setPrototypeOf(a, first);
+                function append(v) { return a.push(v); }
+                log.push(append(1));
+                Object.defineProperty(parent, '1', {
+                  configurable: true, set(v) { log.push(this === a, v); }
+                });
+                log.push(append(2), a.length, Object.hasOwn(a, 1));
+                delete parent[1];
+                log.push(append(3), a[2]);
+                Object.setPrototypeOf(a, null);
+                log.push(Array.prototype.push.call(a, 4), a[3]);
+                log.join()
+                """);
+    }
+
+    @Test
     public void testDensePushLengthAndFallback() {
         JSArray array = context.createJSArray();
         JSValue[] values = {JSNumber.of(11), JSNumber.of(12)};

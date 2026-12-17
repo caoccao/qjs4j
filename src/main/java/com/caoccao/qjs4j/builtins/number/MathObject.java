@@ -660,8 +660,12 @@ public final class MathObject {
         TANH;
 
         public JSNumber apply(double value) {
+            return JSNumber.of(applyAsDouble(value));
+        }
+
+        public double applyAsDouble(double value) {
             // Use direct calls even when the same script mixes many different Math functions.
-            return JSNumber.of(switch (this) {
+            return switch (this) {
                 case ABS -> Math.abs(value);
                 case ACOS -> Math.acos(value);
                 case ASIN -> Math.asin(value);
@@ -681,7 +685,7 @@ public final class MathObject {
                 case SQRT -> Math.sqrt(value);
                 case TAN -> Math.tan(value);
                 case TANH -> Math.tanh(value);
-            });
+            };
         }
 
         @Override

@@ -88,43 +88,25 @@ public final class StringPrototype {
         return JSCall.call(context, method, object, input);
     }
 
-    private static JSValue characterAt(JSContext context, JSValue receiver, JSValue[] args, CharacterResult kind) {
-        String value = toStringCheckObject(context, receiver).value();
-        long position = integerArgument(context, args, 0, 0);
-        if (position < 0 || position >= value.length()) {
-            return switch (kind) {
-                case CHARACTER -> JSString.EMPTY;
-                case CODE_UNIT -> JSNumber.of(Double.NaN);
-                case CODE_POINT -> JSUndefined.INSTANCE;
-            };
-        }
-        int index = (int) position;
-        return switch (kind) {
-            case CHARACTER -> JSString.of(value.charAt(index));
-            case CODE_UNIT -> JSNumber.of(value.charAt(index));
-            case CODE_POINT -> JSNumber.of(value.codePointAt(index));
-        };
-    }
-
     /**
      * String.prototype.charAt(index) ES2020 21.1.3.1
      */
     public static JSValue charAt(JSContext context, JSValue thisArg, JSValue[] args) {
-        return characterAt(context, thisArg, args, CharacterResult.CHARACTER);
+        return CharacterAt.CHARACTER.call(context, thisArg, args);
     }
 
     /**
      * String.prototype.charCodeAt(index) ES2020 21.1.3.2
      */
     public static JSValue charCodeAt(JSContext context, JSValue thisArg, JSValue[] args) {
-        return characterAt(context, thisArg, args, CharacterResult.CODE_UNIT);
+        return CharacterAt.CODE_UNIT.call(context, thisArg, args);
     }
 
     /**
      * String.prototype.codePointAt(index) ES2020 21.1.3.3
      */
     public static JSValue codePointAt(JSContext context, JSValue thisArg, JSValue[] args) {
-        return characterAt(context, thisArg, args, CharacterResult.CODE_POINT);
+        return CharacterAt.CODE_POINT.call(context, thisArg, args);
     }
 
     /**
@@ -1060,10 +1042,37 @@ public final class StringPrototype {
                 .orElseGet(() -> context.throwTypeError("String.prototype.valueOf requires that 'this' be a String"));
     }
 
-    private enum CharacterResult {
+    /** The string indexing methods share receiver and index conversion, but differ in their result. */
+    public enum CharacterAt implements JSNativeCallback {
         CHARACTER,
         CODE_POINT,
-        CODE_UNIT
+        CODE_UNIT;
+
+        public JSValue apply(String value, long position) {
+            if (position < 0 || position >= value.length()) {
+                return switch (this) {
+                    case CHARACTER -> JSString.EMPTY;
+                    case CODE_UNIT -> JSNumber.of(Double.NaN);
+                    case CODE_POINT -> JSUndefined.INSTANCE;
+                };
+            }
+            int index = (int) position;
+            return switch (this) {
+                case CHARACTER -> JSString.of(value.charAt(index));
+                case CODE_UNIT -> JSNumber.of(value.charAt(index));
+                case CODE_POINT -> JSNumber.of(value.codePointAt(index));
+            };
+        }
+
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
+            JSString value = toStringCheckObject(context, receiver);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+            long position = integerArgument(context, args, 0, 0);
+            return context.hasPendingException() ? context.getPendingException() : apply(value.value(), position);
+        }
     }
 
     private enum SearchMode {

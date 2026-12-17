@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 public class ObjectDestructuringOpcodeTest extends BaseJavetTest {
     @Test
-    public void testCachedBindingsConsumeBothOperands() {
+    public void testCachedBindingsReuseBothOperands() {
         JSObject fixture = (JSObject) context.eval("""
                 function read(source) {
                   const { x: first, y: second } = source;
@@ -47,10 +47,10 @@ public class ObjectDestructuringOpcodeTest extends BaseJavetTest {
             assertThat(op).isIn(Opcode.SET_LOC_UNINITIALIZED, Opcode.GET_LOC, Opcode.DUP, Opcode.TO_OBJECT);
             op.getHandler().call(op, frame);
         } while (op != Opcode.TO_OBJECT);
-        assertThat(Opcode.decode(frame.instructions[frame.pc])).isEqualTo(Opcode.GET_LOC_CHECK);
-        assertThat(frame.sp).isEqualTo(base);
-        assertThat(frame.stack()[base]).isNull();
-        assertThat(frame.stack()[base + 1]).isNull();
+        assertThat(Opcode.decode(frame.instructions[frame.pc])).isEqualTo(Opcode.SUB);
+        assertThat(frame.sp).isEqualTo(base + 2);
+        assertNumberValue(frame.peek(1), 7);
+        assertNumberValue(frame.peek(0), 3);
         assertNumberValue(vm.interpreter.run(frame), 4);
     }
 
@@ -117,6 +117,23 @@ public class ObjectDestructuringOpcodeTest extends BaseJavetTest {
                 o.x = 2;
                 capture(o);
                 saved.map(f => { try { return f(); } catch (e) { return e.name; } }).join()
+                """);
+    }
+
+    @Test
+    public void testCheckedLoadsStopAtUninitializedBinding() {
+        assertStringWithJavet("""
+                function read(source) {
+                  const { x } = source;
+                  return x + y;
+                  let y;
+                }
+                const source = { x: 7 };
+                const log = [];
+                for (let i = 0; i < 3; i++) {
+                  try { log.push(read(source)); } catch (e) { log.push(e.name); }
+                }
+                log.join()
                 """);
     }
 

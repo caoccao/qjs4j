@@ -235,6 +235,51 @@ final class CallOpcodes {
         frame.virtualMachine.valueStack.stackTop = frame.sp;
     }
 
+    /**
+     * Stack: ... outer receiver inner receiver number -> ... result. Keep intermediate values unboxed while the next
+     * call takes just this result and its already evaluated callee accepts a number directly. A miss leaves the outer
+     * call and its operands for normal dispatch.
+     */
+    private static void finishNumberExpression(StackFrame frame, JSStackValue[] stack, int slot, double result) {
+        VirtualMachine vm = frame.virtualMachine;
+        byte[] code = frame.instructions;
+        // handleCall1 advances past one call. Leave compact and tail calls at their own instruction.
+        int consumed = 0;
+        int base = frame.frameStackBase;
+        int pc = frame.pc;
+        if (code[pc] == OpcodeCodes.CALL || code[pc] == OpcodeCodes.CALL_METHOD) {
+            int next = pc + OpcodeCodes.SIZE_U16;
+            while (next < code.length) {
+                if (code[next] != OpcodeCodes.CALL && code[next] != OpcodeCodes.CALL_METHOD) {
+                    // Inline arithmetic uses the same unboxed operands as a numeric literal.
+                    consumed = Interpreter.tryNumericChain(code, next, stack, slot, result, base);
+                    frame.pc += consumed;
+                    break;
+                }
+                if (next > code.length - OpcodeCodes.SIZE_U16 || ByteArrayAccess.read16(code, next + 1) != 1
+                        || slot < base + 2 || !(stack[slot - 2] instanceof JSNativeFunction outer)
+                        || !(stack[slot - 1] instanceof JSValue)) {
+                    break;
+                }
+                var operation = outer.getUnaryNumberOperation(vm.context);
+                if (operation == null) {
+                    break;
+                }
+                // Charge both the skipped handler dispatch and the native entry.
+                frame.pc = next;
+                vm.checkExecutionInterruptForExecute();
+                vm.checkExecutionInterrupt();
+                result = operation.applyAsDouble(result);
+                stack[slot] = null;
+                stack[slot - 1] = null;
+                slot -= 2;
+                next += OpcodeCodes.SIZE_U16;
+            }
+        }
+        stack[slot] = consumed == 0 ? JSNumber.of(result) : null;
+        vm.valueStack.stackTop = frame.sp = slot + 1 - consumed;
+    }
+
     private static JSValue guestException(VirtualMachine vm, JSException exception) {
         vm.pendingException = exception.getErrorValue();
         vm.context.clearPendingException();
@@ -783,21 +828,27 @@ final class CallOpcodes {
         return true;
     }
 
-    /** Numeric arguments need no conversion. A miss leaves all operands available to the native callback. */
+    /** Apply a unary operation without boxing a result that feeds a longer numeric expression. */
     private static boolean tryNumberCall(StackFrame frame, JSNativeFunction function, JSValue argument, int slot) {
         if (!(argument instanceof JSNumber number)) {
             return false;
         }
         VirtualMachine vm = frame.virtualMachine;
-        JSNumber result = function.tryCallNumber(vm.context, number);
-        if (result == null) {
+        var operation = function.getUnaryNumberOperation(vm.context);
+        if (operation == null) {
             return false;
         }
         JSStackValue[] stack = frame.stack();
+        vm.checkExecutionInterrupt();
+        double result = operation.applyAsDouble(number.value());
         stack[slot + 1] = null;
         stack[slot + 2] = null;
-        stack[slot] = result;
-        vm.valueStack.stackTop = frame.sp = slot + 1;
+        // A unary result on an otherwise empty stack can go straight to a local or be dropped.
+        if (slot == frame.frameStackBase) {
+            finishDirectCall(frame, stack, slot, JSNumber.of(result));
+        } else {
+            finishNumberExpression(frame, stack, slot, result);
+        }
         return true;
     }
 }

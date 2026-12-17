@@ -1417,7 +1417,7 @@ final class Interpreter {
     }
 
     /** The binary operation has freed the slot needed to push the mask. */
-    private static JSNumber tryMask(byte[] code, int pc, double value) {
+    static JSNumber tryMask(byte[] code, int pc, double value) {
         int next = pc + OpcodeCodes.SIZE_I32;
         if (next >= code.length) {
             return null;
@@ -1436,7 +1436,7 @@ final class Interpreter {
      * unboxed until the first non-number or unsupported operator. Only the operators that run inline without a handler
      * or interrupt poll can be consumed here.
      */
-    private static int tryNumericChain(byte[] code, int pc, JSStackValue[] stack, int sp, double immediate, int base) {
+    static int tryNumericChain(byte[] code, int pc, JSStackValue[] stack, int sp, double immediate, int base) {
         int count = 0;
         double right = immediate;
         operators : while (count < sp - base && count < code.length - pc) {

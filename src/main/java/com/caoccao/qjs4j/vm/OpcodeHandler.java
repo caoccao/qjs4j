@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 import java.util.IdentityHashMap;
 import java.util.Set;
@@ -813,31 +814,41 @@ public final class OpcodeHandler {
     }
 
     /**
-     * Stack: source source -> source, or empty after the final DROP. The object pattern's TO_OBJECT and DROP check the
-     * duplicate. Each following DUP, GET_FIELD, PUT_LOC can reuse that same slot, so a cache hit can initialize the
-     * local directly. Leave the first unhandled binding intact for the interpreter.
+     * The pattern's TO_OBJECT and DROP check a duplicate of the source. Each following DUP, GET_FIELD, PUT_LOC can
+     * reuse that slot, so a cache hit can initialize the local directly. Leave the source for the interpreter on a
+     * miss.
      */
     private static void initializeObjectBindings(StackFrame frame, JSObject source, int pc) {
         byte[] code = frame.instructions;
-        Bytecode bytecode = frame.bytecode;
         JSContext context = frame.virtualMachine.context;
         final int storeOffset = 1 + OpcodeCodes.SIZE_I32;
         final int bindingSize = storeOffset + OpcodeCodes.SIZE_U16;
         while (pc <= code.length - bindingSize && code[pc] == OpcodeCodes.DUP && code[pc + 1] == OpcodeCodes.GET_FIELD
                 && code[pc + storeOffset] == OpcodeCodes.PUT_LOC) {
-            JSValue value = frame.caches.getFieldReadCache(bytecode.readU32(pc + 2)).get(context, source);
+            JSValue value = frame.caches.getFieldReadCache(ByteArrayAccess.read32(code, pc + 2)).get(context, source);
             if (value == null) {
                 break;
             }
-            frame.locals[bytecode.readU16(pc + storeOffset + 1)] = value;
+            frame.locals[ByteArrayAccess.read16(code, pc + storeOffset + 1)] = value;
             pc += bindingSize;
         }
         JSStackValue[] stack = frame.stack();
-        int sp = frame.sp - 1;
+        int limit = frame.sp;
+        int sp = limit - 1;
         stack[sp] = null;
         if (pc < code.length && code[pc] == OpcodeCodes.DROP) {
             stack[--sp] = null;
             pc++;
+            // Both source slots are now free. Reuse them for checked reads without growing the stack.
+            // Leave an uninitialized binding for GET_LOC_CHECK to throw at its own position.
+            while (sp < limit && pc <= code.length - OpcodeCodes.SIZE_U16 && code[pc] == OpcodeCodes.GET_LOC_CHECK) {
+                JSValue value = frame.locals[ByteArrayAccess.read16(code, pc + 1)];
+                if (value == VirtualMachine.UNINITIALIZED_MARKER) {
+                    break;
+                }
+                stack[sp++] = value;
+                pc += OpcodeCodes.SIZE_U16;
+            }
         }
         frame.finishOpcode(pc, sp);
     }
@@ -968,19 +979,17 @@ public final class OpcodeHandler {
     private static IdentityHashMap<JSSymbol, JSSymbol> resolvePrivateSymbolRemap(StackFrame frame,
             JSBytecodeFunction templateFunction, int pc, Opcode op, int sp) {
         IdentityHashMap<JSSymbol, JSSymbol> activeRemap = getActivePrivateSymbolRemap(frame, sp);
-        if (startsClassDefinition(frame, pc, op)) {
-            Set<JSSymbol> classPrivateSymbols = templateFunction.getClassPrivateSymbols();
-            if (classPrivateSymbols != null && !classPrivateSymbols.isEmpty()) {
-                frame.markDefiningPrivateNameClass();
-                IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = new IdentityHashMap<>();
-                if (activeRemap != null && !activeRemap.isEmpty()) {
-                    symbolRemap.putAll(activeRemap);
-                }
-                for (JSSymbol privateSymbol : classPrivateSymbols) {
-                    symbolRemap.put(privateSymbol, privateSymbol.freshClassKey());
-                }
-                return symbolRemap;
+        Set<JSSymbol> classPrivateSymbols = templateFunction.getClassPrivateSymbols();
+        if (classPrivateSymbols != null && !classPrivateSymbols.isEmpty() && startsClassDefinition(frame, pc, op)) {
+            frame.markDefiningPrivateNameClass();
+            IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = new IdentityHashMap<>();
+            if (activeRemap != null && !activeRemap.isEmpty()) {
+                symbolRemap.putAll(activeRemap);
             }
+            for (JSSymbol privateSymbol : classPrivateSymbols) {
+                symbolRemap.put(privateSymbol, privateSymbol.freshClassKey());
+            }
+            return symbolRemap;
         }
         return activeRemap;
     }

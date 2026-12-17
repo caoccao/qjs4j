@@ -635,6 +635,39 @@ public class MathObjectTest extends BaseJavetTest {
     }
 
     @Test
+    public void testUnaryComposition() {
+        assertStringWithJavet("""
+                (() => {
+                  const {sqrt, floor} = Math;
+                  const o = {f: Math.sign, g: Math.ceil};
+                  const results = [-0, 0, 2, 9, Infinity, NaN, -1].map(x => {
+                    const value = o.f(o.g(sqrt(x)));
+                    return [floor(sqrt(x)), 1 / value, 2 - 3 * floor(sqrt(x)), 5 | floor(sqrt(x))];
+                  });
+                  return results.join();
+                })()
+                """, """
+                (() => {
+                  const log = [];
+                  const o = { f: Math.ceil };
+                  function run(x) { return o.f(Math.sqrt(x)); }
+                  log.push(run(2));
+                  const input = {valueOf() { o.f = x => x + 1; return 16; }};
+                  log.push(run(input), run(16));
+                  o.f = new Proxy(Math.floor, {
+                    apply(f, self, args) { log.push(self === o, args.length); return args[0]; }
+                  });
+                  log.push(run(6.25));
+                  o.f = null;
+                  try { run(9); } catch (e) { log.push(e.name); }
+                  const left = {valueOf() { log.push('left'); return 'x'; }};
+                  log.push(left + Math.ceil(Math.sqrt(6)), Math.max(12, Math.sqrt(81)));
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testUnaryNativeDispatch() {
         JSNumber argument = JSNumber.of(9);
         JSNativeFunction sqrt = (JSNativeFunction) context.eval("Math.sqrt");
@@ -643,6 +676,7 @@ public class MathObjectTest extends BaseJavetTest {
             assertThat(sqrt.tryCallNumber(foreign, argument)).isNull();
             foreign.getGlobalObject().set("sqrt", sqrt);
             assertNumberValue(foreign.eval("sqrt(9)"), 3);
+            assertNumberValue(foreign.eval("sqrt(Math.abs(-16))"), 4);
         }
         var calls = new ArrayList<JSValue[]>();
         JSNativeFunction replacement = new JSNativeFunction(context, "sqrt", 1, (cx, receiver, args) -> {

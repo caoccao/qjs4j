@@ -480,9 +480,9 @@ enum IntrinsicFunctions {
     }),
     STRING_PROTOTYPE(properties -> {
         properties.method(Method.AT, StringPrototype::at);
-        properties.method("charAt", 1, StringPrototype::charAt);
-        properties.method("charCodeAt", 1, StringPrototype::charCodeAt);
-        properties.method("codePointAt", 1, StringPrototype::codePointAt);
+        properties.method("charAt", 1, StringPrototype.CharacterAt.CHARACTER);
+        properties.method("charCodeAt", 1, StringPrototype.CharacterAt.CODE_UNIT);
+        properties.method("codePointAt", 1, StringPrototype.CharacterAt.CODE_POINT);
         properties.method("concat", 1, StringPrototype::concat);
         properties.method("endsWith", 1, StringPrototype::endsWith);
         properties.method(Method.INCLUDES, StringPrototype::includes);

@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.builtins.date.DateConstructor;
 import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.builtins.object.FunctionPrototype;
+import com.caoccao.qjs4j.builtins.text.StringPrototype;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -100,6 +101,14 @@ public final class JSNativeFunction extends JSFunction {
         return name;
     }
 
+    /**
+     * Return the pure numeric operation only when the caller can omit native frame and realm setup. The caller must
+     * still check for interruption at each invocation.
+     */
+    public MathObject.Unary getUnaryNumberOperation(JSContext context) {
+        return callback instanceof MathObject.Unary operation && canCallDirect(context) ? operation : null;
+    }
+
     @Override
     protected boolean hasOrdinaryNamedProperties() {
         return true;
@@ -146,7 +155,7 @@ public final class JSNativeFunction extends JSFunction {
      * which supplies the argument array and sets up the caller for any setter or proxy trap.
      */
     public JSNumber tryCallArrayPush(JSContext context, JSArray array, JSValue value) {
-        return isArrayPush() && canCallDirect(context) ? append(context, array, value) : null;
+        return isArrayPush() && canCallDirect(context) ? array.tryAppendDense(context, value) : null;
     }
 
     /**
@@ -198,10 +207,16 @@ public final class JSNativeFunction extends JSFunction {
             context.getVirtualMachine().checkExecutionInterrupt();
             return context.getVirtualMachine().dateNow();
         }
-        if (convention != CallingConvention.DIRECT || context.hasPendingException()) {
-            return null;
+        if (convention == CallingConvention.DIRECT) {
+            return context.hasPendingException() ? null : tryCallCollection(context, receiver, key, value);
         }
-        return tryCallCollection(context, receiver, key, value);
+        if (convention == CallingConvention.STRING_INDEX && receiver instanceof JSString string
+                && key instanceof JSNumber index && canCallDirect(context)) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            // The cast truncates toward zero, maps NaN to zero and saturates outside the string's index range.
+            return ((StringPrototype.CharacterAt) callback).apply(string.value(), (long) index.value());
+        }
+        return null;
     }
 
     /**
@@ -209,7 +224,8 @@ public final class JSNativeFunction extends JSFunction {
      * native call, including any realm switch or constructor checks.
      */
     public JSNumber tryCallNumber(JSContext context, JSNumber argument) {
-        if (callback instanceof MathObject.Unary operation && canCallDirect(context)) {
+        MathObject.Unary operation = getUnaryNumberOperation(context);
+        if (operation != null) {
             context.getVirtualMachine().checkExecutionInterrupt();
             return operation.apply(argument.value());
         }
@@ -218,7 +234,7 @@ public final class JSNativeFunction extends JSFunction {
 
     /** Single-argument built-ins must decline any operand that might re-enter script. */
     public JSValue tryCallUnary(JSContext context, JSValue receiver, JSValue argument) {
-        if (convention == CallingConvention.NULLARY) {
+        if (convention != CallingConvention.DIRECT) {
             return tryCallDirect(context, receiver, argument, JSUndefined.INSTANCE);
         }
         if (receiver instanceof JSArray array) {
@@ -233,14 +249,6 @@ public final class JSNativeFunction extends JSFunction {
     @Override
     public JSValueType type() {
         return JSValueType.FUNCTION;
-    }
-
-    private static JSNumber append(JSContext context, JSArray array, JSValue value) {
-        if (!array.canAppendDense()) {
-            return null;
-        }
-        context.getVirtualMachine().checkExecutionInterrupt();
-        return array.appendDense(value);
     }
 
     /**
@@ -292,12 +300,19 @@ public final class JSNativeFunction extends JSFunction {
         FORWARD,
         /** Ignore all supplied arguments after their evaluation. */
         NULLARY,
+        STRING_INDEX,
         UNARY_NUMBER;
 
         /** Resolve once from the actual callback so aliases and replacements retain their own calling convention. */
         static CallingConvention forCallback(JSNativeCallback callback) {
-            if (callback instanceof MathObject.Unary) {
-                return UNARY_NUMBER;
+            // Group the operation enums behind a single type check when creating an ordinary callback.
+            if (callback instanceof Enum<?>) {
+                if (callback instanceof MathObject.Unary) {
+                    return UNARY_NUMBER;
+                }
+                if (callback instanceof StringPrototype.CharacterAt) {
+                    return STRING_INDEX;
+                }
             }
             if (callback == FunctionPrototype.CALL) {
                 return FORWARD;

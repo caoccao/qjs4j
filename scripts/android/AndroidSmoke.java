@@ -1,5 +1,6 @@
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 public final class AndroidSmoke {
@@ -7,6 +8,32 @@ public final class AndroidSmoke {
         checkByteArrayAccess();
         checkDesugaredLibrary();
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
+            StringBuilder output = new StringBuilder();
+            context.setJavaGlobal("output", output);
+            context.setJavaGlobal("Builder", StringBuilder.class);
+            context.setJavaGlobal("Integer", Integer.class);
+            check(context, "Java class and instance injection, constructors and methods", """
+                    (() => {
+                      const builder = new Builder('ART');
+                      output.append(builder.toString()).append(Integer.parseInt('42'));
+                      return typeof Java === 'undefined' && output.toString() === 'ART42';
+                    })();
+                    """);
+            if (!"ART42".equals(output.toString())) {
+                throw new AssertionError("JavaScript did not update the injected Java instance");
+            }
+            check(context, "dense writes, indexed fields and string indexing", """
+                    (() => {
+                      const rows = [];
+                      for (let i = 0; i < 16; i++) rows[i] = {value: Math.sqrt(Math.abs(-i * i))};
+                      let total = 0;
+                      for (let i = 0; i < 64; i++) total = (total + rows[i & 15].value) & 255;
+                      const {value} = rows[1];
+                      const text = 'A' + String.fromCodePoint(0x1F600);
+                      return total === 224 && text.charAt(0) === 'A' && text.charCodeAt(value) === 0xD83D
+                        && text.codePointAt(value) === 0x1F600 && text.codePointAt(3) === undefined;
+                    })();
+                    """);
             check(context, "interpreter local loads, bitwise literals and loop jumps", """
                     (function () {
                       function combine(a, b, c) { return a + b + c; }
@@ -269,6 +296,16 @@ public final class AndroidSmoke {
                       Atomics.store(data, 0, 41);
                       return Atomics.add(data, 0, 1) === 41 && Atomics.load(data, 0) === 42;
                     })();
+                    """);
+        }
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setJavaInteropEnabled(true));
+             JSContext context = runtime.createContext()) {
+            check(context, "Java.type class lookup and overloaded method calls", """
+                    const ArrayList = Java.type('java.util.ArrayList');
+                    const list = new ArrayList();
+                    list.add('second');
+                    list.add(0, 'first');
+                    list.size() === 2 && list.get(0) === 'first' && list.get(1) === 'second';
                     """);
         }
         System.out.println("Android ART smoke OK");

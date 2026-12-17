@@ -318,6 +318,65 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     }
 
     @Test
+    public void testNestedNumericCallRejectsInternalReceiver() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitPushConstant(context.eval("Math.floor"));
+        emitter.emitIntOperand(Opcode.CATCH, 0);
+        emitter.emitPushConstant(context.eval("Math.sqrt"));
+        emitOpcodes(emitter, Opcode.UNDEFINED, Opcode.PUSH_1);
+        emitter.emitIntOperand(Opcode.CALL, 1);
+        int outer = emitter.currentOffset();
+        emitter.emitIntOperand(Opcode.CALL, 1);
+        emitter.emitOpcode(Opcode.RETURN);
+        assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSTerminationException.class)
+                .hasMessageStartingWith("Internal engine error at pc=" + outer + " in test: ");
+    }
+
+    @Test
+    public void testNestedNumericCalls() {
+        VirtualMachine vm = context.getVirtualMachine();
+        JSBytecodeFunction read = (JSBytecodeFunction) context
+                .eval("(function (o, n) { return 1 + o.outer(o.inner(n)); })");
+        JSValue[] args = {context.eval("({outer: Math.floor, inner: Math.sqrt})"), JSNumber.of(15)};
+        assertNumberValue(vm.execute(read, JSUndefined.INSTANCE, args), 4);
+        int entry = 1 + read.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+        int saved = vm.interruptCounter;
+        try {
+            // Warm field caches leave only the two call instructions to charge after frame entry.
+            vm.interruptCounter = entry + 2;
+            assertNumberValue(vm.execute(read, JSUndefined.INSTANCE, args), 4);
+            assertThat(vm.interruptCounter).isEqualTo(VirtualMachine.INTERRUPT_CHECK_INTERVAL);
+            assertThat(vm.valueStack.getStackTop()).isZero();
+            for (int i = 1; i < 6; i++) {
+                assertThat(vm.valueStack.stack[i]).isNull();
+            }
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testNumericCallBoundaries() {
+        JSValue sqrt = context.eval("Math.sqrt");
+        for (Opcode call : new Opcode[]{Opcode.CALL1, Opcode.CALL, Opcode.CALL_METHOD, Opcode.TAIL_CALL,
+                Opcode.TAIL_CALL_METHOD}) {
+            BytecodeEmitter emitter = new BytecodeEmitter();
+            emitter.emitPushConstant(JSNumber.of(10));
+            emitter.emitPushConstant(sqrt);
+            emitter.emitOpcode(Opcode.UNDEFINED);
+            emitter.emitPushConstant(JSNumber.of(9));
+            if (call == Opcode.CALL1) {
+                emitter.emitOpcode(call);
+            } else {
+                emitter.emitIntOperand(call, 1);
+            }
+            emitOpcodes(emitter, Opcode.SUB, Opcode.RETURN);
+            boolean tail = call == Opcode.TAIL_CALL || call == Opcode.TAIL_CALL_METHOD;
+            assertNumberValue(execute(emitter, 0), tail ? 3 : 7);
+        }
+    }
+
+    @Test
     public void testNumericCallClearsAliasedReceiverAndArgument() {
         JSBytecodeFunction read = (JSBytecodeFunction) context.eval("(function (o) { return o.read(9); })");
         JSValue source = context.eval("({ read: Math.sqrt })");
