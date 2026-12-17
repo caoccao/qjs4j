@@ -100,6 +100,14 @@ public final class JSNativeFunction extends JSFunction {
         return name;
     }
 
+    /**
+     * Return the pure numeric operation only when the caller can omit native frame and realm setup. The caller must
+     * still check for interruption at each invocation.
+     */
+    public MathObject.Unary getUnaryNumberOperation(JSContext context) {
+        return callback instanceof MathObject.Unary operation && canCallDirect(context) ? operation : null;
+    }
+
     @Override
     protected boolean hasOrdinaryNamedProperties() {
         return true;
@@ -209,7 +217,8 @@ public final class JSNativeFunction extends JSFunction {
      * native call, including any realm switch or constructor checks.
      */
     public JSNumber tryCallNumber(JSContext context, JSNumber argument) {
-        if (callback instanceof MathObject.Unary operation && canCallDirect(context)) {
+        MathObject.Unary operation = getUnaryNumberOperation(context);
+        if (operation != null) {
             context.getVirtualMachine().checkExecutionInterrupt();
             return operation.apply(argument.value());
         }
