@@ -19,7 +19,9 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
+import com.caoccao.qjs4j.builtins.date.DateConstructor;
 import com.caoccao.qjs4j.builtins.number.MathObject;
+import com.caoccao.qjs4j.builtins.object.FunctionPrototype;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -31,6 +33,7 @@ public final class JSNativeFunction extends JSFunction {
     private final JSNativeCallback callback;
     /** Whether the functions this one calls report its caller as theirs; see {@link #isCallerTransparent()}. */
     private boolean callerTransparent;
+    private final CallingConvention convention;
     private final boolean isConstructor;
     private final int length;
     private final String name;
@@ -51,6 +54,7 @@ public final class JSNativeFunction extends JSFunction {
         this.name = name;
         this.length = length;
         this.callback = callback;
+        convention = CallingConvention.forCallback(callback);
         this.isConstructor = isConstructor;
         this.requiresNew = requiresNew;
 
@@ -75,6 +79,15 @@ public final class JSNativeFunction extends JSFunction {
             return context.throwTypeError(errorMessage);
         }
         return callInRealm(context, getRealmContext(), callback, thisArg, args);
+    }
+
+    private boolean canCallDirect(JSContext context) {
+        return getRealmContext() == context && !requiresNew && getConstructorType() == null
+                && !context.hasPendingException();
+    }
+
+    public CallingConvention getCallingConvention() {
+        return convention;
     }
 
     @Override
@@ -133,12 +146,7 @@ public final class JSNativeFunction extends JSFunction {
      * which supplies the argument array and sets up the caller for any setter or proxy trap.
      */
     public JSNumber tryCallArrayPush(JSContext context, JSArray array, JSValue value) {
-        if (!isArrayPush() || getRealmContext() != context || requiresNew || getConstructorType() != null
-                || context.hasPendingException() || !array.canAppendDense()) {
-            return null;
-        }
-        context.getVirtualMachine().checkExecutionInterrupt();
-        return array.appendDense(value);
+        return isArrayPush() && canCallDirect(context) ? append(context, array, value) : null;
     }
 
     /**
@@ -179,21 +187,60 @@ public final class JSNativeFunction extends JSFunction {
     }
 
     /**
+     * Invoke a built-in using its calling convention. A null result requests the normal native call, with all operands
+     * intact. The caller has evaluated every argument, including any the built-in ignores.
+     */
+    public JSValue tryCallDirect(JSContext context, JSValue receiver, JSValue key, JSValue value) {
+        if (convention == CallingConvention.NULLARY) {
+            if (!canCallDirect(context)) {
+                return null;
+            }
+            context.getVirtualMachine().checkExecutionInterrupt();
+            return context.getVirtualMachine().dateNow();
+        }
+        if (convention != CallingConvention.DIRECT || context.hasPendingException()) {
+            return null;
+        }
+        return tryCallCollection(context, receiver, key, value);
+    }
+
+    /**
      * Call a pure unary Math built-in with an already numeric argument. Return null if the caller must perform a full
      * native call, including any realm switch or constructor checks.
      */
     public JSNumber tryCallNumber(JSContext context, JSNumber argument) {
-        if (callback instanceof MathObject.Unary operation && getRealmContext() == context && !requiresNew
-                && getConstructorType() == null) {
+        if (callback instanceof MathObject.Unary operation && canCallDirect(context)) {
             context.getVirtualMachine().checkExecutionInterrupt();
             return operation.apply(argument.value());
         }
         return null;
     }
 
+    /** Single-argument built-ins must decline any operand that might re-enter script. */
+    public JSValue tryCallUnary(JSContext context, JSValue receiver, JSValue argument) {
+        if (convention == CallingConvention.NULLARY) {
+            return tryCallDirect(context, receiver, argument, JSUndefined.INSTANCE);
+        }
+        if (receiver instanceof JSArray array) {
+            return tryCallArrayPush(context, array, argument);
+        }
+        if (context.hasPendingException()) {
+            return null;
+        }
+        return tryCallCollection(context, receiver, argument, JSUndefined.INSTANCE);
+    }
+
     @Override
     public JSValueType type() {
         return JSValueType.FUNCTION;
+    }
+
+    private static JSNumber append(JSContext context, JSArray array, JSValue value) {
+        if (!array.canAppendDense()) {
+            return null;
+        }
+        context.getVirtualMachine().checkExecutionInterrupt();
+        return array.appendDense(value);
     }
 
     /**
@@ -236,5 +283,33 @@ public final class JSNativeFunction extends JSFunction {
             return callInOtherRealm(context, callbackContext, callback, thisArg, args);
         }
         return callback.call(callbackContext, thisArg, args);
+    }
+
+    /** Argument layout for calls from the interpreter. Ordinary callbacks own their argument arrays. */
+    public enum CallingConvention {
+        CALLBACK,
+        DIRECT,
+        FORWARD,
+        /** Ignore all supplied arguments after their evaluation. */
+        NULLARY,
+        UNARY_NUMBER;
+
+        /** Resolve once from the actual callback so aliases and replacements retain their own calling convention. */
+        static CallingConvention forCallback(JSNativeCallback callback) {
+            if (callback instanceof MathObject.Unary) {
+                return UNARY_NUMBER;
+            }
+            if (callback == FunctionPrototype.CALL) {
+                return FORWARD;
+            }
+            if (callback == DateConstructor.NOW) {
+                return NULLARY;
+            }
+            if (callback == ArrayPrototype.PUSH || callback == MapPrototype.GET || callback == MapPrototype.HAS
+                    || callback == MapPrototype.SET || callback == SetPrototype.ADD || callback == SetPrototype.HAS) {
+                return DIRECT;
+            }
+            return CALLBACK;
+        }
     }
 }

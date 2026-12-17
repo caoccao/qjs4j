@@ -106,6 +106,16 @@ final class ClassPropertyOpcodes {
         frame.finishWithResult(op, sp, objectValue);
     }
 
+    // Stack: object privateSymbol -> value.
+    static void handleGetPrivateField(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        JSValue name = (JSValue) stack[--sp];
+        JSValue receiver = (JSValue) stack[--sp];
+        frame.finishWithResult(op, sp,
+                accessPrivateField(frame.virtualMachine, receiver, name, JSUndefined.INSTANCE, false));
+    }
+
     static void handleGetSuper(Opcode op, StackFrame frame) {
         int sp = frame.sp;
         JSStackValue[] stack = frame.stack();
@@ -121,15 +131,26 @@ final class ClassPropertyOpcodes {
         frame.advance(op);
     }
 
-    // Stack: object [value] privateSymbol -> value.
-    static void handlePrivateField(Opcode op, StackFrame frame) {
-        boolean write = op == Opcode.PUT_PRIVATE_FIELD;
+    // Stack: receiver base key -> value.
+    static void handleGetSuperValue(Opcode op, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
-        JSValue name = (JSValue) stack[--sp];
-        JSValue value = write ? (JSValue) stack[--sp] : JSUndefined.INSTANCE;
+        JSValue result = JSUndefined.INSTANCE;
+        JSValue keyValue = (JSValue) stack[--sp];
+        JSValue base = (JSValue) stack[--sp];
         JSValue receiver = (JSValue) stack[--sp];
-        frame.finishWithResult(op, sp, accessPrivateField(frame.virtualMachine, receiver, name, value, write));
+        VirtualMachine vm = frame.virtualMachine;
+        if (base instanceof JSObject object) {
+            JSPropertyKey key = JSPropertyKey.fromValue(vm.context, keyValue);
+            // A getter receives the original receiver, including a primitive.
+            result = object.getWithReceiver(key, receiver);
+            if (frame.capturePendingException()) {
+                result = JSUndefined.INSTANCE;
+            }
+        } else {
+            frame.raiseTypeError("super object expected");
+        }
+        frame.finishWithResult(op, sp, result);
     }
 
     static void handlePrivateIn(Opcode op, StackFrame frame) {
@@ -158,27 +179,28 @@ final class ClassPropertyOpcodes {
         frame.pc = pc + op.getSize();
     }
 
-    // Stack: receiver base key [assigned] -> value.
-    static void handleSuperValue(Opcode op, StackFrame frame) {
-        boolean write = op == Opcode.PUT_SUPER_VALUE;
+    // Stack: object value privateSymbol -> value.
+    static void handlePutPrivateField(Opcode op, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
-        JSValue result = write ? (JSValue) stack[--sp] : JSUndefined.INSTANCE;
+        JSValue name = (JSValue) stack[--sp];
+        JSValue value = (JSValue) stack[--sp];
+        JSValue receiver = (JSValue) stack[--sp];
+        frame.finishWithResult(op, sp, accessPrivateField(frame.virtualMachine, receiver, name, value, true));
+    }
+
+    // Stack: receiver base key assigned -> assigned.
+    static void handlePutSuperValue(Opcode op, StackFrame frame) {
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        JSValue result = (JSValue) stack[--sp];
         JSValue keyValue = (JSValue) stack[--sp];
         JSValue base = (JSValue) stack[--sp];
         JSValue receiver = (JSValue) stack[--sp];
         VirtualMachine vm = frame.virtualMachine;
         if (base instanceof JSObject object) {
             JSPropertyKey key = JSPropertyKey.fromValue(vm.context, keyValue);
-            if (write) {
-                putSuper(vm, object, key, receiver, result);
-            } else {
-                // A getter receives the original receiver, including a primitive.
-                result = object.getWithReceiver(key, receiver);
-                if (frame.capturePendingException()) {
-                    result = JSUndefined.INSTANCE;
-                }
-            }
+            putSuper(vm, object, key, receiver, result);
         } else {
             frame.raiseTypeError("super object expected");
         }

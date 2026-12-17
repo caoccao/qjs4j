@@ -126,6 +126,14 @@ final class IteratorOpcodes {
         frame.finishStackOpcode(op);
     }
 
+    static void handleForAwaitOfStart(Opcode op, StackFrame frame) {
+        int nextPc = frame.pc + 1;
+        VirtualMachine vm = frame.virtualMachine;
+        frame.beginStackOpcode();
+        startForOf(frame, vm.valueStack.pop(), true);
+        frame.finishStackOpcode(nextPc);
+    }
+
     static void handleForInNext(Opcode op, StackFrame frame) {
         CallStack operandStack = frame.beginStackOpcode();
         JSStackValue stackValue = operandStack.popStackValue();
@@ -198,10 +206,10 @@ final class IteratorOpcodes {
     }
 
     static void handleForOfStart(Opcode op, StackFrame frame) {
-        int nextPc = frame.pc + op.getSize();
+        int nextPc = frame.pc + 1;
         VirtualMachine vm = frame.virtualMachine;
         frame.beginStackOpcode();
-        startForOf(frame, vm.valueStack.pop(), op == Opcode.FOR_AWAIT_OF_START);
+        startForOf(frame, vm.valueStack.pop(), false);
         frame.finishStackOpcode(nextPc);
     }
 

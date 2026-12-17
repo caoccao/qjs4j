@@ -317,18 +317,35 @@ final class PropertyOpcodes {
         int pc = frame.pc;
         int atomIndex = frame.operandI32();
         String fieldName = frame.bytecode.getAtom(atomIndex);
-        // GET_FIELD2 retains the receiver below the property value.
-        JSValue objectValue = op == Opcode.GET_FIELD2 ? frame.peek(0) : frame.pop();
+        JSValue objectValue = frame.pop();
         if (objectValue instanceof JSString string && "length".equals(fieldName)) {
             JSNumber stringLength = getStringLength(string);
             frame.push(stringLength);
-            frame.pc = pc + op.getSize();
+            frame.pc = pc + OpcodeCodes.SIZE_I32;
             return;
         }
 
         frame.push(
                 getNamedProperty(frame, objectValue, frame.caches.getPropertyKey(atomIndex), fieldName, objectValue));
-        frame.pc = pc + op.getSize();
+        frame.pc = pc + OpcodeCodes.SIZE_I32;
+    }
+
+    static void handleGetField2(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int atomIndex = frame.operandI32();
+        String fieldName = frame.bytecode.getAtom(atomIndex);
+        // GET_FIELD2 retains the receiver below the property value.
+        JSValue objectValue = frame.peek(0);
+        if (objectValue instanceof JSString string && "length".equals(fieldName)) {
+            JSNumber stringLength = getStringLength(string);
+            frame.push(stringLength);
+            frame.pc = pc + OpcodeCodes.SIZE_I32;
+            return;
+        }
+
+        frame.push(
+                getNamedProperty(frame, objectValue, frame.caches.getPropertyKey(atomIndex), fieldName, objectValue));
+        frame.pc = pc + OpcodeCodes.SIZE_I32;
     }
 
     static void handleGetLength(Opcode op, StackFrame frame) {

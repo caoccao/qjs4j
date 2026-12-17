@@ -163,23 +163,6 @@ final class BindingOpcodes {
         }
     }
 
-    /**
-     * {@code GET_ARG0}..{@code GET_ARG3} and {@code GET_ARG}, with the index and instruction size of each form fixed.
-     */
-    static void getArgument(StackFrame frame, int argumentIndex, int instructionSize) {
-        frame.push(frame.virtualMachine.getArgumentValue(argumentIndex));
-        frame.pc += instructionSize;
-    }
-
-    /**
-     * {@code GET_LOC0}..{@code GET_LOC3}: push a local whose index the opcode itself encodes. Each compact form has its
-     * own handler, so none decodes an operand width at run time. Stack: -> value
-     */
-    static void getLocal(StackFrame frame, int localIndex) {
-        frame.push(frame.locals[localIndex]);
-        frame.pc++;
-    }
-
     static void handleCloseLoc(Opcode op, StackFrame frame) {
         int pc = frame.pc;
         int localIndex = frame.operandU16();
@@ -217,13 +200,54 @@ final class BindingOpcodes {
     }
 
     static void handleGetArg(Opcode op, StackFrame frame) {
-        getArgument(frame, frame.operandU16(), 3);
+        frame.push(frame.virtualMachine.getArgumentValue(frame.operandU16()));
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handleGetArg0(Opcode op, StackFrame frame) {
+        frame.push(frame.virtualMachine.getArgumentValue(0));
+        frame.pc++;
+    }
+
+    static void handleGetArg1(Opcode op, StackFrame frame) {
+        frame.push(frame.virtualMachine.getArgumentValue(1));
+        frame.pc++;
+    }
+
+    static void handleGetArg2(Opcode op, StackFrame frame) {
+        frame.push(frame.virtualMachine.getArgumentValue(2));
+        frame.pc++;
+    }
+
+    static void handleGetArg3(Opcode op, StackFrame frame) {
+        frame.push(frame.virtualMachine.getArgumentValue(3));
+        frame.pc++;
     }
 
     /** {@code GET_LOC} with a 16-bit index. Stack: -> value */
     static void handleGetLoc(Opcode op, StackFrame frame) {
         frame.push(frame.locals[frame.operandU16()]);
-        frame.pc += 3;
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handleGetLoc0(Opcode op, StackFrame frame) {
+        frame.push(frame.locals[0]);
+        frame.pc++;
+    }
+
+    static void handleGetLoc1(Opcode op, StackFrame frame) {
+        frame.push(frame.locals[1]);
+        frame.pc++;
+    }
+
+    static void handleGetLoc2(Opcode op, StackFrame frame) {
+        frame.push(frame.locals[2]);
+        frame.pc++;
+    }
+
+    static void handleGetLoc3(Opcode op, StackFrame frame) {
+        frame.push(frame.locals[3]);
+        frame.pc++;
     }
 
     /** {@code GET_LOC8} with an 8-bit index. Stack: -> value */
@@ -240,7 +264,18 @@ final class BindingOpcodes {
                     .throwVariableUninitializedReferenceError(VirtualMachine.localVariableName(frame, localIndex));
         }
         frame.push(localValue);
-        frame.advance(op);
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handleGetLocCheckThis(Opcode op, StackFrame frame) {
+        int localIndex = frame.operandU16();
+        JSValue localValue = frame.getLocals()[localIndex];
+        if (frame.virtualMachine.isUninitialized(localValue)) {
+            frame.virtualMachine
+                    .throwVariableUninitializedReferenceError(VirtualMachine.localVariableName(frame, localIndex));
+        }
+        frame.push(localValue);
+        frame.pc += OpcodeCodes.SIZE_U16;
     }
 
     /** Stack: receiver property -> receiver property value. A getter can run, so the value is pushed after it. */
@@ -252,27 +287,34 @@ final class BindingOpcodes {
     }
 
     static void handleGetVar(Opcode op, StackFrame frame) {
-        handleGetVar(op, frame, false);
-    }
-
-    /**
-     * Stack: ... -> ..., value. Both opcodes resolve the same binding kinds; GET_VAR_UNDEF permits an absent name for
-     * typeof, but still rejects an uninitialized lexical binding.
-     */
-    private static void handleGetVar(Opcode op, StackFrame frame, boolean allowMissing) {
-        // The operand is always an atom; closure variables have their own opcodes (GET_VAR_REF*).
-        int atomIndex = frame.operandI32();
-        Bytecode bytecode = frame.bytecode;
-        JSValue value = readVariable(frame, bytecode.getAtom(atomIndex), frame.caches.getPropertyKey(atomIndex),
-                allowMissing);
-        frame.push(value);
-        frame.advance(op);
+        int index = frame.operandI32();
+        frame.push(readVariable(frame, frame.bytecode.getAtom(index), frame.caches.getPropertyKey(index), false));
+        frame.pc += OpcodeCodes.SIZE_I32;
     }
 
     static void handleGetVarRef(Opcode op, StackFrame frame) {
-        int varRefIndex = frame.indexOperand(op, Opcode.GET_VAR_REF0);
-        frame.push(readVarRefValue(frame, varRefIndex));
-        frame.advance(op);
+        frame.push(readVarRefValue(frame, frame.operandU16()));
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handleGetVarRef0(Opcode op, StackFrame frame) {
+        frame.push(readVarRefValue(frame, 0));
+        frame.pc++;
+    }
+
+    static void handleGetVarRef1(Opcode op, StackFrame frame) {
+        frame.push(readVarRefValue(frame, 1));
+        frame.pc++;
+    }
+
+    static void handleGetVarRef2(Opcode op, StackFrame frame) {
+        frame.push(readVarRefValue(frame, 2));
+        frame.pc++;
+    }
+
+    static void handleGetVarRef3(Opcode op, StackFrame frame) {
+        frame.push(readVarRefValue(frame, 3));
+        frame.pc++;
     }
 
     static void handleGetVarRefCheck(Opcode op, StackFrame frame) {
@@ -287,18 +329,32 @@ final class BindingOpcodes {
     }
 
     static void handleGetVarUndef(Opcode op, StackFrame frame) {
-        handleGetVar(op, frame, true);
+        // typeof permits an absent name but still rejects an uninitialized lexical binding.
+        int index = frame.operandI32();
+        frame.push(readVariable(frame, frame.bytecode.getAtom(index), frame.caches.getPropertyKey(index), true));
+        frame.pc += OpcodeCodes.SIZE_I32;
     }
 
-    static void handleMakeScopedRef(Opcode op, StackFrame frame) {
+    static void handleMakeArgRef(Opcode op, StackFrame frame) {
         int pc = frame.pc;
         int atomIndex = frame.operandI32();
         int refIndex = frame.bytecode.readU16(pc + 5);
         String atomName = frame.bytecode.getAtom(atomIndex);
-        JSObject referenceObject = frame.virtualMachine.createReferenceObject(op, refIndex, atomName);
+        JSObject referenceObject = frame.virtualMachine.createReferenceObject(Opcode.MAKE_ARG_REF, refIndex, atomName);
         frame.push(referenceObject);
         frame.push(new JSString(atomName));
-        frame.pc = pc + op.getSize();
+        frame.pc = pc + 7;
+    }
+
+    static void handleMakeLocRef(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int atomIndex = frame.operandI32();
+        int refIndex = frame.bytecode.readU16(pc + 5);
+        String atomName = frame.bytecode.getAtom(atomIndex);
+        JSObject referenceObject = frame.virtualMachine.createReferenceObject(Opcode.MAKE_LOC_REF, refIndex, atomName);
+        frame.push(referenceObject);
+        frame.push(new JSString(atomName));
+        frame.pc = pc + 7;
     }
 
     static void handleMakeVarRef(Opcode op, StackFrame frame) {
@@ -334,17 +390,67 @@ final class BindingOpcodes {
         frame.pc = pc + op.getSize();
     }
 
+    static void handleMakeVarRefRef(Opcode op, StackFrame frame) {
+        int pc = frame.pc;
+        int atomIndex = frame.operandI32();
+        int refIndex = frame.bytecode.readU16(pc + 5);
+        String atomName = frame.bytecode.getAtom(atomIndex);
+        JSObject referenceObject = frame.virtualMachine.createReferenceObject(Opcode.MAKE_VAR_REF_REF, refIndex,
+                atomName);
+        frame.push(referenceObject);
+        frame.push(new JSString(atomName));
+        frame.pc = pc + 7;
+    }
+
     static void handlePutArg(Opcode op, StackFrame frame) {
-        int argumentIndex = frame.indexOperand(op, Opcode.PUT_ARG0);
-        JSValue argumentValue = frame.pop();
-        frame.virtualMachine.setArgumentValue(argumentIndex, argumentValue);
-        frame.advance(op);
+        frame.virtualMachine.setArgumentValue(frame.operandU16(), frame.pop());
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handlePutArg0(Opcode op, StackFrame frame) {
+        frame.virtualMachine.setArgumentValue(0, frame.pop());
+        frame.pc++;
+    }
+
+    static void handlePutArg1(Opcode op, StackFrame frame) {
+        frame.virtualMachine.setArgumentValue(1, frame.pop());
+        frame.pc++;
+    }
+
+    static void handlePutArg2(Opcode op, StackFrame frame) {
+        frame.virtualMachine.setArgumentValue(2, frame.pop());
+        frame.pc++;
+    }
+
+    static void handlePutArg3(Opcode op, StackFrame frame) {
+        frame.virtualMachine.setArgumentValue(3, frame.pop());
+        frame.pc++;
     }
 
     /** {@code PUT_LOC} with a 16-bit index. Stack: value -> */
     static void handlePutLoc(Opcode op, StackFrame frame) {
         frame.locals[frame.operandU16()] = frame.pop();
-        frame.pc += 3;
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handlePutLoc0(Opcode op, StackFrame frame) {
+        frame.locals[0] = frame.pop();
+        frame.pc++;
+    }
+
+    static void handlePutLoc1(Opcode op, StackFrame frame) {
+        frame.locals[1] = frame.pop();
+        frame.pc++;
+    }
+
+    static void handlePutLoc2(Opcode op, StackFrame frame) {
+        frame.locals[2] = frame.pop();
+        frame.pc++;
+    }
+
+    static void handlePutLoc3(Opcode op, StackFrame frame) {
+        frame.locals[3] = frame.pop();
+        frame.pc++;
     }
 
     /** {@code PUT_LOC8} with an 8-bit index. Stack: value -> */
@@ -551,10 +657,28 @@ final class BindingOpcodes {
     }
 
     static void handlePutVarRef(Opcode op, StackFrame frame) {
-        int varRefIndex = frame.indexOperand(op, Opcode.PUT_VAR_REF0);
-        JSValue value = frame.pop();
-        writeVarRefValue(frame, varRefIndex, value);
-        frame.advance(op);
+        writeVarRefValue(frame, frame.operandU16(), frame.pop());
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handlePutVarRef0(Opcode op, StackFrame frame) {
+        writeVarRefValue(frame, 0, frame.pop());
+        frame.pc++;
+    }
+
+    static void handlePutVarRef1(Opcode op, StackFrame frame) {
+        writeVarRefValue(frame, 1, frame.pop());
+        frame.pc++;
+    }
+
+    static void handlePutVarRef2(Opcode op, StackFrame frame) {
+        writeVarRefValue(frame, 2, frame.pop());
+        frame.pc++;
+    }
+
+    static void handlePutVarRef3(Opcode op, StackFrame frame) {
+        writeVarRefValue(frame, 3, frame.pop());
+        frame.pc++;
     }
 
     static void handlePutVarRefCheck(Opcode op, StackFrame frame) {
@@ -581,15 +705,54 @@ final class BindingOpcodes {
     }
 
     static void handleSetArg(Opcode op, StackFrame frame) {
-        int argumentIndex = frame.indexOperand(op, Opcode.SET_ARG0);
-        frame.virtualMachine.setArgumentValue(argumentIndex, frame.peek(0));
-        frame.advance(op);
+        frame.virtualMachine.setArgumentValue(frame.operandU16(), frame.peek(0));
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handleSetArg0(Opcode op, StackFrame frame) {
+        frame.virtualMachine.setArgumentValue(0, frame.peek(0));
+        frame.pc++;
+    }
+
+    static void handleSetArg1(Opcode op, StackFrame frame) {
+        frame.virtualMachine.setArgumentValue(1, frame.peek(0));
+        frame.pc++;
+    }
+
+    static void handleSetArg2(Opcode op, StackFrame frame) {
+        frame.virtualMachine.setArgumentValue(2, frame.peek(0));
+        frame.pc++;
+    }
+
+    static void handleSetArg3(Opcode op, StackFrame frame) {
+        frame.virtualMachine.setArgumentValue(3, frame.peek(0));
+        frame.pc++;
     }
 
     /** {@code SET_LOC} with a 16-bit index. Stack: value -> value */
     static void handleSetLoc(Opcode op, StackFrame frame) {
         frame.locals[frame.operandU16()] = frame.peek(0);
-        frame.pc += 3;
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handleSetLoc0(Opcode op, StackFrame frame) {
+        frame.locals[0] = frame.peek(0);
+        frame.pc++;
+    }
+
+    static void handleSetLoc1(Opcode op, StackFrame frame) {
+        frame.locals[1] = frame.peek(0);
+        frame.pc++;
+    }
+
+    static void handleSetLoc2(Opcode op, StackFrame frame) {
+        frame.locals[2] = frame.peek(0);
+        frame.pc++;
+    }
+
+    static void handleSetLoc3(Opcode op, StackFrame frame) {
+        frame.locals[3] = frame.peek(0);
+        frame.pc++;
     }
 
     /** {@code SET_LOC8} with an 8-bit index. Stack: value -> value */
@@ -613,9 +776,28 @@ final class BindingOpcodes {
     }
 
     static void handleSetVarRef(Opcode op, StackFrame frame) {
-        int varRefIndex = frame.indexOperand(op, Opcode.SET_VAR_REF0);
-        frame.setVarRef(varRefIndex, frame.peek(0));
-        frame.advance(op);
+        frame.setVarRef(frame.operandU16(), frame.peek(0));
+        frame.pc += OpcodeCodes.SIZE_U16;
+    }
+
+    static void handleSetVarRef0(Opcode op, StackFrame frame) {
+        frame.setVarRef(0, frame.peek(0));
+        frame.pc++;
+    }
+
+    static void handleSetVarRef1(Opcode op, StackFrame frame) {
+        frame.setVarRef(1, frame.peek(0));
+        frame.pc++;
+    }
+
+    static void handleSetVarRef2(Opcode op, StackFrame frame) {
+        frame.setVarRef(2, frame.peek(0));
+        frame.pc++;
+    }
+
+    static void handleSetVarRef3(Opcode op, StackFrame frame) {
+        frame.setVarRef(3, frame.peek(0));
+        frame.pc++;
     }
 
     /**
@@ -654,12 +836,6 @@ final class BindingOpcodes {
             scope = frame.getLexicalParentScope();
             frame = frame.getLexicalParentFrame();
         }
-    }
-
-    /** {@code PUT_LOC0}..{@code PUT_LOC3}. Stack: value -> */
-    static void putLocal(StackFrame frame, int localIndex) {
-        frame.locals[localIndex] = frame.pop();
-        frame.pc++;
     }
 
     private static JSValue readNamedBindingValue(StackFrame frame, String variableName, JSValue value) {
@@ -798,12 +974,6 @@ final class BindingOpcodes {
         JSFunction function = frame != null ? frame.getFunction() : null;
         JSEvalEnvironment environment = function != null ? function.getEvalEnvironment() : null;
         return environment == null ? null : frame.virtualMachine.context.resolveEvalOverlayBinding(name, environment);
-    }
-
-    /** {@code SET_LOC0}..{@code SET_LOC3}. Stack: value -> value */
-    static void setLocal(StackFrame frame, int localIndex) {
-        frame.locals[localIndex] = frame.peek(0);
-        frame.pc++;
     }
 
     private static boolean shouldScanClosureVarRefsForGetVar(StackFrame frame) {

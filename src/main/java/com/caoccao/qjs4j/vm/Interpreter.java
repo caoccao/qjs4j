@@ -126,10 +126,12 @@ final class Interpreter {
         return cache.put(object, value) || cache.recordPut(context, object, value);
     }
 
-    /** Call a bytecode function from this activation, with the operand stack and program counter in the frame. */
-    private JSValue callDirect(StackFrame frame, JSBytecodeFunction function, int argumentCount, int sp, int pc) {
+    /** Publish the caller state before a call, reusing the callee position the dispatch loop already computed. */
+    private JSValue callDirect(StackFrame frame, JSBytecodeFunction function, int argumentCount, int calleeSlot, int sp,
+            int pc) {
         savePosition(frame, sp, pc);
-        return CallOpcodes.callBytecode(frame, function, argumentCount);
+        return CallOpcodes.callBytecode(frame, function, (JSValue) valueStack.stack[calleeSlot + 1], argumentCount,
+                calleeSlot);
     }
 
     private void captureHandlerException(StackFrame frame, RuntimeException e) {
@@ -587,7 +589,7 @@ final class Interpreter {
                             int calleeSlot = sp - argumentCount - 2;
                             if (stack[calleeSlot] instanceof JSBytecodeFunction function
                                     && function.isDirectlyCallable(context)) {
-                                JSValue result = callDirect(frame, function, argumentCount, sp, pc);
+                                JSValue result = callDirect(frame, function, argumentCount, calleeSlot, sp, pc);
                                 // The callee can have replaced the backing array.
                                 stack = valueStack.stack;
                                 stack[calleeSlot] = result;
@@ -699,8 +701,10 @@ final class Interpreter {
                 frame.opcodeRequestedReturn = false;
                 try {
                     // A call, the commonest opcode a handler runs, without the indirect dispatch.
-                    if (op == Opcode.CALL || op == Opcode.CALL_METHOD) {
+                    if (op == Opcode.CALL) {
                         CallOpcodes.handleCall(op, frame);
+                    } else if (op == Opcode.CALL_METHOD) {
+                        CallOpcodes.handleCallMethod(op, frame);
                     } else {
                         op.getHandler().call(op, frame);
                     }
@@ -1355,9 +1359,14 @@ final class Interpreter {
         if (left == null || right == null) {
             return null;
         }
-        JSNumber result = division
-                ? NumericOpcodes.divideOrRemainder(opcode == OpcodeCodes.DIV ? Opcode.DIV : Opcode.MOD, left, right)
-                : binaryNumber(opcode, left.value(), right.value());
+        JSNumber result;
+        if (division) {
+            result = opcode == OpcodeCodes.DIV
+                    ? JSNumber.of(left.value() / right.value())
+                    : NumericOpcodes.remainder(left.value(), right.value());
+        } else {
+            result = binaryNumber(opcode, left.value(), right.value());
+        }
         if (result != null) {
             vm.lastConstructorThisArg = function.getCallReceiver(vm.context, receiver);
             vm.interruptCounter -= charge;

@@ -74,6 +74,20 @@ public final class AndroidSmoke {
                       return counters[0].value === 100 && counters[1].value === 150;
                     })();
                     """);
+            check(context, "Date.now aliases, argument evaluation and method replacement", """
+                    (() => {
+                      const now = Date.now;
+                      const clock = {now};
+                      function read() { return clock.now(); }
+                      let calls = 0;
+                      const first = read();
+                      const second = now(++calls);
+                      const third = now.call(null, ++calls);
+                      clock.now = () => 42;
+                      return [first, second, third].every(t => Number.isInteger(t) && t > 0)
+                        && calls === 2 && read() === 42;
+                    })();
+                    """);
             check(context, "fixed decimal rounding", """
                     (2.675).toFixed(2) === '2.67' && (0.125).toFixed(2) === '0.13'
                       && (1e-22).toFixed(22) === '0.0000000000000000000001';

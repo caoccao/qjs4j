@@ -20,83 +20,94 @@ import com.caoccao.qjs4j.builtins.number.BigIntConstructor;
 import com.caoccao.qjs4j.builtins.object.SymbolConstructor;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.collection.JSKeyedCollection;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.*;
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 /** Function, constructor and direct eval calls, including tail-call frame replacement. */
 final class CallOpcodes {
     private CallOpcodes() {
     }
 
-    private static void call(StackFrame frame, int argCount, boolean directEvalSyntax) {
-        VirtualMachine virtualMachine = frame.virtualMachine;
-        JSStackValue[] stack = frame.stack();
-        int sp = frame.sp;
-
-        // A direct eval has no receiver slot. In both layouts the result replaces the callee.
-        int firstArgument = sp - argCount;
-        int calleeIndex = firstArgument - (directEvalSyntax ? 1 : 2);
-        JSValue callee = (JSValue) stack[calleeIndex];
-        JSValue receiver = directEvalSyntax ? JSUndefined.INSTANCE : (JSValue) stack[calleeIndex + 1];
-        if (!directEvalSyntax && virtualMachine.context.isFunctionCallIntrinsic(callee)
-                && receiver instanceof JSBytecodeFunction target && target.isDirectlyCallable(virtualMachine.context)) {
-            callIntrinsic(frame, target, argCount, calleeIndex);
-            return;
+    /** The callee snapshots these arguments on entry. The common counts need no copy loop. */
+    private static JSValue[] bytecodeArguments(VirtualMachine vm, int first, int count) {
+        if (count == 0) {
+            return JSValue.NO_ARGS;
         }
-
-        virtualMachine.valueStack.stackTop = calleeIndex;
-        JSValue result = receiver instanceof JSKeyedCollection
-                ? tryCollectionCall(virtualMachine, callee, receiver, stack, firstArgument, argCount)
-                : null;
-        if (result != null) {
-            result = callResult(virtualMachine, result);
-        } else if (argCount == 1 && !directEvalSyntax && callee instanceof JSNativeFunction function) {
-            if (function.isArrayPush() && tryArrayPush(frame, function)) {
-                return;
+        JSStackValue[] stack = vm.valueStack.stack;
+        JSValue[] args = vm.smallArgsBuffer;
+        switch (count) {
+            case 1 -> args[0] = (JSValue) stack[first];
+            case 2 -> {
+                args[0] = (JSValue) stack[first];
+                args[1] = (JSValue) stack[first + 1];
             }
-            result = invokeUnaryNative(virtualMachine, function, receiver, (JSValue) stack[firstArgument]);
-        } else {
-            JSValue[] args = JSValue.NO_ARGS;
-            if (argCount > 0) {
-                args = callee instanceof JSBytecodeFunction
-                        ? virtualMachine.borrowArgsBuffer(argCount)
-                        : new JSValue[argCount];
-                copyArguments(stack, firstArgument, args, argCount);
+            case 3 -> {
+                args[0] = (JSValue) stack[first];
+                args[1] = (JSValue) stack[first + 1];
+                args[2] = (JSValue) stack[first + 2];
             }
-            result = invoke(frame, callee, receiver, args, argCount, directEvalSyntax);
+            default -> {
+                if (count > args.length) {
+                    args = new JSValue[count];
+                }
+                copyArguments(stack, first, args, count);
+            }
         }
-        // Calling script may reallocate the stack.
-        virtualMachine.valueStack.stack[calleeIndex] = result;
-        frame.sp = calleeIndex + 1;
-        virtualMachine.valueStack.stackTop = frame.sp;
+        return args;
     }
 
-    /**
-     * Call a bytecode function that {@link JSBytecodeFunction#isDirectlyCallable can be called directly}, as
-     * {@code CALL} and {@code CALL_METHOD} do. The stack holds the function, receiver and arguments, in that order.
-     *
-     * @param frame
-     *            the calling frame, with its operand stack depth published
-     * @param function
-     *            the callee
-     * @param argumentCount
-     *            the number of arguments
-     * @return the result, or undefined with an exception pending
-     */
-    static JSValue callBytecode(StackFrame frame, JSBytecodeFunction function, int argumentCount) {
-        int calleeSlot = frame.sp - argumentCount - 2;
-        return callBytecode(frame, function, (JSValue) frame.stack()[calleeSlot + 1], argumentCount, calleeSlot);
+    /** Only full-width calls with four or more arguments reach this path. */
+    private static void call(StackFrame frame, int argCount) {
+        VirtualMachine vm = frame.virtualMachine;
+        JSStackValue[] stack = frame.stack();
+        int first = frame.sp - argCount;
+        int slot = first - 2;
+        JSValue callee = (JSValue) stack[slot];
+        JSValue receiver = (JSValue) stack[slot + 1];
+        JSValue result;
+        if (callee instanceof JSNativeFunction function) {
+            JSNativeFunction.CallingConvention convention = function.getCallingConvention();
+            if (convention != JSNativeFunction.CallingConvention.CALLBACK) {
+                if (convention == JSNativeFunction.CallingConvention.FORWARD) {
+                    if (tryForwardCall(frame, function, receiver, (JSValue) stack[first], argCount - 1, slot)) {
+                        return;
+                    }
+                } else {
+                    result = function.tryCallDirect(vm.context, receiver, (JSValue) stack[first],
+                            (JSValue) stack[first + 1]);
+                    if (result != null) {
+                        for (int i = slot + 1; i < frame.sp; i++) {
+                            stack[i] = null;
+                        }
+                        finishDirectCall(frame, stack, slot, result);
+                        return;
+                    }
+                }
+            }
+            JSValue[] args = new JSValue[argCount];
+            copyArguments(stack, first, args, argCount);
+            vm.valueStack.stackTop = slot;
+            result = invokeNative(vm, function, receiver, args, false);
+        } else {
+            JSValue[] args = callee instanceof JSBytecodeFunction
+                    ? vm.borrowArgsBuffer(argCount)
+                    : new JSValue[argCount];
+            copyArguments(stack, first, args, argCount);
+            vm.valueStack.stackTop = slot;
+            result = invoke(frame, callee, receiver, args, argCount);
+        }
+        finishCall(frame, slot, result);
     }
 
     /**
      * The arguments end at the top of the operand stack in both layouts. The base for the callee and its result must be
      * explicit because {@code fn.call(thisArg, ...args)} has an extra operand below the arguments.
      */
-    private static JSValue callBytecode(StackFrame frame, JSBytecodeFunction function, JSValue receiver,
-            int argumentCount, int calleeSlot) {
+    static JSValue callBytecode(StackFrame frame, JSBytecodeFunction function, JSValue receiver, int argumentCount,
+            int calleeSlot) {
         VirtualMachine virtualMachine = frame.virtualMachine;
         int firstArgument = frame.sp - argumentCount;
         JSValue direct = null;
@@ -114,8 +125,7 @@ final class CallOpcodes {
             virtualMachine.valueStack.setStackTop(calleeSlot);
             return direct;
         }
-        JSValue[] args = virtualMachine.borrowArgsBuffer(argumentCount);
-        copyArguments(virtualMachine.valueStack.stack, firstArgument, args, argumentCount);
+        JSValue[] args = bytecodeArguments(virtualMachine, firstArgument, argumentCount);
         virtualMachine.valueStack.stackTop = calleeSlot;
         try {
             JSValue result = virtualMachine.execute(function,
@@ -129,16 +139,22 @@ final class CallOpcodes {
         }
     }
 
-    /** Forward the original Function.prototype.call to a target in this realm. */
-    private static void callIntrinsic(StackFrame frame, JSBytecodeFunction target, int argCount, int calleeSlot) {
+    /** Direct eval has no receiver slot and may resolve to an ordinary function. */
+    private static void callEval(StackFrame frame, int count) {
         VirtualMachine vm = frame.virtualMachine;
-        // Match the native entry check even when the interpreter's next poll is not due.
-        vm.checkExecutionInterrupt();
-        JSValue receiver = argCount == 0 ? JSUndefined.INSTANCE : (JSValue) frame.stack()[calleeSlot + 2];
-        JSValue result = callBytecode(frame, target, receiver, Math.max(0, argCount - 1), calleeSlot);
-        vm.valueStack.stack[calleeSlot] = result;
-        frame.sp = calleeSlot + 1;
-        vm.valueStack.stackTop = frame.sp;
+        int first = frame.sp - count;
+        int slot = first - 1;
+        JSValue callee = (JSValue) frame.stack()[slot];
+        JSValue[] args = JSValue.NO_ARGS;
+        if (count != 0) {
+            args = callee instanceof JSBytecodeFunction ? vm.borrowArgsBuffer(count) : new JSValue[count];
+            copyArguments(frame.stack(), first, args, count);
+        }
+        vm.valueStack.stackTop = slot;
+        JSValue result = callee instanceof JSNativeFunction function
+                ? invokeNative(vm, function, JSUndefined.INSTANCE, args, true)
+                : invoke(frame, callee, JSUndefined.INSTANCE, args, count);
+        finishCall(frame, slot, result);
     }
 
     private static JSValue callResult(VirtualMachine vm, JSValue result) {
@@ -147,6 +163,33 @@ final class CallOpcodes {
             return JSUndefined.INSTANCE;
         }
         return result;
+    }
+
+    /**
+     * DROP and PUT_LOC_CHECK run without an interrupt poll. The handler advances past CALL_METHOD itself. Leave an
+     * uninitialized binding for the interpreter to report at the store instruction.
+     */
+    private static boolean consumeResult(StackFrame frame, JSValue result) {
+        byte[] code = frame.instructions;
+        int next = frame.pc + OpcodeCodes.SIZE_U16;
+        if (code[frame.pc] != OpcodeCodes.CALL_METHOD || next >= code.length) {
+            return false;
+        }
+        switch (code[next]) {
+            case OpcodeCodes.DROP :
+                frame.pc++;
+                return true;
+            case OpcodeCodes.PUT_LOC_CHECK :
+                if (next <= code.length - OpcodeCodes.SIZE_U16) {
+                    int index = ByteArrayAccess.read16(code, next + 1);
+                    if (index < frame.locals.length && frame.locals[index] != VirtualMachine.UNINITIALIZED_MARKER) {
+                        frame.locals[index] = result;
+                        frame.pc += OpcodeCodes.SIZE_U16;
+                        return true;
+                    }
+                }
+        }
+        return false;
     }
 
     private static void copyArguments(JSStackValue[] stack, int start, JSValue[] args, int count) {
@@ -172,6 +215,24 @@ final class CallOpcodes {
             return "object";
         }
         return JSAsyncIterator.describeIteratorResult(callee);
+    }
+
+    private static void finishCall(StackFrame frame, int slot, JSValue result) {
+        // Calling script may have replaced the backing stack.
+        CallStack stack = frame.virtualMachine.valueStack;
+        stack.stack[slot] = result;
+        stack.stackTop = frame.sp = slot + 1;
+    }
+
+    private static void finishDirectCall(StackFrame frame, JSStackValue[] stack, int slot, JSValue result) {
+        if (consumeResult(frame, result)) {
+            stack[slot] = null;
+            frame.sp = slot;
+        } else {
+            stack[slot] = result;
+            frame.sp = slot + 1;
+        }
+        frame.virtualMachine.valueStack.stackTop = frame.sp;
     }
 
     private static JSValue guestException(VirtualMachine vm, JSException exception) {
@@ -251,14 +312,189 @@ final class CallOpcodes {
             for (JSValue applyArg : applyArgs) {
                 frame.push(applyArg);
             }
-            call(frame, applyArgs.length, true);
+            callEval(frame, applyArgs.length);
         }
         frame.advance(op);
     }
 
+    /** Full-width calls encode an argument count. Compact opcodes enter the corresponding handler directly. */
     static void handleCall(Opcode op, StackFrame frame) {
-        int argumentCount = frame.indexOperand(op, Opcode.CALL0);
-        call(frame, argumentCount, false);
+        int count = ByteArrayAccess.read16(frame.instructions, frame.pc + 1);
+        switch (count) {
+            case 0 -> handleCall0(op, frame);
+            case 1 -> handleCall1(op, frame);
+            case 2 -> handleCall2(op, frame);
+            case 3 -> handleCall3(op, frame);
+            default -> {
+                call(frame, count);
+                frame.pc += OpcodeCodes.SIZE_U16;
+            }
+        }
+    }
+
+    static void handleCall0(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        JSStackValue[] stack = frame.stack();
+        int slot = frame.sp - 2;
+        JSValue callee = (JSValue) stack[slot];
+        JSValue receiver = (JSValue) stack[slot + 1];
+        JSValue result;
+        if (callee instanceof JSNativeFunction function) {
+            JSNativeFunction.CallingConvention convention = function.getCallingConvention();
+            if (convention != JSNativeFunction.CallingConvention.CALLBACK) {
+                if (convention == JSNativeFunction.CallingConvention.FORWARD) {
+                    if (tryForwardCall(frame, function, receiver, JSUndefined.INSTANCE, 0, slot)) {
+                        frame.advance(op);
+                        return;
+                    }
+                } else {
+                    result = function.tryCallDirect(vm.context, receiver, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
+                    if (result != null) {
+                        stack[slot + 1] = null;
+                        finishDirectCall(frame, stack, slot, result);
+                        frame.advance(op);
+                        return;
+                    }
+                }
+            }
+            vm.valueStack.stackTop = slot;
+            result = invokeNative(vm, function, receiver, JSValue.NO_ARGS, false);
+        } else {
+            vm.valueStack.stackTop = slot;
+            result = invoke(frame, callee, receiver, JSValue.NO_ARGS, 0);
+        }
+        finishCall(frame, slot, result);
+        frame.advance(op);
+    }
+
+    static void handleCall1(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        JSStackValue[] stack = frame.stack();
+        int slot = frame.sp - 3;
+        JSValue callee = (JSValue) stack[slot];
+        JSValue receiver = (JSValue) stack[slot + 1];
+        JSValue arg0 = (JSValue) stack[slot + 2];
+        JSValue result;
+        if (callee instanceof JSNativeFunction function) {
+            JSNativeFunction.CallingConvention convention = function.getCallingConvention();
+            if (convention != JSNativeFunction.CallingConvention.CALLBACK) {
+                if (convention == JSNativeFunction.CallingConvention.UNARY_NUMBER) {
+                    if (tryNumberCall(frame, function, arg0, slot)) {
+                        frame.advance(op);
+                        return;
+                    }
+                } else if (convention == JSNativeFunction.CallingConvention.FORWARD) {
+                    if (tryForwardCall(frame, function, receiver, arg0, 0, slot)) {
+                        frame.advance(op);
+                        return;
+                    }
+                } else {
+                    result = function.tryCallUnary(vm.context, receiver, arg0);
+                    if (result != null) {
+                        stack[slot + 1] = null;
+                        stack[slot + 2] = null;
+                        finishDirectCall(frame, stack, slot, result);
+                        frame.advance(op);
+                        return;
+                    }
+                }
+            }
+            vm.valueStack.stackTop = slot;
+            result = invokeNative(vm, function, receiver, new JSValue[]{arg0}, false);
+        } else {
+            JSValue[] args = callee instanceof JSBytecodeFunction ? vm.borrowArgsBuffer(1) : new JSValue[1];
+            args[0] = arg0;
+            vm.valueStack.stackTop = slot;
+            result = invoke(frame, callee, receiver, args, 1);
+        }
+        finishCall(frame, slot, result);
+        frame.advance(op);
+    }
+
+    static void handleCall2(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        JSStackValue[] stack = frame.stack();
+        int slot = frame.sp - 4;
+        JSValue callee = (JSValue) stack[slot];
+        JSValue receiver = (JSValue) stack[slot + 1];
+        JSValue arg0 = (JSValue) stack[slot + 2];
+        JSValue arg1 = (JSValue) stack[slot + 3];
+        JSValue result;
+        if (callee instanceof JSNativeFunction function) {
+            JSNativeFunction.CallingConvention convention = function.getCallingConvention();
+            if (convention != JSNativeFunction.CallingConvention.CALLBACK) {
+                if (convention == JSNativeFunction.CallingConvention.FORWARD) {
+                    if (tryForwardCall(frame, function, receiver, arg0, 1, slot)) {
+                        frame.advance(op);
+                        return;
+                    }
+                } else {
+                    result = function.tryCallDirect(vm.context, receiver, arg0, arg1);
+                    if (result != null) {
+                        stack[slot + 1] = null;
+                        stack[slot + 2] = null;
+                        stack[slot + 3] = null;
+                        finishDirectCall(frame, stack, slot, result);
+                        frame.advance(op);
+                        return;
+                    }
+                }
+            }
+            vm.valueStack.stackTop = slot;
+            result = invokeNative(vm, function, receiver, new JSValue[]{arg0, arg1}, false);
+        } else {
+            JSValue[] args = callee instanceof JSBytecodeFunction ? vm.borrowArgsBuffer(2) : new JSValue[2];
+            args[0] = arg0;
+            args[1] = arg1;
+            vm.valueStack.stackTop = slot;
+            result = invoke(frame, callee, receiver, args, 2);
+        }
+        finishCall(frame, slot, result);
+        frame.advance(op);
+    }
+
+    static void handleCall3(Opcode op, StackFrame frame) {
+        VirtualMachine vm = frame.virtualMachine;
+        JSStackValue[] stack = frame.stack();
+        int slot = frame.sp - 5;
+        JSValue callee = (JSValue) stack[slot];
+        JSValue receiver = (JSValue) stack[slot + 1];
+        JSValue arg0 = (JSValue) stack[slot + 2];
+        JSValue arg1 = (JSValue) stack[slot + 3];
+        JSValue arg2 = (JSValue) stack[slot + 4];
+        JSValue result;
+        if (callee instanceof JSNativeFunction function) {
+            JSNativeFunction.CallingConvention convention = function.getCallingConvention();
+            if (convention != JSNativeFunction.CallingConvention.CALLBACK) {
+                if (convention == JSNativeFunction.CallingConvention.FORWARD) {
+                    if (tryForwardCall(frame, function, receiver, arg0, 2, slot)) {
+                        frame.advance(op);
+                        return;
+                    }
+                } else {
+                    result = function.tryCallDirect(vm.context, receiver, arg0, arg1);
+                    if (result != null) {
+                        stack[slot + 1] = null;
+                        stack[slot + 2] = null;
+                        stack[slot + 3] = null;
+                        stack[slot + 4] = null;
+                        finishDirectCall(frame, stack, slot, result);
+                        frame.advance(op);
+                        return;
+                    }
+                }
+            }
+            vm.valueStack.stackTop = slot;
+            result = invokeNative(vm, function, receiver, new JSValue[]{arg0, arg1, arg2}, false);
+        } else {
+            JSValue[] args = callee instanceof JSBytecodeFunction ? vm.borrowArgsBuffer(3) : new JSValue[3];
+            args[0] = arg0;
+            args[1] = arg1;
+            args[2] = arg2;
+            vm.valueStack.stackTop = slot;
+            result = invoke(frame, callee, receiver, args, 3);
+        }
+        finishCall(frame, slot, result);
         frame.advance(op);
     }
 
@@ -321,6 +557,20 @@ final class CallOpcodes {
         frame.finishWithResult(op, sp, constructed);
     }
 
+    static void handleCallMethod(Opcode op, StackFrame frame) {
+        int count = ByteArrayAccess.read16(frame.instructions, frame.pc + 1);
+        switch (count) {
+            case 0 -> handleCall0(op, frame);
+            case 1 -> handleCall1(op, frame);
+            case 2 -> handleCall2(op, frame);
+            case 3 -> handleCall3(op, frame);
+            default -> {
+                call(frame, count);
+                frame.pc += OpcodeCodes.SIZE_U16;
+            }
+        }
+    }
+
     static void handleEval(Opcode op, StackFrame frame) {
         int pc = frame.pc;
         int argumentCount = frame.operandU16();
@@ -337,7 +587,7 @@ final class CallOpcodes {
             tailCall(op, frame, argumentCount, true);
             return;
         }
-        call(frame, argumentCount, true);
+        callEval(frame, argumentCount);
         frame.pc = pc + op.getSize();
     }
 
@@ -345,12 +595,12 @@ final class CallOpcodes {
         tailCall(op, frame, frame.operandU16(), false);
     }
 
-    private static JSValue invoke(StackFrame frame, JSValue callee, JSValue receiver, JSValue[] args, int argCount,
-            boolean directEvalSyntax) {
+    static void handleTailCallMethod(Opcode op, StackFrame frame) {
+        tailCall(op, frame, frame.operandU16(), false);
+    }
+
+    private static JSValue invoke(StackFrame frame, JSValue callee, JSValue receiver, JSValue[] args, int argCount) {
         VirtualMachine vm = frame.virtualMachine;
-        if (callee instanceof JSNativeFunction nativeFunction) {
-            return invokeNative(vm, nativeFunction, receiver, args, directEvalSyntax);
-        }
         if (callee instanceof JSProxy proxy) {
             return vm.proxyApply(proxy, receiver, args);
         }
@@ -461,18 +711,6 @@ final class CallOpcodes {
         }
     }
 
-    /** A pure Math operation on a Number cannot re-enter script. Other callbacks can retain their argument array. */
-    private static JSValue invokeUnaryNative(VirtualMachine vm, JSNativeFunction function, JSValue receiver,
-            JSValue argument) {
-        if (argument instanceof JSNumber number) {
-            JSNumber result = function.tryCallNumber(vm.context, number);
-            if (result != null) {
-                return callResult(vm, result);
-            }
-        }
-        return invokeNative(vm, function, receiver, new JSValue[]{argument}, false);
-    }
-
     /**
      * V8's TypeError for a {@code super(...)} call whose super constructor is not a constructor:
      * {@code Super constructor null of A is not a constructor}. The super constructor of a class that extends null is
@@ -505,10 +743,23 @@ final class CallOpcodes {
                     directEval ? JSUndefined.INSTANCE : (JSValue) stack[calleeSlot + 1]);
             vm.tailCallPending = new VirtualMachine.TailCallRequest(function, receiver, args, count);
         } else {
-            call(frame, count, directEval);
-            if (directEval && vm.pendingException != null) {
-                frame.advance(op);
-                return;
+            if (directEval) {
+                callEval(frame, count);
+                if (vm.pendingException != null) {
+                    frame.advance(op);
+                    return;
+                }
+            } else {
+                // A tail call is the last instruction of this frame. Keep its position for the caller.
+                int pc = frame.pc;
+                switch (count) {
+                    case 0 -> handleCall0(op, frame);
+                    case 1 -> handleCall1(op, frame);
+                    case 2 -> handleCall2(op, frame);
+                    case 3 -> handleCall3(op, frame);
+                    default -> call(frame, count);
+                }
+                frame.pc = pc;
             }
             frame.returnValue = frame.pop();
         }
@@ -517,48 +768,36 @@ final class CallOpcodes {
         frame.opcodeRequestedReturn = true;
     }
 
-    /**
-     * Stack: push, receiver, argument. All operands have been evaluated. Leave them untouched on a miss, so the normal
-     * native call can run any setters or proxy traps with its own argument array and caller frame.
-     */
-    private static boolean tryArrayPush(StackFrame frame, JSNativeFunction function) {
+    /** Forward the original Function.prototype.call to a target in this realm. */
+    private static boolean tryForwardCall(StackFrame frame, JSNativeFunction function, JSValue receiver,
+            JSValue thisArg, int targetCount, int calleeSlot) {
         VirtualMachine vm = frame.virtualMachine;
-        int slot = vm.valueStack.stackTop;
-        JSStackValue[] stack = frame.stack();
-        if (!(stack[slot + 1] instanceof JSArray array)) {
+        if (!(receiver instanceof JSBytecodeFunction target) || !vm.context.isFunctionCallIntrinsic(function)
+                || !target.isDirectlyCallable(vm.context)) {
             return false;
         }
-        JSNumber length = function.tryCallArrayPush(vm.context, array, (JSValue) stack[slot + 2]);
-        if (length == null) {
-            return false;
-        }
-
-        // call() already lowered stackTop, so clear the consumed operands here. The handler advances past
-        // CALL_METHOD. Skip only the extra byte for DROP, which runs without an interrupt poll.
-        stack[slot + 1] = null;
-        stack[slot + 2] = null;
-        byte[] code = frame.instructions;
-        int next = frame.pc + OpcodeCodes.SIZE_U16;
-        if (code[frame.pc] == OpcodeCodes.CALL_METHOD && next < code.length && code[next] == OpcodeCodes.DROP) {
-            frame.pc++;
-            stack[slot] = null;
-            frame.sp = slot;
-        } else {
-            stack[slot] = length;
-            frame.sp = slot + 1;
-            vm.valueStack.stackTop = frame.sp;
-        }
+        // Match the native entry check even when the interpreter's next poll is not due.
+        vm.checkExecutionInterrupt();
+        JSValue result = callBytecode(frame, target, thisArg, targetCount, calleeSlot);
+        finishCall(frame, calleeSlot, result);
         return true;
     }
 
-    /** Stack: function receiver args -> result. All arguments have already been evaluated. */
-    private static JSValue tryCollectionCall(VirtualMachine vm, JSValue callee, JSValue receiver, JSStackValue[] stack,
-            int firstArgument, int argCount) {
-        if (!(callee instanceof JSNativeFunction function)) {
-            return null;
+    /** Numeric arguments need no conversion. A miss leaves all operands available to the native callback. */
+    private static boolean tryNumberCall(StackFrame frame, JSNativeFunction function, JSValue argument, int slot) {
+        if (!(argument instanceof JSNumber number)) {
+            return false;
         }
-        JSValue key = argCount > 0 ? (JSValue) stack[firstArgument] : JSUndefined.INSTANCE;
-        JSValue value = argCount > 1 ? (JSValue) stack[firstArgument + 1] : JSUndefined.INSTANCE;
-        return function.tryCallCollection(vm.context, receiver, key, value);
+        VirtualMachine vm = frame.virtualMachine;
+        JSNumber result = function.tryCallNumber(vm.context, number);
+        if (result == null) {
+            return false;
+        }
+        JSStackValue[] stack = frame.stack();
+        stack[slot + 1] = null;
+        stack[slot + 2] = null;
+        stack[slot] = result;
+        vm.valueStack.stackTop = frame.sp = slot + 1;
+        return true;
     }
 }

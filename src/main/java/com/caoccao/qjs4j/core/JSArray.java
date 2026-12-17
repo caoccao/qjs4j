@@ -482,37 +482,8 @@ public final class JSArray extends JSObject {
      */
     private void ensureDenseCapacity(int requiredCapacity) {
         int capacity = denseCapacity();
-        if (requiredCapacity <= capacity) {
-            return;
-        }
-
-        int newCapacity = (int) Math.min(Math.max(Math.max(capacity * 2L, requiredCapacity), INITIAL_CAPACITY),
-                MAX_DENSE_CAPACITY);
-        if (doubleArray != null) {
-            doubleArray = Arrays.copyOf(doubleArray, newCapacity);
-            Arrays.fill(doubleArray, capacity, newCapacity, HOLE);
-        } else {
-            denseArray = Arrays.copyOf(denseArray, newCapacity);
-        }
-        if (sparseProperties != null) {
-            List<Map.Entry<Integer, JSValue>> migrated = new ArrayList<>();
-            Iterator<Map.Entry<Integer, JSValue>> iterator = sparseProperties.entrySet().iterator();
-            while (iterator.hasNext()) {
-                Map.Entry<Integer, JSValue> entry = iterator.next();
-                int index = entry.getKey();
-                if (index < newCapacity) {
-                    migrated.add(entry);
-                    iterator.remove();
-                }
-            }
-            for (Map.Entry<Integer, JSValue> entry : migrated) {
-                if (!hasDenseValue(entry.getKey())) {
-                    setDenseValue(entry.getKey(), entry.getValue());
-                }
-            }
-            if (sparseProperties.isEmpty()) {
-                sparseProperties = null;
-            }
+        if (requiredCapacity > capacity) {
+            growDenseStorage(capacity, requiredCapacity);
         }
     }
 
@@ -760,6 +731,38 @@ public final class JSArray extends JSObject {
         keys.addAll(stringKeys);
         keys.addAll(symbolKeys);
         return keys;
+    }
+
+    /** Keep allocation and migration of sparse entries out of the common capacity check. */
+    private void growDenseStorage(int capacity, int requiredCapacity) {
+        int newCapacity = (int) Math.min(Math.max(Math.max(capacity * 2L, requiredCapacity), INITIAL_CAPACITY),
+                MAX_DENSE_CAPACITY);
+        if (doubleArray != null) {
+            doubleArray = Arrays.copyOf(doubleArray, newCapacity);
+            Arrays.fill(doubleArray, capacity, newCapacity, HOLE);
+        } else {
+            denseArray = Arrays.copyOf(denseArray, newCapacity);
+        }
+        if (sparseProperties != null) {
+            List<Map.Entry<Integer, JSValue>> migrated = new ArrayList<>();
+            Iterator<Map.Entry<Integer, JSValue>> iterator = sparseProperties.entrySet().iterator();
+            while (iterator.hasNext()) {
+                Map.Entry<Integer, JSValue> entry = iterator.next();
+                int index = entry.getKey();
+                if (index < newCapacity) {
+                    migrated.add(entry);
+                    iterator.remove();
+                }
+            }
+            for (Map.Entry<Integer, JSValue> entry : migrated) {
+                if (!hasDenseValue(entry.getKey())) {
+                    setDenseValue(entry.getKey(), entry.getValue());
+                }
+            }
+            if (sparseProperties.isEmpty()) {
+                sparseProperties = null;
+            }
+        }
     }
 
     private boolean hasDenseValue(int index) {

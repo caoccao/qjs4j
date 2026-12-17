@@ -21,7 +21,12 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -117,6 +122,15 @@ public class LowPriorityOpcodeTest extends OpcodeTest {
 
         assertThatThrownBy(() -> execute(getArrayEl3ErrorEmitter, 0)).isInstanceOf(JSVirtualMachineException.class)
                 .hasMessageContaining("value has no property");
+    }
+
+    @Test
+    public void testOneHandlerPerOpcode() throws IOException {
+        // Two references to the same method can create different Handler objects. Check their targets instead.
+        String source = Files.readString(Path.of("src/main/java/com/caoccao/qjs4j/vm/Opcode.java"));
+        var handlers = Pattern.compile("\\b\\w+::\\w+(?=\\s*\\)\\s*[,;])").matcher(source).results()
+                .map(MatchResult::group).toList();
+        assertThat(handlers).hasSize(Opcode.values().length).doesNotHaveDuplicates();
     }
 
     @Test

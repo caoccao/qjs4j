@@ -20,7 +20,10 @@ import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSBigInt;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
@@ -143,6 +146,59 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     }
 
     @Test
+    public void testCompactCallArgumentCounts() {
+        Opcode[] calls = {Opcode.CALL0, Opcode.CALL1, Opcode.CALL2, Opcode.CALL3};
+        JSNativeFunction host = new JSNativeFunction(context, "arity", 0, (cx, receiver, args) -> {
+            assertThat(receiver).isSameAs(JSUndefined.INSTANCE);
+            for (int i = 0; i < args.length; i++) {
+                assertThat(args[i]).isEqualTo(JSNumber.of(i));
+            }
+            return JSNumber.of(args.length);
+        });
+        JSValue script = context.eval("(function () { return arguments.length; })");
+        JSValue bound = context.eval("(function () { return arguments.length; }).bind(null)");
+        JSValue proxy = context.eval("new Proxy(() => 0, {apply(f, receiver, args) { return args.length; }})");
+        for (JSValue callee : new JSValue[]{host, script, bound, proxy}) {
+            for (int n = 0; n < calls.length; n++) {
+                BytecodeEmitter emitter = new BytecodeEmitter();
+                emitter.emitPushConstant(callee);
+                emitter.emitOpcode(Opcode.UNDEFINED);
+                for (int i = 0; i < n; i++) {
+                    emitter.emitPushConstant(JSNumber.of(i));
+                }
+                emitter.emitOpcode(calls[n]);
+                emitter.emitOpcode(Opcode.RETURN);
+                assertThat(execute(emitter, 0)).isEqualTo(JSNumber.of(n));
+            }
+        }
+    }
+
+    @Test
+    public void testDateNowStoresAfterCompactAndFullCalls() {
+        for (Opcode call : new Opcode[]{Opcode.CALL0, Opcode.CALL, Opcode.CALL_METHOD}) {
+            for (Opcode store : new Opcode[]{Opcode.PUT_LOC, Opcode.PUT_LOC_CHECK}) {
+                BytecodeEmitter emitter = new BytecodeEmitter();
+                emitter.emitOpcodeAtom(Opcode.GET_VAR, "Date");
+                emitter.emitOpcodeAtom(Opcode.GET_FIELD, "now");
+                emitter.emitOpcode(Opcode.UNDEFINED);
+                if (call == Opcode.CALL0) {
+                    emitter.emitOpcode(call);
+                } else {
+                    emitter.emitIntOperand(call, 0);
+                }
+                emitter.emitIntOperand(store, 1);
+                emitter.emitIntOperand(Opcode.GET_LOC, 1);
+                emitter.emitOpcode(Opcode.RETURN);
+                assertThat(execute(emitter, 2)).isInstanceOf(JSNumber.class);
+                CallStack stack = context.getVirtualMachine().valueStack;
+                assertThat(stack.getStackTop()).isZero();
+                assertThat(stack.stack[0]).isNull();
+                assertThat(stack.stack[1]).isNull();
+            }
+        }
+    }
+
+    @Test
     public void testDefiningAFieldOnAnArray() {
         // The definition cache serves only plain objects; the handler defines the field on anything else.
         BytecodeEmitter emitter = new BytecodeEmitter();
@@ -156,6 +212,29 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     }
 
     @Test
+    public void testFailingCallAtStackCapacityRunsOnlyOnce() {
+        CallStack stack = context.getVirtualMachine().valueStack;
+        int[] calls = {0};
+        JSNativeFunction fail = new JSNativeFunction(context, "fail", 0, (cx, receiver, args) -> {
+            calls[0]++;
+            throw new ArrayIndexOutOfBoundsException("host failure");
+        });
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        for (int i = 0; i < stack.stack.length - 2; i++) {
+            emitter.emitOpcode(Opcode.UNDEFINED);
+        }
+        emitter.emitPushConstant(fail);
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        int call = emitter.currentOffset();
+        emitter.emitIntOperand(Opcode.CALL, 0);
+        emitter.emitOpcode(Opcode.RETURN);
+        assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSTerminationException.class)
+                .hasMessageStartingWith("Internal engine error at pc=" + call + " in test: ");
+        assertThat(calls[0]).isEqualTo(1);
+        assertThat(stack.getStackTop()).isZero();
+    }
+
+    @Test
     public void testFailureInAnInlineInstructionReportsItsProgramCounter() {
         // A local the frame does not have: an engine defect, reported at the instruction that failed.
         BytecodeEmitter emitter = new BytecodeEmitter();
@@ -165,6 +244,36 @@ public class InterpreterBytecodeTest extends OpcodeTest {
         emitter.emitOpcode(Opcode.RETURN);
         assertThatThrownBy(() -> execute(emitter, 1)).isInstanceOf(JSTerminationException.class)
                 .hasMessageStartingWith("Internal engine error at pc=6 in test: ");
+    }
+
+    @Test
+    public void testFullWidthAndTailCallArgumentCounts() {
+        StackFrame[] captured = new StackFrame[1];
+        JSNativeFunction host = new JSNativeFunction(context, "arity", 0, (cx, receiver, args) -> {
+            captured[0] = cx.getVirtualMachine().getCurrentFrame();
+            assertThat(receiver).isEqualTo(JSNumber.of(10));
+            for (int i = 0; i < args.length; i++) {
+                assertThat(args[i]).isEqualTo(JSNumber.of(i));
+            }
+            return JSNumber.of(args.length);
+        });
+        for (Opcode call : new Opcode[]{Opcode.CALL, Opcode.CALL_METHOD, Opcode.TAIL_CALL, Opcode.TAIL_CALL_METHOD}) {
+            for (int n = 0; n <= 4; n++) {
+                BytecodeEmitter emitter = new BytecodeEmitter();
+                emitter.emitPushConstant(host);
+                emitter.emitPushConstant(JSNumber.of(10));
+                for (int i = 0; i < n; i++) {
+                    emitter.emitPushConstant(JSNumber.of(i));
+                }
+                int callOffset = emitter.currentOffset();
+                emitter.emitIntOperand(call, n);
+                emitter.emitOpcode(Opcode.RETURN);
+                assertThat(execute(emitter, 0)).isEqualTo(JSNumber.of(n));
+                if (call == Opcode.TAIL_CALL || call == Opcode.TAIL_CALL_METHOD) {
+                    assertThat(captured[0].getProgramCounter()).isEqualTo(callOffset);
+                }
+            }
+        }
     }
 
     @Test
@@ -209,6 +318,17 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     }
 
     @Test
+    public void testNumericCallClearsAliasedReceiverAndArgument() {
+        JSBytecodeFunction read = (JSBytecodeFunction) context.eval("(function (o) { return o.read(9); })");
+        JSValue source = context.eval("({ read: Math.sqrt })");
+        VirtualMachine vm = context.getVirtualMachine();
+        assertThat(vm.execute(read, JSUndefined.INSTANCE, new JSValue[]{source})).isEqualTo(JSNumber.of(3));
+        assertThat(vm.valueStack.getStackTop()).isZero();
+        assertThat(vm.valueStack.stack[1]).isNull();
+        assertThat(vm.valueStack.stack[2]).isNull();
+    }
+
+    @Test
     public void testSignedBigIntLiterals() {
         // Negative immediates exercise the signed operands directly, without a separate NEG instruction.
         BytecodeEmitter emitter = new BytecodeEmitter();
@@ -218,5 +338,18 @@ public class InterpreterBytecodeTest extends OpcodeTest {
         emitter.emitIntOperand(Opcode.PUSH_BIGINT_I32, Integer.MIN_VALUE);
         emitOpcodes(emitter, Opcode.SUB, Opcode.RETURN);
         assertThat(execute(emitter, 0)).isEqualTo(new JSBigInt(4294967296L));
+    }
+
+    @Test
+    public void testTruncatedCodeAtStackCapacity() {
+        CallStack stack = context.getVirtualMachine().valueStack;
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        for (int i = 0; i < stack.stack.length; i++) {
+            emitter.emitOpcode(Opcode.UNDEFINED);
+        }
+        // No RETURN. The invalid instruction fetch must report its own position even at stack capacity.
+        assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSTerminationException.class)
+                .hasMessageStartingWith("Internal engine error at pc=" + emitter.currentOffset() + " in test: ");
+        assertThat(stack.getStackTop()).isZero();
     }
 }
