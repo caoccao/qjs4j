@@ -230,6 +230,74 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
     }
 
     @Test
+    public void testComputedStringReads() {
+        assertStringWithJavet("""
+                (() => {
+                  const proto = { x: 8 };
+                  const o = { __proto__: proto, x: 3, y: 7, hidden: undefined };
+                  const log = [];
+                  function read(obj, key) { return obj[key]; }
+                  function add(obj, key, n) { return (n + obj[key]) | 0; }
+                  for (const key of ['x', 'y', 'hidden', 'missing']) log.push(read(o, key));
+                  log.push(add(o, 'x', 2147483647), add(o, 'y', '1'));
+                  o.x = 5;
+                  log.push(read(o, 'x'));
+                  delete o.x;
+                  log.push(read(o, 'x'));
+                  Object.defineProperty(o, 'x', { configurable: true, get() { log.push(this === o); return this.y; } });
+                  log.push(add(o, 'x', 1));
+                  Object.defineProperty(o, 'x', { value: 42 });
+                  log.push(read(o, 'x'));
+                  Object.defineProperty(o, 'y', { get() { throw 'getter'; } });
+                  try { add(o, 'y', 1); } catch (e) { log.push(e); }
+                  return JSON.stringify(log);
+                })()
+                """, """
+                (() => {
+                  const log = [];
+                  const o = { x: 4, m() { return this.x; }, 0: 12, '01': 13, '': 14 };
+                  function read(obj, key) { return obj[key]; }
+                  function call(obj, key) { return obj[key](); }
+                  const p = new Proxy(o, { get(t, k, r) { log.push(k); return Reflect.get(t, k, r); } });
+                  log.push(call(o, 'm'), call(p, 'm'), read(o, '0'), read(o, '01'), read(o, ''));
+                  log.push(read([7], '0'), read(new Uint8Array([9]), '0'), read(Object('ab'), '1'));
+                  const empty = Object.create(null);
+                  log.push(read(empty, 'missing'.repeat(1024)) === undefined);
+                  empty.x = 5;
+                  log.push(read(empty, 'x'));
+                  const k = { toString() { log.push('convert'); return 'x'; } };
+                  try { read(null, k); } catch (e) { log.push(e.name); }
+                  log.push(read(o, k), read(p, 'x'));
+                  return JSON.stringify(log);
+                })()
+                """);
+    }
+
+    @Test
+    public void testComputedSymbolReads() {
+        assertStringWithJavet("""
+                (() => {
+                  const first = Symbol('key'), second = Symbol('key');
+                  const proto = { get [first]() { return this.value; } };
+                  const o = { __proto__: proto, [first]: 5, [second]: 8, value: 13 };
+                  const log = [];
+                  function read(obj, key) { return obj[key]; }
+                  log.push(read(o, first), read(o, second), read(o, Symbol('key')));
+                  delete o[first];
+                  log.push(read(o, first));
+                  Object.defineProperty(o, second, { get() { return this.value + 1; } });
+                  const key = { [Symbol.toPrimitive](hint) { log.push(hint); return second; } };
+                  log.push(read(o, key));
+                  const p = new Proxy(o, { get(t, k, r) { log.push(k === second); return Reflect.get(t, k, r); } });
+                  log.push(read(p, second));
+                  try { read(o, { [Symbol.toPrimitive]() { throw 'conversion'; } }); }
+                  catch (e) { log.push(e); }
+                  return JSON.stringify(log);
+                })()
+                """);
+    }
+
+    @Test
     public void testDenseIndexFallbacks() {
         assertStringWithJavet("""
                 (() => {

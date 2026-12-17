@@ -64,6 +64,35 @@ public class InterpreterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBitwiseLiteralChains() {
+        assertStringWithJavet("""
+                (() => {
+                  function calculate(x, y, z) {
+                    return [(x + (y ^ (z >> 3))) | 0, (x - (y << 33)) & 255,
+                            (x * (z ^ 17)) | 9, (x + (z >> 0)) | 0, (z >> 5) & 7,
+                            1 + ((x + (y ^ 1)) & 255), ((x + (y >> 1)) | 2) & 15,
+                            (x + (z ^ 3)) + 4, (x + (z ^ 5)) ^ 7,
+                            x - (y * (z >> 2)), x | (y & (z ^ 3)), x << (y >> (z ^ -1)),
+                            Object.is(x * (z >> 2), -0)];
+                  }
+                  return [[2147483647, 33, -1], [2147483648, -2147483648, 4294967297],
+                          [9007199254740991, 23, 45], [-0, 0, -0], [-4.25, 1.5, 2.75],
+                          [Infinity, NaN, -Infinity]].map(([x, y, z]) => calculate(x, y, z).join()).join(';');
+                })()""", """
+                (() => {
+                  const log = [];
+                  function masked(x, y) { return (x + (y >> 1)) & 255; }
+                  const left = { valueOf() { log.push('left'); return 3; } };
+                  const right = { valueOf() { log.push('right'); return 8; } };
+                  log.push(masked(left, 4), masked(left, right), masked('1', 6));
+                  try { masked(1n, 2); } catch (e) { log.push(e.name); }
+                  try { masked(left, 1n); } catch (e) { log.push(e.name); }
+                  log.push(masked(260, 3));
+                  return log.join();
+                })()""");
+    }
+
+    @Test
     public void testCallsBetweenBytecodeFunctions() {
         // A direct call returns its value, throws to the caller's handler, and binds this as the callee's mode says.
         assertIntegerWithJavet("""

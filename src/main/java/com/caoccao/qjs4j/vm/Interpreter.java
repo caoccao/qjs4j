@@ -1119,6 +1119,46 @@ final class Interpreter {
         return binaryBitwise(opcode, x, y);
     }
 
+    /**
+     * A shift or XOR with an integer literal starts with an int result. Keep it in integer arithmetic through
+     * consecutive bitwise operators. Only the left operand needs ToInt32. Java masks int shift counts to five bits. As
+     * in tryNumericChain, stop before a non-number so normal dispatch can perform coercion.
+     */
+    private static int bitwiseChain(byte[] code, int pc, JSStackValue[] stack, int sp, int right, int base) {
+        int count = 0;
+        int limit = Math.min(sp - base, code.length - pc);
+        operators : while (count < limit) {
+            JSNumber left = asNumber(stack[sp - count - 1]);
+            if (left == null) {
+                break;
+            }
+            int opcode = code[pc + count] & 0xFF;
+            switch (opcode) {
+                case OpcodeCodes.SHL -> right = int32(left.value()) << right;
+                case OpcodeCodes.SAR -> right = int32(left.value()) >> right;
+                case OpcodeCodes.AND -> right &= int32(left.value());
+                case OpcodeCodes.OR -> right |= int32(left.value());
+                case OpcodeCodes.XOR -> right ^= int32(left.value());
+                case OpcodeCodes.ADD, OpcodeCodes.SUB, OpcodeCodes.MUL -> {
+                    // Arithmetic needs a double. Finish here if this is the last operand.
+                    if (count + 1 == limit) {
+                        stack[sp - count - 1] = binaryNumber(opcode, left.value(), right);
+                        return count + 1;
+                    }
+                    return count + tryNumericChain(code, pc + count, stack, sp - count, right, base);
+                }
+                default -> {
+                    break operators;
+                }
+            }
+            count++;
+        }
+        if (count != 0) {
+            stack[sp - count] = JSNumber.of(right);
+        }
+        return count;
+    }
+
     /** The relational operators on two numbers. */
     private static boolean compare(int opcode, double x, double y) {
         return switch (opcode) {
@@ -1517,7 +1557,7 @@ final class Interpreter {
         if (op != OpcodeCodes.SAR && op != OpcodeCodes.SHL && op != OpcodeCodes.XOR) {
             return 0;
         }
-        return tryNumericChain(code, pc, stack, sp, immediate, base);
+        return bitwiseChain(code, pc, stack, sp, immediate, base);
     }
 
     /** Match the loop update and back edge. The test must fall through to the load at the same yield. */

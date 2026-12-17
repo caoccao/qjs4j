@@ -165,6 +165,10 @@ final class PropertyOpcodes {
         if (!preserveReceiver) {
             vm.valueStack.stackTop = resultIndex;
         }
+        if (objectValue instanceof JSObject receiver) {
+            getObjectElement(frame, op, resultIndex, receiver, indexValue);
+            return;
+        }
         JSObject object = vm.toObject(objectValue);
         JSValue result = JSUndefined.INSTANCE;
         if (object == null) {
@@ -172,8 +176,8 @@ final class PropertyOpcodes {
         } else {
             try {
                 JSPropertyKey key = JSPropertyKey.fromValue(vm.context, indexValue);
-                // Mapped arguments override get(key). Primitive accessors receive the unboxed receiver.
-                JSValue value = objectValue instanceof JSObject ? object.get(key) : object.get(key, objectValue);
+                // Primitive accessors receive the unboxed receiver.
+                JSValue value = object.get(key, objectValue);
                 if (!frame.capturePendingException()) {
                     result = value;
                 }
@@ -206,6 +210,22 @@ final class PropertyOpcodes {
         // GET_LENGTH uses the object's own get(key), including exotic overrides.
         JSValue result = receiver == null ? target.get(key) : target.get(key, receiver);
         return frame.capturePendingException() ? JSUndefined.INSTANCE : result;
+    }
+
+    /** Stack: object key -> [object] value. GET_ARRAY_EL2 retains the receiver below the value. */
+    private static void getObjectElement(StackFrame frame, Opcode op, int resultIndex, JSObject receiver, JSValue key) {
+        try {
+            JSValue field = receiver.getComputedProperty(frame.virtualMachine.context, key);
+            if (!frame.capturePendingException()) {
+                // A getter can replace the backing stack.
+                frame.sp = resultIndex + 1;
+                finishFieldRead(frame, frame.stack(), frame.sp, frame.pc + op.getSize(), field);
+                return;
+            }
+        } catch (JSVirtualMachineException e) {
+            frame.virtualMachine.captureVMException(e);
+        }
+        frame.finishWithResult(op, resultIndex, JSUndefined.INSTANCE);
     }
 
     /**
