@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
+import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSBigInt;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSFunction;
@@ -193,6 +194,32 @@ public class InterpreterInterruptTest extends OpcodeTest {
 
         // PUSH_CONST of an array and GET_ARRAY_EL each charge one poll, even on a dense hit.
         assertHandlerInterruptCharges(emitter, 4, JSNumber.of(28));
+    }
+
+    @Test
+    public void testDenseWritePollPrecedesTheStore() {
+        JSArray array = context.createJSArray(JSNumber.of(11));
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitPushConstant(array);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 0);
+        emitter.emitIntOperand(Opcode.PUSH_I32, 17);
+        emitOpcodes(emitter, Opcode.PUT_ARRAY_EL, Opcode.DROP, Opcode.RETURN_UNDEF);
+
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        try {
+            // Charge entry and PUSH_CONST, then interrupt at PUT_ARRAY_EL.
+            vm.interruptCounter = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT + 2;
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSTerminationException.class)
+                    .hasMessage("execution interrupted");
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+        assertNumberValue(array.get(0), 11);
+        assertHandlerInterruptCharges(emitter, 2, JSUndefined.INSTANCE);
+        assertNumberValue(array.get(0), 17);
     }
 
     @Test

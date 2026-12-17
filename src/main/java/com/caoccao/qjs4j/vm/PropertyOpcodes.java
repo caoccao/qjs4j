@@ -370,8 +370,15 @@ final class PropertyOpcodes {
             double numericIndex = number.value();
             int index = (int) numericIndex;
             if (index == numericIndex && index >= 0 && array.setDenseElement(index, assignedValue)) {
-                stack[sp++] = assignedValue;
-                frame.finishOpcode(op, sp);
+                // Only a completed dense store can discard a statement's result here. A setter can throw.
+                int next = frame.pc + 1;
+                if (next < frame.instructions.length && frame.instructions[next] == OpcodeCodes.DROP) {
+                    stack[sp] = null;
+                    frame.finishOpcode(next + 1, sp);
+                } else {
+                    stack[sp] = assignedValue;
+                    frame.finishOpcode(next, sp + 1);
+                }
                 return;
             }
         }
