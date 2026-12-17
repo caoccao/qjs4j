@@ -34,6 +34,45 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class JSArrayStorageTest extends BaseJavetTest {
     @Test
+    public void testAppendAtCapacityPreservesHolesAndValues() {
+        assertStringWithJavet("""
+                (() => {
+                  const a = [NaN, -0, , 3, 4, 5, 6, 7];
+                  const obj = {};
+                  const n = a.push(obj);
+                  a.length = 16;
+                  const m = a.push('last');
+                  return JSON.stringify([n, m, Number.isNaN(a[0]), Object.is(a[1], -0),
+                                         2 in a, a[8] === obj, 9 in a, 15 in a, a[16], Object.keys(a)]);
+                })()""", """
+                (() => {
+                  const a = [];
+                  for (let i = 0; i < 8; ++i) a.push(i);
+                  a.push(NaN);
+                  a.length = 16;
+                  a[16] = -0;
+                  a.length = 32;
+                  const b = [];
+                  b.push(a);
+                  return JSON.stringify([b[0] === a, Number.isNaN(a[8]), 9 in a, 15 in a,
+                                         Object.is(a[16], -0), 17 in a, 31 in a, Object.keys(a)]);
+                })()""");
+    }
+
+    @Test
+    public void testAppendHoleAtCapacityKeepsNumericStorage() throws ReflectiveOperationException {
+        JSArray array = context.createJSArray();
+        for (int i = 0; i < JSArray.INITIAL_CAPACITY; i++) {
+            assertThat(array.setDenseElement(i, JSNumber.of(i))).isTrue();
+        }
+        assertThat(array.setDenseElement(JSArray.INITIAL_CAPACITY, null)).isTrue();
+        assertThat(array.getLength()).isEqualTo(JSArray.INITIAL_CAPACITY + 1);
+        assertThat(array.hasElement(JSArray.INITIAL_CAPACITY)).isFalse();
+        assertThat(storageOf(array, "doubleArray")).isInstanceOf(double[].class);
+        assertThat(storageOf(array, "denseArray")).isNull();
+    }
+
+    @Test
     public void testDenseChunkBoundsDoNotOverflowNearTheMaximumCapacity() {
         // 32,767 chunks of 65,536 reach 2,147,418,112; adding one more interval would wrap an int negative.
         int start = 2_147_418_112;
