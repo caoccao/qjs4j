@@ -162,15 +162,6 @@ public final class JSArray extends JSObject {
         initializeLengthProperty();
     }
 
-    /** Append one element after {@link #canAppendDense()} and share the updated length with the push result. */
-    JSNumber appendDense(JSValue value) {
-        int index = (int) length;
-        ensureDenseCapacity(index + 1);
-        setDenseValue(index, value);
-        length = index + 1L;
-        return updateLengthProperty();
-    }
-
     /**
      * Turn dense storage into references for good, the first time a value other than a number is stored.
      */
@@ -185,11 +176,6 @@ public final class JSArray extends JSObject {
         }
         denseArray = values;
         doubleArray = null;
-    }
-
-    /** Whether appending one element needs no inherited setter, proxy trap or other observable operation. */
-    boolean canAppendDense() {
-        return length < MAX_DENSE_CAPACITY && hasFastElements();
     }
 
     /**
@@ -493,6 +479,19 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Return the writable length slot when dense operations need no inherited setter, proxy or descriptor handling.
+     * Callers check that the dense capacity covers the length, or grow the storage before writing.
+     */
+    private int fastElementLengthOffset() {
+        if ((objectFlags & NOT_EXTENSIBLE) != 0 || sparseProperties != null || shape.hasIndexProperties()) {
+            return -1;
+        }
+        int offset = lengthOffset();
+        return offset >= 0 && (shape.getFlagsAt(offset) & JSShape.WRITABLE) != 0
+                && !prototypeChainMayHaveIndexedProperties() ? offset : -1;
+    }
+
+    /**
      * {@code Array.prototype.fill} on dense storage, after its arguments have been converted.
      *
      * @param expectedLength
@@ -508,7 +507,7 @@ public final class JSArray extends JSObject {
     public boolean fillDense(long expectedLength, JSValue value, long start, long end) {
         // The filled range may extend past the dense capacity — `new Array(n).fill(x)` is the common case — since
         // every index past it is a hole that the fill turns into an element.
-        if (length != expectedLength || end > MAX_DENSE_CAPACITY || !hasFastElementStorage()) {
+        if (length != expectedLength || end > MAX_DENSE_CAPACITY || fastElementLengthOffset() < 0) {
             return false;
         }
         if (start < end) {
@@ -805,16 +804,7 @@ public final class JSArray extends JSObject {
      * @return true when the dense fast paths apply
      */
     public boolean hasFastElements() {
-        return length <= denseCapacity() && hasFastElementStorage();
-    }
-
-    /**
-     * {@link #hasFastElements()} without the requirement that the dense capacity cover the whole length: every element
-     * is still in dense storage, and every index at or past the capacity is a hole.
-     */
-    private boolean hasFastElementStorage() {
-        return (objectFlags & NOT_EXTENSIBLE) == 0 && sparseProperties == null && !shape.hasIndexProperties()
-                && isLengthWritable() && !prototypeChainMayHaveIndexedProperties();
+        return length <= denseCapacity() && fastElementLengthOffset() >= 0;
     }
 
     @Override
@@ -1016,8 +1006,17 @@ public final class JSArray extends JSObject {
     }
 
     private boolean prototypeChainMayHaveIndexedProperties() {
+        // The first link is usually Array.prototype and the second Object.prototype. Keep their type
+        // profiles separate without assuming a fixed prototype chain.
         JSObject prototypeObject = getPrototype();
-        for (int depth = 0; prototypeObject != null; depth++) {
+        if (prototypeObject == null) {
+            return false;
+        }
+        if (prototypeObject.mayHaveIndexedProperties()) {
+            return true;
+        }
+        prototypeObject = prototypeObject.getPrototype();
+        for (int depth = 1; prototypeObject != null; depth++) {
             if (depth >= MAX_PROTOTYPE_SET_DEPTH || prototypeObject.mayHaveIndexedProperties()) {
                 return true;
             }
@@ -1247,11 +1246,7 @@ public final class JSArray extends JSObject {
             setDenseValue(index, value);
             return true;
         }
-        if (index != length || !canAppendDense()) {
-            return false;
-        }
-        appendDense(value);
-        return true;
+        return index == length && tryAppendDense(null, value) != null;
     }
 
     /**
@@ -1545,6 +1540,35 @@ public final class JSArray extends JSObject {
         }
         sb.append("]");
         return sb.toString();
+    }
+
+    /**
+     * Append a single element and return the new length, or null when the ordinary property operations must run. A
+     * native push supplies its calling context for the interrupt check. An indexed store supplies null because the
+     * interpreter already polled. Neither growth nor conversion to reference storage changes the length slot.
+     */
+    JSNumber tryAppendDense(JSContext caller, JSValue value) {
+        int capacity = denseCapacity();
+        if (length > capacity || length >= MAX_DENSE_CAPACITY) {
+            return null;
+        }
+        int offset = fastElementLengthOffset();
+        if (offset < 0) {
+            return null;
+        }
+        if (caller != null) {
+            caller.getVirtualMachine().checkExecutionInterrupt();
+        }
+        int index = (int) length;
+        int newLength = index + 1;
+        if (index == capacity) {
+            growDenseStorage(capacity, newLength);
+        }
+        setDenseValue(index, value);
+        length = newLength;
+        JSNumber result = JSNumber.of(newLength);
+        propertyValues[offset] = result;
+        return result;
     }
 
     /**

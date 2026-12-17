@@ -154,7 +154,7 @@ public final class JSNativeFunction extends JSFunction {
      * which supplies the argument array and sets up the caller for any setter or proxy trap.
      */
     public JSNumber tryCallArrayPush(JSContext context, JSArray array, JSValue value) {
-        return isArrayPush() && canCallDirect(context) ? append(context, array, value) : null;
+        return isArrayPush() && canCallDirect(context) ? array.tryAppendDense(context, value) : null;
     }
 
     /**
@@ -242,14 +242,6 @@ public final class JSNativeFunction extends JSFunction {
     @Override
     public JSValueType type() {
         return JSValueType.FUNCTION;
-    }
-
-    private static JSNumber append(JSContext context, JSArray array, JSValue value) {
-        if (!array.canAppendDense()) {
-            return null;
-        }
-        context.getVirtualMachine().checkExecutionInterrupt();
-        return array.appendDense(value);
     }
 
     /**
