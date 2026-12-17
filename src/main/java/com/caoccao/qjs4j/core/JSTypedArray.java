@@ -259,13 +259,13 @@ public sealed abstract class JSTypedArray extends JSObject
     }
 
     /**
-     * Get the JSByteBuffer for direct access.
+     * Get the buffer for an absolute element access after checkIndex. Its limit can exceed this view's byte length.
      */
     protected JSByteBuffer getByteBuffer() {
         if (buffer.isDetached()) {
             throw new JSTypeErrorException("TypedArray buffer is detached");
         }
-        return bufferView(buffer.getBuffer(), getByteLength());
+        return indexedView(trackRab ? getLength() : length);
     }
 
     /**
@@ -304,8 +304,7 @@ public sealed abstract class JSTypedArray extends JSObject
         if (index < 0 || index >= currentLength) {
             return JSUndefined.INSTANCE;
         }
-        JSByteBuffer view = bufferView(buffer.getBuffer(), currentLength * kind.bytesPerElement);
-        return readJSElement(view, index);
+        return readJSElement(indexedView(currentLength), index);
     }
 
     /**
@@ -401,13 +400,19 @@ public sealed abstract class JSTypedArray extends JSObject
         return !buffer.isDetached() && canonicalNumericIndex < getLength();
     }
 
+    /** A validated absolute access needs a sliced view only to translate a nonzero byte offset. */
+    private JSByteBuffer indexedView(long currentLength) {
+        JSByteBuffer backing = buffer.getBuffer();
+        return byteOffset == 0 ? backing : bufferView(backing, currentLength * kind.bytesPerElement);
+    }
+
     /** Conversion can throw, resize or detach. Check the index against the same length used for the view. */
     private JSByteBuffer indexedWriteView(long index) {
         if (context.hasPendingException() || index < 0) {
             return null;
         }
         long currentLength = getLength();
-        return index < currentLength ? bufferView(buffer.getBuffer(), currentLength * kind.bytesPerElement) : null;
+        return index < currentLength ? indexedView(currentLength) : null;
     }
 
     /**
