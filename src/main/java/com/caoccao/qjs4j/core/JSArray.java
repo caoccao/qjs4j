@@ -483,12 +483,21 @@ public final class JSArray extends JSObject {
      * Callers check that the dense capacity covers the length, or grow the storage before writing.
      */
     private int fastElementLengthOffset() {
-        if ((objectFlags & NOT_EXTENSIBLE) != 0 || sparseProperties != null || shape.hasIndexProperties()) {
+        if ((objectFlags & NOT_EXTENSIBLE) != 0 || sparseProperties != null) {
             return -1;
         }
-        int offset = lengthOffset();
-        return offset >= 0 && (shape.getFlagsAt(offset) & JSShape.WRITABLE) != 0
-                && !prototypeChainMayHaveIndexedProperties() ? offset : -1;
+        // The initial shape is immutable. It has no indexed descriptors and its only slot is writable length.
+        int offset = 0;
+        if (shape != context.getInitialArrayShape()) {
+            if (shape.hasIndexProperties()) {
+                return -1;
+            }
+            offset = lengthOffset();
+            if (offset < 0 || (shape.getFlagsAt(offset) & JSShape.WRITABLE) == 0) {
+                return -1;
+            }
+        }
+        return prototypeChainMayHaveIndexedProperties() ? -1 : offset;
     }
 
     /**
@@ -887,10 +896,7 @@ public final class JSArray extends JSObject {
      * Initialize the "length" property as a special data property.
      */
     private void initializeLengthProperty() {
-        // The length property is special - it's writable but not enumerable or configurable
-        JSPropertyDescriptor lengthDesc = JSPropertyDescriptor.dataDescriptor(JSNumber.of(length),
-                JSPropertyDescriptor.DataState.Writable);
-        super.defineProperty(JSPropertyKey.LENGTH, lengthDesc);
+        addOwnDataProperty(context.getInitialArrayShape(), JSNumber.of(length));
     }
 
     /**

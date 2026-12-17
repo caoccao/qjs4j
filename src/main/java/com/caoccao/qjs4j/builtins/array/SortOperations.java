@@ -26,17 +26,13 @@ final class SortOperations {
     private SortOperations() {
     }
 
-    /**
-     * SortCompare with a comparator: undefined last, everything else by the comparator.
-     */
-    static int compareArrayElements(JSContext context, JSValue comparator, JSValue left, JSValue right) {
-        if (left instanceof JSUndefined) {
-            return right instanceof JSUndefined ? 0 : 1;
-        }
-        if (right instanceof JSUndefined) {
-            return -1;
-        }
-        return compareWithCallback(context, comparator, left, right);
+    /** Both sorts exclude undefined from the work array. */
+    private static Comparator<JSValue> callbackComparator(JSContext context, JSValue comparator) {
+        // An ordinary bytecode function snapshots its arguments on entry. A native function, proxy or suspended
+        // activation can keep the array, so it must still get its own copy for each comparison.
+        JSValue[] arguments = comparator instanceof JSBytecodeFunction function && !function.isAsync()
+                && !function.isGenerator() ? new JSValue[2] : null;
+        return (left, right) -> compareWithCallback(context, comparator, arguments, left, right);
     }
 
     /**
@@ -78,13 +74,22 @@ final class SortOperations {
         return 0;
     }
 
-    static int compareWithCallback(JSContext context, JSValue comparator, JSValue left, JSValue right) {
-        JSValue result = JSCall.call(context, comparator, JSUndefined.INSTANCE, left, right);
+    private static int compareWithCallback(JSContext context, JSValue comparator, JSValue[] arguments, JSValue left,
+            JSValue right) {
+        JSValue[] args = arguments != null ? arguments : new JSValue[2];
+        args[0] = left;
+        args[1] = right;
+        JSValue result = JSCall.call(context, comparator, JSUndefined.INSTANCE, args);
         if (context.hasPendingException()) {
             return 0;
         }
-        double number = JSTypeConversions.toDouble(context, result);
-        return Double.isNaN(number) || number == 0 ? 0 : number < 0 ? -1 : 1;
+        return comparisonSign(
+                result instanceof JSNumber number ? number.value() : JSTypeConversions.toDouble(context, result));
+    }
+
+    /** As in QuickJS js_array_cmp_generic, NaN and both zeros compare equal. */
+    private static int comparisonSign(double number) {
+        return number < 0 ? -1 : number > 0 ? 1 : 0;
     }
 
     private static boolean countingSort16BitIntegerArray(JSContext context, JSTypedArray typedArray,
@@ -169,7 +174,7 @@ final class SortOperations {
         JSValue[] sorted = sortableElements.toArray(JSValue[]::new);
         boolean completed = compareFunction instanceof JSUndefined
                 ? sortInDefaultOrder(context, sorted)
-                : stableSort(context, sorted, (a, b) -> compareArrayElements(context, compareFunction, a, b));
+                : stableSort(context, sorted, callbackComparator(context, compareFunction));
         if (!completed) {
             return context.getPendingException();
         }
@@ -238,10 +243,10 @@ final class SortOperations {
         }
 
         // Sort
-        if (!stableSort(context, elements,
-                (a, b) -> compareArg instanceof JSUndefined
-                        ? compareTypedArrayElements(a, b)
-                        : compareWithCallback(context, compareArg, a, b))) {
+        Comparator<JSValue> comparator = compareArg instanceof JSUndefined
+                ? SortOperations::compareTypedArrayElements
+                : callbackComparator(context, compareArg);
+        if (!stableSort(context, elements, comparator)) {
             return context.getPendingException();
         }
 
@@ -291,14 +296,14 @@ final class SortOperations {
                 return target;
             }
             double[] elements = new double[requireWorkspaceLength(context, length)];
-            for (long i = 0; i < length; i++) {
+            for (int i = 0; i < elements.length; i++) {
                 context.checkExecutionInterrupt();
-                elements[(int) i] = typedArray.getElement(i);
+                elements[i] = typedArray.getElement(i);
             }
             Arrays.sort(elements);
-            for (long i = 0; i < length; i++) {
+            for (int i = 0; i < elements.length; i++) {
                 context.checkExecutionInterrupt();
-                target.setElement(i, elements[(int) i]);
+                target.setElement(i, elements[i]);
             }
             return target;
         }

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
+import com.caoccao.qjs4j.core.property.JSShape;
 
 import java.util.function.BiFunction;
 
@@ -69,9 +70,7 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         this.errorName = errorName;
         this.sourceLocation = sourceLocation;
         if (message != null && !message.isEmpty()) {
-            // A fresh error has no existing descriptor to validate or merge.
-            definePropertyInternal(JSPropertyKey.MESSAGE, JSPropertyDescriptor.dataDescriptor(new JSString(message),
-                    JSPropertyDescriptor.DataState.ConfigurableWritable));
+            addOwnDataProperty(JSPropertyKey.MESSAGE, new JSString(message), JSShape.WRITABLE | JSShape.CONFIGURABLE);
         }
     }
 

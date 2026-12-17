@@ -879,14 +879,18 @@ final class Interpreter {
         final int comparison = 2 * OpcodeCodes.SIZE_U16;
         final int size = comparison + 1 + OpcodeCodes.SIZE_I32;
         byte[] code = frame.instructions;
-        if (pc < 0 || pc > code.length - size || sp > valueStack.stack.length - 2 || code[pc] != OpcodeCodes.GET_LOC
-                || ByteArrayAccess.read16(code, pc + 1) != index
-                || code[pc + OpcodeCodes.SIZE_U16] != OpcodeCodes.GET_LOC
-                || (code[pc + comparison] & 0xFF) != OpcodeCodes.LT
-                || code[pc + comparison + 1] != OpcodeCodes.IF_FALSE) {
+        // Match the eight-byte header in two little-endian reads. The first word contains both GET_LOC
+        // opcodes around the counter index. The second holds the limit index followed by LT and IF_FALSE.
+        int loads = OpcodeCodes.GET_LOC | (index << 8) | (OpcodeCodes.GET_LOC << 24);
+        if (pc < 0 || pc > code.length - size || sp > valueStack.stack.length - 2
+                || ByteArrayAccess.read32(code, pc) != loads) {
             return pc;
         }
-        int limit = ByteArrayAccess.read16(code, pc + OpcodeCodes.SIZE_U16 + 1);
+        int test = ByteArrayAccess.read32(code, pc + Integer.BYTES);
+        if ((test >>> 16) != (OpcodeCodes.LT | (OpcodeCodes.IF_FALSE << 8))) {
+            return pc;
+        }
+        int limit = test & 0xFFFF;
         return limit < frame.locals.length && frame.locals[limit] instanceof JSNumber bound
                 && updated.value() < bound.value() ? pc + size : pc;
     }
@@ -1045,30 +1049,7 @@ final class Interpreter {
         if (sp >= stack.length || !(stack[sp - 1] instanceof JSString string)) {
             return pc;
         }
-        int literal = pc;
-        final int branchOffset = OpcodeCodes.SIZE_I32 + 1;
-        while (literal <= code.length - (branchOffset + OpcodeCodes.SIZE_I32)
-                && (code[literal + OpcodeCodes.SIZE_I32] & 0xFF) == OpcodeCodes.STRICT_EQ
-                && code[literal + branchOffset] == OpcodeCodes.IF_FALSE) {
-            int index = ByteArrayAccess.read32(code, literal + 1);
-            if (index < 0 || index >= constants.length || !(constants[index] instanceof JSString label)) {
-                break;
-            }
-            int branch = literal + branchOffset;
-            if (string.length() == label.length() && string.equals(label)) {
-                return branch + OpcodeCodes.SIZE_I32;
-            }
-            int next = jumpTarget(code, branch);
-            if (next <= branch || next >= code.length) {
-                break;
-            }
-            pc = next;
-            if (pc + 1 >= code.length || code[pc] != OpcodeCodes.DUP || code[pc + 1] != OpcodeCodes.PUSH_CONST) {
-                break;
-            }
-            literal = pc + 1;
-        }
-        return pc;
+        return isStringCase(code, pc) ? scanStringCases(code, constants, pc, string) : pc;
     }
 
     /**
@@ -1233,6 +1214,12 @@ final class Interpreter {
         return intValue == value ? intValue : JSTypeConversions.toInt32(value);
     }
 
+    /** The caller has already checked PUSH_CONST at the start of the test. */
+    private static boolean isStringCase(byte[] code, int pc) {
+        return pc <= code.length - (2 * OpcodeCodes.SIZE_I32 + 1) && ByteArrayAccess.read16(code,
+                pc + OpcodeCodes.SIZE_I32) == (OpcodeCodes.STRICT_EQ | (OpcodeCodes.IF_FALSE << 8));
+    }
+
     /** The target of the jump at {@code pc}, from its 32-bit offset relative to the next instruction. */
     private static int jumpTarget(byte[] code, int pc) {
         return pc + OpcodeCodes.SIZE_I32 + ByteArrayAccess.read32(code, pc + 1);
@@ -1280,6 +1267,33 @@ final class Interpreter {
         }
         stack[sp] = JSNumber.of(value);
         return 0;
+    }
+
+    /** Scan the chain as one unit so C2 can inline the label comparisons and forward jumps together. */
+    private static int scanStringCases(byte[] code, JSValue[] constants, int pc, JSString string) {
+        int literal = pc;
+        final int branchOffset = OpcodeCodes.SIZE_I32 + 1;
+        do {
+            int index = ByteArrayAccess.read32(code, literal + 1);
+            if (index < 0 || index >= constants.length || !(constants[index] instanceof JSString label)) {
+                break;
+            }
+            int branch = literal + branchOffset;
+            if (string.length() == label.length() && string.equals(label)) {
+                return branch + OpcodeCodes.SIZE_I32;
+            }
+            int next = jumpTarget(code, branch);
+            if (next <= branch || next >= code.length) {
+                break;
+            }
+            pc = next;
+            if (pc + 1 >= code.length
+                    || ByteArrayAccess.read16(code, pc) != (OpcodeCodes.DUP | (OpcodeCodes.PUSH_CONST << 8))) {
+                break;
+            }
+            literal = pc + 1;
+        } while (isStringCase(code, literal));
+        return pc;
     }
 
     /** A single load followed by RETURN or a jump to a shared RETURN. */

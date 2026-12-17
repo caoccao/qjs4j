@@ -4,11 +4,83 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SortOperationsTest extends BaseJavetTest {
+    @Test
+    void callbacksCanRetainArgumentsAcrossComparisons() {
+        assertStringWithJavet("""
+                const saved = [];
+                const values = [5, 1, 4, 2, 3].sort(function (a, b) {
+                  saved.push(arguments);
+                  return a - b;
+                });
+                [values, saved.map(pair => Array.from(pair).join('/'))].join('|')
+                """);
+        List<JSValue[]> saved = new ArrayList<>();
+        JSNativeFunction comparator = new JSNativeFunction(context, "compare", 2, (ctx, receiver, args) -> {
+            saved.add(args);
+            return JSNumber.of(((JSNumber) args[0]).value() - ((JSNumber) args[1]).value());
+        });
+        callBuiltin(ArrayPrototype::sort, context.eval("[1, 2, 3]"), comparator);
+        assertThat(saved).hasSize(2);
+        assertThat(saved.get(0)).isNotSameAs(saved.get(1));
+        assertThat(saved.get(0)).containsExactly(JSNumber.of(2), JSNumber.of(1));
+        assertThat(saved.get(1)).containsExactly(JSNumber.of(3), JSNumber.of(2));
+    }
+
+    @Test
+    void callbacksPreserveParameterOrderAndEqualValues() {
+        assertStringWithJavet("""
+                const values = [Infinity, 2, -0, , undefined, 0, -Infinity, 2, Infinity, -0];
+                const asc = values.toSorted((a, b) => a - b);
+                const desc = values.sort((a, b) => b - a);
+                function show(xs) { return xs.map(x => Object.is(x, -0) ? '-0' : String(x)).join(); }
+                [show(asc), show(desc), Object.keys(desc).join()].join('|')
+                """, """
+                const values = [3, NaN, 1, NaN, -2];
+                [values.toSorted((a, b) => a - b), values.toSorted((a, b) => a - a),
+                 values.toSorted((a, b, c) => a - c), values.toSorted((a, b) => a < b)].join('|')
+                """, """
+                const values = new Float64Array([3, -0, 0, 1, -0, 2]);
+                const asc = values.toSorted((a, b) => a - b);
+                const desc = values.sort((a, b) => b - a);
+                [asc, desc].map(xs => Array.from(xs, x => Object.is(x, -0) ? '-0' : x).join()).join('|')
+                """);
+    }
+
+    @Test
+    void callbacksRetainCoercionAndAbruptCompletion() {
+        assertStringWithJavet("""
+                const log = [];
+                const obj = { valueOf() { log.push('value'); return 3; } };
+                const values = [4, 1, obj, 2, '0', 5];
+                const result = values.sort((a, b) => b - a);
+                [result.map(x => x === obj ? 'obj' : x).join(), log.join()].join('|')
+                """, """
+                const values = [3, 1, { valueOf() { throw new RangeError(); } }, 2];
+                try { values.sort((a, b) => a - b); } catch (e) { values.push(e.name); }
+                values.join()
+                """, """
+                const values = [4, 2, 1, 3];
+                const compare = new Proxy((a, b) => a - b, { apply(fn, receiver, args) {
+                  return Reflect.apply(fn, receiver, args.reverse());
+                } });
+                [values.toSorted(compare), values.toSorted(async (a, b) => a - b),
+                 values.toSorted(function* (a, b) { return a - b; })].join('|')
+                """, """
+                const symbol = Symbol(), values = [2, symbol, 1];
+                let error;
+                try { values.sort((a, b) => a - b); } catch (e) { error = e.name; }
+                [error, values[0], values[1] === symbol, values[2]].join()
+                """);
+        assertErrorWithJavet("[3n, 1n].sort((a, b) => a - b)", "new BigInt64Array([2n, 1n]).toSorted((a, b) => b - a)");
+    }
+
     @Test
     void defaultOrderConvertsPrimitivesOnceAndObjectsAtEachComparison() {
         assertStringWithJavet("""
