@@ -16,9 +16,11 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
+import com.caoccao.qjs4j.core.property.InstanceOfCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
@@ -174,6 +176,17 @@ public final class FunctionCaches {
             cache = new GlobalVariableCache(bytecode.getAtom(atomIndex));
             globalVariableCaches[atomIndex] = cache;
         }
+        return cache;
+    }
+
+    /** Each instanceof instruction remembers its own constructor layout. */
+    InstanceOfCache getInstanceOfCache(int pc, JSContext context) {
+        Object[] sites = siteData();
+        if (sites[pc] instanceof InstanceOfCache cache) {
+            return cache;
+        }
+        InstanceOfCache cache = new InstanceOfCache(context);
+        sites[pc] = cache;
         return cache;
     }
 
