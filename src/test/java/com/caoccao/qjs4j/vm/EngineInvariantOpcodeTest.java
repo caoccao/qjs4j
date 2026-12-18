@@ -74,6 +74,17 @@ public class EngineInvariantOpcodeTest extends OpcodeTest {
     }
 
     @Test
+    public void testMalformedInstanceOfOperands() {
+        assertInvariantFailure("Stack underflow in pop: stackTop=0", emitter -> emitter.emitOpcode(Opcode.INSTANCEOF));
+        assertInvariantFailure(
+                "Internal engine error: pop found JSCatchOffset where a value was expected, at stackTop=0", emitter -> {
+                    emitter.emitIntOperand(Opcode.CATCH, 0);
+                    emitter.emitPushConstant(context.eval("Object"));
+                    emitter.emitOpcode(Opcode.INSTANCEOF);
+                });
+    }
+
+    @Test
     public void testMalformedOperandsOfOtherOpcodes() {
         assertInvariantFailure("Unknown special object type: 99", emitter -> {
             emitter.emitOpcodeU8(Opcode.SPECIAL_OBJECT, 99);

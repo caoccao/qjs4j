@@ -1570,6 +1570,28 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * CreateDataProperty at the end of a plain array. A species constructor can expose the result to script, so recheck
+     * the length and layout on every append. The initial shape has only a writable length in slot zero. Defining an own
+     * property ignores inherited setters and needs no prototype checks.
+     */
+    public boolean tryAppendDataProperty(long index, JSValue value) {
+        if (index != length || shape != context.getInitialArrayShape() || (objectFlags & NOT_EXTENSIBLE) != 0
+                || sparseProperties != null || index > denseCapacity() || index >= MAX_DENSE_CAPACITY
+                || value == null) {
+            return false;
+        }
+        int slot = (int) index;
+        if (slot == denseCapacity()) {
+            growAndAppend(slot, value);
+        } else {
+            setDenseValue(slot, value);
+        }
+        length = index + 1;
+        propertyValues[0] = JSNumber.of(slot + 1);
+        return true;
+    }
+
+    /**
      * Append a single element and return the new length, or null when the ordinary property operations must run. A
      * native push supplies its calling context for the interrupt check. An indexed store supplies null because the
      * interpreter already polled. Neither growth nor conversion to reference storage changes the length slot.

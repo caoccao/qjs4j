@@ -22,6 +22,27 @@ public final class AndroidSmoke {
             if (!"ART42".equals(output.toString())) {
                 throw new AssertionError("JavaScript did not update the injected Java instance");
             }
+            check(context, "instanceof cache and injected Java classes", """
+                    (() => {
+                      function matches(value, type) { return value instanceof type; }
+                      function Item() {}
+                      const item = new Item();
+                      for (let i = 0; i < 32; i++) if (!matches(item, Item)) return false;
+                      Item.prototype = {};
+                      return !matches(item, Item) && matches(output, Builder)
+                        && !matches(item, Builder) && matches(new Item(), Item);
+                    })();
+                    """);
+            check(context, "dense numeric filter and for-of", """
+                    (() => {
+                      const values = [];
+                      for (let i = 0; i < 2048; i++) values.push(i);
+                      const odds = values.filter(x => (x & 1) !== 0);
+                      let total = 0;
+                      for (const x of odds) total = (total + x) | 0;
+                      return odds.length === 1024 && total === 1048576;
+                    })();
+                    """);
             check(context, "decoded numeric loops, bindings and recursion", """
                     (() => {
                       function sum(rows, n) {

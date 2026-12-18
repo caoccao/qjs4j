@@ -99,6 +99,171 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testForOfCapturedNextAndSharedCursor() {
+        assertStringWithJavet("""
+                (() => {
+                  function sum(iterable) {
+                    let s = 0;
+                    for (const v of iterable) s = (s + v) | 0;
+                    return s;
+                  }
+                  const a = Array.from({length: 1050}, (_, i) => i);
+                  const warm = sum(a);
+                  const it = a.values();
+                  it.next();
+                  const log = [];
+                  delete a[607];
+                  const proto = Object.create(Array.prototype);
+                  Object.defineProperty(proto, '607', {get() {
+                    log.push('getter', it.next().value);
+                    a.push(23);
+                    return 17;
+                  }});
+                  Object.setPrototypeOf(a, proto);
+                  a[903] = {valueOf() { log.push('coerce'); a.length = 947; return 42; }};
+                  const result = sum({[Symbol.iterator]() { return it; }});
+                  a.push(10);
+                  return [warm, result, it.next().done, ...log].join();
+                })()
+                """, """
+                (() => {
+                  function sum(a) {
+                    let s = 0;
+                    for (const v of a) s = (s + v) | 0;
+                    return s;
+                  }
+                  const items = Array.from({length: 2600}, (_, i) => i);
+                  const warm = sum(items);
+                  let calls = 0;
+                  const it = items.values();
+                  const next = it.next;
+                  it.next = function() {
+                    ++calls;
+                    if (calls === 40) this.next = next;
+                    return next.call(this);
+                  };
+                  return [warm, sum(it), calls, sum(items.keys()), sum(new Set(items))].join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testForOfCompletionAndFailedGuard() {
+        JSObject fixture = (JSObject) context.eval("""
+                function sum(a) {
+                  let s = 0;
+                  for (const v of a) s = (s + v) | 0;
+                  return s;
+                }
+                ({sum, numbers: Array(1024).fill(2), strings: Array(600).fill("0")})
+                """);
+        JSBytecodeFunction sum = (JSBytecodeFunction) fixture.get("sum");
+        Bytecode code = sum.getBytecode();
+        FunctionCaches caches = sum.getTemplate().getCaches();
+        int header = find(code, Opcode.FOR_OF_NEXT);
+        int jump = find(code, Opcode.GOTO);
+        assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("numbers")), 2048);
+        // Exhaustion on a batch boundary leaves the plan warm. A non-number at its first step defers it.
+        assertThat(caches.sampleLoop(header, jump)).isInstanceOf(NumericLoop.ForOf.class);
+        assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("strings")), 0);
+        assertThat(caches.sampleLoop(header, jump)).isNull();
+        assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("numbers")), 2048);
+    }
+
+    @Test
+    public void testForOfInterruptBudget() {
+        JSObject fixture = (JSObject) context.eval("""
+                function sum(a) {
+                  let s = 0;
+                  for (const x of a) s = s + x;
+                  return s;
+                }
+                ({sum, empty: [], values: Array(1301).fill(1), it: Array.from({length: 1301}, (_, i) => i).values()})
+                """);
+        JSBytecodeFunction sum = (JSBytecodeFunction) fixture.get("sum");
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        try {
+            int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+            vm.interruptCounter = 10000;
+            assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("empty")), 0);
+            int fixed = 10000 - vm.interruptCounter;
+            // Each element owes one FOR_OF_NEXT. Each full interval also owes the backward jumps.
+            vm.interruptCounter = fixed + 1301 + 1301 / interval * interval + 1;
+            assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("values")), 1301);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            JSIterator iterator = (JSIterator) fixture.get("it");
+            // Arm the interrupt after the native iterator factory's entry check, just before the first step.
+            iterator.set(JSPropertyKey.SYMBOL_ITERATOR,
+                    new JSNativeFunction(context, "values", 0, (ctx, self, args) -> {
+                        vm.interruptCounter = 6 * interval;
+                        ctx.getRuntime().requestInterrupt();
+                        return iterator;
+                    }));
+            assertThatThrownBy(() -> sum.call(context, JSUndefined.INSTANCE, iterator))
+                    .isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertNumberValue((JSNumber) iterator.stepValue(), 3 * interval);
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testForOfLateAbruptCompletion() {
+        assertStringWithJavet("""
+                (() => {
+                  function sum(it) {
+                    let s = 0;
+                    try {
+                      for (const v of it) s = s + v;
+                    } catch (e) { return s + ':' + e; }
+                    return s;
+                  }
+                  const log = [];
+                  const a = Array(1024).fill(1);
+                  const it = a.values();
+                  it.return = () => { log.push('close'); return {}; };
+                  a[607] = {valueOf() { log.push('convert'); throw 'stop'; }};
+                  log.push(sum(it), it.next().value);
+                  const b = Array(1024).fill(2);
+                  const other = b.values();
+                  other.return = () => { log.push('unexpected close'); return {}; };
+                  delete b[610];
+                  Object.setPrototypeOf(b, {get 610() { log.push('get'); throw 'step'; }});
+                  log.push(sum(other), other.next().value);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testForOfNumericBody() {
+        assertStringWithJavet("""
+                (() => {
+                  function fold(a, seed, factor) {
+                    let result = seed;
+                    for (const x of a) result = (result + x) * factor;
+                    return result;
+                  }
+                  function bits(a) {
+                    let s = 0;
+                    for (const x of a) s = (s ^ (x * 31337)) + (x >> 4);
+                    return s;
+                  }
+                  const a = Array.from({length: 2049}, (_, i) => i * 0.125);
+                  const log = [fold(a, 7, 0.5), bits(a), fold(a, Infinity, 1)];
+                  for (const n of [0, 255, 256, 511, 512, 513, 768, 769, 1024, 1025]) {
+                    log.push(Object.is(fold(Array(n).fill(-0), -0, 1), -0));
+                  }
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testInterruptBudget() {
         JSBytecodeFunction function = (JSBytecodeFunction) context.eval("""
                 (() => {

@@ -16,9 +16,11 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
+import com.caoccao.qjs4j.core.property.InstanceOfCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
@@ -177,6 +179,32 @@ public final class FunctionCaches {
         return cache;
     }
 
+    /** Each instanceof instruction remembers its own constructor layout. */
+    InstanceOfCache getInstanceOfCache(int pc, JSContext context) {
+        Object[] sites = siteData();
+        if (sites[pc] instanceof InstanceOfCache cache) {
+            return cache;
+        }
+        InstanceOfCache cache = new InstanceOfCache(context);
+        sites[pc] = cache;
+        return cache;
+    }
+
+    /** A final RETURN has no other site data. Remember unsupported bodies as well as successful decodes. */
+    NumericCallback.Plan getNumericCallback() {
+        if (!NumericLoopDecoder.isCallbackCandidate(bytecode)) {
+            return null;
+        }
+        int pc = bytecode.getLength() - 1;
+        Object[] sites = siteData();
+        if (sites[pc] == null) {
+            NumericCallback.Plan plan = NumericLoopDecoder.decodeCallback(bytecode);
+            sites[pc] = plan == null ? Boolean.FALSE : plan;
+            return plan;
+        }
+        return sites[pc] instanceof NumericCallback.Plan plan ? plan : null;
+    }
+
     /** The recursive evaluator has already matched a leading GET_LOC, so its slot is free for the decoded arms. */
     NumericRecursion getNumericRecursion() {
         Object[] sites = siteData();
@@ -241,11 +269,9 @@ public final class FunctionCaches {
      * Feedback is a hint only. Closures share the immutable plan, never the active frame's operands.
      */
     NumericLoop sampleLoop(int header, int jump) {
-        if (!NumericLoopDecoder.isCandidate(bytecode, header, jump)) {
-            return null;
-        }
-        Object[] sites = siteData();
-        Object entry = sites[jump];
+        // A jump's target is fixed in the template. Once a site qualifies, later polls can reuse that decision.
+        Object[] sites = siteData;
+        Object entry = sites == null ? null : sites[jump];
         if (entry instanceof LoopFeedback feedback) {
             if (feedback.skip > 0) {
                 feedback.skip--;
@@ -254,7 +280,9 @@ public final class FunctionCaches {
             return feedback.plan;
         }
         if (entry == null) {
-            sites[jump] = LoopFeedback.WARM;
+            if (NumericLoopDecoder.isCandidate(bytecode, header, jump)) {
+                siteData()[jump] = LoopFeedback.WARM;
+            }
             return null;
         }
         NumericLoop plan = NumericLoopDecoder.decode(bytecode, header, jump);

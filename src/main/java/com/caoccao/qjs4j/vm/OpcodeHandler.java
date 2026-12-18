@@ -276,7 +276,27 @@ public final class OpcodeHandler {
         frame.finishStackOpcode(op);
     }
 
+    /** Stack: value constructor -> boolean. */
     static void handleInstanceof(Opcode op, StackFrame frame) {
+        int sp = frame.sp;
+        JSStackValue[] stack = frame.stack();
+        VirtualMachine vm = frame.virtualMachine;
+        if (sp >= 2 && stack[sp - 1] instanceof JSFunction constructor && stack[sp - 2] instanceof JSValue value
+                && vm.pendingException == null && !vm.context.hasPendingException()) {
+            JSBoolean result = frame.caches.getInstanceOfCache(frame.pc, vm.context).test(vm.context, constructor,
+                    value);
+            if (result != null) {
+                // Preserve the interrupt check at entry to the intrinsic @@hasInstance call.
+                vm.checkExecutionInterrupt();
+                stack[sp - 2] = result;
+                frame.finishOpcode(op, sp - 1);
+                return;
+            }
+        }
+        handleInstanceofFallback(op, frame);
+    }
+
+    private static void handleInstanceofFallback(Opcode op, StackFrame frame) {
         CallStack operandStack = frame.beginStackOpcode();
         JSValue right = operandStack.pop();
         JSValue left = operandStack.pop();

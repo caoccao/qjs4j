@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.vm.NumericCallback;
 
 /** Array-producing operations that honor the receiver’s Symbol.species constructor. */
 final class ArraySpecies {
@@ -131,6 +132,41 @@ final class ArraySpecies {
             context.throwTypeError("Cannot define property " + index);
         }
         return false;
+    }
+
+    private static JSValue filterNumeric(JSContext context, ArrayLikeElements elements, JSValue callback,
+            JSValue callbackThis, JSObject result, NumericCallback numeric) {
+        // Keep the initial calls visible to the interpreter before specializing a long numeric traversal.
+        int samples = NumericCallback.WARMUP_COUNT;
+        long to = 0;
+        for (long i = 0; i < elements.length; i++) {
+            context.checkExecutionInterrupt();
+            JSValue element = elements.getPresent(i);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+            if (element == null) {
+                continue;
+            }
+            JSValue selected = samples == 0 ? numeric.tryCall(element, i) : null;
+            if (selected == null) {
+                selected = ArrayLikeElements.callElement(context, callback, callbackThis, element, i, elements.object);
+                if (context.hasPendingException()) {
+                    return context.getPendingException();
+                }
+                if (samples > 0 && element instanceof JSNumber) {
+                    samples--;
+                }
+            }
+            if (JSTypeChecking.isTruthy(selected)) {
+                boolean appended = result instanceof JSArray array && array.tryAppendDataProperty(to, element);
+                if (!appended && !define(context, result, to, element)) {
+                    return context.getPendingException();
+                }
+                to++;
+            }
+        }
+        return result;
     }
 
     static JSValue flatten(JSContext context, JSValue thisArg, JSValue[] args, boolean map) {
@@ -251,9 +287,14 @@ final class ArraySpecies {
             return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
         }
 
+        if (filter && length > NumericCallback.WARMUP_COUNT) {
+            NumericCallback numeric = NumericCallback.prepare(context, callback, callbackThis);
+            if (numeric != null) {
+                return filterNumeric(context, elements, callback, callbackThis, resultObj, numeric);
+            }
+        }
         long resultIndex = 0;
         for (long i = 0; i < length; i++) {
-
             context.checkExecutionInterrupt();
             JSValue element = elements.getPresent(i);
             if (context.hasPendingException()) {
@@ -267,13 +308,10 @@ final class ArraySpecies {
                 return context.getPendingException();
             }
             if (filter) {
-                if (JSTypeConversions.toBoolean(mapped) != JSBoolean.TRUE) {
-                    continue;
+                if (JSTypeChecking.isTruthy(mapped) && !define(context, resultObj, resultIndex++, element)) {
+                    return context.getPendingException();
                 }
-
-                mapped = element;
-            }
-            if (!define(context, resultObj, filter ? resultIndex++ : i, mapped)) {
+            } else if (!define(context, resultObj, i, mapped)) {
                 return context.getPendingException();
             }
         }
