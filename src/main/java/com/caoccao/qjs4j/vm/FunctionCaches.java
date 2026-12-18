@@ -281,7 +281,7 @@ public final class FunctionCaches {
 
     /**
      * Two samples at the same backward jump qualify the loop for decoding. A null plan remembers unsupported bytecode.
-     * Feedback is a hint only. Closures share the immutable plan, never the active frame's operands.
+     * Closures share decoded operations and the last linked numeric plan, never the active frame's operands.
      */
     NumericLoop sampleLoop(int header, int jump) {
         // A jump's target is fixed in the template. Once a site qualifies, later polls can reuse that decision.
@@ -301,7 +301,12 @@ public final class FunctionCaches {
             return null;
         }
         NumericLoop plan = NumericLoopDecoder.decode(bytecode, header, jump);
-        sites[jump] = new LoopFeedback(plan);
+        LoopFeedback feedback = new LoopFeedback(plan);
+        sites[jump] = feedback;
+        if (LoopFeedback.CALL_PROFILE_SAMPLES > 0 && plan instanceof NumericLoop.DirectCall) {
+            feedback.skip = LoopFeedback.CALL_PROFILE_SAMPLES - 1;
+            return null;
+        }
         return plan;
     }
 
@@ -313,6 +318,9 @@ public final class FunctionCaches {
     }
 
     private static final class LoopFeedback {
+        // On JDK 21, switching away from ordinary calls too early leaves C2 with a poor call profile.
+        // Count polls only during initial profiling. No per-call or steady-state checks are needed.
+        static final int CALL_PROFILE_SAMPLES = Runtime.version().feature() == 21 ? 512 : 0;
         static final int RETRY_SAMPLES = 8;
         static final Object WARM = new Object();
         final NumericLoop plan;

@@ -35,6 +35,7 @@ final class NumericLoopDecoder {
     /** A local store and a local increment or decrement, just before the jump. */
     private static final int TRAILER_SIZE = OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_U8;
     private int accumulatorCapture = -1;
+    private NumericLoop.Call call;
     private final Bytecode code;
     private final int end;
     private int handlerCost;
@@ -60,7 +61,7 @@ final class NumericLoopDecoder {
         initial = new double[next + stack.length];
     }
 
-    private boolean decodeArithmetic() {
+    private boolean decodeArithmetic(boolean allowCall) {
         int argumentBase = 0;
         int methodAtom = -1;
         while (pc < end) {
@@ -109,10 +110,31 @@ final class NumericLoopDecoder {
                     stack[sp - 2] = next++;
                     sp--;
                 }
+                case UNDEFINED -> {
+                    // Stack: function -> function undefined. Protect both slots while decoding the arguments.
+                    if (!allowCall || sp == 0 || argumentBase != 0 || call != null || read != null || stringRead != null
+                            || !targets.isEmpty() || stack[sp - 1] >= code.getLocalCount()) {
+                        return false;
+                    }
+                    argumentBase = ++sp;
+                }
+                case CALL -> {
+                    int count = code.readU16(operand);
+                    if (argumentBase == 0 || methodAtom >= 0 || count < 1 || count > 2 || sp != argumentBase + count
+                            || !requireNumber(stack[argumentBase])
+                            || count == 2 && !requireNumber(stack[argumentBase + 1])) {
+                        return false;
+                    }
+                    sp = argumentBase - 2;
+                    call = new NumericLoop.Call(operations.size(), sp, stack[sp], stack[argumentBase],
+                            count == 2 ? stack[argumentBase + 1] : -1, next);
+                    stack[sp++] = next++;
+                    argumentBase = 0;
+                }
                 case GET_FIELD2 -> {
                     // Stack: receiver -> method receiver. Keep the two slots out of the index expression.
-                    if (sp == 0 || argumentBase != 0 || read != null || stringRead != null || !targets.isEmpty()
-                            || stack[sp - 1] >= code.getLocalCount() || pc >= end
+                    if (sp == 0 || argumentBase != 0 || call != null || read != null || stringRead != null
+                            || !targets.isEmpty() || stack[sp - 1] >= code.getLocalCount() || pc >= end
                             || code.readOpcode(pc++) != OpcodeCodes.SWAP) {
                         return false;
                     }
@@ -124,7 +146,7 @@ final class NumericLoopDecoder {
                 }
                 case CALL_METHOD -> {
                     // Stack: method receiver index -> number. The live property cache must confirm the intrinsic.
-                    if (argumentBase == 0 || sp != argumentBase + 1 || code.readU16(operand) != 1
+                    if (argumentBase == 0 || methodAtom < 0 || sp != argumentBase + 1 || code.readU16(operand) != 1
                             || !requireNumber(stack[argumentBase])) {
                         return false;
                     }
@@ -136,7 +158,7 @@ final class NumericLoopDecoder {
                     argumentBase = 0;
                 }
                 case GET_ARRAY_EL -> {
-                    if (argumentBase != 0 || stringRead != null || !decodeRead()) {
+                    if (argumentBase != 0 || call != null || stringRead != null || !decodeRead()) {
                         return false;
                     }
                 }
@@ -149,8 +171,8 @@ final class NumericLoopDecoder {
         return argumentBase == 0;
     }
 
-    private boolean decodeBody() {
-        return decodeArithmetic() && sp == 1 && requireNumber(stack[0]) && (targets.isEmpty() || read != null);
+    private boolean decodeBody(boolean allowCall) {
+        return decodeArithmetic(allowCall) && sp == 1 && requireNumber(stack[0]) && (targets.isEmpty() || read != null);
     }
 
     private NumericLoop decodeCounted() {
@@ -181,7 +203,7 @@ final class NumericLoopDecoder {
             targets.set(local);
             pc += OpcodeCodes.SIZE_U16;
         }
-        if (!decodeBody()) {
+        if (!decodeBody(true)) {
             return null;
         }
         int increment = step == OpcodeCodes.INC_LOC ? 1 : -1;
@@ -189,6 +211,10 @@ final class NumericLoopDecoder {
         int[] locals = inputs.stream().toArray();
         double[] registers = Arrays.copyOf(initial, next);
         NumericLoop.Binary[] body = operations.toArray(NumericLoop.Binary[]::new);
+        if (call != null) {
+            return new NumericLoop.DirectCall(counter, limit, comparison, increment, destination, result, space,
+                    handlerCost, locals, registers, body, call);
+        }
         if (stringRead != null) {
             return new NumericLoop.StringIndex(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, stringRead);
@@ -215,7 +241,7 @@ final class NumericLoopDecoder {
         handlerCost = 1; // FOR_OF_NEXT
         inputs.set(destination);
         pc += FOR_OF_HEADER_SIZE;
-        if (!decodeBody() || read != null || stringRead != null) {
+        if (!decodeBody(false) || read != null || stringRead != null) {
             return null;
         }
         // The iterator supplies a fresh value before the first use of this binding.
@@ -301,8 +327,8 @@ final class NumericLoopDecoder {
     }
 
     /**
-     * Negative operands name captures, which can only supply an array or string. A fresh binding is readable after its
-     * initializer. All other local inputs need a number guard on entry.
+     * Negative operands name captures, which can only supply a receiver or callee. A fresh binding is readable after
+     * its initializer. All other local inputs need a number guard on entry.
      */
     private boolean requireNumber(int register) {
         if (register < 0) {
@@ -332,7 +358,7 @@ final class NumericLoopDecoder {
         decoder.accumulatorCapture = code.readU16(decoder.end + 1);
         // Reserve the first temporary for the live capture. Other captures cannot be numeric inputs.
         int accumulator = decoder.next++;
-        if (!decoder.decodeBody() || decoder.read != null || decoder.stringRead != null || decoder.inputs.isEmpty()
+        if (!decoder.decodeBody(false) || decoder.read != null || decoder.stringRead != null || decoder.inputs.isEmpty()
                 || decoder.inputs.length() > 2) {
             return null;
         }
@@ -356,7 +382,7 @@ final class NumericLoopDecoder {
             default -> -1;
         };
         NumericLoopDecoder decoder = new NumericLoopDecoder(code, 0, length, comparison < 0 ? 1 : 2);
-        if (!decoder.decodeArithmetic() || decoder.read != null || decoder.stringRead != null
+        if (!decoder.decodeArithmetic(false) || decoder.read != null || decoder.stringRead != null
                 || decoder.sp != (comparison < 0 ? 1 : 2) || !decoder.requireNumber(decoder.stack[0])
                 || comparison >= 0 && !decoder.requireNumber(decoder.stack[1]) || decoder.inputs.isEmpty()
                 || decoder.inputs.length() > 2) {

@@ -127,14 +127,11 @@ public class AsyncTest extends BaseJavetTest {
 
     @Test
     void testAsyncFunctionErrorHandling() {
-        assertUndefinedWithJavet("""
+        assertStringWithJavet("""
                 async function test() {
                     throw 'test error';
                 }
-                const promise = test();
-                if (promise.state === 'rejected') {
-                    throw promise.result;
-                }""");
+                test();""");
     }
 
     @Test

@@ -16,13 +16,17 @@
 
 package com.caoccao.qjs4j;
 
+import com.caoccao.javet.enums.JavetPromiseRejectEvent;
 import com.caoccao.javet.exceptions.JavetException;
 import com.caoccao.javet.interfaces.IJavetSupplier;
 import com.caoccao.javet.interfaces.IJavetUniFunction;
 import com.caoccao.javet.interop.V8Host;
 import com.caoccao.javet.interop.V8Runtime;
+import com.caoccao.javet.interop.callback.IJavetPromiseRejectCallback;
+import com.caoccao.javet.interop.callback.JavetPromiseRejectCallback;
 import com.caoccao.javet.interop.options.V8RuntimeOptions;
 import com.caoccao.javet.utils.JavetOSUtils;
+import com.caoccao.javet.utils.JavetResourceUtils;
 import com.caoccao.javet.values.V8Value;
 import com.caoccao.javet.values.primitive.*;
 import com.caoccao.javet.values.reference.V8ValueBooleanObject;
@@ -35,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 
 import java.io.File;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -159,11 +164,16 @@ public class BaseJavetTest extends BaseTest {
                     try (V8Value value = v8Runtime.getExecutor(code).setModule(moduleMode).execute()) {
                         if (value instanceof V8ValuePromise promise) {
                             v8Runtime.await();
-                            assertThat(promise.getState()).as(code).isNotEqualTo(V8ValuePromise.STATE_PENDING);
+                            int state = promise.getState();
+                            assertThat(state).as(code).isNotEqualTo(V8ValuePromise.STATE_PENDING);
+                            Object result = readPromise.apply(promise);
+                            if (state == V8ValuePromise.STATE_REJECTED) {
+                                // The host consumes the rejection as the expected result of this assertion.
+                                promise.markAsHandled();
+                            }
                             return moduleMode
-                                    ? readPromise.apply(promise)
-                                    : new Settlement(promise.getState() == V8ValuePromise.STATE_FULFILLED,
-                                            readPromise.apply(promise));
+                                    ? result
+                                    : new Settlement(state == V8ValuePromise.STATE_FULFILLED, result);
                         }
                         assertThat(value).as(code).isInstanceOf(expectedType);
                         return readValue.apply(expectedType.cast(value));
@@ -196,12 +206,15 @@ public class BaseJavetTest extends BaseTest {
     protected <E extends Exception, T> void assertWithJavet(IJavetSupplier<T, E> javetSupplier,
             Supplier<T> qjs4jSupplier) {
         T expectedResult = null;
-        Throwable expectedException = null;
-        try {
-            expectedResult = javetSupplier.get();
-        } catch (Throwable t) {
-            expectedException = t;
-            assertThat(expectedException).isInstanceOf(JavetException.class);
+        Exception expectedException = null;
+        try (PromiseRejections rejections = new PromiseRejections()) {
+            rejections.install();
+            try {
+                expectedResult = javetSupplier.get();
+            } catch (Exception e) {
+                expectedException = e;
+                assertThat(e).isInstanceOf(JavetException.class);
+            }
         }
         if (expectedException == null) {
             T result = qjs4jSupplier.get();
@@ -240,6 +253,55 @@ public class BaseJavetTest extends BaseTest {
         debugMode = false;
         moduleMode = false;
         super.tearDown();
+    }
+
+    /** A synchronous rejection can be handled by the very next await. Check after the script and its jobs finish. */
+    private final class PromiseRejections implements IJavetPromiseRejectCallback, AutoCloseable {
+        private JavetException failure;
+        private final IJavetPromiseRejectCallback previous = v8Runtime.getPromiseRejectCallback();
+        private final List<V8ValuePromise> rejected = new ArrayList<>();
+
+        @Override
+        public void callback(JavetPromiseRejectEvent event, V8ValuePromise promise, V8Value value) {
+            if (event == JavetPromiseRejectEvent.PromiseRejectWithNoHandler) {
+                try {
+                    // Javet closes callback arguments on return. Retain a handle to the same promise.
+                    rejected.add(promise.toClone(true));
+                } catch (JavetException e) {
+                    failure = e;
+                }
+            } else if (event != JavetPromiseRejectEvent.PromiseHandlerAddedAfterReject) {
+                previous.callback(event, promise, value);
+            }
+        }
+
+        @Override
+        public void close() {
+            v8Runtime.setPromiseRejectCallback(previous);
+            try {
+                if (failure != null) {
+                    throw failure;
+                }
+                for (V8ValuePromise promise : rejected) {
+                    if (!promise.hasHandler()) {
+                        try (V8Value reason = promise.getResult()) {
+                            throw new AssertionError("Unhandled V8 promise rejection: " + reason);
+                        }
+                    }
+                }
+            } catch (JavetException e) {
+                throw new AssertionError("Failed to check V8 promise rejections", e);
+            } finally {
+                JavetResourceUtils.safeClose(rejected);
+            }
+        }
+
+        void install() {
+            // Tests with an explicit observer need the original event sequence.
+            if (previous instanceof JavetPromiseRejectCallback) {
+                v8Runtime.setPromiseRejectCallback(this);
+            }
+        }
     }
 
     /** How a promise settled, and with what, compared as one value. */

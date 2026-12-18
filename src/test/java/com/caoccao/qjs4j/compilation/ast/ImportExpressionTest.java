@@ -50,7 +50,9 @@ class ImportExpressionTest extends BaseJavetTest {
     void testDynamicImportInAsyncFunctionReturnsPromise() {
         assertStringWithJavet("""
                 async function load() {
-                    return typeof import('missing-dynamic-import-module.js').then;
+                    const promise = import('missing-dynamic-import-module.js');
+                    promise.catch(() => {});
+                    return typeof promise.then;
                 }
                 load();
                 """);
@@ -76,12 +78,18 @@ class ImportExpressionTest extends BaseJavetTest {
 
     @Test
     void testDynamicImportReturnsPromise() {
-        assertStringWithJavet("typeof import('missing-dynamic-import-module.js').then");
+        assertStringWithJavet("""
+                const promise = import('missing-dynamic-import-module.js');
+                promise.catch(() => {});
+                typeof promise.then""");
     }
 
     @Test
     void testDynamicImportReturnsPromiseObject() {
-        assertStringWithJavet("typeof import('missing-dynamic-import-module.js')");
+        assertStringWithJavet("""
+                const promise = import('missing-dynamic-import-module.js');
+                promise.catch(() => {});
+                typeof promise""");
     }
 
     @Test
@@ -108,11 +116,17 @@ class ImportExpressionTest extends BaseJavetTest {
 
     @Test
     void testDynamicImportWithTrailingComma() {
-        assertStringWithJavet("typeof import('missing-dynamic-import-module.js',)");
+        assertStringWithJavet("""
+                const promise = import('missing-dynamic-import-module.js',);
+                promise.catch(() => {});
+                typeof promise""");
     }
 
     @Test
     void testDynamicImportWithTwoArgsTrailingComma() {
-        assertStringWithJavet("typeof import('missing-dynamic-import-module.js', {},)");
+        assertStringWithJavet("""
+                const promise = import('missing-dynamic-import-module.js', {},);
+                promise.catch(() => {});
+                typeof promise""");
     }
 }

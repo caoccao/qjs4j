@@ -21,18 +21,21 @@ import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
+import java.util.Arrays;
 
 /**
  * A decoded, side-effect-free expression followed by a local store and a back edge. The first registers are locals.
- * Constants and intermediate results have their own registers, so a load is just an operand index. Only the decoder
- * writes the plan. Working registers belong to the current invocation.
+ * Constants and intermediate results have their own registers, so a load is just an operand index. Decoded operations
+ * are immutable. Working registers belong to the current invocation.
  */
 abstract sealed class NumericLoop {
     final int destination;
+    final Binary finalOperation;
     final int handlerCost;
     final double[] initial;
     final int[] inputs;
     final Binary[] operations;
+    private final int prefixLength;
     final Result result;
     final int stackSpace;
 
@@ -45,6 +48,10 @@ abstract sealed class NumericLoop {
         this.inputs = inputs;
         this.initial = initial;
         this.operations = operations;
+        // An identity function can return an earlier argument even when a later argument did arithmetic.
+        int last = operations.length - 1;
+        finalOperation = last >= 0 && operations[last].output == result.register ? operations[last] : null;
+        prefixLength = finalOperation == null ? operations.length : last;
     }
 
     final void evaluate(double[] registers, int start, int end) {
@@ -52,6 +59,19 @@ abstract sealed class NumericLoop {
             Binary operation = operations[i];
             registers[operation.output] = operation.apply(registers[operation.left], registers[operation.right]);
         }
+    }
+
+    /** Forward the last arithmetic result to the local store without writing and reloading a temporary. */
+    final double evaluateResult(double[] registers, int start) {
+        if (start < prefixLength) {
+            evaluate(registers, start, prefixLength);
+        }
+        Binary operation = finalOperation;
+        if (operation == null) {
+            return result.value(registers);
+        }
+        double value = operation.apply(registers[operation.left], registers[operation.right]);
+        return result.truncate ? Interpreter.int32(value) : value;
     }
 
     /**
@@ -102,6 +122,10 @@ abstract sealed class NumericLoop {
         }
     }
 
+    /** A direct call with an undefined receiver. A negative second operand means only one argument was supplied. */
+    record Call(int position, int base, int source, int first, int second, int output) {
+    }
+
     /** A miss on a speculative indexed read discards the private registers for the entire batch. */
     static final class Counted extends NumericLoop {
         private final int comparison;
@@ -109,6 +133,7 @@ abstract sealed class NumericLoop {
         private final int increment;
         private final int limit;
         private final IndexedRead read;
+        private final boolean reduction;
 
         Counted(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
                 int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read) {
@@ -118,6 +143,8 @@ abstract sealed class NumericLoop {
             this.comparison = comparison;
             this.increment = increment;
             this.read = read;
+            reduction = read == null && operations.length == 1 && finalOperation != null
+                    && finalOperation.left == destination && finalOperation.right == counter;
         }
 
         @Override
@@ -150,21 +177,25 @@ abstract sealed class NumericLoop {
                 }
             }
             JSValue[] values = bindings == null ? null : new JSValue[frame.locals.length];
-            int count = 0;
-            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                    && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                int start = 0;
-                if (read != null) {
-                    evaluate(registers, 0, read.position);
-                    if (!read.load(frame.virtualMachine.context, array, registers, field, bindings, values)) {
-                        return -1;
+            int count;
+            if (reduction) {
+                count = reduce(registers);
+            } else {
+                count = 0;
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    int start = 0;
+                    if (read != null) {
+                        evaluate(registers, 0, read.position);
+                        if (!read.load(frame.virtualMachine.context, array, registers, field, bindings, values)) {
+                            return -1;
+                        }
+                        start = read.position;
                     }
-                    start = read.position;
+                    registers[destination] = evaluateResult(registers, start);
+                    registers[counter] += increment;
+                    count++;
                 }
-                evaluate(registers, start, operations.length);
-                registers[destination] = result.value(registers);
-                registers[counter] += increment;
-                count++;
             }
             if (count != 0) {
                 if (bindings != null) {
@@ -178,6 +209,112 @@ abstract sealed class NumericLoop {
                 frame.virtualMachine.interruptCounter -= count * handlerCost;
             }
             return count;
+        }
+
+        /** Keep both loop-carried values in JVM locals for a reduction over the counter. */
+        private int reduce(double[] registers) {
+            double index = registers[counter];
+            double bound = registers[limit];
+            double value = registers[destination];
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(comparison, index, bound)) {
+                value = finalOperation.apply(value, index);
+                if (result.truncate) {
+                    value = Interpreter.int32(value);
+                }
+                index += increment;
+                count++;
+            }
+            registers[destination] = value;
+            registers[counter] = index;
+            return count;
+        }
+    }
+
+    /**
+     * Resolve the live callee on every batch. Between polls the caller and callee only compute numbers, so neither can
+     * rebind the function or observe intermediate call frames. Leave a due interrupt to the exact call site.
+     */
+    static final class DirectCall extends NumericLoop {
+        private final Call call;
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private Link link;
+
+        DirectCall(int counter, int limit, int comparison, int increment, int destination, Result result,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, Call call) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.call = call;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            VirtualMachine vm = frame.virtualMachine;
+            if (!(receiver(frame, call.source) instanceof JSBytecodeFunction function)
+                    || !function.isDirectlyCallable(vm.context)) {
+                return -1;
+            }
+            NumericCallback.Plan callee = function.getTemplate().caches.getNumericCallback();
+            if (callee == null || callee.comparison() >= 0 || callee.parameters() == 2 && call.second < 0
+                    || !NumericCallback.canCall(vm.context, function, callee.parameters())
+                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth() || vm.context.hasPendingException()) {
+                return -1;
+            }
+            Link current = link;
+            if (current == null || current.callee != callee) {
+                current = new Link(callee, inline(callee));
+                link = current;
+            }
+            int count = current.loop.execute(frame, sp);
+            if (count > 0) {
+                vm.lastConstructorThisArg = function.getCallReceiver(vm.context, JSUndefined.INSTANCE);
+            }
+            return count;
+        }
+
+        /**
+         * Inline the arithmetic when the target plan changes. Parameters name the caller's argument registers. The
+         * remaining callee slots have a disjoint range, including the constants. No closure, frame or receiver is
+         * retained by the cache.
+         */
+        private Counted inline(NumericCallback.Plan callee) {
+            double[] constants = Arrays.copyOf(initial, initial.length + callee.initial().length);
+            System.arraycopy(callee.initial(), 0, constants, initial.length, callee.initial().length);
+            Binary[] body = new Binary[operations.length + callee.operations().length];
+            System.arraycopy(operations, 0, body, 0, call.position);
+            int next = call.position;
+            for (Binary op : callee.operations()) {
+                body[next++] = new Binary(op.opcode, slot(callee, op.left), slot(callee, op.right),
+                        initial.length + op.output);
+            }
+            // The result may be a parameter, even when the callee has no arithmetic of its own.
+            int value = slot(callee, callee.left());
+            for (int i = call.position; i < operations.length; i++) {
+                Binary op = operations[i];
+                body[next++] = new Binary(op.opcode, op.left == call.output ? value : op.left,
+                        op.right == call.output ? value : op.right, op.output);
+            }
+            Result output = result.register == call.output ? new Result(value, result.truncate) : result;
+            // The callee reuses the call operands, leaving earlier caller temporaries below its stack base.
+            int space = Math.max(stackSpace, call.base + callee.stackSpace());
+            return new Counted(counter, limit, comparison, increment, destination, output, space,
+                    handlerCost + callee.charge(), inputs, constants, body, null);
+        }
+
+        private int slot(NumericCallback.Plan callee, int register) {
+            if (register >= callee.parameters()) {
+                return initial.length + register;
+            }
+            return register == 0 ? call.first : call.second;
+        }
+
+        private record Link(NumericCallback.Plan callee, Counted loop) {
         }
     }
 
@@ -220,8 +357,7 @@ abstract sealed class NumericLoop {
             int count = 0;
             while (true) {
                 registers[element] = number.value();
-                evaluate(registers, 0, operations.length);
-                registers[destination] = result.value(registers);
+                registers[destination] = evaluateResult(registers, 0);
                 if (++count == Interpreter.BACKWARD_JUMPS_PER_POLL
                         || !(iterator.tryStepDenseNumber() instanceof JSNumber following)) {
                     break;
@@ -336,8 +472,7 @@ abstract sealed class NumericLoop {
                     // Truncate toward zero, map NaN to zero and leave saturated indices out of range.
                     int index = (int) registers[read.index];
                     registers[read.output] = index >= 0 && index < text.length() ? text.charAt(index) : Double.NaN;
-                    evaluate(registers, read.position, operations.length);
-                    registers[destination] = result.value(registers);
+                    registers[destination] = evaluateResult(registers, read.position);
                     registers[counter] += increment;
                     count++;
                 }

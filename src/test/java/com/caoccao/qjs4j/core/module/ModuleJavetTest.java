@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.module;
 
+import com.caoccao.javet.interop.V8Scope;
+import com.caoccao.javet.interop.callback.IV8ModuleResolver;
 import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,6 +25,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 abstract class ModuleJavetTest extends BaseJavetTest {
     @TempDir
@@ -34,26 +38,28 @@ abstract class ModuleJavetTest extends BaseJavetTest {
         Files.writeString(entry, source);
         assertWithJavet(() -> {
             v8Runtime.resetContext();
-            v8Runtime.setV8ModuleResolver((runtime, name, referrer) -> {
-                Path path = moduleDirectory.resolve(name).normalize();
-                try {
-                    return runtime.getExecutor(Files.readString(path)).setResourceName(path.toString())
-                            .compileV8Module();
-                } catch (IOException error) {
-                    throw new UncheckedIOException(error);
-                }
-            });
-            v8Runtime.getExecutor(source).setResourceName(entry.toString()).setModule(true).executeVoid();
-            v8Runtime.await();
-            try {
+            IV8ModuleResolver previousResolver = v8Runtime.getV8ModuleResolver();
+            try (V8Scope modules = v8Runtime.getV8Scope()) {
+                v8Runtime.setV8ModuleResolver((runtime, name, referrer) -> {
+                    Path path = moduleDirectory.resolve(name).normalize();
+                    try {
+                        return modules.add(runtime.getExecutor(Files.readString(path)).setResourceName(path.toString())
+                                .compileV8Module());
+                    } catch (IOException error) {
+                        throw new UncheckedIOException(error);
+                    }
+                });
+                v8Runtime.getExecutor(source).setResourceName(entry.toString()).setModule(true).executeVoid();
+                v8Runtime.await();
                 return v8Runtime.getExecutor(probe).executeString();
             } finally {
-                v8Runtime.removeV8Modules(true);
+                v8Runtime.setV8ModuleResolver(previousResolver);
             }
         }, () -> {
             resetContext().eval(source, entry.toString(), true);
             context.processMicrotasks();
             return context.eval(probe).toString();
         });
+        assertThat(v8Runtime.getV8ModuleCount()).as("V8 module count").isZero();
     }
 }
