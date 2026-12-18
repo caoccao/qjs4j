@@ -85,6 +85,26 @@ public class RecursiveReturnTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDecodedRecursionUsesCurrentClosure() {
+        assertStringWithJavet("""
+                (() => {
+                    function make(offset) {
+                        function f(n) { return n <= 0 ? 1 : f(n - 1) + next(n - 1); }
+                        let next = f;
+                        return [f, () => { next = n => offset + n; }];
+                    }
+                    const [a, changeA] = make(10);
+                    const [b, changeB] = make(20);
+                    const results = [a(6), b(5)];
+                    changeB();
+                    results.push(b(4), a(4));
+                    changeA();
+                    return results.concat(a(3), b(3)).join();
+                })()
+                """);
+    }
+
+    @Test
     public void testIfTrueAndNonReturningIntegerLoad() {
         // if (n > 0) return true; else return 100000 + n;
         BytecodeEmitter emitter = new BytecodeEmitter();
@@ -285,6 +305,17 @@ public class RecursiveReturnTest extends BaseJavetTest {
                 function down(n, x) { return n > 0 ? down(x, x) : n; }
                 [Object.is(down(1, -0), -0), Number.isNaN(up(-1, NaN)),
                  up(-1, Infinity), down(1, -Infinity), typeof down(1, 0n)].join()
+                """);
+    }
+
+    @Test
+    public void testUnsupportedRecursiveOperators() {
+        assertStringWithJavet("""
+                (() => {
+                    function halve(n) { return n <= 0 ? 1 : halve(n - 1) / 2; }
+                    function split(n) { return n < 1 ? n : 1 + split(n / 2); }
+                    return [halve(5), split(8)].join();
+                })()
                 """);
     }
 }

@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
 import com.caoccao.qjs4j.core.value.JSStackValue;
@@ -652,7 +653,7 @@ public final class OpcodeHandler {
         JSValue value = (JSValue) stack[sp - 1];
         if (value instanceof JSObject source && sp - 2 >= frame.frameStackBase && stack[sp - 2] == source
                 && pc + 1 < frame.instructions.length && frame.instructions[pc + 1] == OpcodeCodes.DROP) {
-            initializeObjectBindings(frame, source, pc + 2);
+            initializeObjectBindings(frame, source);
             return;
         }
         JSObject object = frame.virtualMachine.toObject(value);
@@ -818,19 +819,13 @@ public final class OpcodeHandler {
      * reuse that slot, so a cache hit can initialize the local directly. Leave the source for the interpreter on a
      * miss.
      */
-    private static void initializeObjectBindings(StackFrame frame, JSObject source, int pc) {
+    private static void initializeObjectBindings(StackFrame frame, JSObject source) {
         byte[] code = frame.instructions;
-        JSContext context = frame.virtualMachine.context;
-        final int storeOffset = 1 + OpcodeCodes.SIZE_I32;
-        final int bindingSize = storeOffset + OpcodeCodes.SIZE_U16;
-        while (pc <= code.length - bindingSize && code[pc] == OpcodeCodes.DUP && code[pc + 1] == OpcodeCodes.GET_FIELD
-                && code[pc + storeOffset] == OpcodeCodes.PUT_LOC) {
-            JSValue value = frame.caches.getFieldReadCache(ByteArrayAccess.read32(code, pc + 2)).get(context, source);
-            if (value == null) {
-                break;
-            }
-            frame.locals[ByteArrayAccess.read16(code, pc + storeOffset + 1)] = value;
-            pc += bindingSize;
+        int pc = frame.pc + 2;
+        JSPropertyCache.Bindings bindings = frame.caches.getObjectBindings(frame.pc, source);
+        if (bindings != null) {
+            int initialized = bindings.initialize(frame.virtualMachine.context, source, frame.locals);
+            pc += initialized * FunctionCaches.OBJECT_BINDING_SIZE;
         }
         JSStackValue[] stack = frame.stack();
         int limit = frame.sp;

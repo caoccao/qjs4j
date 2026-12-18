@@ -16,25 +16,28 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
-import com.caoccao.qjs4j.core.value.JSStackValue;
 
 /**
- * Execution caches shared by a function template and its closures. Names are indexed by atom and stack markers by
- * instruction position. Each array is allocated only when its first instruction executes.
+ * Execution caches shared by a function template and its closures. Names are indexed by atom. Stack markers, object
+ * bindings and decoded sequences are indexed by instruction position. Each array is allocated only when its first
+ * instruction executes.
  */
 public final class FunctionCaches {
+    /** DUP, GET_FIELD name, PUT_LOC local. */
+    static final int OBJECT_BINDING_SIZE = 1 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
     private final Bytecode bytecode;
     private JSPropertyCache[] defineFieldCaches;
     private JSPropertyCache[] getFieldCaches;
     private GlobalVariableCache[] globalVariableCaches;
     private JSPropertyKey[] propertyKeyCache;
     private JSPropertyCache[] putFieldCaches;
-    private JSStackValue[] siteMarkers;
+    private Object[] siteData;
 
     FunctionCaches(Bytecode bytecode) {
         this.bytecode = bytecode;
@@ -48,6 +51,34 @@ public final class FunctionCaches {
         return cache;
     }
 
+    private JSPropertyCache.Bindings decodeObjectBindings(int start, JSObject source) {
+        byte[] code = bytecode.getInstructions();
+        int end = start;
+        while (end <= code.length - OBJECT_BINDING_SIZE && code[end] == OpcodeCodes.DUP
+                && code[end + 1] == OpcodeCodes.GET_FIELD
+                && code[end + 1 + OpcodeCodes.SIZE_I32] == OpcodeCodes.PUT_LOC) {
+            end += OBJECT_BINDING_SIZE;
+        }
+        if (end == start) {
+            return null;
+        }
+        int count = (end - start) / OBJECT_BINDING_SIZE;
+        JSPropertyCache[] fields = new JSPropertyCache[count];
+        int[] locals = new int[count];
+        for (int i = 0; i < count; i++, start += OBJECT_BINDING_SIZE) {
+            fields[i] = getFieldReadCache(bytecode.readI32(start + 2));
+            locals[i] = bytecode.readU16(start + 2 + OpcodeCodes.SIZE_I32);
+        }
+        return new JSPropertyCache.Bindings(source, fields, locals);
+    }
+
+    /** A failed numeric guard can be temporary. Avoid trying the same plan at every poll in a non-numeric loop. */
+    void deferLoop(int jump) {
+        if (siteData[jump] instanceof LoopFeedback feedback) {
+            feedback.skip = LoopFeedback.RETRY_SAMPLES;
+        }
+    }
+
     /** A speculative read must leave a cold cache untouched until normal dispatch reaches the instruction. */
     JSPropertyCache findFieldReadCache(int atomIndex) {
         JSPropertyCache[] caches = getFieldCaches;
@@ -59,6 +90,10 @@ public final class FunctionCaches {
         return caches != null && atomIndex >= 0 && atomIndex < caches.length ? caches[atomIndex] : null;
     }
 
+    JSPropertyCache.Bindings findObjectBindings(int pc) {
+        return siteData != null && siteData[pc] instanceof JSPropertyCache.Bindings bindings ? bindings : null;
+    }
+
     /**
      * The {@link JSCatchOffset} the {@code CATCH} instruction at {@code pc} pushes, created once per instruction.
      *
@@ -67,14 +102,14 @@ public final class FunctionCaches {
      * @return the shared marker
      */
     JSCatchOffset getCatchOffsetMarker(int pc) {
-        JSStackValue[] markers = siteMarkers();
-        if (markers[pc] instanceof JSCatchOffset existing) {
+        Object[] sites = siteData();
+        if (sites[pc] instanceof JSCatchOffset existing) {
             return existing;
         }
         int operand = bytecode.readI32(pc + 1);
         int target = pc + OpcodeCodes.SIZE_I32 + (operand & ~BytecodeOperands.CATCH_FINALLY_FLAG);
         JSCatchOffset marker = new JSCatchOffset(target, (operand & BytecodeOperands.CATCH_FINALLY_FLAG) != 0);
-        markers[pc] = marker;
+        sites[pc] = marker;
         return marker;
     }
 
@@ -142,6 +177,30 @@ public final class FunctionCaches {
         return cache;
     }
 
+    /** The recursive evaluator has already matched a leading GET_LOC, so its slot is free for the decoded arms. */
+    NumericRecursion getNumericRecursion() {
+        Object[] sites = siteData();
+        if (sites[0] instanceof NumericRecursion plan) {
+            return plan;
+        }
+        NumericRecursion plan = new NumericRecursion(bytecode);
+        sites[0] = plan;
+        return plan;
+    }
+
+    /** The named bindings after TO_OBJECT and DROP, or null if the pattern starts with other instructions. */
+    JSPropertyCache.Bindings getObjectBindings(int pc, JSObject source) {
+        Object[] sites = siteData;
+        if (sites != null && sites[pc] instanceof JSPropertyCache.Bindings bindings) {
+            return bindings;
+        }
+        JSPropertyCache.Bindings bindings = decodeObjectBindings(pc + 2, source);
+        if (bindings != null) {
+            siteData()[pc] = bindings;
+        }
+        return bindings;
+    }
+
     /**
      * Get a cached JSPropertyKey for the given atom index. Avoids allocating a new JSPropertyKey on every
      * GET_FIELD/PUT_FIELD opcode.
@@ -168,20 +227,57 @@ public final class FunctionCaches {
      * @return the shared marker
      */
     JSInternalValue getReturnAddressMarker(int pc, int returnAddress) {
-        JSStackValue[] markers = siteMarkers();
-        if (markers[pc] instanceof JSInternalValue existing) {
+        Object[] sites = siteData();
+        if (sites[pc] instanceof JSInternalValue existing) {
             return existing;
         }
         JSInternalValue marker = new JSInternalValue(returnAddress);
-        markers[pc] = marker;
+        sites[pc] = marker;
         return marker;
     }
 
-    private JSStackValue[] siteMarkers() {
-        if (siteMarkers == null) {
-            siteMarkers = new JSStackValue[bytecode.getLength()];
+    /**
+     * Two samples at the same backward jump qualify the loop for decoding. A null plan remembers unsupported bytecode.
+     * Feedback is a hint only. Closures share the immutable plan, never the active frame's operands.
+     */
+    NumericLoop sampleLoop(int header, int jump) {
+        if (!NumericLoopDecoder.isCandidate(bytecode, header, jump)) {
+            return null;
         }
-        return siteMarkers;
+        Object[] sites = siteData();
+        Object entry = sites[jump];
+        if (entry instanceof LoopFeedback feedback) {
+            if (feedback.skip > 0) {
+                feedback.skip--;
+                return null;
+            }
+            return feedback.plan;
+        }
+        if (entry == null) {
+            sites[jump] = LoopFeedback.WARM;
+            return null;
+        }
+        NumericLoop plan = NumericLoopDecoder.decode(bytecode, header, jump);
+        sites[jump] = new LoopFeedback(plan);
+        return plan;
+    }
+
+    private Object[] siteData() {
+        if (siteData == null) {
+            siteData = new Object[bytecode.getLength()];
+        }
+        return siteData;
+    }
+
+    private static final class LoopFeedback {
+        static final int RETRY_SAMPLES = 8;
+        static final Object WARM = new Object();
+        final NumericLoop plan;
+        int skip;
+
+        LoopFeedback(NumericLoop plan) {
+            this.plan = plan;
+        }
     }
 
 }

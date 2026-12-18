@@ -24,34 +24,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 public class ObjectDestructuringOpcodeTest extends BaseJavetTest {
     @Test
-    public void testCachedBindingsReuseBothOperands() {
-        JSObject fixture = (JSObject) context.eval("""
+    public void testBindingSitesWithDifferentTargetsAndPartialReads() {
+        assertStringWithJavet("""
                 function read(source) {
-                  const { x: first, y: second } = source;
-                  return first - second;
+                  const { x: a, y: b } = source;
+                  const { y: c, x: d, z = a + c } = source;
+                  return [a, b, c, d, z].join();
                 }
-                const point = { x: 7, y: 3 };
-                read(point);
-                ({ read, point })
+                [read({ x: 1, y: 2 }), read({ x: 3, y: 4 }), read({ x: 5, y: 6, z: 7 })].join('/')
+                """, """
+                const saved = [];
+                function read(source) {
+                  try {
+                    saved.push(() => x, () => y);
+                    const { x, y } = source;
+                  } catch (e) { saved.push(() => e); }
+                }
+                read({ x: 1, y: 2 });
+                read({ x: 3, get y() { throw 'stop'; } });
+                saved.map(f => { try { return f(); } catch (e) { return e.name; } }).join()
                 """);
-        JSBytecodeFunction read = (JSBytecodeFunction) fixture.get("read");
-        JSValue point = fixture.get("point");
-        VirtualMachine vm = context.getVirtualMachine();
-        int base = vm.valueStack.getStackTop();
-        StackFrame frame = new StackFrame(read, JSUndefined.INSTANCE, new JSValue[]{point}, 1, null,
-                JSUndefined.INSTANCE, base);
-        vm.activateFrame(frame, null, base, base, false, null, false);
-        Opcode op;
-        do {
-            op = Opcode.decode(frame.instructions[frame.pc]);
-            assertThat(op).isIn(Opcode.SET_LOC_UNINITIALIZED, Opcode.GET_LOC, Opcode.DUP, Opcode.TO_OBJECT);
-            op.getHandler().call(op, frame);
-        } while (op != Opcode.TO_OBJECT);
-        assertThat(Opcode.decode(frame.instructions[frame.pc])).isEqualTo(Opcode.SUB);
-        assertThat(frame.sp).isEqualTo(base + 2);
-        assertNumberValue(frame.peek(1), 7);
-        assertNumberValue(frame.peek(0), 3);
-        assertNumberValue(vm.interpreter.run(frame), 4);
     }
 
     @Test
@@ -138,6 +130,51 @@ public class ObjectDestructuringOpcodeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testColdBindingsReuseBothOperands() {
+        JSObject fixture = (JSObject) context.eval("""
+                function read(source) {
+                  const { x: first, y: second } = source;
+                  return first - second;
+                }
+                const point = { x: 7, y: 3 };
+                ({ read, point })
+                """);
+        JSBytecodeFunction read = (JSBytecodeFunction) fixture.get("read");
+        JSValue point = fixture.get("point");
+        VirtualMachine vm = context.getVirtualMachine();
+        int base = vm.valueStack.getStackTop();
+        StackFrame frame = new StackFrame(read, JSUndefined.INSTANCE, new JSValue[]{point}, 1, null,
+                JSUndefined.INSTANCE, base);
+        vm.activateFrame(frame, null, base, base, false, null, false);
+        Opcode op;
+        do {
+            op = Opcode.decode(frame.instructions[frame.pc]);
+            assertThat(op).isIn(Opcode.SET_LOC_UNINITIALIZED, Opcode.GET_LOC, Opcode.DUP, Opcode.TO_OBJECT);
+            op.getHandler().call(op, frame);
+        } while (op != Opcode.TO_OBJECT);
+        assertThat(Opcode.decode(frame.instructions[frame.pc])).isEqualTo(Opcode.SUB);
+        assertThat(frame.sp).isEqualTo(base + 2);
+        assertNumberValue(frame.peek(1), 7);
+        assertNumberValue(frame.peek(0), 3);
+        assertNumberValue(vm.interpreter.run(frame), 4);
+    }
+
+    @Test
+    public void testNoSimpleBindingBeforeDefault() {
+        JSBytecodeFunction read = (JSBytecodeFunction) context.eval("(o => { const { x = 1 } = o; return x; })");
+        JSObject source = context.createJSObject();
+        Bytecode code = read.getBytecode();
+        int pc = 0;
+        while (Opcode.decode(code.getInstructions()[pc]) != Opcode.TO_OBJECT) {
+            pc += Opcode.decode(code.getInstructions()[pc]).getSize();
+        }
+        FunctionCaches caches = new FunctionCaches(code);
+        assertThat(caches.getObjectBindings(pc, source)).isNull();
+        assertThat(caches.findFieldReadCache(0)).isNull();
+        assertNumberValue(read.call(context, JSUndefined.INSTANCE, source), 1);
+    }
+
+    @Test
     public void testOperandStackAtCapacity() {
         try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(2));
                 JSContext limited = runtime.createContext()) {
@@ -155,6 +192,34 @@ public class ObjectDestructuringOpcodeTest extends BaseJavetTest {
             source.set("b", JSNumber.of(7));
             assertNumberValue(read.call(limited, JSUndefined.INSTANCE, source), 11);
         }
+    }
+
+    @Test
+    public void testOwnBindingsFollowTheSourceLayout() {
+        assertStringWithJavet("""
+                const log = [];
+                function read(source) {
+                  const { x: first, y, x: last } = source;
+                  log.push(first, y, last);
+                }
+                const a = { x: 1, y: 2 };
+                read(a);
+                read({ x: 3, y: 4 });
+                a.y = 5;
+                read(a);
+                read({ y: 7, x: 6 });
+                Object.defineProperty(a, 'y', { get() { log.push('get'); return ++this.x; } });
+                read(a);
+                read(new Proxy({ x: 8, y: 9 }, {
+                  get(target, key) { log.push(key); return target[key]; }
+                }));
+                const inherited = { x: 10, y: 11 };
+                delete inherited.y;
+                Object.setPrototypeOf(inherited, { y: 12 });
+                read(inherited);
+                read({ x: 13, y: 14 });
+                log.join()
+                """);
     }
 
     @Test

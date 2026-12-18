@@ -448,6 +448,75 @@ public final class JSPropertyCache {
     }
 
     /**
+     * A sequence of named reads into locals. When all the properties are own data on one shared shape, a single guard
+     * covers the sequence because none of the reads can run script. Other receivers use the individual property caches,
+     * which can also handle inherited values.
+     */
+    public static final class Bindings {
+        private final JSPropertyCache[] fields;
+        private final int[] locals;
+        private final int[] offsets;
+        private final JSShape shape;
+
+        /**
+         * @param source
+         *            the first source at this binding site
+         * @param fields
+         *            the named read caches in source order
+         * @param locals
+         *            the corresponding local indices
+         */
+        public Bindings(JSObject source, JSPropertyCache[] fields, int[] locals) {
+            if (fields.length != locals.length) {
+                throw new IllegalArgumentException("Each field needs a destination local");
+            }
+            this.fields = fields.clone();
+            this.locals = locals.clone();
+            JSShape layout = PROPERTY_LAYOUT.shape(source);
+            offsets = source.getClass() == JSObject.class && layout.isShared() ? findOffsets(layout) : null;
+            shape = offsets == null ? null : layout;
+        }
+
+        private int[] findOffsets(JSShape shape) {
+            int[] slots = new int[fields.length];
+            for (int i = 0; i < fields.length; i++) {
+                JSPropertyCache field = fields[i];
+                if (!field.cacheable || field.operation != Operation.GET) {
+                    return null;
+                }
+                int slot = shape.getPropertyOffset(field.key);
+                if (slot < 0 || (shape.getFlagsAt(slot) & JSShape.ACCESSOR) != 0) {
+                    return null;
+                }
+                slots[i] = slot;
+            }
+            return slots;
+        }
+
+        /** Return the number of initialized locals, stopping before any read that needs the interpreter. */
+        public int initialize(JSContext context, JSObject source, JSValue[] values) {
+            if (offsets != null && source.getClass() == JSObject.class && PROPERTY_LAYOUT.shape(source) == shape) {
+                for (int i = 0; i < offsets.length; i++) {
+                    JSValue value = PROPERTY_LAYOUT.read(source, offsets[i]);
+                    if (value == null) {
+                        return i;
+                    }
+                    values[locals[i]] = value;
+                }
+                return offsets.length;
+            }
+            for (int i = 0; i < fields.length; i++) {
+                JSValue value = fields[i].get(context, source);
+                if (value == null) {
+                    return i;
+                }
+                values[locals[i]] = value;
+            }
+            return fields.length;
+        }
+    }
+
+    /**
      * One receiver shape and where the property is for it.
      */
     private static final class Entry {
