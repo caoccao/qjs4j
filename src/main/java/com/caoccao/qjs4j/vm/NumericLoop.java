@@ -81,6 +81,12 @@ abstract sealed class NumericLoop {
     }
 
     record Binary(int opcode, int left, int right, int output) {
+        static void execute(Binary[] operations, double[] registers) {
+            for (Binary operation : operations) {
+                registers[operation.output] = operation.apply(registers[operation.left], registers[operation.right]);
+            }
+        }
+
         double apply(double x, double y) {
             return switch (opcode) {
                 case OpcodeCodes.ADD -> x + y;

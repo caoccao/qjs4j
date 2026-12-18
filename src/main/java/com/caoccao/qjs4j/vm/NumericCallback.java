@@ -41,11 +41,8 @@ public final class NumericCallback {
 
     /** Return null before touching the call state if the callback needs its own activation. */
     public JSValue tryCall(JSValue element, long index) {
-        if (!(element instanceof JSNumber number) || vm.interruptCounter <= plan.charge
-                || vm.valueStack.stack.length - vm.valueStack.stackTop < plan.stackSpace
-                || vm.currentFrame != null && vm.currentFrame.getFrameDepth() >= vm.context.getMaxCallDepth()
-                || vm.pendingException != null || vm.context.hasPendingException()
-                || !canCall(vm.context, function, plan)) {
+        if (!(element instanceof JSNumber number)
+                || !canInvoke(vm, function, plan.parameters, plan.charge, plan.stackSpace)) {
             return null;
         }
         registers[0] = number.value();
@@ -58,10 +55,18 @@ public final class NumericCallback {
     }
 
     // A getter or coercion can re-enter host code and change the function before the next element.
-    private static boolean canCall(JSContext context, JSBytecodeFunction function, Plan plan) {
+    static boolean canCall(JSContext context, JSBytecodeFunction function, int parameters) {
         return function.isDirectlyCallable(context) && function.getSelfLocalIndex() < 0
                 && !function.isDerivedConstructor() && function.getCapturedDerivedThisRef() == null
-                && plan.parameters <= StackFrame.positionalParameterCount(function);
+                && parameters <= StackFrame.positionalParameterCount(function);
+    }
+
+    static boolean canInvoke(VirtualMachine vm, JSBytecodeFunction function, int parameters, int charge,
+            int stackSpace) {
+        return vm.interruptCounter > charge && vm.valueStack.stack.length - vm.valueStack.stackTop >= stackSpace
+                && (vm.currentFrame == null || vm.currentFrame.getFrameDepth() < vm.context.getMaxCallDepth())
+                && vm.pendingException == null && !vm.context.hasPendingException()
+                && canCall(vm.context, function, parameters);
     }
 
     /** Resolve the callback once, after species construction, without invoking it or binding its receiver. */
@@ -70,7 +75,7 @@ public final class NumericCallback {
             return null;
         }
         Plan plan = function.getTemplate().caches.getNumericCallback();
-        if (plan == null || !canCall(context, function, plan)) {
+        if (plan == null || !canCall(context, function, plan.parameters)) {
             return null;
         }
         return new NumericCallback(context.getVirtualMachine(), function, thisArg, plan);
@@ -79,10 +84,7 @@ public final class NumericCallback {
     record Plan(int parameters, int stackSpace, int charge, double[] initial, NumericLoop.Binary[] operations, int left,
             int comparison, int right) {
         JSValue evaluate(double[] registers) {
-            for (NumericLoop.Binary operation : operations) {
-                registers[operation.output()] = operation.apply(registers[operation.left()],
-                        registers[operation.right()]);
-            }
+            NumericLoop.Binary.execute(operations, registers);
             double x = registers[left];
             if (comparison < 0) {
                 return JSNumber.of(x);

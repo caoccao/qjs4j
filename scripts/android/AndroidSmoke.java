@@ -33,6 +33,19 @@ public final class AndroidSmoke {
                         && !matches(item, Builder) && matches(new Item(), Item);
                     })();
                     """);
+            check(context, "forEach accumulator across arrays and typed arrays", """
+                    (() => {
+                      let total = 0;
+                      const add = value => { total += value; };
+                      const values = new Array(512).fill(1);
+                      Object.defineProperty(values, 300, {get() {
+                        new Int32Array(512).fill(2).forEach(add);
+                        return 1;
+                      }});
+                      values.forEach(add);
+                      return total === 512 + 512 * 2;
+                    })();
+                    """);
             check(context, "dense numeric filter and for-of", """
                     (() => {
                       const values = [];

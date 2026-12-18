@@ -156,7 +156,8 @@ public final class ArrayPrototype {
      * Array.prototype.forEach(callbackFn[, thisArg]) Executes a function for each array element.
      */
     public static JSValue forEach(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayIteration.FOR_EACH.onArray(context, thisArg, args);
+        ArrayLikeElements elements = ArrayLikeElements.arrayCallback(context, thisArg, args, "forEach");
+        return elements == null ? context.getPendingException() : elements.forEach(args);
     }
 
     /**
