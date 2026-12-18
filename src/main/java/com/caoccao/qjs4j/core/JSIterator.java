@@ -148,6 +148,27 @@ public final class JSIterator extends JSObject {
     }
 
     /**
+     * Step an intrinsic array values iterator only if the next element is a dense number. A miss, including the end of
+     * the array, leaves the cursor for the ordinary step to process properties, re-entry and exhaustion.
+     *
+     * @return the number consumed, ITERATOR_DONE at the end, or null on a guard miss
+     */
+    public JSStackValue tryStepDenseNumber() {
+        if (!(iteratorFunction instanceof ArrayValues values)) {
+            return null;
+        }
+        if (values.array == null || values.index >= values.array.getLength()) {
+            return JSIteratorHelper.ITERATOR_DONE;
+        }
+        if (values.index <= Integer.MAX_VALUE
+                && values.array.getDenseElement((int) values.index) instanceof JSNumber number) {
+            values.index++;
+            return number;
+        }
+        return null;
+    }
+
+    /**
      * Create an array iterator.
      */
     public static JSIterator arrayIterator(JSContext context, JSArray array) {

@@ -22,10 +22,12 @@ import java.util.Arrays;
 import java.util.BitSet;
 
 /**
- * Translate a counted loop's straight-line body into numeric operations with explicit input and output slots. Reject
- * any other control flow or visible write. In particular a miss must never repeat a call or a getter.
+ * Translate a loop's straight-line body into numeric operations with explicit input and output slots. Reject any other
+ * control flow or visible write. In particular a miss must never repeat a call or a getter.
  */
 final class NumericLoopDecoder {
+    /** FOR_OF_NEXT 0, IF_TRUE, PUT_LOC element. */
+    private static final int FOR_OF_HEADER_SIZE = OpcodeCodes.SIZE_U8 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
     /** GET_LOC counter, GET_LOC limit, comparison, IF_FALSE. */
     private static final int HEADER_SIZE = 2 * OpcodeCodes.SIZE_U16 + 1 + OpcodeCodes.SIZE_I32;
     private static final int MAX_BYTES = 192;
@@ -46,49 +48,13 @@ final class NumericLoopDecoder {
     private final int[] stack;
     private final BitSet targets = new BitSet();
 
-    private NumericLoopDecoder(Bytecode code, int header, int jump) {
+    private NumericLoopDecoder(Bytecode code, int header, int jump, int trailerSize) {
         this.code = code;
         pc = header;
-        end = jump - TRAILER_SIZE;
+        end = jump - trailerSize;
         stack = new int[jump - header];
         next = code.getLocalCount();
         initial = new double[next + stack.length];
-    }
-
-    private NumericLoop decode() {
-        int counter = code.readU8(end + OpcodeCodes.SIZE_U16 + 1);
-        int limit = code.readU16(pc + OpcodeCodes.SIZE_U16 + 1);
-        int comparison = code.readOpcode(pc + 2 * OpcodeCodes.SIZE_U16);
-        int destination = code.readU16(end + 1);
-        int step = code.readOpcode(end + OpcodeCodes.SIZE_U16);
-        if (code.readOpcode(pc) != OpcodeCodes.GET_LOC || code.readU16(pc + 1) != counter
-                || code.readOpcode(pc + OpcodeCodes.SIZE_U16) != OpcodeCodes.GET_LOC
-                || (comparison != OpcodeCodes.LT && comparison != OpcodeCodes.LTE && comparison != OpcodeCodes.GT
-                        && comparison != OpcodeCodes.GTE)
-                || code.readOpcode(pc + 2 * OpcodeCodes.SIZE_U16 + 1) != OpcodeCodes.IF_FALSE
-                || (code.readOpcode(end) != OpcodeCodes.PUT_LOC_CHECK && code.readOpcode(end) != OpcodeCodes.PUT_LOC)
-                || (step != OpcodeCodes.INC_LOC && step != OpcodeCodes.DEC_LOC) || counter >= next || limit >= next
-                || destination >= next || counter == limit || counter == destination || limit == destination) {
-            return null;
-        }
-        inputs.set(counter);
-        inputs.set(limit);
-        inputs.set(destination);
-        pc += HEADER_SIZE;
-        while (pc + OpcodeCodes.SIZE_U16 <= end && code.readOpcode(pc) == OpcodeCodes.SET_LOC_UNINITIALIZED) {
-            int local = code.readU16(pc + 1);
-            if (local >= next || targets.get(local) || inputs.get(local)) {
-                return null;
-            }
-            targets.set(local);
-            pc += OpcodeCodes.SIZE_U16;
-        }
-        if (!decodeBody()) {
-            return null;
-        }
-        return new NumericLoop(counter, limit, comparison, step == OpcodeCodes.INC_LOC ? 1 : -1, destination, stack[0],
-                space, handlerCost, inputs.stream().toArray(), Arrays.copyOf(initial, next),
-                operations.toArray(NumericLoop.Binary[]::new), read);
     }
 
     private boolean decodeBody() {
@@ -144,6 +110,69 @@ final class NumericLoopDecoder {
             space = Math.max(space, sp);
         }
         return sp == 1 && requireNumber(stack[0]) && (targets.isEmpty() || read != null);
+    }
+
+    private NumericLoop decodeCounted() {
+        int counter = code.readU8(end + OpcodeCodes.SIZE_U16 + 1);
+        int limit = code.readU16(pc + OpcodeCodes.SIZE_U16 + 1);
+        int comparison = code.readOpcode(pc + 2 * OpcodeCodes.SIZE_U16);
+        int destination = code.readU16(end + 1);
+        int step = code.readOpcode(end + OpcodeCodes.SIZE_U16);
+        if (code.readOpcode(pc) != OpcodeCodes.GET_LOC || code.readU16(pc + 1) != counter
+                || code.readOpcode(pc + OpcodeCodes.SIZE_U16) != OpcodeCodes.GET_LOC
+                || (comparison != OpcodeCodes.LT && comparison != OpcodeCodes.LTE && comparison != OpcodeCodes.GT
+                        && comparison != OpcodeCodes.GTE)
+                || code.readOpcode(pc + 2 * OpcodeCodes.SIZE_U16 + 1) != OpcodeCodes.IF_FALSE
+                || (code.readOpcode(end) != OpcodeCodes.PUT_LOC_CHECK && code.readOpcode(end) != OpcodeCodes.PUT_LOC)
+                || (step != OpcodeCodes.INC_LOC && step != OpcodeCodes.DEC_LOC) || counter >= next || limit >= next
+                || destination >= next || counter == limit || counter == destination || limit == destination) {
+            return null;
+        }
+        inputs.set(counter);
+        inputs.set(limit);
+        inputs.set(destination);
+        pc += HEADER_SIZE;
+        while (pc + OpcodeCodes.SIZE_U16 <= end && code.readOpcode(pc) == OpcodeCodes.SET_LOC_UNINITIALIZED) {
+            int local = code.readU16(pc + 1);
+            if (local >= next || targets.get(local) || inputs.get(local)) {
+                return null;
+            }
+            targets.set(local);
+            pc += OpcodeCodes.SIZE_U16;
+        }
+        if (!decodeBody()) {
+            return null;
+        }
+        return new NumericLoop.Counted(counter, limit, comparison, step == OpcodeCodes.INC_LOC ? 1 : -1, destination,
+                stack[0], space, handlerCost, inputs.stream().toArray(), Arrays.copyOf(initial, next),
+                operations.toArray(NumericLoop.Binary[]::new), read);
+    }
+
+    /**
+     * Stack: iterator next close -> iterator next close. Only a successful step falls through the branch. Leave
+     * completion to FOR_OF_NEXT and reject any body that could fail after consuming a number.
+     */
+    private NumericLoop decodeForOf() {
+        int branch = pc + OpcodeCodes.SIZE_U8;
+        int store = branch + OpcodeCodes.SIZE_I32;
+        int element = code.readU16(store + 1);
+        int destination = code.readU16(end + 1);
+        if (code.readU8(pc + 1) != 0 || code.readOpcode(branch) != OpcodeCodes.IF_TRUE
+                || code.readOpcode(store) != OpcodeCodes.PUT_LOC || element >= next || destination >= next
+                || element == destination
+                || (code.readOpcode(end) != OpcodeCodes.PUT_LOC_CHECK && code.readOpcode(end) != OpcodeCodes.PUT_LOC)) {
+            return null;
+        }
+        handlerCost = 1; // FOR_OF_NEXT
+        inputs.set(destination);
+        pc += FOR_OF_HEADER_SIZE;
+        if (!decodeBody() || read != null) {
+            return null;
+        }
+        // The iterator supplies a fresh value before the first use of this binding.
+        inputs.clear(element);
+        return new NumericLoop.ForOf(element, destination, stack[0], space, handlerCost, inputs.stream().toArray(),
+                Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new));
     }
 
     private boolean decodeRead() {
@@ -225,13 +254,20 @@ final class NumericLoopDecoder {
 
     /** Called only for a sampled backward jump that passed isCandidate. */
     static NumericLoop decode(Bytecode code, int header, int jump) {
-        return new NumericLoopDecoder(code, header, jump).decode();
+        if (code.readOpcode(header) == Opcode.FOR_OF_NEXT.getCode()) {
+            return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U16).decodeForOf();
+        }
+        return new NumericLoopDecoder(code, header, jump, TRAILER_SIZE).decodeCounted();
     }
 
     /** Screen before allocating any site data, in particular on large functions with large loops. */
     static boolean isCandidate(Bytecode code, int header, int jump) {
         int length = jump - header;
-        return header >= 0 && length >= HEADER_SIZE + TRAILER_SIZE && length <= MAX_BYTES
-                && code.getLocalCount() <= MAX_LOCALS && code.readOpcode(header) == OpcodeCodes.GET_LOC;
+        if (header < 0 || length <= 0 || length > MAX_BYTES || code.getLocalCount() > MAX_LOCALS) {
+            return false;
+        }
+        int first = code.readOpcode(header);
+        return (first == OpcodeCodes.GET_LOC && length >= HEADER_SIZE + TRAILER_SIZE)
+                || (first == Opcode.FOR_OF_NEXT.getCode() && length >= FOR_OF_HEADER_SIZE + OpcodeCodes.SIZE_U16);
     }
 }

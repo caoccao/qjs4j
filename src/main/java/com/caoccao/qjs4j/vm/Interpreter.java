@@ -388,7 +388,9 @@ final class Interpreter {
                         }
                         case OpcodeCodes.GOTO : {
                             int target = jumpTarget(code, pc);
-                            backwardJumps = countBackwardJump(pc, target, backwardJumps);
+                            if (target <= pc && --backwardJumps == 0) {
+                                backwardJumps = runHotLoop(frame, target, pc, sp);
+                            }
                             pc = target;
                             continue;
                         }
@@ -735,15 +737,15 @@ final class Interpreter {
     }
 
     /**
-     * Sample counted loops only when the back edge already owes a poll. A decoded loop returns to its header, with the
-     * same jump budget as if the interpreter had executed each of the completed iterations.
+     * Sample loops only when the back edge already owes a poll. A decoded loop returns to its header, with the same
+     * jump budget as if the interpreter had executed each of the completed iterations.
      */
     private int runHotLoop(StackFrame frame, int header, int jump, int sp) {
         pollInterrupt(BACKWARD_JUMPS_PER_POLL);
         NumericLoop plan = frame.caches.sampleLoop(header, jump);
         if (plan != null) {
             while (true) {
-                int completed = plan.execute(frame, valueStack.stack.length - sp);
+                int completed = plan.execute(frame, sp);
                 if (completed < 0) {
                     frame.caches.deferLoop(jump);
                     break;

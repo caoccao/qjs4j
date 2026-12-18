@@ -241,11 +241,9 @@ public final class FunctionCaches {
      * Feedback is a hint only. Closures share the immutable plan, never the active frame's operands.
      */
     NumericLoop sampleLoop(int header, int jump) {
-        if (!NumericLoopDecoder.isCandidate(bytecode, header, jump)) {
-            return null;
-        }
-        Object[] sites = siteData();
-        Object entry = sites[jump];
+        // A jump's target is fixed in the template. Once a site qualifies, later polls can reuse that decision.
+        Object[] sites = siteData;
+        Object entry = sites == null ? null : sites[jump];
         if (entry instanceof LoopFeedback feedback) {
             if (feedback.skip > 0) {
                 feedback.skip--;
@@ -254,7 +252,9 @@ public final class FunctionCaches {
             return feedback.plan;
         }
         if (entry == null) {
-            sites[jump] = LoopFeedback.WARM;
+            if (NumericLoopDecoder.isCandidate(bytecode, header, jump)) {
+                siteData()[jump] = LoopFeedback.WARM;
+            }
             return null;
         }
         NumericLoop plan = NumericLoopDecoder.decode(bytecode, header, jump);
