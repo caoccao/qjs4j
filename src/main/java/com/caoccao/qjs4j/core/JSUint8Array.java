@@ -44,6 +44,11 @@ public final class JSUint8Array extends JSTypedArray {
         return buf.get(index) & 0xFF; // Convert to unsigned
     }
 
+    @Override
+    JSValue readJSElement(JSByteBuffer buf, long index) {
+        return JSNumber.of(buf.get(index) & 0xFF);
+    }
+
     public static JSObject create(JSContext context, JSValue... args) {
         return JSTypedArrayKind.UINT8.create(context, args);
     }

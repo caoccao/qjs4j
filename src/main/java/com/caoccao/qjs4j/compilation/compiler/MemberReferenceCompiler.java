@@ -98,7 +98,12 @@ final class MemberReferenceCompiler {
             }
             Opcode read;
             if (memberExpr.isComputed()) {
+                int key = emitter.currentOffset();
                 compilerContext.compileExpression(memberExpr.getProperty());
+                if (memberExpr.getProperty() instanceof BinaryExpression binary
+                        && binary.getOperator() == BinaryOperator.BIT_AND) {
+                    emitter.compactOffsetIndex(key);
+                }
                 read = Opcode.GET_ARRAY_EL;
             } else {
                 emitter.emitPushConstant(compilerContext.privateSymbol((PrivateIdentifier) memberExpr.getProperty()));

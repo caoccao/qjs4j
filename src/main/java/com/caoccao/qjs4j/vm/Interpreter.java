@@ -77,8 +77,6 @@ final class Interpreter {
     private static final int MAX_RECURSIVE_BYTES = 64;
     /** Bound both speculative work and Java stack use when following calls in a conditional expression. */
     private static final int MAX_RECURSIVE_DEPTH = 8;
-    /** GET_VAR_REF[_CHECK], UNDEFINED, GET_LOC, PUSH_I32, binary operator, CALL. */
-    private static final int SELF_CALL_BYTES = 3 * OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_I32 + 2;
 
     private final JSContext context;
     private final CallStack valueStack;
@@ -501,8 +499,12 @@ final class Interpreter {
                                 // A loop increment commonly jumps straight back to the condition.
                                 if ((code[pc] & 0xFF) == OpcodeCodes.GOTO) {
                                     int target = jumpTarget(code, pc);
-                                    backwardJumps = countBackwardJump(pc, target, backwardJumps);
-                                    pc = tryLoopTest(frame, target, sp, index, updated);
+                                    if (target <= pc && --backwardJumps == 0) {
+                                        backwardJumps = runHotLoop(frame, target, pc, sp);
+                                        pc = target;
+                                    } else {
+                                        pc = tryLoopTest(frame, target, sp, index, updated);
+                                    }
                                 }
                                 continue;
                             }
@@ -615,8 +617,16 @@ final class Interpreter {
                             }
                             break;
                         }
+                        case OpcodeCodes.GET_FIELD2 : {
+                            int next = tryGetField2(frame, stack, sp, pc);
+                            if (next != pc) {
+                                sp++;
+                                pc = next;
+                                continue;
+                            }
+                            break;
+                        }
                         case OpcodeCodes.GET_FIELD :
-                        case OpcodeCodes.GET_FIELD2 :
                         case OpcodeCodes.PUT_FIELD :
                         case OpcodeCodes.DEFINE_FIELD :
                         case OpcodeCodes.GET_VAR :
@@ -724,6 +734,29 @@ final class Interpreter {
         }
     }
 
+    /**
+     * Sample counted loops only when the back edge already owes a poll. A decoded loop returns to its header, with the
+     * same jump budget as if the interpreter had executed each of the completed iterations.
+     */
+    private int runHotLoop(StackFrame frame, int header, int jump, int sp) {
+        pollInterrupt(BACKWARD_JUMPS_PER_POLL);
+        NumericLoop plan = frame.caches.sampleLoop(header, jump);
+        if (plan != null) {
+            while (true) {
+                int completed = plan.execute(frame, valueStack.stack.length - sp);
+                if (completed < 0) {
+                    frame.caches.deferLoop(jump);
+                    break;
+                }
+                if (completed < BACKWARD_JUMPS_PER_POLL) {
+                    return BACKWARD_JUMPS_PER_POLL - completed;
+                }
+                pollInterrupt(BACKWARD_JUMPS_PER_POLL);
+            }
+        }
+        return BACKWARD_JUMPS_PER_POLL;
+    }
+
     private void savePosition(StackFrame frame, int sp, int pc) {
         valueStack.stackTop = sp;
         frame.sp = sp;
@@ -737,15 +770,11 @@ final class Interpreter {
     private int tryCachedName(StackFrame frame, int sp, int pc, int opcode) {
         JSStackValue[] stack = valueStack.stack;
         switch (opcode) {
-            case OpcodeCodes.GET_FIELD :
-            case OpcodeCodes.GET_FIELD2 : {
+            case OpcodeCodes.GET_FIELD : {
                 JSValue value = cachedField(frame, pc, value(stack[sp - 1]));
                 if (value != null) {
-                    // GET_FIELD replaces the receiver; GET_FIELD2, the next code, keeps it below the value,
-                    // for a method call.
-                    int kept = opcode - OpcodeCodes.GET_FIELD;
-                    stack[sp - 1 + kept] = value;
-                    return sp + kept;
+                    stack[sp - 1] = value;
+                    return sp;
                 }
                 return -1;
             }
@@ -818,6 +847,28 @@ final class Interpreter {
             return result;
         }
         return tryRecursiveExpression(function, code, number, right, pc);
+    }
+
+    /**
+     * Stack: receiver -> receiver value. A following SWAP puts the method below its receiver for CALL_METHOD. On a
+     * miss, the handler performs the read at the original instruction, including any getter or proxy trap.
+     */
+    private int tryGetField2(StackFrame frame, JSStackValue[] stack, int sp, int pc) {
+        JSValue receiver = value(stack[sp - 1]);
+        JSValue field = cachedField(frame, pc, receiver);
+        if (field == null) {
+            return pc;
+        }
+        byte[] code = frame.instructions;
+        int next = pc + OpcodeCodes.SIZE_I32;
+        if (next < code.length && code[next] == OpcodeCodes.SWAP) {
+            // Write the new slot first so a full stack retries with the receiver intact.
+            stack[sp] = receiver;
+            stack[sp - 1] = field;
+            return next + 1;
+        }
+        stack[sp] = field;
+        return next;
     }
 
     /**
@@ -896,57 +947,6 @@ final class Interpreter {
     }
 
     /**
-     * Evaluate the selected arm of a numeric conditional. Stack: at most one running result and one operand. A self
-     * call can use the argument and an integer literal as its own argument expression. No operation here can invoke
-     * user code. A miss anywhere can therefore restart the outermost call.
-     */
-    private JSNumber tryNumericExpression(JSBytecodeFunction function, byte[] code, JSNumber argument, int pc,
-            int depth, int space) {
-        JSNumber result = null;
-        while (pc >= 0 && pc < code.length) {
-            int op = code[pc] & 0xFF;
-            if (op == OpcodeCodes.RETURN) {
-                return result;
-            }
-            if (op == OpcodeCodes.GOTO && pc <= code.length - OpcodeCodes.SIZE_I32) {
-                int target = jumpTarget(code, pc);
-                return target > pc && target < code.length && code[target] == OpcodeCodes.RETURN ? result : null;
-            }
-            JSNumber operand;
-            if (op == OpcodeCodes.GET_LOC && pc <= code.length - OpcodeCodes.SIZE_U16
-                    && ByteArrayAccess.read16(code, pc + 1) == 0) {
-                operand = argument;
-                pc += OpcodeCodes.SIZE_U16;
-            } else if (op == OpcodeCodes.PUSH_I32 && pc <= code.length - OpcodeCodes.SIZE_I32) {
-                operand = JSNumber.of(ByteArrayAccess.read32(code, pc + 1));
-                pc += OpcodeCodes.SIZE_I32;
-            } else if (op == OpcodeCodes.GET_VAR_REF_CHECK || op == OpcodeCodes.GET_VAR_REF) {
-                // func, undefined, parameter, literal, binary operator, CALL 1
-                int available = result == null ? space : space - 1;
-                if (depth <= 1 || available < 4) {
-                    return null;
-                }
-                operand = trySelfCall(function, code, argument, pc, depth - 1, available);
-                if (operand == null) {
-                    return null;
-                }
-                pc += SELF_CALL_BYTES;
-            } else {
-                return null;
-            }
-            if (result == null) {
-                result = operand;
-            } else if (pc < code.length) {
-                result = binaryNumber(code[pc++] & 0xFF, result.value(), operand.value());
-                if (result == null) {
-                    return null;
-                }
-            }
-        }
-        return null;
-    }
-
-    /**
      * Try only short functions near the comparison boundary. A long recurrence would otherwise replay the same prefix
      * before falling back at every level. The distance test favors unit steps and is only a cost heuristic. Each nested
      * call spends its own interrupt charge. On a miss the real calls spend those charges instead.
@@ -961,8 +961,8 @@ final class Interpreter {
         int depth = Math.min(MAX_RECURSIVE_DEPTH, context.getMaxCallDepth() - vm.currentFrame.getFrameDepth());
         int budget = vm.interruptCounter;
         CallStack stack = valueStack;
-        JSNumber result = tryNumericExpression(function, code, argument, pc, depth,
-                stack.stack.length - stack.stackTop);
+        NumericRecursion plan = function.getTemplate().getCaches().getNumericRecursion();
+        JSNumber result = plan.evaluate(vm, function, argument, pc, depth, stack.stack.length - stack.stackTop);
         if (result == null) {
             vm.interruptCounter = budget;
         }
@@ -996,44 +996,6 @@ final class Interpreter {
             vm.interruptCounter -= charge;
         }
         return result;
-    }
-
-    /**
-     * Follow a captured binding only while it still denotes this function. The outer call already validated the leading
-     * GET_LOC 0, PUSH_I32, comparison and conditional jump. Reserve its interrupt charge too.
-     */
-    private JSNumber trySelfCall(JSBytecodeFunction function, byte[] code, JSNumber argument, int pc, int depth,
-            int space) {
-        int param = pc + OpcodeCodes.SIZE_U16 + 1;
-        int literal = param + OpcodeCodes.SIZE_U16;
-        int call = literal + OpcodeCodes.SIZE_I32 + 1;
-        if (pc > code.length - SELF_CALL_BYTES || code[param - 1] != OpcodeCodes.UNDEFINED
-                || code[param] != OpcodeCodes.GET_LOC || ByteArrayAccess.read16(code, param + 1) != 0
-                || code[literal] != OpcodeCodes.PUSH_I32 || code[call] != OpcodeCodes.CALL
-                || ByteArrayAccess.read16(code, call + 1) != 1) {
-            return null;
-        }
-        VarRef[] refs = function.getVarRefs();
-        int index = ByteArrayAccess.read16(code, pc + 1);
-        int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
-        if (refs == null || index >= refs.length || refs[index] == null || refs[index].get() != function
-                || vm.interruptCounter <= 2 * charge) {
-            return null;
-        }
-        JSNumber next = binaryNumber(code[call - 1] & 0xFF, argument.value(),
-                ByteArrayAccess.read32(code, literal + 1));
-        if (next == null) {
-            return null;
-        }
-        vm.interruptCounter -= charge;
-        int comparison = OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_I32;
-        int branch = comparison + 1;
-        boolean test = compare(code[comparison] & 0xFF, next.value(),
-                ByteArrayAccess.read32(code, OpcodeCodes.SIZE_U16 + 1));
-        int target = test == (code[branch] == OpcodeCodes.IF_TRUE)
-                ? jumpTarget(code, branch)
-                : branch + OpcodeCodes.SIZE_I32;
-        return tryNumericExpression(function, code, next, target, depth, space);
     }
 
     /**
@@ -1119,8 +1081,48 @@ final class Interpreter {
         return binaryBitwise(opcode, x, y);
     }
 
+    /**
+     * A shift or XOR with an integer literal starts with an int result. Keep it in integer arithmetic through
+     * consecutive bitwise operators. Only the left operand needs ToInt32. Java masks int shift counts to five bits. As
+     * in tryNumericChain, stop before a non-number so normal dispatch can perform coercion.
+     */
+    private static int bitwiseChain(byte[] code, int pc, JSStackValue[] stack, int sp, int right, int base) {
+        int count = 0;
+        int limit = Math.min(sp - base, code.length - pc);
+        operators : while (count < limit) {
+            JSNumber left = asNumber(stack[sp - count - 1]);
+            if (left == null) {
+                break;
+            }
+            int opcode = code[pc + count] & 0xFF;
+            switch (opcode) {
+                case OpcodeCodes.SHL -> right = int32(left.value()) << right;
+                case OpcodeCodes.SAR -> right = int32(left.value()) >> right;
+                case OpcodeCodes.AND -> right &= int32(left.value());
+                case OpcodeCodes.OR -> right |= int32(left.value());
+                case OpcodeCodes.XOR -> right ^= int32(left.value());
+                case OpcodeCodes.ADD, OpcodeCodes.SUB, OpcodeCodes.MUL -> {
+                    // Arithmetic needs a double. Finish here if this is the last operand.
+                    if (count + 1 == limit) {
+                        stack[sp - count - 1] = binaryNumber(opcode, left.value(), right);
+                        return count + 1;
+                    }
+                    return count + tryNumericChain(code, pc + count, stack, sp - count, right, base);
+                }
+                default -> {
+                    break operators;
+                }
+            }
+            count++;
+        }
+        if (count != 0) {
+            stack[sp - count] = JSNumber.of(right);
+        }
+        return count;
+    }
+
     /** The relational operators on two numbers. */
-    private static boolean compare(int opcode, double x, double y) {
+    static boolean compare(int opcode, double x, double y) {
         return switch (opcode) {
             case OpcodeCodes.LT -> x < y;
             case OpcodeCodes.LTE -> x <= y;
@@ -1209,7 +1211,7 @@ final class Interpreter {
     }
 
     /** ToInt32 of a number, without a call when it already holds an int32. */
-    private static int int32(double value) {
+    static int int32(double value) {
         int intValue = (int) value;
         return intValue == value ? intValue : JSTypeConversions.toInt32(value);
     }
@@ -1517,7 +1519,7 @@ final class Interpreter {
         if (op != OpcodeCodes.SAR && op != OpcodeCodes.SHL && op != OpcodeCodes.XOR) {
             return 0;
         }
-        return tryNumericChain(code, pc, stack, sp, immediate, base);
+        return bitwiseChain(code, pc, stack, sp, immediate, base);
     }
 
     /** Match the loop update and back edge. The test must fall through to the load at the same yield. */

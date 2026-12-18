@@ -165,10 +165,10 @@ public final class JSArray extends JSObject {
     /**
      * Turn dense storage into references for good, the first time a value other than a number is stored.
      */
-    private void boxDenseStorage() {
+    private void boxDenseStorage(int capacity) {
         double[] doubles = doubleArray;
-        JSValue[] values = new JSValue[doubles.length];
-        for (int i = 0; i < doubles.length; i++) {
+        JSValue[] values = new JSValue[capacity];
+        for (int i = 0, count = doubles.length; i < count; i++) {
             double value = doubles[i];
             if (Double.doubleToRawLongBits(value) != HOLE_BITS) {
                 values[i] = JSNumber.of(value);
@@ -532,7 +532,7 @@ public final class JSArray extends JSObject {
                 Arrays.fill(doubleArray, (int) start, (int) end, toStoredDouble(number.value()));
             } else {
                 if (doubleArray != null) {
-                    boxDenseStorage();
+                    boxDenseStorage(doubleArray.length);
                 }
                 Arrays.fill(denseArray, (int) start, (int) end, value);
             }
@@ -739,6 +739,27 @@ public final class JSArray extends JSObject {
         keys.addAll(stringKeys);
         keys.addAll(symbolKeys);
         return keys;
+    }
+
+    /** The fast append check rules out sparse elements. Grow directly into the storage needed by the new value. */
+    private void growAndAppend(int capacity, JSValue value) {
+        // A single extra slot fits in twice any nonzero capacity.
+        int next = (int) Math.min(Math.max(capacity * 2L, INITIAL_CAPACITY), MAX_DENSE_CAPACITY);
+        if (doubleArray == null) {
+            denseArray = Arrays.copyOf(denseArray, next);
+        } else if (value instanceof JSNumber number) {
+            double[] numbers = Arrays.copyOf(doubleArray, next);
+            numbers[capacity] = toStoredDouble(number.value());
+            Arrays.fill(numbers, capacity + 1, next, HOLE);
+            doubleArray = numbers;
+            return;
+        } else if (value == null) {
+            growDenseStorage(capacity, capacity + 1);
+            return;
+        } else {
+            boxDenseStorage(next);
+        }
+        denseArray[capacity] = value;
     }
 
     /** Keep allocation and migration of sparse entries out of the common capacity check. */
@@ -1268,7 +1289,7 @@ public final class JSArray extends JSObject {
                 doubleArray[index] = toStoredDouble(number.value());
                 return;
             }
-            boxDenseStorage();
+            boxDenseStorage(doubleArray.length);
         }
         denseArray[index] = value;
     }
@@ -1554,8 +1575,10 @@ public final class JSArray extends JSObject {
      * interpreter already polled. Neither growth nor conversion to reference storage changes the length slot.
      */
     JSNumber tryAppendDense(JSContext caller, JSValue value) {
-        int capacity = denseCapacity();
-        if (length > capacity || length >= MAX_DENSE_CAPACITY) {
+        long size = length;
+        double[] numbers = doubleArray;
+        int capacity = numbers == null ? denseArray.length : numbers.length;
+        if (size > capacity || size >= MAX_DENSE_CAPACITY) {
             return null;
         }
         int offset = fastElementLengthOffset();
@@ -1565,12 +1588,18 @@ public final class JSArray extends JSObject {
         if (caller != null) {
             caller.getVirtualMachine().checkExecutionInterrupt();
         }
-        int index = (int) length;
-        int newLength = index + 1;
+        int index = (int) size;
         if (index == capacity) {
-            growDenseStorage(capacity, newLength);
+            growAndAppend(index, value);
+        } else if (numbers == null) {
+            denseArray[index] = value;
+        } else if (value instanceof JSNumber number) {
+            numbers[index] = toStoredDouble(number.value());
+        } else {
+            // A hole or the first reference in numeric storage.
+            setDenseValue(index, value);
         }
-        setDenseValue(index, value);
+        int newLength = index + 1;
         length = newLength;
         JSNumber result = JSNumber.of(newLength);
         propertyValues[offset] = result;

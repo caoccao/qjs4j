@@ -137,11 +137,32 @@ public final class BytecodeEmitter {
                 && base != Opcode.GET_VAR_REF_CHECK) {
             return;
         }
-        code[local] = (byte) Opcode.GET_LOC8.getCode();
-        System.arraycopy(code, mask, code, mask - 1, codeSize - mask);
-        codeSize--;
-        for (int i = sourcePositionsSize - 3; i >= 0 && sourcePositions[i] >= mask; i -= 3) {
-            sourcePositions[i]--;
+        compactOperand(local, Opcode.GET_LOC8);
+    }
+
+    /** Use QuickJS's signed byte literal for short offsets in a complete (local +/- offset) & mask key. */
+    void compactOffsetIndex(int local) {
+        int offset = local + Opcode.GET_LOC.getSize();
+        int operator = offset + Opcode.PUSH_I32.getSize();
+        int mask = operator + 1;
+        int and = mask + Opcode.PUSH_I32.getSize();
+        if (codeSize == and + 1 && code[local] == Opcode.GET_LOC.getCode() && code[offset] == Opcode.PUSH_I32.getCode()
+                && (Opcode.decode(code[operator]) == Opcode.ADD || Opcode.decode(code[operator]) == Opcode.SUB)
+                && code[mask] == Opcode.PUSH_I32.getCode() && Opcode.decode(code[and]) == Opcode.AND
+                && ByteArrayAccess.read32(code, offset + 1) == code[offset + 1]) {
+            compactOperand(offset, Opcode.PUSH_I8);
+        }
+    }
+
+    /** Only straight-line sequences with no jump targets or metadata other than source positions can be shortened. */
+    private void compactOperand(int pc, Opcode compact) {
+        int next = pc + Opcode.decode(code[pc]).getSize();
+        int removed = next - (pc + compact.getSize());
+        code[pc] = (byte) compact.getCode();
+        System.arraycopy(code, next, code, next - removed, codeSize - next);
+        codeSize -= removed;
+        for (int i = sourcePositionsSize - 3; i >= 0 && sourcePositions[i] >= next; i -= 3) {
+            sourcePositions[i] -= removed;
         }
     }
 

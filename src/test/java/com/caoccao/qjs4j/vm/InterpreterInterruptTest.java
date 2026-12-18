@@ -25,6 +25,7 @@ import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
+import com.caoccao.qjs4j.core.JSUint8Array;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
@@ -458,6 +459,43 @@ public class InterpreterInterruptTest extends OpcodeTest {
         assertThat(((JSNumber) context.eval("progress.backwardBranch")).value()).isBetween(100.0, 99_999.0);
         assertThat(((JSNumber) context.eval("progress.comparisonBranch")).value()).isBetween(100.0, 99_999.0);
         assertThat(((JSNumber) context.eval("progress.jump")).value()).isBetween(100.0, 99_999.0);
+    }
+
+    @Test
+    public void testMaskedOffsetInterruptCharges() {
+        JSBytecodeFunction update = (JSBytecodeFunction) context.eval("""
+                (function update(a, i) { a[0] = (a[(i + 1) & 3] + i) & 255; })
+                """);
+        byte[] code = update.getBytecode().getInstructions();
+        int offset = 3 * Opcode.GET_LOC.getSize() + Opcode.PUSH_I32.getSize();
+        assertThat(Opcode.decode(code[offset])).isEqualTo(Opcode.PUSH_I8);
+        JSUint8Array array = context.createJSUint8Array(4);
+        array.setElement(2, 41);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int entry = 1 + code.length / Interpreter.CODE_BYTES_PER_COUNT;
+        try {
+            // PUSH_I8, GET_ARRAY_EL and PUT_ARRAY_EL each charge one poll.
+            vm.interruptCounter = entry + 4;
+            update.call(context, JSUndefined.INSTANCE, array, JSNumber.of(1));
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(array.getElement(0)).isEqualTo(42);
+            for (int untilPoll = 1; untilPoll <= 3; untilPoll++) {
+                array.setElement(0, 0);
+                vm.interruptCounter = entry + untilPoll;
+                context.getRuntime().requestInterrupt();
+                try {
+                    assertThatThrownBy(() -> update.call(context, JSUndefined.INSTANCE, array, JSNumber.of(1)))
+                            .isInstanceOf(JSTerminationException.class);
+                } finally {
+                    context.getRuntime().clearInterrupt();
+                }
+                assertThat(array.getElement(0)).isZero();
+                assertThat(vm.valueStack.getStackTop()).isZero();
+            }
+        } finally {
+            vm.interruptCounter = saved;
+        }
     }
 
     @Test

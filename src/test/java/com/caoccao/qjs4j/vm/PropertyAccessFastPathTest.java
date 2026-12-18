@@ -230,6 +230,74 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
     }
 
     @Test
+    public void testComputedStringReads() {
+        assertStringWithJavet("""
+                (() => {
+                  const proto = { x: 8 };
+                  const o = { __proto__: proto, x: 3, y: 7, hidden: undefined };
+                  const log = [];
+                  function read(obj, key) { return obj[key]; }
+                  function add(obj, key, n) { return (n + obj[key]) | 0; }
+                  for (const key of ['x', 'y', 'hidden', 'missing']) log.push(read(o, key));
+                  log.push(add(o, 'x', 2147483647), add(o, 'y', '1'));
+                  o.x = 5;
+                  log.push(read(o, 'x'));
+                  delete o.x;
+                  log.push(read(o, 'x'));
+                  Object.defineProperty(o, 'x', { configurable: true, get() { log.push(this === o); return this.y; } });
+                  log.push(add(o, 'x', 1));
+                  Object.defineProperty(o, 'x', { value: 42 });
+                  log.push(read(o, 'x'));
+                  Object.defineProperty(o, 'y', { get() { throw 'getter'; } });
+                  try { add(o, 'y', 1); } catch (e) { log.push(e); }
+                  return JSON.stringify(log);
+                })()
+                """, """
+                (() => {
+                  const log = [];
+                  const o = { x: 4, m() { return this.x; }, 0: 12, '01': 13, '': 14 };
+                  function read(obj, key) { return obj[key]; }
+                  function call(obj, key) { return obj[key](); }
+                  const p = new Proxy(o, { get(t, k, r) { log.push(k); return Reflect.get(t, k, r); } });
+                  log.push(call(o, 'm'), call(p, 'm'), read(o, '0'), read(o, '01'), read(o, ''));
+                  log.push(read([7], '0'), read(new Uint8Array([9]), '0'), read(Object('ab'), '1'));
+                  const empty = Object.create(null);
+                  log.push(read(empty, 'missing'.repeat(1024)) === undefined);
+                  empty.x = 5;
+                  log.push(read(empty, 'x'));
+                  const k = { toString() { log.push('convert'); return 'x'; } };
+                  try { read(null, k); } catch (e) { log.push(e.name); }
+                  log.push(read(o, k), read(p, 'x'));
+                  return JSON.stringify(log);
+                })()
+                """);
+    }
+
+    @Test
+    public void testComputedSymbolReads() {
+        assertStringWithJavet("""
+                (() => {
+                  const first = Symbol('key'), second = Symbol('key');
+                  const proto = { get [first]() { return this.value; } };
+                  const o = { __proto__: proto, [first]: 5, [second]: 8, value: 13 };
+                  const log = [];
+                  function read(obj, key) { return obj[key]; }
+                  log.push(read(o, first), read(o, second), read(o, Symbol('key')));
+                  delete o[first];
+                  log.push(read(o, first));
+                  Object.defineProperty(o, second, { get() { return this.value + 1; } });
+                  const key = { [Symbol.toPrimitive](hint) { log.push(hint); return second; } };
+                  log.push(read(o, key));
+                  const p = new Proxy(o, { get(t, k, r) { log.push(k === second); return Reflect.get(t, k, r); } });
+                  log.push(read(p, second));
+                  try { read(o, { [Symbol.toPrimitive]() { throw 'conversion'; } }); }
+                  catch (e) { log.push(e); }
+                  return JSON.stringify(log);
+                })()
+                """);
+    }
+
+    @Test
     public void testDenseIndexFallbacks() {
         assertStringWithJavet("""
                 (() => {
@@ -303,6 +371,44 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
                   rows[1] = null;
                   try { read(13); } catch (e) { log.push(e.name); }
                   return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testMaskedOffsetIndex() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  function read(a, i) { return a[(i + 1) & 7]; }
+                  function prev(a, i) { return a[(i - 1) & 7]; }
+                  const dense = [11, 12, 13, 14, 15, 16, 17, 18];
+                  const bytes = new Uint8Array(dense);
+                  const big = new BigInt64Array([3n, 4n]);
+                  for (const i of [-1.75, 0.75, 2 ** 31 - 1, 2 ** 32, 2 ** 53, Infinity, NaN, '3']) {
+                    log.push(read(bytes, i), prev(dense, i), read(dense, i), prev(bytes, i));
+                  }
+                  log.push(String(read(big, 0)), read(big, 2), read('abc', 0));
+                  const key = { valueOf() { log.push('key'); bytes[1] = 77; return 0; } };
+                  log.push(read(bytes, key));
+                  for (const x of [1n, Symbol()]) {
+                    try { read(dense, x); } catch (e) { log.push(e.name); }
+                  }
+                  delete dense[1];
+                  Object.setPrototypeOf(dense, {get 1() {log.push(this === dense); return 42;}});
+                  const proxy = new Proxy(dense, {get(t, k) {log.push(typeof k, k); return 99;}});
+                  log.push(read(dense, 0), read(proxy, 0), read({1: 27}, 0));
+                  const throwing = new Proxy(dense, {get() { throw 'trap'; }});
+                  try { read(throwing, 0); } catch (e) { log.push(e); }
+                  try { read(null, 0); } catch (e) { log.push(e.name); }
+                  const nested = {get 1() {return read(bytes, 0);}};
+                  log.push(5 + read(nested, 0));
+                  const o = {1() {return this === o;}};
+                  function call(a, i) { return a[(i + 1) & 7](); }
+                  log.push(call(o, 0));
+                  function update(a, i) { return a[0] = (a[(i + 1) & 7] + i) & 511; }
+                  log.push(update(bytes, 256), bytes[0]);
+                  return JSON.stringify(log);
                 })()
                 """);
     }

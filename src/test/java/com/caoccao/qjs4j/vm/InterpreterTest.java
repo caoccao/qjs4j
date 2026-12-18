@@ -64,6 +64,83 @@ public class InterpreterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBitwiseLiteralChains() {
+        assertStringWithJavet("""
+                (() => {
+                  function calculate(x, y, z) {
+                    return [(x + (y ^ (z >> 3))) | 0, (x - (y << 33)) & 255,
+                            (x * (z ^ 17)) | 9, (x + (z >> 0)) | 0, (z >> 5) & 7,
+                            1 + ((x + (y ^ 1)) & 255), ((x + (y >> 1)) | 2) & 15,
+                            (x + (z ^ 3)) + 4, (x + (z ^ 5)) ^ 7,
+                            x - (y * (z >> 2)), x | (y & (z ^ 3)), x << (y >> (z ^ -1)),
+                            Object.is(x * (z >> 2), -0)];
+                  }
+                  return [[2147483647, 33, -1], [2147483648, -2147483648, 4294967297],
+                          [9007199254740991, 23, 45], [-0, 0, -0], [-4.25, 1.5, 2.75],
+                          [Infinity, NaN, -Infinity]].map(([x, y, z]) => calculate(x, y, z).join()).join(';');
+                })()""", """
+                (() => {
+                  const log = [];
+                  function masked(x, y) { return (x + (y >> 1)) & 255; }
+                  const left = { valueOf() { log.push('left'); return 3; } };
+                  const right = { valueOf() { log.push('right'); return 8; } };
+                  log.push(masked(left, 4), masked(left, right), masked('1', 6));
+                  try { masked(1n, 2); } catch (e) { log.push(e.name); }
+                  try { masked(left, 1n); } catch (e) { log.push(e.name); }
+                  log.push(masked(260, 3));
+                  return log.join();
+                })()""");
+    }
+
+    @Test
+    public void testCachedMethodReceiverOrder() {
+        assertStringWithJavet("""
+                (() => {
+                  const prototype = { f(n) { return this.value + n; } };
+                  const a = Object.create(prototype);
+                  a.value = 11;
+                  function call(o, argument) { return o.f(argument()); }
+                  const values = [call(a, () => 1), call(a, () => {
+                    prototype.f = function(n) { return this.value - n; };
+                    return 2;
+                  }), call(a, () => 3)];
+                  let gets = 0;
+                  Object.defineProperty(prototype, 'f', {
+                    get() { gets++; return function(n) { return this.value * n; }; }
+                  });
+                  values.push(call(a, () => 4), gets);
+                  return values.join();
+                })()""", """
+                (() => {
+                  const a = { value: 7, f(x) { return x * this.value; } };
+                  function read(o) { return [o.f?.(2), o.f(...[3]), ++o.value, o.f(4)].join(); }
+                  return [read(a), read(a), 'abc'.charAt(2)].join('/');
+                })()""");
+    }
+
+    @Test
+    public void testCachedMethodRequiresReceiverSlot() {
+        // Catch marker, receiver and method need three stack slots even when the lookup hits the cache.
+        for (int slots : new int[]{2, 3}) {
+            try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(slots));
+                    var limited = runtime.createContext()) {
+                JSValue result = limited.eval("""
+                        (() => {
+                          const a = [];
+                          try { return a.push(); }
+                          catch (e) { return e.name; }
+                        })()
+                        """);
+                if (slots == 2) {
+                    assertThat(result.toJavaObject()).isEqualTo("RangeError");
+                } else {
+                    assertNumberValue(result, 0);
+                }
+            }
+        }
+    }
+
+    @Test
     public void testCallsBetweenBytecodeFunctions() {
         // A direct call returns its value, throws to the caller's handler, and binds this as the callee's mode says.
         assertIntegerWithJavet("""

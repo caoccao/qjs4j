@@ -370,6 +370,26 @@ public class JSTypedArrayTest extends BaseJavetTest {
     }
 
     @Test
+    public void testFixedViewBoundsAfterConversion() {
+        assertStringWithJavet("""
+                (() => {
+                    const buffer = new ArrayBuffer(8, { maxByteLength: 16 });
+                    const fixed = new Uint16Array(buffer, 0, 2);
+                    const tracking = new Uint16Array(buffer);
+                    const log = [];
+                    tracking[2] = 1234;
+                    fixed[2] = 5678;
+                    log.push(fixed[2], tracking[2]);
+                    fixed[0] = { valueOf() { buffer.resize(2); return 42; } };
+                    log.push(fixed[0], tracking[0]);
+                    fixed[1] = { valueOf() { buffer.resize(16); return 0x1234; } };
+                    log.push(fixed[1], tracking[1]);
+                    return JSON.stringify(log);
+                })()
+                """);
+    }
+
+    @Test
     public void testLengthTrackingAndFixedBufferViews() {
         assertStringWithJavet("""
                 (() => {
@@ -618,4 +638,52 @@ public class JSTypedArrayTest extends BaseJavetTest {
                 """);
     }
 
+    @Test
+    public void testUint8ArrayIndexedAccess() {
+        assertStringWithJavet("""
+                (() => {
+                    const bytes = new Uint8Array([99, 255, 128, 0, 88]);
+                    const a = bytes.subarray(1, 4);
+                    const log = [a[0], a[1], a[-1], a[3]];
+                    a[-1] = a[3] = 17;
+                    for (const x of [-1.75, 256, 2 ** 32 + 257, NaN, Infinity, -0]) {
+                        log.push(a[0] = x, a[0]);
+                    }
+                    for (let i = 0; i < 256; i++) {
+                        a[i & 1] = (a[(i + 1) & 1] + i) & 255;
+                    }
+                    try { a[2] = 1n; } catch (e) { log.push(e.name); }
+                    return JSON.stringify([log, ...bytes]);
+                })()
+                """, """
+                (() => {
+                    const buffer = new ArrayBuffer(4, { maxByteLength: 8 });
+                    const fixed = new Uint8Array(buffer, 1, 3);
+                    const tracking = new Uint8Array(buffer, 1);
+                    const log = [];
+                    fixed[0] = 255;
+                    fixed[0] = { valueOf() { buffer.resize(2); return 5; } };
+                    log.push(fixed[0], tracking[0]);
+                    tracking[3] = { valueOf() { buffer.resize(6); return 384; } };
+                    log.push(fixed[0], tracking[3]);
+                    tracking[-1] = { valueOf() { log.push('invalid'); return 3; } };
+                    fixed[1] = { valueOf() { buffer.transfer(); return 4; } };
+                    log.push(fixed[1], tracking[0]);
+                    return JSON.stringify(log);
+                })()
+                """, """
+                (() => {
+                    const page = 1 << 20;
+                    const buffer = new SharedArrayBuffer(page, { maxByteLength: page + 2 });
+                    const view = new Uint8Array(buffer, page - 1);
+                    const bytes = new Uint8Array(buffer);
+                    view[0] = 128;
+                    const log = [bytes[page - 1], view[1]];
+                    buffer.grow(page + 2);
+                    view[1] = 255;
+                    bytes[page + 1] = 258;
+                    return JSON.stringify([...log, view[0], bytes[page], view[2]]);
+                })()
+                """);
+    }
 }

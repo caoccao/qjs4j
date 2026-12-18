@@ -103,6 +103,39 @@ public class BytecodeEmitterTest extends BaseTest {
     }
 
     @Test
+    public void testCompactOffsetIndex() {
+        for (int value : new int[]{-129, -128, 127, 128}) {
+            BytecodeEmitter emitter = new BytecodeEmitter();
+            emitter.emitGetLocal(256);
+            emitter.emitSourcePosition(new SourceLocation(1, 6, 5));
+            emitter.emitIntOperand(Opcode.PUSH_I32, value);
+            emitter.emitSourcePosition(new SourceLocation(1, 5, 4));
+            emitter.emitOpcode(Opcode.SUB);
+            emitter.emitSourcePosition(new SourceLocation(1, 13, 12));
+            emitter.emitIntOperand(Opcode.PUSH_I32, 1023);
+            emitter.emitOpcode(Opcode.AND);
+            emitter.compactOffsetIndex(0);
+            emitter.emitSourcePosition(new SourceLocation(1, 2, 1));
+            emitter.emitOpcode(Opcode.GET_ARRAY_EL);
+
+            Bytecode bytecode = emitter.build(257);
+            Opcode push = value == (byte) value ? Opcode.PUSH_I8 : Opcode.PUSH_I32;
+            int offset = Opcode.GET_LOC.getSize();
+            int operator = offset + push.getSize();
+            int mask = operator + Opcode.SUB.getSize();
+            int read = mask + Opcode.PUSH_I32.getSize() + Opcode.AND.getSize();
+            assertThat(bytecode.readU16(1)).isEqualTo(256);
+            assertThat(bytecode.readOpcode(offset)).isEqualTo(push.getCode());
+            assertThat(push == Opcode.PUSH_I8 ? (byte) bytecode.readU8(offset + 1) : bytecode.readI32(offset + 1))
+                    .isEqualTo(value);
+            assertThat(bytecode.readI32(mask + 1)).isEqualTo(1023);
+            assertThat(bytecode.readOpcode(read)).isEqualTo(Opcode.GET_ARRAY_EL.getCode());
+            assertThat(bytecode.getMetadata().getSourcePositions()).containsExactly(offset, 1, 6, operator, 1, 5, mask,
+                    1, 13, read, 1, 2);
+        }
+    }
+
+    @Test
     public void testConstantPoolDeduplicatesRepeatedConstants() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         assertThat(emitter.emitConstant(new JSString("a"))).isZero();

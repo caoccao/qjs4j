@@ -22,6 +22,36 @@ public final class AndroidSmoke {
             if (!"ART42".equals(output.toString())) {
                 throw new AssertionError("JavaScript did not update the injected Java instance");
             }
+            check(context, "decoded numeric loops, bindings and recursion", """
+                    (() => {
+                      function sum(rows, n) {
+                        let total = 0;
+                        for (let i = 0; i < n; i++) {
+                          const {value} = rows[i & 1];
+                          total = (total + value) | 0;
+                        }
+                        return total;
+                      }
+                      const rows = [{value: 2}, {value: 5}];
+                      for (let i = 0; i < 4; i++) if (sum(rows, 256) !== 896) return false;
+                      let reads = 0;
+                      Object.defineProperty(rows[0], 'value', {get() { reads++; return 7; }});
+                      function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+                      return sum(rows, 256) === 1536 && reads === 128 && fib(10) === 55;
+                    })();
+                    """);
+            check(context, "Uint8Array masked offsets and view bounds", """
+                    (() => {
+                      const bytes = new Uint8Array([11, 255, 128, 0, 1, 22]);
+                      const view = bytes.subarray(1, 5);
+                      const copy = new Uint8Array(4);
+                      for (let i = 0; i < 4; i++) copy[i] = view[(i - 1) & 3];
+                      view[1] = 257;
+                      view[4] = 99;
+                      return copy.join() === '1,255,128,0' && view[4] === undefined
+                        && bytes.join() === '11,255,1,0,1,22';
+                    })();
+                    """);
             check(context, "dense writes, indexed fields and string indexing", """
                     (() => {
                       const rows = [];

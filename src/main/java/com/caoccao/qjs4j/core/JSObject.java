@@ -830,6 +830,36 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * For a computed read on a plain object, use a string or symbol directly to search its shape. Only a miss needs a
+     * property key for the prototype walk. Leave indexed storage, boxed primitives, subclasses and keys that need
+     * coercion to ordinary lookup in the caller's context.
+     */
+    public final JSValue getComputedProperty(JSContext caller, JSValue key) {
+        if (getClass() != JSObject.class || sparseProperties != null || rareSlots != null || shape.hasIndexProperties()
+                || !(key instanceof JSString || key instanceof JSSymbol)) {
+            return get(JSPropertyKey.fromValue(caller, key));
+        }
+        // Avoid caching missing keys in the shared empty shape.
+        if (shape.getPropertyCount() != 0) {
+            Object rawKey = key instanceof JSString string ? string.value() : key;
+            int offset = shape.getPropertyOffsetByRawKey(rawKey);
+            if (offset >= 0) {
+                if ((shape.getFlagsAt(offset) & JSShape.ACCESSOR) == 0) {
+                    JSValue value = propertyValues[offset];
+                    return value != null ? value : JSUndefined.INSTANCE;
+                }
+                JSFunction getter = getterAt(offset);
+                JSValue value = getter == null ? JSUndefined.INSTANCE : callGetter(getter, this);
+                // A native getter can return null. Treat it as a miss, just as getWithReceiver does.
+                if (value != null) {
+                    return value;
+                }
+            }
+        }
+        return lookupPrototype(JSPropertyKey.fromValue(caller, key), this, 0, false);
+    }
+
+    /**
      * Name this object by its constructor, as V8 does in an error message, without running script.
      * <p>
      * V8 Object::NoSideEffectsToMaybeString takes the "#<Ctor>" branch only while the object's toString is still

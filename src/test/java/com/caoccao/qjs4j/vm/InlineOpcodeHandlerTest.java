@@ -146,6 +146,44 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
     }
 
     @Test
+    public void testComputedStringReadAfterNullNativeGetter() {
+        int[] calls = {0};
+        context.getGlobalObject().set("hostGetter",
+                new JSNativeFunction(context, "hostGetter", 0, (cx, receiver, args) -> {
+                    calls[0]++;
+                    return null;
+                }));
+        assertNumberValue(context.eval("""
+                (() => {
+                  const o = Object.create({ get x() { return this.y; } });
+                  o.y = 42;
+                  Object.defineProperty(o, 'x', { get: hostGetter });
+                  function read(obj, key) { return obj[key]; }
+                  return read(o, 'x');
+                })()
+                """), 42);
+        assertThat(calls[0]).isEqualTo(1);
+    }
+
+    @Test
+    public void testComputedStringReadKeepsReceiver() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitter.emitOpcode(Opcode.GET_ARRAY_EL2);
+        int next = emitter.currentOffset();
+        emitter.emitOpcode(Opcode.RETURN);
+        JSObject receiver = context.createJSObject();
+        receiver.set("x", JSNumber.of(7));
+        StackFrame frame = activate(emitter, 0, JSUndefined.INSTANCE);
+        frame.push(receiver);
+        frame.push(new JSString("x"));
+        PropertyOpcodes.handleGetArrayEl2(Opcode.GET_ARRAY_EL2, frame);
+        assertThat(frame.pc).isEqualTo(next);
+        assertThat(frame.sp).isEqualTo(frame.frameStackBase + 2);
+        assertThat(frame.peek(1)).isSameAs(receiver);
+        assertNumberValue(frame.peek(0), 7);
+    }
+
+    @Test
     public void testDenseWriteConsumesOnlyADiscardedResult() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitOpcodes(emitter, Opcode.PUT_ARRAY_EL, Opcode.DROP);

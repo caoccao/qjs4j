@@ -166,6 +166,10 @@ final class PropertyOpcodes {
         if (!preserveReceiver) {
             vm.valueStack.stackTop = resultIndex;
         }
+        if (objectValue instanceof JSObject receiver) {
+            getObjectElement(frame, op, resultIndex, receiver, indexValue);
+            return;
+        }
         JSObject object = vm.toObject(objectValue);
         JSValue result = JSUndefined.INSTANCE;
         if (object == null) {
@@ -173,8 +177,8 @@ final class PropertyOpcodes {
         } else {
             try {
                 JSPropertyKey key = JSPropertyKey.fromValue(vm.context, indexValue);
-                // Mapped arguments override get(key). Primitive accessors receive the unboxed receiver.
-                JSValue value = objectValue instanceof JSObject ? object.get(key) : object.get(key, objectValue);
+                // Primitive accessors receive the unboxed receiver.
+                JSValue value = object.get(key, objectValue);
                 if (!frame.capturePendingException()) {
                     result = value;
                 }
@@ -207,6 +211,22 @@ final class PropertyOpcodes {
         // GET_LENGTH uses the object's own get(key), including exotic overrides.
         JSValue result = receiver == null ? target.get(key) : target.get(key, receiver);
         return frame.capturePendingException() ? JSUndefined.INSTANCE : result;
+    }
+
+    /** Stack: object key -> [object] value. GET_ARRAY_EL2 retains the receiver below the value. */
+    private static void getObjectElement(StackFrame frame, Opcode op, int resultIndex, JSObject receiver, JSValue key) {
+        try {
+            JSValue field = receiver.getComputedProperty(frame.virtualMachine.context, key);
+            if (!frame.capturePendingException()) {
+                // A getter can replace the backing stack.
+                frame.sp = resultIndex + 1;
+                finishFieldRead(frame, frame.stack(), frame.sp, frame.pc + op.getSize(), field);
+                return;
+            }
+        } catch (JSVirtualMachineException e) {
+            frame.virtualMachine.captureVMException(e);
+        }
+        frame.finishWithResult(op, resultIndex, JSUndefined.INSTANCE);
     }
 
     /**
@@ -498,6 +518,42 @@ final class PropertyOpcodes {
         return cache == null ? null : cache.get(context, receiver);
     }
 
+    private static void readOffsetElement(StackFrame frame, int read, int index) {
+        VirtualMachine vm = frame.virtualMachine;
+        JSStackValue[] stack = vm.valueStack.stack;
+        int slot = frame.sp - 1;
+        frame.pc = read;
+        if (vm.interruptCounter > 1) {
+            if (stack[slot] instanceof JSTypedArray array) {
+                vm.interruptCounter--;
+                JSValue element = array.getElementOrUndefined(index);
+                if (element instanceof JSNumber value && tryTypedArrayStore(frame, stack, slot, value)) {
+                    return;
+                }
+                stack[slot] = element;
+                frame.pc = read + 1;
+                return;
+            }
+            if (stack[slot] instanceof JSArray array && index >= 0) {
+                JSValue element = array.getDenseElement(index);
+                if (element != null) {
+                    vm.interruptCounter--;
+                    stack[slot] = element;
+                    frame.pc = read + 1;
+                    return;
+                }
+            }
+            if (stack[slot] instanceof JSObject receiver) {
+                vm.interruptCounter--;
+                vm.valueStack.stackTop = slot;
+                getObjectElement(frame, Opcode.GET_ARRAY_EL, slot, receiver, JSNumber.of(index));
+                return;
+            }
+        }
+        // Keep the receiver and computed key for a due poll or a primitive receiver.
+        stack[frame.sp++] = JSNumber.of(index);
+    }
+
     static void setObjectProperty(VirtualMachine vm, JSObject target, JSPropertyKey key, JSValue value) {
         if (target instanceof JSProxy proxy) {
             proxy.proxySet(vm.context, key, value);
@@ -604,6 +660,33 @@ final class PropertyOpcodes {
             vm.interruptCounter--;
             handleGetField(Opcode.GET_FIELD, frame);
         }
+        return true;
+    }
+
+    /**
+     * Stack: receiver value -> element for base[(value +/- offset) & mask]. PUSH_I8 is also valid on its own. Reserve
+     * its temporary slot and check the whole expression before consuming either operand.
+     */
+    static boolean tryOffsetIndex(StackFrame frame, int operator, int offset) {
+        byte[] code = frame.instructions;
+        int mask = operator + 1;
+        int read = mask + OpcodeCodes.SIZE_I32 + 1;
+        int sp = frame.sp;
+        JSStackValue[] stack = frame.stack();
+        if (operator > code.length - (OpcodeCodes.SIZE_I32 + 3) || code[mask] != OpcodeCodes.PUSH_I32
+                || code[read - 1] != (byte) OpcodeCodes.AND || code[read] != OpcodeCodes.GET_ARRAY_EL
+                || sp < frame.frameStackBase + 2 || sp >= stack.length || !(stack[sp - 1] instanceof JSNumber number)) {
+            return false;
+        }
+        int op = code[operator] & 0xFF;
+        if (op != OpcodeCodes.ADD && op != OpcodeCodes.SUB) {
+            return false;
+        }
+        // Addition can round or cross zero before the bitwise operator performs ToInt32.
+        double sum = op == OpcodeCodes.ADD ? number.value() + offset : number.value() - offset;
+        int index = JSTypeConversions.toInt32(sum) & ByteArrayAccess.read32(code, mask + 1);
+        frame.sp = sp - 1;
+        readOffsetElement(frame, read, index);
         return true;
     }
 

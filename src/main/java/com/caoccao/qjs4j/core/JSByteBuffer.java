@@ -166,8 +166,8 @@ public final class JSByteBuffer {
 
     public byte get(long index) {
         check(index, 1);
-        if (contiguous != null) {
-            return contiguous.get((int) index);
+        if (store.bytes != null) {
+            return store.bytes[(int) (base + index)];
         }
         long absolute = base + index;
         byte[] page = store.pages.get(absolute / PAGE_SIZE);
@@ -260,8 +260,8 @@ public final class JSByteBuffer {
 
     public JSByteBuffer put(long index, byte value) {
         check(index, 1);
-        if (contiguous != null) {
-            contiguous.put((int) index, value);
+        if (store.bytes != null) {
+            store.bytes[(int) (base + index)] = value;
         } else {
             arrayAt(index)[arrayOffsetAt(index)] = value;
         }
