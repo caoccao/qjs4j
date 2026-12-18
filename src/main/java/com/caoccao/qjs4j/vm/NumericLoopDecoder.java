@@ -22,8 +22,8 @@ import java.util.Arrays;
 import java.util.BitSet;
 
 /**
- * Translate a loop's straight-line body into numeric operations with explicit input and output slots. Reject any other
- * control flow or visible write. In particular a miss must never repeat a call or a getter.
+ * Translate a loop body or callback expression into numeric operations with explicit input and output slots. Reject
+ * control flow and visible writes within the expression. A miss must never repeat a call or a getter.
  */
 final class NumericLoopDecoder {
     /** FOR_OF_NEXT 0, IF_TRUE, PUT_LOC element. */
@@ -57,7 +57,7 @@ final class NumericLoopDecoder {
         initial = new double[next + stack.length];
     }
 
-    private boolean decodeBody() {
+    private boolean decodeArithmetic() {
         while (pc < end) {
             Opcode op = Opcode.decode(code.getInstructions()[pc]);
             int operand = pc + 1;
@@ -109,7 +109,11 @@ final class NumericLoopDecoder {
             }
             space = Math.max(space, sp);
         }
-        return sp == 1 && requireNumber(stack[0]) && (targets.isEmpty() || read != null);
+        return true;
+    }
+
+    private boolean decodeBody() {
+        return decodeArithmetic() && sp == 1 && requireNumber(stack[0]) && (targets.isEmpty() || read != null);
     }
 
     private NumericLoop decodeCounted() {
@@ -258,6 +262,37 @@ final class NumericLoopDecoder {
             return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U16).decodeForOf();
         }
         return new NumericLoopDecoder(code, header, jump, TRAILER_SIZE).decodeCounted();
+    }
+
+    /**
+     * Stack: empty -> number [number] before the optional comparison and RETURN. Only element and index are numeric.
+     */
+    static NumericCallback.Plan decodeCallback(Bytecode code) {
+        int length = code.getLength();
+        int last = code.readOpcode(length - 2);
+        int comparison = switch (last) {
+            case OpcodeCodes.LT, OpcodeCodes.LTE, OpcodeCodes.GT, OpcodeCodes.GTE, OpcodeCodes.STRICT_EQ,
+                    OpcodeCodes.STRICT_NEQ ->
+                last;
+            default -> -1;
+        };
+        NumericLoopDecoder decoder = new NumericLoopDecoder(code, 0, length, comparison < 0 ? 1 : 2);
+        if (!decoder.decodeArithmetic() || decoder.read != null || decoder.sp != (comparison < 0 ? 1 : 2)
+                || !decoder.requireNumber(decoder.stack[0])
+                || comparison >= 0 && !decoder.requireNumber(decoder.stack[1]) || decoder.inputs.isEmpty()
+                || decoder.inputs.length() > 2) {
+            return null;
+        }
+        int charge = 1 + length / Interpreter.CODE_BYTES_PER_COUNT + decoder.handlerCost;
+        return new NumericCallback.Plan(decoder.inputs.length(), decoder.space, charge,
+                Arrays.copyOf(decoder.initial, decoder.next), decoder.operations.toArray(NumericLoop.Binary[]::new),
+                decoder.stack[0], comparison, decoder.stack[1]);
+    }
+
+    static boolean isCallbackCandidate(Bytecode code) {
+        int length = code.getLength();
+        return length >= OpcodeCodes.SIZE_U16 + 1 && length <= MAX_BYTES && code.getLocalCount() <= MAX_LOCALS
+                && code.readOpcode(length - 1) == OpcodeCodes.RETURN;
     }
 
     /** Screen before allocating any site data, in particular on large functions with large loops. */

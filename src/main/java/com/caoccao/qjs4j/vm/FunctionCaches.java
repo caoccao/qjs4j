@@ -190,6 +190,21 @@ public final class FunctionCaches {
         return cache;
     }
 
+    /** A final RETURN has no other site data. Remember unsupported bodies as well as successful decodes. */
+    NumericCallback.Plan getNumericCallback() {
+        if (!NumericLoopDecoder.isCallbackCandidate(bytecode)) {
+            return null;
+        }
+        int pc = bytecode.getLength() - 1;
+        Object[] sites = siteData();
+        if (sites[pc] == null) {
+            NumericCallback.Plan plan = NumericLoopDecoder.decodeCallback(bytecode);
+            sites[pc] = plan == null ? Boolean.FALSE : plan;
+            return plan;
+        }
+        return sites[pc] instanceof NumericCallback.Plan plan ? plan : null;
+    }
+
     /** The recursive evaluator has already matched a leading GET_LOC, so its slot is free for the decoded arms. */
     NumericRecursion getNumericRecursion() {
         Object[] sites = siteData();
