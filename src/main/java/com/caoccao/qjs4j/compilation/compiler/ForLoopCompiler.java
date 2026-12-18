@@ -132,8 +132,7 @@ final class ForLoopCompiler {
 
         int jumpToEnd = -1;
         if (forStmt.getTest() != null) {
-            compilerContext.compileExpression(forStmt.getTest());
-            jumpToEnd = compilerContext.emitter.emitJump(Opcode.IF_FALSE);
+            jumpToEnd = ConditionalCompiler.compileJumpIfFalse(compilerContext, forStmt.getTest());
         }
         StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
 

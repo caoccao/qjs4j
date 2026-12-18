@@ -615,8 +615,16 @@ final class Interpreter {
                             }
                             break;
                         }
+                        case OpcodeCodes.GET_FIELD2 : {
+                            int next = tryGetField2(frame, stack, sp, pc);
+                            if (next != pc) {
+                                sp++;
+                                pc = next;
+                                continue;
+                            }
+                            break;
+                        }
                         case OpcodeCodes.GET_FIELD :
-                        case OpcodeCodes.GET_FIELD2 :
                         case OpcodeCodes.PUT_FIELD :
                         case OpcodeCodes.DEFINE_FIELD :
                         case OpcodeCodes.GET_VAR :
@@ -737,15 +745,11 @@ final class Interpreter {
     private int tryCachedName(StackFrame frame, int sp, int pc, int opcode) {
         JSStackValue[] stack = valueStack.stack;
         switch (opcode) {
-            case OpcodeCodes.GET_FIELD :
-            case OpcodeCodes.GET_FIELD2 : {
+            case OpcodeCodes.GET_FIELD : {
                 JSValue value = cachedField(frame, pc, value(stack[sp - 1]));
                 if (value != null) {
-                    // GET_FIELD replaces the receiver; GET_FIELD2, the next code, keeps it below the value,
-                    // for a method call.
-                    int kept = opcode - OpcodeCodes.GET_FIELD;
-                    stack[sp - 1 + kept] = value;
-                    return sp + kept;
+                    stack[sp - 1] = value;
+                    return sp;
                 }
                 return -1;
             }
@@ -818,6 +822,28 @@ final class Interpreter {
             return result;
         }
         return tryRecursiveExpression(function, code, number, right, pc);
+    }
+
+    /**
+     * Stack: receiver -> receiver value. A following SWAP puts the method below its receiver for CALL_METHOD. On a
+     * miss, the handler performs the read at the original instruction, including any getter or proxy trap.
+     */
+    private int tryGetField2(StackFrame frame, JSStackValue[] stack, int sp, int pc) {
+        JSValue receiver = value(stack[sp - 1]);
+        JSValue field = cachedField(frame, pc, receiver);
+        if (field == null) {
+            return pc;
+        }
+        byte[] code = frame.instructions;
+        int next = pc + OpcodeCodes.SIZE_I32;
+        if (next < code.length && code[next] == OpcodeCodes.SWAP) {
+            // Write the new slot first so a full stack retries with the receiver intact.
+            stack[sp] = receiver;
+            stack[sp - 1] = field;
+            return next + 1;
+        }
+        stack[sp] = field;
+        return next;
     }
 
     /**

@@ -142,6 +142,31 @@ public class StatementEmissionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBitwiseConditionsComparedToZero() {
+        assertThat(opcodes("function f(x) { if ((x & 7) === 0) return 1; return 2; }"))
+                .containsSequence(Opcode.AND, Opcode.IF_TRUE).doesNotContain(Opcode.STRICT_EQ);
+        assertThat(opcodes("function f(x) { return (x >>> 1) !== 0 ? 1 : 2; }"))
+                .containsSequence(Opcode.SHR, Opcode.IF_FALSE).doesNotContain(Opcode.STRICT_NEQ);
+        assertThat(opcodes("function f(x, y) { return (x & y) === 0 ? 1 : 2; }")).contains(Opcode.STRICT_EQ);
+        assertThat(opcodes("function f(x) { return (x | 1) !== 0n ? 1 : 2; }")).contains(Opcode.STRICT_NEQ);
+        assertStringWithJavet("""
+                (() => {
+                  let calls = 0;
+                  const value = { valueOf() { calls++; return 4; } };
+                  const out = [];
+                  if ((value & 3) === 0) out.push(calls);
+                  else out.push('wrong');
+                  for (let i = 3; (i | 0) !== 0; i--) out.push(i);
+                  let i = 0;
+                  while ((i & 2) === 0) i++;
+                  do { i--; } while ((i ^ 0) !== 0);
+                  out.push(i, (0n & 3n) === 0 ? 'wrong' : 'bigint', (0 | 0) !== 0n ? 'number' : 'wrong');
+                  try { if ((1n & 3) === 0) out.push('wrong'); } catch (e) { out.push(e.name); }
+                  return out.join();
+                })()""");
+    }
+
+    @Test
     public void testImplicitReturnsNeedNoTemporaryBinding() {
         assertThat(opcodes("function f() {}")).containsExactly(Opcode.RETURN_UNDEF);
         assertThat(opcodes("function f() { return; }")).containsExactly(Opcode.RETURN_UNDEF);

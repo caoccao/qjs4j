@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.WhileLoop;
 import com.caoccao.qjs4j.compilation.ast.DoWhileStatement;
-import com.caoccao.qjs4j.vm.Opcode;
 
 /**
  * Compiles while-statement AST nodes into bytecode.
@@ -40,8 +39,7 @@ final class WhileStatementCompiler {
             compileBody(compilerContext, statement);
         }
         int testStart = emitter.currentOffset();
-        compilerContext.compileExpression(statement.getTest());
-        int jumpToEnd = emitter.emitJump(Opcode.IF_FALSE);
+        int jumpToEnd = ConditionalCompiler.compileJumpIfFalse(compilerContext, statement.getTest());
         if (!testAfterBody) {
             compileBody(compilerContext, statement);
         }

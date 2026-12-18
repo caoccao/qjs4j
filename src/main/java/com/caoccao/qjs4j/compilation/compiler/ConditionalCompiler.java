@@ -17,16 +17,21 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.ASTNode;
-import com.caoccao.qjs4j.compilation.ast.Expression;
+import com.caoccao.qjs4j.compilation.ast.BinaryExpression;
+import com.caoccao.qjs4j.compilation.ast.BinaryOperator;
 import com.caoccao.qjs4j.compilation.ast.ConditionalExpression;
+import com.caoccao.qjs4j.compilation.ast.Expression;
 import com.caoccao.qjs4j.compilation.ast.FunctionDeclaration;
 import com.caoccao.qjs4j.compilation.ast.IfStatement;
+import com.caoccao.qjs4j.compilation.ast.Literal;
 import com.caoccao.qjs4j.compilation.ast.Statement;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.Opcode;
 
+import java.math.BigInteger;
+
 /**
- * Compiles if-statement AST nodes into bytecode.
+ * Compiles conditional expressions and statements.
  */
 final class ConditionalCompiler {
     private ConditionalCompiler() {
@@ -35,9 +40,9 @@ final class ConditionalCompiler {
     static void compile(CompilerContext compilerContext, ConditionalExpression condExpr) {
         compilerContext.pushState();
         compilerContext.emitTailCalls = false;
-        compilerContext.compileExpression(condExpr.getTest());
+        int other = compileJumpIfFalse(compilerContext, condExpr.getTest());
         compilerContext.popState();
-        compileBranches(compilerContext, condExpr.getConsequent(), condExpr.getAlternate());
+        compileBranches(compilerContext, other, condExpr.getConsequent(), condExpr.getAlternate());
     }
 
     static void compile(CompilerContext compilerContext, IfStatement ifStmt) {
@@ -59,8 +64,8 @@ final class ConditionalCompiler {
             emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
 
-        compilerContext.compileExpression(ifStmt.getTest());
-        compileBranches(compilerContext, ifStmt.getConsequent(), ifStmt.getAlternate());
+        int other = compileJumpIfFalse(compilerContext, ifStmt.getTest());
+        compileBranches(compilerContext, other, ifStmt.getConsequent(), ifStmt.getAlternate());
     }
 
     private static void compileBranch(CompilerContext context, ASTNode branch) {
@@ -71,9 +76,8 @@ final class ConditionalCompiler {
         }
     }
 
-    private static void compileBranches(CompilerContext context, ASTNode consequent, ASTNode alternate) {
+    private static void compileBranches(CompilerContext context, int other, ASTNode consequent, ASTNode alternate) {
         BytecodeEmitter emitter = context.emitter;
-        int other = emitter.emitJump(Opcode.IF_FALSE);
         compileBranch(context, consequent);
         if (alternate != null) {
             other = emitter.beginAlternate(other);
@@ -99,5 +103,41 @@ final class ConditionalCompiler {
         } else {
             StatementCompiler.compileNestedStatement(compilerContext, stmt);
         }
+    }
+
+    /** Emit the test once, returning the jump to patch to the false branch. */
+    static int compileJumpIfFalse(CompilerContext context, Expression test) {
+        if (test instanceof BinaryExpression comparison
+                && (comparison.getOperator() == BinaryOperator.STRICT_EQ
+                        || comparison.getOperator() == BinaryOperator.STRICT_NE)
+                && isZero(comparison.getRight()) && comparison.getLeft() instanceof BinaryExpression operation
+                && producesInteger(operation)) {
+            // The only falsy integer is zero. Keep the operation itself, including all conversions and errors.
+            context.compileExpression(operation);
+            return context.emitter
+                    .emitJump(comparison.getOperator() == BinaryOperator.STRICT_EQ ? Opcode.IF_TRUE : Opcode.IF_FALSE);
+        }
+        context.compileExpression(test);
+        return context.emitter.emitJump(Opcode.IF_FALSE);
+    }
+
+    private static boolean isZero(Expression expression) {
+        Number number = numberLiteral(expression);
+        return number != null && number.doubleValue() == 0;
+    }
+
+    private static Number numberLiteral(Expression expression) {
+        return expression instanceof Literal literal && literal.getValue() instanceof Number number
+                && !(number instanceof BigInteger) ? number : null;
+    }
+
+    private static boolean producesInteger(BinaryExpression operation) {
+        // With a Number operand, a bitwise operation returns an integer Number or throws, even for mixed BigInts.
+        return switch (operation.getOperator()) {
+            case BIT_AND, BIT_OR, BIT_XOR, LSHIFT, RSHIFT ->
+                numberLiteral(operation.getLeft()) != null || numberLiteral(operation.getRight()) != null;
+            case URSHIFT -> true;
+            default -> false;
+        };
     }
 }

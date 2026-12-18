@@ -93,6 +93,54 @@ public class InterpreterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCachedMethodReceiverOrder() {
+        assertStringWithJavet("""
+                (() => {
+                  const prototype = { f(n) { return this.value + n; } };
+                  const a = Object.create(prototype);
+                  a.value = 11;
+                  function call(o, argument) { return o.f(argument()); }
+                  const values = [call(a, () => 1), call(a, () => {
+                    prototype.f = function(n) { return this.value - n; };
+                    return 2;
+                  }), call(a, () => 3)];
+                  let gets = 0;
+                  Object.defineProperty(prototype, 'f', {
+                    get() { gets++; return function(n) { return this.value * n; }; }
+                  });
+                  values.push(call(a, () => 4), gets);
+                  return values.join();
+                })()""", """
+                (() => {
+                  const a = { value: 7, f(x) { return x * this.value; } };
+                  function read(o) { return [o.f?.(2), o.f(...[3]), ++o.value, o.f(4)].join(); }
+                  return [read(a), read(a), 'abc'.charAt(2)].join('/');
+                })()""");
+    }
+
+    @Test
+    public void testCachedMethodRequiresReceiverSlot() {
+        // Catch marker, receiver and method need three stack slots even when the lookup hits the cache.
+        for (int slots : new int[]{2, 3}) {
+            try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(slots));
+                    var limited = runtime.createContext()) {
+                JSValue result = limited.eval("""
+                        (() => {
+                          const a = [];
+                          try { return a.push(); }
+                          catch (e) { return e.name; }
+                        })()
+                        """);
+                if (slots == 2) {
+                    assertThat(result.toJavaObject()).isEqualTo("RangeError");
+                } else {
+                    assertNumberValue(result, 0);
+                }
+            }
+        }
+    }
+
+    @Test
     public void testCallsBetweenBytecodeFunctions() {
         // A direct call returns its value, throws to the caller's handler, and binds this as the callee's mode says.
         assertIntegerWithJavet("""
