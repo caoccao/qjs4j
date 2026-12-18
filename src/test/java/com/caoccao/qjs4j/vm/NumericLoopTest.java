@@ -362,6 +362,23 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNumericResultConversion() {
+        assertStringWithJavet("""
+                function run(n, values, mask) {
+                  let a = 0, b = 0, c = 0, d = 0, e = 0;
+                  for (let i = 0; i < n; i++) a = (a + values[i & 3]) | 0;
+                  for (let i = 0; i < n; i++) b = values[(i & 3) | 0];
+                  for (let i = 0; i < n; i++) c = ((c + i) | 0) | mask;
+                  for (let i = 0; i < n; i++) d = (values[i & 3] | 0) + 0.75;
+                  for (const value of values) e = (e + value) | 0;
+                  return [a, b, c, d, e].join();
+                }
+                const values = Array.from({length: 1027}, (_, i) => [NaN, Infinity, -1.75, 4294967299.5][i & 3]);
+                [767, 768, 769, 1024, 1027].map(n => run(n, values, 5)).join('|')
+                """);
+    }
+
+    @Test
     public void testNumericSemanticsAndBoundaries() {
         assertStringWithJavet("""
                 function run(n, seed) {
@@ -392,6 +409,130 @@ public class NumericLoopTest extends BaseJavetTest {
                   return s;
                 }
                 [sum(1600, [1, 2]), sum(600, [1, 'a']), sum(2000, [1, 2])].join()
+                """);
+    }
+
+    @Test
+    public void testStringIndexBatchGuards() {
+        JSBytecodeFunction function = (JSBytecodeFunction) context.eval("""
+                ((text, n) => {
+                  let sum = 0;
+                  for (let i = 0; i < n; i++) sum = (sum + text.charCodeAt(i & 1)) | 0;
+                  return sum;
+                })
+                """);
+        Bytecode code = function.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        JSValue[] args = {new JSString("AB"), JSNumber.of(1024)};
+        assertNumberValue(function.call(context, JSUndefined.INSTANCE, args), 512 * 131);
+        NumericLoop plan = function.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.StringIndex.class);
+        assertThat(plan.result.truncate()).isTrue();
+        assertThat(plan.operations).hasSize(2);
+        // The peak stack holds sum, method, receiver, i and the mask.
+        assertThat(plan.stackSpace).isEqualTo(5);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        frame.locals[3] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter = interval + 1;
+            assertThat(plan.execute(frame, frame.stack().length - 4)).isZero();
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.interruptCounter).isEqualTo(interval);
+            vm.interruptCounter = interval + 1;
+            assertNumberValue(frame.locals[2], 0);
+            assertNumberValue(frame.locals[3], 0);
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertNumberValue(frame.locals[2], interval / 2 * 131);
+            assertNumberValue(frame.locals[3], interval);
+            vm.interruptCounter = 10000;
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                context.getGlobalObject().set("other", foreign.eval("String.prototype.charCodeAt"));
+                context.eval("String.prototype.charCodeAt = other");
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+                assertNumberValue(frame.locals[3], interval);
+            }
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testStringIndexConversionAndCodeUnits() {
+        assertStringWithJavet("""
+                function sum(text, n, offset) {
+                  let total = 0;
+                  for (let i = 0; i < n; ++i) total = (total + text.charCodeAt((i & 3) + offset)) | 0;
+                  return total;
+                }
+                const log = [-0.75, NaN, -0, 0.9, 1.1, Infinity, -Infinity, 2 ** 40, -2].map(
+                  offset => sum('A😀Ω', 1795, offset));
+                let calls = 0;
+                log.push(sum('x', 1031, {valueOf() { calls++; return 0; }}), calls);
+                log.push(sum('', 1011, 0), sum(new String('box'), 1068, 0));
+                log.join()
+                """, """
+                function make(text) {
+                  return (n, floor) => {
+                    let s = 0;
+                    for (let i = n; i > floor; --i) s = s * 0.5 + text.charCodeAt(i & 1);
+                    return s;
+                  };
+                }
+                const a = make('xy'), b = make('😃'), c = make('a');
+                [a(512, 0), b(513, 0), a(768, 0), b(1281, 0), c(1025, 0), a(1536, 0)].join()
+                """);
+    }
+
+    @Test
+    public void testStringIndexLookupAndFallback() {
+        assertStringWithJavet("""
+                function run(text, n) {
+                  let sum = 0;
+                  for (let i = 0; i < n; i++) sum = (sum + text.unit(i & 1)) | 0;
+                  return sum;
+                }
+                const p = String.prototype, original = p.charCodeAt, log = [];
+                p.unit = original;
+                try {
+                  log.push(run('AZ', 1024));
+                  p.unit = p.codePointAt;
+                  log.push(run('😀', 1030));
+                  let calls = 0;
+                  p.unit = function(i) { calls++; return i + 9; };
+                  log.push(run('AZ', 1030), calls);
+                  p.unit = original;
+                  log.push(run('AZ', 4096));
+                  let reads = 0;
+                  Object.defineProperty(p, 'unit', {configurable: true, get() {
+                    if (++reads === 779) throw 'stop';
+                    return original;
+                  }});
+                  try { run('AZ', 1030); } catch (e) { log.push(e, reads); }
+                  const proxy = new Proxy({}, {get() { ++reads; return i => 7 - i; }});
+                  log.push(run(proxy, 1024), reads);
+                } finally { delete p.unit; }
+                log.join()
+                """, """
+                function run(text, n) {
+                  let s = 0, calls = 0;
+                  for (let i = 0; i < n; i++) s = s + text.charCodeAt(i & 1, ++calls);
+                  for (let i = 0; i < n; i++) s = s + text.charCodeAt(text.charCodeAt(i & 1) & 1);
+                  for (let i = 0; i < n; i++) s = s + text.charCodeAt();
+                  return [s, calls].join();
+                }
+                run('AB', 1201)
                 """);
     }
 

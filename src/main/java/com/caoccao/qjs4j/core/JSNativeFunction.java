@@ -131,6 +131,11 @@ public final class JSNativeFunction extends JSFunction {
         return callerTransparent;
     }
 
+    /** A loop can use the UTF-16 code unit directly only for this callback in its own realm. */
+    public boolean isCharCodeAt(JSContext context) {
+        return callback == StringPrototype.CharacterAt.CODE_UNIT && canCallDirect(context);
+    }
+
     public boolean isConstructor() {
         return isConstructor;
     }

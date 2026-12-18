@@ -43,6 +43,26 @@ public final class AndroidSmoke {
                       return odds.length === 1024 && total === 1048576;
                     })();
                     """);
+            check(context, "charCodeAt loop and method replacement", """
+                    (() => {
+                      function sum(text, n) {
+                        let total = 0;
+                        for (let i = 0; i < n; i++) total = (total + text.charCodeAt(i & 1)) | 0;
+                        return total;
+                      }
+                      const text = String.fromCodePoint(0x1F600);
+                      const expected = 512 * (0xD83D + 0xDE00);
+                      if (sum(text, 1024) !== expected) return false;
+                      const original = String.prototype.charCodeAt;
+                      try {
+                        String.prototype.charCodeAt = i => i + 1;
+                        if (sum(text, 1024) !== 1536) return false;
+                      } finally {
+                        String.prototype.charCodeAt = original;
+                      }
+                      return sum(text, 1024) === expected;
+                    })();
+                    """);
             check(context, "decoded numeric loops, bindings and recursion", """
                     (() => {
                       function sum(rows, n) {

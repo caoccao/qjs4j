@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSStackValue;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 
 /**
  * A decoded, side-effect-free expression followed by a local store and a back edge. The first registers are locals.
@@ -32,10 +33,10 @@ abstract sealed class NumericLoop {
     final double[] initial;
     final int[] inputs;
     final Binary[] operations;
-    final int result;
+    final Result result;
     final int stackSpace;
 
-    private NumericLoop(int destination, int result, int stackSpace, int handlerCost, int[] inputs, double[] initial,
+    private NumericLoop(int destination, Result result, int stackSpace, int handlerCost, int[] inputs, double[] initial,
             Binary[] operations) {
         this.destination = destination;
         this.result = result;
@@ -67,6 +68,18 @@ abstract sealed class NumericLoop {
 
     abstract int executeBatch(StackFrame frame, int sp);
 
+    /** A negative operand names a capture. Resolve it in this closure, never in the shared template. */
+    private static JSValue receiver(StackFrame frame, int source) {
+        if (source >= 0) {
+            return frame.locals[source];
+        }
+        int capture = ~source;
+        if (frame.hasDynamicVarBindings() || capture >= frame.varRefs.length || frame.varRefs[capture] == null) {
+            return null;
+        }
+        return frame.varRefs[capture].get();
+    }
+
     record Binary(int opcode, int left, int right, int output) {
         double apply(double x, double y) {
             return switch (opcode) {
@@ -91,7 +104,7 @@ abstract sealed class NumericLoop {
         private final int limit;
         private final IndexedRead read;
 
-        Counted(int counter, int limit, int comparison, int increment, int destination, int result, int stackSpace,
+        Counted(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
                 int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read) {
             super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
             this.counter = counter;
@@ -143,7 +156,7 @@ abstract sealed class NumericLoop {
                     start = read.position;
                 }
                 evaluate(registers, start, operations.length);
-                registers[destination] = registers[result];
+                registers[destination] = result.value(registers);
                 registers[counter] += increment;
                 count++;
             }
@@ -170,8 +183,8 @@ abstract sealed class NumericLoop {
     static final class ForOf extends NumericLoop {
         private final int element;
 
-        ForOf(int element, int destination, int result, int stackSpace, int handlerCost, int[] inputs, double[] initial,
-                Binary[] operations) {
+        ForOf(int element, int destination, Result result, int stackSpace, int handlerCost, int[] inputs,
+                double[] initial, Binary[] operations) {
             super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
             this.element = element;
         }
@@ -202,7 +215,7 @@ abstract sealed class NumericLoop {
             while (true) {
                 registers[element] = number.value();
                 evaluate(registers, 0, operations.length);
-                registers[destination] = registers[result];
+                registers[destination] = result.value(registers);
                 if (++count == Interpreter.BACKWARD_JUMPS_PER_POLL
                         || !(iterator.tryStepDenseNumber() instanceof JSNumber following)) {
                     break;
@@ -219,17 +232,7 @@ abstract sealed class NumericLoop {
     /** A local or captured array, optionally followed by a cached field read or a group of named bindings. */
     record IndexedRead(int position, int source, int index, int output, int atom, int bindingPc, int[] targets) {
         JSArray array(StackFrame frame) {
-            JSValue value;
-            if (source < 0) {
-                int capture = ~source;
-                if (frame.hasDynamicVarBindings() || capture >= frame.varRefs.length
-                        || frame.varRefs[capture] == null) {
-                    return null;
-                }
-                value = frame.varRefs[capture].get();
-            } else {
-                value = frame.locals[source];
-            }
+            JSValue value = receiver(frame, source);
             return value instanceof JSArray array ? array : null;
         }
 
@@ -266,5 +269,88 @@ abstract sealed class NumericLoop {
             registers[output] = number.value();
             return true;
         }
+    }
+
+    /** A trailing bitwise OR with zero converts the stored value without a separate operation or temporary. */
+    record Result(int register, boolean truncate) {
+        double value(double[] registers) {
+            double number = registers[register];
+            return truncate ? Interpreter.int32(number) : number;
+        }
+    }
+
+    /**
+     * A primitive string and its cached data property cannot change between calls in straight-line numeric code.
+     * Resolve both on every batch so neither the receiver nor the intrinsic is retained in the plan.
+     */
+    static final class StringIndex extends NumericLoop {
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private final StringRead read;
+
+        StringIndex(int counter, int limit, int comparison, int increment, int destination, Result result,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, StringRead read) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.read = read;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            VirtualMachine vm = frame.virtualMachine;
+            JSPropertyCache field = frame.caches.findFieldReadCache(read.atom);
+            if (field == null || !(receiver(frame, read.source) instanceof JSString string)
+                    || !(field.get(vm.context, string) instanceof JSNativeFunction function)
+                    || !function.isCharCodeAt(vm.context)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            String text = null;
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    evaluate(registers, 0, read.position);
+                    // The native entry checks the deadline and host interrupt on every call.
+                    vm.checkExecutionInterrupt();
+                    if (text == null) {
+                        text = string.value();
+                    }
+                    // Truncate toward zero, map NaN to zero and leave saturated indices out of range.
+                    int index = (int) registers[read.index];
+                    registers[read.output] = index >= 0 && index < text.length() ? text.charAt(index) : Double.NaN;
+                    evaluate(registers, read.position, operations.length);
+                    registers[destination] = result.value(registers);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                // The current iteration has dispatched the call but has not reached the local store.
+                vm.interruptCounter -= read.callCost;
+                throw e;
+            } finally {
+                // An interrupt can leave the completed prefix visible through escaped local bindings.
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    frame.locals[counter] = JSNumber.of(registers[counter]);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
+        }
+    }
+
+    record StringRead(int position, int source, int atom, int index, int output, int callCost) {
     }
 }

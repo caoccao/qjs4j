@@ -39,6 +39,7 @@ final class NumericLoopDecoder {
     private int handlerCost;
     private final double[] initial;
     private final BitSet inputs = new BitSet();
+    private int literalZero = -1;
     private int next;
     private final ArrayList<NumericLoop.Binary> operations = new ArrayList<>();
     private int pc;
@@ -46,6 +47,7 @@ final class NumericLoopDecoder {
     private int sp;
     private int space = 2;
     private final int[] stack;
+    private NumericLoop.StringRead stringRead;
     private final BitSet targets = new BitSet();
 
     private NumericLoopDecoder(Bytecode code, int header, int jump, int trailerSize) {
@@ -58,6 +60,8 @@ final class NumericLoopDecoder {
     }
 
     private boolean decodeArithmetic() {
+        int argumentBase = 0;
+        int methodAtom = -1;
         while (pc < end) {
             Opcode op = Opcode.decode(code.getInstructions()[pc]);
             int operand = pc + 1;
@@ -79,6 +83,9 @@ final class NumericLoopDecoder {
                 case GET_VAR_REF, GET_VAR_REF_CHECK -> stack[sp++] = ~code.readU16(operand);
                 case PUSH_I32 -> {
                     initial[next] = code.readI32(operand);
+                    if (initial[next] == 0) {
+                        literalZero = next;
+                    }
                     stack[sp++] = next++;
                 }
                 case PUSH_CONST -> {
@@ -91,15 +98,41 @@ final class NumericLoopDecoder {
                     stack[sp++] = next++;
                 }
                 case ADD, SUB, MUL, AND, OR, XOR, SHL, SAR -> {
-                    if (sp < 2 || !requireNumber(stack[sp - 2]) || !requireNumber(stack[sp - 1])) {
+                    if (sp < argumentBase + 2 || !requireNumber(stack[sp - 2]) || !requireNumber(stack[sp - 1])) {
                         return false;
                     }
                     operations.add(new NumericLoop.Binary(op.getCode(), stack[sp - 2], stack[sp - 1], next));
                     stack[sp - 2] = next++;
                     sp--;
                 }
+                case GET_FIELD2 -> {
+                    // Stack: receiver -> method receiver. Keep the two slots out of the index expression.
+                    if (sp == 0 || argumentBase != 0 || read != null || stringRead != null || !targets.isEmpty()
+                            || stack[sp - 1] >= code.getLocalCount() || pc >= end
+                            || code.readOpcode(pc++) != OpcodeCodes.SWAP) {
+                        return false;
+                    }
+                    methodAtom = code.readI32(operand);
+                    if (methodAtom < 0 || methodAtom >= code.getAtoms().length) {
+                        return false;
+                    }
+                    argumentBase = ++sp;
+                }
+                case CALL_METHOD -> {
+                    // Stack: method receiver index -> number. The live property cache must confirm the intrinsic.
+                    if (argumentBase == 0 || sp != argumentBase + 1 || code.readU16(operand) != 1
+                            || !requireNumber(stack[argumentBase])) {
+                        return false;
+                    }
+                    sp = argumentBase - 2;
+                    handlerCost++;
+                    stringRead = new NumericLoop.StringRead(operations.size(), stack[sp], methodAtom,
+                            stack[argumentBase], next, handlerCost);
+                    stack[sp++] = next++;
+                    argumentBase = 0;
+                }
                 case GET_ARRAY_EL -> {
-                    if (!decodeRead()) {
+                    if (argumentBase != 0 || stringRead != null || !decodeRead()) {
                         return false;
                     }
                 }
@@ -109,7 +142,7 @@ final class NumericLoopDecoder {
             }
             space = Math.max(space, sp);
         }
-        return true;
+        return argumentBase == 0;
     }
 
     private boolean decodeBody() {
@@ -147,9 +180,17 @@ final class NumericLoopDecoder {
         if (!decodeBody()) {
             return null;
         }
-        return new NumericLoop.Counted(counter, limit, comparison, step == OpcodeCodes.INC_LOC ? 1 : -1, destination,
-                stack[0], space, handlerCost, inputs.stream().toArray(), Arrays.copyOf(initial, next),
-                operations.toArray(NumericLoop.Binary[]::new), read);
+        int increment = step == OpcodeCodes.INC_LOC ? 1 : -1;
+        NumericLoop.Result result = decodeResult();
+        int[] locals = inputs.stream().toArray();
+        double[] registers = Arrays.copyOf(initial, next);
+        NumericLoop.Binary[] body = operations.toArray(NumericLoop.Binary[]::new);
+        if (stringRead != null) {
+            return new NumericLoop.StringIndex(counter, limit, comparison, increment, destination, result, space,
+                    handlerCost, locals, registers, body, stringRead);
+        }
+        return new NumericLoop.Counted(counter, limit, comparison, increment, destination, result, space, handlerCost,
+                locals, registers, body, read);
     }
 
     /**
@@ -170,12 +211,13 @@ final class NumericLoopDecoder {
         handlerCost = 1; // FOR_OF_NEXT
         inputs.set(destination);
         pc += FOR_OF_HEADER_SIZE;
-        if (!decodeBody() || read != null) {
+        if (!decodeBody() || read != null || stringRead != null) {
             return null;
         }
         // The iterator supplies a fresh value before the first use of this binding.
         inputs.clear(element);
-        return new NumericLoop.ForOf(element, destination, stack[0], space, handlerCost, inputs.stream().toArray(),
+        NumericLoop.Result result = decodeResult();
+        return new NumericLoop.ForOf(element, destination, result, space, handlerCost, inputs.stream().toArray(),
                 Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new));
     }
 
@@ -239,8 +281,23 @@ final class NumericLoopDecoder {
         return true;
     }
 
+    private NumericLoop.Result decodeResult() {
+        if (!operations.isEmpty()) {
+            int last = operations.size() - 1;
+            NumericLoop.Binary operation = operations.get(last);
+            if (operation.opcode() == OpcodeCodes.OR && operation.output() == stack[0]
+                    && operation.right() == literalZero && literalZero == next - 2) {
+                // Both the literal and the OR result have a single use in this stack expression.
+                operations.remove(last);
+                next = literalZero;
+                return new NumericLoop.Result(operation.left(), true);
+            }
+        }
+        return new NumericLoop.Result(stack[0], false);
+    }
+
     /**
-     * Negative operands name captures, which can only supply an array. A fresh binding is readable after its
+     * Negative operands name captures, which can only supply an array or string. A fresh binding is readable after its
      * initializer. All other local inputs need a number guard on entry.
      */
     private boolean requireNumber(int register) {
@@ -277,8 +334,8 @@ final class NumericLoopDecoder {
             default -> -1;
         };
         NumericLoopDecoder decoder = new NumericLoopDecoder(code, 0, length, comparison < 0 ? 1 : 2);
-        if (!decoder.decodeArithmetic() || decoder.read != null || decoder.sp != (comparison < 0 ? 1 : 2)
-                || !decoder.requireNumber(decoder.stack[0])
+        if (!decoder.decodeArithmetic() || decoder.read != null || decoder.stringRead != null
+                || decoder.sp != (comparison < 0 ? 1 : 2) || !decoder.requireNumber(decoder.stack[0])
                 || comparison >= 0 && !decoder.requireNumber(decoder.stack[1]) || decoder.inputs.isEmpty()
                 || decoder.inputs.length() > 2) {
             return null;

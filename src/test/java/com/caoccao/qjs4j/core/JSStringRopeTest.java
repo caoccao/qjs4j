@@ -103,6 +103,27 @@ public class JSStringRopeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testLoopExitDoesNotFlattenTheNextReceiver() {
+        // The last index conversion replaces the receiver just before the poll at the back edge.
+        JSString result = (JSString) context.eval("""
+                (function(n) {
+                  let text = 'a', sum = 0, calls = 0;
+                  let index = {valueOf() {
+                    if (++calls === n) {
+                      text = 'a'.repeat(256) + 'b'.repeat(256);
+                      index = 0;
+                    }
+                    return 0;
+                  }};
+                  for (let i = 0; i < n; i++) sum = sum + text.charCodeAt(index);
+                  return text;
+                })(512)
+                """);
+        assertThat(result.isRope()).isTrue();
+        assertThat(result.length()).isEqualTo(512);
+    }
+
+    @Test
     public void testOnlyAShortLastLeafIsRebuilt() {
         String big = "b".repeat(JSString.ROPE_MIN_LENGTH);
         JSString x = new JSString("x");
