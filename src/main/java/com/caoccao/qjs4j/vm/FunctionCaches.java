@@ -190,6 +190,21 @@ public final class FunctionCaches {
         return cache;
     }
 
+    /** A final RETURN_UNDEF has no other site data. Remember unsupported bodies as well as successful decodes. */
+    NumericAccumulator.Plan getNumericAccumulator() {
+        if (!NumericLoopDecoder.isAccumulatorCandidate(bytecode)) {
+            return null;
+        }
+        int pc = bytecode.getLength() - 1;
+        Object[] sites = siteData();
+        if (sites[pc] == null) {
+            NumericAccumulator.Plan plan = NumericLoopDecoder.decodeAccumulator(bytecode);
+            sites[pc] = plan == null ? Boolean.FALSE : plan;
+            return plan;
+        }
+        return sites[pc] instanceof NumericAccumulator.Plan plan ? plan : null;
+    }
+
     /** A final RETURN has no other site data. Remember unsupported bodies as well as successful decodes. */
     NumericCallback.Plan getNumericCallback() {
         if (!NumericLoopDecoder.isCallbackCandidate(bytecode)) {

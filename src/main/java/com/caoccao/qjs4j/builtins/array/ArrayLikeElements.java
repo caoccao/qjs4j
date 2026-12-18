@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.vm.NumericAccumulator;
+import com.caoccao.qjs4j.vm.NumericCallback;
 
 /** Indexed reads shared by Array and TypedArray methods, using the length captured on entry. */
 final class ArrayLikeElements {
@@ -38,6 +40,31 @@ final class ArrayLikeElements {
             return context.getPendingException();
         }
         return index < 0 || index >= length ? JSUndefined.INSTANCE : getProperty(index);
+    }
+
+    JSValue forEach(JSValue[] args) {
+        JSValue callback = args[0];
+        JSValue callbackThis = JSValue.argumentOrUndefined(args, 1);
+        NumericAccumulator accumulator = length > NumericCallback.WARMUP_COUNT
+                ? NumericAccumulator.prepare(context, callback, callbackThis)
+                : null;
+        for (long i = 0; i < length; i++) {
+            context.checkExecutionInterrupt();
+            JSValue element = getPresent(i);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+            // Leave the first interpreter loop interval on the ordinary path for C2's callback profiles.
+            if (element == null
+                    || accumulator != null && i >= NumericCallback.WARMUP_COUNT && accumulator.tryUpdate(element, i)) {
+                continue;
+            }
+            callElement(context, callback, callbackThis, element, i, object);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+        }
+        return JSUndefined.INSTANCE;
     }
 
     JSValue get(long index) {

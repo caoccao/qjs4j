@@ -156,7 +156,9 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue forEach(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ArrayIteration.FOR_EACH.onTypedArray(context, thisArg, args);
+        ArrayLikeElements elements = ArrayLikeElements.typedCallback(context, thisArg, args,
+                "TypedArray.prototype.forEach");
+        return elements == null ? context.getPendingException() : elements.forEach(args);
     }
 
     public static JSValue getBuffer(JSContext context, JSValue thisArg, JSValue[] args) {

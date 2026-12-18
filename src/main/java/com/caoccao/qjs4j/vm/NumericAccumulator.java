@@ -1,0 +1,81 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.vm;
+
+import com.caoccao.qjs4j.core.*;
+
+/**
+ * A forEach callback whose only effect is a single write to a captured number. The template owns the expression, the
+ * traversal owns its registers and the closure owns the live binding.
+ */
+public final class NumericAccumulator {
+    private final JSBytecodeFunction function;
+    private final Plan plan;
+    private final double[] registers;
+    private final JSValue thisArg;
+    private final VirtualMachine vm;
+
+    private NumericAccumulator(VirtualMachine vm, JSBytecodeFunction function, JSValue thisArg, Plan plan) {
+        this.vm = vm;
+        this.function = function;
+        this.thisArg = thisArg;
+        this.plan = plan;
+        registers = plan.initial.clone();
+    }
+
+    /** A miss leaves all call state and the binding untouched, so the caller can invoke the original callback. */
+    public boolean tryUpdate(JSValue element, long index) {
+        if (!(element instanceof JSNumber number)
+                || !NumericCallback.canInvoke(vm, function, plan.parameters, plan.charge, plan.stackSpace)) {
+            return false;
+        }
+        // A getter or a previous fallback may have replaced the value or re-entered this closure.
+        VarRef[] refs = function.getVarRefs();
+        if (refs == null || plan.capture >= refs.length || refs[plan.capture] == null) {
+            return false;
+        }
+        VarRef ref = refs[plan.capture];
+        if (!(ref.get() instanceof JSNumber current)) {
+            return false;
+        }
+        registers[0] = number.value();
+        if (plan.parameters == 2) {
+            registers[1] = index;
+        }
+        registers[plan.accumulator] = current.value();
+        vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
+        vm.interruptCounter -= plan.charge;
+        NumericLoop.Binary.execute(plan.operations, registers);
+        ref.set(JSNumber.of(plan.result.value(registers)));
+        return true;
+    }
+
+    public static NumericAccumulator prepare(JSContext context, JSValue callback, JSValue thisArg) {
+        if (!(callback instanceof JSBytecodeFunction function) || !function.isDirectlyCallable(context)) {
+            return null;
+        }
+        Plan plan = function.getTemplate().caches.getNumericAccumulator();
+        if (plan == null || !NumericCallback.canCall(context, function, plan.parameters)) {
+            return null;
+        }
+        return new NumericAccumulator(context.getVirtualMachine(), function, thisArg, plan);
+    }
+
+    record Plan(int parameters, int stackSpace, int charge, double[] initial, NumericLoop.Binary[] operations,
+            int capture, int accumulator, NumericLoop.Result result) {
+    }
+}

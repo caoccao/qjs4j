@@ -34,6 +34,7 @@ final class NumericLoopDecoder {
     private static final int MAX_LOCALS = 256;
     /** A local store and a local increment or decrement, just before the jump. */
     private static final int TRAILER_SIZE = OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_U8;
+    private int accumulatorCapture = -1;
     private final Bytecode code;
     private final int end;
     private int handlerCost;
@@ -80,7 +81,10 @@ final class NumericLoopDecoder {
                     }
                     stack[sp++] = local;
                 }
-                case GET_VAR_REF, GET_VAR_REF_CHECK -> stack[sp++] = ~code.readU16(operand);
+                case GET_VAR_REF, GET_VAR_REF_CHECK -> {
+                    int capture = code.readU16(operand);
+                    stack[sp++] = capture == accumulatorCapture ? code.getLocalCount() : ~capture;
+                }
                 case PUSH_I32 -> {
                     initial[next] = code.readI32(operand);
                     if (initial[next] == 0) {
@@ -321,6 +325,24 @@ final class NumericLoopDecoder {
         return new NumericLoopDecoder(code, header, jump, TRAILER_SIZE).decodeCounted();
     }
 
+    /** Decode one numeric expression followed by a capture store and RETURN_UNDEF. */
+    static NumericAccumulator.Plan decodeAccumulator(Bytecode code) {
+        int length = code.getLength();
+        NumericLoopDecoder decoder = new NumericLoopDecoder(code, 0, length, OpcodeCodes.SIZE_U16 + 1);
+        decoder.accumulatorCapture = code.readU16(decoder.end + 1);
+        // Reserve the first temporary for the live capture. Other captures cannot be numeric inputs.
+        int accumulator = decoder.next++;
+        if (!decoder.decodeBody() || decoder.read != null || decoder.stringRead != null || decoder.inputs.isEmpty()
+                || decoder.inputs.length() > 2) {
+            return null;
+        }
+        NumericLoop.Result result = decoder.decodeResult();
+        int charge = 1 + length / Interpreter.CODE_BYTES_PER_COUNT + decoder.handlerCost;
+        return new NumericAccumulator.Plan(decoder.inputs.length(), decoder.space, charge,
+                Arrays.copyOf(decoder.initial, decoder.next), decoder.operations.toArray(NumericLoop.Binary[]::new),
+                decoder.accumulatorCapture, accumulator, result);
+    }
+
     /**
      * Stack: empty -> number [number] before the optional comparison and RETURN. Only element and index are numeric.
      */
@@ -344,6 +366,16 @@ final class NumericLoopDecoder {
         return new NumericCallback.Plan(decoder.inputs.length(), decoder.space, charge,
                 Arrays.copyOf(decoder.initial, decoder.next), decoder.operations.toArray(NumericLoop.Binary[]::new),
                 decoder.stack[0], comparison, decoder.stack[1]);
+    }
+
+    static boolean isAccumulatorCandidate(Bytecode code) {
+        int length = code.getLength();
+        if (length < 2 * OpcodeCodes.SIZE_U16 + 1 || length > MAX_BYTES || code.getLocalCount() > MAX_LOCALS
+                || code.readOpcode(length - 1) != OpcodeCodes.RETURN_UNDEF) {
+            return false;
+        }
+        int store = code.readOpcode(length - 1 - OpcodeCodes.SIZE_U16);
+        return store == OpcodeCodes.PUT_VAR_REF || store == OpcodeCodes.PUT_VAR_REF_CHECK;
     }
 
     static boolean isCallbackCandidate(Bytecode code) {

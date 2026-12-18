@@ -25,7 +25,6 @@ enum ArrayIteration {
     FIND_INDEX("findIndex", JSBoolean.TRUE, JSNumber.of(-1)),
     FIND_LAST("findLast", JSBoolean.TRUE, JSUndefined.INSTANCE),
     FIND_LAST_INDEX("findLastIndex", JSBoolean.TRUE, JSNumber.of(-1)),
-    FOR_EACH("forEach", null, JSUndefined.INSTANCE),
     SOME("some", JSBoolean.TRUE, JSBoolean.FALSE);
 
     private final JSValue completion;
@@ -62,7 +61,7 @@ enum ArrayIteration {
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            if (stopWhen != null && JSTypeConversions.toBoolean(result) == stopWhen) {
+            if (JSTypeConversions.toBoolean(result) == stopWhen) {
                 return matched(element, i);
             }
         }
