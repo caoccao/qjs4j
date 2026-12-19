@@ -355,6 +355,60 @@ public class PropertyAccessFastPathTest extends BaseJavetTest {
     }
 
     @Test
+    public void testInOperatorWithComputedKeys() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  const proto = Object.create(null);
+                  Object.defineProperty(proto, 'p', {get() { throw 42; }});
+                  let o = Object.create(proto);
+                  function check(key) { log.push(key in o); }
+                  for (const key of ['p', 'own', '', '0', '01', '1000000']) check(key);
+                  o.own = undefined;
+                  o[''] = o[0] = o['01'] = o[1000000] = 1;
+                  for (const key of ['p', 'own', '', '0', '01', '1000000']) check(key);
+                  check('0abc');
+                  o['0abc'] = 1;
+                  delete o[0];
+                  check('0abc');
+                  check('0');
+                  delete o['0abc'];
+                  check('0abc');
+                  delete o.own;
+                  check('own');
+                  o = Object.create(Object.create(proto));
+                  const token = Symbol('key');
+                  proto[token] = undefined;
+                  check(token);
+                  check(Symbol('key'));
+                  o['0abc'] = 1;
+                  check('0abc');
+                  check('0');
+                  check('p');
+                  let deep = proto;
+                  for (let i = 0; i < 12; i++) deep = Object.create(deep);
+                  Object.setPrototypeOf(o, deep);
+                  check('p');
+                  check('absent');
+                  check(token);
+                  Object.setPrototypeOf(o, {0: 'indexed'});
+                  check('0');
+                  check('1');
+                  Object.setPrototypeOf(o, new Proxy({}, {has(_, k) {
+                    log.push(k);
+                    if (k === 'throw') throw 7;
+                    return true;
+                  }}));
+                  check('p');
+                  check({[Symbol.toPrimitive]() { log.push('key'); return 'x'; }});
+                  try { check({toString() { throw 9; }}); } catch (e) { log.push(e); }
+                  try { check('throw'); } catch (e) { log.push(e); }
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testMaskedIndexFollowedByFieldRead() {
         assertStringWithJavet("""
                 (() => {

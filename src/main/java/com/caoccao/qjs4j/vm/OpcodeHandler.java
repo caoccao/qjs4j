@@ -254,26 +254,23 @@ public final class OpcodeHandler {
     }
 
     static void handleIn(Opcode op, StackFrame frame) {
-        CallStack operandStack = frame.beginStackOpcode();
-        JSValue right = operandStack.pop();
-        JSValue left = operandStack.pop();
-        if (!(right instanceof JSObject jsObj)) {
+        int resultSlot = frame.sp - 2;
+        JSStackValue[] stack = frame.stack();
+        if (resultSlot < 0 || !(stack[resultSlot] instanceof JSValue left)
+                || !(stack[resultSlot + 1] instanceof JSValue right)) {
+            throw new JSEngineInvariantException("Invalid operands for in");
+        }
+        // Key conversion and proxy traps can re-enter the VM and replace the backing array.
+        VirtualMachine vm = frame.virtualMachine;
+        vm.valueStack.stackTop = resultSlot;
+        if (!(right instanceof JSObject object)) {
             frame.failStackTypeError(op, "Cannot use 'in' operator to search for '" + JSCall.describeValue(left)
                     + "' in " + JSCall.describeValue(right));
             return;
         }
-        JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, left);
-        if (frame.capturePendingException()) {
-            operandStack.push(JSUndefined.INSTANCE);
-        } else {
-            boolean result = jsObj.has(key);
-            if (frame.capturePendingException()) {
-                operandStack.push(JSUndefined.INSTANCE);
-            } else {
-                operandStack.push(JSBoolean.valueOf(result));
-            }
-        }
-        frame.finishStackOpcode(op);
+        boolean result = object.hasComputedProperty(vm.context, left);
+        frame.finishWithResult(op, resultSlot,
+                frame.capturePendingException() ? JSUndefined.INSTANCE : JSBoolean.valueOf(result));
     }
 
     /** Stack: value constructor -> boolean. */
