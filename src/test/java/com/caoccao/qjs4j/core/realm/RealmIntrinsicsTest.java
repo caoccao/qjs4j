@@ -25,6 +25,7 @@ import com.caoccao.qjs4j.core.JSNull;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import org.junit.jupiter.api.Test;
 
@@ -109,6 +110,21 @@ class RealmIntrinsicsTest extends BaseTest {
         // A name the realm has no intrinsic for falls back to %Object.prototype%.
         assertThat(intrinsics.getIntrinsicPrototype(context, "NoSuchConstructor"))
                 .isSameAs(context.getObjectPrototype());
+    }
+
+    @Test
+    void regExpExecRequiresTheOriginalDataProperty() {
+        JSRegExp regexp = context.createJSRegExp("a", "g");
+        assertThat(context.hasIntrinsicRegExpExec(regexp)).isTrue();
+        context.eval("Object.defineProperty(RegExp.prototype, 'exec', {get() { throw Error('unexpected'); }})");
+        RealmIntrinsics intrinsics = new RealmIntrinsics(context);
+        intrinsics.cacheFromGlobalObject(context.getGlobalObject());
+        assertThat(intrinsics.hasIntrinsicRegExpExec(regexp)).isFalse();
+        assertThat(context.hasPendingException()).isFalse();
+        context.getGlobalObject().set("RegExp", JSUndefined.INSTANCE);
+        RealmIntrinsics missing = new RealmIntrinsics(context);
+        missing.cacheFromGlobalObject(context.getGlobalObject());
+        assertThat(missing.hasIntrinsicRegExpExec(regexp)).isFalse();
     }
 
     @Test

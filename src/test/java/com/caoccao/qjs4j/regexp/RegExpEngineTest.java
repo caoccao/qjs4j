@@ -117,6 +117,19 @@ public class RegExpEngineTest extends RegExpTestBase {
     }
 
     @Test
+    public void testLiteralSearchEligibility() {
+        RegExpCompiler compiler = new RegExpCompiler(context.getUnicodePropertyResolver());
+        RegExpBytecode literal = compiler.compile("abc", "g");
+        assertThat(literal.canSearchLiteral("abc", RegExpEngine.INTERRUPT_POLL_INTERVAL - 2)).isTrue();
+        assertThat(literal.canSearchLiteral("abc", RegExpEngine.INTERRUPT_POLL_INTERVAL - 1)).isFalse();
+        assertThat(literal.canSearchLiteral("abd", 3)).isFalse();
+        assertThat(compiler.compile("a", "gi").canSearchLiteral("a", 3)).isFalse();
+        assertThat(compiler.compile("a", "gy").canSearchLiteral("a", 3)).isFalse();
+        assertThat(compiler.compile("", "g").canSearchLiteral("", 3)).isFalse();
+        assertThat(compiler.compile("\uD800", "gu").canSearchLiteral("\uD800", 3)).isFalse();
+    }
+
+    @Test
     public void testLookbehindAssertionsBasic() {
         assertMatches("(?<=a)b", "", "ab");
         assertDoesNotMatch("(?<=a)b", "", "cb");

@@ -136,6 +136,8 @@ public final class RealmIntrinsics {
     private JSObject numberPrototype;
     /** {@code %Object.prototype.toString%}, or null before the realm has finished initializing. */
     private JSValue objectPrototypeToString;
+    /** The original %RegExp.prototype.exec% for this realm. */
+    private JSValue regExpPrototypeExec;
     private JSObject stringPrototype;
     private JSObject symbolPrototype;
 
@@ -187,6 +189,9 @@ public final class RealmIntrinsics {
         errorPrototypeToString = intrinsicPrototypes.get(JSError.NAME).get(JSPropertyKey.TO_STRING);
         functionPrototypeCall = intrinsicPrototypes.get(JSFunction.NAME).get("call");
         objectPrototypeToString = intrinsicPrototypes.get(JSObject.NAME).get(JSPropertyKey.TO_STRING);
+        regExpPrototypeExec = cachedRegExpPrototype == null
+                ? null
+                : cachedRegExpPrototype.getOwnDataPropertyForDiagnostics(JSPropertyKey.EXEC);
     }
 
     private void cacheIntrinsics(JSObject holder, String prefix) {
@@ -451,6 +456,13 @@ public final class RealmIntrinsics {
         return throwTypeErrorIntrinsic;
     }
 
+    /** Require the original direct prototype and reject overrides without running getters or proxy traps. */
+    public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
+        return regExpPrototypeExec != null && regexp.getContext() == context
+                && regexp.getPrototype() == cachedRegExpPrototype && !regexp.hasOwnProperty(JSPropertyKey.EXEC)
+                && cachedRegExpPrototype.getOwnDataPropertyForDiagnostics(JSPropertyKey.EXEC) == regExpPrototypeExec;
+    }
+
     public boolean isErrorToStringIntrinsic(JSValue function) {
         return function != null && function == errorPrototypeToString;
     }
@@ -510,6 +522,7 @@ public final class RealmIntrinsics {
         errorPrototypeToString = null;
         functionPrototypeCall = null;
         objectPrototypeToString = null;
+        regExpPrototypeExec = null;
         booleanPrototype = null;
         numberPrototype = null;
         stringPrototype = null;

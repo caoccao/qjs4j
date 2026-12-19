@@ -29,6 +29,78 @@ import org.junit.jupiter.api.Test;
  */
 public class RegExpSymbolReplaceTest extends BaseJavetTest {
     @Test
+    public void testGlobalLiteralMatchesAndStatics() {
+        assertStringWithJavet("""
+                const pattern = /aa/g;
+                pattern.lastIndex = 99;
+                /(old)/.exec('old');
+                const result = 'baaaaac'.replace(pattern, 'X');
+                const snapshot = () => [pattern.lastIndex, RegExp.input, RegExp.lastMatch,
+                    RegExp.leftContext, RegExp.rightContext, RegExp.$1, RegExp.lastParen];
+                const matched = snapshot();
+                pattern.lastIndex = 3;
+                JSON.stringify([result, matched, 'abc'.replace(pattern, 'Z'), snapshot(),
+                    'catcat'.replaceAll(/cat/g, ''), 'x--x'.replace(/x/dg, 'xy'),
+                    '🍎中🍎中'.replace(/中/gu, '🍐'), 'a'.repeat(4096).replace(/a/g, 'b').length])""");
+    }
+
+    @Test
+    public void testGlobalLiteralObservesChangesToExec() {
+        assertStringWithJavet("""
+                const original = RegExp.prototype.exec;
+                const calls = [];
+                const own = /x/g;
+                Object.defineProperty(own, 'exec', {get() {
+                    calls.push('own' + this.lastIndex);
+                    return original;
+                }});
+                const a = 'xx'.replace(own, 'A');
+                const re = /x/g;
+                const replacement = {toString() {
+                    Object.defineProperty(re, 'flags', {get() {
+                        calls.push('flags');
+                        RegExp.prototype.exec = () => null;
+                        return 'g';
+                    }});
+                    return 'B';
+                }};
+                const b = 'xx'.replace(re, replacement);
+                Object.defineProperty(RegExp.prototype, 'exec', {get() {
+                    calls.push('proto' + this.lastIndex);
+                    return original;
+                }});
+                const c = 'xx'.replace(/x/g, 'C');
+                JSON.stringify([a, b, c, calls])""");
+    }
+
+    @Test
+    public void testGlobalLiteralOverflowPreservesFinalMatch() {
+        assertEvalString("""
+                const pattern = /a/g;
+                let failure;
+                try {
+                    'a'.repeat(513).replace(pattern, 'x'.repeat(1048576));
+                } catch (e) {
+                    failure = e.name;
+                }
+                [failure, pattern.lastIndex, RegExp.leftContext.length, RegExp.rightContext.length].join()
+                """, "RangeError,0,512,0");
+    }
+
+    @Test
+    public void testGlobalLiteralProtocolBoundaries() {
+        assertStringWithJavet("""
+                const frozen = Object.freeze(/x/g);
+                let error;
+                try { 'xx'.replace(frozen, 'F'); } catch (e) { error = e.name; }
+                const high = String.fromCharCode(0xd83c);
+                JSON.stringify([error, 'xyx'.replace(/x/gy, 'A'), 'xX'.replace(/x/gi, 'B'),
+                    'xy'.replace(/./g, 'C'), 'ab'.replace(/(?:)/g, '-'),
+                    'x.y'.replace(/\\./g, 'D'), '🍎'.replace(new RegExp(high, 'gu'), 'E'),
+                    'xx'.replace(/x/g, '[$&]'), 'xx'.replace(/x/g, (m, i) => m + i)])""");
+    }
+
+    @Test
     public void testMatchResultProtocol() {
         assertStringWithJavet(
                 """
