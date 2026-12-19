@@ -30,10 +30,12 @@ import java.util.*;
  */
 public final class ModuleSourceScan {
     /** Keywords whose parenthesized header is followed by a statement rather than ending an expression. */
-    private static final Set<String> CONTROL_HEADER_KEYWORDS = Set.of("for", "if", "while", "with");
+    private static final Set<String> CONTROL_HEADER_KEYWORDS = new HashSet<>(
+            Arrays.asList("for", "if", "while", "with"));
     /** Keywords after which a slash starts a regular expression literal rather than a division. */
-    private static final Set<String> KEYWORDS_BEFORE_EXPRESSION = Set.of("await", "case", "default", "delete", "do",
-            "else", "in", "instanceof", "new", "of", "return", "throw", "typeof", "void", "yield");
+    private static final Set<String> KEYWORDS_BEFORE_EXPRESSION = new HashSet<>(
+            Arrays.asList("await", "case", "default", "delete", "do", "else", "in", "instanceof", "new", "of", "return",
+                    "throw", "typeof", "void", "yield"));
     private final JSContext context;
     private ModuleDeclarationScan declarations;
     private final String sourceCode;

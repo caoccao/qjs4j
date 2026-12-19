@@ -154,7 +154,7 @@ public final class JSIntlLocale extends IntlLocaleObject {
                 if (part.length() == 1) {
                     break;
                 }
-                if (!base.isEmpty()) {
+                if (base.length() > 0) {
                     base.append('-');
                 }
                 base.append(part);

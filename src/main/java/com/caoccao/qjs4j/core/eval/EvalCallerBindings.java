@@ -193,7 +193,7 @@ final class EvalCallerBindings {
         for (int i : directEvalScope.getLocalIndexes()) {
             addWithObjectCandidate(withObjectCandidates, localVarNames[i], callerLocals[i]);
         }
-        bindWithObjectProperties(withObjectCandidates, Set.of());
+        bindWithObjectProperties(withObjectCandidates, Collections.emptySet());
     }
 
     /**

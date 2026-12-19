@@ -68,7 +68,7 @@ public final class RealmIntrinsics {
     /**
      * The namespace objects whose members {@link #cacheFromGlobalObject} also records.
      */
-    private static final List<String> INTRINSIC_NAMESPACES = List.of("Intl", "JSON", "Temporal");
+    private static final String[] INTRINSIC_NAMESPACES = {"Intl", "JSON", "Temporal"};
     /**
      * {@code %Array.prototype.values%}, which every unmapped and mapped arguments object gets as its
      * {@code @@iterator}, whatever {@code Array.prototype[Symbol.iterator]} holds by then.

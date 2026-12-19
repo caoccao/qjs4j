@@ -99,7 +99,7 @@ public final class VirtualMachine {
         this.valueStack = new CallStack(context.getRuntime().getOptions().getMaxOperandStackSize());
         this.context = context;
         this.interpreter = new Interpreter(this);
-        this.generatorResumeRecords = List.of();
+        this.generatorResumeRecords = Collections.emptyList();
     }
 
     /**
@@ -870,7 +870,7 @@ public final class VirtualMachine {
         // A generator that has started resumes from its suspended frame, which execute() restores; one that has not
         // starts from the top with the resume records it was given.
         boolean useSuspendedExecutionState = state.hasSuspendedExecutionState() && state.hasPendingResumeRecord();
-        generatorResumeRecords = useSuspendedExecutionState ? List.of() : state.getResumeRecords();
+        generatorResumeRecords = useSuspendedExecutionState ? Collections.emptyList() : state.getResumeRecords();
         generatorResumeIndex = 0;
 
         JSGeneratorState previousActiveGeneratorState = activeGeneratorState;
@@ -1234,7 +1234,7 @@ public final class VirtualMachine {
         valueStack.setStackTop(0);
         currentFrame = null;
         activeGeneratorState = null;
-        generatorResumeRecords = List.of();
+        generatorResumeRecords = Collections.emptyList();
         generatorResumeIndex = 0;
         pendingException = null;
         awaitSuspensionPromise = null;
@@ -1274,7 +1274,7 @@ public final class VirtualMachine {
         JSGeneratorState.ResumeRecord pendingResumeRecord = generatorStateForExecution.consumePendingResumeRecord();
         if (pendingResumeRecord != null) {
             if (yieldType == YieldResult.Type.YIELD_STAR) {
-                generatorResumeRecords = List.of(pendingResumeRecord);
+                generatorResumeRecords = Collections.singletonList(pendingResumeRecord);
                 generatorResumeIndex = 0;
             } else if (yieldType == YieldResult.Type.ASYNC_YIELD_STAR) {
                 // An async yield* step resumes with what it received and how; its loop delegates the request.

@@ -199,7 +199,14 @@ public class DatePrototypeTest extends BaseJavetTest {
     public void testDateToTimeStringNamesTheZone() {
         // The zone's name follows the offset, as in toString(), for a modern instant and one in the zone's local mean
         // time; compared with V8 in the machine's time zone.
-        assertStringWithJavet("new Date(1800, 0, 1).toTimeString()", "new Date(2024, 6, 1, 12).toTimeString()",
+        if (isWindows()) {
+            // V8 uses the Windows display language for the zone name. Keep the time, offset and parentheses.
+            assertStringWithJavet("new Date(1800, 0, 1).toTimeString().replace(/\\(.+\\)$/, '()')",
+                    "new Date(2024, 6, 1, 12).toTimeString().replace(/\\(.+\\)$/, '()')");
+        } else {
+            assertStringWithJavet("new Date(1800, 0, 1).toTimeString()", "new Date(2024, 6, 1, 12).toTimeString()");
+        }
+        assertStringWithJavet(
                 "String(new Date(2024, 0, 1).toTimeString() === new Date(2024, 0, 1).toString().slice(16))",
                 "new Date(NaN).toTimeString()");
     }
@@ -296,7 +303,8 @@ public class DatePrototypeTest extends BaseJavetTest {
     @Test
     public void testToPrimitiveAndAliasWithJavet() {
         assertBooleanWithJavet("Date.prototype.toGMTString === Date.prototype.toUTCString;");
-        assertStringWithJavet("typeof Date.prototype[Symbol.toPrimitive];", "new Date(0) + '';");
+        assertStringWithJavet("typeof Date.prototype[Symbol.toPrimitive];",
+                isWindows() ? "(new Date(0) + '').replace(/\\(.+\\)$/, '()')" : "new Date(0) + '';");
         assertIntegerWithJavet("+new Date(0);");
     }
 

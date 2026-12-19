@@ -50,9 +50,10 @@ public final class InstanceOfCache {
         if (slot < 0 || (layout.getFlagsAt(slot) & JSShape.ACCESSOR) != 0) {
             return -1;
         }
-        if (shape == null || shape.refersTo(null)) {
+        JSShape cached = shape == null ? null : shape.get();
+        if (cached == null) {
             shape = new WeakReference<>(layout);
-        } else if (!shape.refersTo(layout)) {
+        } else if (cached != layout) {
             // Alternating constructors must not allocate a new weak reference on every change of layout.
             return slot;
         }
@@ -70,9 +71,7 @@ public final class InstanceOfCache {
             return null;
         }
         JSShape layout = PROPERTY_LAYOUT.shape(constructor);
-        int slot = shape != null && shape.refersTo(layout) && version == layout.getVersion()
-                ? offset
-                : findSlot(layout);
+        int slot = shape != null && shape.get() == layout && version == layout.getVersion() ? offset : findSlot(layout);
         if (slot < 0) {
             return null;
         }

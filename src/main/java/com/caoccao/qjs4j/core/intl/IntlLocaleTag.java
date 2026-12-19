@@ -155,7 +155,7 @@ public final class IntlLocaleTag {
                 StringBuilder extValue = new StringBuilder();
                 idx++;
                 while (idx < parts.size() && parts.get(idx).length() > 1) {
-                    if (!extValue.isEmpty()) {
+                    if (extValue.length() > 0) {
                         extValue.append("-");
                     }
                     extValue.append(parts.get(idx).toLowerCase(Locale.ROOT));

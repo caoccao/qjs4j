@@ -26,7 +26,8 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
 /** Bytecode operations on indexed and named properties. */
 final class PropertyOpcodes {
     // JDK 25 C2 runs separate indexed and named reads faster. The JIT folds this choice at compilation.
-    private static final boolean FUSE_INDEXED_FIELD_READ = Runtime.version().feature() < 25;
+    private static final boolean FUSE_INDEXED_FIELD_READ = Double
+            .parseDouble(System.getProperty("java.specification.version", "17")) < 25;
 
     /** Bound the work discarded when a numeric expression does not end in a store. */
     private static final int MAX_STORE_EXPRESSION_BYTES = 32;

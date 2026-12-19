@@ -16,74 +16,36 @@
 
 package com.caoccao.qjs4j.utils;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
-import java.nio.ByteOrder;
-
-/**
- * Unaligned 16- and 32-bit values in a byte array, little-endian: the operands of VM and RegExp bytecode, and the
- * elements {@code Atomics} reads and writes in an array buffer. One order for every internal format, the one QuickJS's
- * bytecode has on the hosts it runs on, so an operand reads the same whichever format it is in, and the hosts Java runs
- * on read it without swapping bytes.
- */
+/** Unaligned little-endian operands for VM bytecode, RegExp bytecode, and array-buffer atomics. */
 public final class ByteArrayAccess {
-    private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
-    private static final VarHandle SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
-
     private ByteArrayAccess() {
     }
 
-    /**
-     * Read an unsigned 16-bit value.
-     *
-     * @param bytes
-     *            the bytes
-     * @param offset
-     *            the offset of its first byte
-     * @return the value, from 0 to 65535
-     */
+    private static void checkWriteRange(byte[] bytes, int offset, int width) {
+        if (offset < 0 || offset > bytes.length - width) {
+            throw new IndexOutOfBoundsException("Invalid byte-array offset: " + offset);
+        }
+    }
+
     public static int read16(byte[] bytes, int offset) {
-        return Short.toUnsignedInt((short) SHORT.get(bytes, offset));
+        return (bytes[offset] & 0xFF) | (bytes[offset + 1] & 0xFF) << 8;
     }
 
-    /**
-     * Read a 32-bit value.
-     *
-     * @param bytes
-     *            the bytes
-     * @param offset
-     *            the offset of its first byte
-     * @return the value
-     */
     public static int read32(byte[] bytes, int offset) {
-        return (int) INT.get(bytes, offset);
+        return read16(bytes, offset) | read16(bytes, offset + 2) << 16;
     }
 
-    /**
-     * Write the low 16 bits of a value.
-     *
-     * @param bytes
-     *            the bytes
-     * @param offset
-     *            the offset of its first byte
-     * @param value
-     *            the value
-     */
     public static void write16(byte[] bytes, int offset, int value) {
-        SHORT.set(bytes, offset, (short) value);
+        checkWriteRange(bytes, offset, 2);
+        bytes[offset] = (byte) value;
+        bytes[offset + 1] = (byte) (value >>> 8);
     }
 
-    /**
-     * Write a 32-bit value.
-     *
-     * @param bytes
-     *            the bytes
-     * @param offset
-     *            the offset of its first byte
-     * @param value
-     *            the value
-     */
     public static void write32(byte[] bytes, int offset, int value) {
-        INT.set(bytes, offset, value);
+        checkWriteRange(bytes, offset, 4);
+        bytes[offset] = (byte) value;
+        bytes[offset + 1] = (byte) (value >>> 8);
+        bytes[offset + 2] = (byte) (value >>> 16);
+        bytes[offset + 3] = (byte) (value >>> 24);
     }
 }
