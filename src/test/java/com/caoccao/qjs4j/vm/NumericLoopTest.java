@@ -99,6 +99,149 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDirectCallBatchGuards() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((f, n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = f(s, i) | 0;
+                  return s;
+                })
+                """);
+        JSBytecodeFunction add = (JSBytecodeFunction) context.eval("((a, b) => a + b)");
+        // Pass the initial profiling period even on JDK 21 before testing individual batches.
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, add, JSNumber.of(262144)), -131072);
+        JSValue[] args = {add, JSNumber.of(1024)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 523776);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.DirectCall.class);
+        assertThat(plan.stackSpace).isEqualTo(4);
+        assertThat(plan.result.truncate()).isTrue();
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        int charge = 1 + add.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        frame.locals[3] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = interval * charge;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 3)).isZero();
+            assertThat(plan.execute(frame, frame.stack().length - 4)).isEqualTo(interval);
+            assertNumberValue(frame.locals[2], interval * (interval - 1) / 2);
+            assertNumberValue(frame.locals[3], interval);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            vm.interruptCounter = 10000;
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                frame.locals[0] = foreign.eval("((a, b) => a - b)");
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            }
+            frame.locals[0] = add;
+            add.setClassConstructor(true);
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            add.setClassConstructor(false);
+            frame.locals[2] = VirtualMachine.UNINITIALIZED_MARKER;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+            assertNumberValue(frame.locals[3], interval);
+
+            int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+            // After three complete batches the next callee must poll before executing its body.
+            vm.interruptCounter = entry + 3 * interval * (charge + 1) + charge;
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))
+                    .isInstanceOf(JSTerminationException.class);
+            assertThat(vm.valueStack.getStackTop()).isZero();
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testDirectCallCalleeChangesAndFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  function make(f) {
+                    return [n => {
+                      let s = 0;
+                      for (let i = 0; i < n; i++) s = f(s, i) | 0;
+                      return s;
+                    }, next => { f = next; }];
+                  }
+                  const add = (x, y) => x + y, sub = (x, y) => x - y;
+                  const [sum, change] = make(add), [difference] = make(sub);
+                  const log = [sum(262145), difference(1025)];
+                  change((x, y) => x * 3 ^ y);
+                  log.push(sum(1537));
+                  change(new Proxy(sub, {apply(fn, self, args) {
+                    log.push(args[1], self === undefined);
+                    change(add);
+                    return Reflect.apply(fn, self, args);
+                  }}));
+                  log.push(sum(3073));
+                  change((x, y) => { if (y === 777) throw x; return x + y; });
+                  try { sum(1801); } catch (e) { log.push(e); }
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  function run(f, n, limit) {
+                    let s = 1;
+                    for (let i = n; i > limit; i--) s = (s + f(i * 3 - 1) * 2) | 0;
+                    return s;
+                  }
+                  let calls = 0;
+                  const log = [run(x => x ^ 1, 262145, 0), run(x => x < 42, 3073, 0),
+                               run((x, y) => x + y, 3073, 0), run((x, y = ++calls) => x + y, 3073, 0)];
+                  log.push(run(x => ({ valueOf() { calls++; return x; } }), 3073, 0), calls);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testDirectCallRegisterMapping() {
+        assertStringWithJavet("""
+                (() => {
+                  function run(f, n) {
+                    let s = 1;
+                    for (let i = 0; i < n; i++) s = ((s ^ 31) + f(i + 1, i - 2) * 3) | 0;
+                    return s;
+                  }
+                  const first = x => x, second = (x, y) => y;
+                  const combine = (x, y) => (y * 0.25 - x * 1.5) + (x & 7);
+                  return [run(first, 262145), run(second, 1025), run(combine, 1025),
+                          run(x => x * 2 + 5, 1025), run(first, 1025)].join();
+                })()
+                """, """
+                (() => {
+                  function run(f, s, n) {
+                    for (let i = 0; i < n; i++) s = f(s, i + 1);
+                    return s;
+                  }
+                  const identity = x => x;
+                  return [Object.is(run(identity, -0, 262144), -0), run(identity, Infinity, 1024),
+                          run((x, i) => i, 0, 1024), run((x, i) => x + i, NaN, 1024)].join();
+                })()
+                """, """
+                (() => {
+                  function run(f, n) {
+                    let s = 0;
+                    for (let i = 0; i < n; i++) s = f(s + 2, i * 5) | 0;
+                    return s;
+                  }
+                  return [run(x => x, 262144), run((x, y) => y, 1024)].join();
+                })()
+                """);
+    }
+
+    @Test
     public void testForOfCapturedNextAndSharedCursor() {
         assertStringWithJavet("""
                 (() => {

@@ -66,6 +66,7 @@ public class UsingDeclarationTest extends BaseJavetTest {
                 if (promise.getState() != V8ValuePromise.STATE_REJECTED) {
                     return "settled";
                 }
+                promise.markAsHandled();
                 try (V8Value reason = promise.getResult()) {
                     return reason.toString();
                 }

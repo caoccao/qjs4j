@@ -16,8 +16,13 @@
 
 package com.caoccao.qjs4j;
 
+import com.caoccao.javet.enums.JavetPromiseRejectEvent;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -42,5 +47,31 @@ public class JavetParityHarnessTest extends BaseJavetTest {
     public void testASettlementOnlyOneEngineReachesIsAMismatch() {
         assertThatThrownBy(() -> assertUndefinedWithJavet(SETTLED_ONLY_BY_QJS4J)).isInstanceOf(AssertionError.class);
         assertThatThrownBy(() -> assertPendingWithJavet(SETTLED_ONLY_BY_QJS4J)).isInstanceOf(AssertionError.class);
+    }
+
+    @Test
+    public void testExplicitRejectionObserverReceivesBothEvents() {
+        List<JavetPromiseRejectEvent> events = new ArrayList<>();
+        v8Runtime.setPromiseRejectCallback((event, promise, value) -> events.add(event));
+        assertStringWithJavet("Promise.reject('caught').catch(reason => reason)");
+        // The helper runs the script once in each strictness mode.
+        assertThat(events).containsExactly(JavetPromiseRejectEvent.PromiseRejectWithNoHandler,
+                JavetPromiseRejectEvent.PromiseHandlerAddedAfterReject,
+                JavetPromiseRejectEvent.PromiseRejectWithNoHandler,
+                JavetPromiseRejectEvent.PromiseHandlerAddedAfterReject);
+    }
+
+    @Test
+    public void testUnhandledRejectionFailsEvenWhenAnotherPromiseIsHandled() {
+        var previous = v8Runtime.getPromiseRejectCallback();
+        assertThatThrownBy(() -> assertStringWithJavet("""
+                Promise.reject('forgotten');
+                Promise.reject('caught').catch(() => 'ok');""")).isInstanceOf(AssertionError.class)
+                .hasMessageContaining("Unhandled V8 promise rejection").hasMessageContaining("forgotten");
+        assertThat(v8Runtime.getPromiseRejectCallback()).isSameAs(previous);
+        assertThat(v8Runtime.getReferenceCount()).isZero();
+        assertStringWithJavet("Promise.reject('observed')", """
+                const p = Promise.reject('caught');
+                Promise.resolve().then(() => p.catch(reason => reason));""");
     }
 }

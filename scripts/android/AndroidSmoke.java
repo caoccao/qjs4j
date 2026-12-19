@@ -76,6 +76,21 @@ public final class AndroidSmoke {
                       return sum(text, 1024) === expected;
                     })();
                     """);
+            check(context, "numeric loop switches direct call targets", """
+                    (() => {
+                      function run(f, n) {
+                        let total = 0;
+                        for (let i = 0; i < n; i++) total = f(total, i) | 0;
+                        return total;
+                      }
+                      const add = (x, y) => x + y;
+                      const sub = (x, y) => x - y;
+                      let calls = 0;
+                      return run(add, 1024) === 523776 && run(sub, 1024) === -523776
+                        && run((x, y) => { calls++; return x + y; }, 1024) === 523776
+                        && calls === 1024 && run(add, 1024) === 523776;
+                    })();
+                    """);
             check(context, "decoded numeric loops, bindings and recursion", """
                     (() => {
                       function sum(rows, n) {
