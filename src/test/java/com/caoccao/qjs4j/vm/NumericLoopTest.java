@@ -407,6 +407,141 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testIndexedWriteBatchAndInterrupt() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((a, n) => {
+                  for (let i = 0; i < n; i++) a[i] = i;
+                })
+                """);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        JSArray array = (JSArray) context.eval("new Array(2048).fill(-1)");
+        JSValue[] args = {array, JSNumber.of(2048)};
+        try {
+            // The first two intervals sample the loop. The third performs the stores as one batch.
+            int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+            vm.interruptCounter = entry + 3 * interval * 2;
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))
+                    .isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertNumberValue(array.get(3 * interval - 1), 3 * interval - 1);
+            assertNumberValue(array.get(3 * interval), -1);
+
+            NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+            assertThat(plan).isInstanceOf(NumericLoop.IndexedWrite.class);
+            assertThat(plan.stackSpace).isEqualTo(3);
+            StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+            frame.activate(vm, null, 0, 0, false);
+            int first = 3 * interval;
+            frame.locals[2] = JSNumber.of(first);
+            array.delete(JSPropertyKey.fromIndex(first + 19), true);
+            vm.interruptCounter = interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 2)).isZero();
+            assertNumberValue(array.get(first), -1);
+            assertThat(plan.execute(frame, frame.stack().length - 3)).isEqualTo(19);
+            assertNumberValue(array.get(first + 18), first + 18);
+            assertThat(array.hasElement(first + 19)).isFalse();
+            assertNumberValue(array.get(first + 20), -1);
+            assertNumberValue(frame.locals[2], first + 19);
+            assertThat(vm.interruptCounter).isEqualTo(interval + 1 - 19);
+            vm.interruptCounter = interval + 1;
+            frame.locals[2] = JSNumber.of(first + 20);
+            assertThat(array.freeze()).isTrue();
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertNumberValue(array.get(first + 20), -1);
+            assertThat(vm.interruptCounter).isEqualTo(interval + 1);
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testIndexedWriteFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  const a = new Array(1400).fill(-1), b = a.slice(), log = [];
+                  let target = a;
+                  function write(n) {
+                    for (let i = 0; i < n; ++i) target[i] = i;
+                  }
+                  delete a[613];
+                  Object.setPrototypeOf(a, {set 613(v) {
+                    log.push(v, this[612], this[614]);
+                    this[600] = 77;
+                    target = b;
+                  }});
+                  write(1400);
+                  return [...log, a[600], a[614], b[613], b[614], b[1399]].join();
+                })()
+                """, """
+                (() => {
+                  const a = new Array(1200).fill(-1);
+                  delete a[699];
+                  Object.setPrototypeOf(a, {set 699(v) { throw v; }});
+                  try {
+                    for (let i = 0, n = 1200; i < n; i++) a[i] = i * 2;
+                  } catch (e) { return [e, a[698], a[700]].join(); }
+                })()
+                """, """
+                (() => {
+                  function write(a, n) {
+                    'use strict';
+                    try { for (let i = 0; i < n; i++) a[i & 7] = i; }
+                    catch (e) { return e.name; }
+                    return a[7];
+                  }
+                  const a = new Array(8).fill(0), log = [write(a, 1024)];
+                  const b = new Array(8).fill(0);
+                  let calls = 0;
+                  Object.defineProperty(b, 7, {set(v) { calls += v; }});
+                  log.push(write(b, 1024), calls, write(Object.freeze(a), 1024), a[7]);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testIndexedWriteNumbersAndClosures() {
+        assertStringWithJavet("""
+                (() => {
+                  function make(a) {
+                    return (n, end, scale) => {
+                      for (let i = n; i >= end; --i) a[(i + 1) & 15] = i * scale;
+                      return a.map(x => Object.is(x, -0) ? '-0' : String(x)).join();
+                    };
+                  }
+                  const a = new Array(16).fill(0), b = a.slice();
+                  const f = make(a), g = make(b);
+                  const log = [f(1400, 0, 1.5), g(1500, 0, -0), a[1], f(1300, 0, NaN), 1 in a];
+                  log.push(f(1500, 0, '3'));
+                  b[3] = 'boxed';
+                  log.push(g(4096, 0, 2));
+                  return log.join('|');
+                })()
+                """, """
+                (() => {
+                  function write(a, n, offset) {
+                    for (let i = 0; i < n; i++) a[i + offset] = i;
+                  }
+                  const a = new Array(1400).fill(-1);
+                  write(a, 1100, 0);
+                  write(a, 1100, 0.5);
+                  for (let i = 1100, end = 0; i >= end; --i) a[i - 450] = i;
+                  return [a[1099.5], a[-1], a[-450], a[0], a[650], a[651], a[1099]].join();
+                })()
+                """);
+    }
+
+    @Test
     public void testInterruptBudget() {
         JSBytecodeFunction function = (JSBytecodeFunction) context.eval("""
                 (() => {

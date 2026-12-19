@@ -24,9 +24,9 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import java.util.Arrays;
 
 /**
- * A decoded, side-effect-free expression followed by a local store and a back edge. The first registers are locals.
- * Constants and intermediate results have their own registers, so a load is just an operand index. Decoded operations
- * are immutable. Working registers belong to the current invocation.
+ * A decoded, side-effect-free expression followed by a store and a back edge. The first registers are locals. Constants
+ * and intermediate results have their own registers, so a load is just an operand index. Decoded operations are
+ * immutable. Working registers belong to the current invocation.
  */
 abstract sealed class NumericLoop {
     final int destination;
@@ -434,6 +434,64 @@ abstract sealed class NumericLoop {
             }
             registers[output] = number.value();
             return true;
+        }
+    }
+
+    /**
+     * Stack: array index value -> empty. Each completed store is visible. On a miss, commit the counter and interrupt
+     * cost of the completed prefix so the handler retries only the first unconsumed assignment.
+     */
+    static final class IndexedWrite extends NumericLoop {
+        private final int comparison;
+        private final int increment;
+        private final int index;
+        private final int limit;
+        private final int source;
+
+        IndexedWrite(int counter, int limit, int comparison, int increment, int source, int index, int value,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations) {
+            super(counter, new Result(value, false), stackSpace, handlerCost, inputs, initial, operations);
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.source = source;
+            this.index = index;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (!(receiver(frame, source) instanceof JSArray array)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            // The counter is the only local updated by this loop. Both the index and value can be expressions.
+            int counter = destination;
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                evaluate(registers, 0, operations.length);
+                double key = registers[index];
+                int slot = (int) key;
+                if (slot != key || !array.setDenseNumber(slot, registers[result.register])) {
+                    if (count == 0) {
+                        return -1;
+                    }
+                    break;
+                }
+                registers[counter] += increment;
+                count++;
+            }
+            if (count != 0) {
+                frame.locals[counter] = JSNumber.of(registers[counter]);
+                frame.virtualMachine.interruptCounter -= count * handlerCost;
+            }
+            return count;
         }
     }
 
