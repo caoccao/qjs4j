@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.vm.NumericCallback;
 
 import java.util.*;
 
@@ -27,12 +28,22 @@ final class SortOperations {
     }
 
     /** Both sorts exclude undefined from the work array. */
-    private static Comparator<JSValue> callbackComparator(JSContext context, JSValue comparator) {
+    private static Comparator<JSValue> callbackComparator(JSContext context, JSValue comparator, int length) {
         // An ordinary bytecode function snapshots its arguments on entry. A native function, proxy or suspended
         // activation can keep the array, so it must still get its own copy for each comparison.
         JSValue[] arguments = comparator instanceof JSBytecodeFunction function && !function.isAsync()
                 && !function.isGenerator() ? new JSValue[2] : null;
-        return (left, right) -> compareWithCallback(context, comparator, arguments, left, right);
+        // A single comparator type keeps TimSort's callback site monomorphic across ordinary and numeric sorts.
+        NumericCallback.Difference difference = NumericCallback.prepareComparator(context, comparator, length);
+        return (left, right) -> {
+            if (difference != null) {
+                Integer order = difference.tryCompare(left, right);
+                if (order != null) {
+                    return order;
+                }
+            }
+            return compareWithCallback(context, comparator, arguments, left, right);
+        };
     }
 
     /**
@@ -174,7 +185,7 @@ final class SortOperations {
         JSValue[] sorted = sortableElements.toArray(JSValue[]::new);
         boolean completed = compareFunction instanceof JSUndefined
                 ? sortInDefaultOrder(context, sorted)
-                : stableSort(context, sorted, callbackComparator(context, compareFunction));
+                : stableSort(context, sorted, callbackComparator(context, compareFunction, sorted.length));
         if (!completed) {
             return context.getPendingException();
         }
@@ -245,7 +256,7 @@ final class SortOperations {
         // Sort
         Comparator<JSValue> comparator = compareArg instanceof JSUndefined
                 ? SortOperations::compareTypedArrayElements
-                : callbackComparator(context, compareArg);
+                : callbackComparator(context, compareArg, elements.length);
         if (!stableSort(context, elements, comparator)) {
             return context.getPendingException();
         }

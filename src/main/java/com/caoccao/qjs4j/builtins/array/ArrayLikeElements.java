@@ -90,6 +90,10 @@ final class ArrayLikeElements {
     JSValue reduce(JSValue[] args, boolean reverse) {
         JSValue callback = args[0];
         JSValue accumulator = args.length >= 2 ? args[1] : null;
+        NumericCallback numeric = length > NumericCallback.WARMUP_COUNT
+                ? NumericCallback.prepare(context, callback, JSUndefined.INSTANCE)
+                : null;
+        long calls = 0;
         long step = reverse ? -1 : 1;
         long end = reverse ? -1 : length;
         for (long i = reverse ? length - 1 : 0; i != end; i += step) {
@@ -104,6 +108,13 @@ final class ArrayLikeElements {
             if (accumulator == null) {
                 accumulator = element;
             } else {
+                if (numeric != null && ++calls > NumericCallback.WARMUP_COUNT) {
+                    JSValue result = numeric.tryReduce(accumulator, element);
+                    if (result != null) {
+                        accumulator = result;
+                        continue;
+                    }
+                }
                 accumulator = JSCall.call(context, callback, JSUndefined.INSTANCE, accumulator, element, JSNumber.of(i),
                         object);
                 if (context.hasPendingException()) {

@@ -23,7 +23,7 @@ import com.caoccao.qjs4j.core.*;
  * working registers for one traversal, including when a getter or a coercion re-enters the same callback.
  */
 public final class NumericCallback {
-    /** Collect one interpreter loop interval of numeric inputs before executing the decoded predicate. */
+    /** Collect one interpreter loop interval of inputs before executing the decoded callback. */
     public static final int WARMUP_COUNT = Interpreter.BACKWARD_JUMPS_PER_POLL;
     private final JSBytecodeFunction function;
     private final Plan plan;
@@ -48,6 +48,21 @@ public final class NumericCallback {
         registers[0] = number.value();
         if (plan.parameters == 2) {
             registers[1] = index;
+        }
+        vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
+        vm.interruptCounter -= plan.charge;
+        return plan.evaluate(registers);
+    }
+
+    /** Reduction supplies an accumulator and a value. The decoder rejects reads of the index and source array. */
+    public JSValue tryReduce(JSValue accumulator, JSValue element) {
+        if (!(accumulator instanceof JSNumber x) || !(element instanceof JSNumber y)
+                || !canInvoke(vm, function, plan.parameters, plan.charge, plan.stackSpace)) {
+            return null;
+        }
+        registers[0] = x.value();
+        if (plan.parameters == 2) {
+            registers[1] = y.value();
         }
         vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
         vm.interruptCounter -= plan.charge;
@@ -79,6 +94,69 @@ public final class NumericCallback {
             return null;
         }
         return new NumericCallback(context.getVirtualMachine(), function, thisArg, plan);
+    }
+
+    /** A sort only needs the sign of a numeric difference. Leave the final subtraction out of the arithmetic loop. */
+    public static Difference prepareComparator(JSContext context, JSValue callback, int length) {
+        // Binary insertion needs at most three comparisons for three elements, all within the sample budget.
+        if (length < 4 || !(callback instanceof JSBytecodeFunction function) || !canCall(context, function, 2)) {
+            return null;
+        }
+        Plan plan = function.getTemplate().caches.getNumericCallback();
+        if (plan == null || plan.parameters != 2 || plan.comparison >= 0 || plan.operations.length == 0) {
+            return null;
+        }
+        NumericLoop.Binary last = plan.operations[plan.operations.length - 1];
+        if (last.opcode() != OpcodeCodes.SUB || last.output() != plan.left) {
+            return null;
+        }
+        return new Difference(context.getVirtualMachine(), function, plan, last, length);
+    }
+
+    /** Per-sort registers and feedback. The function template retains only the decoded arithmetic. */
+    public static final class Difference {
+        private final NumericLoop.Binary difference;
+        private final JSBytecodeFunction function;
+        private final Plan plan;
+        private final double[] registers;
+        private int samples;
+        private final VirtualMachine vm;
+
+        private Difference(VirtualMachine vm, JSBytecodeFunction function, Plan plan, NumericLoop.Binary difference,
+                int length) {
+            this.vm = vm;
+            this.function = function;
+            this.plan = plan;
+            this.difference = difference;
+            registers = plan.initial.clone();
+            // Give C2 ordinary callback samples, capped at one comparison per element for small arrays.
+            samples = Math.min(length, 1024);
+        }
+
+        /** Return the sign or null when the sort must make the ordinary call. */
+        public Integer tryCompare(JSValue left, JSValue right) {
+            if (samples > 0) {
+                samples--;
+                return null;
+            }
+            // Coercion can run script and change the function before the next comparison.
+            if (!(left instanceof JSNumber x) || !(right instanceof JSNumber y)
+                    || !canInvoke(vm, function, 2, plan.charge, plan.stackSpace)) {
+                return null;
+            }
+            vm.lastConstructorThisArg = function.getCallReceiver(vm.context, JSUndefined.INSTANCE);
+            vm.interruptCounter -= plan.charge;
+            registers[0] = x.value();
+            registers[1] = y.value();
+            for (int i = 0; i < plan.operations.length - 1; i++) {
+                NumericLoop.Binary op = plan.operations[i];
+                registers[op.output()] = op.apply(registers[op.left()], registers[op.right()]);
+            }
+            // CompareArrayElements treats NaN and both signed zeros as equal.
+            double a = registers[difference.left()];
+            double b = registers[difference.right()];
+            return a < b ? -1 : a > b ? 1 : 0;
+        }
     }
 
     record Plan(int parameters, int stackSpace, int charge, double[] initial, NumericLoop.Binary[] operations, int left,
