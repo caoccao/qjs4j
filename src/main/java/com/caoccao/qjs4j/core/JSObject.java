@@ -1225,6 +1225,40 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * The in operator can search ordinary shapes by string or symbol directly, as getComputedProperty does. With no
+     * indexed properties or sparse storage, no integer key can alias the string. Only the general lookup needs a
+     * property key. Continue there from the last ordinary miss so that no prefix of the chain is searched twice.
+     */
+    public final boolean hasComputedProperty(JSContext caller, JSValue key) {
+        JSObject previous = null;
+        if (key instanceof JSString || key instanceof JSSymbol) {
+            Object rawKey = key instanceof JSString string ? string.value() : key;
+            JSObject current = this;
+            // Bound the walk even on cycles installed through the host API.
+            for (int depth = 0; depth < MAX_PROTOTYPE_DEPTH && current.getClass() == JSObject.class
+                    && current.sparseProperties == null && !current.shape.hasIndexProperties(); depth++) {
+                JSShape shape = current.shape;
+                // Do not retain a missing name in the shared empty shape.
+                if (shape.getPropertyCount() != 0 && shape.getPropertyOffsetByRawKey(rawKey) >= 0) {
+                    return true;
+                }
+                previous = current;
+                current = current.prototype;
+                if (current == null) {
+                    return false;
+                }
+            }
+        }
+        JSPropertyKey propertyKey = JSPropertyKey.fromValue(caller, key);
+        if (caller.hasPendingException()) {
+            return false;
+        }
+        return previous == null
+                ? has(propertyKey)
+                : previous.lookupPrototype(propertyKey, this, 0, true) == JSBoolean.TRUE;
+    }
+
+    /**
      * Identity hash, {@code final} for the reason given on {@link #equals(Object)}.
      *
      * @return the identity hash code

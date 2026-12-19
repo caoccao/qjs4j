@@ -22,6 +22,17 @@ public final class AndroidSmoke {
             if (!"ART42".equals(output.toString())) {
                 throw new AssertionError("JavaScript did not update the injected Java instance");
             }
+            context.setJavaGlobal("javaNumbers", new int[]{10, 20});
+            check(context, "in operator across ordinary and Java array prototypes", """
+                    (() => {
+                      const token = Symbol('key');
+                      const proto = {get value() { throw new Error('unexpected getter'); }, [token]: undefined};
+                      const obj = Object.create(proto);
+                      if (!('value' in obj) || !(token in obj) || Symbol('key') in obj) return false;
+                      Object.setPrototypeOf(obj, javaNumbers);
+                      return !('value' in obj) && '1' in obj && !('2' in obj) && javaNumbers[1] === 20;
+                    })();
+                    """);
             check(context, "instanceof cache and injected Java classes", """
                     (() => {
                       function matches(value, type) { return value instanceof type; }
@@ -219,6 +230,17 @@ public final class AndroidSmoke {
                       && (1e-22).toFixed(22) === '0.0000000000000000000001';
                     """);
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
+            check(context, "numeric sort and reduction callbacks", """
+                    (() => {
+                      const values = Array.from({length: 512}, (_, i) => (i * 37) & 511);
+                      const typed = new Int32Array(values);
+                      values.sort((a, b) => a - b);
+                      typed.sort((a, b) => b - a);
+                      return values.every((v, i) => v === i && typed[i] === 511 - i)
+                        && values.reduce((sum, v) => sum + v, 0) === 130816
+                        && typed.reduceRight((sum, v) => sum - v, 0) === -130816;
+                    })();
+                    """);
             check(context, "sort callbacks retain comparison arguments", """
                     (() => {
                       const saved = [];

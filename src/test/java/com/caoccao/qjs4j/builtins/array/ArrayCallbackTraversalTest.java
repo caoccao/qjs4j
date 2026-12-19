@@ -642,6 +642,32 @@ public class ArrayCallbackTraversalTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNumericReduction() {
+        assertStringWithJavet("""
+                (() => {
+                  const output = [];
+                  const values = Array.from({length: 1200}, (_, i) => i % 17);
+                  for (const array of [values, new Uint8Array(values)]) {
+                    for (const method of ['reduce', 'reduceRight']) {
+                      output.push(array[method]((a, b) => a - b), array[method]((a, b) => 2 * b - a, 1));
+                      output.push(array[method]((a, b, i) => a + b * i, 0));
+                      output.push(array[method]((a, b, i, source) => a + source[i], 0));
+                    }
+                  }
+                  values[500] = {valueOf() { output.push('coerce'); return 3; }};
+                  delete values[600];
+                  output.push(values.reduce((a, b) => a + b, 0));
+                  values[500] = '';
+                  output.push(values.reduce((a, b) => a + b, 0));
+                  values[500] = 1;
+                  values[800] = 1n;
+                  try { values.reduce((a, b) => a + b, 0); } catch (e) { output.push(e.name); }
+                  return output.join('|');
+                })()
+                """);
+    }
+
+    @Test
     public void testProxyOrderCallbackArgumentsAndShortCircuiting() {
         assertStringWithJavet("""
                 (() => ['all', 'none', 'middle'].map(match => {

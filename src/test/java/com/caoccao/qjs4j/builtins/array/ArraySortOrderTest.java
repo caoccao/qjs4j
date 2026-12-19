@@ -77,6 +77,40 @@ public class ArraySortOrderTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDifferenceComparators() {
+        assertStringWithJavet("""
+                (() => {
+                  const values = Array.from({length: 1200}, (_, i) => (i * 43 % 29) / 4 - 3);
+                  values.push(-0, Infinity, NaN, -Infinity, 0, -0, NaN);
+                  const show = a => Array.from(a, v => Object.is(v, -0) ? '-0' : String(v)).join();
+                  const out = [];
+                  for (const compare of [(x, y) => x - y, (x, y) => y - x, (x, y) => (x & 7) - (y & 7)]) {
+                    out.push(show(values.toSorted(compare)), show(values.slice().sort(compare)));
+                    const typed = new Float64Array(values.filter(v => !Number.isNaN(v)));
+                    out.push(show(typed.toSorted(compare)), show(typed.sort(compare)));
+                  }
+                  return out.join('|');
+                })()
+                """, """
+                (() => {
+                  const compare = (a, b) => a - b;
+                  const log = [];
+                  const values = Array.from({length: 1200}, (_, i) => i);
+                  const object = {valueOf() {
+                    log.push(values.slice().reverse().sort(compare)[3]);
+                    return 1199.5;
+                  }};
+                  const sorted = values.concat([object, '1200', undefined, , 1201]).sort(compare);
+                  log.push(sorted.indexOf(object), sorted.indexOf('1200'), sorted.length, sorted.length - 1 in sorted);
+                  const fail = {valueOf() { throw new RangeError('stop'); }};
+                  try { values.concat([fail]).sort(compare); } catch (e) { log.push(e.name); }
+                  try { values.concat([1n]).sort(compare); } catch (e) { log.push(e.name); }
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testGallopingMergesFollowV8() {
         // Runs made of interleaved blocks of consecutive values, so that merging them gallops through whole blocks and
         // ends with either run exhausted, at any length; the comparator calls are folded into a checksum.
