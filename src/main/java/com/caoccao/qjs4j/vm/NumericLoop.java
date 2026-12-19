@@ -319,12 +319,16 @@ abstract sealed class NumericLoop {
     }
 
     /**
-     * The record keeps the next method captured by GetIterator. Only the intrinsic array values step can consume a
-     * dense number directly. Once consumed, the decoded arithmetic cannot fail, so a later miss commits the completed
-     * prefix and leaves the first unconsumed element for the handler.
+     * The record keeps the next method captured by GetIterator. Only intrinsic array and generator steps can supply
+     * numbers directly. Once consumed, the decoded arithmetic cannot fail, so a later miss commits the completed prefix
+     * and leaves the first unconsumed element for the handler.
      */
     static final class ForOf extends NumericLoop {
-        private final int element;
+        // Count initial polls only on the generator path. Batching too early leaves C2 with a poor profile for
+        // ordinary next() calls. An array at the same for-of site can specialize immediately.
+        private static final int GENERATOR_PROFILE_SAMPLES = 512;
+        final int element;
+        private int generatorProfileSamples;
 
         ForOf(int element, int destination, Result result, int stackSpace, int handlerCost, int[] inputs,
                 double[] initial, Binary[] operations) {
@@ -332,13 +336,33 @@ abstract sealed class NumericLoop {
             this.element = element;
         }
 
+        private int consumeGenerator(StackFrame frame, int sp, JSStackValue[] stack) {
+            VirtualMachine vm = frame.virtualMachine;
+            if (sp < frame.frameStackBase + 3 || stack[sp - 1] != JSCatchOffset.ITERATOR_CLOSE_MARKER
+                    || !(stack[sp - 3] instanceof JSGenerator generator) || generator.getContext() != vm.context
+                    || !(stack[sp - 2] instanceof JSValue next) || !vm.context.isGeneratorNextIntrinsic(next)
+                    || vm.pendingException != null || vm.context.hasPendingException()) {
+                return -1;
+            }
+            YieldLoop loop = generator.prepareYieldLoop();
+            if (loop == null) {
+                return -1;
+            }
+            if (generatorProfileSamples < GENERATOR_PROFILE_SAMPLES) {
+                generatorProfileSamples++;
+                return 0;
+            }
+            return loop.consume(this, frame, sp);
+        }
+
         @Override
         int executeBatch(StackFrame frame, int sp) {
             JSStackValue[] stack = frame.stack();
+            // Keep the dense array path independent of generator guards and type profiles.
             if (sp < frame.frameStackBase + 3 || stack[sp - 1] != JSCatchOffset.ITERATOR_CLOSE_MARKER
                     || !(stack[sp - 3] instanceof JSIterator iterator) || !(stack[sp - 2] instanceof JSValue next)
                     || !frame.virtualMachine.context.isIteratorNextIntrinsicFor(next, iterator)) {
-                return -1;
+                return consumeGenerator(frame, sp, stack);
             }
             for (int input : inputs) {
                 if (!(frame.locals[input] instanceof JSNumber)) {

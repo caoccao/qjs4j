@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.vm.YieldLoop;
 import com.caoccao.qjs4j.vm.YieldResult;
 
 /**
@@ -133,6 +134,11 @@ public final class JSGenerator extends JSObject {
             state = State.SUSPENDED_YIELD;
         }
         return result.value == null ? JSUndefined.INSTANCE : result.value;
+    }
+
+    /** A suspended numeric loop for the intrinsic synchronous iterator step, or null for ordinary resumption. */
+    public YieldLoop prepareYieldLoop() {
+        return state == State.SUSPENDED_YIELD && generatorState != null ? YieldLoop.prepare(generatorState) : null;
     }
 
     private void recordExecutionError(RuntimeException e) {
