@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
+import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -1156,6 +1157,92 @@ abstract sealed class NumericLoop {
             }
             return count;
         }
+    }
+
+    /**
+     * A dense array supplies keys to the intrinsic Map.get. No script can change the method or the keys between polls.
+     * A missing or non-numeric result leaves that iteration to the interpreter, including any coercion.
+     */
+    static final class MapLookup extends NumericLoop {
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final IndexedRead keys;
+        private final int limit;
+        private final MapRead read;
+
+        MapLookup(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead keys, MapRead read) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.keys = keys;
+            this.read = read;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            VirtualMachine vm = frame.virtualMachine;
+            JSPropertyCache field = frame.caches.findFieldReadCache(read.atom);
+            JSArray array = keys.array(frame);
+            if (array == null || field == null || !(receiver(frame, read.source) instanceof JSMap map)
+                    || !(field.get(vm.context, map) instanceof JSNativeFunction function)
+                    || !function.canCallDirect(vm.context, MapPrototype.GET)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    evaluate(registers, 0, keys.position);
+                    JSNumber value = lookup(vm, map, array, registers[keys.index]);
+                    if (value == null) {
+                        return count == 0 ? -1 : count;
+                    }
+                    registers[read.output] = value.value();
+                    registers[destination] = evaluateResult(registers, keys.position);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= read.callCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    publish(frame, registers, count);
+                }
+            }
+            return count;
+        }
+
+        private void publish(StackFrame frame, double[] registers, int count) {
+            frame.locals[destination] = JSNumber.of(registers[destination]);
+            frame.locals[counter] = JSNumber.of(registers[counter]);
+            frame.virtualMachine.interruptCounter -= count * handlerCost;
+        }
+
+        private static JSNumber lookup(VirtualMachine vm, JSMap map, JSArray array, double index) {
+            int i = (int) index;
+            JSValue key = i >= 0 && i == index ? array.getDenseElement(i) : null;
+            // A host-supplied BigInteger can re-enter the VM through hashCode or equals.
+            if (key == null || key instanceof JSBigInt) {
+                return null;
+            }
+            vm.checkExecutionInterrupt();
+            return map.mapGet(key) instanceof JSNumber number ? number : null;
+        }
+    }
+
+    record MapRead(int source, int atom, int output, int callCost) {
     }
 
     record Membership(int source, boolean present) {

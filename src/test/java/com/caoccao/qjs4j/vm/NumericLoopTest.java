@@ -1507,6 +1507,133 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testMapLookupBatchGuards() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((keys, map, n) => {
+                  let sum = 0;
+                  for (let i = 0; i < n; i++) sum = (sum + map.get(keys[i & 1])) | 0;
+                  return sum;
+                })
+                """);
+        JSArray keys = (JSArray) context.eval("['x', 'y']");
+        JSMap map = (JSMap) context.eval("new Map([['x', 2], ['y', 3], [1n, 4]])");
+        // Pass the initial call profiling period on JDK 21 before testing individual batches.
+        JSValue[] args = {keys, map, JSNumber.of(160000)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 400000);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.MapLookup.class);
+        assertThat(plan.handlerCost).isEqualTo(2);
+        assertThat(plan.stackSpace).isEqualTo(6);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[3] = JSNumber.of(0);
+        frame.locals[4] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = 2 * interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 5)).isZero();
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.interruptCounter).isEqualTo(2 * interval - 1);
+            assertNumberValue(frame.locals[3], 0);
+            assertNumberValue(frame.locals[4], 0);
+
+            vm.interruptCounter = 2 * interval + 1;
+            assertThat(plan.execute(frame, frame.stack().length - 6)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isOne();
+            // Commit the hit before the first miss. The interpreter still owes the missing read and its coercion.
+            keys.set(1, new JSString("missing"));
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isOne();
+            assertNumberValue(frame.locals[3], interval / 2 * 5 + 2);
+            assertNumberValue(frame.locals[4], interval + 1);
+            keys.set(1, new JSBigInt(1));
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            keys.set(1, new JSString("y"));
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                map.getPrototype().set("get", foreign.eval("Map.prototype.get"));
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            }
+            assertThat(vm.interruptCounter).isEqualTo(9998);
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testMapLookupClosuresAndKeys() {
+        assertStringWithJavet("""
+                (() => {
+                  const key = {}, symbol = Symbol(), keys = [NaN, -0, key, symbol];
+                  function make(map, items) {
+                    map.read = Map.prototype.get;
+                    return (n, scale, start) => {
+                      let sum = 0;
+                      for (let i = n; i >= start; --i) sum += scale * map.read(items[(i * 3) & 3]);
+                      return sum;
+                    };
+                  }
+                  const a = make(new Map([[NaN, 1], [0, 3], [key, 5], [symbol, 7]]), keys);
+                  const b = make(new Map([['x', 2.5]]), ['x', 'x', 'x', 'x']);
+                  return [a(160000, 2, 0), b(4097, 3, 0), a(4098, -1, 0)].join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testMapLookupFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  const map = new Map([['x', 2]]), keys = Array(1024).fill('x');
+                  function run(n) {
+                    let sum = 0;
+                    for (let i = 0; i < n; ++i) sum += map.get(keys[i & 1023]);
+                    return sum;
+                  }
+                  const log = [run(160000)];
+                  const proto = Object.create(Array.prototype);
+                  Object.defineProperty(proto, 613, {get() {
+                    log.push('key');
+                    map.get = () => 7;
+                    return 'x';
+                  }});
+                  Object.setPrototypeOf(keys, proto);
+                  delete keys[613];
+                  log.push(run(4096));
+                  Object.setPrototypeOf(keys, Array.prototype);
+                  keys[613] = 'x';
+                  let reads = 0;
+                  Object.defineProperty(map, 'get', {get() { ++reads; return Map.prototype.get; }});
+                  log.push(run(4096), reads);
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  const map = new Map([['a', 1], ['b', 2]]), keys = Array(1024).fill('a');
+                  let calls = 0;
+                  keys[613] = 'b';
+                  function run(n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) s = (s + map.get(keys[i & 1023])) | 0;
+                    return s;
+                  }
+                  const baseline = run(160000);
+                  map.set('b', {valueOf() { ++calls; map.set('a', 4); return 5; }});
+                  return [baseline, run(4096), calls].join();
+                })()
+                """);
+    }
+
+    @Test
     public void testNumericResultConversion() {
         assertStringWithJavet("""
                 function run(n, values, mask) {

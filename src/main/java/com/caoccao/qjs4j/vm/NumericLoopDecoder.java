@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSMap;
 import com.caoccao.qjs4j.core.JSNull;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
@@ -55,6 +56,7 @@ final class NumericLoopDecoder {
     private final double[] initial;
     private final BitSet inputs = new BitSet();
     private int literalZero = -1;
+    private NumericLoop.MapRead mapRead;
     private NumericLoop.Membership membership;
     private int next;
     private final ArrayList<NumericLoop.Binary> operations = new ArrayList<>();
@@ -268,6 +270,9 @@ final class NumericLoopDecoder {
                                 stack[argumentBase], next, handlerCost));
                         argumentBase = pending.base;
                         pending = pending.outer;
+                    } else if (read != null) {
+                        mapRead = new NumericLoop.MapRead(stack[sp], methodAtom, next, handlerCost);
+                        argumentBase = 0;
                     } else if (allowCall && sp == 0 && pc < end && code.readOpcode(pc) == OpcodeCodes.DROP) {
                         // Stack: method array number -> length -> empty. A trailing push commits the write.
                         push = new NumericLoop.Push(operations.size(), stack[sp], methodAtom, stack[argumentBase],
@@ -286,7 +291,13 @@ final class NumericLoopDecoder {
                     stack[sp++] = next++;
                 }
                 case GET_ARRAY_EL -> {
-                    if (argumentBase != 0 || unaryCalls != null || call != null || stringRead != null || push != null
+                    // Stack: method receiver keys index -> method receiver key. Only the call may consume the key.
+                    if (argumentBase != 0 && (!allowCall || append || methodAtom < 0 || literal != null
+                            || receiverGlobal >= 0 || sp != argumentBase + 2 || pc >= end
+                            || code.readOpcode(pc) != OpcodeCodes.CALL_METHOD)) {
+                        return false;
+                    }
+                    if (unaryCalls != null || call != null || stringRead != null || push != null
                             || !decodeRead(allowCall)) {
                         return false;
                     }
@@ -391,6 +402,14 @@ final class NumericLoopDecoder {
         if (stringRead != null) {
             return new NumericLoop.StringIndex(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, stringRead);
+        }
+        if (mapRead != null) {
+            JSPropertyCache field = caches.findFieldReadCache(mapRead.atom());
+            if (field == null || !field.hasReceiverType(JSMap.class)) {
+                return null;
+            }
+            return new NumericLoop.MapLookup(counter, limit, comparison, increment, destination, result, space,
+                    handlerCost, locals, registers, body, read, mapRead);
         }
         if (unaryCalls != null) {
             return new NumericLoop.Unary(counter, limit, comparison, increment, destination, result, space, handlerCost,
