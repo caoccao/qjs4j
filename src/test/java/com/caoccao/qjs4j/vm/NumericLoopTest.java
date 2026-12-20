@@ -951,6 +951,131 @@ public class NumericLoopTest extends BaseJavetTest {
                 """);
     }
 
+    @Test
+    public void testUnaryBatchGuards() {
+        JSBytecodeFunction function = (JSBytecodeFunction) context.eval("""
+                (n => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s += Math.floor(Math.sqrt(i));
+                  return s;
+                })
+                """);
+        Bytecode code = function.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        // Warm both the ordinary call sites and the decoded loop.
+        JSValue[] args = {JSNumber.of(32768)};
+        assertNumberValue(function.call(context, JSUndefined.INSTANCE, args), 3938017);
+        NumericLoop plan = function.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.Unary.class);
+        // The sum, two method/receiver pairs and the argument are live at the inner call.
+        assertThat(plan.stackSpace).isEqualTo(6);
+        assertThat(plan.handlerCost).isEqualTo(2);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[1] = JSNumber.of(0);
+        frame.locals[2] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = 2 * interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 5)).isZero();
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.interruptCounter).isEqualTo(2 * interval);
+            assertNumberValue(frame.locals[1], 0);
+            assertNumberValue(frame.locals[2], 0);
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertNumberValue(frame.locals[1], 2600);
+            assertNumberValue(frame.locals[2], interval);
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                JSObject math = (JSObject) context.eval("Math");
+                math.set("floor", foreign.eval("Math.floor"));
+                vm.interruptCounter = 10000;
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+                assertThat(vm.interruptCounter).isEqualTo(10000);
+                assertNumberValue(frame.locals[1], 2600);
+                assertNumberValue(frame.locals[2], interval);
+            }
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testUnaryLookupAndFallback() {
+        assertStringWithJavet("""
+                globalThis.ops = {outer: Math.floor, inner: Math.sqrt};
+                function sum(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s += ops.outer(ops.inner(i));
+                  return s;
+                }
+                const log = [sum(32768)];
+                ops.outer = Math.ceil;
+                log.push(sum(1537));
+                let calls = 0;
+                ops.inner = function(x) { ++calls; return this === ops ? x * 2 : -1; };
+                log.push(sum(1537), calls);
+                ops.inner = Math.sqrt;
+                let reads = 0;
+                // Allow the loop to retry after the previous guard failure before the getter throws.
+                Object.defineProperty(ops, 'outer', {get() {
+                  if (++reads === 2600) throw 'stop';
+                  return Math.floor;
+                }});
+                try { sum(3073); } catch (e) { log.push(e, reads); }
+                globalThis.ops = new Proxy({outer: Math.abs, inner: Math.sign}, {
+                  get(t, key) { ++reads; return t[key]; }
+                });
+                log.push(sum(3073), reads);
+                log.join()
+                """, """
+                globalThis.tools = Math;
+                function run(n, x) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = (s + tools.abs(x)) | 0;
+                  return s;
+                }
+                const log = [run(32768, -3)];
+                let calls = 0;
+                log.push(run(1280, {valueOf() { ++calls; return -7; }}), calls);
+                Object.defineProperty(globalThis, 'tools', {get() { ++calls; return Math; }});
+                log.push(run(3073, 5), calls);
+                log.join()
+                """, """
+                function sum(n, shadow) {
+                  if (shadow) eval("var Math = {abs(x) { return x + 3; }}");
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s += Math.abs(i);
+                  return s;
+                }
+                const log = [sum(32768, false), sum(1537, true), sum(3073, false)];
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testUnaryNumericExpressions() {
+        assertStringWithJavet("""
+                function run(n, x) {
+                  let a = 0, b = 0, c = 0;
+                  for (let i = 0; i < n; i++) a = (a + Math.ceil(Math.sqrt(i + x) * 2) + Math.sign(i - x)) | 0;
+                  for (let i = n; i > 0; --i) b = Math.sign(Math.ceil(x));
+                  for (let i = 0; i < n; i++) c = Math.abs(Math.floor(Math.sqrt(i)));
+                  return [a, b, Object.is(b, -0), c].join();
+                }
+                [0, -0, -0.5, 1.25, Infinity, -Infinity, NaN].map(x => run(32768, x)).join('|')
+                """);
+    }
+
     private static int find(Bytecode code, Opcode opcode) {
         for (int pc = 0; pc < code.getLength();) {
             Opcode op = Opcode.decode(code.getInstructions()[pc]);

@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
@@ -712,5 +713,109 @@ abstract sealed class NumericLoop {
     }
 
     record StringRead(int position, int source, int atom, int index, int output, int callCost) {
+    }
+
+    /**
+     * Resolve each global and method through its live data-property cache once per batch. Only pure, same-realm numeric
+     * callbacks can run here, so no lookup can change between calls. Keep the resolved targets off the shared plan.
+     */
+    static final class Unary extends NumericLoop {
+        // Let C2 profile ordinary calls before batching changes the interpreter's operand profiles.
+        private static final int PROFILE_SAMPLES = 64;
+        private final UnaryCall[] calls;
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private int profileSamples;
+
+        Unary(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, UnaryCall[] calls) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.calls = calls;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
+                return -1;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            // A user-defined method can miss on every retry. Check the first target before allocating any buffers.
+            MathObject.Unary first = calls[0].resolve(frame.caches, vm.context);
+            if (first == null) {
+                return -1;
+            }
+            MathObject.Unary[] targets = new MathObject.Unary[calls.length];
+            targets[0] = first;
+            for (int i = 1; i < calls.length; i++) {
+                targets[i] = calls[i].resolve(frame.caches, vm.context);
+                if (targets[i] == null) {
+                    return -1;
+                }
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            int count = 0;
+            int index = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    int position = 0;
+                    for (index = 0; index < calls.length; index++) {
+                        UnaryCall call = calls[index];
+                        if (position < call.position) {
+                            evaluate(registers, position, call.position);
+                            position = call.position;
+                        }
+                        vm.checkExecutionInterrupt();
+                        registers[call.output] = targets[index].applyAsDouble(registers[call.input]);
+                    }
+                    // Finish the remaining arithmetic in the same registers as the calls. Keep the floating-point
+                    // result profile separate from the integer reductions that C2 inlines into iterator loops.
+                    evaluate(registers, position, operations.length);
+                    registers[destination] = result.value(registers);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                // Charge through the interrupted call, leaving this iteration's store uncommitted.
+                vm.interruptCounter -= calls[index].callCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    frame.locals[counter] = JSNumber.of(registers[counter]);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
+        }
+    }
+
+    record UnaryCall(int position, int global, int atom, int input, int output, int callCost) {
+        private MathObject.Unary resolve(FunctionCaches caches, JSContext context) {
+            JSPropertyCache field = caches.findFieldReadCache(atom);
+            if (field == null) {
+                return null;
+            }
+            JSValue receiver = caches.getGlobalVariableCache(global).get(context);
+            return receiver != null && field.get(context, receiver) instanceof JSNativeFunction function
+                    ? function.getUnaryNumberOperation(context)
+                    : null;
+        }
     }
 }
