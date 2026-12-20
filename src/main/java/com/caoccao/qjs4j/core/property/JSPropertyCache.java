@@ -224,6 +224,11 @@ public final class JSPropertyCache {
         return true;
     }
 
+    /** Bind a cached own read to one shared shape. An uncached GET_FIELD can still owe a handler poll. */
+    public JSObject.OwnProperty findOwnData(JSContext context, JSObject receiver) {
+        return get(context, receiver) != null ? JSObject.OwnProperty.find(context, receiver, key) : null;
+    }
+
     /**
      * Read the property, when the cache knows where it is.
      *
@@ -266,6 +271,11 @@ public final class JSPropertyCache {
             }
         }
         return null;
+    }
+
+    /** A hint for the loop decoder. An empty cache that has backed off can be an implicit call site. */
+    public boolean hasOnlyMisses() {
+        return !megamorphic && entries[0] == null && unrecordedMisses == MAX_UNRECORDED_MISSES;
     }
 
     /** A hint for choosing a loop specialization. Only a fresh lookup can validate the actual receiver. */
@@ -415,6 +425,16 @@ public final class JSPropertyCache {
             countMiss();
         }
         return value;
+    }
+
+    /**
+     * Advance the retry schedule for reads a completed batch proved would all miss, including the retries. The next
+     * successful recording determines which GET_FIELD still owes a handler poll.
+     */
+    public void recordGetMisses(JSContext context, int count) {
+        if (owner == context && operation == Operation.GET && hasOnlyMisses()) {
+            skippedLookups += count;
+        }
     }
 
     /**

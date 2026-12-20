@@ -578,6 +578,173 @@ abstract sealed class NumericLoop {
         }
     }
 
+    /**
+     * A batch-local pair of slots for an implicit call and the field it returns. Each receiver can have a different
+     * closure, even on the same shape. Check the live function against the decoded template on every read.
+     */
+    private record ForwardedRead(boolean proxy, JSObject.OwnProperty callee, FunctionTemplate template,
+            JSObject.OwnProperty field, int charge) {
+        JSNumber load(JSContext context, JSObject receiver) {
+            JSValue function;
+            JSObject source;
+            if (proxy) {
+                if (!(receiver instanceof JSProxy p) || p.isRevoked() || p.getContext() != context
+                        || !(p.getTarget() instanceof JSObject target)) {
+                    return null;
+                }
+                function = callee.value(p.getHandler());
+                source = target;
+            } else {
+                function = callee.getter(receiver);
+                source = receiver;
+            }
+            if (!(function instanceof JSBytecodeFunction f) || f.getTemplate() != template || f.isArrow()
+                    || !NumericCallback.canCall(context, f, proxy ? 2 : 0)) {
+                return null;
+            }
+            // A forwarding trap returns the actual own data value. Nothing can mutate the target between the
+            // read and the proxy invariant check. Leave NaN to the general comparison.
+            return field.value(source) instanceof JSNumber number && !Double.isNaN(number.value()) ? number : null;
+        }
+
+        static ForwardedRead link(JSContext context, JSObject receiver, JSPropertyKey key) {
+            if (receiver instanceof JSProxy proxy) {
+                return linkProxy(context, proxy, key);
+            }
+            JSObject.OwnProperty callee = JSObject.OwnProperty.find(context, receiver, key);
+            if (callee == null || !(callee.getter(receiver) instanceof JSBytecodeFunction function)) {
+                return null;
+            }
+            FunctionTemplate template = function.getTemplate();
+            Bytecode code = template.bytecode;
+            int length = code.getLength();
+            // get name() { return this.field; }
+            if (length != 1 + OpcodeCodes.SIZE_I32 + 1 || code.readOpcode(0) != OpcodeCodes.PUSH_THIS
+                    || code.readOpcode(1) != OpcodeCodes.GET_FIELD
+                    || code.readOpcode(length - 1) != OpcodeCodes.RETURN) {
+                return null;
+            }
+            JSPropertyCache cache = template.caches.findFieldReadCache(code.readI32(2));
+            JSObject.OwnProperty field = cache == null ? null : cache.findOwnData(context, receiver);
+            // The caller pays for its GET_FIELD miss and the getter entry.
+            int charge = 1 + (1 + length / Interpreter.CODE_BYTES_PER_COUNT);
+            return field == null ? null : new ForwardedRead(false, callee, template, field, charge);
+        }
+
+        private static ForwardedRead linkProxy(JSContext context, JSProxy proxy, JSPropertyKey key) {
+            if (proxy.isRevoked() || proxy.getContext() != context || !(proxy.getTarget() instanceof JSObject target)) {
+                return null;
+            }
+            JSObject handler = proxy.getHandler();
+            JSObject.OwnProperty callee = JSObject.OwnProperty.find(context, handler, JSPropertyKey.GET);
+            if (callee == null || !(callee.value(handler) instanceof JSBytecodeFunction function)) {
+                return null;
+            }
+            FunctionTemplate template = function.getTemplate();
+            Bytecode code = template.bytecode;
+            int length = code.getLength();
+            // get(target, key) { return target[key]; }
+            int second = OpcodeCodes.SIZE_U16;
+            if (length != 2 * second + 2 || code.getLocalCount() < 2 || code.readOpcode(0) != OpcodeCodes.GET_LOC
+                    || code.readU16(1) != 0 || code.readOpcode(second) != OpcodeCodes.GET_LOC
+                    || code.readU16(second + 1) != 1 || code.readOpcode(length - 2) != OpcodeCodes.GET_ARRAY_EL
+                    || code.readOpcode(length - 1) != OpcodeCodes.RETURN) {
+                return null;
+            }
+            JSObject.OwnProperty field = JSObject.OwnProperty.find(context, target, key);
+            // The caller's GET_FIELD miss, the trap entry and the trap's GET_ARRAY_EL.
+            int charge = 1 + (1 + length / Interpreter.CODE_BYTES_PER_COUNT) + 1;
+            return field == null ? null : new ForwardedRead(true, callee, template, field, charge);
+        }
+    }
+
+    /**
+     * A named field that consistently missed the data cache can be a getter or proxy trap. Keep that profile separate
+     * from Counted.executeBatch so C2 sees only ordinary data reads there. Fall back to the original plan if a later
+     * activation populates the cache. Neither plan retains a receiver across batches.
+     */
+    static final class Forwarding extends NumericLoop {
+        // Let C2 profile the ordinary interpreter and implicit calls before batching removes most of them.
+        private static final int PROFILE_SAMPLES = 512;
+        private final Counted loop;
+        private int profileSamples;
+
+        Forwarding(Counted loop) {
+            super(loop.destination, loop.result, loop.stackSpace, loop.handlerCost, loop.inputs, loop.initial,
+                    loop.operations);
+            this.loop = loop;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            IndexedRead read = loop.read;
+            JSPropertyCache cache = frame.caches.findFieldReadCache(read.atom);
+            if (cache == null || !cache.hasOnlyMisses()) {
+                return loop.executeBatch(frame, sp);
+            }
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            JSArray array = read.array(frame);
+            if (array == null || vm.pendingException != null || vm.context.hasPendingException()
+                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth()) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            if (!Interpreter.compare(loop.comparison, registers[loop.counter], registers[loop.limit])) {
+                return 0;
+            }
+            evaluate(registers, 0, read.position);
+            JSObject object = read.object(array, registers);
+            if (object == null) {
+                return -1;
+            }
+            ForwardedRead link = ForwardedRead.link(vm.context, object, frame.caches.getPropertyKey(read.atom));
+            if (link == null) {
+                return -1;
+            }
+            int cost = handlerCost + link.charge;
+            if (frame.stack().length - sp < stackSpace + (link.proxy ? 2 : 1)
+                    || vm.interruptCounter <= cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                return 0;
+            }
+            int count = 0;
+            while (true) {
+                JSNumber value = link.load(vm.context, object);
+                if (value == null) {
+                    return -1;
+                }
+                registers[read.output] = value.value();
+                registers[destination] = evaluateResult(registers, read.position);
+                registers[loop.counter] += loop.increment;
+                count++;
+                if (count == Interpreter.BACKWARD_JUMPS_PER_POLL
+                        || !Interpreter.compare(loop.comparison, registers[loop.counter], registers[loop.limit])) {
+                    break;
+                }
+                evaluate(registers, 0, read.position);
+                object = read.object(array, registers);
+                if (object == null) {
+                    return -1;
+                }
+            }
+            frame.locals[destination] = JSNumber.of(registers[destination]);
+            frame.locals[loop.counter] = JSNumber.of(registers[loop.counter]);
+            cache.recordGetMisses(vm.context, count);
+            vm.lastConstructorThisArg = link.proxy ? ((JSProxy) object).getHandler() : object;
+            vm.interruptCounter -= count * cost;
+            return count;
+        }
+    }
+
     /** Continue the batch only if this numeric branch skips the unoptimized block. */
     record Guard(int position, int input, boolean truthy) {
     }
@@ -625,26 +792,24 @@ abstract sealed class NumericLoop {
                 }
                 registers[input] = number.value();
             }
-            FieldMethod callee = null;
-            JSObject last = null;
+            if (!Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                return 0;
+            }
+            evaluate(registers, 0, read.position);
+            JSObject object = read.object(array, registers);
+            if (object == null) {
+                return -1;
+            }
+            // Resolve once before the loop so C2 can hoist the invariant method and slot checks.
+            FieldMethod callee = resolveMethod(frame, object);
+            if (callee == null) {
+                return -1;
+            }
+            if (vm.interruptCounter <= callee.cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                return 0;
+            }
             int count = 0;
-            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                    && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                evaluate(registers, 0, read.position);
-                double key = registers[read.index];
-                int index = (int) key;
-                if (index < 0 || index != key || !(array.getDenseElement(index) instanceof JSObject object)) {
-                    return -1;
-                }
-                if (callee == null) {
-                    callee = resolveMethod(frame, object);
-                    if (callee == null) {
-                        return -1;
-                    }
-                    if (vm.interruptCounter <= callee.cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
-                        return 0;
-                    }
-                }
+            while (true) {
                 JSNumber number = callee.invoke(vm.context, object);
                 if (number == null) {
                     return -1;
@@ -652,15 +817,21 @@ abstract sealed class NumericLoop {
                 registers[read.output] = number.value();
                 registers[destination] = evaluateResult(registers, read.position);
                 registers[counter] += increment;
-                last = object;
                 count++;
+                if (count == Interpreter.BACKWARD_JUMPS_PER_POLL
+                        || !Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    break;
+                }
+                evaluate(registers, 0, read.position);
+                object = read.object(array, registers);
+                if (object == null) {
+                    return -1;
+                }
             }
-            if (count != 0) {
-                frame.locals[destination] = JSNumber.of(registers[destination]);
-                frame.locals[counter] = JSNumber.of(registers[counter]);
-                vm.lastConstructorThisArg = last;
-                vm.interruptCounter -= count * callee.cost;
-            }
+            frame.locals[destination] = JSNumber.of(registers[destination]);
+            frame.locals[counter] = JSNumber.of(registers[counter]);
+            vm.lastConstructorThisArg = object;
+            vm.interruptCounter -= count * callee.cost;
             return count;
         }
 
@@ -694,19 +865,33 @@ abstract sealed class NumericLoop {
                 return null;
             }
             int cost = handlerCost + 1 + length / Interpreter.CODE_BYTES_PER_COUNT;
+            JSObject.OwnProperty own = left.findOwnData(context, object);
             if (length == LOAD_SIZE + 1) {
-                return new FieldMethod(object, left, null, -1, cost);
+                return new FieldMethod(object, left, null, -1, cost, own);
             }
             JSPropertyCache right = field(template, LOAD_SIZE);
-            return right == null ? null : new FieldMethod(object, left, right, code.readOpcode(length - 2), cost);
+            return right == null ? null : new FieldMethod(object, left, right, code.readOpcode(length - 2), cost, own);
         }
 
         /** Valid only within this batch. The live receiver and property caches never enter the shared plan. */
-        private record FieldMethod(JSObject first, JSPropertyCache left, JSPropertyCache right, int operator,
-                int cost) {
+        private record FieldMethod(JSObject first, JSPropertyCache left, JSPropertyCache right, int operator, int cost,
+                JSObject.OwnProperty own) {
             JSNumber invoke(JSContext context, JSObject object) {
-                if (!JSObject.PROPERTY_LAYOUT.sameShapeAndPrototype(first, object)
-                        || !(left.get(context, object) instanceof JSNumber x)) {
+                JSValue value;
+                if (own != null) {
+                    // The slot guard establishes a plain receiver with the first object's shape. The prototype
+                    // must also match for the inherited method to be the same.
+                    value = own.value(object);
+                    if (value == null || first.getPrototype() != object.getPrototype()) {
+                        return null;
+                    }
+                } else {
+                    if (!JSObject.PROPERTY_LAYOUT.sameShapeAndPrototype(first, object)) {
+                        return null;
+                    }
+                    value = left.get(context, object);
+                }
+                if (!(value instanceof JSNumber x)) {
                     return null;
                 }
                 if (right == null) {
@@ -758,6 +943,12 @@ abstract sealed class NumericLoop {
             }
             registers[output] = number.value();
             return true;
+        }
+
+        JSObject object(JSArray array, double[] registers) {
+            double key = registers[index];
+            int i = (int) key;
+            return i >= 0 && i == key && array.getDenseElement(i) instanceof JSObject object ? object : null;
         }
     }
 

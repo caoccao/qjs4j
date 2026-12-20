@@ -370,8 +370,15 @@ final class NumericLoopDecoder {
             return new NumericLoop.IndexedMethod(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, read, indexedMethod);
         }
-        return new NumericLoop.Counted(counter, limit, comparison, increment, destination, result, space, handlerCost,
-                locals, registers, body, read);
+        NumericLoop.Counted loop = new NumericLoop.Counted(counter, limit, comparison, increment, destination, result,
+                space, handlerCost, locals, registers, body, read);
+        if (read != null && read.atom() >= 0) {
+            JSPropertyCache field = caches.findFieldReadCache(read.atom());
+            if (field != null && field.hasOnlyMisses()) {
+                return new NumericLoop.Forwarding(loop);
+            }
+        }
+        return loop;
     }
 
     /**
