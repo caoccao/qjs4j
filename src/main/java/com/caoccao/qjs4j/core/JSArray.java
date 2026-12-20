@@ -1276,6 +1276,18 @@ public final class JSArray extends JSObject {
         return index == length && tryAppendDense(null, value) != null;
     }
 
+    /** Overwrite an existing numeric element without boxing. A hole can have an inherited setter. */
+    public boolean setDenseNumber(int index, double value) {
+        double[] numbers = doubleArray;
+        if (numbers == null || index < 0 || index >= length || index >= numbers.length
+                || Double.doubleToRawLongBits(numbers[index]) == HOLE_BITS || (objectFlags & FROZEN) != 0
+                || shape.hasIndexProperties()) {
+            return false;
+        }
+        numbers[index] = toStoredDouble(value);
+        return true;
+    }
+
     /**
      * Store a dense element; null makes a hole. A value other than a number turns unboxed storage into references.
      */

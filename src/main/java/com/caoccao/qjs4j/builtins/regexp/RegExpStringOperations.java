@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.builtins.text.StringReplacement;
 import com.caoccao.qjs4j.builtins.text.StringResultBuilder;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -160,6 +161,11 @@ final class RegExpStringOperations {
     static long readLastIndex(JSContext context, JSObject regexp) {
         JSValue value = regexp.get(JSPropertyKey.LAST_INDEX);
         return context.hasPendingException() ? 0 : JSTypeConversions.toLength(context, value);
+    }
+
+    private static void recordLiteralMatch(JSContext context, String input, String literal, int end) {
+        int start = end - literal.length();
+        context.updateRegExpLegacyStatics(input, new String[]{literal}, new int[][]{{start, end}}, start);
     }
 
     private static JSValue regExpExec(JSContext context, JSObject regexpObject, JSString inputString) {
@@ -312,6 +318,15 @@ final class RegExpStringOperations {
             setLastIndexOrThrow(context, regexpObject, JSNumber.of(0));
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
+            }
+            // Check after coercions and the flags getter, which can recompile the pattern or replace exec.
+            if (replaceValue instanceof JSString replacement && regexpObject instanceof JSRegExp regexp
+                    && regexp.isGlobal() && context.hasIntrinsicRegExpExec(regexp)
+                    && regexp.getBytecode().canSearchLiteral(regexp.getPattern(), inputString.length())) {
+                JSValue result = tryReplaceGlobalLiteral(context, regexp, inputStringValue, replacement);
+                if (result != null) {
+                    return result;
+                }
             }
         }
 
@@ -602,6 +617,58 @@ final class RegExpStringOperations {
             return JSUndefined.INSTANCE;
         }
         return JSBoolean.valueOf(matchObject != null);
+    }
+
+    /**
+     * The initial lastIndex write has succeeded and exhaustion leaves it at zero. With the intrinsic exec and a fixed
+     * replacement, only the last successful match is observable. A template needs the ordinary protocol.
+     *
+     * @return the result or null to expand a replacement template
+     */
+    private static JSValue tryReplaceGlobalLiteral(JSContext context, JSRegExp regexp, JSString input,
+            JSString replacement) {
+        String text = input.value();
+        String literal = regexp.getPattern();
+        context.getVirtualMachine().checkExecutionInterrupt();
+        int position = text.indexOf(literal);
+        if (position < 0) {
+            return input;
+        }
+        // Leave even a very large replacement rope untouched when the search misses.
+        if (replacement.value().indexOf('$') >= 0) {
+            return null;
+        }
+        StringResultBuilder result = new StringResultBuilder(context);
+        int next = 0;
+        long length = 0;
+        try {
+            do {
+                length += (long) position - next + replacement.length();
+                // Finish matching even on overflow so the legacy statics describe the final match.
+                if (length <= JSString.MAX_LENGTH) {
+                    if (next != position) {
+                        result.append(text, next, position);
+                    }
+                    result.append(replacement);
+                }
+                next = position + literal.length();
+                context.getVirtualMachine().checkExecutionInterrupt();
+                position = text.indexOf(literal, next);
+            } while (position >= 0);
+        } catch (JSTerminationException interrupted) {
+            // The final unsuccessful exec that resets lastIndex has not run.
+            regexp.setLastIndex(next);
+            throw interrupted;
+        } finally {
+            recordLiteralMatch(context, text, literal, next);
+        }
+        if (length + text.length() - next > JSString.MAX_LENGTH) {
+            return context.throwRangeError("Invalid string length");
+        }
+        if (next < text.length()) {
+            result.append(text, next, text.length());
+        }
+        return result.build();
     }
 
     private static boolean usesUnicode(String flags) {

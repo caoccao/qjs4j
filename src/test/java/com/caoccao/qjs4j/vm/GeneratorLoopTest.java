@@ -69,6 +69,143 @@ public class GeneratorLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testForOfCapturedNextAndObservableResumes() {
+        assertStringWithJavet("""
+                (() => {
+                  function sum(it) {
+                    let s = 0;
+                    for (const x of it) s = (s + x) | 0;
+                    return s;
+                  }
+                  function* range(n) { for (let i = 0; i < n; i++) yield i; }
+                  const log = [sum(range(262144))];
+                  const it = range(1700), next = it.next;
+                  let calls = 0;
+                  it.next = function() {
+                    if (++calls === 7) this.next = next;
+                    return next.call(this);
+                  };
+                  log.push(sum(it), calls);
+                  let resumes = 0;
+                  function* inputs(n) {
+                    for (let i = 0; i < n; i++) {
+                      if ((yield i) !== undefined) throw 'unexpected input';
+                      resumes++;
+                    }
+                  }
+                  let tests = 0;
+                  log.push(sum(inputs(4000)), resumes);
+                  log.push(sum(range({valueOf() { tests++; return 4001; }})), tests);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testForOfExitAndLiveBindings() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  function fold(it, factor) {
+                    let s = 0;
+                    for (const v of it) s = (s + v * factor) | 0;
+                    return s;
+                  }
+                  function* down(i, end) {
+                    for (; i >= end; i--) yield i;
+                    log.push('exit', i);
+                    yield 13;
+                  }
+                  function* repeat(value) {
+                    for (let i = 0; i < 1100; i++) yield value;
+                  }
+                  log.push(fold(down(262144, 1), 2), fold(down(1000.5, 0), 3), fold(repeat(4), 5));
+                  let set;
+                  function* range(n) {
+                    var i = 0;
+                    set = (start, end) => { i = start; n = end; };
+                    for (; i < n; i++) yield i;
+                    log.push(i);
+                  }
+                  const a = range(3), b = range(1700);
+                  a.next();
+                  set(40, 1358);
+                  log.push(fold(b, 1), fold(a, 2), a.next().done);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testForOfInterruptLeavesGeneratorAtLastYield() {
+        JSBytecodeFunction sum = (JSBytecodeFunction) context.eval("""
+                (function(it) {
+                  let s = 0;
+                  for (const x of it) s = s + x;
+                  return s;
+                })
+                """);
+        JSBytecodeFunction function = (JSBytecodeFunction) context
+                .eval("(function* (n) { for (let i = 0; i < n; i++) yield i; })");
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        try {
+            // Exercise the batch path after the consumer has decoded the loop.
+            JSValue warm = function.call(context, JSUndefined.INSTANCE, JSNumber.of(262144));
+            assertNumberValue(sum.call(context, JSUndefined.INSTANCE, warm), 262143.0 * 131072);
+            int steps = 4 * Interpreter.BACKWARD_JUMPS_PER_POLL;
+            JSGeneratorState state = new JSGeneratorState(function, JSUndefined.INSTANCE,
+                    new JSValue[]{JSNumber.of(steps + 5)});
+            vm.executeGenerator(state);
+            JSGenerator generator = new JSGenerator(context, state);
+            generator.setPrototype((JSObject) function.get(JSPropertyKey.PROTOTYPE));
+            assertThat(generator.step()).isEqualTo(JSNumber.of(0));
+            int pc = state.getSuspendedProgramCounter();
+            int entry = 1 + (function.getBytecode().getLength() - pc) / Interpreter.CODE_BYTES_PER_COUNT;
+            YieldResult first = state.getLastYieldResult();
+            generator.set(JSPropertyKey.SYMBOL_ITERATOR,
+                    new JSNativeFunction(context, "values", 0, (ctx, self, args) -> {
+                        // Each step owes FOR_OF_NEXT, generator entry, YIELD and the consumer's back edge.
+                        vm.interruptCounter = steps * (entry + 3);
+                        ctx.getRuntime().requestInterrupt();
+                        return generator;
+                    }));
+            assertThatThrownBy(() -> sum.call(context, JSUndefined.INSTANCE, generator))
+                    .isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertThat(state.getSuspendedProgramCounter()).isEqualTo(pc);
+            assertThat(state.getLastYieldResult().value()).isEqualTo(JSNumber.of(steps));
+            assertThat(first.value()).isEqualTo(JSNumber.of(0));
+            assertThat(state.hasPendingResumeRecord()).isFalse();
+            assertThat(generator.step()).isEqualTo(JSNumber.of(steps + 1));
+            assertThat(generator.returnMethod(JSNumber.of(42)).get("value")).isEqualTo(JSNumber.of(42));
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testForOfThrowAfterNumericPrefix() {
+        assertStringWithJavet("""
+                (() => {
+                  function consume(it) {
+                    let s = 0;
+                    try { for (const x of it) s = s + x; }
+                    catch (e) { return s + ':' + e; }
+                  }
+                  function* gen(n) {
+                    for (let i = 0; i < n; i++) yield i;
+                    throw 'end';
+                  }
+                  const it = gen(1367);
+                  return [consume(gen(262144)), consume(it), it.next().done].join();
+                })()
+                """);
+    }
+
+    @Test
     public void testInterruptAtEntryAndYield() {
         JSBytecodeFunction function = (JSBytecodeFunction) context
                 .eval("(function* (n) { for (let i = 0; i < n; i++) yield i; })");

@@ -74,6 +74,14 @@ public final class FunctionCaches {
         return new JSPropertyCache.Bindings(source, fields, locals);
     }
 
+    private YieldLoop.Plan decodeYieldLoop(int resume) {
+        YieldLoop.Plan plan = YieldLoop.Plan.decode(bytecode, resume);
+        if (plan != null) {
+            siteData()[resume - 1] = plan;
+        }
+        return plan;
+    }
+
     /** A failed numeric guard can be temporary. Avoid trying the same plan at every poll in a non-numeric loop. */
     void deferLoop(int jump) {
         if (siteData[jump] instanceof LoopFeedback feedback) {
@@ -277,6 +285,15 @@ public final class FunctionCaches {
         JSInternalValue marker = new JSInternalValue(returnAddress);
         sites[pc] = marker;
         return marker;
+    }
+
+    /** The YIELD instruction owns the decoded back edge. Its continuation can be a separate cache site. */
+    YieldLoop.Plan getYieldLoop(int resume) {
+        Object[] sites = siteData;
+        if (sites != null && resume > 0 && resume <= sites.length && sites[resume - 1] instanceof YieldLoop.Plan plan) {
+            return plan;
+        }
+        return decodeYieldLoop(resume);
     }
 
     /**

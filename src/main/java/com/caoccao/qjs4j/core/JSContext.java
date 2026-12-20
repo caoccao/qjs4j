@@ -1379,6 +1379,11 @@ public final class JSContext implements AutoCloseable {
         return globalLexicalScope.hasLexicalBinding(name);
     }
 
+    /** Whether the receiver inherits this realm's original RegExp.prototype.exec as a data property. */
+    public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
+        return realmIntrinsics.hasIntrinsicRegExpExec(regexp);
+    }
+
     /**
      * Whether any module body failed, rather than the graph failing to link.
      * <p>

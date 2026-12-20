@@ -34,6 +34,8 @@ final class NumericLoopDecoder {
     private static final int MAX_LOCALS = 256;
     /** A local store and a local increment or decrement, just before the jump. */
     private static final int TRAILER_SIZE = OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_U8;
+    /** PUT_ARRAY_EL, DROP and a local increment or decrement. */
+    private static final int WRITE_TRAILER_SIZE = 2 + OpcodeCodes.SIZE_U8;
     private int accumulatorCapture = -1;
     private NumericLoop.Call call;
     private final Bytecode code;
@@ -175,26 +177,33 @@ final class NumericLoopDecoder {
         return decodeArithmetic(allowCall) && sp == 1 && requireNumber(stack[0]) && (targets.isEmpty() || read != null);
     }
 
-    private NumericLoop decodeCounted() {
-        int counter = code.readU8(end + OpcodeCodes.SIZE_U16 + 1);
+    private NumericLoop decodeCounted(int jump) {
+        int counter = code.readU8(jump - 1);
         int limit = code.readU16(pc + OpcodeCodes.SIZE_U16 + 1);
         int comparison = code.readOpcode(pc + 2 * OpcodeCodes.SIZE_U16);
-        int destination = code.readU16(end + 1);
-        int step = code.readOpcode(end + OpcodeCodes.SIZE_U16);
+        int step = code.readOpcode(jump - OpcodeCodes.SIZE_U8);
         if (code.readOpcode(pc) != OpcodeCodes.GET_LOC || code.readU16(pc + 1) != counter
                 || code.readOpcode(pc + OpcodeCodes.SIZE_U16) != OpcodeCodes.GET_LOC
                 || (comparison != OpcodeCodes.LT && comparison != OpcodeCodes.LTE && comparison != OpcodeCodes.GT
                         && comparison != OpcodeCodes.GTE)
                 || code.readOpcode(pc + 2 * OpcodeCodes.SIZE_U16 + 1) != OpcodeCodes.IF_FALSE
-                || (code.readOpcode(end) != OpcodeCodes.PUT_LOC_CHECK && code.readOpcode(end) != OpcodeCodes.PUT_LOC)
                 || (step != OpcodeCodes.INC_LOC && step != OpcodeCodes.DEC_LOC) || counter >= next || limit >= next
-                || destination >= next || counter == limit || counter == destination || limit == destination) {
+                || counter == limit) {
             return null;
         }
         inputs.set(counter);
         inputs.set(limit);
-        inputs.set(destination);
         pc += HEADER_SIZE;
+        int increment = step == OpcodeCodes.INC_LOC ? 1 : -1;
+        if (jump - end == WRITE_TRAILER_SIZE) {
+            return decodeWrite(counter, limit, comparison, increment);
+        }
+        int destination = code.readU16(end + 1);
+        if ((code.readOpcode(end) != OpcodeCodes.PUT_LOC_CHECK && code.readOpcode(end) != OpcodeCodes.PUT_LOC)
+                || destination >= next || counter == destination || limit == destination) {
+            return null;
+        }
+        inputs.set(destination);
         while (pc + OpcodeCodes.SIZE_U16 <= end && code.readOpcode(pc) == OpcodeCodes.SET_LOC_UNINITIALIZED) {
             int local = code.readU16(pc + 1);
             if (local >= next || targets.get(local) || inputs.get(local)) {
@@ -206,7 +215,6 @@ final class NumericLoopDecoder {
         if (!decodeBody(true)) {
             return null;
         }
-        int increment = step == OpcodeCodes.INC_LOC ? 1 : -1;
         NumericLoop.Result result = decodeResult();
         int[] locals = inputs.stream().toArray();
         double[] registers = Arrays.copyOf(initial, next);
@@ -326,6 +334,18 @@ final class NumericLoopDecoder {
         return new NumericLoop.Result(stack[0], false);
     }
 
+    /** Stack: array index value -> empty. Only the final store may have an effect. */
+    private NumericLoop decodeWrite(int counter, int limit, int comparison, int increment) {
+        if (!decodeArithmetic(false) || read != null || stringRead != null || sp != 3
+                || stack[0] >= code.getLocalCount() || !requireNumber(stack[1]) || !requireNumber(stack[2])) {
+            return null;
+        }
+        // A successful dense PUT_ARRAY_EL consumes the following DROP in the same handler.
+        return new NumericLoop.IndexedWrite(counter, limit, comparison, increment, stack[0], stack[1], stack[2], space,
+                handlerCost + 1, inputs.stream().toArray(), Arrays.copyOf(initial, next),
+                operations.toArray(NumericLoop.Binary[]::new));
+    }
+
     /**
      * Negative operands name captures, which can only supply a receiver or callee. A fresh binding is readable after
      * its initializer. All other local inputs need a number guard on entry.
@@ -348,7 +368,11 @@ final class NumericLoopDecoder {
         if (code.readOpcode(header) == Opcode.FOR_OF_NEXT.getCode()) {
             return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U16).decodeForOf();
         }
-        return new NumericLoopDecoder(code, header, jump, TRAILER_SIZE).decodeCounted();
+        int store = jump - WRITE_TRAILER_SIZE;
+        boolean write = code.readOpcode(store) == Opcode.PUT_ARRAY_EL.getCode()
+                && code.readOpcode(store + 1) == OpcodeCodes.DROP;
+        return new NumericLoopDecoder(code, header, jump, write ? WRITE_TRAILER_SIZE : TRAILER_SIZE)
+                .decodeCounted(jump);
     }
 
     /** Decode one numeric expression followed by a capture store and RETURN_UNDEF. */
