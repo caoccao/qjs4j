@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
+import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -121,6 +122,13 @@ abstract sealed class NumericLoop {
                 : null;
     }
 
+    private static boolean matches(StackFrame frame, JSObject receiver, int atom, JSNativeCallback callback) {
+        JSPropertyCache field = frame.caches.findFieldReadCache(atom);
+        JSContext context = frame.virtualMachine.context;
+        return field != null && field.get(context, receiver) instanceof JSNativeFunction function
+                && function.canCallDirect(context, callback);
+    }
+
     /** A negative operand names a capture. Resolve it in this closure, never in the shared template. */
     private static JSValue receiver(StackFrame frame, int source) {
         if (source >= 0) {
@@ -139,10 +147,10 @@ abstract sealed class NumericLoop {
         private final Guard guard;
         private final int increment;
         private final int limit;
-        private final Push push;
+        private final UnaryMethod push;
 
         Append(int counter, int limit, int comparison, int increment, int stackSpace, int[] inputs, double[] initial,
-                Binary[] operations, Push push, Guard guard) {
+                Binary[] operations, UnaryMethod push, Guard guard) {
             super(counter, new Result(push.input, false), stackSpace, push.callCost, inputs, initial, operations);
             this.comparison = comparison;
             this.guard = guard;
@@ -1344,13 +1352,6 @@ abstract sealed class NumericLoop {
                 throw e;
             }
         }
-
-        private static boolean matches(StackFrame frame, JSMap map, int atom, JSNativeCallback callback) {
-            JSPropertyCache field = frame.caches.findFieldReadCache(atom);
-            JSContext context = frame.virtualMachine.context;
-            return field != null && field.get(context, map) instanceof JSNativeFunction function
-                    && function.canCallDirect(context, callback);
-        }
     }
 
     record MapWrite(int source, int atom, int key, int value, int callCost) {
@@ -1378,17 +1379,6 @@ abstract sealed class NumericLoop {
     record MethodRead(int position, int source, int atom, int index, int output, int callCost) {
     }
 
-    record Push(int position, int source, int atom, int input, int callCost) {
-        private void checkEntry(VirtualMachine vm) {
-            try {
-                vm.checkExecutionInterrupt();
-            } catch (JSTerminationException e) {
-                vm.interruptCounter -= callCost;
-                throw e;
-            }
-        }
-    }
-
     /**
      * Forward a numeric push to the matching pop. Both lookups must be cached data properties, which exclude indices
      * and length. Only numeric expressions run between the calls, so the temporary element is observable only if the
@@ -1401,10 +1391,10 @@ abstract sealed class NumericLoop {
         private final int limit;
         private final int popAtom;
         private final int popCost;
-        private final Push push;
+        private final UnaryMethod push;
 
         PushPop(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
-                int handlerCost, int[] inputs, double[] initial, Binary[] operations, Push push, int popAtom,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, UnaryMethod push, int popAtom,
                 int popCost) {
             super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
             this.counter = counter;
@@ -1493,6 +1483,72 @@ abstract sealed class NumericLoop {
         double value(double[] registers) {
             double number = registers[register];
             return truncate ? Interpreter.int32(number) : number;
+        }
+    }
+
+    /**
+     * A numeric Set.add followed by a Set.has guarding a local store. Neither intrinsic runs script, so the two cached
+     * methods stay valid across table growth. Probe the live table after each write, including duplicates.
+     */
+    static final class SetUpdate extends NumericLoop {
+        private final UnaryMethod add;
+        private final int comparison;
+        private final int counter;
+        private final UnaryMethod has;
+        private final int increment;
+        private final int limit;
+        private final boolean present;
+
+        SetUpdate(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, UnaryMethod add, UnaryMethod has,
+                boolean present) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.add = add;
+            this.has = has;
+            this.present = present;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (!(receiver(frame, add.source) instanceof JSSet set) || !matches(frame, set, add.atom, SetPrototype.ADD)
+                    || !matches(frame, set, has.atom, SetPrototype.HAS)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    evaluate(registers, 0, has.position);
+                    add.checkEntry(vm);
+                    set.setAdd(JSNumber.of(registers[add.input]));
+                    has.checkEntry(vm);
+                    if (set.setHas(JSNumber.of(registers[has.input])) == present) {
+                        registers[destination] = evaluateResult(registers, has.position);
+                    }
+                    registers[counter] += increment;
+                    count++;
+                }
+            } finally {
+                // A stop at has observes this iteration's addition but only earlier local stores.
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    frame.locals[counter] = JSNumber.of(registers[counter]);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
         }
     }
 
@@ -1668,6 +1724,17 @@ abstract sealed class NumericLoop {
             return receiver != null && field.get(context, receiver) instanceof JSNativeFunction function
                     ? function.getUnaryNumberOperation(context)
                     : null;
+        }
+    }
+
+    record UnaryMethod(int position, int source, int atom, int input, int callCost) {
+        private void checkEntry(VirtualMachine vm) {
+            try {
+                vm.checkExecutionInterrupt();
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= callCost;
+                throw e;
+            }
         }
     }
 }

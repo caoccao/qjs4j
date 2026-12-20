@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.JSMap;
 import com.caoccao.qjs4j.core.JSNull;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSSet;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -48,6 +49,7 @@ final class NumericLoopDecoder {
     private int accumulatorCapture = -1;
     private NumericLoop.Call call;
     private final Bytecode code;
+    private NumericLoop.UnaryMethod discarded;
     private final int end;
     private NumericLoop.Forward forward;
     private NumericLoop.Guard guard;
@@ -64,8 +66,8 @@ final class NumericLoopDecoder {
     private int pc;
     private int popAtom = -1;
     private int popCost;
-    private NumericLoop.Push push;
     private NumericLoop.IndexedRead read;
+    private NumericLoop.UnaryMethod setTest;
     private int sp;
     private int space = 2;
     private final int[] stack;
@@ -168,7 +170,7 @@ final class NumericLoopDecoder {
                     // A global data property followed by a method load. Protect both stack slots while decoding
                     // the argument, which may contain further unary calls.
                     if (!allowCall || (argumentBase != 0 && pending == null) || call != null || read != null
-                            || push != null || methodRead != null || !targets.isEmpty()
+                            || discarded != null || methodRead != null || !targets.isEmpty()
                             || pc + OpcodeCodes.SIZE_I32 >= end || code.readOpcode(pc) != OpcodeCodes.GET_FIELD2
                             || code.readOpcode(pc + OpcodeCodes.SIZE_I32) != OpcodeCodes.SWAP) {
                         return false;
@@ -189,7 +191,7 @@ final class NumericLoopDecoder {
                 case UNDEFINED -> {
                     // Stack: function -> function undefined. Protect both slots while decoding the arguments.
                     if (!allowCall || unaryCalls != null || sp == 0 || argumentBase != 0 || call != null || read != null
-                            || push != null || methodRead != null || !targets.isEmpty()
+                            || discarded != null || methodRead != null || !targets.isEmpty()
                             || stack[sp - 1] >= code.getLocalCount()) {
                         return false;
                     }
@@ -213,17 +215,28 @@ final class NumericLoopDecoder {
                     if (methodAtom < 0 || methodAtom >= code.getAtoms().length) {
                         return false;
                     }
-                    if (push != null) {
+                    if (discarded != null) {
+                        if (popAtom >= 0 || setTest != null || stack[sp - 1] != discarded.source()
+                                || pc + OpcodeCodes.SIZE_U16 > end) {
+                            return false;
+                        }
+                        if (code.readOpcode(pc) != OpcodeCodes.CALL_METHOD) {
+                            // A Set test consumes the whole stack. Protect both slots while decoding its key.
+                            if (sp != 1) {
+                                return false;
+                            }
+                            argumentBase = ++sp;
+                            break;
+                        }
                         // Stack: array -> method array -> popped number. Forward the pushed register.
-                        if (popAtom >= 0 || stack[sp - 1] != push.source() || pc + OpcodeCodes.SIZE_U16 > end
-                                || code.readOpcode(pc) != OpcodeCodes.CALL_METHOD || code.readU16(pc + 1) != 0) {
+                        if (code.readU16(pc + 1) != 0) {
                             return false;
                         }
                         pc += OpcodeCodes.SIZE_U16;
                         space = Math.max(space, sp + 1);
                         popAtom = methodAtom;
                         popCost = ++handlerCost;
-                        stack[sp - 1] = push.input();
+                        stack[sp - 1] = discarded.input();
                         // A forwarded zero is still needed to reconstruct an interrupted push.
                         literalZero = -1;
                         break;
@@ -262,7 +275,7 @@ final class NumericLoopDecoder {
                     if (argumentCount == 2) {
                         // Stack: method map key value -> map -> empty. Only a discarded leading write is eligible.
                         if (!allowCall || append || methodAtom < 0 || pending != null || argumentBase != 2 || sp != 4
-                                || mapWrite != null || read != null || pc >= end
+                                || mapWrite != null || discarded != null || read != null || pc >= end
                                 || code.readOpcode(pc++) != OpcodeCodes.DROP || !requireNumber(stack[2])
                                 || !requireNumber(stack[3])) {
                             return false;
@@ -273,7 +286,7 @@ final class NumericLoopDecoder {
                         methodAtom = -1;
                         break;
                     }
-                    // Stack: method receiver argument -> number. The live property cache must confirm the intrinsic.
+                    // Stack: method receiver argument -> result. The live property cache must confirm the intrinsic.
                     if (argumentBase == 0 || (pending == null && methodAtom < 0) || sp != argumentBase + 1
                             || argumentCount != 1 || !requireNumber(stack[argumentBase])) {
                         return false;
@@ -285,11 +298,20 @@ final class NumericLoopDecoder {
                                 stack[argumentBase], next, handlerCost));
                         argumentBase = pending.base;
                         pending = pending.outer;
-                    } else if (allowCall && read == null && sp == 0 && pc < end
+                    } else if (discarded != null) {
+                        // Stack: method set key -> boolean -> empty. Only the local store can be conditional.
+                        if (!decodeCondition(stack[sp])) {
+                            return false;
+                        }
+                        setTest = new NumericLoop.UnaryMethod(operations.size(), stack[sp], methodAtom,
+                                stack[argumentBase], handlerCost);
+                        argumentBase = 0;
+                        break;
+                    } else if (allowCall && read == null && mapWrite == null && sp == 0 && pc < end
                             && code.readOpcode(pc) == OpcodeCodes.DROP) {
-                        // Stack: method array number -> length -> empty. A trailing push commits the write.
-                        push = new NumericLoop.Push(operations.size(), stack[sp], methodAtom, stack[argumentBase],
-                                handlerCost);
+                        // Stack: method receiver number -> result -> empty. Either an array push or a Set add.
+                        discarded = new NumericLoop.UnaryMethod(operations.size(), stack[sp], methodAtom,
+                                stack[argumentBase], handlerCost);
                         pc++;
                         if (append) {
                             return pc == end;
@@ -310,7 +332,7 @@ final class NumericLoopDecoder {
                             || code.readOpcode(pc) != OpcodeCodes.CALL_METHOD)) {
                         return false;
                     }
-                    if (unaryCalls != null || call != null || methodRead != null || push != null
+                    if (unaryCalls != null || call != null || methodRead != null || discarded != null
                             || !decodeRead(allowCall)) {
                         return false;
                     }
@@ -321,7 +343,7 @@ final class NumericLoopDecoder {
             }
             space = Math.max(space, sp);
         }
-        return argumentBase == 0 && (push == null || popAtom >= 0);
+        return argumentBase == 0 && (discarded == null || popAtom >= 0 || setTest != null);
     }
 
     private boolean decodeBody(boolean allowCall) {
@@ -338,6 +360,25 @@ final class NumericLoopDecoder {
                 count == 2 ? stack[first + 1] : -1, next);
         sp = base;
         stack[sp++] = next++;
+        return true;
+    }
+
+    /** The branch must skip exactly the expression and its store, leaving the loop step unconditional. */
+    private boolean decodeCondition(int source) {
+        if (pc + OpcodeCodes.SIZE_I32 >= end) {
+            return false;
+        }
+        boolean negate = code.readOpcode(pc) == OpcodeCodes.LNOT;
+        if (negate) {
+            pc++;
+        }
+        int branch = code.readOpcode(pc);
+        if ((branch != OpcodeCodes.IF_FALSE && branch != OpcodeCodes.IF_TRUE)
+                || code.readI32(pc + 1) != end + OpcodeCodes.SIZE_U16 - (pc + OpcodeCodes.SIZE_I32)) {
+            return false;
+        }
+        pc += OpcodeCodes.SIZE_I32;
+        membership = new NumericLoop.Membership(source, (branch == OpcodeCodes.IF_FALSE) != negate);
         return true;
     }
 
@@ -360,11 +401,12 @@ final class NumericLoopDecoder {
         pc += HEADER_SIZE;
         int increment = step == OpcodeCodes.INC_LOC ? 1 : -1;
         if (jump - end == OpcodeCodes.SIZE_U8) {
-            if (!decodeArithmetic(true, true) || push == null || !sawReceiver(caches, push.atom(), JSArray.class)) {
+            if (!decodeArithmetic(true, true) || discarded == null
+                    || !sawReceiver(caches, discarded.atom(), JSArray.class)) {
                 return null;
             }
             return new NumericLoop.Append(counter, limit, comparison, increment, space, inputs.stream().toArray(),
-                    Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new), push, guard);
+                    Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new), discarded, guard);
         }
         if (jump - end == WRITE_TRAILER_SIZE) {
             return decodeWrite(counter, limit, comparison, increment);
@@ -397,16 +439,24 @@ final class NumericLoopDecoder {
         int[] locals = inputs.stream().toArray();
         double[] registers = Arrays.copyOf(initial, next);
         NumericLoop.Binary[] body = operations.toArray(NumericLoop.Binary[]::new);
+        if (setTest != null) {
+            if (!sawReceiver(caches, discarded.atom(), JSSet.class)
+                    || !sawReceiver(caches, setTest.atom(), JSSet.class)) {
+                return null;
+            }
+            return new NumericLoop.SetUpdate(counter, limit, comparison, increment, destination, result, space,
+                    handlerCost, locals, registers, body, discarded, setTest, membership.present());
+        }
         if (membership != null) {
             return new NumericLoop.ConditionalStore(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, read, membership);
         }
-        if (push != null) {
-            if (!sawReceiver(caches, push.atom(), JSArray.class) || !sawReceiver(caches, popAtom, JSArray.class)) {
+        if (discarded != null) {
+            if (!sawReceiver(caches, discarded.atom(), JSArray.class) || !sawReceiver(caches, popAtom, JSArray.class)) {
                 return null;
             }
             return new NumericLoop.PushPop(counter, limit, comparison, increment, destination, result, space,
-                    handlerCost, locals, registers, body, push, popAtom, popCost);
+                    handlerCost, locals, registers, body, discarded, popAtom, popCost);
         }
         if (call != null) {
             if (forward != null) {
@@ -509,24 +559,12 @@ final class NumericLoopDecoder {
     /** Stack: indexed key, object -> empty. Only the numeric expression and its local store may be skipped. */
     private boolean decodeMembership() {
         if (membership != null || sp != 2 || read == null || read.atom() >= 0 || indexedMethod >= 0
-                || !targets.isEmpty() || stack[0] != read.output() || stack[1] >= code.getLocalCount()
-                || pc + OpcodeCodes.SIZE_I32 >= end) {
+                || !targets.isEmpty() || stack[0] != read.output() || stack[1] >= code.getLocalCount()) {
             return false;
         }
-        boolean negate = code.readOpcode(pc) == OpcodeCodes.LNOT;
-        if (negate) {
-            pc++;
-        }
-        int branch = code.readOpcode(pc);
-        if ((branch != OpcodeCodes.IF_FALSE && branch != OpcodeCodes.IF_TRUE)
-                || code.readI32(pc + 1) != end + OpcodeCodes.SIZE_U16 - (pc + OpcodeCodes.SIZE_I32)) {
-            return false;
-        }
-        pc += OpcodeCodes.SIZE_I32;
-        membership = new NumericLoop.Membership(stack[1], (branch == OpcodeCodes.IF_FALSE) != negate);
         handlerCost++; // IN
         sp = 0;
-        return true;
+        return decodeCondition(stack[1]);
     }
 
     private boolean decodeRead(boolean allowCall) {
