@@ -123,7 +123,7 @@ abstract sealed class NumericLoop {
         }
     }
 
-    /** A direct call with an undefined receiver. A negative second operand means only one argument was supplied. */
+    /** Target and numeric operands of a direct or forwarded call. A negative second operand denotes one argument. */
     record Call(int position, int base, int source, int first, int second, int output) {
     }
 
@@ -236,8 +236,8 @@ abstract sealed class NumericLoop {
      * Resolve the live callee on every batch. Between polls the caller and callee only compute numbers, so neither can
      * rebind the function or observe intermediate call frames. Leave a due interrupt to the exact call site.
      */
-    static final class DirectCall extends NumericLoop {
-        private final Call call;
+    static sealed class DirectCall extends NumericLoop {
+        final Call call;
         private final int comparison;
         private final int counter;
         private final int increment;
@@ -257,22 +257,14 @@ abstract sealed class NumericLoop {
         @Override
         int executeBatch(StackFrame frame, int sp) {
             VirtualMachine vm = frame.virtualMachine;
-            if (!(receiver(frame, call.source) instanceof JSBytecodeFunction function)
-                    || !function.isDirectlyCallable(vm.context)) {
+            if (!(receiver(frame, call.source) instanceof JSBytecodeFunction function)) {
                 return -1;
             }
-            NumericCallback.Plan callee = function.getTemplate().caches.getNumericCallback();
-            if (callee == null || callee.comparison() >= 0 || callee.parameters() == 2 && call.second < 0
-                    || !NumericCallback.canCall(vm.context, function, callee.parameters())
-                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth() || vm.context.hasPendingException()) {
+            Counted loop = link(frame, function);
+            if (loop == null) {
                 return -1;
             }
-            Link current = link;
-            if (current == null || current.callee != callee) {
-                current = new Link(callee, inline(callee));
-                link = current;
-            }
-            int count = current.loop.execute(frame, sp);
+            int count = loop.execute(frame, sp);
             if (count > 0) {
                 vm.lastConstructorThisArg = function.getCallReceiver(vm.context, JSUndefined.INSTANCE);
             }
@@ -306,6 +298,27 @@ abstract sealed class NumericLoop {
             int space = Math.max(stackSpace, call.base + callee.stackSpace());
             return new Counted(counter, limit, comparison, increment, destination, output, space,
                     handlerCost + callee.charge(), inputs, constants, body, null);
+        }
+
+        final Counted link(StackFrame frame, JSBytecodeFunction function) {
+            VirtualMachine vm = frame.virtualMachine;
+            // Avoid touching another realm's caches. canCall checks callability once we know the parameter count.
+            JSContext home = function.getHomeContext();
+            if (home != null && home != vm.context) {
+                return null;
+            }
+            NumericCallback.Plan callee = function.getTemplate().caches.getNumericCallback();
+            if (callee == null || callee.comparison() >= 0 || callee.parameters() == 2 && call.second < 0
+                    || !NumericCallback.canCall(vm.context, function, callee.parameters())
+                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth() || vm.context.hasPendingException()) {
+                return null;
+            }
+            Link current = link;
+            if (current == null || current.callee != callee) {
+                current = new Link(callee, inline(callee));
+                link = current;
+            }
+            return current.loop;
         }
 
         private int slot(NumericCallback.Plan callee, int register) {
@@ -392,6 +405,95 @@ abstract sealed class NumericLoop {
             frame.locals[element] = number;
             frame.locals[destination] = JSNumber.of(registers[destination]);
             frame.virtualMachine.interruptCounter -= count * handlerCost;
+            return count;
+        }
+    }
+
+    /** A forwarded receiver is either a literal or a global data read. Never retain the current global value. */
+    record Forward(int atom, JSValue literal, int global, int callCost) {
+        private JSValue resolveThis(StackFrame frame) {
+            if (literal != null) {
+                return literal;
+            }
+            if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
+                return null;
+            }
+            JSValue value = frame.caches.getGlobalVariableCache(global).get(frame.virtualMachine.context);
+            return value == JSNull.INSTANCE || value == JSUndefined.INSTANCE ? value : null;
+        }
+    }
+
+    /**
+     * Function.prototype.call forwards a nullish receiver and numeric arguments. The property cache must still resolve
+     * to this realm's intrinsic on each batch. Only the arithmetic is shared with a direct call because the native
+     * entry checks for interruption on every iteration.
+     */
+    static final class ForwardedCall extends DirectCall {
+        private final Forward forward;
+
+        ForwardedCall(int counter, int limit, int comparison, int increment, int destination, Result result,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, Call call,
+                Forward forward) {
+            super(counter, limit, comparison, increment, destination, result, stackSpace, handlerCost, inputs, initial,
+                    operations, call);
+            this.forward = forward;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            VirtualMachine vm = frame.virtualMachine;
+            JSPropertyCache field = frame.caches.findFieldReadCache(forward.atom);
+            if (field == null || !(receiver(frame, call.source) instanceof JSBytecodeFunction target)
+                    || !vm.context.isFunctionCallIntrinsic(field.get(vm.context, target))) {
+                return -1;
+            }
+            JSValue thisArg = forward.resolveThis(frame);
+            if (thisArg == null) {
+                return -1;
+            }
+            Counted loop = link(frame, target);
+            if (loop == null) {
+                return -1;
+            }
+            // The linked body includes the target's operand stack and activation charge.
+            if (frame.stack().length - sp < loop.stackSpace
+                    || vm.interruptCounter <= loop.handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                return 0;
+            }
+            double[] registers = loop.initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            return run(frame, target, thisArg, loop, registers);
+        }
+
+        private int run(StackFrame frame, JSBytecodeFunction target, JSValue thisArg, Counted loop,
+                double[] registers) {
+            VirtualMachine vm = frame.virtualMachine;
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(loop.comparison, registers[loop.counter], registers[loop.limit])) {
+                    vm.checkExecutionInterrupt();
+                    registers[destination] = loop.evaluateResult(registers, 0);
+                    registers[loop.counter] += loop.increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                // The handler was entered, but the target did not run for this iteration.
+                vm.interruptCounter -= forward.callCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    frame.locals[loop.counter] = JSNumber.of(registers[loop.counter]);
+                    vm.lastConstructorThisArg = target.getCallReceiver(vm.context, thisArg);
+                    vm.interruptCounter -= count * loop.handlerCost;
+                }
+            }
             return count;
         }
     }

@@ -16,7 +16,10 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.JSNull;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSUndefined;
+import com.caoccao.qjs4j.core.JSValue;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -40,6 +43,7 @@ final class NumericLoopDecoder {
     private NumericLoop.Call call;
     private final Bytecode code;
     private final int end;
+    private NumericLoop.Forward forward;
     private int handlerCost;
     private int indexedMethod = -1;
     private final double[] initial;
@@ -69,6 +73,8 @@ final class NumericLoopDecoder {
         int argumentBase = 0;
         PendingMethod pending = null;
         int methodAtom = -1;
+        JSValue literal = null;
+        int receiverGlobal = -1;
         while (pc < end) {
             Opcode op = Opcode.decode(code.getInstructions()[pc]);
             int operand = pc + 1;
@@ -146,20 +152,14 @@ final class NumericLoopDecoder {
                     argumentBase = ++sp;
                 }
                 case CALL -> {
-                    int count = code.readU16(operand);
-                    if (argumentBase == 0 || pending != null || methodAtom >= 0 || count < 1 || count > 2
-                            || sp != argumentBase + count || !requireNumber(stack[argumentBase])
-                            || count == 2 && !requireNumber(stack[argumentBase + 1])) {
+                    if (argumentBase == 0 || pending != null || methodAtom >= 0
+                            || !decodeCall(argumentBase - 2, argumentBase, code.readU16(operand))) {
                         return false;
                     }
-                    sp = argumentBase - 2;
-                    call = new NumericLoop.Call(operations.size(), sp, stack[sp], stack[argumentBase],
-                            count == 2 ? stack[argumentBase + 1] : -1, next);
-                    stack[sp++] = next++;
                     argumentBase = 0;
                 }
                 case GET_FIELD2 -> {
-                    // Stack: receiver -> method receiver. Keep the two slots out of the index expression.
+                    // Stack: receiver -> method receiver. Protect the operands while decoding the arguments.
                     if (unaryCalls != null || sp == 0 || argumentBase != 0 || call != null || read != null
                             || stringRead != null || !targets.isEmpty() || stack[sp - 1] >= code.getLocalCount()
                             || pc >= end || code.readOpcode(pc++) != OpcodeCodes.SWAP) {
@@ -169,9 +169,36 @@ final class NumericLoopDecoder {
                     if (methodAtom < 0 || methodAtom >= code.getAtoms().length) {
                         return false;
                     }
-                    argumentBase = ++sp;
+                    sp++;
+                    if (allowCall && pc < end) {
+                        // A source-level undefined may be a name lookup. Only a live data cache can answer it.
+                        int receiver = code.readOpcode(pc);
+                        if (receiver == OpcodeCodes.NULL || receiver == OpcodeCodes.UNDEFINED) {
+                            literal = receiver == OpcodeCodes.NULL ? JSNull.INSTANCE : JSUndefined.INSTANCE;
+                            pc++;
+                            sp++;
+                        } else if (receiver == OpcodeCodes.GET_VAR && pc + OpcodeCodes.SIZE_I32 <= end) {
+                            receiverGlobal = code.readI32(pc + 1);
+                            if (receiverGlobal < 0 || receiverGlobal >= code.getAtoms().length) {
+                                return false;
+                            }
+                            pc += OpcodeCodes.SIZE_I32;
+                            sp++;
+                        }
+                    }
+                    argumentBase = sp;
                 }
                 case CALL_METHOD -> {
+                    if (literal != null || receiverGlobal >= 0) {
+                        // Stack: method target thisArg arg [arg] -> number. The target receives only the trailing args.
+                        if (argumentBase == 0
+                                || !decodeCall(argumentBase - 3, argumentBase, code.readU16(operand) - 1)) {
+                            return false;
+                        }
+                        forward = new NumericLoop.Forward(methodAtom, literal, receiverGlobal, ++handlerCost);
+                        argumentBase = 0;
+                        break;
+                    }
                     // Stack: method receiver argument -> number. The live property cache must confirm the intrinsic.
                     if (argumentBase == 0 || (pending == null && methodAtom < 0) || sp != argumentBase + 1
                             || code.readU16(operand) != 1 || !requireNumber(stack[argumentBase])) {
@@ -208,6 +235,18 @@ final class NumericLoopDecoder {
 
     private boolean decodeBody(boolean allowCall) {
         return decodeArithmetic(allowCall) && sp == 1 && requireNumber(stack[0]) && (targets.isEmpty() || read != null);
+    }
+
+    private boolean decodeCall(int base, int first, int count) {
+        if (count < 1 || count > 2 || sp != first + count || !requireNumber(stack[first])
+                || count == 2 && !requireNumber(stack[first + 1])) {
+            return false;
+        }
+        call = new NumericLoop.Call(operations.size(), base, stack[base], stack[first],
+                count == 2 ? stack[first + 1] : -1, next);
+        sp = base;
+        stack[sp++] = next++;
+        return true;
     }
 
     private NumericLoop decodeCounted(int jump) {
@@ -253,6 +292,10 @@ final class NumericLoopDecoder {
         double[] registers = Arrays.copyOf(initial, next);
         NumericLoop.Binary[] body = operations.toArray(NumericLoop.Binary[]::new);
         if (call != null) {
+            if (forward != null) {
+                return new NumericLoop.ForwardedCall(counter, limit, comparison, increment, destination, result, space,
+                        handlerCost, locals, registers, body, call, forward);
+            }
             return new NumericLoop.DirectCall(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, call);
         }

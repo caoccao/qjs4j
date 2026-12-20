@@ -407,6 +407,155 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testForwardedCallBatchGuards() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((f, n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = f.forward(null, s, i) | 0;
+                  return s;
+                })
+                """);
+        JSBytecodeFunction add = (JSBytecodeFunction) context.eval("'use strict'; (function (a, b) { return a + b; })");
+        JSValue intrinsic = add.get("call");
+        add.set("forward", intrinsic);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, add, JSNumber.of(262144)), -131072);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.ForwardedCall.class);
+        assertThat(plan.stackSpace).isEqualTo(5);
+        assertThat(plan.handlerCost).isOne();
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        int cost = interval * (2 + add.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT);
+        JSValue[] args = {add, JSNumber.of(1024)};
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        frame.locals[3] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = cost;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 4)).isZero();
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.interruptCounter).isEqualTo(cost);
+            assertNumberValue(frame.locals[2], 0);
+            assertNumberValue(frame.locals[3], 0);
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 5)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isOne();
+            assertThat(vm.lastConstructorThisArg).isSameAs(JSNull.INSTANCE);
+            assertNumberValue(frame.locals[2], interval * (interval - 1) / 2);
+            assertNumberValue(frame.locals[3], interval);
+
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                add.set("forward", foreign.eval("Function.prototype.call"));
+                vm.interruptCounter = 10000;
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+                add.set("forward", intrinsic);
+                add.setClassConstructor(true);
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+                assertThat(vm.interruptCounter).isEqualTo(10000);
+                assertNumberValue(frame.locals[3], interval);
+            }
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testForwardedCallLookupAndFallback() {
+        assertStringWithJavet("""
+                function run(f, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = f.call(null, s, i) | 0;
+                  return s;
+                }
+                const add = (a, b) => a + b;
+                const log = [run(add, 262144), run((a, b) => a - b, 4097)];
+                add.call = (receiver, a, b) => a + 1;
+                log.push(run(add, 4097));
+                add.call = Function.prototype.call;
+                log.push(run(add, 4097));
+                let gets = 0;
+                Object.defineProperty(add, 'call', {get() {
+                  gets++;
+                  return gets % 2 ? Function.prototype.call : (receiver, a, b) => a - b;
+                }});
+                log.push(run(add, 4097), gets);
+                let calls = 0;
+                const proxy = new Proxy(add, {apply(t, self, args) { calls++; return t(...args); }});
+                log.push(run(proxy, 4097), calls, gets);
+                log.push(run(function(a, b) { 'use strict'; return this === null ? a + 2 : 0; }, 4097));
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testForwardedCallReceiverLookup() {
+        assertStringWithJavet("""
+                function run(f, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = f.call(receiver, s, i) | 0;
+                  return s;
+                }
+                const add = (a, b) => a + b;
+                globalThis.receiver = undefined;
+                const log = [run(add, 262144)];
+                let gets = 0;
+                Object.defineProperty(globalThis, 'receiver', { configurable: true, get() {
+                  gets++;
+                  if (gets === 513) add.call = () => -1;
+                  return null;
+                }});
+                log.push(run(add, 4097), gets);
+                delete globalThis.receiver;
+                log.join()
+                """, """
+                function run(f, undefined, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = f.call(undefined, s, i) | 0;
+                  return s;
+                }
+                const read = function(a, b) { return a + this.offset; };
+                [run((a, b) => a + b, undefined, 4097), run(read, {offset: 3}, 4097)].join()
+                """);
+    }
+
+    @Test
+    public void testForwardedCallRegisterMapping() {
+        assertStringWithJavet("""
+                function make(f) {
+                  return n => {
+                    let s = 0;
+                    for (let i = 0; i < n; i++) s = s + f.call(null, (i + 1) * 2, i - 3) * 3;
+                    return s;
+                  };
+                }
+                const a = make((x, y) => x - y), b = make(x => x);
+                const c = make((x, y) => y);
+                [a(262144), b(4097), c(4097), a(4097)].join()
+                """, """
+                function run(f, x, n) {
+                  let s = 0;
+                  for (let i = n; i > 0; i--) s += f.call(undefined, x);
+                  return s;
+                }
+                const twice = x => x * 2;
+                let conversions = 0;
+                const obj = {valueOf() { conversions++; return 3; }};
+                [run(twice, 1.5, 262144), run(twice, obj, 4097), conversions,
+                 run((x, y) => x + y, 4, 4097), run(twice, -2, 4097)].join()
+                """);
+    }
+
+    @Test
     public void testIndexedMethodBatchGuards() {
         JSObject fixture = (JSObject) context.eval("""
                 (() => {
