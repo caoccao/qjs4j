@@ -750,6 +750,81 @@ abstract sealed class NumericLoop {
     }
 
     /**
+     * Assign a numeric expression to a named property of an array element. Resolve the array in this activation and
+     * check the live write cache for every receiver. Neither a dense read nor a cached store can invoke script.
+     */
+    static final class IndexedFieldWrite extends NumericLoop {
+        // Let C2 profile ordinary property writes before batching removes most of them from the interpreter.
+        // Count existing back-edge polls, never individual stores.
+        private static final int PROFILE_SAMPLES = 4096;
+        private final int atom;
+        private final int comparison;
+        private final int increment;
+        private final int limit;
+        private final JSNumber literal;
+        private int profileSamples;
+        private final IndexedRead read;
+
+        IndexedFieldWrite(int counter, int limit, int comparison, int increment, int value, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read, int atom,
+                JSNumber literal) {
+            super(counter, new Result(value, false), stackSpace, handlerCost, inputs, initial, operations);
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.read = read;
+            this.atom = atom;
+            this.literal = literal;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            JSArray array = read.array(frame);
+            JSPropertyCache field = frame.caches.findFieldWriteCache(atom);
+            if (array == null || field == null) {
+                return -1;
+            }
+            // Reuse a literal or an unchanged local's box across all receivers in this batch.
+            JSNumber invariant = literal;
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+                if (input == result.register && input != destination) {
+                    invariant = number;
+                }
+            }
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(comparison, registers[destination], registers[limit])) {
+                evaluate(registers, 0, operations.length);
+                JSObject object = read.object(array, registers);
+                if (object == null || !field.put(object,
+                        invariant != null ? invariant : JSNumber.of(registers[result.register]))) {
+                    if (count == 0) {
+                        return -1;
+                    }
+                    break;
+                }
+                registers[destination] += increment;
+                count++;
+            }
+            // Resume at the first uncommitted assignment, including when a later element needs a setter.
+            if (count != 0) {
+                frame.locals[destination] = JSNumber.of(registers[destination]);
+                frame.virtualMachine.interruptCounter -= count * handlerCost;
+            }
+            return count;
+        }
+    }
+
+    /**
      * An inherited method returning a numeric field or a binary expression over two fields of this. Once the first
      * receiver proves that the method is inherited, other plain objects with the same shape and prototype resolve the
      * same function until the next poll. The field value still comes from each receiver. Neither cache lookup runs

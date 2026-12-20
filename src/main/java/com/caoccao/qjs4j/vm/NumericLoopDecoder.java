@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSNull;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -31,6 +32,8 @@ import java.util.BitSet;
  * control flow and visible writes within the expression. A miss must never repeat a call or a getter.
  */
 final class NumericLoopDecoder {
+    /** PUT_FIELD name, DROP and a local increment or decrement. */
+    private static final int FIELD_WRITE_TRAILER_SIZE = OpcodeCodes.SIZE_I32 + 1 + OpcodeCodes.SIZE_U8;
     /** FOR_OF_NEXT 0, IF_TRUE, PUT_LOC element. */
     private static final int FOR_OF_HEADER_SIZE = OpcodeCodes.SIZE_U8 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
     /** GET_LOC counter, GET_LOC limit, comparison, IF_FALSE. */
@@ -322,6 +325,9 @@ final class NumericLoopDecoder {
         if (jump - end == WRITE_TRAILER_SIZE) {
             return decodeWrite(counter, limit, comparison, increment);
         }
+        if (jump - end == FIELD_WRITE_TRAILER_SIZE) {
+            return decodeFieldWrite(counter, limit, comparison, increment, caches);
+        }
         int destination = code.readU16(end + 1);
         if ((code.readOpcode(end) != OpcodeCodes.PUT_LOC_CHECK && code.readOpcode(end) != OpcodeCodes.PUT_LOC)
                 || destination >= next || counter == destination || limit == destination) {
@@ -379,6 +385,31 @@ final class NumericLoopDecoder {
             }
         }
         return loop;
+    }
+
+    /** Stack: value array index -> value object -> empty. Only the indexed receiver may be non-numeric. */
+    private NumericLoop decodeFieldWrite(int counter, int limit, int comparison, int increment, FunctionCaches caches) {
+        int start = pc;
+        int atom = code.readI32(end + 1);
+        JSPropertyCache field = caches.findFieldWriteCache(atom);
+        if (field == null || !field.hasReceiverType(JSObject.class) || !decodeArithmetic(false, false)
+                || stringRead != null || read == null || read.atom() >= 0 || sp != 2 || stack[1] != read.output()
+                || !requireNumber(stack[0])) {
+            return null;
+        }
+        // A leading literal is the entire value only if its original temporary survives as the first operand.
+        JSNumber literal = null;
+        if (stack[0] == code.getLocalCount()) {
+            if (code.readOpcode(start) == OpcodeCodes.PUSH_CONST) {
+                literal = (JSNumber) code.getConstants()[code.readI32(start + 1)];
+            } else if (code.readOpcode(start) == OpcodeCodes.PUSH_I32) {
+                literal = JSNumber.of(code.readI32(start + 1));
+            }
+        }
+        // GET_ARRAY_EL is charged by decodeRead. A cache hit for PUT_FIELD runs inline without a handler.
+        return new NumericLoop.IndexedFieldWrite(counter, limit, comparison, increment, stack[0], space, handlerCost,
+                inputs.stream().toArray(), Arrays.copyOf(initial, next),
+                operations.toArray(new NumericLoop.Binary[operations.size()]), read, atom, literal);
     }
 
     /**
@@ -539,6 +570,11 @@ final class NumericLoopDecoder {
             int call = drop - OpcodeCodes.SIZE_U16;
             if (code.readOpcode(call) == OpcodeCodes.CALL_METHOD && code.readU16(call + 1) == 1) {
                 return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U8).decodeCounted(jump, caches);
+            }
+            int field = drop - OpcodeCodes.SIZE_I32;
+            if (code.readOpcode(field) == OpcodeCodes.PUT_FIELD
+                    && code.readOpcode(field - 1) == OpcodeCodes.GET_ARRAY_EL) {
+                return new NumericLoopDecoder(code, header, jump, FIELD_WRITE_TRAILER_SIZE).decodeCounted(jump, caches);
             }
         }
         return new NumericLoopDecoder(code, header, jump, TRAILER_SIZE).decodeCounted(jump, caches);

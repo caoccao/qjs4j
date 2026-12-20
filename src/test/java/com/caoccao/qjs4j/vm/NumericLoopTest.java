@@ -828,6 +828,153 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testIndexedFieldWriteBatchAndInterrupt() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((a, n) => { for (let i = 0; i < n; i++) a[i].x = i; })
+                """);
+        warmFieldWrite(loop, JSNumber.of(0));
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        JSArray array = (JSArray) context.eval("Array.from({length: 1200}, () => ({x: -1}))");
+        JSValue[] args = {array, JSNumber.of(1200)};
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        int first = 3 * interval;
+        try {
+            // A dense read and a backward jump per write, including the decoded batches.
+            vm.interruptCounter = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT + 2 * first;
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))
+                    .isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertNumberValue(((JSObject) array.get(first - 1)).get("x"), first - 1);
+            assertNumberValue(((JSObject) array.get(first)).get("x"), -1);
+
+            NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+            assertThat(plan).isInstanceOf(NumericLoop.IndexedFieldWrite.class);
+            assertThat(plan.handlerCost).isOne();
+            assertThat(plan.stackSpace).isEqualTo(3);
+            StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+            frame.activate(vm, null, 0, 0, false);
+            frame.locals[2] = JSNumber.of(first);
+            int stop = first + 19;
+            assertThat(((JSObject) array.get(stop)).freeze()).isTrue();
+            vm.interruptCounter = interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 2)).isZero();
+            assertNumberValue(((JSObject) array.get(first)).get("x"), -1);
+            assertThat(plan.execute(frame, frame.stack().length - 3)).isEqualTo(19);
+            assertNumberValue(((JSObject) array.get(stop - 1)).get("x"), stop - 1);
+            assertNumberValue(((JSObject) array.get(stop)).get("x"), -1);
+            assertNumberValue(((JSObject) array.get(stop + 1)).get("x"), -1);
+            assertNumberValue(frame.locals[2], stop);
+            assertThat(vm.interruptCounter).isEqualTo(interval + 1 - 19);
+            vm.interruptCounter = interval + 1;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertThat(vm.interruptCounter).isEqualTo(interval + 1);
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testIndexedFieldWriteFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  const make = () => Array.from({length: 1200}, () => ({x: -1}));
+                  const a = make(), b = make(), log = [];
+                  let target = new Array(1024).fill({x: -1});
+                  function write(n) {
+                    for (let i = 0; i < n; ++i) target[i].x = 2 * i + 1;
+                  }
+                  for (let run = 0; run < 1100; ++run) write(1024);
+                  target = a;
+                  a[613] = {set x(v) {
+                    log.push(v, a[612].x, a[614].x);
+                    a[600].x = -2;
+                    target = b;
+                  }};
+                  // Put each miss in a different batch so each one leaves decoded execution.
+                  delete b[809];
+                  Object.setPrototypeOf(b, {get 809() {
+                    log.push(b[808].x, b[810].x);
+                    return b[0];
+                  }});
+                  b[1051] = new Proxy({}, {set(o, k, v) { log.push(k, v); return true; }});
+                  write(1200);
+                  return [...log, a[600].x, a[614].x, b[0].x, b[613].x, b[614].x, b[1199].x].join();
+                })()
+                """, """
+                (() => {
+                  function write(a, n) {
+                    'use strict';
+                    try { for (let i = 0; i < n; ++i) a[i].x = i; }
+                    catch (e) { return e.name; }
+                  }
+                  const warmup = new Array(1024).fill({x: -1});
+                  for (let run = 0; run < 1100; ++run) write(warmup, 1024);
+                  const a = Array.from({length: 1200}, () => ({x: -1}));
+                  Object.freeze(a[681]);
+                  return [write(a, 1200), a[680].x, a[681].x, a[682].x].join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testIndexedFieldWriteNumbersAndClosures() {
+        assertStringWithJavet("""
+                (() => {
+                  function make(a) {
+                    return (n, end, scale) => {
+                      for (let i = n; i >= end; --i) a[(i * 3) & 7].y = i * scale;
+                      return a.map(o => Object.is(o.y, -0) ? '-0' : String(o.y)).join();
+                    };
+                  }
+                  const a = Array.from({length: 8}, () => ({y: 0}));
+                  const b = a.map(() => ({x: 1, y: 2}));
+                  const f = make(a), g = make(b);
+                  return [f(1100000, 0, 1.5), g(1500, 0, -0), a[2].y, f(1300, 0, NaN), g(1500, 0, '3')].join('|');
+                })()
+                """);
+    }
+
+    @Test
+    public void testIndexedFieldWriteReusesInvariantNumbers() {
+        JSArray array = (JSArray) context.eval("Array.from({length: 1200}, () => ({x: 0}))");
+        JSNumber value = new JSNumber(1.5);
+        for (String expression : new String[]{"v", "1.5", "5000"}) {
+            JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                    ((a, n, v) => { for (let i = 0; i < n; ++i) a[i].x = %s; })
+                    """.formatted(expression));
+            warmFieldWrite(loop, value);
+            VirtualMachine vm = context.getVirtualMachine();
+            int saved = vm.interruptCounter;
+            try {
+                vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
+                loop.call(context, JSUndefined.INSTANCE, array, JSNumber.of(1200), value);
+            } finally {
+                vm.interruptCounter = saved;
+            }
+            Bytecode code = loop.getBytecode();
+            int jump = find(code, Opcode.GOTO);
+            int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+            assertThat(loop.getTemplate().getCaches().sampleLoop(header, jump))
+                    .isInstanceOf(NumericLoop.IndexedFieldWrite.class);
+            JSValue stored = ((JSObject) array.get(600)).get("x");
+            assertNumberValue(stored, expression.equals("5000") ? 5000 : 1.5);
+            assertThat(((JSObject) array.get(900)).get("x")).isSameAs(stored);
+            if (expression.equals("v")) {
+                assertThat(stored).isSameAs(value);
+            }
+        }
+    }
+
+    @Test
     public void testIndexedMethodBatchGuards() {
         JSObject fixture = (JSObject) context.eval("""
                 (() => {
@@ -1669,6 +1816,14 @@ public class NumericLoopTest extends BaseJavetTest {
                 }
                 [0, -0, -0.5, 1.25, Infinity, -Infinity, NaN].map(x => run(32768, x)).join('|')
                 """);
+    }
+
+    private void warmFieldWrite(JSBytecodeFunction loop, JSNumber value) {
+        // Four poll intervals per invocation, enough to finish the write profile on this site.
+        JSArray array = (JSArray) context.eval("new Array(1024).fill({x: 0})");
+        for (int run = 0; run < 1100; run++) {
+            loop.call(context, JSUndefined.INSTANCE, array, JSNumber.of(1024), value);
+        }
     }
 
     private static int find(Bytecode code, Opcode opcode) {
