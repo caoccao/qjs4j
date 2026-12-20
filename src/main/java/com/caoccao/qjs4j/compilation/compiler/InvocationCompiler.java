@@ -56,14 +56,24 @@ final class InvocationCompiler {
         BytecodeEmitter emitter = compilerContext.emitter;
         boolean hasSpread = callExpr.hasSpreadArgument();
         if (callExpr.getCallee() instanceof Identifier calleeId && JSKeyword.SUPER.equals(calleeId.getName())) {
-            if (hasSpread) {
-                compilerContext.emitTailCalls = false;
+            compilerContext.emitTailCalls = false;
+            // The array form holds new.target, parent, array, index and one argument. Keep the direct
+            // form (parent, arguments and count) within the same five-slot operand stack budget.
+            // Async arrows can suspend in an argument and resume without a frame new.target.
+            boolean useArray = hasSpread || callExpr.getArguments().size() > 3 || compilerContext.isInAsyncFunction;
+            if (useArray) {
+                emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_NEW_TARGET);
             }
-            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_NEW_TARGET);
+            // Resolve the parent before arguments can change the constructor's prototype.
             emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC);
             emitter.emitOpcode(Opcode.GET_SUPER);
-            ArrayExpressionCompiler.emitArray(compilerContext, callExpr.getArguments(), true);
-            emitter.emitIntOperand(Opcode.APPLY, 1);
+            emitArguments(compilerContext, callExpr, useArray);
+            if (useArray) {
+                emitter.emitIntOperand(Opcode.APPLY, 1);
+            } else {
+                // Stack: constructor args argc -> instance. INIT_CTOR gets new.target from the active frame.
+                emitter.emitIntOperand(Opcode.PUSH_I32, callExpr.getArguments().size());
+            }
             emitter.emitOpcode(Opcode.INIT_CTOR);
             emitPendingPostSuperInitialization(compilerContext);
             return;
@@ -114,8 +124,8 @@ final class InvocationCompiler {
         }
     }
 
-    private static void emitArguments(CompilerContext ctx, InvocationExpression invocation, boolean spread) {
-        if (spread) {
+    private static void emitArguments(CompilerContext ctx, InvocationExpression invocation, boolean useArray) {
+        if (useArray) {
             ArrayExpressionCompiler.emitArray(ctx, invocation.getArguments(), true);
         } else {
             for (Expression argument : invocation.getArguments()) {

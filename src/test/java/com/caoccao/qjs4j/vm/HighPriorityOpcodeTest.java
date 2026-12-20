@@ -61,6 +61,25 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
     }
 
     @Test
+    public void testInitCtorUsesTheResumedOperandStackBase() {
+        JSBytecodeFunction child = (JSBytecodeFunction) context.eval("(class extends Object {})");
+        VirtualMachine vm = context.getVirtualMachine();
+        StackFrame frame = new StackFrame(child, JSUndefined.INSTANCE, JSValue.NO_ARGS, 0, null, child, 4);
+        frame.activate(vm, null, frame.getStackBase(), frame.getStackBase(), false);
+
+        // A suspended activation can resume above a shallower caller. Its constructed receiver now
+        // lies below the original base and must still be consumed as the explicit super() result.
+        frame.activate(vm, null, 0, 0, false);
+        JSObject receiver = context.createJSObject();
+        frame.push(receiver);
+        assertThat(frame.sp).isLessThan(frame.getStackBase());
+        ClassOpcodes.handleInitCtor(Opcode.INIT_CTOR, frame);
+        assertThat(frame.getThisArg()).isSameAs(receiver);
+        assertThat(frame.sp).isEqualTo(1);
+        assertThat(frame.pop()).isSameAs(receiver);
+    }
+
+    @Test
     public void testIteratorCallAndClose() {
         AtomicInteger closeCount = new AtomicInteger(0);
 

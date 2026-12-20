@@ -165,6 +165,33 @@ final class CallOpcodes {
         return result;
     }
 
+    /** Stack: constructor args -> empty. The caller has popped the count and will bind the result to this. */
+    static JSValue constructSuper(StackFrame frame, JSNumber argumentCount) {
+        int count = (int) argumentCount.value();
+        VirtualMachine vm = frame.virtualMachine;
+        CallStack stack = vm.valueStack;
+        int first = stack.stackTop - count;
+        if (count != argumentCount.value() || count < 0 || first <= frame.frameStackBase) {
+            throw new JSEngineInvariantException("Invalid super argument count");
+        }
+        JSValue constructor = (JSValue) stack.stack[first - 1];
+        if (!JSTypeChecking.isConstructor(constructor)) {
+            stack.setStackTop(first - 1);
+            frame.raiseTypeError(notSuperConstructor(frame, constructor));
+            return JSUndefined.INSTANCE;
+        }
+        JSValue[] args = count == 0 ? JSValue.NO_ARGS : new JSValue[count];
+        copyArguments(stack.stack, first, args, count);
+        stack.setStackTop(first - 1);
+        try {
+            return callResult(vm,
+                    JSReflectObject.constructWithNewTarget(vm.context, constructor, args, frame.getNewTarget()));
+        } catch (JSVirtualMachineException exception) {
+            vm.captureVMException(exception);
+            return JSUndefined.INSTANCE;
+        }
+    }
+
     /**
      * DROP and PUT_LOC_CHECK run without an interrupt poll. The handler advances past CALL_METHOD itself. Leave an
      * uninitialized binding for the interpreter to report at the store instruction.

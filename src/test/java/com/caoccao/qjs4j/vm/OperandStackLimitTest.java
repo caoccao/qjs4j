@@ -100,6 +100,18 @@ public class OperandStackLimitTest {
                 })""")).containsExactly(RANGE_ERROR, RANGE_ERROR, "2", "2", "2");
     }
 
+    @Test
+    public void testSuperArgumentListFitsInBoundedSpace() {
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(8));
+                JSContext context = runtime.createContext()) {
+            assertThat(context.eval("""
+                    class Base { constructor(...args) { this.length = args.length; } }
+                    class Child extends Base { constructor() { super(1, 2, 3, 4, 5, 6, 7, 8, 9); } }
+                    new Child().length
+                    """).toString()).isEqualTo("9");
+        }
+    }
+
     /**
      * Call the function the script evaluates to with the argument 1, under each ceiling from one slot up, until it has
      * returned under three consecutive ceilings.

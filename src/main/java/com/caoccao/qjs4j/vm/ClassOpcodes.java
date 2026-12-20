@@ -222,12 +222,12 @@ final class ClassOpcodes {
 
     static void handleInitCtor(Opcode op, StackFrame activeFrame) {
         CallStack operandStack = activeFrame.beginStackOpcode();
-        JSValue frameNewTarget = activeFrame.virtualMachine.currentFrame.getNewTarget();
+        JSValue frameNewTarget = activeFrame.getNewTarget();
         if (frameNewTarget.isNullOrUndefined()) {
             // Keep direct VM opcode tests stable when activeFrame.virtualMachine.execute() is used without
             // constructor plumbing.
-            if (activeFrame.virtualMachine.currentFrame.getCaller() == null) {
-                JSValue fallbackThis = activeFrame.virtualMachine.currentFrame.getThisArg();
+            if (activeFrame.getCaller() == null) {
+                JSValue fallbackThis = activeFrame.getThisArg();
                 if (fallbackThis instanceof JSObject) {
                     operandStack.push(fallbackThis);
                     activeFrame.finishStackOpcode(op);
@@ -238,10 +238,21 @@ final class ClassOpcodes {
             return;
         }
 
-        // Per ES spec BindThisValue: if thisBindingStatus is "initialized", throw ReferenceError.
-        // Arrow functions share the this-binding with the enclosing derived constructor.
-        // Check if this was already initialized by a previous super() call.
-        JSFunction currentFunction = activeFrame.virtualMachine.currentFrame.getFunction();
+        JSFunction currentFunction = activeFrame.getFunction();
+        JSValue thisValue = null;
+        if (operandStack.getStackTop() > activeFrame.frameStackBase) {
+            // APPLY leaves the constructed object. A direct call leaves the argument count above
+            // the arguments. Construct before BindThisValue, even when a previous super() initialized this.
+            thisValue = operandStack.pop();
+            if (thisValue instanceof JSNumber count) {
+                thisValue = CallOpcodes.constructSuper(activeFrame, count);
+                if (activeFrame.virtualMachine.pendingException != null) {
+                    operandStack.push(JSUndefined.INSTANCE);
+                    activeFrame.finishStackOpcode(op);
+                    return;
+                }
+            }
+        }
         if (hasInitializedThis(activeFrame, currentFunction)) {
             activeFrame.raiseReferenceError("Super constructor may only be called once");
             operandStack.push(JSUndefined.INSTANCE);
@@ -249,14 +260,12 @@ final class ClassOpcodes {
             return;
         }
 
-        // Explicit super(...): APPLY constructor mode left the initialized this value on stack.
-        if (operandStack.getStackTop() > activeFrame.virtualMachine.currentFrame.getStackBase()) {
-            JSValue thisValue = operandStack.pop();
+        if (thisValue != null) {
             if (!(thisValue instanceof JSObject jsObject)) {
                 activeFrame.failStackTypeError(op, "super() returned non-object");
                 return;
             }
-            initializeDerivedThis(activeFrame.virtualMachine.currentFrame, jsObject);
+            initializeDerivedThis(activeFrame, jsObject);
             // For arrow functions and eval inside derived constructors, update the captured this
             // and propagate the initialized this back to the enclosing constructor frame.
             if (currentFunction instanceof JSBytecodeFunction currentBf
@@ -264,7 +273,7 @@ final class ClassOpcodes {
                 if (currentBf.isArrow()) {
                     currentBf.setCapturedThisArg(jsObject);
                 }
-                StackFrame callerFrame = activeFrame.virtualMachine.currentFrame.getCaller();
+                StackFrame callerFrame = activeFrame.getCaller();
                 while (callerFrame != null) {
                     JSFunction callerFunc = callerFrame.getFunction();
                     if (callerFunc instanceof JSBytecodeFunction callerBf && callerBf.isDerivedConstructor()) {
@@ -301,7 +310,7 @@ final class ClassOpcodes {
                 activeFrame.raiseTypeError("super() returned non-object");
                 operandStack.push(JSUndefined.INSTANCE);
             } else {
-                initializeDerivedThis(activeFrame.virtualMachine.currentFrame, superObject);
+                initializeDerivedThis(activeFrame, superObject);
                 operandStack.push(superObject);
             }
         }

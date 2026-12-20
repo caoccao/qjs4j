@@ -103,37 +103,21 @@ public final class JSCall {
     }
 
     public static JSValue constructOrdinary(JSContext context, JSFunction function, JSValue[] args, JSValue newTarget) {
-        JSObject thisObject = new JSObject(context);
-        JSObject prototypeSource = newTarget instanceof JSObject targetObject ? targetObject : function;
-        JSObject prototype = context.getPrototypeFromConstructor(prototypeSource,
-                context.getIntrinsicDefaultPrototypeName(function));
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        if (prototype != null) {
-            thisObject.setPrototype(prototype);
-        }
-
-        // Check if this is a derived constructor
-        boolean isDerived = function instanceof JSBytecodeFunction bcFunc && bcFunc.isDerivedConstructor();
-        // For derived constructors, use JSUndefined as initial this
-        // (this must be initialized by super() call)
-        JSValue constructThis = isDerived ? JSUndefined.INSTANCE : thisObject;
-
         JSContext constructorContext = function.getRealmContext() != null ? function.getRealmContext() : context;
-        JSValue result = callConstructor(context, constructorContext, function, constructThis, args, newTarget);
-
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        if (result instanceof JSObject) {
-            return result;
-        }
-        if (isDerived) {
+        // A derived constructor enters with uninitialized this. Only the base constructor reached by super()
+        // reads new.target.prototype, which can run a proxy trap or throw.
+        if (function instanceof JSBytecodeFunction bytecode && bytecode.isDerivedConstructor()) {
+            JSValue result = callConstructor(context, constructorContext, function, JSUndefined.INSTANCE, args,
+                    newTarget);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+            if (result instanceof JSObject) {
+                return result;
+            }
             if (!(result instanceof JSUndefined)) {
                 return context.throwTypeError("Derived constructors may only return object or undefined");
             }
-            // Use lastConstructorThisArg saved by RETURN/RETURN_UNDEF before frame was popped
             JSValue finalThis = constructorContext.getVirtualMachine().getLastConstructorThisArg();
             if (finalThis instanceof JSObject) {
                 return finalThis;
@@ -141,7 +125,19 @@ public final class JSCall {
             return context.throwReferenceError(
                     "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
         }
-        return thisObject;
+
+        JSObject prototypeSource = newTarget instanceof JSObject targetObject ? targetObject : function;
+        JSObject prototype = context.getPrototypeFromConstructor(prototypeSource,
+                context.getIntrinsicDefaultPrototypeName(function));
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        JSObject receiver = new JSObject(context, prototype);
+        JSValue result = callConstructor(context, constructorContext, function, receiver, args, newTarget);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        return result instanceof JSObject ? result : receiver;
     }
 
     /**

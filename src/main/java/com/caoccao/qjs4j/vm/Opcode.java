@@ -215,8 +215,8 @@ public enum Opcode {
     INC(OpcodeCodes.INC, 1, 1, 1, NumericOpcodes::handleInc),
     /** increment local variable in place (u8 loc index) */
     INC_LOC(145, 2, 0, 0, NumericOpcodes::handleIncLoc),
-    /** initialize constructor this object -> this */
-    INIT_CTOR(44, 1, 0, 1, ClassOpcodes::handleInitCtor),
+    /** [constructor args argc | constructed object] -> this (empty for the default derived constructor) */
+    INIT_CTOR(44, 1, -1, 1, ClassOpcodes::handleInitCtor),
     /** suspend generator at start */
     INITIAL_YIELD(133, 1, 0, 0, GeneratorOpcodes::handleInitialYield),
     /** obj a -> a obj a (dup_x1) */

@@ -19,6 +19,29 @@ class ClassEvaluationTest extends BaseJavetTest {
     }
 
     @Test
+    void onlyBaseConstructionReadsNewTargetPrototype() {
+        assertStringWithJavet("""
+                const events = [];
+                function Target() {}
+                const target = new Proxy(Target, {
+                  get(t, key) { events.push(key); return t[key]; }
+                });
+                class Base { constructor() { events.push(new.target === target); } }
+                class Mid extends Base {}
+                class Derived extends Mid {
+                  constructor() { events.push('before'); super(); events.push('after'); }
+                }
+                const value = Reflect.construct(Derived, [], target);
+                events.push(Object.getPrototypeOf(value) === Target.prototype);
+                events.join()
+                """, """
+                const target = new Proxy(function() {}, { get() { throw new Error('unexpected lookup'); } });
+                class Derived extends Object { constructor() { return { ok: 'returned' }; } }
+                Reflect.construct(Derived, [], target).ok
+                """);
+    }
+
+    @Test
     void reevaluatedClassesKeepTheirOwnPrivateMethods() {
         assertStringWithJavet("""
                 (()=>{const classes=[];for(let i=0;i<3;i++){class C {#x=i;#m(){return this.#x}
@@ -62,5 +85,74 @@ class ClassEvaluationTest extends BaseJavetTest {
                         static{classes.push(this);throw 0}})}catch{}}
                         return JSON.stringify(classes.map(C=>new C().read()))})()
                         """);
+    }
+
+    @Test
+    void superConstructsBeforeBindingThisAndPropagatesFailures() {
+        assertStringWithJavet("""
+                const events = [];
+                class Base {
+                  constructor(n) { events.push(n); if (n === 1) throw 'first'; }
+                }
+                class Derived extends Base {
+                  field = events.push('field');
+                  constructor() {
+                    try { super(1); } catch (e) { events.push(e); }
+                    super(2);
+                    try { super(3); } catch (e) { events.push(e.name); }
+                  }
+                }
+                new Derived();
+                events.join()
+                """, """
+                const events = [];
+                class Derived extends null {
+                  constructor() {
+                    try { super(events.push('arg')); } catch (e) { events.push(e.message); }
+                    return {};
+                  }
+                }
+                new Derived();
+                events.join()
+                """);
+    }
+
+    @Test
+    void superForwardsArgumentsAndNewTargetThroughNestedCalls() {
+        assertStringWithJavet("""
+                const events = [];
+                const parent = new Proxy(class {}, {
+                  construct(t, args, target) {
+                    events.push(target === Child, args.length, ...args);
+                    return { tag: 'replacement' };
+                  }
+                });
+                class Child extends parent {
+                  #n = 7;
+                  constructor(x) {
+                    events.push('prefix', super(x, undefined, x + 3) === this, this.tag, this.#n);
+                  }
+                }
+                new Child(1);
+                events.join()
+                """, """
+                class Base { constructor(x) { this.value = x; this.target = new.target; } }
+                class Derived extends Base {
+                  constructor() {
+                    const run = x => super(x);
+                    const result = run(7);
+                    this.same = result === this && this.target === Derived;
+                  }
+                }
+                const d = new Derived();
+                [d.value, d.same].join()
+                """, """
+                class List extends Array {
+                  constructor(x) { super(1, x, 3); }
+                }
+                class Derived extends List { constructor() { super(...[2]); } }
+                const list = new Derived();
+                [list instanceof Derived, Array.isArray(list), list.length, ...list].join()
+                """);
     }
 }
