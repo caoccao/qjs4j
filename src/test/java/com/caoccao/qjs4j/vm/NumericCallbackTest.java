@@ -258,10 +258,106 @@ public class NumericCallbackTest extends BaseJavetTest {
     }
 
     @Test
+    public void testMapAfterNumericInputs() {
+        assertStringWithJavet("""
+                (() => {
+                  const n = %d + 1, source = Array(n + 7).fill(2), log = [];
+                  const scale = v => v * 2;
+                  for (let i = 0; i < %d; i++) source.map(scale);
+                  source[n] = -0;
+                  source[n + 1] = NaN;
+                  source[n + 2] = {valueOf() {
+                    delete source[n + 3];
+                    source[n + 4] = '7';
+                    log.push(Array(n + 1).fill(3).map(scale)[n]);
+                    return 4;
+                  }};
+                  const proto = Object.create(Array.prototype);
+                  Object.defineProperty(proto, n + 5, {get() { log.push('get'); return 5; }});
+                  Object.setPrototypeOf(source, proto);
+                  delete source[n + 5];
+                  const result = source.map(scale);
+                  const d = Object.getOwnPropertyDescriptor(result, n + 5);
+                  log.push(result.length, Object.is(result[n], -0), Number.isNaN(result[n + 1]),
+                           result[n + 2], n + 3 in result, result[n + 4], d.value,
+                           d.writable, d.enumerable, d.configurable);
+                  source[n + 6] = 1n;
+                  try { source.map(scale); } catch (e) { log.push(e.name); }
+                  return log.join();
+                })()
+                """.formatted(NumericCallback.WARMUP_COUNT, FunctionTemplate.MAP_WARMUP_COUNT));
+    }
+
+    @Test
+    public void testMapCallbackArguments() {
+        assertStringWithJavet("""
+                (() => {
+                  const n = %d + 1, source = Array(n + 1).fill(3);
+                  const scale = (v, i) => v * 2 + i, match = (v, i) => v === i + 6;
+                  let numbers, flags;
+                  for (let i = 0; i <= %d; i++) {
+                    numbers = source.map(scale);
+                    flags = numbers.map(match);
+                  }
+                  const reads = source.map(function (v, i, a) {
+                    return this.bias + a[i] + arguments.length;
+                  }, {bias: 7});
+                  return [numbers[n], flags[n], typeof flags[n], reads[n]].join();
+                })()
+                """.formatted(NumericCallback.WARMUP_COUNT, FunctionTemplate.MAP_WARMUP_COUNT));
+    }
+
+    @Test
+    public void testMapFeedbackIsPerTemplate() {
+        JSFunction factory = (JSFunction) context.eval("() => v => v * 2");
+        JSValue first = factory.call(context, JSUndefined.INSTANCE);
+        JSValue second = factory.call(context, JSUndefined.INSTANCE);
+        try (JSContext foreign = context.getRuntime().createContext()) {
+            assertThat(NumericCallback.prepareMap(foreign, first, JSUndefined.INSTANCE)).isNull();
+        }
+        for (int i = 0; i < FunctionTemplate.MAP_WARMUP_COUNT; i++) {
+            assertThat(NumericCallback.prepareMap(context, first, JSUndefined.INSTANCE)).isNull();
+        }
+        NumericCallback numeric = NumericCallback.prepareMap(context, second, JSUndefined.INSTANCE);
+        assertThat(numeric).isNotNull();
+        assertThat(numeric.tryCall(JSNumber.of(3), 0)).isEqualTo(JSNumber.of(6));
+        JSValue other = context.eval("v => v * 2");
+        assertThat(NumericCallback.prepareMap(context, other, JSUndefined.INSTANCE)).isNull();
+    }
+
+    @Test
     public void testMapNativeCallback() {
         context.getGlobalObject().set("missing",
                 new JSNativeFunction(context, "missing", 0, (cx, receiver, args) -> null));
         assertEvalString("const result = [1,,3].map(missing); Object.keys(result).join()", "0,2");
+    }
+
+    @Test
+    public void testMapSpeciesResultChangesDuringTraversal() {
+        assertStringWithJavet("""
+                (() => {
+                  const n = %d + 2, log = [];
+                  const scale = v => v * 2, inputs = Array(n).fill(2);
+                  for (let i = 0; i < %d; i++) inputs.map(scale);
+                  for (const change of [Object.preventExtensions, Object.freeze,
+                       a => Object.defineProperty(a, n, {value: 9, configurable: false}),
+                       a => { a.length = 1; }]) {
+                    const target = Array(n + 2), source = Array(n + 2).fill(2);
+                    const proto = Object.create(Array.prototype);
+                    Object.defineProperty(proto, n - 1, {set(v) { log.push('setter', v); }});
+                    Object.setPrototypeOf(target, proto);
+                    source.constructor = {[Symbol.species]: function() { return target; }};
+                    Object.defineProperty(source, n, {get() {
+                      log.push(target[n - 1], n in target);
+                      change(target);
+                      return 3;
+                    }});
+                    try { source.map(scale); } catch (e) { log.push(e.name); }
+                    log.push(target.length, target[n], target[n + 1]);
+                  }
+                  return log.join();
+                })()
+                """.formatted(NumericCallback.WARMUP_COUNT, FunctionTemplate.MAP_WARMUP_COUNT));
     }
 
     @Test

@@ -113,6 +113,15 @@ public final class NumericCallback {
         return new Difference(context.getVirtualMachine(), function, plan, last, length);
     }
 
+    /** Keep ordinary calls and result definitions together until C2 has profiled the shared VM paths. */
+    public static NumericCallback prepareMap(JSContext context, JSValue callback, JSValue thisArg) {
+        if (!(callback instanceof JSBytecodeFunction function) || !function.isDirectlyCallable(context)
+                || !function.getTemplate().recordMapCall()) {
+            return null;
+        }
+        return prepare(context, function, thisArg);
+    }
+
     /** Per-sort registers and feedback. The function template retains only the decoded arithmetic. */
     public static final class Difference {
         private final NumericLoop.Binary difference;
