@@ -268,6 +268,18 @@ public final class JSPropertyCache {
         return null;
     }
 
+    /** A hint for choosing a loop specialization. Only a fresh lookup can validate the actual receiver. */
+    public boolean hasReceiverType(Class<? extends JSValue> type) {
+        if (!megamorphic) {
+            for (Entry entry : entries) {
+                if (entry != null && entry.type == type) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /**
      * Whether a realm may record into this cache: the one that first tried to. Another realm that runs the same code
      * finds no entry of its own shapes and runs that code through the general path.

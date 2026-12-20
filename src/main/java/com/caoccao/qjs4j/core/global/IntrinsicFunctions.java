@@ -91,7 +91,7 @@ enum IntrinsicFunctions {
         properties.method("keys", 0, IteratorPrototype::arrayKeys);
         properties.method(Method.LAST_INDEX_OF, ArrayPrototype::lastIndexOf);
         properties.method(Method.MAP, ArrayPrototype::map);
-        properties.method("pop", 0, ArrayPrototype::pop);
+        properties.method("pop", 0, ArrayPrototype.POP);
         properties.method("push", 1, ArrayPrototype.PUSH);
         properties.method(Method.REDUCE, ArrayPrototype::reduce);
         properties.method(Method.REDUCE_RIGHT, ArrayPrototype::reduceRight);

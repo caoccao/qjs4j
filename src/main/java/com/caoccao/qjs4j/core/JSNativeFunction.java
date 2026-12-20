@@ -87,6 +87,11 @@ public final class JSNativeFunction extends JSFunction {
                 && !context.hasPendingException();
     }
 
+    /** A decoded loop also guards the receiver and checks for interruption at each native entry. */
+    public boolean canCallDirect(JSContext context, JSNativeCallback expected) {
+        return callback == expected && canCallDirect(context);
+    }
+
     public CallingConvention getCallingConvention() {
         return convention;
     }

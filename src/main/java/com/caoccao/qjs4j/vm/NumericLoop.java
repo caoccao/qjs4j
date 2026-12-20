@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -89,6 +90,13 @@ abstract sealed class NumericLoop {
 
     abstract int executeBatch(StackFrame frame, int sp);
 
+    private static JSNativeFunction arrayMethod(StackFrame frame, JSArray array, int atom) {
+        JSPropertyCache field = frame.caches.findFieldReadCache(atom);
+        return field != null && field.get(frame.virtualMachine.context, array) instanceof JSNativeFunction function
+                ? function
+                : null;
+    }
+
     /** A negative operand names a capture. Resolve it in this closure, never in the shared template. */
     private static JSValue receiver(StackFrame frame, int source) {
         if (source >= 0) {
@@ -99,6 +107,78 @@ abstract sealed class NumericLoop {
             return null;
         }
         return frame.varRefs[capture].get();
+    }
+
+    /** Commit each push immediately. A failed dense append leaves that iteration for ordinary dispatch. */
+    static final class Append extends NumericLoop {
+        private final int comparison;
+        private final Guard guard;
+        private final int increment;
+        private final int limit;
+        private final Push push;
+
+        Append(int counter, int limit, int comparison, int increment, int stackSpace, int[] inputs, double[] initial,
+                Binary[] operations, Push push, Guard guard) {
+            super(counter, new Result(push.input, false), stackSpace, push.callCost, inputs, initial, operations);
+            this.comparison = comparison;
+            this.guard = guard;
+            this.increment = increment;
+            this.limit = limit;
+            this.push = push;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (!(receiver(frame, push.source) instanceof JSArray array)) {
+                return -1;
+            }
+            JSNativeFunction method = arrayMethod(frame, array, push.atom);
+            if (method == null) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[destination], registers[limit])) {
+                    int start = 0;
+                    if (guard != null) {
+                        evaluate(registers, 0, guard.position);
+                        double test = registers[guard.input];
+                        if ((test != 0 && !Double.isNaN(test)) != guard.truthy) {
+                            break;
+                        }
+                        start = guard.position;
+                    }
+                    evaluate(registers, start, push.position);
+                    // The native helper checks callback identity, realm, writable storage and interruption.
+                    if (method.tryCallArrayPush(vm.context, array, JSNumber.of(registers[push.input])) == null) {
+                        if (count == 0) {
+                            return -1;
+                        }
+                        break;
+                    }
+                    registers[destination] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= handlerCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
+        }
     }
 
     record Binary(int opcode, int left, int right, int output) {
@@ -498,6 +578,10 @@ abstract sealed class NumericLoop {
         }
     }
 
+    /** Continue the batch only if this numeric branch skips the unoptimized block. */
+    record Guard(int position, int input, boolean truthy) {
+    }
+
     /**
      * An inherited method returning a numeric field or a binary expression over two fields of this. Once the first
      * receiver proves that the method is inherited, other plain objects with the same shape and prototype resolve the
@@ -732,6 +816,116 @@ abstract sealed class NumericLoop {
                 frame.virtualMachine.interruptCounter -= count * handlerCost;
             }
             return count;
+        }
+    }
+
+    record Push(int position, int source, int atom, int input, int callCost) {
+        private void checkEntry(VirtualMachine vm) {
+            try {
+                vm.checkExecutionInterrupt();
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= callCost;
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * Forward a numeric push to the matching pop. Both lookups must be cached data properties, which exclude indices
+     * and length. Only numeric expressions run between the calls, so the temporary element is observable only if the
+     * host stops execution at the second native entry.
+     */
+    static final class PushPop extends NumericLoop {
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private final int popAtom;
+        private final int popCost;
+        private final Push push;
+
+        PushPop(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, Push push, int popAtom,
+                int popCost) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.push = push;
+            this.popAtom = popAtom;
+            this.popCost = popCost;
+        }
+
+        void checkPop(VirtualMachine vm, JSArray array, double value) {
+            try {
+                vm.checkExecutionInterrupt();
+            } catch (JSTerminationException e) {
+                // Push has completed. Publish its write before unwinding the interrupted pop.
+                vm.interruptCounter -= popCost;
+                array.pushDenseAndGetLength(new JSValue[]{JSNumber.of(value)});
+                throw e;
+            }
+        }
+
+        // Keep guards and execution together. Inlining this entire batch into Interpreter.run can exhaust
+        // C2's inlining budget for the remaining opcodes when this is the first loop to warm up.
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (!(receiver(frame, push.source) instanceof JSArray array) || !array.hasSpareDenseSlot()
+                    || !matches(frame, array, push.atom, ArrayPrototype.PUSH)
+                    || !matches(frame, array, popAtom, ArrayPrototype.POP)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    if (push.position != 0) {
+                        evaluate(registers, 0, push.position);
+                    }
+                    // Numeric storage canonicalizes NaN, whereas reference storage preserves its payload.
+                    double value = registers[push.input];
+                    if (Double.isNaN(value)) {
+                        if (count == 0) {
+                            return -1;
+                        }
+                        break;
+                    }
+                    push.checkEntry(vm);
+                    checkPop(vm, array, value);
+                    registers[destination] = push.position == operations.length
+                            ? result.value(registers)
+                            : evaluateResult(registers, push.position);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } finally {
+                if (count != 0) {
+                    publish(frame, registers, count);
+                }
+            }
+            return count;
+        }
+
+        // Keep the writeback out of the copies of the finally block that javac emits at each exit.
+        private void publish(StackFrame frame, double[] registers, int count) {
+            frame.locals[destination] = JSNumber.of(registers[destination]);
+            frame.locals[counter] = JSNumber.of(registers[counter]);
+            frame.virtualMachine.interruptCounter -= count * handlerCost;
+        }
+
+        private static boolean matches(StackFrame frame, JSArray array, int atom, JSNativeCallback callback) {
+            JSNativeFunction function = arrayMethod(frame, array, atom);
+            return function != null && function.canCallDirect(frame.virtualMachine.context, callback);
         }
     }
 
