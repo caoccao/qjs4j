@@ -270,6 +270,32 @@ final class ArraySpecies {
         return res > 0;
     }
 
+    private static JSValue mapNumeric(JSContext context, ArrayLikeElements elements, JSValue callback,
+            JSValue callbackThis, JSObject result, NumericCallback numeric) {
+        for (long i = 0; i < elements.length; i++) {
+            context.checkExecutionInterrupt();
+            JSValue element = elements.getPresent(i);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+            if (element == null) {
+                continue;
+            }
+            JSValue mapped = numeric.tryCall(element, i);
+            if (mapped == null) {
+                mapped = ArrayLikeElements.callElement(context, callback, callbackThis, element, i, elements.object);
+                if (context.hasPendingException()) {
+                    return context.getPendingException();
+                }
+            }
+            boolean stored = result instanceof JSArray array && array.tryDefineDenseDataProperty(i, mapped);
+            if (!stored && !define(context, result, i, mapped)) {
+                return context.getPendingException();
+            }
+        }
+        return result;
+    }
+
     static JSValue mapOrFilter(JSContext context, JSValue thisArg, JSValue[] args, boolean filter) {
         ArrayLikeElements elements = ArrayLikeElements.arrayCallback(context, thisArg, args, filter ? "filter" : "map");
         if (elements == null) {
@@ -287,10 +313,17 @@ final class ArraySpecies {
             return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
         }
 
-        if (filter && length > NumericCallback.WARMUP_COUNT) {
-            NumericCallback numeric = NumericCallback.prepare(context, callback, callbackThis);
-            if (numeric != null) {
-                return filterNumeric(context, elements, callback, callbackThis, resultObj, numeric);
+        if (length > NumericCallback.WARMUP_COUNT) {
+            if (filter) {
+                NumericCallback numeric = NumericCallback.prepare(context, callback, callbackThis);
+                if (numeric != null) {
+                    return filterNumeric(context, elements, callback, callbackThis, resultObj, numeric);
+                }
+            } else {
+                NumericCallback numeric = NumericCallback.prepareMap(context, callback, callbackThis);
+                if (numeric != null) {
+                    return mapNumeric(context, elements, callback, callbackThis, resultObj, numeric);
+                }
             }
         }
         long resultIndex = 0;

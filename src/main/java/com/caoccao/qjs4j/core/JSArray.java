@@ -1646,6 +1646,19 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * CreateDataProperty within the current length, including holes. A species result can change during a callback.
+     * Only the initial shape guarantees ordinary elements, and a definition ignores inherited setters.
+     */
+    public boolean tryDefineDenseDataProperty(long index, JSValue value) {
+        if (index < 0 || index >= length || index >= denseCapacity() || shape != context.getInitialArrayShape()
+                || (objectFlags & NOT_EXTENSIBLE) != 0 || sparseProperties != null || value == null) {
+            return false;
+        }
+        setDenseValue((int) index, value);
+        return true;
+    }
+
+    /**
      * {@code Array.prototype.unshift} on dense storage.
      *
      * @param values

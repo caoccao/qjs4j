@@ -22,10 +22,12 @@ package com.caoccao.qjs4j.vm;
  * host reuses the same bytecode in another realm.
  */
 public final class FunctionTemplate {
+    static final int MAP_WARMUP_COUNT = 256;
     private BytecodeAnalysis analysis;
     final Bytecode bytecode;
     final FunctionCaches caches;
     private DirectEvalScope creationScope = DirectEvalScope.NONE;
+    private short mapCalls;
     private boolean staticInitializer;
 
     public FunctionTemplate(Bytecode bytecode) {
@@ -61,6 +63,18 @@ public final class FunctionTemplate {
 
     public void markStaticInitializer() {
         staticInitializer = true;
+    }
+
+    /**
+     * Count long map invocations across closures of this template. Return true after the initial profiling period. A
+     * getter may re-enter map, so this counts entries, not completed traversals.
+     */
+    boolean recordMapCall() {
+        if (mapCalls < MAP_WARMUP_COUNT) {
+            mapCalls++;
+            return false;
+        }
+        return true;
     }
 
     public void setCreationScope(DirectEvalScope scope) {
