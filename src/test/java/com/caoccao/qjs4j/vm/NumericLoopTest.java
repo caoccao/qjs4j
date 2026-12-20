@@ -407,6 +407,143 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testIndexedMethodBatchGuards() {
+        JSObject fixture = (JSObject) context.eval("""
+                (() => {
+                  const base = {read() { return this.x; }};
+                  const proto = Object.create(Object.create(base));
+                  const items = [1, 2].map(x => Object.assign(Object.create(proto), {x, y: 3}));
+                  function sum(a, n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) s = (s + a[i & 1].read()) | 0;
+                    return s;
+                  }
+                  return {items, base, sum, product() { return this.x * this.y; }};
+                })()
+                """);
+        JSBytecodeFunction loop = (JSBytecodeFunction) fixture.get("sum");
+        JSObject base = (JSObject) fixture.get("base");
+        JSArray items = (JSArray) fixture.get("items");
+        JSValue[] args = {items, JSNumber.of(1024)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 1536);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.IndexedMethod.class);
+        assertThat(plan.stackSpace).isEqualTo(4);
+        VirtualMachine vm = context.getVirtualMachine();
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        frame.locals[3] = JSNumber.of(0);
+        int saved = vm.interruptCounter;
+        int depth = context.getMaxCallDepth();
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        try {
+            // GET_ARRAY_EL and the entry charge of a seven-byte method. CALL_METHOD runs inline.
+            vm.interruptCounter = 3 * interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 3)).isZero();
+            assertThat(plan.execute(frame, frame.stack().length - 4)).isEqualTo(interval);
+            assertNumberValue(frame.locals[2], interval / 2 * 3);
+            assertNumberValue(frame.locals[3], interval);
+            assertThat(vm.lastConstructorThisArg).isSameAs(items.get(1));
+            assertThat(vm.interruptCounter).isEqualTo(1);
+
+            base.set("read", fixture.get("product"));
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 4608);
+            vm.interruptCounter = 5 * interval + 1;
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertNumberValue(frame.locals[2], interval / 2 * 12);
+            assertNumberValue(frame.locals[3], 2 * interval);
+
+            vm.interruptCounter = 10000;
+            context.setMaxCallDepth(1);
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            context.setMaxCallDepth(depth);
+            JSObject second = (JSObject) items.get(1);
+            second.set("y", new JSString("4"));
+            vm.lastConstructorThisArg = JSUndefined.INSTANCE;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertThat(vm.lastConstructorThisArg).isSameAs(JSUndefined.INSTANCE);
+            assertNumberValue(frame.locals[2], interval / 2 * 12);
+            assertNumberValue(frame.locals[3], 2 * interval);
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+        } finally {
+            context.setMaxCallDepth(depth);
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testIndexedMethodFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  const objects = [
+                    {x: 1, y: 7, read() { return this.x; }},
+                    {x: 2, y: 8, read() { return this.y; }}
+                  ];
+                  function sum(n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) s += objects[i & 1].read();
+                    return s;
+                  }
+                  const log = [sum(4096)];
+                  objects[0].read = objects[1].read;
+                  log.push(sum(4097));
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  const base = {read() { return this.x; }}, middle = Object.create(base);
+                  const a = Array.from({length: 1301}, (_, x) => Object.assign(Object.create(middle), {x}));
+                  const log = [];
+                  function run(n) {
+                    let s = 0;
+                    try {
+                      for (let i = 0; i < n; i++) s = (s + a[i].read()) | 0;
+                    } catch (e) { log.push(String(e)); }
+                    return s;
+                  }
+                  log.push(run(a.length));
+                  Object.setPrototypeOf(a[615], {read() { log.push("other"); return -1; }});
+                  a[660].read = function() { log.push("own"); return 0; };
+                  a[700] = new Proxy(a[700], {get(t, k) { log.push(k); return t[k]; }});
+                  Object.defineProperty(a[751], "x", {get() { log.push("x"); return ++a[752].x; }});
+                  a[920].x = {valueOf() { log.push("convert"); return 7; }};
+                  Object.defineProperty(a[980], "read", {get() { throw "stop"; }});
+                  log.push(run(a.length), a[752].x);
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  const base = {m() { return this.x; }};
+                  const array = [1, 2].map(x => Object.assign(Object.create(base), {x, y: 0.25}));
+                  function total(n, low) {
+                    let s = 0;
+                    for (let i = n; i > low; --i) s += 2 * array[(i + 1) & 1].m();
+                    return s;
+                  }
+                  let calls = 0;
+                  const log = [total(1051, 0)];
+                  base.m = function() { return this.x - this.y; };
+                  log.push(total(1051, 0));
+                  Object.defineProperty(base, "m", {get() {
+                    ++calls;
+                    return function() { return this.y; };
+                  }});
+                  log.push(total(1051, 0), calls);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testIndexedWriteBatchAndInterrupt() {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((a, n) => {

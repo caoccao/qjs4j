@@ -41,6 +41,7 @@ final class NumericLoopDecoder {
     private final Bytecode code;
     private final int end;
     private int handlerCost;
+    private int indexedMethod = -1;
     private final double[] initial;
     private final BitSet inputs = new BitSet();
     private int literalZero = -1;
@@ -160,7 +161,7 @@ final class NumericLoopDecoder {
                     argumentBase = 0;
                 }
                 case GET_ARRAY_EL -> {
-                    if (argumentBase != 0 || call != null || stringRead != null || !decodeRead()) {
+                    if (argumentBase != 0 || call != null || stringRead != null || !decodeRead(allowCall)) {
                         return false;
                     }
                 }
@@ -227,6 +228,10 @@ final class NumericLoopDecoder {
             return new NumericLoop.StringIndex(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, stringRead);
         }
+        if (indexedMethod >= 0) {
+            return new NumericLoop.IndexedMethod(counter, limit, comparison, increment, destination, result, space,
+                    handlerCost, locals, registers, body, read, indexedMethod);
+        }
         return new NumericLoop.Counted(counter, limit, comparison, increment, destination, result, space, handlerCost,
                 locals, registers, body, read);
     }
@@ -259,7 +264,7 @@ final class NumericLoopDecoder {
                 Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new));
     }
 
-    private boolean decodeRead() {
+    private boolean decodeRead(boolean allowCall) {
         if (read != null || sp < 2) {
             return false;
         }
@@ -310,6 +315,19 @@ final class NumericLoopDecoder {
                     return false;
                 }
                 pc += OpcodeCodes.SIZE_I32;
+            } else if (allowCall && pc < end && code.readOpcode(pc) == OpcodeCodes.GET_FIELD2) {
+                // Stack: element -> method receiver -> result. The call reuses the array and index slots.
+                int swap = pc + OpcodeCodes.SIZE_I32;
+                int invoke = swap + 1;
+                if (invoke + OpcodeCodes.SIZE_U16 > end || code.readOpcode(swap) != OpcodeCodes.SWAP
+                        || code.readOpcode(invoke) != OpcodeCodes.CALL_METHOD || code.readU16(invoke + 1) != 0) {
+                    return false;
+                }
+                indexedMethod = code.readI32(pc + 1);
+                if (indexedMethod < 0 || indexedMethod >= code.getAtoms().length) {
+                    return false;
+                }
+                pc = invoke + OpcodeCodes.SIZE_U16;
             }
             output = next++;
             stack[sp++] = output;

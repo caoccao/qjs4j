@@ -395,6 +395,143 @@ abstract sealed class NumericLoop {
         }
     }
 
+    /**
+     * An inherited method returning a numeric field or a binary expression over two fields of this. Once the first
+     * receiver proves that the method is inherited, other plain objects with the same shape and prototype resolve the
+     * same function until the next poll. The field value still comes from each receiver. Neither cache lookup runs
+     * script, so a miss can discard the entire batch.
+     */
+    static final class IndexedMethod extends NumericLoop {
+        /** PUSH_THIS, GET_FIELD name. The two call operands leave room for two such loads. */
+        private static final int LOAD_SIZE = 1 + OpcodeCodes.SIZE_I32;
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private final int method;
+        private final IndexedRead read;
+
+        IndexedMethod(int counter, int limit, int comparison, int increment, int destination, Result result,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read,
+                int method) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.read = read;
+            this.method = method;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            VirtualMachine vm = frame.virtualMachine;
+            JSArray array = read.array(frame);
+            if (array == null || vm.pendingException != null || vm.context.hasPendingException()
+                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth()) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            FieldMethod callee = null;
+            JSObject last = null;
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                evaluate(registers, 0, read.position);
+                double key = registers[read.index];
+                int index = (int) key;
+                if (index < 0 || index != key || !(array.getDenseElement(index) instanceof JSObject object)) {
+                    return -1;
+                }
+                if (callee == null) {
+                    callee = resolveMethod(frame, object);
+                    if (callee == null) {
+                        return -1;
+                    }
+                    if (vm.interruptCounter <= callee.cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                        return 0;
+                    }
+                }
+                JSNumber number = callee.invoke(vm.context, object);
+                if (number == null) {
+                    return -1;
+                }
+                registers[read.output] = number.value();
+                registers[destination] = evaluateResult(registers, read.position);
+                registers[counter] += increment;
+                last = object;
+                count++;
+            }
+            if (count != 0) {
+                frame.locals[destination] = JSNumber.of(registers[destination]);
+                frame.locals[counter] = JSNumber.of(registers[counter]);
+                vm.lastConstructorThisArg = last;
+                vm.interruptCounter -= count * callee.cost;
+            }
+            return count;
+        }
+
+        private JSPropertyCache field(FunctionTemplate template, int pc) {
+            Bytecode code = template.bytecode;
+            if (code.readOpcode(pc) != OpcodeCodes.PUSH_THIS || code.readOpcode(pc + 1) != OpcodeCodes.GET_FIELD) {
+                return null;
+            }
+            return template.caches.findFieldReadCache(code.readI32(pc + 2));
+        }
+
+        private FieldMethod resolveMethod(StackFrame frame, JSObject object) {
+            JSContext context = frame.virtualMachine.context;
+            JSPropertyCache methods = frame.caches.findFieldReadCache(method);
+            if (methods == null || object.getClass() != JSObject.class
+                    || object.hasOwnProperty(frame.caches.getPropertyKey(method))
+                    || !(methods.get(context, object) instanceof JSBytecodeFunction function)
+                    || !function.isDirectlyCallable(context) || function.isArrow() || function.isDerivedConstructor()
+                    || function.getCapturedDerivedThisRef() != null || function.getSelfLocalIndex() >= 0) {
+                return null;
+            }
+            FunctionTemplate template = function.getTemplate();
+            Bytecode code = template.bytecode;
+            int length = code.getLength();
+            if ((length != LOAD_SIZE + 1 && length != 2 * LOAD_SIZE + 2)
+                    || code.readOpcode(length - 1) != OpcodeCodes.RETURN) {
+                return null;
+            }
+            JSPropertyCache left = field(template, 0);
+            if (left == null) {
+                return null;
+            }
+            int cost = handlerCost + 1 + length / Interpreter.CODE_BYTES_PER_COUNT;
+            if (length == LOAD_SIZE + 1) {
+                return new FieldMethod(object, left, null, -1, cost);
+            }
+            JSPropertyCache right = field(template, LOAD_SIZE);
+            return right == null ? null : new FieldMethod(object, left, right, code.readOpcode(length - 2), cost);
+        }
+
+        /** Valid only within this batch. The live receiver and property caches never enter the shared plan. */
+        private record FieldMethod(JSObject first, JSPropertyCache left, JSPropertyCache right, int operator,
+                int cost) {
+            JSNumber invoke(JSContext context, JSObject object) {
+                if (!JSObject.PROPERTY_LAYOUT.sameShapeAndPrototype(first, object)
+                        || !(left.get(context, object) instanceof JSNumber x)) {
+                    return null;
+                }
+                if (right == null) {
+                    return x;
+                }
+                return right.get(context, object) instanceof JSNumber y
+                        ? Interpreter.binaryNumber(operator, x.value(), y.value())
+                        : null;
+            }
+        }
+    }
+
     /** A local or captured array, optionally followed by a cached field read or a group of named bindings. */
     record IndexedRead(int position, int source, int index, int output, int atom, int bindingPc, int[] targets) {
         JSArray array(StackFrame frame) {
