@@ -26,6 +26,8 @@ import com.caoccao.qjs4j.core.*;
  * @see <a href="https://tc39.es/ecma262/#sec-properties-of-the-array-prototype-object">ECMAScript Array.prototype</a>
  */
 public final class ArrayPrototype {
+    /** A decoded loop must distinguish the original callback from user-defined methods named pop. */
+    public static final JSNativeCallback POP = ArrayPrototype::pop;
     /** The native call path recognizes the built-in by callback identity, even when aliased. */
     public static final JSNativeCallback PUSH = ArrayPrototype::push;
 

@@ -50,6 +50,122 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAppendAdmitsOnlyArrayReceivers() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((a, n) => { for (let i = 0; i < n; ++i) a.push(i); return a.length; })
+                """);
+        JSValue object = context.eval("({length: 0, push: Array.prototype.push})");
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, object, JSNumber.of(1536)), 1536);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        // A temporarily deferred plan also returns null from sampleLoop. Check admission itself.
+        assertThat(NumericLoopDecoder.decode(code, header, jump, loop.getTemplate().getCaches())).isNull();
+    }
+
+    @Test
+    public void testAppendAndIndexedWriteTrailers() {
+        // The PUSH_I32 operand contains the byte for CALL_METHOD just before the indexed store.
+        JSBytecodeFunction write = (JSBytecodeFunction) context.eval("""
+                ((a, n) => { for (let i = 0; i < n; i++) a[i & 1023] = 0x240000; })
+                """);
+        Bytecode store = write.getBytecode();
+        int back = find(store, Opcode.GOTO);
+        assertThat(NumericLoopDecoder.decode(store, back + OpcodeCodes.SIZE_I32 + store.readI32(back + 1), back,
+                write.getTemplate().getCaches())).isInstanceOf(NumericLoop.IndexedWrite.class);
+
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((a, n) => {
+                  for (let i = 0; i < n; i++) {
+                    if (((i - 389) | 0) === 0) a = [];
+                    a.push(2 * i + 1);
+                  }
+                  return a.length;
+                })
+                """);
+        JSArray first = (JSArray) context.eval("[]");
+        JSValue[] args = {first, JSNumber.of(1536)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 1536 - 389);
+        assertThat(first.getLength()).isEqualTo(389);
+        assertNumberValue(first.get(388), 777);
+
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.Append.class);
+        assertThat(plan.handlerCost).isOne();
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(380);
+        try {
+            vm.interruptCounter = 10000;
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.interruptCounter).isEqualTo(9999);
+            assertThat(first.getLength()).isEqualTo(389);
+            assertThat(plan.execute(frame, 0)).isEqualTo(9);
+            assertThat(vm.interruptCounter).isEqualTo(9990);
+            assertThat(first.getLength()).isEqualTo(398);
+            assertNumberValue(first.get(397), 777);
+            assertNumberValue(frame.locals[2], 389);
+            assertThat(plan.execute(frame, 0)).isZero();
+            assertThat(first.getLength()).isEqualTo(398);
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testAppendGuards() {
+        assertStringWithJavet("""
+                function make(a) {
+                  return n => { for (let i = n; i > 0; --i) a.add(i * 2); };
+                }
+                const a = ['x'];
+                a.add = Array.prototype.push;
+                const append = make(a);
+                append(1025);
+                let calls = 0;
+                a.add = () => ++calls;
+                append(2100);
+                Object.defineProperty(a, 'add', {get() { ++calls; return Array.prototype.push; }});
+                append(2500);
+                [a.length, a[0], a[1], a[1025], a[1026], calls].join()
+                """, """
+                function extend(a, n) {
+                  let calls = 0;
+                  const replacement = () => ++calls;
+                  for (let i = 0; i < n; ++i) {
+                    if ((i + 109) & 512) a.push = replacement;
+                    a.push(i);
+                  }
+                  return [calls, a.length, a[402]].join();
+                }
+                [extend([], 1700), extend([], 2000)].join()
+                """, """
+                function fill(a, n, k) {
+                  let hits = 0;
+                  for (let i = 0; i < n; ++i) {
+                    if (k) ++hits;
+                    a.push(i * k);
+                  }
+                  return [hits, a.length, String(a[700]), Object.is(a[550], -0)].join();
+                }
+                const log = [fill([], 1200, -0), fill([], 1200, NaN), fill([], 1200, 2)];
+                let sets = 0;
+                const a = new Proxy([], {set(t,k,v) { ++sets; t[k] = v; return true; }});
+                log.push(fill(a, 2600, 0), sets);
+                try { fill(Object.freeze([]), 1000, 0); } catch (e) { log.push(e.name); }
+                log.join()
+                """);
+    }
+
+    @Test
     public void testCapturedArrayBelongsToTheClosure() {
         assertStringWithJavet("""
                 function make(a) {
@@ -407,6 +523,471 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testForwardedCallBatchGuards() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((f, n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = f.forward(null, s, i) | 0;
+                  return s;
+                })
+                """);
+        JSBytecodeFunction add = (JSBytecodeFunction) context.eval("'use strict'; (function (a, b) { return a + b; })");
+        JSValue intrinsic = add.get("call");
+        add.set("forward", intrinsic);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, add, JSNumber.of(262144)), -131072);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.ForwardedCall.class);
+        assertThat(plan.stackSpace).isEqualTo(5);
+        assertThat(plan.handlerCost).isOne();
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        int cost = interval * (2 + add.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT);
+        JSValue[] args = {add, JSNumber.of(1024)};
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        frame.locals[3] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = cost;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 4)).isZero();
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.interruptCounter).isEqualTo(cost);
+            assertNumberValue(frame.locals[2], 0);
+            assertNumberValue(frame.locals[3], 0);
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 5)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isOne();
+            assertThat(vm.lastConstructorThisArg).isSameAs(JSNull.INSTANCE);
+            assertNumberValue(frame.locals[2], interval * (interval - 1) / 2);
+            assertNumberValue(frame.locals[3], interval);
+
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                add.set("forward", foreign.eval("Function.prototype.call"));
+                vm.interruptCounter = 10000;
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+                add.set("forward", intrinsic);
+                add.setClassConstructor(true);
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+                assertThat(vm.interruptCounter).isEqualTo(10000);
+                assertNumberValue(frame.locals[3], interval);
+            }
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testForwardedCallLookupAndFallback() {
+        assertStringWithJavet("""
+                function run(f, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = f.call(null, s, i) | 0;
+                  return s;
+                }
+                const add = (a, b) => a + b;
+                const log = [run(add, 262144), run((a, b) => a - b, 4097)];
+                add.call = (receiver, a, b) => a + 1;
+                log.push(run(add, 4097));
+                add.call = Function.prototype.call;
+                log.push(run(add, 4097));
+                let gets = 0;
+                Object.defineProperty(add, 'call', {get() {
+                  gets++;
+                  return gets % 2 ? Function.prototype.call : (receiver, a, b) => a - b;
+                }});
+                log.push(run(add, 4097), gets);
+                let calls = 0;
+                const proxy = new Proxy(add, {apply(t, self, args) { calls++; return t(...args); }});
+                log.push(run(proxy, 4097), calls, gets);
+                log.push(run(function(a, b) { 'use strict'; return this === null ? a + 2 : 0; }, 4097));
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testForwardedCallReceiverLookup() {
+        assertStringWithJavet("""
+                function run(f, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = f.call(receiver, s, i) | 0;
+                  return s;
+                }
+                const add = (a, b) => a + b;
+                globalThis.receiver = undefined;
+                const log = [run(add, 262144)];
+                let gets = 0;
+                Object.defineProperty(globalThis, 'receiver', { configurable: true, get() {
+                  gets++;
+                  if (gets === 513) add.call = () => -1;
+                  return null;
+                }});
+                log.push(run(add, 4097), gets);
+                delete globalThis.receiver;
+                log.join()
+                """, """
+                function run(f, undefined, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = f.call(undefined, s, i) | 0;
+                  return s;
+                }
+                const read = function(a, b) { return a + this.offset; };
+                [run((a, b) => a + b, undefined, 4097), run(read, {offset: 3}, 4097)].join()
+                """);
+    }
+
+    @Test
+    public void testForwardedCallRegisterMapping() {
+        assertStringWithJavet("""
+                function make(f) {
+                  return n => {
+                    let s = 0;
+                    for (let i = 0; i < n; i++) s = s + f.call(null, (i + 1) * 2, i - 3) * 3;
+                    return s;
+                  };
+                }
+                const a = make((x, y) => x - y), b = make(x => x);
+                const c = make((x, y) => y);
+                [a(262144), b(4097), c(4097), a(4097)].join()
+                """, """
+                function run(f, x, n) {
+                  let s = 0;
+                  for (let i = n; i > 0; i--) s += f.call(undefined, x);
+                  return s;
+                }
+                const twice = x => x * 2;
+                let conversions = 0;
+                const obj = {valueOf() { conversions++; return 3; }};
+                [run(twice, 1.5, 262144), run(twice, obj, 4097), conversions,
+                 run((x, y) => x + y, 4, 4097), run(twice, -2, 4097)].join()
+                """);
+    }
+
+    @Test
+    public void testForwardedReadBatchGuards() {
+        JSObject fixture = (JSObject) context.eval("""
+                (() => {
+                  const getters = [1, 2].map(x => ({x, get value() { return this.x; }}));
+                  const proxies = [1, 2].map(value =>
+                    new Proxy({value}, {get(target, key) { return target[key]; }}));
+                  function sum(a, n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) s = (s + a[i & 1].value) | 0;
+                    return s;
+                  }
+                  return {getters, proxies, sum, other(target, key) { return 7; }};
+                })()
+                """);
+        JSBytecodeFunction loop = (JSBytecodeFunction) fixture.get("sum");
+        JSArray getters = (JSArray) fixture.get("getters");
+        JSArray proxies = (JSArray) fixture.get("proxies");
+        JSProxy second = (JSProxy) proxies.get(1);
+        // Warm the ordinary call profile and end on a one-element batch.
+        JSValue[] args = {proxies, JSNumber.of(262145)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 393217);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.Forwarding.class);
+        VirtualMachine vm = context.getVirtualMachine();
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        frame.locals[3] = JSNumber.of(0);
+        int saved = vm.interruptCounter;
+        int depth = context.getMaxCallDepth();
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        try {
+            NumericLoop cold = NumericLoopDecoder.decode(code, header, jump, frame.caches);
+            assertThat(cold).isInstanceOf(NumericLoop.Forwarding.class);
+            vm.interruptCounter = 10000;
+            assertThat(cold.execute(frame, 0)).isZero();
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+
+            // GET_FIELD, the trap's entry charge and GET_ARRAY_EL in the trap.
+            vm.interruptCounter = (plan.handlerCost + 5) * interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - plan.stackSpace - 1)).isZero();
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertNumberValue(frame.locals[2], interval * 1.5);
+            assertNumberValue(frame.locals[3], interval);
+            assertThat(vm.lastConstructorThisArg).isSameAs(second.getHandler());
+            assertThat(vm.interruptCounter).isOne();
+
+            vm.interruptCounter = 10000;
+            vm.lastConstructorThisArg = JSUndefined.INSTANCE;
+            context.setMaxCallDepth(1);
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            context.setMaxCallDepth(depth);
+            JSValue original = second.getHandler().get("get");
+            second.getHandler().set("get", fixture.get("other"));
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            second.getHandler().set("get", original);
+            second.revoke();
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+            assertThat(vm.lastConstructorThisArg).isSameAs(JSUndefined.INSTANCE);
+            assertNumberValue(frame.locals[2], interval * 1.5);
+            assertNumberValue(frame.locals[3], interval);
+
+            // The same loop can switch to a getter. Its inner GET_FIELD must hit the live data cache.
+            assertNumberValue(loop.call(context, JSUndefined.INSTANCE, getters, JSNumber.of(2048)), 3072);
+            frame.locals[0] = getters;
+            vm.interruptCounter = (plan.handlerCost + 3) * interval + 1;
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isOne();
+            assertThat(vm.lastConstructorThisArg).isSameAs(getters.get(1));
+            ((JSObject) getters.get(1)).set("x", new JSString("3"));
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertNumberValue(frame.locals[2], interval * 3);
+            assertNumberValue(frame.locals[3], interval * 2);
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+
+            // Once the outer cache learns a data property, use its regular read without a call charge.
+            JSArray data = (JSArray) context.eval("[{value: 4}, {value: 8}]");
+            vm.interruptCounter = 60000;
+            assertNumberValue(loop.call(context, JSUndefined.INSTANCE, data, JSNumber.of(2048)), 12288);
+            // After 16 misses the cache retries every 64 reads. The short final proxy batch advanced that
+            // schedule by one, leaving 14 more GET_FIELD polls before the first successful retry.
+            int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+            assertThat(60000 - vm.interruptCounter).isEqualTo(entry + 2048 * (plan.handlerCost + 1) + 14);
+            frame.locals[0] = data;
+            vm.interruptCounter = plan.handlerCost * interval + 1;
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isOne();
+            assertNumberValue(frame.locals[2], interval * 9);
+            assertNumberValue(frame.locals[3], interval * 3);
+
+            // An early switch to ordinary data must not wait for the implicit call profile to warm up.
+            vm.interruptCounter = cold.handlerCost * interval + 1;
+            assertThat(cold.execute(frame, 0)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isOne();
+            assertNumberValue(frame.locals[2], interval * 15);
+            assertNumberValue(frame.locals[3], interval * 4);
+        } finally {
+            context.setMaxCallDepth(depth);
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testForwardedReadFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  let calls = 0;
+                  const targets = [{value: 1}, {value: 2}];
+                  const handlers = targets.map(() => ({get(t, k) { return t[k]; }}));
+                  const items = targets.map((t, i) => new Proxy(t, handlers[i]));
+                  function sum(n) {
+                    let s = 0;
+                    for (let i = n, end = 0; i > end; --i) s = s + 2 * items[(i ^ 1) & 1].value;
+                    return s;
+                  }
+                  const log = [sum(262145)];
+                  targets[1].value = 7;
+                  log.push(sum(4097));
+                  const get = handlers[1].get;
+                  Object.defineProperty(handlers[1], 'get', {get() { calls++; return get; }});
+                  log.push(sum(4097), calls);
+                  Object.defineProperty(targets[0], 'value', {get() { calls++; return 3; }});
+                  log.push(sum(4097), calls);
+                  items[1] = new Proxy(Object.freeze({value: 4}), {get() { calls++; return 5; }});
+                  try { sum(4097); } catch (e) { log.push(e.name, calls); }
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  let calls = 0;
+                  const items = [1, 2].map(x => ({x, y: 7, get value() { return this.x; }}));
+                  function sum() {
+                    let s = 0;
+                    for (let i = 0, n = 262145; i < n; ++i) s = s + items[i & 1].value;
+                    return s;
+                  }
+                  const log = [sum()];
+                  Object.defineProperty(items[1], 'value', {get() { return this.y; }});
+                  log.push(sum());
+                  Object.defineProperty(items[0], 'x', {get() { calls++; return 5; }});
+                  log.push(sum(), calls);
+                  items[1] = new Proxy({value: 2}, {get(t, k) { throw 'stop'; }});
+                  try { sum(); } catch (e) { log.push(e, calls); }
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testIndexedMethodBatchGuards() {
+        JSObject fixture = (JSObject) context.eval("""
+                (() => {
+                  const base = {read() { return this.x; }};
+                  const proto = Object.create(Object.create(base));
+                  const items = [1, 2].map(x => Object.assign(Object.create(proto), {x, y: 3}));
+                  function sum(a, n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) s = (s + a[i & 1].read()) | 0;
+                    return s;
+                  }
+                  return {items, base, sum, product() { return this.x * this.y; }};
+                })()
+                """);
+        JSBytecodeFunction loop = (JSBytecodeFunction) fixture.get("sum");
+        JSObject base = (JSObject) fixture.get("base");
+        JSArray items = (JSArray) fixture.get("items");
+        JSValue[] args = {items, JSNumber.of(1024)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 1536);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.IndexedMethod.class);
+        assertThat(plan.stackSpace).isEqualTo(4);
+        VirtualMachine vm = context.getVirtualMachine();
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        frame.locals[3] = JSNumber.of(0);
+        int saved = vm.interruptCounter;
+        int depth = context.getMaxCallDepth();
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        try {
+            // GET_ARRAY_EL and the entry charge of a seven-byte method. CALL_METHOD runs inline.
+            vm.interruptCounter = 3 * interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 3)).isZero();
+            assertThat(plan.execute(frame, frame.stack().length - 4)).isEqualTo(interval);
+            assertNumberValue(frame.locals[2], interval / 2 * 3);
+            assertNumberValue(frame.locals[3], interval);
+            assertThat(vm.lastConstructorThisArg).isSameAs(items.get(1));
+            assertThat(vm.interruptCounter).isEqualTo(1);
+
+            base.set("read", fixture.get("product"));
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 4608);
+            vm.interruptCounter = 5 * interval + 1;
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertNumberValue(frame.locals[2], interval / 2 * 12);
+            assertNumberValue(frame.locals[3], 2 * interval);
+
+            vm.interruptCounter = 10000;
+            context.setMaxCallDepth(1);
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            context.setMaxCallDepth(depth);
+            JSObject second = (JSObject) items.get(1);
+            second.set("y", new JSString("4"));
+            vm.lastConstructorThisArg = JSUndefined.INSTANCE;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertThat(vm.lastConstructorThisArg).isSameAs(JSUndefined.INSTANCE);
+            assertNumberValue(frame.locals[2], interval / 2 * 12);
+            assertNumberValue(frame.locals[3], 2 * interval);
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+        } finally {
+            context.setMaxCallDepth(depth);
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testIndexedMethodFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  const objects = [
+                    {x: 1, y: 7, read() { return this.x; }},
+                    {x: 2, y: 8, read() { return this.y; }}
+                  ];
+                  function sum(n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) s += objects[i & 1].read();
+                    return s;
+                  }
+                  const log = [sum(4096)];
+                  objects[0].read = objects[1].read;
+                  log.push(sum(4097));
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  const base = {read() { return this.x; }};
+                  const items = [1, 2].map(x => Object.assign(Object.create(base), {x}));
+                  function sum(n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) s = s + items[i & 1].read();
+                    return s;
+                  }
+                  const log = [sum(4096)];
+                  Object.setPrototypeOf(items[1], {read() { return 7; }});
+                  log.push(sum(4097));
+                  Object.setPrototypeOf(items[1], base);
+                  items[1].x = 5;
+                  log.push(sum(4097));
+                  base.x = 9;
+                  items[0] = Object.create(base);
+                  items[1] = Object.create(base);
+                  log.push(sum(4097));
+                  base.x = 3;
+                  log.push(sum(4097));
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  const base = {read() { return this.x; }}, middle = Object.create(base);
+                  const a = Array.from({length: 1301}, (_, x) => Object.assign(Object.create(middle), {x}));
+                  const log = [];
+                  function run(n) {
+                    let s = 0;
+                    try {
+                      for (let i = 0; i < n; i++) s = (s + a[i].read()) | 0;
+                    } catch (e) { log.push(String(e)); }
+                    return s;
+                  }
+                  log.push(run(a.length));
+                  Object.setPrototypeOf(a[615], {read() { log.push("other"); return -1; }});
+                  a[660].read = function() { log.push("own"); return 0; };
+                  a[700] = new Proxy(a[700], {get(t, k) { log.push(k); return t[k]; }});
+                  Object.defineProperty(a[751], "x", {get() { log.push("x"); return ++a[752].x; }});
+                  a[920].x = {valueOf() { log.push("convert"); return 7; }};
+                  Object.defineProperty(a[980], "read", {get() { throw "stop"; }});
+                  log.push(run(a.length), a[752].x);
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  const base = {m() { return this.x; }};
+                  const array = [1, 2].map(x => Object.assign(Object.create(base), {x, y: 0.25}));
+                  function total(n, low) {
+                    let s = 0;
+                    for (let i = n; i > low; --i) s += 2 * array[(i + 1) & 1].m();
+                    return s;
+                  }
+                  let calls = 0;
+                  const log = [total(1051, 0)];
+                  base.m = function() { return this.x - this.y; };
+                  log.push(total(1051, 0));
+                  Object.defineProperty(base, "m", {get() {
+                    ++calls;
+                    return function() { return this.y; };
+                  }});
+                  log.push(total(1051, 0), calls);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testIndexedWriteBatchAndInterrupt() {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((a, n) => {
@@ -691,6 +1272,157 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testPushPopBatchAndInterrupts() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((a, n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    a.push(i);
+                    s = (s + a.pop()) | 0;
+                  }
+                  return s;
+                })
+                """);
+        JSArray array = (JSArray) context.eval("[11, 12]");
+        JSValue[] args = {array, JSNumber.of(1024)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 523776);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.PushPop.class);
+        assertThat(plan.stackSpace).isEqualTo(3);
+        assertThat(plan.handlerCost).isEqualTo(2);
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        frame.locals[3] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = interval * 2;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 2)).isZero();
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertNumberValue(frame.locals[2], interval * (interval - 1) / 2);
+            assertNumberValue(frame.locals[3], interval);
+            assertThat(array.getLength()).isEqualTo(2);
+            assertThat(array.get(2)).isSameAs(JSUndefined.INSTANCE);
+
+            vm.interruptCounter = 10000;
+            frame.locals[2] = VirtualMachine.UNINITIALIZED_MARKER;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            frame.locals[2] = JSNumber.of(0);
+            frame.locals[3] = JSNumber.of(interval);
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            assertThat(vm.interruptCounter).isEqualTo(9999);
+            assertThat(array.getLength()).isEqualTo(2);
+            // Stop at the second native entry after a successful push.
+            NumericLoop.PushPop pair = (NumericLoop.PushPop) plan;
+            assertThatThrownBy(() -> pair.checkPop(vm, array, interval)).isInstanceOf(JSTerminationException.class);
+            assertThat(vm.interruptCounter).isEqualTo(9997);
+            assertNumberValue(array.get("length"), 3);
+            assertNumberValue(array.get(2), interval);
+            assertNumberValue(frame.locals[3], interval);
+            context.getRuntime().clearInterrupt();
+            frame.locals[0] = context.eval("Object.freeze([1, 2])");
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            frame.locals[0] = array;
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                context.getGlobalObject().set("otherPop", foreign.eval("Array.prototype.pop"));
+                context.eval("Array.prototype.pop = otherPop");
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+                assertNumberValue(array.get(2), interval);
+            }
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testPushPopExpressionsAndClosures() {
+        assertStringWithJavet("""
+                function make(a) {
+                  a.add = Array.prototype.push;
+                  a.take = Array.prototype.pop;
+                  return (n, k) => {
+                    let s = 1;
+                    for (let i = n; i > 0; --i) {
+                      a.add((i + s) * k);
+                      s = (s - i + a.take() * 3) | 0;
+                    }
+                    return [s, a.length, a[0], a.length in a].join();
+                  };
+                }
+                const first = make([1, 2]), second = make(['x']);
+                [first(1025, 2), second(1600, 0.25), first(1200, NaN), second(901, -1)].join()
+                """, """
+                const a = [];
+                function last(a, n, k) {
+                  let s = 0;
+                  for (let i = 0; i < n; ++i) { a.push(i * k); s = a.pop(); }
+                  return Object.is(s, -0) ? '-0' : String(s);
+                }
+                function bits(a, n) {
+                  let x = 1.5, y = 0;
+                  for (let i = 0; i < n; ++i) { a.push(0); x = x | a.pop(); }
+                  for (let i = 0; i < n; ++i) { a.push(i | 0); y = a.pop(); }
+                  return [x, y].join();
+                }
+                function late(a, n, k) {
+                  let s = 0;
+                  for (let i = 0; i < n; ++i) { a.push((i - 700) * k); s = a.pop(); }
+                  return s;
+                }
+                [last(a, 1024, -0), last(a, 1200, NaN), last(a, 902, Infinity),
+                  bits(a, 1457), late(a, 701, Infinity), a.length].join()
+                """);
+    }
+
+    @Test
+    public void testPushPopGuards() {
+        assertStringWithJavet("""
+                function sum(a, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) { a.push(i); s += a.pop(); }
+                  return s;
+                }
+                const a = [], log = [sum(a, 1025)];
+                let calls = 0;
+                const pop = a.pop;
+                a.pop = function() { ++calls; return pop.call(this) + 1; };
+                // Run beyond the retry interval after each failed guard.
+                log.push(sum(a, 2500), calls);
+                Object.defineProperty(a, 'pop', {get() { calls += this.length; return pop; }});
+                log.push(sum(a, 2500), calls);
+                const b = new Proxy([], {deleteProperty(t, k) { ++calls; return Reflect.deleteProperty(t, k); }});
+                log.push(sum(b, 2500), calls);
+                const c = [], proto = Object.create(Array.prototype);
+                Object.defineProperty(proto, '0', {set(v) { calls += v; }, get() { return 7; }});
+                Object.setPrototypeOf(c, proto);
+                log.push(sum(c, 2500), calls, c.length);
+                for (const bad of [Object.freeze([]), Object.preventExtensions([]),
+                                   Object.defineProperty([], 'length', {writable: false})]) {
+                  try { sum(bad, 700); } catch (e) { log.push(e.name, bad.length); }
+                }
+                log.join()
+                """, """
+                function transfer(a, b, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; ++i) { a.push(i); s += b.pop(); }
+                  return [s, a.length, b.length].join();
+                }
+                const a = [], b = new Array(1024).fill(3);
+                [transfer(a, a, 1024), transfer(a, b, 1024)].join()
+                """);
+    }
+
+    @Test
     public void testStringIndexBatchGuards() {
         JSBytecodeFunction function = (JSBytecodeFunction) context.eval("""
                 ((text, n) => {
@@ -811,6 +1543,131 @@ public class NumericLoopTest extends BaseJavetTest {
                   return [s, calls].join();
                 }
                 run('AB', 1201)
+                """);
+    }
+
+    @Test
+    public void testUnaryBatchGuards() {
+        JSBytecodeFunction function = (JSBytecodeFunction) context.eval("""
+                (n => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s += Math.floor(Math.sqrt(i));
+                  return s;
+                })
+                """);
+        Bytecode code = function.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        // Warm both the ordinary call sites and the decoded loop.
+        JSValue[] args = {JSNumber.of(32768)};
+        assertNumberValue(function.call(context, JSUndefined.INSTANCE, args), 3938017);
+        NumericLoop plan = function.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.Unary.class);
+        // The sum, two method/receiver pairs and the argument are live at the inner call.
+        assertThat(plan.stackSpace).isEqualTo(6);
+        assertThat(plan.handlerCost).isEqualTo(2);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[1] = JSNumber.of(0);
+        frame.locals[2] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = 2 * interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 5)).isZero();
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.interruptCounter).isEqualTo(2 * interval);
+            assertNumberValue(frame.locals[1], 0);
+            assertNumberValue(frame.locals[2], 0);
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertNumberValue(frame.locals[1], 2600);
+            assertNumberValue(frame.locals[2], interval);
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                JSObject math = (JSObject) context.eval("Math");
+                math.set("floor", foreign.eval("Math.floor"));
+                vm.interruptCounter = 10000;
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+                assertThat(vm.interruptCounter).isEqualTo(10000);
+                assertNumberValue(frame.locals[1], 2600);
+                assertNumberValue(frame.locals[2], interval);
+            }
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testUnaryLookupAndFallback() {
+        assertStringWithJavet("""
+                globalThis.ops = {outer: Math.floor, inner: Math.sqrt};
+                function sum(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s += ops.outer(ops.inner(i));
+                  return s;
+                }
+                const log = [sum(32768)];
+                ops.outer = Math.ceil;
+                log.push(sum(1537));
+                let calls = 0;
+                ops.inner = function(x) { ++calls; return this === ops ? x * 2 : -1; };
+                log.push(sum(1537), calls);
+                ops.inner = Math.sqrt;
+                let reads = 0;
+                // Allow the loop to retry after the previous guard failure before the getter throws.
+                Object.defineProperty(ops, 'outer', {get() {
+                  if (++reads === 2600) throw 'stop';
+                  return Math.floor;
+                }});
+                try { sum(3073); } catch (e) { log.push(e, reads); }
+                globalThis.ops = new Proxy({outer: Math.abs, inner: Math.sign}, {
+                  get(t, key) { ++reads; return t[key]; }
+                });
+                log.push(sum(3073), reads);
+                log.join()
+                """, """
+                globalThis.tools = Math;
+                function run(n, x) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = (s + tools.abs(x)) | 0;
+                  return s;
+                }
+                const log = [run(32768, -3)];
+                let calls = 0;
+                log.push(run(1280, {valueOf() { ++calls; return -7; }}), calls);
+                Object.defineProperty(globalThis, 'tools', {get() { ++calls; return Math; }});
+                log.push(run(3073, 5), calls);
+                log.join()
+                """, """
+                function sum(n, shadow) {
+                  if (shadow) eval("var Math = {abs(x) { return x + 3; }}");
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s += Math.abs(i);
+                  return s;
+                }
+                const log = [sum(32768, false), sum(1537, true), sum(3073, false)];
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testUnaryNumericExpressions() {
+        assertStringWithJavet("""
+                function run(n, x) {
+                  let a = 0, b = 0, c = 0;
+                  for (let i = 0; i < n; i++) a = (a + Math.ceil(Math.sqrt(i + x) * 2) + Math.sign(i - x)) | 0;
+                  for (let i = n; i > 0; --i) b = Math.sign(Math.ceil(x));
+                  for (let i = 0; i < n; i++) c = Math.abs(Math.floor(Math.sqrt(i)));
+                  return [a, b, Object.is(b, -0), c].join();
+                }
+                [0, -0, -0.5, 1.25, Infinity, -Infinity, NaN].map(x => run(32768, x)).join('|')
                 """);
     }
 

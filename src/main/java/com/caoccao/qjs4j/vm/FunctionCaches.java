@@ -317,7 +317,7 @@ public final class FunctionCaches {
             }
             return null;
         }
-        NumericLoop plan = NumericLoopDecoder.decode(bytecode, header, jump);
+        NumericLoop plan = NumericLoopDecoder.decode(bytecode, header, jump, this);
         LoopFeedback feedback = new LoopFeedback(plan);
         sites[jump] = feedback;
         if (LoopFeedback.CALL_PROFILE_SAMPLES > 0 && plan instanceof NumericLoop.DirectCall) {

@@ -2279,6 +2279,45 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * A named own property on a shared, immutable shape. The shape identifies the slot, never the value or the getter.
+     * Neither lookup can run script. Array indices can have separate storage and are excluded.
+     *
+     * @hidden
+     */
+    public static final class OwnProperty {
+        private final boolean accessor;
+        private final int offset;
+        private final JSShape shape;
+
+        private OwnProperty(JSShape shape, int offset) {
+            this.shape = shape;
+            this.offset = offset;
+            accessor = (shape.getFlagsAt(offset) & JSShape.ACCESSOR) != 0;
+        }
+
+        public JSFunction getter(JSObject object) {
+            return accessor && object.getClass() == JSObject.class && object.shape == shape
+                    ? object.getterAt(offset)
+                    : null;
+        }
+
+        public JSValue value(JSObject object) {
+            return !accessor && object.getClass() == JSObject.class && object.shape == shape
+                    ? object.propertyValues[offset]
+                    : null;
+        }
+
+        public static OwnProperty find(JSContext context, JSObject object, JSPropertyKey key) {
+            if (object.getClass() != JSObject.class || object.context != context || !object.shape.isShared()
+                    || !key.isString() || key.toArrayIndex() >= 0) {
+                return null;
+            }
+            int offset = object.shape.getPropertyOffset(key);
+            return offset < 0 ? null : new OwnProperty(object.shape, offset);
+        }
+    }
+
+    /**
      * The slots only a few objects use, held out of line so that every other object is a reference smaller for each:
      * the stack trace captured on an error object, the [[PrimitiveValue]] of a wrapper object, and the
      * {@code WeakMap}/{@code WeakSet} entries naming the object as their key.

@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
+import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
@@ -88,6 +90,13 @@ abstract sealed class NumericLoop {
 
     abstract int executeBatch(StackFrame frame, int sp);
 
+    private static JSNativeFunction arrayMethod(StackFrame frame, JSArray array, int atom) {
+        JSPropertyCache field = frame.caches.findFieldReadCache(atom);
+        return field != null && field.get(frame.virtualMachine.context, array) instanceof JSNativeFunction function
+                ? function
+                : null;
+    }
+
     /** A negative operand names a capture. Resolve it in this closure, never in the shared template. */
     private static JSValue receiver(StackFrame frame, int source) {
         if (source >= 0) {
@@ -98,6 +107,78 @@ abstract sealed class NumericLoop {
             return null;
         }
         return frame.varRefs[capture].get();
+    }
+
+    /** Commit each push immediately. A failed dense append leaves that iteration for ordinary dispatch. */
+    static final class Append extends NumericLoop {
+        private final int comparison;
+        private final Guard guard;
+        private final int increment;
+        private final int limit;
+        private final Push push;
+
+        Append(int counter, int limit, int comparison, int increment, int stackSpace, int[] inputs, double[] initial,
+                Binary[] operations, Push push, Guard guard) {
+            super(counter, new Result(push.input, false), stackSpace, push.callCost, inputs, initial, operations);
+            this.comparison = comparison;
+            this.guard = guard;
+            this.increment = increment;
+            this.limit = limit;
+            this.push = push;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (!(receiver(frame, push.source) instanceof JSArray array)) {
+                return -1;
+            }
+            JSNativeFunction method = arrayMethod(frame, array, push.atom);
+            if (method == null) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[destination], registers[limit])) {
+                    int start = 0;
+                    if (guard != null) {
+                        evaluate(registers, 0, guard.position);
+                        double test = registers[guard.input];
+                        if ((test != 0 && !Double.isNaN(test)) != guard.truthy) {
+                            break;
+                        }
+                        start = guard.position;
+                    }
+                    evaluate(registers, start, push.position);
+                    // The native helper checks callback identity, realm, writable storage and interruption.
+                    if (method.tryCallArrayPush(vm.context, array, JSNumber.of(registers[push.input])) == null) {
+                        if (count == 0) {
+                            return -1;
+                        }
+                        break;
+                    }
+                    registers[destination] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= handlerCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
+        }
     }
 
     record Binary(int opcode, int left, int right, int output) {
@@ -122,7 +203,7 @@ abstract sealed class NumericLoop {
         }
     }
 
-    /** A direct call with an undefined receiver. A negative second operand means only one argument was supplied. */
+    /** Target and numeric operands of a direct or forwarded call. A negative second operand denotes one argument. */
     record Call(int position, int base, int source, int first, int second, int output) {
     }
 
@@ -235,8 +316,8 @@ abstract sealed class NumericLoop {
      * Resolve the live callee on every batch. Between polls the caller and callee only compute numbers, so neither can
      * rebind the function or observe intermediate call frames. Leave a due interrupt to the exact call site.
      */
-    static final class DirectCall extends NumericLoop {
-        private final Call call;
+    static sealed class DirectCall extends NumericLoop {
+        final Call call;
         private final int comparison;
         private final int counter;
         private final int increment;
@@ -256,22 +337,14 @@ abstract sealed class NumericLoop {
         @Override
         int executeBatch(StackFrame frame, int sp) {
             VirtualMachine vm = frame.virtualMachine;
-            if (!(receiver(frame, call.source) instanceof JSBytecodeFunction function)
-                    || !function.isDirectlyCallable(vm.context)) {
+            if (!(receiver(frame, call.source) instanceof JSBytecodeFunction function)) {
                 return -1;
             }
-            NumericCallback.Plan callee = function.getTemplate().caches.getNumericCallback();
-            if (callee == null || callee.comparison() >= 0 || callee.parameters() == 2 && call.second < 0
-                    || !NumericCallback.canCall(vm.context, function, callee.parameters())
-                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth() || vm.context.hasPendingException()) {
+            Counted loop = link(frame, function);
+            if (loop == null) {
                 return -1;
             }
-            Link current = link;
-            if (current == null || current.callee != callee) {
-                current = new Link(callee, inline(callee));
-                link = current;
-            }
-            int count = current.loop.execute(frame, sp);
+            int count = loop.execute(frame, sp);
             if (count > 0) {
                 vm.lastConstructorThisArg = function.getCallReceiver(vm.context, JSUndefined.INSTANCE);
             }
@@ -305,6 +378,27 @@ abstract sealed class NumericLoop {
             int space = Math.max(stackSpace, call.base + callee.stackSpace());
             return new Counted(counter, limit, comparison, increment, destination, output, space,
                     handlerCost + callee.charge(), inputs, constants, body, null);
+        }
+
+        final Counted link(StackFrame frame, JSBytecodeFunction function) {
+            VirtualMachine vm = frame.virtualMachine;
+            // Avoid touching another realm's caches. canCall checks callability once we know the parameter count.
+            JSContext home = function.getHomeContext();
+            if (home != null && home != vm.context) {
+                return null;
+            }
+            NumericCallback.Plan callee = function.getTemplate().caches.getNumericCallback();
+            if (callee == null || callee.comparison() >= 0 || callee.parameters() == 2 && call.second < 0
+                    || !NumericCallback.canCall(vm.context, function, callee.parameters())
+                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth() || vm.context.hasPendingException()) {
+                return null;
+            }
+            Link current = link;
+            if (current == null || current.callee != callee) {
+                current = new Link(callee, inline(callee));
+                link = current;
+            }
+            return current.loop;
         }
 
         private int slot(NumericCallback.Plan callee, int register) {
@@ -395,6 +489,421 @@ abstract sealed class NumericLoop {
         }
     }
 
+    /** A forwarded receiver is either a literal or a global data read. Never retain the current global value. */
+    record Forward(int atom, JSValue literal, int global, int callCost) {
+        private JSValue resolveThis(StackFrame frame) {
+            if (literal != null) {
+                return literal;
+            }
+            if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
+                return null;
+            }
+            JSValue value = frame.caches.getGlobalVariableCache(global).get(frame.virtualMachine.context);
+            return value == JSNull.INSTANCE || value == JSUndefined.INSTANCE ? value : null;
+        }
+    }
+
+    /**
+     * Function.prototype.call forwards a nullish receiver and numeric arguments. The property cache must still resolve
+     * to this realm's intrinsic on each batch. Only the arithmetic is shared with a direct call because the native
+     * entry checks for interruption on every iteration.
+     */
+    static final class ForwardedCall extends DirectCall {
+        private final Forward forward;
+
+        ForwardedCall(int counter, int limit, int comparison, int increment, int destination, Result result,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, Call call,
+                Forward forward) {
+            super(counter, limit, comparison, increment, destination, result, stackSpace, handlerCost, inputs, initial,
+                    operations, call);
+            this.forward = forward;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            VirtualMachine vm = frame.virtualMachine;
+            JSPropertyCache field = frame.caches.findFieldReadCache(forward.atom);
+            if (field == null || !(receiver(frame, call.source) instanceof JSBytecodeFunction target)
+                    || !vm.context.isFunctionCallIntrinsic(field.get(vm.context, target))) {
+                return -1;
+            }
+            JSValue thisArg = forward.resolveThis(frame);
+            if (thisArg == null) {
+                return -1;
+            }
+            Counted loop = link(frame, target);
+            if (loop == null) {
+                return -1;
+            }
+            // The linked body includes the target's operand stack and activation charge.
+            if (frame.stack().length - sp < loop.stackSpace
+                    || vm.interruptCounter <= loop.handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                return 0;
+            }
+            double[] registers = loop.initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            return run(frame, target, thisArg, loop, registers);
+        }
+
+        private int run(StackFrame frame, JSBytecodeFunction target, JSValue thisArg, Counted loop,
+                double[] registers) {
+            VirtualMachine vm = frame.virtualMachine;
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(loop.comparison, registers[loop.counter], registers[loop.limit])) {
+                    vm.checkExecutionInterrupt();
+                    registers[destination] = loop.evaluateResult(registers, 0);
+                    registers[loop.counter] += loop.increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                // The handler was entered, but the target did not run for this iteration.
+                vm.interruptCounter -= forward.callCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    frame.locals[loop.counter] = JSNumber.of(registers[loop.counter]);
+                    vm.lastConstructorThisArg = target.getCallReceiver(vm.context, thisArg);
+                    vm.interruptCounter -= count * loop.handlerCost;
+                }
+            }
+            return count;
+        }
+    }
+
+    /**
+     * A batch-local pair of slots for an implicit call and the field it returns. Each receiver can have a different
+     * closure, even on the same shape. Check the live function against the decoded template on every read.
+     */
+    private record ForwardedRead(boolean proxy, JSObject.OwnProperty callee, FunctionTemplate template,
+            JSObject.OwnProperty field, int charge) {
+        JSNumber load(JSContext context, JSObject receiver) {
+            JSValue function;
+            JSObject source;
+            if (proxy) {
+                if (!(receiver instanceof JSProxy p) || p.isRevoked() || p.getContext() != context
+                        || !(p.getTarget() instanceof JSObject target)) {
+                    return null;
+                }
+                function = callee.value(p.getHandler());
+                source = target;
+            } else {
+                function = callee.getter(receiver);
+                source = receiver;
+            }
+            if (!(function instanceof JSBytecodeFunction f) || f.getTemplate() != template || f.isArrow()
+                    || !NumericCallback.canCall(context, f, proxy ? 2 : 0)) {
+                return null;
+            }
+            // A forwarding trap returns the actual own data value. Nothing can mutate the target between the
+            // read and the proxy invariant check. Leave NaN to the general comparison.
+            return field.value(source) instanceof JSNumber number && !Double.isNaN(number.value()) ? number : null;
+        }
+
+        static ForwardedRead link(JSContext context, JSObject receiver, JSPropertyKey key) {
+            if (receiver instanceof JSProxy proxy) {
+                return linkProxy(context, proxy, key);
+            }
+            JSObject.OwnProperty callee = JSObject.OwnProperty.find(context, receiver, key);
+            if (callee == null || !(callee.getter(receiver) instanceof JSBytecodeFunction function)) {
+                return null;
+            }
+            FunctionTemplate template = function.getTemplate();
+            Bytecode code = template.bytecode;
+            int length = code.getLength();
+            // get name() { return this.field; }
+            if (length != 1 + OpcodeCodes.SIZE_I32 + 1 || code.readOpcode(0) != OpcodeCodes.PUSH_THIS
+                    || code.readOpcode(1) != OpcodeCodes.GET_FIELD
+                    || code.readOpcode(length - 1) != OpcodeCodes.RETURN) {
+                return null;
+            }
+            JSPropertyCache cache = template.caches.findFieldReadCache(code.readI32(2));
+            JSObject.OwnProperty field = cache == null ? null : cache.findOwnData(context, receiver);
+            // The caller pays for its GET_FIELD miss and the getter entry.
+            int charge = 1 + (1 + length / Interpreter.CODE_BYTES_PER_COUNT);
+            return field == null ? null : new ForwardedRead(false, callee, template, field, charge);
+        }
+
+        private static ForwardedRead linkProxy(JSContext context, JSProxy proxy, JSPropertyKey key) {
+            if (proxy.isRevoked() || proxy.getContext() != context || !(proxy.getTarget() instanceof JSObject target)) {
+                return null;
+            }
+            JSObject handler = proxy.getHandler();
+            JSObject.OwnProperty callee = JSObject.OwnProperty.find(context, handler, JSPropertyKey.GET);
+            if (callee == null || !(callee.value(handler) instanceof JSBytecodeFunction function)) {
+                return null;
+            }
+            FunctionTemplate template = function.getTemplate();
+            Bytecode code = template.bytecode;
+            int length = code.getLength();
+            // get(target, key) { return target[key]; }
+            int second = OpcodeCodes.SIZE_U16;
+            if (length != 2 * second + 2 || code.getLocalCount() < 2 || code.readOpcode(0) != OpcodeCodes.GET_LOC
+                    || code.readU16(1) != 0 || code.readOpcode(second) != OpcodeCodes.GET_LOC
+                    || code.readU16(second + 1) != 1 || code.readOpcode(length - 2) != OpcodeCodes.GET_ARRAY_EL
+                    || code.readOpcode(length - 1) != OpcodeCodes.RETURN) {
+                return null;
+            }
+            JSObject.OwnProperty field = JSObject.OwnProperty.find(context, target, key);
+            // The caller's GET_FIELD miss, the trap entry and the trap's GET_ARRAY_EL.
+            int charge = 1 + (1 + length / Interpreter.CODE_BYTES_PER_COUNT) + 1;
+            return field == null ? null : new ForwardedRead(true, callee, template, field, charge);
+        }
+    }
+
+    /**
+     * A named field that consistently missed the data cache can be a getter or proxy trap. Keep that profile separate
+     * from Counted.executeBatch so C2 sees only ordinary data reads there. Fall back to the original plan if a later
+     * activation populates the cache. Neither plan retains a receiver across batches.
+     */
+    static final class Forwarding extends NumericLoop {
+        // Let C2 profile the ordinary interpreter and implicit calls before batching removes most of them.
+        private static final int PROFILE_SAMPLES = 512;
+        private final Counted loop;
+        private int profileSamples;
+
+        Forwarding(Counted loop) {
+            super(loop.destination, loop.result, loop.stackSpace, loop.handlerCost, loop.inputs, loop.initial,
+                    loop.operations);
+            this.loop = loop;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            IndexedRead read = loop.read;
+            JSPropertyCache cache = frame.caches.findFieldReadCache(read.atom);
+            if (cache == null || !cache.hasOnlyMisses()) {
+                return loop.executeBatch(frame, sp);
+            }
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            JSArray array = read.array(frame);
+            if (array == null || vm.pendingException != null || vm.context.hasPendingException()
+                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth()) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            if (!Interpreter.compare(loop.comparison, registers[loop.counter], registers[loop.limit])) {
+                return 0;
+            }
+            evaluate(registers, 0, read.position);
+            JSObject object = read.object(array, registers);
+            if (object == null) {
+                return -1;
+            }
+            ForwardedRead link = ForwardedRead.link(vm.context, object, frame.caches.getPropertyKey(read.atom));
+            if (link == null) {
+                return -1;
+            }
+            int cost = handlerCost + link.charge;
+            if (frame.stack().length - sp < stackSpace + (link.proxy ? 2 : 1)
+                    || vm.interruptCounter <= cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                return 0;
+            }
+            int count = 0;
+            while (true) {
+                JSNumber value = link.load(vm.context, object);
+                if (value == null) {
+                    return -1;
+                }
+                registers[read.output] = value.value();
+                registers[destination] = evaluateResult(registers, read.position);
+                registers[loop.counter] += loop.increment;
+                count++;
+                if (count == Interpreter.BACKWARD_JUMPS_PER_POLL
+                        || !Interpreter.compare(loop.comparison, registers[loop.counter], registers[loop.limit])) {
+                    break;
+                }
+                evaluate(registers, 0, read.position);
+                object = read.object(array, registers);
+                if (object == null) {
+                    return -1;
+                }
+            }
+            frame.locals[destination] = JSNumber.of(registers[destination]);
+            frame.locals[loop.counter] = JSNumber.of(registers[loop.counter]);
+            cache.recordGetMisses(vm.context, count);
+            vm.lastConstructorThisArg = link.proxy ? ((JSProxy) object).getHandler() : object;
+            vm.interruptCounter -= count * cost;
+            return count;
+        }
+    }
+
+    /** Continue the batch only if this numeric branch skips the unoptimized block. */
+    record Guard(int position, int input, boolean truthy) {
+    }
+
+    /**
+     * An inherited method returning a numeric field or a binary expression over two fields of this. Once the first
+     * receiver proves that the method is inherited, other plain objects with the same shape and prototype resolve the
+     * same function until the next poll. The field value still comes from each receiver. Neither cache lookup runs
+     * script, so a miss can discard the entire batch.
+     */
+    static final class IndexedMethod extends NumericLoop {
+        /** PUSH_THIS, GET_FIELD name. The two call operands leave room for two such loads. */
+        private static final int LOAD_SIZE = 1 + OpcodeCodes.SIZE_I32;
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private final int method;
+        private final IndexedRead read;
+
+        IndexedMethod(int counter, int limit, int comparison, int increment, int destination, Result result,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read,
+                int method) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.read = read;
+            this.method = method;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            VirtualMachine vm = frame.virtualMachine;
+            JSArray array = read.array(frame);
+            if (array == null || vm.pendingException != null || vm.context.hasPendingException()
+                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth()) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            if (!Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                return 0;
+            }
+            evaluate(registers, 0, read.position);
+            JSObject object = read.object(array, registers);
+            if (object == null) {
+                return -1;
+            }
+            // Resolve once before the loop so C2 can hoist the invariant method and slot checks.
+            FieldMethod callee = resolveMethod(frame, object);
+            if (callee == null) {
+                return -1;
+            }
+            if (vm.interruptCounter <= callee.cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                return 0;
+            }
+            int count = 0;
+            while (true) {
+                JSNumber number = callee.invoke(vm.context, object);
+                if (number == null) {
+                    return -1;
+                }
+                registers[read.output] = number.value();
+                registers[destination] = evaluateResult(registers, read.position);
+                registers[counter] += increment;
+                count++;
+                if (count == Interpreter.BACKWARD_JUMPS_PER_POLL
+                        || !Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    break;
+                }
+                evaluate(registers, 0, read.position);
+                object = read.object(array, registers);
+                if (object == null) {
+                    return -1;
+                }
+            }
+            frame.locals[destination] = JSNumber.of(registers[destination]);
+            frame.locals[counter] = JSNumber.of(registers[counter]);
+            vm.lastConstructorThisArg = object;
+            vm.interruptCounter -= count * callee.cost;
+            return count;
+        }
+
+        private JSPropertyCache field(FunctionTemplate template, int pc) {
+            Bytecode code = template.bytecode;
+            if (code.readOpcode(pc) != OpcodeCodes.PUSH_THIS || code.readOpcode(pc + 1) != OpcodeCodes.GET_FIELD) {
+                return null;
+            }
+            return template.caches.findFieldReadCache(code.readI32(pc + 2));
+        }
+
+        private FieldMethod resolveMethod(StackFrame frame, JSObject object) {
+            JSContext context = frame.virtualMachine.context;
+            JSPropertyCache methods = frame.caches.findFieldReadCache(method);
+            if (methods == null || object.getClass() != JSObject.class
+                    || object.hasOwnProperty(frame.caches.getPropertyKey(method))
+                    || !(methods.get(context, object) instanceof JSBytecodeFunction function)
+                    || !function.isDirectlyCallable(context) || function.isArrow() || function.isDerivedConstructor()
+                    || function.getCapturedDerivedThisRef() != null || function.getSelfLocalIndex() >= 0) {
+                return null;
+            }
+            FunctionTemplate template = function.getTemplate();
+            Bytecode code = template.bytecode;
+            int length = code.getLength();
+            if ((length != LOAD_SIZE + 1 && length != 2 * LOAD_SIZE + 2)
+                    || code.readOpcode(length - 1) != OpcodeCodes.RETURN) {
+                return null;
+            }
+            JSPropertyCache left = field(template, 0);
+            if (left == null) {
+                return null;
+            }
+            int cost = handlerCost + 1 + length / Interpreter.CODE_BYTES_PER_COUNT;
+            JSObject.OwnProperty own = left.findOwnData(context, object);
+            if (length == LOAD_SIZE + 1) {
+                return new FieldMethod(object, left, null, -1, cost, own);
+            }
+            JSPropertyCache right = field(template, LOAD_SIZE);
+            return right == null ? null : new FieldMethod(object, left, right, code.readOpcode(length - 2), cost, own);
+        }
+
+        /** Valid only within this batch. The live receiver and property caches never enter the shared plan. */
+        private record FieldMethod(JSObject first, JSPropertyCache left, JSPropertyCache right, int operator, int cost,
+                JSObject.OwnProperty own) {
+            JSNumber invoke(JSContext context, JSObject object) {
+                JSValue value;
+                if (own != null) {
+                    // The slot guard establishes a plain receiver with the first object's shape. The prototype
+                    // must also match for the inherited method to be the same.
+                    value = own.value(object);
+                    if (value == null || first.getPrototype() != object.getPrototype()) {
+                        return null;
+                    }
+                } else {
+                    if (!JSObject.PROPERTY_LAYOUT.sameShapeAndPrototype(first, object)) {
+                        return null;
+                    }
+                    value = left.get(context, object);
+                }
+                if (!(value instanceof JSNumber x)) {
+                    return null;
+                }
+                if (right == null) {
+                    return x;
+                }
+                return right.get(context, object) instanceof JSNumber y
+                        ? Interpreter.binaryNumber(operator, x.value(), y.value())
+                        : null;
+            }
+        }
+    }
+
     /** A local or captured array, optionally followed by a cached field read or a group of named bindings. */
     record IndexedRead(int position, int source, int index, int output, int atom, int bindingPc, int[] targets) {
         JSArray array(StackFrame frame) {
@@ -434,6 +943,12 @@ abstract sealed class NumericLoop {
             }
             registers[output] = number.value();
             return true;
+        }
+
+        JSObject object(JSArray array, double[] registers) {
+            double key = registers[index];
+            int i = (int) key;
+            return i >= 0 && i == key && array.getDenseElement(i) instanceof JSObject object ? object : null;
         }
     }
 
@@ -492,6 +1007,116 @@ abstract sealed class NumericLoop {
                 frame.virtualMachine.interruptCounter -= count * handlerCost;
             }
             return count;
+        }
+    }
+
+    record Push(int position, int source, int atom, int input, int callCost) {
+        private void checkEntry(VirtualMachine vm) {
+            try {
+                vm.checkExecutionInterrupt();
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= callCost;
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * Forward a numeric push to the matching pop. Both lookups must be cached data properties, which exclude indices
+     * and length. Only numeric expressions run between the calls, so the temporary element is observable only if the
+     * host stops execution at the second native entry.
+     */
+    static final class PushPop extends NumericLoop {
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private final int popAtom;
+        private final int popCost;
+        private final Push push;
+
+        PushPop(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, Push push, int popAtom,
+                int popCost) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.push = push;
+            this.popAtom = popAtom;
+            this.popCost = popCost;
+        }
+
+        void checkPop(VirtualMachine vm, JSArray array, double value) {
+            try {
+                vm.checkExecutionInterrupt();
+            } catch (JSTerminationException e) {
+                // Push has completed. Publish its write before unwinding the interrupted pop.
+                vm.interruptCounter -= popCost;
+                array.pushDenseAndGetLength(new JSValue[]{JSNumber.of(value)});
+                throw e;
+            }
+        }
+
+        // Keep guards and execution together. Inlining this entire batch into Interpreter.run can exhaust
+        // C2's inlining budget for the remaining opcodes when this is the first loop to warm up.
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (!(receiver(frame, push.source) instanceof JSArray array) || !array.hasSpareDenseSlot()
+                    || !matches(frame, array, push.atom, ArrayPrototype.PUSH)
+                    || !matches(frame, array, popAtom, ArrayPrototype.POP)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    if (push.position != 0) {
+                        evaluate(registers, 0, push.position);
+                    }
+                    // Numeric storage canonicalizes NaN, whereas reference storage preserves its payload.
+                    double value = registers[push.input];
+                    if (Double.isNaN(value)) {
+                        if (count == 0) {
+                            return -1;
+                        }
+                        break;
+                    }
+                    push.checkEntry(vm);
+                    checkPop(vm, array, value);
+                    registers[destination] = push.position == operations.length
+                            ? result.value(registers)
+                            : evaluateResult(registers, push.position);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } finally {
+                if (count != 0) {
+                    publish(frame, registers, count);
+                }
+            }
+            return count;
+        }
+
+        // Keep the writeback out of the copies of the finally block that javac emits at each exit.
+        private void publish(StackFrame frame, double[] registers, int count) {
+            frame.locals[destination] = JSNumber.of(registers[destination]);
+            frame.locals[counter] = JSNumber.of(registers[counter]);
+            frame.virtualMachine.interruptCounter -= count * handlerCost;
+        }
+
+        private static boolean matches(StackFrame frame, JSArray array, int atom, JSNativeCallback callback) {
+            JSNativeFunction function = arrayMethod(frame, array, atom);
+            return function != null && function.canCallDirect(frame.virtualMachine.context, callback);
         }
     }
 
@@ -575,5 +1200,109 @@ abstract sealed class NumericLoop {
     }
 
     record StringRead(int position, int source, int atom, int index, int output, int callCost) {
+    }
+
+    /**
+     * Resolve each global and method through its live data-property cache once per batch. Only pure, same-realm numeric
+     * callbacks can run here, so no lookup can change between calls. Keep the resolved targets off the shared plan.
+     */
+    static final class Unary extends NumericLoop {
+        // Let C2 profile ordinary calls before batching changes the interpreter's operand profiles.
+        private static final int PROFILE_SAMPLES = 64;
+        private final UnaryCall[] calls;
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private int profileSamples;
+
+        Unary(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, UnaryCall[] calls) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.calls = calls;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
+                return -1;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            // A user-defined method can miss on every retry. Check the first target before allocating any buffers.
+            MathObject.Unary first = calls[0].resolve(frame.caches, vm.context);
+            if (first == null) {
+                return -1;
+            }
+            MathObject.Unary[] targets = new MathObject.Unary[calls.length];
+            targets[0] = first;
+            for (int i = 1; i < calls.length; i++) {
+                targets[i] = calls[i].resolve(frame.caches, vm.context);
+                if (targets[i] == null) {
+                    return -1;
+                }
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            int count = 0;
+            int index = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    int position = 0;
+                    for (index = 0; index < calls.length; index++) {
+                        UnaryCall call = calls[index];
+                        if (position < call.position) {
+                            evaluate(registers, position, call.position);
+                            position = call.position;
+                        }
+                        vm.checkExecutionInterrupt();
+                        registers[call.output] = targets[index].applyAsDouble(registers[call.input]);
+                    }
+                    // Finish the remaining arithmetic in the same registers as the calls. Keep the floating-point
+                    // result profile separate from the integer reductions that C2 inlines into iterator loops.
+                    evaluate(registers, position, operations.length);
+                    registers[destination] = result.value(registers);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                // Charge through the interrupted call, leaving this iteration's store uncommitted.
+                vm.interruptCounter -= calls[index].callCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    frame.locals[counter] = JSNumber.of(registers[counter]);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
+        }
+    }
+
+    record UnaryCall(int position, int global, int atom, int input, int output, int callCost) {
+        private MathObject.Unary resolve(FunctionCaches caches, JSContext context) {
+            JSPropertyCache field = caches.findFieldReadCache(atom);
+            if (field == null) {
+                return null;
+            }
+            JSValue receiver = caches.getGlobalVariableCache(global).get(context);
+            return receiver != null && field.get(context, receiver) instanceof JSNativeFunction function
+                    ? function.getUnaryNumberOperation(context)
+                    : null;
+        }
     }
 }

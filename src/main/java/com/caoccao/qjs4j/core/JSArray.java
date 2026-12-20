@@ -885,6 +885,11 @@ public final class JSArray extends JSObject {
         return false;
     }
 
+    /** A push into the spare slot and a subsequent pop cannot grow the storage or invoke script. */
+    public boolean hasSpareDenseSlot() {
+        return length < MAX_DENSE_CAPACITY && length < denseCapacity() && fastElementLengthOffset() >= 0;
+    }
+
     /**
      * Take initial dense storage: unboxed when every value is a number, references otherwise.
      */

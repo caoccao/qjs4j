@@ -64,6 +64,12 @@ public abstract class ObjectLayout {
 
     protected abstract JSValue read(JSObject object, int offset);
 
+    /** Plain objects with the same own property layout and the same start of the prototype chain. */
+    public final boolean sameShapeAndPrototype(JSObject first, JSObject other) {
+        return first.getClass() == JSObject.class && other.getClass() == JSObject.class && shape(first) == shape(other)
+                && prototype(first) == prototype(other);
+    }
+
     protected abstract JSShape shape(JSObject object);
 
     protected abstract void write(JSObject object, int offset, JSValue value);
