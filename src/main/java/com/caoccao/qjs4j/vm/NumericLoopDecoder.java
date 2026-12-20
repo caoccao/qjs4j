@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSNull;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -31,6 +32,8 @@ import java.util.BitSet;
  * control flow and visible writes within the expression. A miss must never repeat a call or a getter.
  */
 final class NumericLoopDecoder {
+    /** PUT_FIELD name, DROP and a local increment or decrement. */
+    private static final int FIELD_WRITE_TRAILER_SIZE = OpcodeCodes.SIZE_I32 + 1 + OpcodeCodes.SIZE_U8;
     /** FOR_OF_NEXT 0, IF_TRUE, PUT_LOC element. */
     private static final int FOR_OF_HEADER_SIZE = OpcodeCodes.SIZE_U8 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
     /** GET_LOC counter, GET_LOC limit, comparison, IF_FALSE. */
@@ -52,6 +55,7 @@ final class NumericLoopDecoder {
     private final double[] initial;
     private final BitSet inputs = new BitSet();
     private int literalZero = -1;
+    private NumericLoop.Membership membership;
     private int next;
     private final ArrayList<NumericLoop.Binary> operations = new ArrayList<>();
     private int pc;
@@ -95,6 +99,10 @@ final class NumericLoopDecoder {
                         return false;
                     }
                     if (op == Opcode.GET_LOC8) {
+                        if (membership != null) {
+                            // A conditional handler would make the interrupt cost depend on the key.
+                            return false;
+                        }
                         handlerCost++;
                     }
                     stack[sp++] = local;
@@ -126,6 +134,21 @@ final class NumericLoopDecoder {
                     operations.add(new NumericLoop.Binary(op.getCode(), stack[sp - 2], stack[sp - 1], next));
                     stack[sp - 2] = next++;
                     sp--;
+                }
+                case IN -> {
+                    if (!allowCall || append || !decodeMembership()) {
+                        return false;
+                    }
+                }
+                case INC, DEC -> {
+                    // A checked local increment or decrement ends the conditional assignment.
+                    if (membership == null || pc != end || sp != 1 || !requireNumber(stack[0])) {
+                        return false;
+                    }
+                    int delta = next++;
+                    initial[delta] = op == Opcode.INC ? 1 : -1;
+                    operations.add(new NumericLoop.Binary(OpcodeCodes.ADD, stack[0], delta, next));
+                    stack[0] = next++;
                 }
                 case IF_TRUE, IF_FALSE -> {
                     // A forward branch over an optional block. Leave the entire iteration to the interpreter
@@ -322,6 +345,9 @@ final class NumericLoopDecoder {
         if (jump - end == WRITE_TRAILER_SIZE) {
             return decodeWrite(counter, limit, comparison, increment);
         }
+        if (jump - end == FIELD_WRITE_TRAILER_SIZE) {
+            return decodeFieldWrite(counter, limit, comparison, increment, caches);
+        }
         int destination = code.readU16(end + 1);
         if ((code.readOpcode(end) != OpcodeCodes.PUT_LOC_CHECK && code.readOpcode(end) != OpcodeCodes.PUT_LOC)
                 || destination >= next || counter == destination || limit == destination) {
@@ -343,6 +369,10 @@ final class NumericLoopDecoder {
         int[] locals = inputs.stream().toArray();
         double[] registers = Arrays.copyOf(initial, next);
         NumericLoop.Binary[] body = operations.toArray(NumericLoop.Binary[]::new);
+        if (membership != null) {
+            return new NumericLoop.ConditionalStore(counter, limit, comparison, increment, destination, result, space,
+                    handlerCost, locals, registers, body, read, membership);
+        }
         if (push != null) {
             if (!sawArray(caches, push.atom()) || !sawArray(caches, popAtom)) {
                 return null;
@@ -381,6 +411,31 @@ final class NumericLoopDecoder {
         return loop;
     }
 
+    /** Stack: value array index -> value object -> empty. Only the indexed receiver may be non-numeric. */
+    private NumericLoop decodeFieldWrite(int counter, int limit, int comparison, int increment, FunctionCaches caches) {
+        int start = pc;
+        int atom = code.readI32(end + 1);
+        JSPropertyCache field = caches.findFieldWriteCache(atom);
+        if (field == null || !field.hasReceiverType(JSObject.class) || !decodeArithmetic(false, false)
+                || stringRead != null || read == null || read.atom() >= 0 || sp != 2 || stack[1] != read.output()
+                || !requireNumber(stack[0])) {
+            return null;
+        }
+        // A leading literal is the entire value only if its original temporary survives as the first operand.
+        JSNumber literal = null;
+        if (stack[0] == code.getLocalCount()) {
+            if (code.readOpcode(start) == OpcodeCodes.PUSH_CONST) {
+                literal = (JSNumber) code.getConstants()[code.readI32(start + 1)];
+            } else if (code.readOpcode(start) == OpcodeCodes.PUSH_I32) {
+                literal = JSNumber.of(code.readI32(start + 1));
+            }
+        }
+        // GET_ARRAY_EL is charged by decodeRead. A cache hit for PUT_FIELD runs inline without a handler.
+        return new NumericLoop.IndexedFieldWrite(counter, limit, comparison, increment, stack[0], space, handlerCost,
+                inputs.stream().toArray(), Arrays.copyOf(initial, next),
+                operations.toArray(new NumericLoop.Binary[operations.size()]), read, atom, literal);
+    }
+
     /**
      * Stack: iterator next close -> iterator next close. Only a successful step falls through the branch. Leave
      * completion to FOR_OF_NEXT and reject any body that could fail after consuming a number.
@@ -407,6 +462,29 @@ final class NumericLoopDecoder {
         NumericLoop.Result result = decodeResult();
         return new NumericLoop.ForOf(element, destination, result, space, handlerCost, inputs.stream().toArray(),
                 Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new));
+    }
+
+    /** Stack: indexed key, object -> empty. Only the numeric expression and its local store may be skipped. */
+    private boolean decodeMembership() {
+        if (membership != null || sp != 2 || read == null || read.atom() >= 0 || indexedMethod >= 0
+                || !targets.isEmpty() || stack[0] != read.output() || stack[1] >= code.getLocalCount()
+                || pc + OpcodeCodes.SIZE_I32 >= end) {
+            return false;
+        }
+        boolean negate = code.readOpcode(pc) == OpcodeCodes.LNOT;
+        if (negate) {
+            pc++;
+        }
+        int branch = code.readOpcode(pc);
+        if ((branch != OpcodeCodes.IF_FALSE && branch != OpcodeCodes.IF_TRUE)
+                || code.readI32(pc + 1) != end + OpcodeCodes.SIZE_U16 - (pc + OpcodeCodes.SIZE_I32)) {
+            return false;
+        }
+        pc += OpcodeCodes.SIZE_I32;
+        membership = new NumericLoop.Membership(stack[1], (branch == OpcodeCodes.IF_FALSE) != negate);
+        handlerCost++; // IN
+        sp = 0;
+        return true;
     }
 
     private boolean decodeRead(boolean allowCall) {
@@ -539,6 +617,11 @@ final class NumericLoopDecoder {
             int call = drop - OpcodeCodes.SIZE_U16;
             if (code.readOpcode(call) == OpcodeCodes.CALL_METHOD && code.readU16(call + 1) == 1) {
                 return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U8).decodeCounted(jump, caches);
+            }
+            int field = drop - OpcodeCodes.SIZE_I32;
+            if (code.readOpcode(field) == OpcodeCodes.PUT_FIELD
+                    && code.readOpcode(field - 1) == OpcodeCodes.GET_ARRAY_EL) {
+                return new NumericLoopDecoder(code, header, jump, FIELD_WRITE_TRAILER_SIZE).decodeCounted(jump, caches);
             }
         }
         return new NumericLoopDecoder(code, header, jump, TRAILER_SIZE).decodeCounted(jump, caches);

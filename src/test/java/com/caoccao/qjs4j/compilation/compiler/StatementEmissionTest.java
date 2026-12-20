@@ -46,8 +46,7 @@ public class StatementEmissionTest extends BaseJavetTest {
         throw new AssertionError("no function in " + source);
     }
 
-    private List<Opcode> opcodes(String source) {
-        Bytecode bytecode = compileFirstFunction(source);
+    private List<Opcode> opcodes(Bytecode bytecode) {
         byte[] code = bytecode.getInstructions();
         List<Opcode> opcodes = new ArrayList<>();
         for (int pc = 0; pc < code.length;) {
@@ -56,6 +55,10 @@ public class StatementEmissionTest extends BaseJavetTest {
             pc += Math.max(1, opcode.getSize());
         }
         return opcodes;
+    }
+
+    private List<Opcode> opcodes(String source) {
+        return opcodes(compileFirstFunction(source));
     }
 
     @Test
@@ -164,6 +167,24 @@ public class StatementEmissionTest extends BaseJavetTest {
                   try { if ((1n & 3) === 0) out.push('wrong'); } catch (e) { out.push(e.name); }
                   return out.join();
                 })()""");
+    }
+
+    @Test
+    public void testFixedSuperArgumentsStayOnTheStack() {
+        JSBytecodeFunction fixed = (JSBytecodeFunction) resetContext()
+                .eval("(class extends Object { constructor(a, b, c) { super(a, b, c); } })");
+        assertThat(opcodes(fixed.getBytecode())).containsSequence(Opcode.PUSH_I32, Opcode.INIT_CTOR)
+                .doesNotContain(Opcode.ARRAY_FROM, Opcode.APPLY);
+        JSBytecodeFunction spread = (JSBytecodeFunction) resetContext()
+                .eval("(class extends Object { constructor(args) { super(...args); } })");
+        assertThat(opcodes(spread.getBytecode())).containsSequence(Opcode.APPLY, Opcode.INIT_CTOR);
+        JSBytecodeFunction wide = (JSBytecodeFunction) resetContext()
+                .eval("(class extends Object { constructor(a, b, c, d) { super(a, b, c, d); } })");
+        assertThat(opcodes(wide.getBytecode())).containsSequence(Opcode.APPLY, Opcode.INIT_CTOR);
+        JSBytecodeFunction async = (JSBytecodeFunction) resetContext()
+                .eval("(class extends Object { constructor() { return async x => super(await x); } })");
+        JSBytecodeFunction arrow = (JSBytecodeFunction) async.getBytecode().getConstants()[0];
+        assertThat(opcodes(arrow.getBytecode())).containsSequence(Opcode.APPLY, Opcode.INIT_CTOR);
     }
 
     @Test

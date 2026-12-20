@@ -207,6 +207,79 @@ abstract sealed class NumericLoop {
     record Call(int position, int base, int source, int first, int second, int output) {
     }
 
+    /**
+     * An indexed key controls a numeric local assignment. Dense reads, string or symbol keys and an ordinary chain
+     * cannot call script, so a failed guard can leave the entire batch to the interpreter.
+     */
+    static final class ConditionalStore extends NumericLoop {
+        // Let C2 profile ordinary dispatch before removing the indexed read and IN from the interpreter.
+        // Sample at existing back-edge polls so individual property tests pay no profiling cost.
+        private static final int PROFILE_SAMPLES = 512;
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private final Membership membership;
+        private int profileSamples;
+        private final IndexedRead read;
+
+        ConditionalStore(int counter, int limit, int comparison, int increment, int destination, Result result,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read,
+                Membership membership) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.read = read;
+            this.membership = membership;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            JSArray keys = read.array(frame);
+            JSObject object = membership.target(frame);
+            if (keys == null || object == null) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                evaluate(registers, 0, read.position);
+                double index = registers[read.index];
+                int i = (int) index;
+                JSValue key = i >= 0 && i == index ? keys.getDenseElement(i) : null;
+                if (!(key instanceof JSString || key instanceof JSSymbol)) {
+                    return -1;
+                }
+                if (object.hasComputedProperty(vm.context, key) == membership.present) {
+                    registers[destination] = evaluateResult(registers, read.position);
+                }
+                registers[counter] += increment;
+                count++;
+            }
+            if (count != 0) {
+                frame.locals[destination] = JSNumber.of(registers[destination]);
+                frame.locals[counter] = JSNumber.of(registers[counter]);
+                vm.interruptCounter -= count * handlerCost;
+            }
+            return count;
+        }
+
+    }
+
     /** A miss on a speculative indexed read discards the private registers for the entire batch. */
     static final class Counted extends NumericLoop {
         private final int comparison;
@@ -750,6 +823,81 @@ abstract sealed class NumericLoop {
     }
 
     /**
+     * Assign a numeric expression to a named property of an array element. Resolve the array in this activation and
+     * check the live write cache for every receiver. Neither a dense read nor a cached store can invoke script.
+     */
+    static final class IndexedFieldWrite extends NumericLoop {
+        // Let C2 profile ordinary property writes before batching removes most of them from the interpreter.
+        // Count existing back-edge polls, never individual stores.
+        private static final int PROFILE_SAMPLES = 4096;
+        private final int atom;
+        private final int comparison;
+        private final int increment;
+        private final int limit;
+        private final JSNumber literal;
+        private int profileSamples;
+        private final IndexedRead read;
+
+        IndexedFieldWrite(int counter, int limit, int comparison, int increment, int value, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read, int atom,
+                JSNumber literal) {
+            super(counter, new Result(value, false), stackSpace, handlerCost, inputs, initial, operations);
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.read = read;
+            this.atom = atom;
+            this.literal = literal;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            JSArray array = read.array(frame);
+            JSPropertyCache field = frame.caches.findFieldWriteCache(atom);
+            if (array == null || field == null) {
+                return -1;
+            }
+            // Reuse a literal or an unchanged local's box across all receivers in this batch.
+            JSNumber invariant = literal;
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+                if (input == result.register && input != destination) {
+                    invariant = number;
+                }
+            }
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(comparison, registers[destination], registers[limit])) {
+                evaluate(registers, 0, operations.length);
+                JSObject object = read.object(array, registers);
+                if (object == null || !field.put(object,
+                        invariant != null ? invariant : JSNumber.of(registers[result.register]))) {
+                    if (count == 0) {
+                        return -1;
+                    }
+                    break;
+                }
+                registers[destination] += increment;
+                count++;
+            }
+            // Resume at the first uncommitted assignment, including when a later element needs a setter.
+            if (count != 0) {
+                frame.locals[destination] = JSNumber.of(registers[destination]);
+                frame.virtualMachine.interruptCounter -= count * handlerCost;
+            }
+            return count;
+        }
+    }
+
+    /**
      * An inherited method returning a numeric field or a binary expression over two fields of this. Once the first
      * receiver proves that the method is inherited, other plain objects with the same shape and prototype resolve the
      * same function until the next poll. The field value still comes from each receiver. Neither cache lookup runs
@@ -1007,6 +1155,25 @@ abstract sealed class NumericLoop {
                 frame.virtualMachine.interruptCounter -= count * handlerCost;
             }
             return count;
+        }
+    }
+
+    record Membership(int source, boolean present) {
+        private static final int MAX_CHAIN_LENGTH = 8;
+
+        /** Recheck this activation's entire chain before a batch. A proxy must never see a speculative lookup. */
+        JSObject target(StackFrame frame) {
+            if (!(receiver(frame, source) instanceof JSObject object)) {
+                return null;
+            }
+            // Bound the walk even on cycles installed by the host.
+            int remaining = MAX_CHAIN_LENGTH;
+            for (JSObject current = object; current != null; current = current.getPrototype()) {
+                if (remaining-- == 0 || current.getClass() != JSObject.class) {
+                    return null;
+                }
+            }
+            return object;
         }
     }
 
