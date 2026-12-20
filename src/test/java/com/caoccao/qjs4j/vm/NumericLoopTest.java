@@ -215,6 +215,145 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testConditionalStoreBatch() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((keys, object, n) => {
+                  let hits = 0;
+                  for (let i = 0; i < n; ++i) if (keys[i & 3] in object) ++hits;
+                  return hits;
+                })
+                """);
+        JSArray keys = (JSArray) context.eval("['0abc', 'missing', Symbol.for('ok'), '0']");
+        JSObject object = (JSObject) context.eval("({ '0abc': 1, [Symbol.for('ok')]: 2 })");
+        // Run past the initial dispatch profiling period before testing individual batches.
+        JSValue[] args = {keys, object, JSNumber.of(160000)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 80000);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.ConditionalStore.class);
+        assertThat(plan.handlerCost).isEqualTo(2);
+        assertThat(plan.stackSpace).isEqualTo(3);
+        VirtualMachine vm = context.getVirtualMachine();
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        int saved = vm.interruptCounter;
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[3] = JSNumber.of(0);
+        frame.locals[4] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = 2 * interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 2)).isZero();
+            assertThat(plan.execute(frame, frame.stack().length - 3)).isEqualTo(interval);
+            assertNumberValue(frame.locals[3], interval / 2);
+            assertNumberValue(frame.locals[4], interval);
+            assertThat(vm.interruptCounter).isOne();
+
+            // A key requiring conversion after a hit must leave both locals and the interrupt budget untouched.
+            keys.set(1, object);
+            vm.interruptCounter = 2 * interval + 1;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertNumberValue(frame.locals[3], interval / 2);
+            assertNumberValue(frame.locals[4], interval);
+            assertThat(vm.interruptCounter).isEqualTo(2 * interval + 1);
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testConditionalStoreClosuresAndUpdates() {
+        assertStringWithJavet("""
+                function make(keys, target) {
+                  return n => {
+                    let total = 0;
+                    for (let i = 0; i < n; i++) {
+                      if (!(keys[(i * 3) & 3] in target)) total = (total + i * 7) | 0;
+                    }
+                    return total;
+                  };
+                }
+                const proto = { get inherited() { throw Error('unexpected get'); } };
+                const obj = Object.create(proto);
+                obj[0] = 4;
+                const a = make(['inherited', '0', '00', '0abc'], obj);
+                const b = make(['x', 'y', 'z', 'w'], { y: 1 });
+                const log = [a(160001), b(1602)];
+                delete proto.inherited;
+                obj['00'] = 1;
+                obj['0abc'] = 2;
+                log.push(a(1555), b(1301));
+                log.join()
+                """);
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                (() => {
+                  const keys = ['x', 'y'], target = { x: 1, y: 2 };
+                  return n => {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) if (keys[i & 1] in target) --s;
+                    return s;
+                  };
+                })()
+                """);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSNumber.of(160000)), -160000);
+        checkBudget(loop, -1);
+    }
+
+    @Test
+    public void testConditionalStoreFallbacks() {
+        assertStringWithJavet("""
+                function count(keys, target, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) if (keys[i & 3] in target) s++;
+                  return s;
+                }
+                const keys = ['x', 'y', 'x', 'y'], target = { x: 1 };
+                const log = [count(keys, target, 160000)];
+                let traps = 0, conversions = 0, gets = 0;
+                // Each case must run past the eight polls deferred by a previous guard miss.
+                Object.setPrototypeOf(target, new Proxy({}, {has() { return (++traps & 1) === 0; }}));
+                log.push(count(keys, target, 3073), traps);
+                Object.setPrototypeOf(target, null);
+                keys[1] = { [Symbol.toPrimitive]() { ++conversions; delete target.x; return 'x'; } };
+                log.push(count(keys, target, 3073), conversions);
+                delete keys[1];
+                Object.setPrototypeOf(keys, { get 1() { ++gets; return 'y'; } });
+                log.push(count(keys, { y: 1 }, 3073), gets);
+                function scan(late, obj, n) {
+                  let hits = 0;
+                  for (let i = 0; i < n; i++) if (late[i & 1023] in obj) hits++;
+                  return hits;
+                }
+                const late = Array(1024).fill('x');
+                log.push(scan(late, { x: 1 }, 160000));
+                late[705] = { toString() { throw Error('conversion'); } };
+                try { scan(late, { x: 1 }, late.length); } catch (e) { log.push(e.message); }
+                log.join()
+                """);
+    }
+
+    @Test
+    public void testConditionalStoreRejectsTransformedKeys() {
+        for (String expression : new String[]{"keys[i & 3] + 1", "keys[i & 3].x", "keys[i & 3].key()"}) {
+            JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                    ((keys, object, n) => {
+                      let hits = 0;
+                      for (let i = 0; i < n; ++i) if ((%s) in object) ++hits;
+                      return hits;
+                    })
+                    """.formatted(expression));
+            Bytecode code = loop.getBytecode();
+            int jump = find(code, Opcode.GOTO);
+            int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+            assertThat(NumericLoopDecoder.decode(code, header, jump, loop.getTemplate().getCaches())).as(expression)
+                    .isNull();
+        }
+    }
+
+    @Test
     public void testDirectCallBatchGuards() {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((f, n) => {

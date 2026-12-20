@@ -55,6 +55,7 @@ final class NumericLoopDecoder {
     private final double[] initial;
     private final BitSet inputs = new BitSet();
     private int literalZero = -1;
+    private NumericLoop.Membership membership;
     private int next;
     private final ArrayList<NumericLoop.Binary> operations = new ArrayList<>();
     private int pc;
@@ -98,6 +99,10 @@ final class NumericLoopDecoder {
                         return false;
                     }
                     if (op == Opcode.GET_LOC8) {
+                        if (membership != null) {
+                            // A conditional handler would make the interrupt cost depend on the key.
+                            return false;
+                        }
                         handlerCost++;
                     }
                     stack[sp++] = local;
@@ -129,6 +134,21 @@ final class NumericLoopDecoder {
                     operations.add(new NumericLoop.Binary(op.getCode(), stack[sp - 2], stack[sp - 1], next));
                     stack[sp - 2] = next++;
                     sp--;
+                }
+                case IN -> {
+                    if (!allowCall || append || !decodeMembership()) {
+                        return false;
+                    }
+                }
+                case INC, DEC -> {
+                    // A checked local increment or decrement ends the conditional assignment.
+                    if (membership == null || pc != end || sp != 1 || !requireNumber(stack[0])) {
+                        return false;
+                    }
+                    int delta = next++;
+                    initial[delta] = op == Opcode.INC ? 1 : -1;
+                    operations.add(new NumericLoop.Binary(OpcodeCodes.ADD, stack[0], delta, next));
+                    stack[0] = next++;
                 }
                 case IF_TRUE, IF_FALSE -> {
                     // A forward branch over an optional block. Leave the entire iteration to the interpreter
@@ -349,6 +369,10 @@ final class NumericLoopDecoder {
         int[] locals = inputs.stream().toArray();
         double[] registers = Arrays.copyOf(initial, next);
         NumericLoop.Binary[] body = operations.toArray(NumericLoop.Binary[]::new);
+        if (membership != null) {
+            return new NumericLoop.ConditionalStore(counter, limit, comparison, increment, destination, result, space,
+                    handlerCost, locals, registers, body, read, membership);
+        }
         if (push != null) {
             if (!sawArray(caches, push.atom()) || !sawArray(caches, popAtom)) {
                 return null;
@@ -438,6 +462,29 @@ final class NumericLoopDecoder {
         NumericLoop.Result result = decodeResult();
         return new NumericLoop.ForOf(element, destination, result, space, handlerCost, inputs.stream().toArray(),
                 Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new));
+    }
+
+    /** Stack: indexed key, object -> empty. Only the numeric expression and its local store may be skipped. */
+    private boolean decodeMembership() {
+        if (membership != null || sp != 2 || read == null || read.atom() >= 0 || indexedMethod >= 0
+                || !targets.isEmpty() || stack[0] != read.output() || stack[1] >= code.getLocalCount()
+                || pc + OpcodeCodes.SIZE_I32 >= end) {
+            return false;
+        }
+        boolean negate = code.readOpcode(pc) == OpcodeCodes.LNOT;
+        if (negate) {
+            pc++;
+        }
+        int branch = code.readOpcode(pc);
+        if ((branch != OpcodeCodes.IF_FALSE && branch != OpcodeCodes.IF_TRUE)
+                || code.readI32(pc + 1) != end + OpcodeCodes.SIZE_U16 - (pc + OpcodeCodes.SIZE_I32)) {
+            return false;
+        }
+        pc += OpcodeCodes.SIZE_I32;
+        membership = new NumericLoop.Membership(stack[1], (branch == OpcodeCodes.IF_FALSE) != negate);
+        handlerCost++; // IN
+        sp = 0;
+        return true;
     }
 
     private boolean decodeRead(boolean allowCall) {
