@@ -517,6 +517,102 @@ abstract sealed class NumericLoop {
         }
     }
 
+    /** A method whose only effect is this.x = this.x op argument, optionally followed by ToInt32. */
+    record FieldReduction(int atom, Binary operation, boolean truncate, int charge) {
+    }
+
+    /**
+     * A discarded call on a fixed receiver. Between interrupt polls only numeric arithmetic can observe the updated
+     * field, so keep its value in a local until the batch commits. Resolve the method again even on a shape hit:
+     * another closure or an interrupt handler can replace the function without changing the layout.
+     */
+    static final class FieldUpdate extends NumericLoop {
+        // Let C2 profile ordinary calls and property stores before batching removes most of them.
+        // Sample at existing back-edge polls so individual calls pay no profiling cost.
+        private static final int PROFILE_SAMPLES = 512;
+        private final int comparison;
+        private final int increment;
+        private final int limit;
+        private final UnaryMethod method;
+        private int profileSamples;
+
+        FieldUpdate(int counter, int limit, int comparison, int increment, int stackSpace, int[] inputs,
+                double[] initial, Binary[] operations, UnaryMethod method) {
+            // Direct bytecode calls pay the callee's entry charge instead of a CALL_METHOD handler poll.
+            super(counter, new Result(method.input, false), stackSpace, method.callCost - 1, inputs, initial,
+                    operations);
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.method = method;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            JSPropertyCache methods = frame.caches.findFieldReadCache(method.atom);
+            if (methods == null || !(receiver(frame, method.source) instanceof JSObject object)
+                    || object.getClass() != JSObject.class || vm.pendingException != null
+                    || vm.context.hasPendingException() || frame.getFrameDepth() >= vm.context.getMaxCallDepth()
+                    || !(methods.get(vm.context, object) instanceof JSBytecodeFunction function) || function.isArrow()
+                    || !NumericCallback.canCall(vm.context, function, 1)) {
+                return -1;
+            }
+            FunctionCaches caches = function.getTemplate().caches;
+            FieldReduction update = caches.getFieldReduction();
+            if (update == null) {
+                return -1;
+            }
+            int cost = handlerCost + update.charge;
+            if (vm.interruptCounter <= cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                return 0;
+            }
+            JSPropertyCache read = caches.findFieldReadCache(update.atom);
+            JSPropertyCache write = caches.findFieldWriteCache(update.atom);
+            if (read == null || write == null || !object.hasOwnProperty(caches.getPropertyKey(update.atom))
+                    || !(read.get(vm.context, object) instanceof JSNumber current)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            double value = current.value();
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(comparison, registers[destination], registers[limit])) {
+                // A plain argument is already in its register. Keep that case out of the C2 profile of
+                // evaluateResult, where most other loops finish with a binary operation.
+                if (method.position != 0) {
+                    evaluate(registers, 0, method.position);
+                }
+                value = update.operation.apply(value, registers[method.input]);
+                if (update.truncate) {
+                    value = Interpreter.int32(value);
+                }
+                registers[destination] += increment;
+                count++;
+            }
+            if (count != 0) {
+                // A failed writable-slot guard must leave the entire batch for ordinary dispatch.
+                if (!write.put(object, JSNumber.of(value))) {
+                    return -1;
+                }
+                frame.locals[destination] = JSNumber.of(registers[destination]);
+                vm.lastConstructorThisArg = object;
+                vm.interruptCounter -= count * cost;
+            }
+            return count;
+        }
+    }
+
     /**
      * The record keeps the next method captured by GetIterator. Only intrinsic array and generator steps can supply
      * numbers directly. Once consumed, the decoded arithmetic cannot fail, so a later miss commits the completed prefix

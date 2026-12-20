@@ -497,6 +497,148 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testFieldUpdateBatchAndInterrupt() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((o, n) => { for (let i = 0; i < n; ++i) o.step(i); return o.x; })
+                """);
+        JSObject object = (JSObject) context.eval("({x: 0, step(v) { this.x = (this.x + v) | 0; }})");
+        JSBytecodeFunction step = (JSBytecodeFunction) object.get("step");
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, object, JSNumber.of(262144)), -131072);
+        object.set("x", JSNumber.of(0));
+        JSValue[] args = {object, JSNumber.of(1024)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 523776);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.FieldUpdate.class);
+        assertThat(plan.stackSpace).isEqualTo(3);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int depth = context.getMaxCallDepth();
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        int charge = 1 + step.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        try {
+            object.set("x", JSNumber.of(1));
+            vm.interruptCounter = interval * charge;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 2)).isZero();
+            assertThat(plan.execute(frame, frame.stack().length - 3)).isEqualTo(interval);
+            assertNumberValue(object.get("x"), 1 + interval * (interval - 1) / 2);
+            assertNumberValue(frame.locals[2], interval);
+            assertThat(vm.lastConstructorThisArg).isSameAs(object);
+            assertThat(vm.interruptCounter).isOne();
+
+            JSValue replacement = context.eval("(function (v) { this.x = this.x - v; })");
+            object.set("step", replacement);
+            vm.interruptCounter = 10000;
+            // The new function has no property feedback, even though the receiver shape still matches.
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            object.set("step", step);
+            context.setMaxCallDepth(1);
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            context.setMaxCallDepth(depth);
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+            assertNumberValue(frame.locals[2], interval);
+            assertNumberValue(object.get("x"), 1 + interval * (interval - 1) / 2);
+
+            int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+            int completed = 3 * interval;
+            object.set("x", JSNumber.of(0));
+            vm.interruptCounter = entry + completed * (charge + 1) + charge;
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))
+                    .isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertNumberValue(object.get("x"), completed * (completed - 1) / 2);
+
+            // Refill both read caches for the frozen layout. Only the final store should miss.
+            assertThat(object.freeze()).isTrue();
+            assertThat(loop.getTemplate().caches.findFieldReadCache(code.readI32(find(code, Opcode.GET_FIELD2) + 1))
+                    .recordGet(context, object)).isSameAs(step);
+            int field = step.getTemplate().caches.getFieldReduction().atom();
+            assertThat(step.getTemplate().caches.findFieldReadCache(field).recordGet(context, object))
+                    .isSameAs(object.get("x"));
+            vm.lastConstructorThisArg = JSUndefined.INSTANCE;
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+            assertThat(vm.lastConstructorThisArg).isSameAs(JSUndefined.INSTANCE);
+            assertNumberValue(frame.locals[2], interval);
+            assertNumberValue(object.get("x"), completed * (completed - 1) / 2);
+        } finally {
+            context.getRuntime().clearInterrupt();
+            context.setMaxCallDepth(depth);
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testFieldUpdateClosuresAndNumbers() {
+        assertStringWithJavet("""
+                (() => {
+                  function make(o) {
+                    return n => { for (let i = 0; i < n; i++) o.step(i); return o.x; };
+                  }
+                  const a = {x: 2147483640.5, step(v) { this.x = (this.x + v) | 0; }};
+                  const b = {x: 0.25, step(v) { this.x = this.x - v; }};
+                  const first = make(a), second = make(b);
+                  const log = [first(262147), second(1301)];
+                  a.step = b.step;
+                  log.push(first(1019), second(2222));
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  class Counter { step(v) { this.x = this.x ^ v; } }
+                  const o = new Counter();
+                  o.x = -123;
+                  function run(n, end) {
+                    for (let i = n; i >= end; --i) o.step((i + 3) * 2);
+                    return o.x;
+                  }
+                  const a = run(262144, 0);
+                  Counter.prototype.step = function (v) { this.x = this.x + v; };
+                  return [a, run(1601, 0)].join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testFieldUpdateFallbacks() {
+        assertStringWithJavet("""
+                (() => {
+                  const o = {x: 0, step(v) { this.x = this.x + v; }};
+                  function run(n) { for (let i = 0; i < n; ++i) o.step(i); }
+                  run(262144);
+                  let x = 0, gets = 0, sets = 0;
+                  Object.defineProperty(o, 'x', {
+                    get() { ++gets; return x; },
+                    set(v) { ++sets; x = v; }
+                  });
+                  run(2049);
+                  return [x, gets, sets].join();
+                })()
+                """, """
+                (() => {
+                  const o = {x: 1, step(v) { this.x = this.x + v; }};
+                  function run(n) { for (let i = 0; i < n; ++i) o.step(i); }
+                  run(262144);
+                  o.x = '';
+                  run(1025);
+                  return o.x;
+                })()
+                """);
+        JSBytecodeFunction otherField = (JSBytecodeFunction) context.eval("(function (v) { this.y = this.x + v; })");
+        assertThat(otherField.getTemplate().caches.getFieldReduction()).isNull();
+    }
+
+    @Test
     public void testForOfCapturedNextAndSharedCursor() {
         assertStringWithJavet("""
                 (() => {

@@ -309,7 +309,7 @@ final class NumericLoopDecoder {
                         break;
                     } else if (allowCall && read == null && mapWrite == null && sp == 0 && pc < end
                             && code.readOpcode(pc) == OpcodeCodes.DROP) {
-                        // Stack: method receiver number -> result -> empty. Either an array push or a Set add.
+                        // Stack: method receiver number -> result -> empty. Resolve the method at batch entry.
                         discarded = new NumericLoop.UnaryMethod(operations.size(), stack[sp], methodAtom,
                                 stack[argumentBase], handlerCost);
                         pc++;
@@ -401,12 +401,19 @@ final class NumericLoopDecoder {
         pc += HEADER_SIZE;
         int increment = step == OpcodeCodes.INC_LOC ? 1 : -1;
         if (jump - end == OpcodeCodes.SIZE_U8) {
-            if (!decodeArithmetic(true, true) || discarded == null
-                    || !sawReceiver(caches, discarded.atom(), JSArray.class)) {
+            if (!decodeArithmetic(true, true) || discarded == null) {
                 return null;
             }
-            return new NumericLoop.Append(counter, limit, comparison, increment, space, inputs.stream().toArray(),
-                    Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new), discarded, guard);
+            if (sawReceiver(caches, discarded.atom(), JSArray.class)) {
+                return new NumericLoop.Append(counter, limit, comparison, increment, space, inputs.stream().toArray(),
+                        Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new), discarded, guard);
+            }
+            if (guard == null && sawReceiver(caches, discarded.atom(), JSObject.class)) {
+                return new NumericLoop.FieldUpdate(counter, limit, comparison, increment, space,
+                        inputs.stream().toArray(), Arrays.copyOf(initial, next),
+                        operations.toArray(new NumericLoop.Binary[operations.size()]), discarded);
+            }
+            return null;
         }
         if (jump - end == WRITE_TRAILER_SIZE) {
             return decodeWrite(counter, limit, comparison, increment);
@@ -750,6 +757,40 @@ final class NumericLoopDecoder {
                 decoder.stack[0], comparison, decoder.stack[1]);
     }
 
+    /** Stack: this -> field -> field argument -> number -> number this -> number -> empty. */
+    static NumericLoop.FieldReduction decodeFieldReduction(Bytecode code) {
+        int length = code.getLength();
+        int start = 1 + OpcodeCodes.SIZE_I32;
+        int store = length - (1 + OpcodeCodes.SIZE_I32 + 2);
+        if (store <= start || code.readOpcode(1) != OpcodeCodes.GET_FIELD
+                || code.readOpcode(store) != OpcodeCodes.PUSH_THIS
+                || code.readOpcode(store + 1) != OpcodeCodes.PUT_FIELD
+                || code.readOpcode(length - 2) != OpcodeCodes.DROP
+                || code.readOpcode(length - 1) != OpcodeCodes.RETURN_UNDEF) {
+            return null;
+        }
+        int atom = code.readI32(2);
+        if (atom < 0 || atom >= code.getAtoms().length || code.readI32(store + 2) != atom) {
+            return null;
+        }
+        NumericLoopDecoder decoder = new NumericLoopDecoder(code, start, length, length - store);
+        int field = decoder.next++;
+        decoder.stack[decoder.sp++] = field;
+        if (!decoder.decodeBody(false) || decoder.read != null || decoder.methodRead != null
+                || decoder.inputs.length() != 1) {
+            return null;
+        }
+        NumericLoop.Result result = decoder.decodeResult();
+        if (decoder.operations.size() != 1) {
+            return null;
+        }
+        NumericLoop.Binary operation = decoder.operations.get(0);
+        int charge = 1 + length / Interpreter.CODE_BYTES_PER_COUNT + decoder.handlerCost;
+        return operation.left() == field && operation.right() == 0
+                ? new NumericLoop.FieldReduction(atom, operation, result.truncate(), charge)
+                : null;
+    }
+
     static boolean isAccumulatorCandidate(Bytecode code) {
         int length = code.getLength();
         if (length < 2 * OpcodeCodes.SIZE_U16 + 1 || length > MAX_BYTES || code.getLocalCount() > MAX_LOCALS
@@ -775,6 +816,12 @@ final class NumericLoopDecoder {
         int first = code.readOpcode(header);
         return (first == OpcodeCodes.GET_LOC && length >= HEADER_SIZE + TRAILER_SIZE)
                 || (first == Opcode.FOR_OF_NEXT.getCode() && length >= FOR_OF_HEADER_SIZE + OpcodeCodes.SIZE_U16);
+    }
+
+    static boolean isFieldReductionCandidate(Bytecode code) {
+        int length = code.getLength();
+        return length > 0 && length <= MAX_BYTES && code.getLocalCount() <= MAX_LOCALS
+                && code.readOpcode(0) == OpcodeCodes.PUSH_THIS;
     }
 
     // A method name alone cannot identify an intrinsic. Use receiver feedback to choose a plan and validate

@@ -153,6 +153,20 @@ public final class FunctionCaches {
         return cache != null ? cache : createFieldCache(getFieldCaches, atomIndex, JSPropertyCache.Operation.GET);
     }
 
+    /** A leading PUSH_THIS has no other site data. Cache only the arithmetic, never a receiver or its values. */
+    NumericLoop.FieldReduction getFieldReduction() {
+        if (!NumericLoopDecoder.isFieldReductionCandidate(bytecode)) {
+            return null;
+        }
+        Object[] sites = siteData();
+        if (sites[0] == null) {
+            NumericLoop.FieldReduction plan = NumericLoopDecoder.decodeFieldReduction(bytecode);
+            sites[0] = plan == null ? Boolean.FALSE : plan;
+            return plan;
+        }
+        return sites[0] instanceof NumericLoop.FieldReduction plan ? plan : null;
+    }
+
     /**
      * The inline cache of a {@code PUT_FIELD} name.
      *
