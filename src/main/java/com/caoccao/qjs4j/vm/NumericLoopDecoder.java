@@ -29,8 +29,8 @@ import java.util.Arrays;
 import java.util.BitSet;
 
 /**
- * Translate a loop body or callback expression into numeric operations with explicit input and output slots. Reject
- * control flow and visible writes within the expression. A miss must never repeat a call or a getter.
+ * Translate a loop body or callback into numeric operations with explicit input and output slots. Only accept branches
+ * and writes that the plan can guard before committing effects. A miss must never repeat a call or getter.
  */
 final class NumericLoopDecoder {
     /** PUT_FIELD name, DROP and a local increment or decrement. */
@@ -56,8 +56,9 @@ final class NumericLoopDecoder {
     private final double[] initial;
     private final BitSet inputs = new BitSet();
     private int literalZero = -1;
-    private NumericLoop.MapRead mapRead;
+    private NumericLoop.MapWrite mapWrite;
     private NumericLoop.Membership membership;
+    private NumericLoop.MethodRead methodRead;
     private int next;
     private final ArrayList<NumericLoop.Binary> operations = new ArrayList<>();
     private int pc;
@@ -68,7 +69,6 @@ final class NumericLoopDecoder {
     private int sp;
     private int space = 2;
     private final int[] stack;
-    private NumericLoop.StringRead stringRead;
     private final BitSet targets = new BitSet();
     private ArrayList<NumericLoop.UnaryCall> unaryCalls;
 
@@ -168,7 +168,7 @@ final class NumericLoopDecoder {
                     // A global data property followed by a method load. Protect both stack slots while decoding
                     // the argument, which may contain further unary calls.
                     if (!allowCall || (argumentBase != 0 && pending == null) || call != null || read != null
-                            || push != null || stringRead != null || !targets.isEmpty()
+                            || push != null || methodRead != null || !targets.isEmpty()
                             || pc + OpcodeCodes.SIZE_I32 >= end || code.readOpcode(pc) != OpcodeCodes.GET_FIELD2
                             || code.readOpcode(pc + OpcodeCodes.SIZE_I32) != OpcodeCodes.SWAP) {
                         return false;
@@ -189,7 +189,7 @@ final class NumericLoopDecoder {
                 case UNDEFINED -> {
                     // Stack: function -> function undefined. Protect both slots while decoding the arguments.
                     if (!allowCall || unaryCalls != null || sp == 0 || argumentBase != 0 || call != null || read != null
-                            || push != null || stringRead != null || !targets.isEmpty()
+                            || push != null || methodRead != null || !targets.isEmpty()
                             || stack[sp - 1] >= code.getLocalCount()) {
                         return false;
                     }
@@ -205,7 +205,7 @@ final class NumericLoopDecoder {
                 case GET_FIELD2 -> {
                     // Stack: receiver -> method receiver. Protect the operands while decoding the arguments.
                     if (unaryCalls != null || sp == 0 || argumentBase != 0 || call != null || read != null
-                            || stringRead != null || !targets.isEmpty() || stack[sp - 1] >= code.getLocalCount()
+                            || methodRead != null || !targets.isEmpty() || stack[sp - 1] >= code.getLocalCount()
                             || pc >= end || code.readOpcode(pc++) != OpcodeCodes.SWAP) {
                         return false;
                     }
@@ -258,9 +258,24 @@ final class NumericLoopDecoder {
                         argumentBase = 0;
                         break;
                     }
+                    int argumentCount = code.readU16(operand);
+                    if (argumentCount == 2) {
+                        // Stack: method map key value -> map -> empty. Only a discarded leading write is eligible.
+                        if (!allowCall || append || methodAtom < 0 || pending != null || argumentBase != 2 || sp != 4
+                                || mapWrite != null || read != null || pc >= end
+                                || code.readOpcode(pc++) != OpcodeCodes.DROP || !requireNumber(stack[2])
+                                || !requireNumber(stack[3])) {
+                            return false;
+                        }
+                        mapWrite = new NumericLoop.MapWrite(stack[0], methodAtom, stack[2], stack[3], ++handlerCost);
+                        sp = 0;
+                        argumentBase = 0;
+                        methodAtom = -1;
+                        break;
+                    }
                     // Stack: method receiver argument -> number. The live property cache must confirm the intrinsic.
                     if (argumentBase == 0 || (pending == null && methodAtom < 0) || sp != argumentBase + 1
-                            || code.readU16(operand) != 1 || !requireNumber(stack[argumentBase])) {
+                            || argumentCount != 1 || !requireNumber(stack[argumentBase])) {
                         return false;
                     }
                     sp = argumentBase - 2;
@@ -270,10 +285,8 @@ final class NumericLoopDecoder {
                                 stack[argumentBase], next, handlerCost));
                         argumentBase = pending.base;
                         pending = pending.outer;
-                    } else if (read != null) {
-                        mapRead = new NumericLoop.MapRead(stack[sp], methodAtom, next, handlerCost);
-                        argumentBase = 0;
-                    } else if (allowCall && sp == 0 && pc < end && code.readOpcode(pc) == OpcodeCodes.DROP) {
+                    } else if (allowCall && read == null && sp == 0 && pc < end
+                            && code.readOpcode(pc) == OpcodeCodes.DROP) {
                         // Stack: method array number -> length -> empty. A trailing push commits the write.
                         push = new NumericLoop.Push(operations.size(), stack[sp], methodAtom, stack[argumentBase],
                                 handlerCost);
@@ -284,7 +297,7 @@ final class NumericLoopDecoder {
                         argumentBase = 0;
                         break;
                     } else {
-                        stringRead = new NumericLoop.StringRead(operations.size(), stack[sp], methodAtom,
+                        methodRead = new NumericLoop.MethodRead(operations.size(), stack[sp], methodAtom,
                                 stack[argumentBase], next, handlerCost);
                         argumentBase = 0;
                     }
@@ -297,7 +310,7 @@ final class NumericLoopDecoder {
                             || code.readOpcode(pc) != OpcodeCodes.CALL_METHOD)) {
                         return false;
                     }
-                    if (unaryCalls != null || call != null || stringRead != null || push != null
+                    if (unaryCalls != null || call != null || methodRead != null || push != null
                             || !decodeRead(allowCall)) {
                         return false;
                     }
@@ -347,7 +360,7 @@ final class NumericLoopDecoder {
         pc += HEADER_SIZE;
         int increment = step == OpcodeCodes.INC_LOC ? 1 : -1;
         if (jump - end == OpcodeCodes.SIZE_U8) {
-            if (!decodeArithmetic(true, true) || push == null || !sawArray(caches, push.atom())) {
+            if (!decodeArithmetic(true, true) || push == null || !sawReceiver(caches, push.atom(), JSArray.class)) {
                 return null;
             }
             return new NumericLoop.Append(counter, limit, comparison, increment, space, inputs.stream().toArray(),
@@ -376,6 +389,10 @@ final class NumericLoopDecoder {
         if (!decodeBody(true)) {
             return null;
         }
+        // Both keys must be numeric expressions on the same receiver. An indexed key could invoke a getter.
+        if (mapWrite != null && (methodRead == null || read != null || methodRead.source() != mapWrite.source())) {
+            return null;
+        }
         NumericLoop.Result result = decodeResult();
         int[] locals = inputs.stream().toArray();
         double[] registers = Arrays.copyOf(initial, next);
@@ -385,7 +402,7 @@ final class NumericLoopDecoder {
                     handlerCost, locals, registers, body, read, membership);
         }
         if (push != null) {
-            if (!sawArray(caches, push.atom()) || !sawArray(caches, popAtom)) {
+            if (!sawReceiver(caches, push.atom(), JSArray.class) || !sawReceiver(caches, popAtom, JSArray.class)) {
                 return null;
             }
             return new NumericLoop.PushPop(counter, limit, comparison, increment, destination, result, space,
@@ -399,17 +416,23 @@ final class NumericLoopDecoder {
             return new NumericLoop.DirectCall(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, call);
         }
-        if (stringRead != null) {
-            return new NumericLoop.StringIndex(counter, limit, comparison, increment, destination, result, space,
-                    handlerCost, locals, registers, body, stringRead);
-        }
-        if (mapRead != null) {
-            JSPropertyCache field = caches.findFieldReadCache(mapRead.atom());
-            if (field == null || !field.hasReceiverType(JSMap.class)) {
+        if (methodRead != null) {
+            if (read == null && mapWrite == null) {
+                return new NumericLoop.StringIndex(counter, limit, comparison, increment, destination, result, space,
+                        handlerCost, locals, registers, body, methodRead);
+            }
+            if (!sawReceiver(caches, methodRead.atom(), JSMap.class)) {
                 return null;
             }
+            if (mapWrite != null) {
+                if (!sawReceiver(caches, mapWrite.atom(), JSMap.class)) {
+                    return null;
+                }
+                return new NumericLoop.MapUpdate(counter, limit, comparison, increment, destination, result, space,
+                        handlerCost, locals, registers, body, mapWrite, methodRead);
+            }
             return new NumericLoop.MapLookup(counter, limit, comparison, increment, destination, result, space,
-                    handlerCost, locals, registers, body, read, mapRead);
+                    handlerCost, locals, registers, body, read, methodRead);
         }
         if (unaryCalls != null) {
             return new NumericLoop.Unary(counter, limit, comparison, increment, destination, result, space, handlerCost,
@@ -436,7 +459,7 @@ final class NumericLoopDecoder {
         int atom = code.readI32(end + 1);
         JSPropertyCache field = caches.findFieldWriteCache(atom);
         if (field == null || !field.hasReceiverType(JSObject.class) || !decodeArithmetic(false, false)
-                || stringRead != null || read == null || read.atom() >= 0 || sp != 2 || stack[1] != read.output()
+                || methodRead != null || read == null || read.atom() >= 0 || sp != 2 || stack[1] != read.output()
                 || !requireNumber(stack[0])) {
             return null;
         }
@@ -473,7 +496,7 @@ final class NumericLoopDecoder {
         handlerCost = 1; // FOR_OF_NEXT
         inputs.set(destination);
         pc += FOR_OF_HEADER_SIZE;
-        if (!decodeBody(false) || read != null || stringRead != null) {
+        if (!decodeBody(false) || read != null || methodRead != null) {
             return null;
         }
         // The iterator supplies a fresh value before the first use of this binding.
@@ -596,7 +619,7 @@ final class NumericLoopDecoder {
 
     /** Stack: array index value -> empty. Only the final store may have an effect. */
     private NumericLoop decodeWrite(int counter, int limit, int comparison, int increment) {
-        if (!decodeArithmetic(false, false) || read != null || stringRead != null || sp != 3
+        if (!decodeArithmetic(false, false) || read != null || methodRead != null || sp != 3
                 || stack[0] >= code.getLocalCount() || !requireNumber(stack[1]) || !requireNumber(stack[2])) {
             return null;
         }
@@ -653,7 +676,7 @@ final class NumericLoopDecoder {
         decoder.accumulatorCapture = code.readU16(decoder.end + 1);
         // Reserve the first temporary for the live capture. Other captures cannot be numeric inputs.
         int accumulator = decoder.next++;
-        if (!decoder.decodeBody(false) || decoder.read != null || decoder.stringRead != null || decoder.inputs.isEmpty()
+        if (!decoder.decodeBody(false) || decoder.read != null || decoder.methodRead != null || decoder.inputs.isEmpty()
                 || decoder.inputs.length() > 2) {
             return null;
         }
@@ -677,7 +700,7 @@ final class NumericLoopDecoder {
             default -> -1;
         };
         NumericLoopDecoder decoder = new NumericLoopDecoder(code, 0, length, comparison < 0 ? 1 : 2);
-        if (!decoder.decodeArithmetic(false, false) || decoder.read != null || decoder.stringRead != null
+        if (!decoder.decodeArithmetic(false, false) || decoder.read != null || decoder.methodRead != null
                 || decoder.sp != (comparison < 0 ? 1 : 2) || !decoder.requireNumber(decoder.stack[0])
                 || comparison >= 0 && !decoder.requireNumber(decoder.stack[1]) || decoder.inputs.isEmpty()
                 || decoder.inputs.length() > 2) {
@@ -716,11 +739,11 @@ final class NumericLoopDecoder {
                 || (first == Opcode.FOR_OF_NEXT.getCode() && length >= FOR_OF_HEADER_SIZE + OpcodeCodes.SIZE_U16);
     }
 
-    // A discarded unary method call is common on ordinary objects. Avoid repeatedly retrying an array
-    // plan for those loops. Aliases of the built-ins have the same receiver feedback as push and pop.
-    private static boolean sawArray(FunctionCaches caches, int atom) {
+    // A method name alone cannot identify an intrinsic. Use receiver feedback to choose a plan and validate
+    // the actual methods at batch entry, including aliases installed by script.
+    private static boolean sawReceiver(FunctionCaches caches, int atom, Class<? extends JSValue> type) {
         JSPropertyCache field = caches.findFieldReadCache(atom);
-        return field != null && field.hasReceiverType(JSArray.class);
+        return field != null && field.hasReceiverType(type);
     }
 
     private record PendingMethod(int global, int atom, int base, PendingMethod outer) {

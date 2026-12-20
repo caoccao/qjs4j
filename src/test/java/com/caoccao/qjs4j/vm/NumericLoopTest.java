@@ -1634,6 +1634,205 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testMapLookupIndexExpressions() {
+        assertStringWithJavet("""
+                (() => {
+                  const keys = Array.from({length: 2048}, (_, i) => i & 1);
+                  const map = new Map([[0, 3], [1, 5]]);
+                  function sum(n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) s = (s & 63) + map.get(keys[i]);
+                    return s;
+                  }
+                  return [sum(2048), sum(1025)].join();
+                })()
+                """, """
+                (() => {
+                  const keys = Array.from({length: 1024}, (_, i) => (i >>> 2) & 1);
+                  keys[-1] = 2;
+                  const map = new Map([[0, 1], [1, 3], [2, 7]]);
+                  function sum(n, mask) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) s += map.get(keys[(1022 - i) & mask]);
+                    return s;
+                  }
+                  return [sum(1024, 4294967299), sum(1024, -1)].join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testMapUpdateBatchGuards() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((map, n) => {
+                  let sum = 0;
+                  for (let i = 0; i < n; i++) {
+                    map.set((i & 7) + 2, i + 5);
+                    sum = (sum + map.get(i & 1)) | 0;
+                  }
+                  return sum;
+                })
+                """);
+        JSMap map = (JSMap) context.eval("new Map([[0, 2], [1, 3]])");
+        JSValue[] args = {map, JSNumber.of(160000)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 400000);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.MapUpdate.class);
+        assertThat(plan.handlerCost).isEqualTo(2);
+        assertThat(plan.stackSpace).isEqualTo(5);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        frame.locals[3] = JSNumber.of(0);
+        map.mapDelete(JSNumber.of(2));
+        try {
+            vm.interruptCounter = 2 * interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 4)).isZero();
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.interruptCounter).isEqualTo(2 * interval);
+            assertThat(map.mapHas(JSNumber.of(2))).isFalse();
+
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 5)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isOne();
+            assertNumberValue(map.mapGet(JSNumber.of(2)), interval - 3);
+            // The first iteration commits. The second must leave both calls and the local store untouched.
+            map.mapDelete(JSNumber.of(1));
+            map.mapDelete(JSNumber.of(3));
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isOne();
+            assertNumberValue(frame.locals[2], interval / 2 * 5 + 2);
+            assertNumberValue(frame.locals[3], interval + 1);
+            assertNumberValue(map.mapGet(JSNumber.of(2)), interval + 5);
+            assertThat(map.mapHas(JSNumber.of(3))).isFalse();
+            map.mapSet(JSNumber.of(1), JSNull.INSTANCE);
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            map.mapSet(JSNumber.of(1), JSNumber.of(3));
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                map.getPrototype().set("set", foreign.eval("Map.prototype.set"));
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            }
+            assertThat(map.mapHas(JSNumber.of(3))).isFalse();
+            assertThat(vm.interruptCounter).isEqualTo(9998);
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testMapUpdateFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  const map = new Map(), log = [];
+                  function run(n) {
+                    let s = 0;
+                    for (let i = 0; i < n; i++) {
+                      map.set(i, i);
+                      s = (s + map.get(i + 1)) | 0;
+                    }
+                    return s;
+                  }
+                  for (let i = 0; i <= 4096; ++i) map.set(i, 1);
+                  log.push(run(4096));
+                  map.set(612, -1);
+                  map.set(613, {valueOf() {
+                    log.push(map.get(612));
+                    map.get = function(k) { return this.has(k) ? 2 : 3; };
+                    return 7;
+                  }});
+                  log.push(run(4096), map.size);
+                  let reads = 0, writes = 0;
+                  Object.defineProperty(map, 'get', {get() { ++reads; return Map.prototype.get; }});
+                  map.set = function(k, v) { ++writes; return Map.prototype.set.call(this, k, v + 1); };
+                  log.push(run(4096), reads, writes, Map.prototype.get.call(map, 4095));
+                  return log.join();
+                })()
+                """, """
+                (() => {
+                  const map = new Map(), keys = Array.from({length: 1024}, (_, i) => i);
+                  let seen = false;
+                  Object.defineProperty(keys, 613, {get() {
+                    seen = map.has(613);
+                    map.get = () => -1;
+                    return 613;
+                  }});
+                  function run(n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) {
+                      map.set(i, i);
+                      s += map.get(keys[i]);
+                    }
+                    return s;
+                  }
+                  return [run(1024), seen, map.size].join();
+                })()
+                """, """
+                (() => {
+                  const a = new Map(), b = new Map([[0, 2], [1, 5]]);
+                  function run(n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) {
+                      a.set(i & 1, i);
+                      s += b.get(i & 1);
+                    }
+                    return s;
+                  }
+                  return [run(4096), ...a.values(), ...b.values()].join();
+                })()
+                """);
+    }
+
+    @Test
+    public void testMapUpdateKeyEqualityAndGrowth() {
+        assertStringWithJavet("""
+                (() => {
+                  function make(map) {
+                    map.write = Map.prototype.set;
+                    map.read = Map.prototype.get;
+                    return (n, k, j) => {
+                      let s = 0;
+                      for (let i = 0; i < n; ++i) {
+                        map.write(k, i * 0.5);
+                        s += map.read(j);
+                      }
+                      return s;
+                    };
+                  }
+                  const a = new Map(), b = new Map();
+                  const first = make(a), second = make(b);
+                  return [first(4096, NaN, NaN), second(701, -0, 0), first(999, 0, -0),
+                          ...a.keys(), ...a.values(), 1 / b.keys().next().value, b.get(0)].join();
+                })()
+                """, """
+                (() => {
+                  const m = new Map([[0, 1]]);
+                  const it = m.keys();
+                  it.next();
+                  function run(n) {
+                    let s = 0;
+                    for (let i = 1; i < n; i++) {
+                      m.set(i, s + i);
+                      s = (s ^ m.get(i - 1)) | 0;
+                    }
+                    return s;
+                  }
+                  return [run(4097), m.size, it.next().value, m.get(255), m.get(4096)].join();
+                })()
+                """);
+    }
+
+    @Test
     public void testNumericResultConversion() {
         assertStringWithJavet("""
                 function run(n, values, mask) {

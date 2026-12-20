@@ -27,9 +27,9 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import java.util.Arrays;
 
 /**
- * A decoded, side-effect-free expression followed by a store and a back edge. The first registers are locals. Constants
- * and intermediate results have their own registers, so a load is just an operand index. Decoded operations are
- * immutable. Working registers belong to the current invocation.
+ * A decoded numeric loop. Each plan checks its guards before committing an iteration's visible writes. The first
+ * registers are locals. Constants and intermediate results have their own registers, so a load is just an operand
+ * index. Decoded operations are immutable. Working registers belong to the current invocation.
  */
 abstract sealed class NumericLoop {
     final int destination;
@@ -62,6 +62,29 @@ abstract sealed class NumericLoop {
             Binary operation = operations[i];
             registers[operation.output] = operation.apply(registers[operation.left], registers[operation.right]);
         }
+    }
+
+    /**
+     * Load an indexed method receiver or argument. A mask already produces an int, so forward it to the dense read
+     * without storing a double and checking it for integrality again. An earlier operation can belong to another
+     * operand on the stack, so only consume it when it produces the index register.
+     */
+    final JSValue evaluateElement(double[] registers, IndexedRead read, JSArray array) {
+        int end = read.position;
+        if (end != 0) {
+            Binary last = operations[end - 1];
+            if (last.output == read.index && last.opcode == OpcodeCodes.AND) {
+                if (end > 1) {
+                    evaluate(registers, 0, end - 1);
+                }
+                int index = Interpreter.int32(registers[last.left]) & Interpreter.int32(registers[last.right]);
+                return index >= 0 ? array.getDenseElement(index) : null;
+            }
+            evaluate(registers, 0, end);
+        }
+        double key = registers[read.index];
+        int index = (int) key;
+        return index >= 0 && index == key ? array.getDenseElement(index) : null;
     }
 
     /** Forward the last arithmetic result to the local store without writing and reloading a temporary. */
@@ -944,9 +967,7 @@ abstract sealed class NumericLoop {
             if (!Interpreter.compare(comparison, registers[counter], registers[limit])) {
                 return 0;
             }
-            evaluate(registers, 0, read.position);
-            JSObject object = read.object(array, registers);
-            if (object == null) {
+            if (!(evaluateElement(registers, read, array) instanceof JSObject object)) {
                 return -1;
             }
             // Resolve once before the loop so C2 can hoist the invariant method and slot checks.
@@ -971,11 +992,10 @@ abstract sealed class NumericLoop {
                         || !Interpreter.compare(comparison, registers[counter], registers[limit])) {
                     break;
                 }
-                evaluate(registers, 0, read.position);
-                object = read.object(array, registers);
-                if (object == null) {
+                if (!(evaluateElement(registers, read, array) instanceof JSObject next)) {
                     return -1;
                 }
+                object = next;
             }
             frame.locals[destination] = JSNumber.of(registers[destination]);
             frame.locals[counter] = JSNumber.of(registers[counter]);
@@ -1169,10 +1189,11 @@ abstract sealed class NumericLoop {
         private final int increment;
         private final IndexedRead keys;
         private final int limit;
-        private final MapRead read;
+        private final MethodRead read;
 
         MapLookup(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
-                int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead keys, MapRead read) {
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead keys,
+                MethodRead read) {
             super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
             this.counter = counter;
             this.limit = limit;
@@ -1203,8 +1224,7 @@ abstract sealed class NumericLoop {
             try {
                 while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
                         && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                    evaluate(registers, 0, keys.position);
-                    JSNumber value = lookup(vm, map, array, registers[keys.index]);
+                    JSNumber value = lookup(vm, map, evaluateElement(registers, keys, array));
                     if (value == null) {
                         return count == 0 ? -1 : count;
                     }
@@ -1230,9 +1250,7 @@ abstract sealed class NumericLoop {
             frame.virtualMachine.interruptCounter -= count * handlerCost;
         }
 
-        private static JSNumber lookup(VirtualMachine vm, JSMap map, JSArray array, double index) {
-            int i = (int) index;
-            JSValue key = i >= 0 && i == index ? array.getDenseElement(i) : null;
+        private static JSNumber lookup(VirtualMachine vm, JSMap map, JSValue key) {
             // A host-supplied BigInteger can re-enter the VM through hashCode or equals.
             if (key == null || key instanceof JSBigInt) {
                 return null;
@@ -1242,7 +1260,100 @@ abstract sealed class NumericLoop {
         }
     }
 
-    record MapRead(int source, int atom, int output, int callCost) {
+    /**
+     * A numeric Map.set followed by an expression using Map.get on the same receiver. Guard both methods once per
+     * batch. The table can grow or change on each write, but neither intrinsic changes the receiver's properties.
+     */
+    static final class MapUpdate extends NumericLoop {
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private final MethodRead read;
+        private final MapWrite write;
+
+        MapUpdate(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, MapWrite write, MethodRead read) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.write = write;
+            this.read = read;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (!(receiver(frame, write.source) instanceof JSMap map)
+                    || !matches(frame, map, write.atom, MapPrototype.SET)
+                    || !matches(frame, map, read.atom, MapPrototype.GET)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    evaluate(registers, 0, read.position);
+                    JSNumber key = JSNumber.of(registers[write.key]);
+                    JSNumber value = JSNumber.of(registers[write.value]);
+                    JSNumber index = JSNumber.of(registers[read.index]);
+                    // Numeric keys cannot run script. Forward the write for equal keys, otherwise probe before
+                    // committing it so a miss or coercion leaves the whole iteration to the interpreter.
+                    JSValue found = JSTypeConversions.sameValueZero(key, index) ? value : map.mapGet(index);
+                    if (!(found instanceof JSNumber number)) {
+                        return count == 0 ? -1 : count;
+                    }
+                    update(frame.virtualMachine, map, key, value);
+                    registers[read.output] = number.value();
+                    registers[destination] = evaluateResult(registers, read.position);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } finally {
+                if (count != 0) {
+                    publish(frame, registers, count);
+                }
+            }
+            return count;
+        }
+
+        private void publish(StackFrame frame, double[] registers, int count) {
+            frame.locals[destination] = JSNumber.of(registers[destination]);
+            frame.locals[counter] = JSNumber.of(registers[counter]);
+            frame.virtualMachine.interruptCounter -= count * handlerCost;
+        }
+
+        private void update(VirtualMachine vm, JSMap map, JSNumber key, JSNumber value) {
+            int cost = write.callCost;
+            try {
+                vm.checkExecutionInterrupt();
+                map.mapSet(key, value);
+                // An interrupt at the second native entry must observe the write and the old accumulator.
+                cost = read.callCost;
+                vm.checkExecutionInterrupt();
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= cost;
+                throw e;
+            }
+        }
+
+        private static boolean matches(StackFrame frame, JSMap map, int atom, JSNativeCallback callback) {
+            JSPropertyCache field = frame.caches.findFieldReadCache(atom);
+            JSContext context = frame.virtualMachine.context;
+            return field != null && field.get(context, map) instanceof JSNativeFunction function
+                    && function.canCallDirect(context, callback);
+        }
+    }
+
+    record MapWrite(int source, int atom, int key, int value, int callCost) {
     }
 
     record Membership(int source, boolean present) {
@@ -1262,6 +1373,9 @@ abstract sealed class NumericLoop {
             }
             return object;
         }
+    }
+
+    record MethodRead(int position, int source, int atom, int index, int output, int callCost) {
     }
 
     record Push(int position, int source, int atom, int input, int callCost) {
@@ -1391,10 +1505,10 @@ abstract sealed class NumericLoop {
         private final int counter;
         private final int increment;
         private final int limit;
-        private final StringRead read;
+        private final MethodRead read;
 
         StringIndex(int counter, int limit, int comparison, int increment, int destination, Result result,
-                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, StringRead read) {
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, MethodRead read) {
             super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
             this.counter = counter;
             this.limit = limit;
@@ -1451,9 +1565,6 @@ abstract sealed class NumericLoop {
             }
             return count;
         }
-    }
-
-    record StringRead(int position, int source, int atom, int index, int output, int callCost) {
     }
 
     /**
