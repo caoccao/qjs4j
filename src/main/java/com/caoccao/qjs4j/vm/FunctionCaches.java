@@ -153,6 +153,20 @@ public final class FunctionCaches {
         return cache != null ? cache : createFieldCache(getFieldCaches, atomIndex, JSPropertyCache.Operation.GET);
     }
 
+    /** A leading PUSH_THIS has no other site data. Cache only the arithmetic, never a receiver or its values. */
+    NumericLoop.FieldReduction getFieldReduction() {
+        if (!NumericLoopDecoder.isFieldReductionCandidate(bytecode)) {
+            return null;
+        }
+        Object[] sites = siteData();
+        if (sites[0] == null) {
+            NumericLoop.FieldReduction plan = NumericLoopDecoder.decodeFieldReduction(bytecode);
+            sites[0] = plan == null ? Boolean.FALSE : plan;
+            return plan;
+        }
+        return sites[0] instanceof NumericLoop.FieldReduction plan ? plan : null;
+    }
+
     /**
      * The inline cache of a {@code PUT_FIELD} name.
      *
@@ -320,7 +334,8 @@ public final class FunctionCaches {
         NumericLoop plan = NumericLoopDecoder.decode(bytecode, header, jump, this);
         LoopFeedback feedback = new LoopFeedback(plan);
         sites[jump] = feedback;
-        if (LoopFeedback.CALL_PROFILE_SAMPLES > 0 && plan instanceof NumericLoop.DirectCall) {
+        if (LoopFeedback.CALL_PROFILE_SAMPLES > 0
+                && (plan instanceof NumericLoop.DirectCall || plan instanceof NumericLoop.MapLookup)) {
             feedback.skip = LoopFeedback.CALL_PROFILE_SAMPLES - 1;
             return null;
         }
@@ -335,7 +350,7 @@ public final class FunctionCaches {
     }
 
     private static final class LoopFeedback {
-        // On JDK 21, switching away from ordinary calls too early leaves C2 with a poor call profile.
+        // On JDK 21, let C2 profile ordinary calls and keyed collection dispatch before batching them.
         // Count polls only during initial profiling. No per-call or steady-state checks are needed.
         static final int CALL_PROFILE_SAMPLES = "21".equals(System.getProperty("java.specification.version")) ? 512 : 0;
         static final int RETRY_SAMPLES = 8;
