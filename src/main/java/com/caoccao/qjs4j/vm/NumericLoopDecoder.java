@@ -41,6 +41,7 @@ final class NumericLoopDecoder {
     /** PUT_ARRAY_EL, DROP and a local increment or decrement. */
     private static final int WRITE_TRAILER_SIZE = 2 + OpcodeCodes.SIZE_U8;
     private int accumulatorCapture = -1;
+    private boolean bigIntOnly;
     private NumericCallLinker calls;
     private final Bytecode code;
     private ArrayList<NumericLoop.IndexedRead> elementReads;
@@ -52,6 +53,7 @@ final class NumericLoopDecoder {
     private int literalZero = -1;
     private NumericLoop.Membership membership;
     private int next;
+    private boolean numberOnly;
     private final ArrayList<NumericLoop.Binary> operations = new ArrayList<>();
     private int pc;
     private NumericLoop.IndexedRead read;
@@ -96,7 +98,14 @@ final class NumericLoopDecoder {
                     int capture = code.readU16(operand);
                     stack[sp++] = capture == accumulatorCapture ? code.getLocalCount() : ~capture;
                 }
+                case PUSH_BIGINT_I32 -> {
+                    bigIntOnly = true;
+                    handlerCost++;
+                    initial[next] = code.readI32(operand);
+                    stack[sp++] = next++;
+                }
                 case PUSH_I8, PUSH_I32 -> {
+                    numberOnly = true;
                     if (op == Opcode.PUSH_I8) {
                         // This literal enters a handler even when it consumes an offset index and its read.
                         if (membership != null) {
@@ -113,6 +122,7 @@ final class NumericLoopDecoder {
                     stack[sp++] = next++;
                 }
                 case PUSH_CONST -> {
+                    numberOnly = true;
                     int index = code.readI32(operand);
                     if (index < 0 || index >= code.getConstants().length
                             || !(code.getConstants()[index] instanceof JSNumber n)) {
@@ -121,7 +131,14 @@ final class NumericLoopDecoder {
                     initial[next] = n.value();
                     stack[sp++] = next++;
                 }
-                case ADD, SUB, MUL, AND, OR, XOR, SHL, SAR -> {
+                case ADD, SUB, MUL, DIV, MOD, AND, OR, XOR, SHL, SAR -> {
+                    if (op == Opcode.DIV || op == Opcode.MOD) {
+                        // Keep the shared Number evaluator and its C2 profiles independent of BigInt operators.
+                        bigIntOnly = true;
+                    } else if (op == Opcode.SHL || op == Opcode.SAR) {
+                        // BigInt shifts reverse direction for negative counts and never mask the shift distance.
+                        numberOnly = true;
+                    }
                     if (sp < 2 || !requireNumber(stack[sp - 2]) || !requireNumber(stack[sp - 1])) {
                         return false;
                     }
@@ -219,6 +236,11 @@ final class NumericLoopDecoder {
                 }
             }
             space = Math.max(space, sp);
+        }
+        // Only an unconditional local assignment can leave a failed BigInt expression to ordinary dispatch.
+        if (bigIntOnly && (numberOnly || !allowCall || statement || calls != null || read != null || membership != null
+                || !targets.isEmpty())) {
+            return false;
         }
         // Only a pure numeric expression can consume several loads. Calls, field caches and conditional
         // stores each have their own single receiver and must never silently discard an earlier read.
@@ -318,18 +340,26 @@ final class NumericLoopDecoder {
             return new NumericLoop.ConditionalStore(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, read, membership);
         }
+        NumericLoop alternate = null;
+        if (supportsBigInt(header)) {
+            // All BigInt operators enter a handler, even when a literal push folds several of them together.
+            alternate = new NumericLoop.CompactBigInt(header, destination, result, space, handlerCost + body.length,
+                    locals, registers, body);
+        }
+        if (bigIntOnly) {
+            return alternate;
+        }
         // Keep single dense loads and stores in their own C2 profiles. A different backing store can
         // use the same expression via the general indexed plan without changing the dense inner loops.
-        NumericLoop.Indexed indexed = null;
         if (read != null && read.atom() < 0 && read.bindingPc() < 0) {
-            indexed = new NumericLoop.Indexed(header, destination, result, space, handlerCost, locals, registers, body,
-                    elementReads.toArray(NumericLoop.IndexedRead[]::new), null);
+            alternate = new NumericLoop.Indexed(header, destination, result, space, handlerCost, locals, registers,
+                    body, elementReads.toArray(NumericLoop.IndexedRead[]::new), null);
             if (elementReads.size() > 1) {
-                return indexed;
+                return alternate;
             }
         }
         NumericLoop.Counted loop = new NumericLoop.Counted(counter, limit, comparison, increment, destination, result,
-                space, handlerCost, locals, registers, body, read, indexed);
+                space, handlerCost, locals, registers, body, read, alternate);
         if (read != null && read.atom() >= 0) {
             JSPropertyCache field = caches.findFieldReadCache(read.atom());
             if (field != null && field.hasOnlyMisses()) {
@@ -513,6 +543,20 @@ final class NumericLoopDecoder {
                 return read != null;
             }
             inputs.set(register);
+        }
+        return true;
+    }
+
+    /** The loop counter and bound must be Numbers, so neither can supply a BigInt operand. */
+    private boolean supportsBigInt(Header header) {
+        if (numberOnly || read != null || operations.isEmpty()) {
+            return false;
+        }
+        for (NumericLoop.Binary op : operations) {
+            if (op.left() == header.counter() || op.left() == header.limit() || op.right() == header.counter()
+                    || op.right() == header.limit()) {
+                return false;
+            }
         }
         return true;
     }

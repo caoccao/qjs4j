@@ -222,6 +222,79 @@ abstract sealed class NumericLoop {
     }
 
     /**
+     * The same register program as a Number loop, with signed 32-bit BigInt operands and exact widened results. Keep
+     * the counter and limit as Numbers. Only the local store observes the result of an expression, so a failed
+     * operation can leave the entire iteration (including promotion or an exception) to ordinary dispatch.
+     */
+    static final class CompactBigInt extends NumericLoop {
+        private final NumericLoopDecoder.Header loop;
+
+        CompactBigInt(NumericLoopDecoder.Header loop, int destination, Result result, int stackSpace, int handlerCost,
+                int[] inputs, double[] initial, Binary[] operations) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.loop = loop;
+        }
+
+        private boolean evaluate(int[] registers) {
+            for (Binary operation : operations) {
+                long value = NumericOpcodes.compactBigInt(operation.opcode, registers[operation.left],
+                        registers[operation.right]);
+                if (value != (int) value) {
+                    return false;
+                }
+                registers[operation.output] = (int) value;
+            }
+            return true;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (!(frame.locals[loop.counter()] instanceof JSNumber counter)
+                    || !(frame.locals[loop.limit()] instanceof JSNumber limit)) {
+                return -1;
+            }
+            int[] registers = new int[initial.length];
+            for (int i = frame.bytecode.getLocalCount(); i < initial.length; i++) {
+                registers[i] = (int) initial[i];
+            }
+            for (int input : inputs) {
+                if (input == loop.counter() || input == loop.limit()) {
+                    continue;
+                }
+                if (!(frame.locals[input] instanceof JSBigInt number)) {
+                    return -1;
+                }
+                long value = number.int32ValueOr(Long.MIN_VALUE);
+                if (value != (int) value) {
+                    return -1;
+                }
+                registers[input] = (int) value;
+            }
+            double index = counter.value();
+            double bound = limit.value();
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(loop.comparison(), index, bound)) {
+                if (!evaluate(registers)) {
+                    if (count == 0) {
+                        return -1;
+                    }
+                    break;
+                }
+                registers[destination] = registers[result.register];
+                index += loop.increment();
+                count++;
+            }
+            if (count != 0) {
+                frame.locals[destination] = new JSBigInt(registers[destination]);
+                frame.locals[loop.counter()] = JSNumber.of(index);
+                frame.virtualMachine.interruptCounter -= count * handlerCost;
+            }
+            return count;
+        }
+    }
+
+    /**
      * An indexed key controls a numeric local assignment. Dense reads, string or symbol keys and an ordinary chain
      * cannot call script, so a failed guard can leave the entire batch to the interpreter.
      */
@@ -305,7 +378,7 @@ abstract sealed class NumericLoop {
 
         Counted(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
                 int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read,
-                Indexed alternate) {
+                NumericLoop alternate) {
             super(destination, result, stackSpace, handlerCost, inputs, initial, operations, alternate);
             this.counter = counter;
             this.limit = limit;
@@ -897,9 +970,7 @@ abstract sealed class NumericLoop {
             if (!Interpreter.compare(loop.comparison, registers[loop.counter], registers[loop.limit])) {
                 return 0;
             }
-            evaluate(registers, 0, read.position);
-            JSObject object = read.object(array, registers);
-            if (object == null) {
+            if (!(evaluateElement(registers, read, array) instanceof JSObject object)) {
                 return -1;
             }
             ForwardedRead link = ForwardedRead.link(vm.context, object, frame.caches.getPropertyKey(read.atom));
@@ -925,11 +996,10 @@ abstract sealed class NumericLoop {
                         || !Interpreter.compare(loop.comparison, registers[loop.counter], registers[loop.limit])) {
                     break;
                 }
-                evaluate(registers, 0, read.position);
-                object = read.object(array, registers);
-                if (object == null) {
+                if (!(evaluateElement(registers, read, array) instanceof JSObject next)) {
                     return -1;
                 }
+                object = next;
             }
             frame.locals[destination] = JSNumber.of(registers[destination]);
             frame.locals[loop.counter] = JSNumber.of(registers[loop.counter]);
@@ -1111,9 +1181,8 @@ abstract sealed class NumericLoop {
             int count = 0;
             while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
                     && Interpreter.compare(comparison, registers[destination], registers[limit])) {
-                evaluate(registers, 0, operations.length);
-                JSObject object = read.object(array, registers);
-                if (object == null || !field.put(object,
+                // The value precedes the receiver on the stack. Evaluating the index also computes that value.
+                if (!(evaluateElement(registers, read, array) instanceof JSObject object) || !field.put(object,
                         invariant != null ? invariant : JSNumber.of(registers[result.register]))) {
                     if (count == 0) {
                         return -1;
@@ -1319,11 +1388,6 @@ abstract sealed class NumericLoop {
             return true;
         }
 
-        JSObject object(JSArray array, double[] registers) {
-            double key = registers[index];
-            int i = (int) key;
-            return i >= 0 && i == key && array.getDenseElement(i) instanceof JSObject object ? object : null;
-        }
     }
 
     record IndexedStore(int source, int index) {
