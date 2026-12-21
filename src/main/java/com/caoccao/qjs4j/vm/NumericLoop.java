@@ -69,27 +69,29 @@ abstract sealed class NumericLoop {
         }
     }
 
-    /**
-     * Load an indexed method receiver or argument. A mask already produces an int, so forward it to the dense read
-     * without storing a double and checking it for integrality again. An earlier operation can belong to another
-     * operand on the stack, so only consume it when it produces the index register.
-     */
     final JSValue evaluateElement(double[] registers, IndexedRead read, JSArray array) {
-        int end = read.position;
-        if (end != 0) {
+        int index = evaluateIndex(registers, 0, read.position, read.index);
+        return index >= 0 ? array.getDenseElement(index) : null;
+    }
+
+    /**
+     * Forward an integer index directly to an element access. Only the producer of this index can skip its register
+     * write. Earlier arithmetic may belong to another operand on the stack.
+     */
+    final int evaluateIndex(double[] registers, int start, int end, int index) {
+        if (start < end) {
             Binary last = operations[end - 1];
-            if (last.output == read.index && last.opcode == OpcodeCodes.AND) {
-                if (end > 1) {
-                    evaluate(registers, 0, end - 1);
+            if (last.output == index && last.opcode == OpcodeCodes.AND) {
+                if (start < end - 1) {
+                    evaluate(registers, start, end - 1);
                 }
-                int index = Interpreter.int32(registers[last.left]) & Interpreter.int32(registers[last.right]);
-                return index >= 0 ? array.getDenseElement(index) : null;
+                return Interpreter.int32(registers[last.left]) & Interpreter.int32(registers[last.right]);
             }
-            evaluate(registers, 0, end);
+            evaluate(registers, start, end);
         }
-        double key = registers[read.index];
-        int index = (int) key;
-        return index >= 0 && index == key ? array.getDenseElement(index) : null;
+        double key = registers[index];
+        int slot = (int) key;
+        return slot == key ? slot : -1;
     }
 
     /** Forward the last arithmetic result to the local store without writing and reloading a temporary. */
@@ -302,8 +304,9 @@ abstract sealed class NumericLoop {
         private final boolean reduction;
 
         Counted(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
-                int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read) {
-            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead read,
+                Indexed alternate) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations, alternate);
             this.counter = counter;
             this.limit = limit;
             this.comparison = comparison;
@@ -352,8 +355,8 @@ abstract sealed class NumericLoop {
                         && Interpreter.compare(comparison, registers[counter], registers[limit])) {
                     int start = 0;
                     if (read != null) {
-                        evaluate(registers, 0, read.position);
-                        if (!read.load(frame.virtualMachine.context, array, registers, field, bindings, values)) {
+                        JSValue value = evaluateElement(registers, read, array);
+                        if (!read.load(frame.virtualMachine.context, value, registers, field, bindings, values)) {
                             return -1;
                         }
                         start = read.position;
@@ -473,7 +476,7 @@ abstract sealed class NumericLoop {
             // The callee reuses the call operands, leaving earlier caller temporaries below its stack base.
             int space = Math.max(stackSpace, call.base + callee.stackSpace());
             return new Counted(counter, limit, comparison, increment, destination, output, space,
-                    handlerCost + callee.charge(), inputs, constants, body, null);
+                    handlerCost + callee.charge(), inputs, constants, body, null, null);
         }
 
         final Counted link(StackFrame frame, JSBytecodeFunction function) {
@@ -942,6 +945,119 @@ abstract sealed class NumericLoop {
     }
 
     /**
+     * Stack: array index -> number at each read, followed by a local store or array index number -> empty. Each read
+     * splits the arithmetic at its original position. Resolve storage once per poll, but read and write in program
+     * order even when views overlap. A guard miss publishes only the completed prefix.
+     */
+    static final class Indexed extends NumericLoop {
+        private final NumericLoopDecoder.Header loop;
+        private final IndexedRead[] reads;
+        private final IndexedStore store;
+
+        Indexed(NumericLoopDecoder.Header loop, int destination, Result result, int stackSpace, int handlerCost,
+                int[] inputs, double[] initial, Binary[] operations, IndexedRead[] reads, IndexedStore store) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.loop = loop;
+            this.reads = reads;
+            this.store = store;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            VirtualMachine vm = frame.virtualMachine;
+            if (vm.pendingException != null || vm.context.hasPendingException()) {
+                return -1;
+            }
+            JSObject target = store == null ? null : elements(frame, store.source);
+            if (store != null && target == null) {
+                return -1;
+            }
+            JSObject[] sources = new JSObject[reads.length];
+            for (int i = 0; i < reads.length; i++) {
+                sources[i] = elements(frame, reads[i].source);
+                if (sources[i] == null) {
+                    return -1;
+                }
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            // Keep the induction variable independent of the stores to element and register arrays.
+            double counter = registers[loop.counter()];
+            double bound = registers[loop.limit()];
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(loop.comparison(), counter, bound)) {
+                registers[loop.counter()] = counter;
+                if (!step(registers, sources, target)) {
+                    if (count == 0) {
+                        return -1;
+                    }
+                    break;
+                }
+                counter += loop.increment();
+                count++;
+            }
+            if (count != 0) {
+                if (store == null) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                }
+                frame.locals[loop.counter()] = JSNumber.of(counter);
+                vm.interruptCounter -= count * handlerCost;
+            }
+            return count;
+        }
+
+        private boolean step(double[] registers, JSObject[] sources, JSObject target) {
+            int start = 0;
+            for (int i = 0; i < reads.length; i++) {
+                IndexedRead read = reads[i];
+                int slot = evaluateIndex(registers, start, read.position, read.index);
+                if (slot < 0 || !load(sources[i], registers, read.output, slot)) {
+                    return false;
+                }
+                start = read.position;
+            }
+            double value = evaluateResult(registers, start);
+            if (store == null) {
+                registers[destination] = value;
+                return true;
+            }
+            return store.write(target, registers[store.index], value);
+        }
+
+        /** A speculative read must be repeatable. Shared memory can change even without a call or poll. */
+        private static JSObject elements(StackFrame frame, int source) {
+            JSValue value = receiver(frame, source);
+            if (value instanceof JSArray array) {
+                return array;
+            }
+            return value instanceof JSTypedArray array && array.getContext() == frame.virtualMachine.context
+                    && !array.hasBigIntElements() && !array.getBuffer().isShared() ? array : null;
+        }
+
+        private static boolean load(JSObject source, double[] registers, int output, int index) {
+            if (source instanceof JSArray array) {
+                if (!(array.getDenseElement(index) instanceof JSNumber number)) {
+                    return false;
+                }
+                registers[output] = number.value();
+            } else {
+                JSTypedArray array = (JSTypedArray) source;
+                if (index >= array.getLength()) {
+                    return false;
+                }
+                registers[output] = array.getElement(index);
+            }
+            return true;
+        }
+    }
+
+    /**
      * Assign a numeric expression to a named property of an array element. Resolve the array in this activation and
      * check the live write cache for every receiver. Neither a dense read nor a cached store can invoke script.
      */
@@ -1175,14 +1291,8 @@ abstract sealed class NumericLoop {
             return value instanceof JSArray array ? array : null;
         }
 
-        boolean load(JSContext context, JSArray array, double[] registers, JSPropertyCache field,
+        boolean load(JSContext context, JSValue value, double[] registers, JSPropertyCache field,
                 JSPropertyCache.Bindings bindings, JSValue[] values) {
-            double key = registers[index];
-            int i = (int) key;
-            if (i < 0 || i != key) {
-                return false;
-            }
-            JSValue value = array.getDenseElement(i);
             if (value == null) {
                 return false;
             }
@@ -1216,6 +1326,24 @@ abstract sealed class NumericLoop {
         }
     }
 
+    record IndexedStore(int source, int index) {
+        boolean write(JSObject target, double key, double value) {
+            int slot = (int) key;
+            if (slot < 0 || slot != key) {
+                return false;
+            }
+            if (target instanceof JSArray array) {
+                return array.setDenseNumber(slot, value);
+            }
+            JSTypedArray array = (JSTypedArray) target;
+            if (slot >= array.getLength()) {
+                return false;
+            }
+            array.setElement(slot, value);
+            return true;
+        }
+    }
+
     /**
      * Stack: array index value -> empty. Each completed store is visible. On a miss, commit the counter and interrupt
      * cost of the completed prefix so the handler retries only the first unconsumed assignment.
@@ -1227,14 +1355,14 @@ abstract sealed class NumericLoop {
         private final int limit;
         private final int source;
 
-        IndexedWrite(int counter, int limit, int comparison, int increment, int source, int index, int value,
-                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations) {
-            super(counter, new Result(value, false), stackSpace, handlerCost, inputs, initial, operations);
-            this.limit = limit;
-            this.comparison = comparison;
-            this.increment = increment;
-            this.source = source;
-            this.index = index;
+        IndexedWrite(Indexed indexed) {
+            super(indexed.destination, indexed.result, indexed.stackSpace, indexed.handlerCost, indexed.inputs,
+                    indexed.initial, indexed.operations, indexed);
+            limit = indexed.loop.limit();
+            comparison = indexed.loop.comparison();
+            increment = indexed.loop.increment();
+            source = indexed.store.source;
+            index = indexed.store.index;
         }
 
         @Override
@@ -1249,25 +1377,25 @@ abstract sealed class NumericLoop {
                 }
                 registers[input] = number.value();
             }
-            // The counter is the only local updated by this loop. Both the index and value can be expressions.
-            int counter = destination;
+            // Keep the loop-carried counter in a JVM local. C2 cannot prove that the dense backing array
+            // and the double[] registers never alias, so reloading the counter after a store can stall the loop.
+            double counter = registers[destination];
+            double bound = registers[limit];
             int count = 0;
-            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                    && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                evaluate(registers, 0, operations.length);
-                double key = registers[index];
-                int slot = (int) key;
-                if (slot != key || !array.setDenseNumber(slot, registers[result.register])) {
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(comparison, counter, bound)) {
+                registers[destination] = counter;
+                int slot = evaluateIndex(registers, 0, operations.length, index);
+                if (!array.setDenseNumber(slot, registers[result.register])) {
                     if (count == 0) {
                         return -1;
                     }
                     break;
                 }
-                registers[counter] += increment;
+                counter += increment;
                 count++;
             }
             if (count != 0) {
-                frame.locals[counter] = JSNumber.of(registers[counter]);
+                frame.locals[destination] = JSNumber.of(counter);
                 frame.virtualMachine.interruptCounter -= count * handlerCost;
             }
             return count;

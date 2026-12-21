@@ -128,8 +128,7 @@ final class TypedArrayCopy {
         long length = typedArray.getLength();
 
         // Step 4/5: Convert value ONCE before coercing start/end
-        JSValue convertedValue = TypedArrayPrototype.convertElement(context,
-                TypedArrayPrototype.isBigIntTypedArray(typedArray), rawValue);
+        JSValue convertedValue = TypedArrayPrototype.convertElement(context, typedArray.hasBigIntElements(), rawValue);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -240,7 +239,7 @@ final class TypedArrayCopy {
             return context.throwRangeError("Source is too large");
         }
 
-        boolean isBigInt = TypedArrayPrototype.isBigIntTypedArray(target);
+        boolean isBigInt = target.hasBigIntElements();
 
         // Step 11: Loop - convert values and write
         for (long k = 0; k < srcLength; k++) {
@@ -287,8 +286,8 @@ final class TypedArrayCopy {
         }
 
         // Step 14: Check content type compatibility
-        boolean targetIsBigInt = TypedArrayPrototype.isBigIntTypedArray(target);
-        boolean sourceIsBigInt = TypedArrayPrototype.isBigIntTypedArray(source);
+        boolean targetIsBigInt = target.hasBigIntElements();
+        boolean sourceIsBigInt = source.hasBigIntElements();
         if (targetIsBigInt != sourceIsBigInt) {
             return context.throwTypeError("Cannot mix BigInt and non-BigInt typed arrays");
         }
@@ -408,8 +407,7 @@ final class TypedArrayCopy {
 
         // Steps 7-8: Convert value (may resize/detach buffer)
         JSValue value = JSValue.argumentOrUndefined(args, 1);
-        JSValue convertedValue = TypedArrayPrototype.convertElement(context,
-                TypedArrayPrototype.isBigIntTypedArray(typedArray), value);
+        JSValue convertedValue = TypedArrayPrototype.convertElement(context, typedArray.hasBigIntElements(), value);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }

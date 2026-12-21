@@ -43,6 +43,7 @@ final class NumericLoopDecoder {
     private int accumulatorCapture = -1;
     private NumericCallLinker calls;
     private final Bytecode code;
+    private ArrayList<NumericLoop.IndexedRead> elementReads;
     private final int end;
     private NumericLoop.Guard guard;
     private int handlerCost;
@@ -95,8 +96,17 @@ final class NumericLoopDecoder {
                     int capture = code.readU16(operand);
                     stack[sp++] = capture == accumulatorCapture ? code.getLocalCount() : ~capture;
                 }
-                case PUSH_I32 -> {
-                    initial[next] = code.readI32(operand);
+                case PUSH_I8, PUSH_I32 -> {
+                    if (op == Opcode.PUSH_I8) {
+                        // This literal enters a handler even when it consumes an offset index and its read.
+                        if (membership != null) {
+                            return false;
+                        }
+                        handlerCost++;
+                        initial[next] = code.getInstructions()[operand];
+                    } else {
+                        initial[next] = code.readI32(operand);
+                    }
                     if (initial[next] == 0) {
                         literalZero = next;
                     }
@@ -210,7 +220,10 @@ final class NumericLoopDecoder {
             }
             space = Math.max(space, sp);
         }
-        return true;
+        // Only a pure numeric expression can consume several loads. Calls, field caches and conditional
+        // stores each have their own single receiver and must never silently discard an earlier read.
+        return elementReads == null || elementReads.size() < 2
+                || calls == null && membership == null && read.atom() < 0;
     }
 
     private boolean decodeBody(boolean allowCall) {
@@ -256,7 +269,7 @@ final class NumericLoopDecoder {
             return linkCalls(header, caches, -1, null);
         }
         if (jump - end == WRITE_TRAILER_SIZE) {
-            return decodeWrite(counter, limit, comparison, increment);
+            return decodeWrite(header);
         }
         if (jump - end == FIELD_WRITE_TRAILER_SIZE) {
             return decodeFieldWrite(counter, limit, comparison, increment, caches);
@@ -288,6 +301,9 @@ final class NumericLoopDecoder {
             targets.set(local);
             pc += OpcodeCodes.SIZE_U16;
         }
+        if (targets.isEmpty()) {
+            elementReads = new ArrayList<>();
+        }
         if (!decodeBody(true)) {
             return null;
         }
@@ -302,8 +318,18 @@ final class NumericLoopDecoder {
             return new NumericLoop.ConditionalStore(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, read, membership);
         }
+        // Keep single dense loads and stores in their own C2 profiles. A different backing store can
+        // use the same expression via the general indexed plan without changing the dense inner loops.
+        NumericLoop.Indexed indexed = null;
+        if (read != null && read.atom() < 0 && read.bindingPc() < 0) {
+            indexed = new NumericLoop.Indexed(header, destination, result, space, handlerCost, locals, registers, body,
+                    elementReads.toArray(NumericLoop.IndexedRead[]::new), null);
+            if (elementReads.size() > 1) {
+                return indexed;
+            }
+        }
         NumericLoop.Counted loop = new NumericLoop.Counted(counter, limit, comparison, increment, destination, result,
-                space, handlerCost, locals, registers, body, read);
+                space, handlerCost, locals, registers, body, read, indexed);
         if (read != null && read.atom() >= 0) {
             JSPropertyCache field = caches.findFieldReadCache(read.atom());
             if (field != null && field.hasOnlyMisses()) {
@@ -377,7 +403,7 @@ final class NumericLoopDecoder {
     }
 
     private boolean decodeRead() {
-        if (read != null || sp < 2) {
+        if (sp < 2 || read != null && (elementReads == null || read.atom() >= 0)) {
             return false;
         }
         int index = stack[--sp];
@@ -433,6 +459,9 @@ final class NumericLoopDecoder {
         }
         read = new NumericLoop.IndexedRead(operations.size(), source, index, output, atom, bindingPc,
                 targets.stream().toArray());
+        if (elementReads != null) {
+            elementReads.add(read);
+        }
         return true;
     }
 
@@ -452,15 +481,18 @@ final class NumericLoopDecoder {
     }
 
     /** Stack: array index value -> empty. Only the final store may have an effect. */
-    private NumericLoop decodeWrite(int counter, int limit, int comparison, int increment) {
-        if (!decodeArithmetic(false, false) || read != null || sp != 3 || stack[0] >= code.getLocalCount()
-                || !requireNumber(stack[1]) || !requireNumber(stack[2])) {
+    private NumericLoop decodeWrite(Header header) {
+        elementReads = new ArrayList<>();
+        if (!decodeArithmetic(false, false) || read != null && read.atom() >= 0 || sp != 3
+                || stack[0] >= code.getLocalCount() || !requireNumber(stack[1]) || !requireNumber(stack[2])) {
             return null;
         }
-        // A successful dense PUT_ARRAY_EL consumes the following DROP in the same handler.
-        return new NumericLoop.IndexedWrite(counter, limit, comparison, increment, stack[0], stack[1], stack[2], space,
-                handlerCost + 1, inputs.stream().toArray(), Arrays.copyOf(initial, next),
-                operations.toArray(NumericLoop.Binary[]::new));
+        handlerCost++; // PUT_ARRAY_EL. DROP runs inline.
+        NumericLoop.Indexed indexed = new NumericLoop.Indexed(header, header.counter(),
+                new NumericLoop.Result(stack[2], false), space, handlerCost, inputs.stream().toArray(),
+                Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new),
+                elementReads.toArray(NumericLoop.IndexedRead[]::new), new NumericLoop.IndexedStore(stack[0], stack[1]));
+        return read == null ? new NumericLoop.IndexedWrite(indexed) : indexed;
     }
 
     private NumericLoop linkCalls(Header header, FunctionCaches caches, int destination, NumericLoop.Result result) {
