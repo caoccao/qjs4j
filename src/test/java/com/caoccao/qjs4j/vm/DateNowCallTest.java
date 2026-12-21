@@ -108,7 +108,7 @@ public class DateNowCallTest extends BaseJavetTest {
             arguments.add(args);
             return receiver;
         });
-        assertThat(host.getCallingConvention()).isEqualTo(JSNativeFunction.CallingConvention.CALLBACK);
+        assertThat(host.getCallingConvention()).isEqualTo(CallingConvention.CALLBACK);
         source.set("now", host);
         context.getGlobalObject().set("clock", source);
         assertThat(context.eval("clock.now().now(1).now(2, 3).now(4, 5, 6, 7).now(8)")).isSameAs(source);
@@ -145,29 +145,30 @@ public class DateNowCallTest extends BaseJavetTest {
     @Test
     public void testNativeIdentityAndRealm() {
         JSNativeFunction now = (JSNativeFunction) context.eval("Date.now");
-        assertThat(now.getCallingConvention()).isEqualTo(JSNativeFunction.CallingConvention.NULLARY);
-        assertThat(now.tryCallDirect(context, JSUndefined.INSTANCE, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
+        assertThat(now.getCallingConvention()).isEqualTo(CallingConvention.NULLARY);
+        assertThat(now.tryCallDirect(context, JSUndefined.INSTANCE, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
                 .isInstanceOf(JSNumber.class);
         assertThat(now.tryCallUnary(context, context.eval("[]"), JSNumber.of(7))).isInstanceOf(JSNumber.class);
         JSValue pending = JSNumber.of(42);
         context.setPendingException(pending);
         try {
-            assertThat(now.tryCallDirect(context, JSUndefined.INSTANCE, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
+            assertThat(now.tryCallDirect(context, JSUndefined.INSTANCE, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
                     .isNull();
             assertThat(context.getPendingException()).isSameAs(pending);
         } finally {
             context.clearPendingException();
         }
         try (JSContext foreign = context.getRuntime().createContext()) {
-            assertThat(now.tryCallDirect(foreign, JSUndefined.INSTANCE, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
+            assertThat(now.tryCallDirect(foreign, JSUndefined.INSTANCE, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
                     .isNull();
         }
         JSNativeFunction constructor = new JSNativeFunction(context, "now", 0, DateConstructor.NOW, true, true);
-        assertThat(constructor.tryCallDirect(context, JSUndefined.INSTANCE, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
+        assertThat(
+                constructor.tryCallDirect(context, JSUndefined.INSTANCE, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
                 .isNull();
         JSNativeFunction tagged = new JSNativeFunction(context, "now", 0, DateConstructor.NOW);
         tagged.setConstructorType(JSConstructorType.BIG_INT_OBJECT);
-        assertThat(tagged.tryCallDirect(context, JSUndefined.INSTANCE, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
+        assertThat(tagged.tryCallDirect(context, JSUndefined.INSTANCE, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
                 .isNull();
     }
 }

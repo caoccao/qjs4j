@@ -121,7 +121,7 @@ public class StringPrototypeTest extends BaseJavetTest {
             context.getRuntime().clearInterrupt();
         }
         JSNativeFunction host = new JSNativeFunction(context, "charCodeAt", 1, StringPrototype::charCodeAt);
-        assertThat(host.getCallingConvention()).isEqualTo(JSNativeFunction.CallingConvention.CALLBACK);
+        assertThat(host.getCallingConvention()).isEqualTo(CallingConvention.CALLBACK);
         assertThat(host.tryCallUnary(context, str, index)).isNull();
     }
 

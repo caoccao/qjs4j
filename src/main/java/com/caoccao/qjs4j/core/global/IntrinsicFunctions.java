@@ -324,7 +324,7 @@ enum IntrinsicFunctions {
         properties.method("max", 2, MathObject::max);
         properties.method("min", 2, MathObject::min);
         properties.method("pow", 2, MathObject::pow);
-        properties.method("random", 0, MathObject::random);
+        properties.method("random", 0, MathObject.RANDOM);
         properties.method(Method.ROUND, MathObject::round);
         properties.method("sign", 1, MathObject.Unary.SIGN);
         properties.method("sin", 1, MathObject.Unary.SIN);

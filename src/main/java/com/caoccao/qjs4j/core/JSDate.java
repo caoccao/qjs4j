@@ -36,6 +36,7 @@ public final class JSDate extends JSObject {
     public static final int FIELD_SECONDS = 5;
     public static final int FIELD_TIMEZONE_OFFSET = 8;
     public static final int FIELD_YEAR = 0;
+    private static volatile JSNumber lastDateNow;
     public static final double MAX_TIME_VALUE = 8.64e15;
     private static final long MILLIS_PER_DAY = 86_400_000L;
     private static final int[] MONTH_DAYS = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
@@ -91,6 +92,20 @@ public final class JSDate extends JSObject {
     public String toString() {
         ZonedDateTime zonedDateTime = getZonedDateTime();
         return zonedDateTime == null ? "JSDate[NaN]" : "JSDate[" + zonedDateTime + "]";
+    }
+
+    /**
+     * Sample the clock on every call. The immutable number has no realm, so callers can share its box. Always return
+     * the local snapshot, even if another thread publishes a different millisecond in the meantime.
+     */
+    public static JSNumber boxedDateNow() {
+        long millis = dateNow();
+        JSNumber result = lastDateNow;
+        if (result == null || result.value() != millis) {
+            result = JSNumber.of(millis);
+            lastDateNow = result;
+        }
+        return result;
     }
 
     private static long clampToLong(double value) {

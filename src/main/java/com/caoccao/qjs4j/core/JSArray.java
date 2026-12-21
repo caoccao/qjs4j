@@ -1613,7 +1613,7 @@ public final class JSArray extends JSObject {
      * native push supplies its calling context for the interrupt check. An indexed store supplies null because the
      * interpreter already polled. Neither growth nor conversion to reference storage changes the length slot.
      */
-    JSNumber tryAppendDense(JSContext caller, JSValue value) {
+    public JSNumber tryAppendDense(JSContext caller, JSValue value) {
         long size = length;
         double[] numbers = doubleArray;
         int capacity = numbers == null ? denseArray.length : numbers.length;

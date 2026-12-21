@@ -27,11 +27,13 @@ import com.caoccao.qjs4j.utils.Float16;
 public final class MathObject {
     // Math constants
     public static final double E = Math.E; // 2.718281828459045
+
     public static final double LN10 = Math.log(10); // 2.302585092994046
     public static final double LN2 = Math.log(2); // 0.6931471805599453
     public static final double LOG10E = Math.log10(Math.E); // 0.4342944819032518
     public static final double LOG2E = 1.0 / Math.log(2); // 1.4426950408889634
     public static final double PI = Math.PI; // 3.141592653589793
+    public static final JSNativeCallback RANDOM = new JSNativeCallback.Source(Math::random, MathObject::random);
     private static final int SP_LIMB_BITS = 56;
     private static final long SP_LIMB_MASK = (1L << SP_LIMB_BITS) - 1;
     private static final int SP_RND_BITS = SP_LIMB_BITS - 53;
@@ -638,7 +640,7 @@ public final class MathObject {
      * a Number argument these callbacks cannot run script or observe the receiver. Other inputs still go through
      * ToNumber in the native call frame.
      */
-    public enum Unary implements JSNativeCallback {
+    public enum Unary implements JSNativeCallback.UnaryNumber {
         ABS,
         ACOS,
         ASIN,
@@ -663,6 +665,7 @@ public final class MathObject {
             return JSNumber.of(applyAsDouble(value));
         }
 
+        @Override
         public double applyAsDouble(double value) {
             // Use direct calls even when the same script mixes many different Math functions.
             return switch (this) {

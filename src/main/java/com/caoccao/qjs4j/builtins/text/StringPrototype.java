@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.unicode.UnicodeCaseMapping;
 import com.caoccao.qjs4j.unicode.UnicodeNormalization;
 
 import java.util.Locale;
+import java.util.function.DoubleUnaryOperator;
 
 /**
  * Implementation of JavaScript String.prototype methods. Based on ES2020 String.prototype specification.
@@ -1043,7 +1044,7 @@ public final class StringPrototype {
     }
 
     /** The string indexing methods share receiver and index conversion, but differ in their result. */
-    public enum CharacterAt implements JSNativeCallback {
+    public enum CharacterAt implements JSNativeCallback.Direct {
         CHARACTER,
         CODE_POINT,
         CODE_UNIT;
@@ -1065,6 +1066,26 @@ public final class StringPrototype {
         }
 
         @Override
+        public DoubleUnaryOperator bindNumber(JSValue receiver, int arity) {
+            if (this != CODE_UNIT || arity != 1 || !(receiver instanceof JSString string)) {
+                return null;
+            }
+            return new DoubleUnaryOperator() {
+                private String text;
+
+                @Override
+                public double applyAsDouble(double argument) {
+                    // Flatten only after the native interrupt check. ToIntegerOrInfinity maps NaN to zero.
+                    if (text == null) {
+                        text = string.value();
+                    }
+                    int index = (int) argument;
+                    return index >= 0 && index < text.length() ? text.charAt(index) : Double.NaN;
+                }
+            };
+        }
+
+        @Override
         public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
             JSString value = toStringCheckObject(context, receiver);
             if (context.hasPendingException()) {
@@ -1072,6 +1093,15 @@ public final class StringPrototype {
             }
             long position = integerArgument(context, args, 0, 0);
             return context.hasPendingException() ? context.getPendingException() : apply(value.value(), position);
+        }
+
+        @Override
+        public JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (!(receiver instanceof JSString string) || !(first instanceof JSNumber index)) {
+                return null;
+            }
+            context.getVirtualMachine().checkExecutionInterrupt();
+            return apply(string.value(), (long) index.value());
         }
     }
 

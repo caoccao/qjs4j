@@ -103,6 +103,11 @@ public final class JSBigInt extends JSValue {
         return small ? smallValue : Objects.hashCode(boxedValue);
     }
 
+    /** Return the signed 32-bit value without materializing a BigInteger, or the fallback for a wider value. */
+    public long int32ValueOr(long fallback) {
+        return small ? smallValue : fallback;
+    }
+
     public JSBigInt multiply(JSBigInt other) {
         if (small && other.small) {
             long product = (long) smallValue * other.smallValue;

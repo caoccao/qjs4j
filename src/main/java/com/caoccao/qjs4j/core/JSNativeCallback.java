@@ -16,6 +16,10 @@
 
 package com.caoccao.qjs4j.core;
 
+import java.util.function.DoubleSupplier;
+import java.util.function.DoubleUnaryOperator;
+import java.util.function.Function;
+
 @FunctionalInterface
 public interface JSNativeCallback {
     default JSValue call(JSContext context, JSValue thisArg) {
@@ -23,4 +27,178 @@ public interface JSNativeCallback {
     }
 
     JSValue call(JSContext context, JSValue thisArg, JSValue... args);
+
+    /** The convention belongs to the callback, regardless of which property or binding holds it. */
+    default CallingConvention convention() {
+        return CallingConvention.CALLBACK;
+    }
+
+    /**
+     * Optional calling convention for callbacks with a non-reentrant implementation. A direct call must check its
+     * operands before polling and cannot run script or depend on a native call frame. Return null before any effect to
+     * request the ordinary call with the original receiver and complete argument array.
+     */
+    interface Direct extends JSNativeCallback {
+        /**
+         * Binding is a pure lookup. The result must implement the full call for this receiver and arity without
+         * reentry, exceptions or changes to JS-visible state. Its caller polls before each invocation.
+         */
+        default DoubleUnaryOperator bindNumber(JSValue receiver, int arity) {
+            return null;
+        }
+
+        @Override
+        default CallingConvention convention() {
+            return CallingConvention.DIRECT;
+        }
+
+        JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second);
+    }
+
+    /**
+     * ASSIGN and INSERT always succeed for guarded inputs and affect only the supplied SameValueZero key. Only ASSIGN
+     * guarantees that a value read for the key returns the second operand.
+     */
+    enum Effect {
+        ASSIGN,
+        INSERT,
+        REVERSIBLE
+    }
+
+    /** Forward the first argument as this and the remaining arguments to the receiver. */
+    @FunctionalInterface
+    interface Forward extends JSNativeCallback {
+        @Override
+        default CallingConvention convention() {
+            return CallingConvention.FORWARD;
+        }
+    }
+
+    /**
+     * A keyed read is side-effect-free. A predicate always returns a boolean. Missing arguments are undefined and
+     * arguments after the key are ignored. The guarded implementation cannot throw or reenter the VM.
+     */
+    record Read(JSNativeCallback callback, Class<? extends JSValue> type, Reader get,
+            boolean predicate) implements Direct {
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+            return callback.call(context, receiver, arguments);
+        }
+
+        @Override
+        public JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            // A host-supplied BigInteger can reenter the VM through hashCode or equals.
+            if (!type.isInstance(receiver) || first instanceof JSBigInt) {
+                return null;
+            }
+            context.getVirtualMachine().checkExecutionInterrupt();
+            return get.apply(receiver, first);
+        }
+    }
+
+    @FunctionalInterface
+    interface Reader {
+        JSValue apply(JSValue receiver, JSValue key);
+    }
+
+    /** Sample a fresh value for each call. The boxed form may cache the representation of the current value. */
+    record Source(DoubleSupplier sample, JSNativeCallback boxed) implements Direct, DoubleUnaryOperator {
+        @Override
+        public double applyAsDouble(double ignored) {
+            return sample.getAsDouble();
+        }
+
+        @Override
+        public DoubleUnaryOperator bindNumber(JSValue receiver, int arity) {
+            return arity == 0 ? this : null;
+        }
+
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
+            return boxed.call(context, receiver, JSValue.NO_ARGS);
+        }
+
+        @Override
+        public CallingConvention convention() {
+            return CallingConvention.NULLARY;
+        }
+
+        @Override
+        public JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            return boxed.call(context, receiver, JSValue.NO_ARGS);
+        }
+    }
+
+    /** A null context means that the caller already checked for interruption. */
+    @FunctionalInterface
+    interface Store {
+        JSValue put(JSContext context, JSValue receiver, JSValue first, JSValue second);
+    }
+
+    /** A numeric unary call ignores its receiver and can pass its result directly to a numeric consumer. */
+    interface UnaryNumber extends Direct, DoubleUnaryOperator {
+        @Override
+        default DoubleUnaryOperator bindNumber(JSValue receiver, int arity) {
+            return arity == 1 ? this : null;
+        }
+
+        @Override
+        default CallingConvention convention() {
+            return CallingConvention.UNARY_NUMBER;
+        }
+
+        @Override
+        default JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (arity != 1 || !(first instanceof JSNumber number)) {
+                return null;
+            }
+            context.getVirtualMachine().checkExecutionInterrupt();
+            return JSNumber.of(applyAsDouble(number.value()));
+        }
+    }
+
+    /**
+     * A keyed store accepts undefined for missing arguments and ignores excess ones. The store may change only the
+     * underlying storage, without throwing, changing method bindings or reentering the VM. The optional pure lookup
+     * returns the exact callback that reads back the assigned value, or a nullary inverse that restores the receiver
+     * and returns its non-NaN input unchanged. Returning null disables forwarding.
+     */
+    record Write(JSNativeCallback callback, Class<? extends JSValue> type, int arity, Effect effect, Store store,
+            Function<JSValue, JSNativeCallback> readBack) implements Direct {
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+            return callback.call(context, receiver, arguments);
+        }
+
+        public Write {
+            if (effect == null || effect == Effect.REVERSIBLE && arity != 1 || effect == Effect.ASSIGN && arity != 2
+                    || effect == Effect.INSERT && arity != 1) {
+                throw new IllegalArgumentException("Invalid native write contract");
+            }
+        }
+
+        public JSNativeCallback forwardTo(JSValue receiver) {
+            return readBack == null ? null : readBack.apply(receiver);
+        }
+
+        public boolean keyed() {
+            return effect == Effect.ASSIGN || effect == Effect.INSERT;
+        }
+
+        @Override
+        public JSValue tryCall(JSContext context, JSValue receiver, int count, JSValue first, JSValue second) {
+            if (!type.isInstance(receiver)) {
+                return null;
+            }
+            if (keyed()) {
+                if (first instanceof JSBigInt) {
+                    return null;
+                }
+                context.getVirtualMachine().checkExecutionInterrupt();
+                return store.put(null, receiver, first, second);
+            }
+            return count == arity ? store.put(context, receiver, first, second) : null;
+        }
+    }
 }

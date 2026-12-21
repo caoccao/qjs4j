@@ -59,8 +59,17 @@ public class NumericLoopTest extends BaseJavetTest {
         Bytecode code = loop.getBytecode();
         int jump = find(code, Opcode.GOTO);
         int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
-        // A temporarily deferred plan also returns null from sampleLoop. Check admission itself.
-        assertThat(NumericLoopDecoder.decode(code, header, jump, loop.getTemplate().getCaches())).isNull();
+        // The plan depends only on the call shape. Binding must reject the borrowed method before a write.
+        NumericLoop plan = NumericLoopDecoder.decode(code, header, jump, loop.getTemplate().getCaches());
+        assertThat(plan).isInstanceOf(NumericLoop.MethodCalls.class);
+        JSValue[] args = {object, JSNumber.of(1536)};
+        VirtualMachine vm = context.getVirtualMachine();
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(0);
+        assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+        assertNumberValue(((JSObject) object).get("length"), 1536);
+        assertNumberValue(frame.locals[2], 0);
     }
 
     @Test
@@ -93,7 +102,7 @@ public class NumericLoopTest extends BaseJavetTest {
         int jump = find(code, Opcode.GOTO);
         int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
         NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.Append.class);
+        assertThat(plan).isInstanceOf(NumericLoop.MethodCalls.class);
         assertThat(plan.handlerCost).isOne();
         VirtualMachine vm = context.getVirtualMachine();
         int saved = vm.interruptCounter;
@@ -202,7 +211,7 @@ public class NumericLoopTest extends BaseJavetTest {
         int jump = find(code, Opcode.GOTO);
         int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
         NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.Clock.class);
+        assertThat(plan).isInstanceOf(NumericLoop.NumberCalls.class);
         assertThat(plan.stackSpace).isEqualTo(2);
         assertThat(plan.handlerCost).isOne();
         VirtualMachine vm = context.getVirtualMachine();
@@ -267,7 +276,7 @@ public class NumericLoopTest extends BaseJavetTest {
         Bytecode code = loop.getBytecode();
         int jump = find(code, Opcode.GOTO);
         int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
-        assertThat(loop.getTemplate().getCaches().sampleLoop(header, jump)).isInstanceOf(NumericLoop.Clock.class);
+        assertThat(loop.getTemplate().getCaches().sampleLoop(header, jump)).isInstanceOf(NumericLoop.NumberCalls.class);
     }
 
     @Test
@@ -1789,7 +1798,7 @@ public class NumericLoopTest extends BaseJavetTest {
         int jump = find(code, Opcode.GOTO);
         int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
         NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.MapLookup.class);
+        assertThat(plan).isInstanceOf(NumericLoop.MethodCalls.class);
         assertThat(plan.handlerCost).isEqualTo(2);
         assertThat(plan.stackSpace).isEqualTo(6);
         VirtualMachine vm = context.getVirtualMachine();
@@ -1945,7 +1954,7 @@ public class NumericLoopTest extends BaseJavetTest {
         int jump = find(code, Opcode.GOTO);
         int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
         NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.MapUpdate.class);
+        assertThat(plan).isInstanceOf(NumericLoop.MethodCalls.class);
         assertThat(plan.handlerCost).isEqualTo(2);
         assertThat(plan.stackSpace).isEqualTo(5);
         VirtualMachine vm = context.getVirtualMachine();
@@ -2302,7 +2311,7 @@ public class NumericLoopTest extends BaseJavetTest {
         int jump = find(code, Opcode.GOTO);
         int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
         NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.PushPop.class);
+        assertThat(plan).isInstanceOf(NumericLoop.MethodCalls.class);
         assertThat(plan.stackSpace).isEqualTo(3);
         assertThat(plan.handlerCost).isEqualTo(2);
         int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
@@ -2334,8 +2343,10 @@ public class NumericLoopTest extends BaseJavetTest {
             assertThat(vm.interruptCounter).isEqualTo(9999);
             assertThat(array.getLength()).isEqualTo(2);
             // Stop at the second native entry after a successful push.
-            NumericLoop.PushPop pair = (NumericLoop.PushPop) plan;
-            assertThatThrownBy(() -> pair.checkPop(vm, array, interval)).isInstanceOf(JSTerminationException.class);
+            NumericLoop.MethodCalls pair = (NumericLoop.MethodCalls) plan;
+            var writer = (JSNativeCallback.Write) pair.write.bind(frame, array);
+            assertThatThrownBy(() -> pair.checkInverse(vm, array, writer, interval))
+                    .isInstanceOf(JSTerminationException.class);
             assertThat(vm.interruptCounter).isEqualTo(9997);
             assertNumberValue(array.get("length"), 3);
             assertNumberValue(array.get(2), interval);
@@ -2453,7 +2464,7 @@ public class NumericLoopTest extends BaseJavetTest {
         int jump = find(code, Opcode.GOTO);
         int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
         NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.SetUpdate.class);
+        assertThat(plan).isInstanceOf(NumericLoop.MethodCalls.class);
         assertThat(plan.handlerCost).isEqualTo(2);
         assertThat(plan.stackSpace).isEqualTo(4);
         VirtualMachine vm = context.getVirtualMachine();
@@ -2617,7 +2628,7 @@ public class NumericLoopTest extends BaseJavetTest {
         JSValue[] args = {new JSString("AB"), JSNumber.of(1024)};
         assertNumberValue(function.call(context, JSUndefined.INSTANCE, args), 512 * 131);
         NumericLoop plan = function.getTemplate().getCaches().sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.StringIndex.class);
+        assertThat(plan).isInstanceOf(NumericLoop.NumberCalls.class);
         assertThat(plan.result.truncate()).isTrue();
         assertThat(plan.operations).hasSize(2);
         // The peak stack holds sum, method, receiver, i and the mask.
@@ -2742,7 +2753,7 @@ public class NumericLoopTest extends BaseJavetTest {
         JSValue[] args = {JSNumber.of(32768)};
         assertNumberValue(function.call(context, JSUndefined.INSTANCE, args), 3938017);
         NumericLoop plan = function.getTemplate().getCaches().sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.Unary.class);
+        assertThat(plan).isInstanceOf(NumericLoop.NumberCalls.class);
         // The sum, two method/receiver pairs and the argument are live at the inner call.
         assertThat(plan.stackSpace).isEqualTo(6);
         assertThat(plan.handlerCost).isEqualTo(2);

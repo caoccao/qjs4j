@@ -85,6 +85,7 @@ public final class FunctionCaches {
     /** A failed numeric guard can be temporary. Avoid trying the same plan at every poll in a non-numeric loop. */
     void deferLoop(int jump) {
         if (siteData[jump] instanceof LoopFeedback feedback) {
+            feedback.missed = true;
             feedback.skip = LoopFeedback.RETRY_SAMPLES;
         }
     }
@@ -102,6 +103,21 @@ public final class FunctionCaches {
 
     JSPropertyCache.Bindings findObjectBindings(int pc) {
         return siteData != null && siteData[pc] instanceof JSPropertyCache.Bindings bindings ? bindings : null;
+    }
+
+    /** Only decode the general path when unboxed execution is unavailable or a guard has failed. */
+    CallLoop getCallLoop(int header, int jump) {
+        if (siteData == null || !(siteData[jump] instanceof LoopFeedback feedback)) {
+            return null;
+        }
+        if (feedback.plan != null && !feedback.missed) {
+            return null;
+        }
+        if (!feedback.decodedCalls) {
+            feedback.calls = CallLoop.decode(bytecode, header, jump, this);
+            feedback.decodedCalls = true;
+        }
+        return feedback.calls;
     }
 
     /**
@@ -323,6 +339,7 @@ public final class FunctionCaches {
                 feedback.skip--;
                 return null;
             }
+            feedback.missed = false;
             return feedback.plan;
         }
         if (entry == null) {
@@ -334,8 +351,8 @@ public final class FunctionCaches {
         NumericLoop plan = NumericLoopDecoder.decode(bytecode, header, jump, this);
         LoopFeedback feedback = new LoopFeedback(plan);
         sites[jump] = feedback;
-        if (LoopFeedback.CALL_PROFILE_SAMPLES > 0
-                && (plan instanceof NumericLoop.DirectCall || plan instanceof NumericLoop.MapLookup)) {
+        if (LoopFeedback.CALL_PROFILE_SAMPLES > 0 && (plan instanceof NumericLoop.DirectCall
+                || plan instanceof NumericLoop.MethodCalls methods && methods.keys != null)) {
             feedback.skip = LoopFeedback.CALL_PROFILE_SAMPLES - 1;
             return null;
         }
@@ -355,6 +372,9 @@ public final class FunctionCaches {
         static final int CALL_PROFILE_SAMPLES = Runtime.version().feature() == 21 ? 512 : 0;
         static final int RETRY_SAMPLES = 8;
         static final Object WARM = new Object();
+        CallLoop calls;
+        boolean decodedCalls;
+        boolean missed;
         final NumericLoop plan;
         int skip;
 

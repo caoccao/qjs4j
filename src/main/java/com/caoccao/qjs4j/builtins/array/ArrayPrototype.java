@@ -28,8 +28,11 @@ import com.caoccao.qjs4j.core.*;
 public final class ArrayPrototype {
     /** A decoded loop must distinguish the original callback from user-defined methods named pop. */
     public static final JSNativeCallback POP = ArrayPrototype::pop;
-    /** The native call path recognizes the built-in by callback identity, even when aliased. */
-    public static final JSNativeCallback PUSH = ArrayPrototype::push;
+    /** Appending and popping can cancel only when the dense slot is available and the reader is the original pop. */
+    public static final JSNativeCallback PUSH = new JSNativeCallback.Write(ArrayPrototype::push, JSArray.class, 1,
+            JSNativeCallback.Effect.REVERSIBLE,
+            (context, target, item, ignored) -> ((JSArray) target).tryAppendDense(context, item),
+            target -> ((JSArray) target).hasSpareDenseSlot() ? POP : null);
 
     private static final JSPropertyKey[] UNSCOPABLE_KEYS = {JSPropertyKey.fromString("at"),
             JSPropertyKey.fromString("copyWithin"), JSPropertyKey.fromString("entries"),
