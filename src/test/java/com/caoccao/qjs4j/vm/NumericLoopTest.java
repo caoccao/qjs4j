@@ -2026,6 +2026,141 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testPrivateUpdateBatch() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((o, n, s) => {
+                    for (let i = 0; i < n; i++) s = (s + o.step()) | 0;
+                    return s;
+                })
+                """);
+        JSObject object = (JSObject) context.eval("""
+                new class {
+                    #x = 0;
+                    step() { return ++this.#x; }
+                    reset(x) { this.#x = x; }
+                    value() { return this.#x; }
+                }()
+                """);
+        JSBytecodeFunction step = (JSBytecodeFunction) object.get("step");
+        JSFunction value = (JSFunction) object.get("value");
+        int warm = 262144;
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, object, JSNumber.of(warm), JSNumber.of(0)),
+                warm / 2);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().caches.sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.PrivateUpdate.class);
+        assertThat(plan.stackSpace).isEqualTo(4);
+        JSValue[] args = {object, JSNumber.of(1024), JSNumber.of(0)};
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        VirtualMachine vm = context.getVirtualMachine();
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[3] = JSNumber.of(0);
+        int saved = vm.interruptCounter;
+        int depth = context.getMaxCallDepth();
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        int charge = 2 + step.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+        try {
+            vm.interruptCounter = interval * charge;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 3)).isZero();
+            context.setMaxCallDepth(1);
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            context.setMaxCallDepth(depth);
+            assertThat(plan.execute(frame, frame.stack().length - 4)).isEqualTo(interval);
+            assertThat(vm.interruptCounter).isOne();
+            assertThat(vm.lastConstructorThisArg).isSameAs(object);
+            assertNumberValue(frame.locals[2], interval * warm + interval * (interval + 1) / 2);
+            assertNumberValue(frame.locals[3], interval);
+            assertNumberValue(value.call(context, object), warm + interval);
+
+            int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+            vm.interruptCounter = entry + 3 * interval * (charge + 1) + charge;
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))
+                    .isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertNumberValue(value.call(context, object), warm + 4 * interval);
+
+            // Replace the method in place so the inherited cache still hits, with a different private name.
+            JSValue borrowed = context.eval("(class { #x; step() { return ++this.#x; } }).prototype.step");
+            object.getPrototype().set("step", borrowed);
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+            assertNumberValue(value.call(context, object), warm + 4 * interval);
+
+            object.getPrototype().set("step", step);
+            JSObject coercible = (JSObject) context.eval("({calls: 0, valueOf() { return ++this.calls; }})");
+            ((JSFunction) object.get("reset")).call(context, object, coercible);
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+            assertThat(vm.interruptCounter).isEqualTo(10000);
+            assertThat(value.call(context, object)).isSameAs(coercible);
+            assertNumberValue(coercible.get("calls"), 0);
+            assertNumberValue(frame.locals[2], interval * warm + interval * (interval + 1) / 2);
+            assertNumberValue(frame.locals[3], interval);
+        } finally {
+            context.getRuntime().clearInterrupt();
+            context.setMaxCallDepth(depth);
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testPrivateUpdateMethodGuards() {
+        assertStringWithJavet("""
+                (() => {
+                  function make(x) {
+                    return new class {
+                      #x = x;
+                      step() { return ++this.#x; }
+                      down() { return --this.#x; }
+                      value() { return this.#x; }
+                    }();
+                  }
+                  function loop(o) {
+                    return (n, end) => {
+                      let s = 0;
+                      for (let i = n; i >= end; --i) s = (s + i * 2) - o.step();
+                      return s;
+                    };
+                  }
+                  const a = make(0.25), b = make(7.5);
+                  const first = loop(a), second = loop(b);
+                  const log = [first(262144, 1), second(2000, 2)];
+                  a.step = a.down;
+                  log.push(first(2000, 1), a.value(), b.value());
+                  a.step = b.step;
+                  try { first(2000, 1); } catch (e) { log.push(e.name); }
+                  return [...log, a.value(), b.value()].join();
+                })()
+                """, """
+                (() => {
+                  class C {
+                    #v;
+                    constructor(x) { this.#v = x; }
+                    step() { return ++this.#v; }
+                  }
+                  function run(o, n) {
+                    let s = 0;
+                    for (let i = 0; i < n; i++) s = o.step();
+                    return s;
+                  }
+                  const log = [run(new C(0), 262144), run(new C(3n), 1601)];
+                  let effects = 0;
+                  log.push(run(new C({valueOf() { effects++; return 0.5; }}), 1400));
+                  C.prototype.step = function() { return ++effects; };
+                  log.push(run(new C(0), 1300), effects);
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testPushPopBatchAndInterrupts() {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((a, n) => {

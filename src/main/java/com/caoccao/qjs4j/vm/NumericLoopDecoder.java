@@ -272,6 +272,21 @@ final class NumericLoopDecoder {
                         break;
                     }
                     int argumentCount = code.readU16(operand);
+                    if (argumentCount == 0) {
+                        // Stack: method receiver -> number. A private prefix update pushes its name above the
+                        // two call operands. Only a single call can supply the numeric expression.
+                        if (!allowCall || append || methodAtom < 0 || pending != null || argumentBase == 0
+                                || sp != argumentBase || discarded != null || mapWrite != null) {
+                            return false;
+                        }
+                        space = Math.max(space, sp + 1);
+                        sp -= 2;
+                        methodRead = new NumericLoop.MethodRead(operations.size(), stack[sp], methodAtom, -1, next,
+                                handlerCost);
+                        stack[sp++] = next++;
+                        argumentBase = 0;
+                        break;
+                    }
                     if (argumentCount == 2) {
                         // Stack: method map key value -> map -> empty. Only a discarded leading write is eligible.
                         if (!allowCall || append || methodAtom < 0 || pending != null || argumentBase != 2 || sp != 4
@@ -474,6 +489,13 @@ final class NumericLoopDecoder {
                     handlerCost, locals, registers, body, call);
         }
         if (methodRead != null) {
+            if (methodRead.index() < 0) {
+                if (!sawReceiver(caches, methodRead.atom(), JSObject.class)) {
+                    return null;
+                }
+                return new NumericLoop.PrivateUpdate(counter, limit, comparison, increment, destination, result, space,
+                        handlerCost, locals, registers, body, methodRead);
+            }
             if (read == null && mapWrite == null) {
                 return new NumericLoop.StringIndex(counter, limit, comparison, increment, destination, result, space,
                         handlerCost, locals, registers, body, methodRead);
