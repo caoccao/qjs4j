@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.InstanceOfCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSStackValue;
@@ -295,12 +296,92 @@ abstract sealed class NumericLoop {
     }
 
     /**
+     * A predicate on a dense element controls a numeric local assignment. Bind the invariant operand once per batch.
+     * Only side-effect-free tests can run here, so a failed guard can discard the private registers.
+     */
+    static final class ComparisonStore extends NumericLoop {
+        // Let C2 profile ordinary dispatch before removing the indexed read and predicate from the interpreter.
+        private static final int PROFILE_SAMPLES = 512;
+        private final JSBoolean expected;
+        private final NumericLoopDecoder.Header loop;
+        private final IndexedPredicate predicate;
+        private int profileSamples;
+        private final IndexedRead read;
+
+        ComparisonStore(NumericLoopDecoder.Header loop, int destination, Result result, int stackSpace, int handlerCost,
+                int[] inputs, double[] initial, Binary[] operations, IndexedRead read, IndexedPredicate predicate,
+                boolean whenTrue) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.loop = loop;
+            this.read = read;
+            this.predicate = predicate;
+            this.expected = JSBoolean.valueOf(whenTrue);
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            JSArray array = read.array(frame);
+            IndexedPredicate.Test test = predicate.bind(frame);
+            if (array == null || test == null) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            int comparison = loop.comparison();
+            int counter = loop.counter();
+            int increment = loop.increment();
+            double limit = registers[loop.limit()];
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], limit)) {
+                    JSValue element = evaluateElement(registers, read, array);
+                    JSBoolean matched = element == null ? null : test.matches(element);
+                    if (matched == null) {
+                        return -1;
+                    }
+                    if (matched == expected) {
+                        registers[destination] = evaluateResult(registers, read.position);
+                    }
+                    registers[counter] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                // All charged handlers precede the conditional store. Publish only completed iterations.
+                publish(frame, registers, count);
+                frame.virtualMachine.interruptCounter -= handlerCost;
+                throw e;
+            }
+            publish(frame, registers, count);
+            return count;
+        }
+
+        private void publish(StackFrame frame, double[] registers, int count) {
+            if (count != 0) {
+                frame.locals[destination] = JSNumber.of(registers[destination]);
+                frame.locals[loop.counter()] = JSNumber.of(registers[loop.counter()]);
+                frame.virtualMachine.interruptCounter -= count * handlerCost;
+            }
+        }
+    }
+
+    /**
      * An indexed key controls a numeric local assignment. Dense reads, string or symbol keys and an ordinary chain
      * cannot call script, so a failed guard can leave the entire batch to the interpreter.
      */
     static final class ConditionalStore extends NumericLoop {
         // Let C2 profile ordinary dispatch before removing the indexed read and IN from the interpreter.
-        // Sample at existing back-edge polls so individual property tests pay no profiling cost.
+        // Keep property lookup in its own loop. Sharing a predicate call site with comparisons makes it
+        // megamorphic and prevents C2 from inlining the lookup on mixed workloads.
         private static final int PROFILE_SAMPLES = 512;
         private final int comparison;
         private final int counter;
@@ -341,13 +422,11 @@ abstract sealed class NumericLoop {
                 registers[input] = number.value();
             }
             VirtualMachine vm = frame.virtualMachine;
+            double bound = registers[limit];
             int count = 0;
             while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                    && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                evaluate(registers, 0, read.position);
-                double index = registers[read.index];
-                int i = (int) index;
-                JSValue key = i >= 0 && i == index ? keys.getDenseElement(i) : null;
+                    && Interpreter.compare(comparison, registers[counter], bound)) {
+                JSValue key = evaluateElement(registers, read, keys);
                 if (!(key instanceof JSString || key instanceof JSSymbol)) {
                     return -1;
                 }
@@ -1350,6 +1429,52 @@ abstract sealed class NumericLoop {
                         ? Interpreter.binaryNumber(operator, x.value(), y.value())
                         : null;
             }
+        }
+    }
+
+    /** A decoded binary test. Only the returned test may retain this activation's operand or realm. */
+    record IndexedPredicate(Opcode op, int pc, int source, JSNumber literal) {
+        Test bind(StackFrame frame) {
+            JSValue right = literal != null ? literal : receiver(frame, source);
+            if (right == null || right == VirtualMachine.UNINITIALIZED_MARKER) {
+                return null;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            return switch (op) {
+                case INSTANCEOF -> {
+                    if (!(right instanceof JSFunction constructor) || vm.pendingException != null
+                            || vm.context.hasPendingException()) {
+                        yield null;
+                    }
+                    InstanceOfCache cache = frame.caches.getInstanceOfCache(pc, vm.context);
+                    yield value -> {
+                        JSBoolean result = cache.test(vm.context, constructor, value);
+                        if (result != null) {
+                            // Intrinsic @@hasInstance checks for interruption on every call.
+                            vm.checkExecutionInterrupt();
+                        }
+                        return result;
+                    };
+                }
+                case STRICT_EQ, STRICT_NEQ ->
+                    value -> JSBoolean.valueOf(Interpreter.strictEquals(value, right) == (op == Opcode.STRICT_EQ));
+                case LT, LTE, GT, GTE -> {
+                    if (!(right instanceof JSNumber bound)) {
+                        yield null;
+                    }
+                    int comparison = op.getCode();
+                    yield value -> value instanceof JSNumber number
+                            ? JSBoolean.valueOf(Interpreter.compare(comparison, number.value(), bound.value()))
+                            : null;
+                }
+                default -> throw new AssertionError(op);
+            };
+        }
+
+        @FunctionalInterface
+        interface Test {
+            /** Null requests ordinary dispatch before any conversion, trap or custom call. */
+            JSBoolean matches(JSValue value);
         }
     }
 

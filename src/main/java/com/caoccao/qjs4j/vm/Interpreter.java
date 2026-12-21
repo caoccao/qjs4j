@@ -1343,7 +1343,7 @@ final class Interpreter {
     }
 
     /** IsStrictlyEqual, answering two numbers and the same value without a call. */
-    private static boolean strictEquals(JSStackValue left, JSStackValue right) {
+    static boolean strictEquals(JSStackValue left, JSStackValue right) {
         JSNumber a = asNumber(left);
         JSNumber b = asNumber(right);
         if (a != null && b != null) {

@@ -44,6 +44,7 @@ final class NumericLoopDecoder {
     private boolean bigIntOnly;
     private NumericCallLinker calls;
     private final Bytecode code;
+    private boolean conditional;
     private ArrayList<NumericLoop.IndexedRead> elementReads;
     private final int end;
     private NumericLoop.Guard guard;
@@ -51,16 +52,17 @@ final class NumericLoopDecoder {
     private final double[] initial;
     private final BitSet inputs = new BitSet();
     private int literalZero = -1;
-    private NumericLoop.Membership membership;
     private int next;
     private boolean numberOnly;
     private final ArrayList<NumericLoop.Binary> operations = new ArrayList<>();
     private int pc;
+    private NumericLoop.IndexedPredicate predicate;
     private NumericLoop.IndexedRead read;
     private int sp;
     private int space = 2;
     private final int[] stack;
     private final BitSet targets = new BitSet();
+    private boolean whenTrue;
 
     private NumericLoopDecoder(Bytecode code, int header, int jump, int trailerSize) {
         this.code = code;
@@ -86,7 +88,7 @@ final class NumericLoopDecoder {
                         return false;
                     }
                     if (op == Opcode.GET_LOC8) {
-                        if (membership != null) {
+                        if (conditional) {
                             // A conditional handler would make the interrupt cost depend on the key.
                             return false;
                         }
@@ -108,7 +110,7 @@ final class NumericLoopDecoder {
                     numberOnly = true;
                     if (op == Opcode.PUSH_I8) {
                         // This literal enters a handler even when it consumes an offset index and its read.
-                        if (membership != null) {
+                        if (conditional) {
                             return false;
                         }
                         handlerCost++;
@@ -146,14 +148,14 @@ final class NumericLoopDecoder {
                     stack[sp - 2] = next++;
                     sp--;
                 }
-                case IN -> {
-                    if (!allowCall || statement || !decodeMembership()) {
+                case IN, INSTANCEOF, STRICT_EQ, STRICT_NEQ, LT, LTE, GT, GTE -> {
+                    if (!allowCall || statement || !decodePredicate(op, operand - 1)) {
                         return false;
                     }
                 }
                 case INC, DEC -> {
                     // A checked local increment or decrement ends the conditional assignment.
-                    if (membership == null || pc != end || sp != 1 || !requireNumber(stack[0])) {
+                    if (!conditional || pc != end || sp != 1 || !requireNumber(stack[0])) {
                         return false;
                     }
                     int delta = next++;
@@ -164,8 +166,7 @@ final class NumericLoopDecoder {
                 case IF_TRUE, IF_FALSE, LNOT -> {
                     if (!statement) {
                         pc = operand - 1;
-                        if (calls == null || sp != 1 || !decodeCondition(stack[0])
-                                || !calls.condition(stack[0], membership.present())) {
+                        if (calls == null || sp != 1 || !decodeCondition() || !calls.condition(stack[0], whenTrue)) {
                             return false;
                         }
                         sp = 0;
@@ -186,7 +187,7 @@ final class NumericLoopDecoder {
                     pc += offset;
                 }
                 case GET_VAR, GET_FIELD2, NULL, UNDEFINED -> {
-                    if (!allowCall || membership != null || !targets.isEmpty()) {
+                    if (!allowCall || conditional || !targets.isEmpty()) {
                         return false;
                     }
                     if (calls == null) {
@@ -238,14 +239,13 @@ final class NumericLoopDecoder {
             space = Math.max(space, sp);
         }
         // Only an unconditional local assignment can leave a failed BigInt expression to ordinary dispatch.
-        if (bigIntOnly && (numberOnly || !allowCall || statement || calls != null || read != null || membership != null
+        if (bigIntOnly && (numberOnly || !allowCall || statement || calls != null || read != null || conditional
                 || !targets.isEmpty())) {
             return false;
         }
         // Only a pure numeric expression can consume several loads. Calls, field caches and conditional
         // stores each have their own single receiver and must never silently discard an earlier read.
-        return elementReads == null || elementReads.size() < 2
-                || calls == null && membership == null && read.atom() < 0;
+        return elementReads == null || elementReads.size() < 2 || calls == null && !conditional && read.atom() < 0;
     }
 
     private boolean decodeBody(boolean allowCall) {
@@ -254,7 +254,7 @@ final class NumericLoopDecoder {
     }
 
     /** The branch must skip exactly the expression and its store, leaving the loop step unconditional. */
-    private boolean decodeCondition(int source) {
+    private boolean decodeCondition() {
         if (pc + OpcodeCodes.SIZE_I32 >= end) {
             return false;
         }
@@ -268,7 +268,8 @@ final class NumericLoopDecoder {
             return false;
         }
         pc += OpcodeCodes.SIZE_I32;
-        membership = new NumericLoop.Membership(source, (branch == OpcodeCodes.IF_FALSE) != negate);
+        conditional = true;
+        whenTrue = (branch == OpcodeCodes.IF_FALSE) != negate;
         return true;
     }
 
@@ -336,9 +337,18 @@ final class NumericLoopDecoder {
         int[] locals = inputs.stream().toArray();
         double[] registers = Arrays.copyOf(initial, next);
         NumericLoop.Binary[] body = operations.toArray(NumericLoop.Binary[]::new);
-        if (membership != null) {
-            return new NumericLoop.ConditionalStore(counter, limit, comparison, increment, destination, result, space,
-                    handlerCost, locals, registers, body, read, membership);
+        if (predicate != null) {
+            // The right operand must remain invariant while the counter and destination live in registers.
+            if (predicate.source() == counter || predicate.source() == destination) {
+                return null;
+            }
+            if (predicate.op() == Opcode.IN) {
+                NumericLoop.Membership membership = new NumericLoop.Membership(predicate.source(), whenTrue);
+                return new NumericLoop.ConditionalStore(counter, limit, comparison, increment, destination, result,
+                        space, handlerCost, locals, registers, body, read, membership);
+            }
+            return new NumericLoop.ComparisonStore(header, destination, result, space, handlerCost, locals, registers,
+                    body, read, predicate, whenTrue);
         }
         NumericLoop alternate = null;
         if (supportsBigInt(header)) {
@@ -421,15 +431,24 @@ final class NumericLoopDecoder {
                 Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new));
     }
 
-    /** Stack: indexed key, object -> empty. Only the numeric expression and its local store may be skipped. */
-    private boolean decodeMembership() {
-        if (membership != null || sp != 2 || read == null || read.atom() >= 0 || calls != null || !targets.isEmpty()
-                || stack[0] != read.output() || stack[1] >= code.getLocalCount()) {
+    /** Stack: element operand -> empty. Only the numeric expression and its local store may be skipped. */
+    private boolean decodePredicate(Opcode op, int start) {
+        if (conditional || sp != 2 || read == null || read.atom() >= 0 || calls != null || !targets.isEmpty()
+                || stack[0] != read.output() || operations.size() != read.position() || !decodeCondition()) {
             return false;
         }
-        handlerCost++; // IN
+        // With no intervening operations the right operand is a local, a capture or a numeric literal.
+        int source = stack[1];
+        JSNumber literal = source >= code.getLocalCount() ? JSNumber.of(initial[source]) : null;
+        if (op == Opcode.IN || op == Opcode.INSTANCEOF) {
+            if (literal != null) {
+                return false;
+            }
+            handlerCost++;
+        }
+        predicate = new NumericLoop.IndexedPredicate(op, start, source, literal);
         sp = 0;
-        return decodeCondition(stack[1]);
+        return true;
     }
 
     private boolean decodeRead() {
