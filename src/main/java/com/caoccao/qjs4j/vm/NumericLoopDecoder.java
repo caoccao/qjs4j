@@ -48,6 +48,7 @@ final class NumericLoopDecoder {
     private static final int WRITE_TRAILER_SIZE = 2 + OpcodeCodes.SIZE_U8;
     private int accumulatorCapture = -1;
     private NumericLoop.Call call;
+    private NumericLoop.ClockRead clock;
     private final Bytecode code;
     private NumericLoop.UnaryMethod discarded;
     private final int end;
@@ -169,8 +170,8 @@ final class NumericLoopDecoder {
                 case GET_VAR -> {
                     // A global data property followed by a method load. Protect both stack slots while decoding
                     // the argument, which may contain further unary calls.
-                    if (!allowCall || (argumentBase != 0 && pending == null) || call != null || read != null
-                            || discarded != null || methodRead != null || !targets.isEmpty()
+                    if (!allowCall || (argumentBase != 0 && pending == null) || call != null || clock != null
+                            || read != null || discarded != null || methodRead != null || !targets.isEmpty()
                             || pc + OpcodeCodes.SIZE_I32 >= end || code.readOpcode(pc) != OpcodeCodes.GET_FIELD2
                             || code.readOpcode(pc + OpcodeCodes.SIZE_I32) != OpcodeCodes.SWAP) {
                         return false;
@@ -273,16 +274,29 @@ final class NumericLoopDecoder {
                     }
                     int argumentCount = code.readU16(operand);
                     if (argumentCount == 0) {
-                        // Stack: method receiver -> number. A private prefix update pushes its name above the
-                        // two call operands. Only a single call can supply the numeric expression.
-                        if (!allowCall || append || methodAtom < 0 || pending != null || argumentBase == 0
-                                || sp != argumentBase || discarded != null || mapWrite != null) {
+                        // Stack: method receiver -> number. Only a single call can supply the numeric expression.
+                        if (!allowCall || append || argumentBase == 0 || sp != argumentBase || discarded != null
+                                || mapWrite != null) {
                             return false;
                         }
-                        space = Math.max(space, sp + 1);
                         sp -= 2;
-                        methodRead = new NumericLoop.MethodRead(operations.size(), stack[sp], methodAtom, -1, next,
-                                handlerCost);
+                        if (pending != null) {
+                            // Validate the actual callback at batch entry so aliases and replacements work.
+                            if (pending.outer != null || !unaryCalls.isEmpty()) {
+                                return false;
+                            }
+                            clock = new NumericLoop.ClockRead(operations.size(), pending.global, pending.atom, next,
+                                    ++handlerCost);
+                            pending = null;
+                        } else {
+                            if (methodAtom < 0) {
+                                return false;
+                            }
+                            // A private prefix update pushes its name above the two call operands.
+                            space = Math.max(space, sp + 3);
+                            methodRead = new NumericLoop.MethodRead(operations.size(), stack[sp], methodAtom, -1, next,
+                                    handlerCost);
+                        }
                         stack[sp++] = next++;
                         argumentBase = 0;
                         break;
@@ -512,6 +526,10 @@ final class NumericLoopDecoder {
             }
             return new NumericLoop.MapLookup(counter, limit, comparison, increment, destination, result, space,
                     handlerCost, locals, registers, body, read, methodRead);
+        }
+        if (clock != null) {
+            return new NumericLoop.Clock(counter, limit, comparison, increment, destination, result, space, handlerCost,
+                    locals, registers, body, clock);
         }
         if (unaryCalls != null) {
             return new NumericLoop.Unary(counter, limit, comparison, increment, destination, result, space, handlerCost,

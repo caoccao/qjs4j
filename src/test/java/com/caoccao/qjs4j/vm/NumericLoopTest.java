@@ -188,6 +188,129 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testClockBatchAndInterrupt() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                (n => {
+                  let t = 0;
+                  for (let i = 0; i < n; ++i) t = Date.now();
+                  return t;
+                })
+                """);
+        JSValue[] args = {JSNumber.of(32768)};
+        assertThat(((JSNumber) loop.call(context, JSUndefined.INSTANCE, args)).value()).isPositive();
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.Clock.class);
+        assertThat(plan.stackSpace).isEqualTo(2);
+        assertThat(plan.handlerCost).isOne();
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[1] = JSNumber.of(0);
+        frame.locals[2] = JSNumber.of(0);
+        try {
+            vm.interruptCounter = interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            vm.interruptCounter++;
+            assertThat(plan.execute(frame, frame.stack().length - 1)).isZero();
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            assertThat(vm.interruptCounter).isEqualTo(interval);
+            assertNumberValue(frame.locals[1], 0);
+            assertNumberValue(frame.locals[2], 0);
+
+            vm.interruptCounter++;
+            long start = System.currentTimeMillis();
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            long end = System.currentTimeMillis();
+            assertThat(vm.interruptCounter).isOne();
+            assertThat(((JSNumber) frame.locals[1]).value()).isBetween((double) Math.min(start, end),
+                    (double) Math.max(start, end));
+            assertNumberValue(frame.locals[2], interval);
+            frame.locals[0] = JSNumber.of(interval + 3);
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isEqualTo(3);
+            assertNumberValue(frame.locals[2], interval + 3);
+            assertThat(vm.interruptCounter).isEqualTo(9997);
+
+            try (JSContext foreign = context.getRuntime().createContext()) {
+                JSObject date = (JSObject) context.eval("Date");
+                date.set("now", foreign.eval("Date.now"));
+                frame.locals[2] = JSNumber.of(0);
+                vm.interruptCounter = 10000;
+                assertThat(plan.execute(frame, 0)).isEqualTo(-1);
+                assertThat(vm.interruptCounter).isEqualTo(10000);
+                assertNumberValue(frame.locals[2], 0);
+            }
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testClockExpression() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                globalThis.timer = {read: Date.now};
+                ((n, end) => {
+                  let s = 0;
+                  for (let i = n; i > end; --i) s = (s + i + timer.read() * 0) | 0;
+                  return s;
+                })
+                """);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSNumber.of(32768), JSNumber.of(0)), 536887296);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        assertThat(loop.getTemplate().getCaches().sampleLoop(header, jump)).isInstanceOf(NumericLoop.Clock.class);
+    }
+
+    @Test
+    public void testClockLookupAndFallback() {
+        assertStringWithJavet("""
+                globalThis.timer = {read: Date.now};
+                function run(n) {
+                  let t = 0;
+                  for (let i = 0; i < n; ++i) t = timer.read();
+                  return t;
+                }
+                const log = [run(32768) > 0];
+                let calls = 0;
+                timer.read = function() { return this === timer ? ++calls : -1; };
+                log.push(run(2049), calls);
+                let reads = 0;
+                Object.defineProperty(timer, 'read', {get() {
+                  if (++reads === 2600) throw 'stop';
+                  return Date.now;
+                }});
+                try { run(3073); } catch (e) { log.push(e, reads); }
+                globalThis.timer = new Proxy({read: Date.now}, {
+                  get(t, key) { ++reads; return t[key]; }
+                });
+                log.push(run(3073) > 0, reads);
+                log.join()
+                """, """
+                globalThis.clock = Date;
+                function run(n, x, end) {
+                  let s = 0;
+                  for (let i = n; i > end; --i) s = (s + x + clock.now() * 0) | 0;
+                  return s;
+                }
+                const log = [run(32771, 3, 0)];
+                let calls = 0;
+                log.push(run(1537, {valueOf() { ++calls; return 2; }}, 0), calls);
+                Object.defineProperty(globalThis, 'clock', {get() { ++calls; return Date; }});
+                log.push(run(3073, 5, 0), calls);
+                log.join()
+                """);
+    }
+
+    @Test
     public void testColdBindingsCanSpecializeLater() {
         JSObject fixture = (JSObject) context.eval("""
                 function sum(a, n) {
