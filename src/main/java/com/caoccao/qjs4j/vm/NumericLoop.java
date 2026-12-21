@@ -16,17 +16,13 @@
 
 package com.caoccao.qjs4j.vm;
 
-import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
-import com.caoccao.qjs4j.builtins.collection.MapPrototype;
-import com.caoccao.qjs4j.builtins.collection.SetPrototype;
-import com.caoccao.qjs4j.builtins.date.DateConstructor;
-import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import java.util.Arrays;
+import java.util.function.DoubleUnaryOperator;
 
 /**
  * A decoded numeric loop. Each plan checks its guards before committing an iteration's visible writes. The first
@@ -34,6 +30,7 @@ import java.util.Arrays;
  * index. Decoded operations are immutable. Working registers belong to the current invocation.
  */
 abstract sealed class NumericLoop {
+    private final NumericLoop alternate;
     final int destination;
     final Binary finalOperation;
     final int handlerCost;
@@ -46,6 +43,12 @@ abstract sealed class NumericLoop {
 
     private NumericLoop(int destination, Result result, int stackSpace, int handlerCost, int[] inputs, double[] initial,
             Binary[] operations) {
+        this(destination, result, stackSpace, handlerCost, inputs, initial, operations, null);
+    }
+
+    private NumericLoop(int destination, Result result, int stackSpace, int handlerCost, int[] inputs, double[] initial,
+            Binary[] operations, NumericLoop alternate) {
+        this.alternate = alternate;
         this.destination = destination;
         this.result = result;
         this.stackSpace = stackSpace;
@@ -111,24 +114,13 @@ abstract sealed class NumericLoop {
                 || frame.virtualMachine.interruptCounter <= handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
             return 0;
         }
-        return executeBatch(frame, sp);
+        // The same bytecode can call different functions across activations. Try another implementation only
+        // before any visible effect, with its own stack and interrupt guards.
+        int count = executeBatch(frame, sp);
+        return count < 0 && alternate != null ? alternate.execute(frame, sp) : count;
     }
 
     abstract int executeBatch(StackFrame frame, int sp);
-
-    private static JSNativeFunction arrayMethod(StackFrame frame, JSArray array, int atom) {
-        JSPropertyCache field = frame.caches.findFieldReadCache(atom);
-        return field != null && field.get(frame.virtualMachine.context, array) instanceof JSNativeFunction function
-                ? function
-                : null;
-    }
-
-    private static boolean matches(StackFrame frame, JSObject receiver, int atom, JSNativeCallback callback) {
-        JSPropertyCache field = frame.caches.findFieldReadCache(atom);
-        JSContext context = frame.virtualMachine.context;
-        return field != null && field.get(context, receiver) instanceof JSNativeFunction function
-                && function.canCallDirect(context, callback);
-    }
 
     /** A negative operand names a capture. Resolve it in this closure, never in the shared template. */
     private static JSValue receiver(StackFrame frame, int source) {
@@ -140,78 +132,6 @@ abstract sealed class NumericLoop {
             return null;
         }
         return frame.varRefs[capture].get();
-    }
-
-    /** Commit each push immediately. A failed dense append leaves that iteration for ordinary dispatch. */
-    static final class Append extends NumericLoop {
-        private final int comparison;
-        private final Guard guard;
-        private final int increment;
-        private final int limit;
-        private final UnaryMethod push;
-
-        Append(int counter, int limit, int comparison, int increment, int stackSpace, int[] inputs, double[] initial,
-                Binary[] operations, UnaryMethod push, Guard guard) {
-            super(counter, new Result(push.input, false), stackSpace, push.callCost, inputs, initial, operations);
-            this.comparison = comparison;
-            this.guard = guard;
-            this.increment = increment;
-            this.limit = limit;
-            this.push = push;
-        }
-
-        @Override
-        int executeBatch(StackFrame frame, int sp) {
-            if (!(receiver(frame, push.source) instanceof JSArray array)) {
-                return -1;
-            }
-            JSNativeFunction method = arrayMethod(frame, array, push.atom);
-            if (method == null) {
-                return -1;
-            }
-            double[] registers = initial.clone();
-            for (int input : inputs) {
-                if (!(frame.locals[input] instanceof JSNumber number)) {
-                    return -1;
-                }
-                registers[input] = number.value();
-            }
-            VirtualMachine vm = frame.virtualMachine;
-            int count = 0;
-            try {
-                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                        && Interpreter.compare(comparison, registers[destination], registers[limit])) {
-                    int start = 0;
-                    if (guard != null) {
-                        evaluate(registers, 0, guard.position);
-                        double test = registers[guard.input];
-                        if ((test != 0 && !Double.isNaN(test)) != guard.truthy) {
-                            break;
-                        }
-                        start = guard.position;
-                    }
-                    evaluate(registers, start, push.position);
-                    // The native helper checks callback identity, realm, writable storage and interruption.
-                    if (method.tryCallArrayPush(vm.context, array, JSNumber.of(registers[push.input])) == null) {
-                        if (count == 0) {
-                            return -1;
-                        }
-                        break;
-                    }
-                    registers[destination] += increment;
-                    count++;
-                }
-            } catch (JSTerminationException e) {
-                vm.interruptCounter -= handlerCost;
-                throw e;
-            } finally {
-                if (count != 0) {
-                    frame.locals[destination] = JSNumber.of(registers[destination]);
-                    vm.interruptCounter -= count * handlerCost;
-                }
-            }
-            return count;
-        }
     }
 
     record Binary(int opcode, int left, int right, int output) {
@@ -237,31 +157,25 @@ abstract sealed class NumericLoop {
     }
 
     /** Target and numeric operands of a direct or forwarded call. A negative second operand denotes one argument. */
-    record Call(int position, int base, int source, int first, int second, int output) {
+    record Call(int position, int base, int source, int atom, int first, int second, int output) {
     }
 
     /**
-     * A single Date.now() supplies a numeric operand. Only the data-property lookups are invariant across the batch.
-     * Read the clock at each call and keep the result unboxed until the local is published.
+     * A pure expression can publish its captured result once per poll. Keep these closure and numeric profiles
+     * independent of Counted, which also executes inlined calls and has no captured destination.
      */
-    static final class Clock extends NumericLoop {
-        // Let C2 profile native calls in the interpreter before batching them, as for unary Math calls.
-        private static final int PROFILE_SAMPLES = 64;
-        private final ClockRead clock;
-        private final int comparison;
-        private final int counter;
-        private final int increment;
-        private final int limit;
+    static final class Captured extends NumericLoop {
+        // Profile ordinary capture reads and writes before batching removes them from the interpreter.
+        private static final int PROFILE_SAMPLES = 512;
+        private final int capture;
+        private final NumericLoopDecoder.Header loop;
         private int profileSamples;
 
-        Clock(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
-                int handlerCost, int[] inputs, double[] initial, Binary[] operations, ClockRead clock) {
+        Captured(NumericLoopDecoder.Header loop, int capture, int destination, Result result, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations) {
             super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
-            this.counter = counter;
-            this.limit = limit;
-            this.comparison = comparison;
-            this.increment = increment;
-            this.clock = clock;
+            this.loop = loop;
+            this.capture = capture;
         }
 
         @Override
@@ -270,12 +184,12 @@ abstract sealed class NumericLoop {
                 profileSamples++;
                 return 0;
             }
-            if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
+            // The template is shared across closures. Resolve this invocation's cell anew after each poll.
+            if (frame.hasDynamicVarBindings() || capture >= frame.varRefs.length) {
                 return -1;
             }
-            VirtualMachine vm = frame.virtualMachine;
-            JSValue receiver = frame.caches.getGlobalVariableCache(clock.global).get(vm.context);
-            if (!(receiver instanceof JSObject object) || !matches(frame, object, clock.atom, DateConstructor.NOW)) {
+            VarRef cell = frame.varRefs[capture];
+            if (cell == null || !(cell.get() instanceof JSNumber current)) {
                 return -1;
             }
             double[] registers = initial.clone();
@@ -285,38 +199,24 @@ abstract sealed class NumericLoop {
                 }
                 registers[input] = number.value();
             }
+            registers[destination] = current.value();
+            double index = registers[loop.counter()];
+            double bound = registers[loop.limit()];
             int count = 0;
-            try {
-                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                    if (clock.position != 0) {
-                        evaluate(registers, 0, clock.position);
-                    }
-                    vm.checkExecutionInterrupt();
-                    registers[clock.output] = JSDate.dateNow();
-                    // Keep plain timestamps out of the binary-operation profile of evaluateResult.
-                    registers[destination] = clock.position == operations.length
-                            ? result.value(registers)
-                            : evaluateResult(registers, clock.position);
-                    registers[counter] += increment;
-                    count++;
-                }
-            } catch (JSTerminationException e) {
-                // The interrupted iteration reached CALL_METHOD but did not store its result.
-                vm.interruptCounter -= clock.callCost;
-                throw e;
-            } finally {
-                if (count != 0) {
-                    frame.locals[destination] = JSNumber.of(registers[destination]);
-                    frame.locals[counter] = JSNumber.of(registers[counter]);
-                    vm.interruptCounter -= count * handlerCost;
-                }
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(loop.comparison(), index, bound)) {
+                registers[loop.counter()] = index;
+                registers[destination] = evaluateResult(registers, 0);
+                index += loop.increment();
+                count++;
+            }
+            if (count != 0) {
+                cell.set(JSNumber.of(registers[destination]));
+                frame.locals[loop.counter()] = JSNumber.of(index);
+                frame.virtualMachine.interruptCounter -= count * handlerCost;
             }
             return count;
         }
-    }
-
-    record ClockRead(int position, int global, int atom, int output, int callCost) {
     }
 
     /**
@@ -510,8 +410,9 @@ abstract sealed class NumericLoop {
         private Link link;
 
         DirectCall(int counter, int limit, int comparison, int increment, int destination, Result result,
-                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, Call call) {
-            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, Call call,
+                NumericLoop alternate) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations, alternate);
             this.counter = counter;
             this.limit = limit;
             this.comparison = comparison;
@@ -522,7 +423,17 @@ abstract sealed class NumericLoop {
         @Override
         int executeBatch(StackFrame frame, int sp) {
             VirtualMachine vm = frame.virtualMachine;
-            if (!(receiver(frame, call.source) instanceof JSBytecodeFunction function)) {
+            JSValue target = receiver(frame, call.source);
+            JSValue thisArg = JSUndefined.INSTANCE;
+            if (call.atom >= 0) {
+                JSPropertyCache field = frame.caches.findFieldReadCache(call.atom);
+                if (field == null || !(target instanceof JSObject)) {
+                    return -1;
+                }
+                thisArg = target;
+                target = field.get(vm.context, target);
+            }
+            if (!(target instanceof JSBytecodeFunction function)) {
                 return -1;
             }
             Counted loop = link(frame, function);
@@ -531,7 +442,7 @@ abstract sealed class NumericLoop {
             }
             int count = loop.execute(frame, sp);
             if (count > 0) {
-                vm.lastConstructorThisArg = function.getCallReceiver(vm.context, JSUndefined.INSTANCE);
+                vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
             }
             return count;
         }
@@ -613,11 +524,11 @@ abstract sealed class NumericLoop {
         private final int comparison;
         private final int increment;
         private final int limit;
-        private final UnaryMethod method;
+        private final Method method;
         private int profileSamples;
 
         FieldUpdate(int counter, int limit, int comparison, int increment, int stackSpace, int[] inputs,
-                double[] initial, Binary[] operations, UnaryMethod method) {
+                double[] initial, Binary[] operations, Method method) {
             // Direct bytecode calls pay the callee's entry charge instead of a CALL_METHOD handler poll.
             super(counter, new Result(method.input, false), stackSpace, method.callCost - 1, inputs, initial,
                     operations);
@@ -629,10 +540,6 @@ abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            if (profileSamples < PROFILE_SAMPLES) {
-                profileSamples++;
-                return 0;
-            }
             VirtualMachine vm = frame.virtualMachine;
             JSPropertyCache methods = frame.caches.findFieldReadCache(method.atom);
             if (methods == null || !(receiver(frame, method.source) instanceof JSObject object)
@@ -646,6 +553,10 @@ abstract sealed class NumericLoop {
             FieldReduction update = caches.getFieldReduction();
             if (update == null) {
                 return -1;
+            }
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
             }
             int cost = handlerCost + update.charge;
             if (vm.interruptCounter <= cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
@@ -796,7 +707,7 @@ abstract sealed class NumericLoop {
                 int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, Call call,
                 Forward forward) {
             super(counter, limit, comparison, increment, destination, result, stackSpace, handlerCost, inputs, initial,
-                    operations, call);
+                    operations, call, null);
             this.forward = forward;
         }
 
@@ -1363,176 +1274,6 @@ abstract sealed class NumericLoop {
         }
     }
 
-    /**
-     * A dense array supplies keys to the intrinsic Map.get. No script can change the method or the keys between polls.
-     * A missing or non-numeric result leaves that iteration to the interpreter, including any coercion.
-     */
-    static final class MapLookup extends NumericLoop {
-        private final int comparison;
-        private final int counter;
-        private final int increment;
-        private final IndexedRead keys;
-        private final int limit;
-        private final MethodRead read;
-
-        MapLookup(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
-                int handlerCost, int[] inputs, double[] initial, Binary[] operations, IndexedRead keys,
-                MethodRead read) {
-            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
-            this.counter = counter;
-            this.limit = limit;
-            this.comparison = comparison;
-            this.increment = increment;
-            this.keys = keys;
-            this.read = read;
-        }
-
-        @Override
-        int executeBatch(StackFrame frame, int sp) {
-            VirtualMachine vm = frame.virtualMachine;
-            JSPropertyCache field = frame.caches.findFieldReadCache(read.atom);
-            JSArray array = keys.array(frame);
-            if (array == null || field == null || !(receiver(frame, read.source) instanceof JSMap map)
-                    || !(field.get(vm.context, map) instanceof JSNativeFunction function)
-                    || !function.canCallDirect(vm.context, MapPrototype.GET)) {
-                return -1;
-            }
-            double[] registers = initial.clone();
-            for (int input : inputs) {
-                if (!(frame.locals[input] instanceof JSNumber number)) {
-                    return -1;
-                }
-                registers[input] = number.value();
-            }
-            int count = 0;
-            try {
-                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                    JSNumber value = lookup(vm, map, evaluateElement(registers, keys, array));
-                    if (value == null) {
-                        return count == 0 ? -1 : count;
-                    }
-                    registers[read.output] = value.value();
-                    registers[destination] = evaluateResult(registers, keys.position);
-                    registers[counter] += increment;
-                    count++;
-                }
-            } catch (JSTerminationException e) {
-                vm.interruptCounter -= read.callCost;
-                throw e;
-            } finally {
-                if (count != 0) {
-                    publish(frame, registers, count);
-                }
-            }
-            return count;
-        }
-
-        private void publish(StackFrame frame, double[] registers, int count) {
-            frame.locals[destination] = JSNumber.of(registers[destination]);
-            frame.locals[counter] = JSNumber.of(registers[counter]);
-            frame.virtualMachine.interruptCounter -= count * handlerCost;
-        }
-
-        private static JSNumber lookup(VirtualMachine vm, JSMap map, JSValue key) {
-            // A host-supplied BigInteger can re-enter the VM through hashCode or equals.
-            if (key == null || key instanceof JSBigInt) {
-                return null;
-            }
-            vm.checkExecutionInterrupt();
-            return map.mapGet(key) instanceof JSNumber number ? number : null;
-        }
-    }
-
-    /**
-     * A numeric Map.set followed by an expression using Map.get on the same receiver. Guard both methods once per
-     * batch. The table can grow or change on each write, but neither intrinsic changes the receiver's properties.
-     */
-    static final class MapUpdate extends NumericLoop {
-        private final int comparison;
-        private final int counter;
-        private final int increment;
-        private final int limit;
-        private final MethodRead read;
-        private final MapWrite write;
-
-        MapUpdate(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
-                int handlerCost, int[] inputs, double[] initial, Binary[] operations, MapWrite write, MethodRead read) {
-            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
-            this.counter = counter;
-            this.limit = limit;
-            this.comparison = comparison;
-            this.increment = increment;
-            this.write = write;
-            this.read = read;
-        }
-
-        @Override
-        int executeBatch(StackFrame frame, int sp) {
-            if (!(receiver(frame, write.source) instanceof JSMap map)
-                    || !matches(frame, map, write.atom, MapPrototype.SET)
-                    || !matches(frame, map, read.atom, MapPrototype.GET)) {
-                return -1;
-            }
-            double[] registers = initial.clone();
-            for (int input : inputs) {
-                if (!(frame.locals[input] instanceof JSNumber number)) {
-                    return -1;
-                }
-                registers[input] = number.value();
-            }
-            int count = 0;
-            try {
-                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                    evaluate(registers, 0, read.position);
-                    JSNumber key = JSNumber.of(registers[write.key]);
-                    JSNumber value = JSNumber.of(registers[write.value]);
-                    JSNumber index = JSNumber.of(registers[read.index]);
-                    // Numeric keys cannot run script. Forward the write for equal keys, otherwise probe before
-                    // committing it so a miss or coercion leaves the whole iteration to the interpreter.
-                    JSValue found = JSTypeConversions.sameValueZero(key, index) ? value : map.mapGet(index);
-                    if (!(found instanceof JSNumber number)) {
-                        return count == 0 ? -1 : count;
-                    }
-                    update(frame.virtualMachine, map, key, value);
-                    registers[read.output] = number.value();
-                    registers[destination] = evaluateResult(registers, read.position);
-                    registers[counter] += increment;
-                    count++;
-                }
-            } finally {
-                if (count != 0) {
-                    publish(frame, registers, count);
-                }
-            }
-            return count;
-        }
-
-        private void publish(StackFrame frame, double[] registers, int count) {
-            frame.locals[destination] = JSNumber.of(registers[destination]);
-            frame.locals[counter] = JSNumber.of(registers[counter]);
-            frame.virtualMachine.interruptCounter -= count * handlerCost;
-        }
-
-        private void update(VirtualMachine vm, JSMap map, JSNumber key, JSNumber value) {
-            int cost = write.callCost;
-            try {
-                vm.checkExecutionInterrupt();
-                map.mapSet(key, value);
-                // An interrupt at the second native entry must observe the write and the old accumulator.
-                cost = read.callCost;
-                vm.checkExecutionInterrupt();
-            } catch (JSTerminationException e) {
-                vm.interruptCounter -= cost;
-                throw e;
-            }
-        }
-    }
-
-    record MapWrite(int source, int atom, int key, int value, int callCost) {
-    }
-
     record Membership(int source, boolean present) {
         private static final int MAX_CHAIN_LENGTH = 8;
 
@@ -1552,8 +1293,512 @@ abstract sealed class NumericLoop {
         }
     }
 
-    /** A negative index denotes a call without arguments. */
-    record MethodRead(int position, int source, int atom, int index, int output, int callCost) {
+    /** The operands of a method call. Negative argument indices denote absent operands. */
+    record Method(int position, int source, int atom, int input, int second, int output, int callCost) {
+        JSNativeCallback.Direct bind(StackFrame frame, JSValue target) {
+            JSNativeFunction function = function(frame, target);
+            return function == null ? null : function.getDirectCallback(frame.virtualMachine.context);
+        }
+
+        private JSNativeFunction function(StackFrame frame, JSValue target) {
+            JSPropertyCache field = frame.caches.findFieldReadCache(atom);
+            return target != null && field != null
+                    && field.get(frame.virtualMachine.context, target) instanceof JSNativeFunction function
+                            ? function
+                            : null;
+        }
+
+        private void checkEntry(VirtualMachine vm) {
+            try {
+                vm.checkExecutionInterrupt();
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= callCost;
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * A statement, a consumed result, or both on one receiver. The native binding supplies the effects. No receiver or
+     * callback is retained in the shared plan. A failed guard leaves the whole iteration to ordinary dispatch.
+     */
+    static final class MethodCalls extends NumericLoop {
+        private final int comparison;
+        private final boolean conditional;
+        private final int counter;
+        private final Guard guard;
+        private final int increment;
+        final IndexedRead keys;
+        private final int limit;
+        private final boolean present;
+        private final Method read;
+        final Method write;
+
+        MethodCalls(NumericCallLinker.Body body, Method write, Method read, boolean conditional, boolean present) {
+            super(body.destination() < 0 ? body.header().counter() : body.destination(),
+                    body.result() == null ? new Result(write.input, false) : body.result(), body.space(), body.cost(),
+                    body.inputs(), body.initial(), body.operations());
+            var header = body.header();
+            counter = header.counter();
+            limit = header.limit();
+            comparison = header.comparison();
+            increment = header.increment();
+            guard = body.guard();
+            keys = body.read();
+            this.write = write;
+            this.read = read;
+            this.conditional = conditional;
+            this.present = present;
+        }
+
+        /** Feed a final mask directly to the integer number cache, avoiding a double temporary and range retest. */
+        private JSNumber argument(double[] registers, int start, Method call) {
+            if (start < call.position) {
+                Binary last = operations[call.position - 1];
+                if (last.output == call.input && last.opcode == OpcodeCodes.AND) {
+                    if (start < call.position - 1) {
+                        evaluate(registers, start, call.position - 1);
+                    }
+                    return JSNumber
+                            .of(Interpreter.int32(registers[last.left]) & Interpreter.int32(registers[last.right]));
+                }
+                evaluate(registers, start, call.position);
+            }
+            return JSNumber.of(registers[call.input]);
+        }
+
+        void checkInverse(VirtualMachine vm, JSValue target, JSNativeCallback.Write writer, double value) {
+            try {
+                read.checkEntry(vm);
+            } catch (JSTerminationException e) {
+                // A stop between cancelling calls must observe the completed first effect.
+                JSNumber argument = JSNumber.of(value);
+                writer.store().put(null, target, argument, argument);
+                throw e;
+            }
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            JSValue target = receiver(frame, write != null ? write.source : read.source);
+            JSNativeCallback.Write writer = null;
+            if (write != null) {
+                if (!(write.bind(frame, target) instanceof JSNativeCallback.Write binding)
+                        || !binding.type().isInstance(target) || binding.arity() != (write.second < 0 ? 1 : 2)) {
+                    return -1;
+                }
+                writer = binding;
+            }
+            if (read == null) {
+                return executeWrites(frame, target, writer);
+            }
+            if (read.input < 0) {
+                JSNativeFunction function = read.function(frame, target);
+                JSNativeCallback inverse = writer == null || writer.effect() != JSNativeCallback.Effect.REVERSIBLE
+                        ? null
+                        : writer.forwardTo(target);
+                if (inverse == null || function == null
+                        || !function.canCallDirect(frame.virtualMachine.context, inverse)) {
+                    return -1;
+                }
+                return executeWrites(frame, target, writer);
+            }
+            if (writer != null && !writer.keyed() || !(read.bind(frame, target) instanceof JSNativeCallback.Read reader)
+                    || !reader.type().isInstance(target) || reader.predicate() != conditional) {
+                return -1;
+            }
+            if (writer != null) {
+                if (!conditional
+                        && (writer.effect() != JSNativeCallback.Effect.ASSIGN || writer.forwardTo(target) != reader)) {
+                    return -1;
+                }
+                return executePair(frame, target, writer, reader);
+            }
+            JSArray array = keys == null ? null : keys.array(frame);
+            if (keys != null && array == null) {
+                return -1;
+            }
+            return executeReads(frame, target, array, reader);
+        }
+
+        /**
+         * Compute both operands before a write. Neither the operands nor a successful native operation can run script.
+         */
+        private int executePair(StackFrame frame, JSValue target, JSNativeCallback.Write writer,
+                JSNativeCallback.Read reader) {
+            double[] registers = registers(frame);
+            if (registers == null) {
+                return -1;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            double bound = registers[limit];
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], bound)) {
+                    JSNumber index = argument(registers, 0, write);
+                    JSNumber value = write.second < 0 ? index : JSNumber.of(registers[write.second]);
+                    JSNumber key = argument(registers, write.position, read);
+                    if (conditional) {
+                        // A predicate always succeeds and can observe the committed write.
+                        write.checkEntry(vm);
+                        writer.store().put(null, target, index, value);
+                        read.checkEntry(vm);
+                        if (reader.get().apply(target, key) == JSBoolean.valueOf(present)) {
+                            registers[destination] = evaluateResult(registers, read.position);
+                        }
+                    } else {
+                        // Probe first so a miss or coercion never replays a visible write.
+                        JSValue found = JSTypeConversions.sameValueZero(index, key)
+                                ? value
+                                : reader.get().apply(target, key);
+                        if (!(found instanceof JSNumber number)) {
+                            return count == 0 ? -1 : count;
+                        }
+                        write.checkEntry(vm);
+                        writer.store().put(null, target, index, value);
+                        read.checkEntry(vm);
+                        registers[read.output] = number.value();
+                        registers[destination] = evaluateResult(registers, read.position);
+                    }
+                    registers[counter] += increment;
+                    count++;
+                }
+            } finally {
+                publish(frame, registers, count);
+            }
+            return count;
+        }
+
+        private int executeReads(StackFrame frame, JSValue target, JSArray array, JSNativeCallback.Read reader) {
+            double[] registers = registers(frame);
+            if (registers == null) {
+                return -1;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            double bound = registers[limit];
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], bound)) {
+                    JSValue key = keys == null ? argument(registers, 0, read) : evaluateElement(registers, keys, array);
+                    // A host-supplied BigInteger can reenter the VM through hashCode or equals.
+                    if (key == null || key instanceof JSBigInt) {
+                        return count == 0 ? -1 : count;
+                    }
+                    read.checkEntry(vm);
+                    JSValue found = reader.get().apply(target, key);
+                    if (conditional) {
+                        if (found == JSBoolean.valueOf(present)) {
+                            registers[destination] = evaluateResult(registers, read.position);
+                        }
+                    } else if (found instanceof JSNumber number) {
+                        registers[read.output] = number.value();
+                        registers[destination] = evaluateResult(registers, read.position);
+                    } else {
+                        return count == 0 ? -1 : count;
+                    }
+                    registers[counter] += increment;
+                    count++;
+                }
+            } finally {
+                publish(frame, registers, count);
+            }
+            return count;
+        }
+
+        private int executeWrites(StackFrame frame, JSValue target, JSNativeCallback.Write writer) {
+            double[] registers = registers(frame);
+            if (registers == null) {
+                return -1;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            double bound = registers[limit];
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], bound)) {
+                    int start = 0;
+                    if (guard != null) {
+                        evaluate(registers, 0, guard.position);
+                        double test = registers[guard.input];
+                        if ((test != 0 && !Double.isNaN(test)) != guard.truthy) {
+                            break;
+                        }
+                        start = guard.position;
+                    }
+                    if (start < write.position) {
+                        evaluate(registers, start, write.position);
+                    }
+                    double value = registers[write.input];
+                    if (read == null) {
+                        JSNumber first = JSNumber.of(value);
+                        write.checkEntry(vm);
+                        if (writer.store().put(null, target, first,
+                                write.second < 0 ? first : JSNumber.of(registers[write.second])) == null) {
+                            return count == 0 ? -1 : count;
+                        }
+                    } else {
+                        if (Double.isNaN(value)) {
+                            return count == 0 ? -1 : count;
+                        }
+                        write.checkEntry(vm);
+                        checkInverse(vm, target, writer, value);
+                        registers[read.output] = value;
+                        registers[destination] = write.position == operations.length
+                                ? result.value(registers)
+                                : evaluateResult(registers, write.position);
+                    }
+                    registers[counter] += increment;
+                    count++;
+                }
+            } finally {
+                publish(frame, registers, count);
+            }
+            return count;
+        }
+
+        private void publish(StackFrame frame, double[] registers, int count) {
+            if (count != 0) {
+                if (read != null) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                }
+                frame.locals[counter] = JSNumber.of(registers[counter]);
+                frame.virtualMachine.interruptCounter -= count * handlerCost;
+            }
+        }
+
+        private double[] registers(StackFrame frame) {
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return null;
+                }
+                registers[input] = number.value();
+            }
+            return registers;
+        }
+    }
+
+    /** A source that ignores its operand reuses its own output slot as the unused input. */
+    record NumberCall(int position, int global, int source, int atom, int input, int output, int callCost) {
+        private DoubleUnaryOperator resolve(StackFrame frame) {
+            FunctionCaches caches = frame.caches;
+            JSContext context = frame.virtualMachine.context;
+            JSPropertyCache field = caches.findFieldReadCache(atom);
+            if (field == null) {
+                return null;
+            }
+            if (global >= 0 && (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings())) {
+                return null;
+            }
+            JSValue receiver = global >= 0
+                    ? caches.getGlobalVariableCache(global).get(context)
+                    : receiver(frame, source);
+            if (receiver == null || !(field.get(context, receiver) instanceof JSNativeFunction function)) {
+                return null;
+            }
+            JSNativeCallback.Direct direct = function.getDirectCallback(context);
+            return direct == null ? null : direct.bindNumber(receiver, input == output ? 0 : 1);
+        }
+    }
+
+    /**
+     * Resolve each global and method through its live data-property cache once per batch. Only non-reentrant,
+     * same-realm numeric callbacks can run here, so no lookup can change between calls. Keep the resolved targets off
+     * the shared plan.
+     */
+    static final class NumberCalls extends NumericLoop {
+        // Let C2 profile ordinary calls before batching changes the interpreter's operand profiles.
+        private static final int PROFILE_SAMPLES = 64;
+        private final NumberCall[] calls;
+        private final boolean chain;
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private int profileSamples;
+
+        NumberCalls(int counter, int limit, int comparison, int increment, int destination, Result result,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations,
+                NumberCall[] calls, NumericLoop alternate) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations, alternate);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.calls = calls;
+            boolean linear = calls.length > 1;
+            for (int i = 1; i < calls.length; i++) {
+                if (calls[i].position != calls[0].position || calls[i].input != calls[i - 1].output) {
+                    linear = false;
+                    break;
+                }
+            }
+            chain = linear;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            VirtualMachine vm = frame.virtualMachine;
+            // A user-defined method can miss on every retry. Check the first target before allocating any buffers.
+            DoubleUnaryOperator first = calls[0].resolve(frame);
+            if (first == null) {
+                return -1;
+            }
+            if (calls[0].global >= 0 && profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            if (calls.length == 1) {
+                return operations.length == 0 ? executeSingle(frame, first) : executeExpression(frame, first);
+            }
+            DoubleUnaryOperator[] targets = new DoubleUnaryOperator[calls.length];
+            targets[0] = first;
+            for (int i = 1; i < calls.length; i++) {
+                targets[i] = calls[i].resolve(frame);
+                if (targets[i] == null) {
+                    return -1;
+                }
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            double bound = registers[limit];
+            int count = 0;
+            int index = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], bound)) {
+                    int position = calls[0].position;
+                    if (position != 0) {
+                        evaluate(registers, 0, position);
+                    }
+                    if (chain) {
+                        // Consecutive calls with one consumer can pass the result in a JVM local.
+                        double value = registers[calls[0].input];
+                        for (index = 0; index < targets.length; index++) {
+                            vm.checkExecutionInterrupt();
+                            value = targets[index].applyAsDouble(value);
+                        }
+                        registers[calls[calls.length - 1].output] = value;
+                    } else {
+                        for (index = 0; index < calls.length; index++) {
+                            NumberCall call = calls[index];
+                            if (position < call.position) {
+                                evaluate(registers, position, call.position);
+                                position = call.position;
+                            }
+                            vm.checkExecutionInterrupt();
+                            registers[call.output] = targets[index].applyAsDouble(registers[call.input]);
+                        }
+                    }
+                    // Finish the remaining arithmetic in the same registers as the calls. Keep the floating-point
+                    // result profile separate from the integer reductions that C2 inlines into iterator loops.
+                    evaluate(registers, position, operations.length);
+                    registers[destination] = result.value(registers);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                // Charge through the interrupted call, leaving this iteration's store uncommitted.
+                vm.interruptCounter -= calls[index].callCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    frame.locals[counter] = JSNumber.of(registers[counter]);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
+        }
+
+        /** A single operation with arithmetic on either side has no inner call dispatch. */
+        private int executeExpression(StackFrame frame, DoubleUnaryOperator target) {
+            NumberCall call = calls[0];
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    double argument;
+                    if (call.position == 1 && operations[0].output == call.input) {
+                        Binary input = operations[0];
+                        argument = input.apply(registers[input.left], registers[input.right]);
+                    } else {
+                        evaluate(registers, 0, call.position);
+                        argument = registers[call.input];
+                    }
+                    vm.checkExecutionInterrupt();
+                    registers[call.output] = target.applyAsDouble(argument);
+                    registers[destination] = evaluateResult(registers, call.position);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= call.callCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    frame.locals[counter] = JSNumber.of(registers[counter]);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
+        }
+
+        /** One call and a local store need no temporary registers or inner dispatch loop. */
+        private int executeSingle(StackFrame frame, DoubleUnaryOperator target) {
+            NumberCall call = calls[0];
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber)) {
+                    return -1;
+                }
+            }
+            double index = ((JSNumber) frame.locals[counter]).value();
+            double bound = ((JSNumber) frame.locals[limit]).value();
+            double value = ((JSNumber) frame.locals[destination]).value();
+            double fixed = call.input < frame.bytecode.getLocalCount()
+                    ? ((JSNumber) frame.locals[call.input]).value()
+                    : initial[call.input];
+            int count = 0;
+            VirtualMachine vm = frame.virtualMachine;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(comparison, index, bound)) {
+                    vm.checkExecutionInterrupt();
+                    double argument = call.input == counter ? index : call.input == destination ? value : fixed;
+                    value = target.applyAsDouble(argument);
+                    if (result.truncate) {
+                        value = Interpreter.int32(value);
+                    }
+                    index += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                vm.interruptCounter -= call.callCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(value);
+                    frame.locals[counter] = JSNumber.of(index);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
+        }
     }
 
     /**
@@ -1572,13 +1817,13 @@ abstract sealed class NumericLoop {
         private final int counter;
         private final int increment;
         private final int limit;
-        private final MethodRead method;
+        private final Method method;
         private int profileSamples;
 
         PrivateUpdate(int counter, int limit, int comparison, int increment, int destination, Result result,
-                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations,
-                MethodRead method) {
-            super(destination, result, stackSpace, handlerCost + METHOD_CHARGE, inputs, initial, operations);
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, Method method,
+                NumericLoop alternate) {
+            super(destination, result, stackSpace, handlerCost + METHOD_CHARGE, inputs, initial, operations, alternate);
             this.counter = counter;
             this.limit = limit;
             this.comparison = comparison;
@@ -1588,10 +1833,6 @@ abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            if (profileSamples < PROFILE_SAMPLES) {
-                profileSamples++;
-                return 0;
-            }
             VirtualMachine vm = frame.virtualMachine;
             JSPropertyCache methods = frame.caches.findFieldReadCache(method.atom);
             if (methods == null || !(receiver(frame, method.source) instanceof JSObject object)
@@ -1606,6 +1847,10 @@ abstract sealed class NumericLoop {
                     null) instanceof JSNumber current)) {
                 return -1;
             }
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
             double[] registers = initial.clone();
             for (int input : inputs) {
                 if (!(frame.locals[input] instanceof JSNumber number)) {
@@ -1614,16 +1859,20 @@ abstract sealed class NumericLoop {
                 registers[input] = number.value();
             }
             double value = current.value();
+            // The decoder keeps the bound distinct from every store. Arithmetic can read the counter,
+            // so publish it to the registers while keeping the loop-carried values in JVM locals.
+            double index = registers[counter];
+            double bound = registers[limit];
             int count = 0;
-            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                    && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(comparison, index, bound)) {
+                registers[counter] = index;
                 if (method.position != 0) {
                     evaluate(registers, 0, method.position);
                 }
                 value += update.delta();
                 registers[method.output] = value;
                 registers[destination] = evaluateResult(registers, method.position);
-                registers[counter] += increment;
+                index += increment;
                 count++;
             }
             if (count != 0) {
@@ -1631,7 +1880,7 @@ abstract sealed class NumericLoop {
                     return -1;
                 }
                 frame.locals[destination] = JSNumber.of(registers[destination]);
-                frame.locals[counter] = JSNumber.of(registers[counter]);
+                frame.locals[counter] = JSNumber.of(index);
                 vm.lastConstructorThisArg = object;
                 vm.interruptCounter -= count * handlerCost;
             }
@@ -1667,105 +1916,6 @@ abstract sealed class NumericLoop {
         }
     }
 
-    /**
-     * Forward a numeric push to the matching pop. Both lookups must be cached data properties, which exclude indices
-     * and length. Only numeric expressions run between the calls, so the temporary element is observable only if the
-     * host stops execution at the second native entry.
-     */
-    static final class PushPop extends NumericLoop {
-        private final int comparison;
-        private final int counter;
-        private final int increment;
-        private final int limit;
-        private final int popAtom;
-        private final int popCost;
-        private final UnaryMethod push;
-
-        PushPop(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
-                int handlerCost, int[] inputs, double[] initial, Binary[] operations, UnaryMethod push, int popAtom,
-                int popCost) {
-            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
-            this.counter = counter;
-            this.limit = limit;
-            this.comparison = comparison;
-            this.increment = increment;
-            this.push = push;
-            this.popAtom = popAtom;
-            this.popCost = popCost;
-        }
-
-        void checkPop(VirtualMachine vm, JSArray array, double value) {
-            try {
-                vm.checkExecutionInterrupt();
-            } catch (JSTerminationException e) {
-                // Push has completed. Publish its write before unwinding the interrupted pop.
-                vm.interruptCounter -= popCost;
-                array.pushDenseAndGetLength(new JSValue[]{JSNumber.of(value)});
-                throw e;
-            }
-        }
-
-        // Keep guards and execution together. Inlining this entire batch into Interpreter.run can exhaust
-        // C2's inlining budget for the remaining opcodes when this is the first loop to warm up.
-        @Override
-        int executeBatch(StackFrame frame, int sp) {
-            if (!(receiver(frame, push.source) instanceof JSArray array) || !array.hasSpareDenseSlot()
-                    || !matches(frame, array, push.atom, ArrayPrototype.PUSH)
-                    || !matches(frame, array, popAtom, ArrayPrototype.POP)) {
-                return -1;
-            }
-            double[] registers = initial.clone();
-            for (int input : inputs) {
-                if (!(frame.locals[input] instanceof JSNumber number)) {
-                    return -1;
-                }
-                registers[input] = number.value();
-            }
-            VirtualMachine vm = frame.virtualMachine;
-            int count = 0;
-            try {
-                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                    if (push.position != 0) {
-                        evaluate(registers, 0, push.position);
-                    }
-                    // Numeric storage canonicalizes NaN, whereas reference storage preserves its payload.
-                    double value = registers[push.input];
-                    if (Double.isNaN(value)) {
-                        if (count == 0) {
-                            return -1;
-                        }
-                        break;
-                    }
-                    push.checkEntry(vm);
-                    checkPop(vm, array, value);
-                    registers[destination] = push.position == operations.length
-                            ? result.value(registers)
-                            : evaluateResult(registers, push.position);
-                    registers[counter] += increment;
-                    count++;
-                }
-            } finally {
-                if (count != 0) {
-                    publish(frame, registers, count);
-                }
-            }
-            return count;
-        }
-
-        // Keep the writeback out of the copies of the finally block that javac emits at each exit.
-        private void publish(StackFrame frame, double[] registers, int count) {
-            frame.locals[destination] = JSNumber.of(registers[destination]);
-            frame.locals[counter] = JSNumber.of(registers[counter]);
-            frame.virtualMachine.interruptCounter -= count * handlerCost;
-        }
-
-        private static boolean matches(StackFrame frame, JSArray array, int atom, JSNativeCallback callback) {
-            JSNativeFunction function = arrayMethod(frame, array, atom);
-            return function != null && function.canCallDirect(frame.virtualMachine.context, callback);
-        }
-    }
-
     /** A trailing bitwise OR with zero converts the stored value without a separate operation or temporary. */
     record Result(int register, boolean truncate) {
         double value(double[] registers) {
@@ -1774,255 +1924,4 @@ abstract sealed class NumericLoop {
         }
     }
 
-    /**
-     * A numeric Set.add followed by a Set.has guarding a local store. Neither intrinsic runs script, so the two cached
-     * methods stay valid across table growth. Probe the live table after each write, including duplicates.
-     */
-    static final class SetUpdate extends NumericLoop {
-        private final UnaryMethod add;
-        private final int comparison;
-        private final int counter;
-        private final UnaryMethod has;
-        private final int increment;
-        private final int limit;
-        private final boolean present;
-
-        SetUpdate(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
-                int handlerCost, int[] inputs, double[] initial, Binary[] operations, UnaryMethod add, UnaryMethod has,
-                boolean present) {
-            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
-            this.counter = counter;
-            this.limit = limit;
-            this.comparison = comparison;
-            this.increment = increment;
-            this.add = add;
-            this.has = has;
-            this.present = present;
-        }
-
-        @Override
-        int executeBatch(StackFrame frame, int sp) {
-            if (!(receiver(frame, add.source) instanceof JSSet set) || !matches(frame, set, add.atom, SetPrototype.ADD)
-                    || !matches(frame, set, has.atom, SetPrototype.HAS)) {
-                return -1;
-            }
-            double[] registers = initial.clone();
-            for (int input : inputs) {
-                if (!(frame.locals[input] instanceof JSNumber number)) {
-                    return -1;
-                }
-                registers[input] = number.value();
-            }
-            VirtualMachine vm = frame.virtualMachine;
-            int count = 0;
-            try {
-                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                    evaluate(registers, 0, has.position);
-                    add.checkEntry(vm);
-                    set.setAdd(JSNumber.of(registers[add.input]));
-                    has.checkEntry(vm);
-                    if (set.setHas(JSNumber.of(registers[has.input])) == present) {
-                        registers[destination] = evaluateResult(registers, has.position);
-                    }
-                    registers[counter] += increment;
-                    count++;
-                }
-            } finally {
-                // A stop at has observes this iteration's addition but only earlier local stores.
-                if (count != 0) {
-                    frame.locals[destination] = JSNumber.of(registers[destination]);
-                    frame.locals[counter] = JSNumber.of(registers[counter]);
-                    vm.interruptCounter -= count * handlerCost;
-                }
-            }
-            return count;
-        }
-    }
-
-    /**
-     * A primitive string and its cached data property cannot change between calls in straight-line numeric code.
-     * Resolve both on every batch so neither the receiver nor the intrinsic is retained in the plan.
-     */
-    static final class StringIndex extends NumericLoop {
-        private final int comparison;
-        private final int counter;
-        private final int increment;
-        private final int limit;
-        private final MethodRead read;
-
-        StringIndex(int counter, int limit, int comparison, int increment, int destination, Result result,
-                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations, MethodRead read) {
-            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
-            this.counter = counter;
-            this.limit = limit;
-            this.comparison = comparison;
-            this.increment = increment;
-            this.read = read;
-        }
-
-        @Override
-        int executeBatch(StackFrame frame, int sp) {
-            VirtualMachine vm = frame.virtualMachine;
-            JSPropertyCache field = frame.caches.findFieldReadCache(read.atom);
-            if (field == null || !(receiver(frame, read.source) instanceof JSString string)
-                    || !(field.get(vm.context, string) instanceof JSNativeFunction function)
-                    || !function.isCharCodeAt(vm.context)) {
-                return -1;
-            }
-            double[] registers = initial.clone();
-            for (int input : inputs) {
-                if (!(frame.locals[input] instanceof JSNumber number)) {
-                    return -1;
-                }
-                registers[input] = number.value();
-            }
-            String text = null;
-            int count = 0;
-            try {
-                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                    evaluate(registers, 0, read.position);
-                    // The native entry checks the deadline and host interrupt on every call.
-                    vm.checkExecutionInterrupt();
-                    if (text == null) {
-                        text = string.value();
-                    }
-                    // Truncate toward zero, map NaN to zero and leave saturated indices out of range.
-                    int index = (int) registers[read.index];
-                    registers[read.output] = index >= 0 && index < text.length() ? text.charAt(index) : Double.NaN;
-                    registers[destination] = evaluateResult(registers, read.position);
-                    registers[counter] += increment;
-                    count++;
-                }
-            } catch (JSTerminationException e) {
-                // The current iteration has dispatched the call but has not reached the local store.
-                vm.interruptCounter -= read.callCost;
-                throw e;
-            } finally {
-                // An interrupt can leave the completed prefix visible through escaped local bindings.
-                if (count != 0) {
-                    frame.locals[destination] = JSNumber.of(registers[destination]);
-                    frame.locals[counter] = JSNumber.of(registers[counter]);
-                    vm.interruptCounter -= count * handlerCost;
-                }
-            }
-            return count;
-        }
-    }
-
-    /**
-     * Resolve each global and method through its live data-property cache once per batch. Only pure, same-realm numeric
-     * callbacks can run here, so no lookup can change between calls. Keep the resolved targets off the shared plan.
-     */
-    static final class Unary extends NumericLoop {
-        // Let C2 profile ordinary calls before batching changes the interpreter's operand profiles.
-        private static final int PROFILE_SAMPLES = 64;
-        private final UnaryCall[] calls;
-        private final int comparison;
-        private final int counter;
-        private final int increment;
-        private final int limit;
-        private int profileSamples;
-
-        Unary(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
-                int handlerCost, int[] inputs, double[] initial, Binary[] operations, UnaryCall[] calls) {
-            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
-            this.counter = counter;
-            this.limit = limit;
-            this.comparison = comparison;
-            this.increment = increment;
-            this.calls = calls;
-        }
-
-        @Override
-        int executeBatch(StackFrame frame, int sp) {
-            if (profileSamples < PROFILE_SAMPLES) {
-                profileSamples++;
-                return 0;
-            }
-            if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
-                return -1;
-            }
-            VirtualMachine vm = frame.virtualMachine;
-            // A user-defined method can miss on every retry. Check the first target before allocating any buffers.
-            MathObject.Unary first = calls[0].resolve(frame.caches, vm.context);
-            if (first == null) {
-                return -1;
-            }
-            MathObject.Unary[] targets = new MathObject.Unary[calls.length];
-            targets[0] = first;
-            for (int i = 1; i < calls.length; i++) {
-                targets[i] = calls[i].resolve(frame.caches, vm.context);
-                if (targets[i] == null) {
-                    return -1;
-                }
-            }
-            double[] registers = initial.clone();
-            for (int input : inputs) {
-                if (!(frame.locals[input] instanceof JSNumber number)) {
-                    return -1;
-                }
-                registers[input] = number.value();
-            }
-            int count = 0;
-            int index = 0;
-            try {
-                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
-                    int position = 0;
-                    for (index = 0; index < calls.length; index++) {
-                        UnaryCall call = calls[index];
-                        if (position < call.position) {
-                            evaluate(registers, position, call.position);
-                            position = call.position;
-                        }
-                        vm.checkExecutionInterrupt();
-                        registers[call.output] = targets[index].applyAsDouble(registers[call.input]);
-                    }
-                    // Finish the remaining arithmetic in the same registers as the calls. Keep the floating-point
-                    // result profile separate from the integer reductions that C2 inlines into iterator loops.
-                    evaluate(registers, position, operations.length);
-                    registers[destination] = result.value(registers);
-                    registers[counter] += increment;
-                    count++;
-                }
-            } catch (JSTerminationException e) {
-                // Charge through the interrupted call, leaving this iteration's store uncommitted.
-                vm.interruptCounter -= calls[index].callCost;
-                throw e;
-            } finally {
-                if (count != 0) {
-                    frame.locals[destination] = JSNumber.of(registers[destination]);
-                    frame.locals[counter] = JSNumber.of(registers[counter]);
-                    vm.interruptCounter -= count * handlerCost;
-                }
-            }
-            return count;
-        }
-    }
-
-    record UnaryCall(int position, int global, int atom, int input, int output, int callCost) {
-        private MathObject.Unary resolve(FunctionCaches caches, JSContext context) {
-            JSPropertyCache field = caches.findFieldReadCache(atom);
-            if (field == null) {
-                return null;
-            }
-            JSValue receiver = caches.getGlobalVariableCache(global).get(context);
-            return receiver != null && field.get(context, receiver) instanceof JSNativeFunction function
-                    ? function.getUnaryNumberOperation(context)
-                    : null;
-        }
-    }
-
-    record UnaryMethod(int position, int source, int atom, int input, int callCost) {
-        private void checkEntry(VirtualMachine vm) {
-            try {
-                vm.checkExecutionInterrupt();
-            } catch (JSTerminationException e) {
-                vm.interruptCounter -= callCost;
-                throw e;
-            }
-        }
-    }
 }

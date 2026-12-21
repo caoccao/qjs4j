@@ -175,15 +175,15 @@ public class ArrayPushCallTest extends BaseJavetTest {
         JSNativeFunction push = (JSNativeFunction) array.get("push");
         JSNumber value = JSNumber.of(7);
         try (JSContext foreign = context.getRuntime().createContext()) {
-            assertThat(push.tryCallArrayPush(foreign, array, value)).isNull();
+            assertThat(push.tryCallUnary(foreign, array, value)).isNull();
         }
         JSNativeFunction constructor = new JSNativeFunction(context, "push", 1, ArrayPrototype.PUSH, true, true);
-        assertThat(constructor.tryCallArrayPush(context, array, value)).isNull();
+        assertThat(constructor.tryCallUnary(context, array, value)).isNull();
         JSNativeFunction tagged = new JSNativeFunction(context, "push", 1, ArrayPrototype.PUSH);
         tagged.setConstructorType(JSConstructorType.BIG_INT_OBJECT);
-        assertThat(tagged.tryCallArrayPush(context, array, value)).isNull();
+        assertThat(tagged.tryCallUnary(context, array, value)).isNull();
         assertThat(array.getLength()).isZero();
-        assertNumberValue(push.tryCallArrayPush(context, array, value), 1);
+        assertNumberValue(push.tryCallUnary(context, array, value), 1);
         assertNumberValue(array.get(0), 7);
 
         var calls = new ArrayList<JSValue[]>();
@@ -199,7 +199,7 @@ public class ArrayPushCallTest extends BaseJavetTest {
         assertThat(calls).hasSize(2);
         assertThat(calls.get(0)).containsExactly(JSNumber.of(2));
         assertThat(calls.get(1)).containsExactly(JSNumber.of(3));
-        assertThat(((JSNativeFunction) array.get("push")).isArrayPush()).isFalse();
+        assertThat(((JSNativeFunction) array.get("push")).getDirectCallback(context)).isNull();
         assertThat(array.getLength()).isOne();
     }
 

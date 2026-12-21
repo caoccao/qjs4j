@@ -125,6 +125,17 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
     }
 
     @Test
+    public void testBigIntLiteralPreservesAdjacentArgument() {
+        JSBigInt key = new JSBigInt(42);
+        context.getGlobalObject().set("key", key);
+        context.getGlobalObject().set("first",
+                new JSNativeFunction(context, "first", 2, (cx, receiver, args) -> args[0]));
+        assertThat(context.eval("""
+                first(key, 1n)
+                """)).isSameAs(key);
+    }
+
+    @Test
     public void testClosingAndReenteringALocalsScope() {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitIntOperand(Opcode.CLOSE_LOC, 0);

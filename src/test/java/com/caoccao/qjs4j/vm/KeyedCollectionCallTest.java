@@ -51,6 +51,23 @@ public class KeyedCollectionCallTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCapturedAdderWithChangingPrototype() {
+        assertStringWithJavet("""
+                const original = Set.prototype.add;
+                let replacements = 0;
+                function* items() {
+                  yield 1;
+                  Set.prototype.add = function () { ++replacements; };
+                  yield 2;
+                  yield 3;
+                }
+                let set;
+                try { set = new Set(items()); } finally { Set.prototype.add = original; }
+                [set.size, set.has(3), replacements].join()
+                """);
+    }
+
+    @Test
     public void testHostBigIntUsesNativeCallBoundary() {
         VirtualMachine vm = context.getVirtualMachine();
         JSBigInt key = new JSBigInt(new BigInteger("42") {
@@ -62,6 +79,20 @@ public class KeyedCollectionCallTest extends BaseJavetTest {
         });
         context.getGlobalObject().set("key", key);
         assertNumberValue(context.eval("new Map().set(key, 7).get(key)"), 7);
+        // Constructor-internal calls go through JSCall, which does not install an opcode's nativeCallFrame.
+        JSBigInt item = new JSBigInt(new BigInteger("43") {
+            @Override
+            public int hashCode() {
+                boolean ordinary = StackWalker.getInstance().walk(
+                        frames -> frames.anyMatch(frame -> frame.getClassName().equals(JSNativeFunction.class.getName())
+                                && frame.getMethodName().equals("call")));
+                assertThat(ordinary).isTrue();
+                return super.hashCode();
+            }
+        });
+        context.getGlobalObject().set("item", item);
+        assertNumberValue(context.eval("new Set([1, item, item]).size"), 2);
+        assertNumberValue(context.eval("new Map([[item, 7]]).size"), 1);
         assertThat(vm.nativeCallFrame).isNull();
     }
 
@@ -112,15 +143,15 @@ public class KeyedCollectionCallTest extends BaseJavetTest {
         JSNumber key = JSNumber.of(1);
         JSNumber value = JSNumber.of(2);
         try (JSContext foreign = context.getRuntime().createContext()) {
-            assertThat(set.tryCallCollection(foreign, map, key, value)).isNull();
+            assertThat(set.tryCallDirect(foreign, map, 2, key, value)).isNull();
         }
         JSNativeFunction constructor = new JSNativeFunction(context, "set", 2, MapPrototype.SET, true, true);
-        assertThat(constructor.tryCallCollection(context, map, key, value)).isNull();
+        assertThat(constructor.tryCallDirect(context, map, 2, key, value)).isNull();
         JSNativeFunction tagged = new JSNativeFunction(context, "set", 2, MapPrototype.SET);
         tagged.setConstructorType(JSConstructorType.BIG_INT_OBJECT);
-        assertThat(tagged.tryCallCollection(context, map, key, value)).isNull();
+        assertThat(tagged.tryCallDirect(context, map, 2, key, value)).isNull();
         assertThat(map.size()).isZero();
-        assertThat(set.tryCallCollection(context, map, key, value)).isSameAs(map);
+        assertThat(set.tryCallDirect(context, map, 2, key, value)).isSameAs(map);
         assertThat(map.mapGet(key)).isSameAs(value);
 
         var calls = new ArrayList<JSValue[]>();

@@ -84,8 +84,6 @@ public final class VirtualMachine {
     final Interpreter interpreter;
     int interruptCounter;
     JSValue lastConstructorThisArg; // Saved from frame before return for derived constructor check
-    /** Immutable box for the most recent Date.now() reading in this VM. */
-    private JSNumber lastDateNow;
     /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
     StackFrame nativeCallFrame;
     JSValue pendingException;
@@ -591,15 +589,6 @@ public final class VirtualMachine {
         return generatorResumeIndex < generatorResumeRecords.size()
                 ? generatorResumeRecords.get(generatorResumeIndex)
                 : null;
-    }
-
-    /** Read the clock on every call, reusing only the immutable number when the millisecond is unchanged. */
-    public JSNumber dateNow() {
-        long millis = JSDate.dateNow();
-        if (lastDateNow == null || lastDateNow.value() != millis) {
-            lastDateNow = JSNumber.of(millis);
-        }
-        return lastDateNow;
     }
 
     void ensureConstantObjectPrototype(JSObject object) {

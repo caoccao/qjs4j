@@ -22,7 +22,7 @@ import com.caoccao.qjs4j.core.*;
  * Implementation of JavaScript Function.prototype methods. Based on ES2020 Function.prototype specification.
  */
 public final class FunctionPrototype {
-    public static final JSNativeCallback CALL = FunctionPrototype::call;
+    public static final JSNativeCallback CALL = (JSNativeCallback.Forward) FunctionPrototype::call;
 
     /**
      * Function.prototype.apply(thisArg, argArray) ES2020 19.2.3.1

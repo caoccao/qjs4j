@@ -132,7 +132,7 @@ final class Interpreter {
                 calleeSlot);
     }
 
-    private void captureHandlerException(StackFrame frame, RuntimeException e) {
+    void captureHandlerException(StackFrame frame, RuntimeException e) {
         // Single error channel: an engine error raised as a Java exception from inside an opcode handler becomes a
         // pending exception so the loop can offer it to the script's own catch handlers. The operand stack stays
         // where the handler left it: the catch-offset markers pushed by TRY live below it, and unwinding discards
@@ -352,7 +352,10 @@ final class Interpreter {
                 continue;
             }
             while (true) {
-                try {
+                // Only an opcode that leaves the inline loop needs a handler. Carry a decoded argument count
+                // straight to its dispatch without initializing a flag on every inline instruction.
+                int callCount;
+                inline : try {
                     int opcode = code[pc] & 0xFF;
                     // A run of local loads feeds the next operation without redispatching each load.
                     // Advance after each successful push so a full stack retries just that instruction.
@@ -502,7 +505,14 @@ final class Interpreter {
                                 if ((code[pc] & 0xFF) == OpcodeCodes.GOTO) {
                                     int target = jumpTarget(code, pc);
                                     if (target <= pc && --backwardJumps == 0) {
-                                        backwardJumps = runHotLoop(frame, target, pc, sp);
+                                        backwardJumps = runCountedLoop(frame, target, pc, sp);
+                                        if (backwardJumps < 0) {
+                                            backwardJumps = -backwardJumps;
+                                            sp = frame.sp;
+                                            pc = frame.pc;
+                                            stack = valueStack.stack;
+                                            continue activation;
+                                        }
                                         pc = target;
                                     } else {
                                         pc = tryLoopTest(frame, target, sp, index, updated);
@@ -587,8 +597,7 @@ final class Interpreter {
                             continue;
                         case OpcodeCodes.CALL :
                         case OpcodeCodes.CALL_METHOD : {
-                            // func receiver args -> result. An ordinary bytecode function is called with nothing
-                            // between this loop and the VM; any other callee goes through the handler.
+                            // Both layouts put the callee and receiver below the evaluated arguments.
                             int argumentCount = ByteArrayAccess.read16(code, pc + 1);
                             int calleeSlot = sp - argumentCount - 2;
                             if (stack[calleeSlot] instanceof JSBytecodeFunction function
@@ -604,7 +613,8 @@ final class Interpreter {
                                 }
                                 continue;
                             }
-                            break;
+                            callCount = argumentCount;
+                            break inline;
                         }
                         case OpcodeCodes.RETURN :
                             return returnFrom(frame, sp, pc);
@@ -694,6 +704,7 @@ final class Interpreter {
                         default :
                             break;
                     }
+                    callCount = -1;
                 } catch (ArrayIndexOutOfBoundsException | ClassCastException | NullPointerException e) {
                     // A push that found the operand stack full: each stores its value before moving the stack
                     // pointer, so nothing has changed, and the handler runs the instruction, growing the stack or
@@ -704,6 +715,7 @@ final class Interpreter {
                         savePosition(frame, sp, pc);
                         throw e;
                     }
+                    callCount = -1;
                 }
 
                 // Every other opcode, and the operands an inline case left alone, go to the opcode's handler.
@@ -712,11 +724,8 @@ final class Interpreter {
                 pollInterrupt(1);
                 frame.opcodeRequestedReturn = false;
                 try {
-                    // A call, the commonest opcode a handler runs, without the indirect dispatch.
-                    if (op == Opcode.CALL) {
-                        CallOpcodes.handleCall(op, frame);
-                    } else if (op == Opcode.CALL_METHOD) {
-                        CallOpcodes.handleCallMethod(op, frame);
+                    if (callCount >= 0) {
+                        CallOpcodes.dispatchByArity(op, frame, callCount);
                     } else {
                         op.getHandler().call(op, frame);
                     }
@@ -733,6 +742,28 @@ final class Interpreter {
                     break;
                 }
             }
+        }
+    }
+
+    /** A call can replace the operand stack or throw. A negative budget requests a reload of all three registers. */
+    private int runCountedLoop(StackFrame frame, int header, int jump, int sp) {
+        boolean reload = false;
+        while (true) {
+            int remaining = runHotLoop(frame, header, jump, sp);
+            CallLoop calls = remaining == BACKWARD_JUMPS_PER_POLL ? frame.caches.getCallLoop(header, jump) : null;
+            if (calls == null) {
+                if (reload) {
+                    savePosition(frame, sp, header);
+                    return -remaining;
+                }
+                return remaining;
+            }
+            int budget = calls.execute(frame, sp);
+            if (budget != 0) {
+                return -budget;
+            }
+            // Reconsider unboxed execution at the same polls as the interpreter.
+            reload = true;
         }
     }
 
@@ -1323,7 +1354,7 @@ final class Interpreter {
     }
 
     /** ToBoolean, answering a comparison's result without a call: most conditions are one. */
-    private static boolean truthy(JSStackValue value) {
+    static boolean truthy(JSStackValue value) {
         if (value == JSBoolean.TRUE) {
             return true;
         }

@@ -32,8 +32,8 @@ public final class CollectionInitializer {
      *
      * @return true when added; false with an exception pending
      */
-    private static boolean addItem(JSContext context, JSObject collection, JSValue adder, JSValue item,
-            boolean entries) {
+    private static boolean addItem(JSContext context, JSObject collection, JSValue adder, JSNativeCallback.Store store,
+            JSValue item, boolean entries) {
         try {
             JSValue key = item;
             JSValue value = JSUndefined.INSTANCE;
@@ -51,14 +51,14 @@ public final class CollectionInitializer {
                     return false;
                 }
             }
-            // Use the adder captured before iteration. A replacement must receive exactly one or two arguments.
-            if (!(adder instanceof JSNativeFunction function)
-                    || function.tryCallCollection(context, collection, key, value) == null) {
-                if (entries) {
-                    JSCall.call(context, adder, collection, key, value);
-                } else {
-                    JSCall.call(context, adder, collection, key);
-                }
+            // Iterator steps and property gets can run host code. Recheck call eligibility before each write.
+            if (store != null && !(key instanceof JSBigInt) && ((JSNativeFunction) adder).canCallDirect(context)) {
+                context.getVirtualMachine().checkExecutionInterrupt();
+                store.put(null, collection, key, value);
+            } else if (entries) {
+                JSCall.call(context, adder, collection, key, value);
+            } else {
+                JSCall.call(context, adder, collection, key);
             }
             return !context.hasPendingException();
         } catch (RuntimeException exception) {
@@ -86,9 +86,14 @@ public final class CollectionInitializer {
             return returnAbruptResult(context, collection);
         }
 
+        // Both receiver and adder are fixed for the lifetime of the iterator. A keyed write is total once
+        // its operands pass the guards. Other callbacks still receive their entire argument list.
+        JSNativeCallback.Store store = adder instanceof JSNativeFunction function
+                && function.getDirectCallback(context) instanceof JSNativeCallback.Write write && write.keyed()
+                && write.type().isInstance(collection) && write.arity() == (entries ? 2 : 1) ? write.store() : null;
         // Failures from advancing the iterator do not close it; every failure after a step does.
         while (iteratorRecord.advance(context)) {
-            if (!addItem(context, collection, adder, iteratorRecord.value(), entries)) {
+            if (!addItem(context, collection, adder, store, iteratorRecord.value(), entries)) {
                 iteratorRecord.closeAfterThrow(context);
                 return returnAbruptResult(context, collection);
             }

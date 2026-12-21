@@ -64,6 +64,25 @@ public class InterpreterTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBigIntLiteralPromotionWithinChain() {
+        assertStringWithJavet("""
+                (() => {
+                  function calculate(x) {
+                    return [
+                      (x + 1n) * 2147483647n * 7n - 2n,
+                      (x - 1n) * 2147483647n % 101n + 4n,
+                      ((x * 3n + 2n) / 5n ^ 13n) & 255n,
+                      ((x | 1n) - 7n) % 17n,
+                      x * 2n + 1n < 10n
+                    ].join();
+                  }
+                  return [-2147483648n, 2147483647n, 1n, -5n, -(1n << 63n), 1n << 100n]
+                    .map(calculate).join(';');
+                })()
+                """);
+    }
+
+    @Test
     public void testBitwiseLiteralChains() {
         assertStringWithJavet("""
                 (() => {

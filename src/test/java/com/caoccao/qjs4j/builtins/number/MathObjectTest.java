@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNativeCallback;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import org.junit.jupiter.api.Test;
@@ -671,9 +672,9 @@ public class MathObjectTest extends BaseJavetTest {
     public void testUnaryNativeDispatch() {
         JSNumber argument = JSNumber.of(9);
         JSNativeFunction sqrt = (JSNativeFunction) context.eval("Math.sqrt");
-        assertNumberValue(sqrt.tryCallNumber(context, argument), 3);
+        assertNumberValue(sqrt.tryCallUnary(context, JSUndefined.INSTANCE, argument), 3);
         try (JSContext foreign = context.getRuntime().createContext()) {
-            assertThat(sqrt.tryCallNumber(foreign, argument)).isNull();
+            assertThat(sqrt.tryCallUnary(foreign, JSUndefined.INSTANCE, argument)).isNull();
             foreign.getGlobalObject().set("sqrt", sqrt);
             assertNumberValue(foreign.eval("sqrt(9)"), 3);
             assertNumberValue(foreign.eval("sqrt(Math.abs(-16))"), 4);
@@ -683,17 +684,17 @@ public class MathObjectTest extends BaseJavetTest {
             calls.add(args);
             return args[0];
         });
-        assertThat(replacement.tryCallNumber(context, argument)).isNull();
+        assertThat(replacement.tryCallUnary(context, JSUndefined.INSTANCE, argument)).isNull();
         context.getGlobalObject().set("sqrt", replacement);
         assertNumberValue(context.eval("sqrt(9) + sqrt(16)"), 25);
         assertThat(calls).hasSize(2);
         assertThat(calls.get(0)).containsExactly(JSNumber.of(9));
         assertThat(calls.get(1)).containsExactly(JSNumber.of(16));
         JSNativeFunction constructor = new JSNativeFunction(context, "sqrt", 1, MathObject.Unary.SQRT, true, true);
-        assertThat(constructor.tryCallNumber(context, argument)).isNull();
+        assertThat(constructor.tryCallUnary(context, JSUndefined.INSTANCE, argument)).isNull();
         JSNativeFunction tagged = new JSNativeFunction(context, "sqrt", 1, MathObject.Unary.SQRT);
         tagged.setConstructorType(JSConstructorType.BIG_INT_OBJECT);
-        assertThat(tagged.tryCallNumber(context, argument)).isNull();
+        assertThat(tagged.tryCallUnary(context, JSUndefined.INSTANCE, argument)).isNull();
     }
 
     @Test

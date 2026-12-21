@@ -46,6 +46,24 @@ public final class OpcodeHandler {
     private OpcodeHandler() {
     }
 
+    /**
+     * Two signed 32-bit operands produce a magnitude at most 2^62, so Long.MIN_VALUE can signal an unsupported
+     * operation. Widen before division as well, since Integer.MIN_VALUE / -1 must produce 2147483648.
+     */
+    private static long bigIntImmediate(int opcode, int left, int right) {
+        return switch (opcode) {
+            case OpcodeCodes.ADD -> (long) left + right;
+            case OpcodeCodes.SUB -> (long) left - right;
+            case OpcodeCodes.MUL -> (long) left * right;
+            case OpcodeCodes.DIV -> right == 0 ? Long.MIN_VALUE : (long) left / right;
+            case OpcodeCodes.MOD -> right == 0 ? Long.MIN_VALUE : left % right;
+            case OpcodeCodes.AND -> left & right;
+            case OpcodeCodes.OR -> left | right;
+            case OpcodeCodes.XOR -> left ^ right;
+            default -> Long.MIN_VALUE;
+        };
+    }
+
     /** Return null for the ordinary handler, including division by zero at the operator's own PC. */
     private static JSBigInt bigIntImmediate(int opcode, JSBigInt left, int value) {
         return switch (opcode) {
@@ -472,14 +490,39 @@ public final class OpcodeHandler {
         if (sp > frame.frameStackBase && sp < stack.length && stack[sp - 1] instanceof JSBigInt left
                 && vm.pendingException == null && !vm.context.hasPendingException()) {
             byte[] code = frame.instructions;
+            // Keep compact intermediates unboxed. A wide result promotes once and continues with exact arithmetic.
+            long compact = left.int32ValueOr(Long.MIN_VALUE);
             // Dispatch already charged the first push. Each subsequent pair costs two handler calls.
             // Stop before a poll so it sees the ordinary stack and PC at the instruction that owes it.
             int charge = 1;
             while (vm.interruptCounter > charge && pc < code.length - OpcodeCodes.SIZE_I32) {
                 int next = pc + OpcodeCodes.SIZE_I32;
                 int value = frame.bytecode.readI32(pc + 1);
-                JSBigInt result = bigIntImmediate(code[next] & 0xFF, left, value);
-                if (result == null) {
+                int opcode = code[next] & 0xFF;
+                boolean supported;
+                if (compact != Long.MIN_VALUE) {
+                    long result = bigIntImmediate(opcode, (int) compact, value);
+                    supported = result != Long.MIN_VALUE;
+                    if (supported) {
+                        if ((int) result == result) {
+                            compact = result;
+                        } else {
+                            left = new JSBigInt(result);
+                            compact = Long.MIN_VALUE;
+                        }
+                    }
+                } else {
+                    JSBigInt result = bigIntImmediate(opcode, left, value);
+                    supported = result != null;
+                    if (supported) {
+                        left = result;
+                    }
+                }
+                if (!supported) {
+                    if (pc == frame.pc) {
+                        // No operation consumed the original operand. A host callback can observe its identity.
+                        break;
+                    }
                     // Keep the decoded literal. The operator will pay for its own poll.
                     vm.interruptCounter -= charge - 1;
                     frame.push(new JSBigInt(value));
@@ -487,7 +530,6 @@ public final class OpcodeHandler {
                     break;
                 }
                 vm.interruptCounter -= charge;
-                left = result;
                 pc = next + 1;
                 if (pc >= code.length || (code[pc] & 0xFF) != op.getCode()) {
                     break;
@@ -495,7 +537,7 @@ public final class OpcodeHandler {
                 charge = 2;
             }
             if (pc != frame.pc) {
-                stack[sp - 1] = left;
+                stack[sp - 1] = compact == Long.MIN_VALUE ? left : new JSBigInt(compact);
                 frame.pc = pc;
                 return;
             }
