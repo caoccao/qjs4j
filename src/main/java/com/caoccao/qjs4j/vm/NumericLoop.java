@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
+import com.caoccao.qjs4j.builtins.date.DateConstructor;
 import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -237,6 +238,85 @@ abstract sealed class NumericLoop {
 
     /** Target and numeric operands of a direct or forwarded call. A negative second operand denotes one argument. */
     record Call(int position, int base, int source, int first, int second, int output) {
+    }
+
+    /**
+     * A single Date.now() supplies a numeric operand. Only the data-property lookups are invariant across the batch.
+     * Read the clock at each call and keep the result unboxed until the local is published.
+     */
+    static final class Clock extends NumericLoop {
+        // Let C2 profile native calls in the interpreter before batching them, as for unary Math calls.
+        private static final int PROFILE_SAMPLES = 64;
+        private final ClockRead clock;
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private int profileSamples;
+
+        Clock(int counter, int limit, int comparison, int increment, int destination, Result result, int stackSpace,
+                int handlerCost, int[] inputs, double[] initial, Binary[] operations, ClockRead clock) {
+            super(destination, result, stackSpace, handlerCost, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.clock = clock;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            if (!frame.resolvesFreeNamesGlobally() || frame.hasDynamicVarBindings()) {
+                return -1;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            JSValue receiver = frame.caches.getGlobalVariableCache(clock.global).get(vm.context);
+            if (!(receiver instanceof JSObject object) || !matches(frame, object, clock.atom, DateConstructor.NOW)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                    if (clock.position != 0) {
+                        evaluate(registers, 0, clock.position);
+                    }
+                    vm.checkExecutionInterrupt();
+                    registers[clock.output] = JSDate.dateNow();
+                    // Keep plain timestamps out of the binary-operation profile of evaluateResult.
+                    registers[destination] = clock.position == operations.length
+                            ? result.value(registers)
+                            : evaluateResult(registers, clock.position);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                // The interrupted iteration reached CALL_METHOD but did not store its result.
+                vm.interruptCounter -= clock.callCost;
+                throw e;
+            } finally {
+                if (count != 0) {
+                    frame.locals[destination] = JSNumber.of(registers[destination]);
+                    frame.locals[counter] = JSNumber.of(registers[counter]);
+                    vm.interruptCounter -= count * handlerCost;
+                }
+            }
+            return count;
+        }
+    }
+
+    record ClockRead(int position, int global, int atom, int output, int callCost) {
     }
 
     /**
@@ -1472,7 +1552,119 @@ abstract sealed class NumericLoop {
         }
     }
 
+    /** A negative index denotes a call without arguments. */
     record MethodRead(int position, int source, int atom, int index, int output, int callCost) {
+    }
+
+    /**
+     * A method returning ++this.#x or --this.#x supplies one operand of a numeric expression. Resolve the live method
+     * and private name at each poll. Only numeric code can observe intermediate values, so the batch can commit one
+     * field write after evaluating each prefix operation in order.
+     */
+    static final class PrivateUpdate extends NumericLoop {
+        /** PUSH_THIS, DUP, PUSH_CONST, GET_PRIVATE_FIELD, INC or DEC, PUSH_CONST, PUT_PRIVATE_FIELD, RETURN. */
+        private static final int METHOD_BYTES = 2 + 2 * (OpcodeCodes.SIZE_I32 + 1) + 2;
+        // Entry plus the PUSH_CONST handler, as in ClassPropertyOpcodes.tryPrivateMethod.
+        private static final int METHOD_CHARGE = 2 + METHOD_BYTES / Interpreter.CODE_BYTES_PER_COUNT;
+        // Give C2 a representative profile of ordinary method calls before removing them from the loop.
+        private static final int PROFILE_SAMPLES = 512;
+        private final int comparison;
+        private final int counter;
+        private final int increment;
+        private final int limit;
+        private final MethodRead method;
+        private int profileSamples;
+
+        PrivateUpdate(int counter, int limit, int comparison, int increment, int destination, Result result,
+                int stackSpace, int handlerCost, int[] inputs, double[] initial, Binary[] operations,
+                MethodRead method) {
+            super(destination, result, stackSpace, handlerCost + METHOD_CHARGE, inputs, initial, operations);
+            this.counter = counter;
+            this.limit = limit;
+            this.comparison = comparison;
+            this.increment = increment;
+            this.method = method;
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            JSPropertyCache methods = frame.caches.findFieldReadCache(method.atom);
+            if (methods == null || !(receiver(frame, method.source) instanceof JSObject object)
+                    || object.getClass() != JSObject.class || vm.pendingException != null
+                    || vm.context.hasPendingException() || frame.getFrameDepth() >= vm.context.getMaxCallDepth()
+                    || !(methods.get(vm.context, object) instanceof JSBytecodeFunction function) || function.isArrow()
+                    || !NumericCallback.canCall(vm.context, function, 0)) {
+                return -1;
+            }
+            Step update = resolve(function);
+            if (update == null || !(JSObject.PROPERTY_LAYOUT.accessPrivateField(object, update.name(),
+                    null) instanceof JSNumber current)) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            double value = current.value();
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(comparison, registers[counter], registers[limit])) {
+                if (method.position != 0) {
+                    evaluate(registers, 0, method.position);
+                }
+                value += update.delta();
+                registers[method.output] = value;
+                registers[destination] = evaluateResult(registers, method.position);
+                registers[counter] += increment;
+                count++;
+            }
+            if (count != 0) {
+                if (JSObject.PROPERTY_LAYOUT.accessPrivateField(object, update.name(), JSNumber.of(value)) == null) {
+                    return -1;
+                }
+                frame.locals[destination] = JSNumber.of(registers[destination]);
+                frame.locals[counter] = JSNumber.of(registers[counter]);
+                vm.lastConstructorThisArg = object;
+                vm.interruptCounter -= count * handlerCost;
+            }
+            return count;
+        }
+
+        /** Match the entire body before committing any write. The same template can have different private names. */
+        private static Step resolve(JSBytecodeFunction function) {
+            Bytecode body = function.getBytecode();
+            int get = 2 + OpcodeCodes.SIZE_I32;
+            int put = METHOD_BYTES - 2;
+            if (body.getLength() != METHOD_BYTES || body.readOpcode(0) != OpcodeCodes.PUSH_THIS
+                    || body.readOpcode(1) != OpcodeCodes.DUP || body.readOpcode(2) != OpcodeCodes.PUSH_CONST
+                    || body.readOpcode(get) != Opcode.GET_PRIVATE_FIELD.getCode()
+                    || body.readOpcode(get + 2) != OpcodeCodes.PUSH_CONST
+                    || body.readOpcode(put) != Opcode.PUT_PRIVATE_FIELD.getCode()
+                    || body.readOpcode(put + 1) != OpcodeCodes.RETURN) {
+                return null;
+            }
+            int op = body.readOpcode(get + 1);
+            int index = body.readI32(3);
+            JSValue[] constants = body.getConstants();
+            if ((op != OpcodeCodes.INC && op != OpcodeCodes.DEC) || index != body.readI32(get + 3) || index < 0
+                    || index >= constants.length || !(constants[index] instanceof JSSymbol name)
+                    || function.getClassPrivateSymbolRemap() == null) {
+                return null;
+            }
+            JSSymbol mapped = function.getClassPrivateSymbolRemap().get(name);
+            return new Step(mapped != null ? mapped : name, op == OpcodeCodes.INC ? 1 : -1);
+        }
+
+        private record Step(JSSymbol name, int delta) {
+        }
     }
 
     /**
