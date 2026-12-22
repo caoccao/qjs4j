@@ -46,24 +46,6 @@ public final class OpcodeHandler {
     private OpcodeHandler() {
     }
 
-    /**
-     * Two signed 32-bit operands produce a magnitude at most 2^62, so Long.MIN_VALUE can signal an unsupported
-     * operation. Widen before division as well, since Integer.MIN_VALUE / -1 must produce 2147483648.
-     */
-    private static long bigIntImmediate(int opcode, int left, int right) {
-        return switch (opcode) {
-            case OpcodeCodes.ADD -> (long) left + right;
-            case OpcodeCodes.SUB -> (long) left - right;
-            case OpcodeCodes.MUL -> (long) left * right;
-            case OpcodeCodes.DIV -> right == 0 ? Long.MIN_VALUE : (long) left / right;
-            case OpcodeCodes.MOD -> right == 0 ? Long.MIN_VALUE : left % right;
-            case OpcodeCodes.AND -> left & right;
-            case OpcodeCodes.OR -> left | right;
-            case OpcodeCodes.XOR -> left ^ right;
-            default -> Long.MIN_VALUE;
-        };
-    }
-
     /** Return null for the ordinary handler, including division by zero at the operator's own PC. */
     private static JSBigInt bigIntImmediate(int opcode, JSBigInt left, int value) {
         return switch (opcode) {
@@ -501,7 +483,7 @@ public final class OpcodeHandler {
                 int opcode = code[next] & 0xFF;
                 boolean supported;
                 if (compact != Long.MIN_VALUE) {
-                    long result = bigIntImmediate(opcode, (int) compact, value);
+                    long result = NumericOpcodes.compactBigInt(opcode, (int) compact, value);
                     supported = result != Long.MIN_VALUE;
                     if (supported) {
                         if ((int) result == result) {

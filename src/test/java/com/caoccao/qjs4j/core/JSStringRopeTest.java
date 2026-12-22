@@ -103,6 +103,21 @@ public class JSStringRopeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testIndexedIdentityDoesNotFlattenRope() {
+        JSString result = (JSString) context.eval("""
+                (function(n) {
+                  const value = 'a'.repeat(256) + 'b'.repeat(256);
+                  const items = [value];
+                  let hits = 0;
+                  for (let i = 0; i < n; ++i) if (items[0] === value) ++hits;
+                  if (hits !== n) throw Error('mismatched value');
+                  return value;
+                })(160000)
+                """);
+        assertThat(result.isRope()).isTrue();
+    }
+
+    @Test
     public void testLoopExitDoesNotFlattenTheNextReceiver() {
         // The last index conversion replaces the receiver just before the poll at the back edge.
         JSString result = (JSString) context.eval("""

@@ -262,7 +262,7 @@ enum AtomicOperation {
 
         try {
             long index = getAtomicIndex(context, typedArray, args[1]);
-            if (typedArray instanceof JSBigInt64Array || typedArray instanceof JSBigUint64Array) {
+            if (typedArray.hasBigIntElements()) {
                 JSBigInt returnValue = JSTypeConversions.toBigInt(context, args[2]);
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;

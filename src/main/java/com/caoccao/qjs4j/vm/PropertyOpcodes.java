@@ -699,9 +699,8 @@ final class PropertyOpcodes {
         VirtualMachine vm = frame.virtualMachine;
         if (slot < frame.frameStackBase + 2 || !(stack[slot - 2] instanceof JSTypedArray target)
                 || !(stack[slot - 1] instanceof JSNumber key) || (int) key.value() != key.value()
-                || target instanceof JSBigInt64Array || target instanceof JSBigUint64Array || vm.interruptCounter <= 1
-                || vm.pendingException != null || vm.context.hasPendingException()
-                || target.getContext() != vm.context) {
+                || target.hasBigIntElements() || vm.interruptCounter <= 1 || vm.pendingException != null
+                || vm.context.hasPendingException() || target.getContext() != vm.context) {
             return false;
         }
         return storeNumericExpression(frame, target, (int) key.value(), slot, value);

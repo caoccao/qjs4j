@@ -221,10 +221,6 @@ public final class TypedArrayPrototype {
         return searchIndex(context, thisArg, args, Search.FIRST);
     }
 
-    static boolean isBigIntTypedArray(JSTypedArray typedArray) {
-        return typedArray instanceof JSBigInt64Array || typedArray instanceof JSBigUint64Array;
-    }
-
     public static JSValue join(JSContext context, JSValue thisArg, JSValue[] args) {
         ArrayLikeElements elements = ArrayLikeElements.typed(context, thisArg, "TypedArray.prototype.join");
         return elements == null ? context.getPendingException() : ArrayJoin.join(context, elements, args, false);

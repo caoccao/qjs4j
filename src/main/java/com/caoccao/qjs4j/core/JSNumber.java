@@ -80,13 +80,11 @@ public final class JSNumber extends JSValue {
      * Returns a JSNumber for the given double value. Uses a cache for small integer values to reduce allocation.
      */
     public static JSNumber of(double value) {
-        int intVal = (int) value;
-        if (intVal == value && intVal >= CACHE_LOW && intVal <= CACHE_HIGH) {
-            // Exclude -0.0 which must remain distinct from +0.0
-            if (intVal == 0 && Double.doubleToRawLongBits(value) != 0L) {
-                return new JSNumber(value);
-            }
-            return CACHE[intVal - CACHE_LOW];
+        // Keep this entry point within C2's default 35-byte inline limit even at a cold boxing site.
+        // The integer cache represents +0 only. A cast alone would erase the sign of -0.
+        int integer = (int) value;
+        if (integer == value && Double.doubleToRawLongBits(value) != Long.MIN_VALUE) {
+            return of(integer);
         }
         return new JSNumber(value);
     }

@@ -400,6 +400,11 @@ public sealed abstract class JSTypedArray extends JSObject
         return !buffer.isDetached() && canonicalNumericIndex < getLength();
     }
 
+    /** Whether indexed access uses BigInt values and requires ToBigInt on every store. */
+    public final boolean hasBigIntElements() {
+        return kind == JSTypedArrayKind.BIGINT64 || kind == JSTypedArrayKind.BIGUINT64;
+    }
+
     /** A validated absolute access needs a sliced view only to translate a nonzero byte offset. */
     private JSByteBuffer indexedView(long currentLength) {
         JSByteBuffer backing = buffer.getBuffer();

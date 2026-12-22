@@ -302,7 +302,7 @@ final class SortOperations {
         // The default numeric ordering is exactly Java's primitive double ordering: NaN values
         // sort last and -0 sorts before +0. Keep BigInt and user callbacks on the JSValue path,
         // where their comparison semantics cannot be represented by a primitive double array.
-        if (compareArg instanceof JSUndefined && !TypedArrayPrototype.isBigIntTypedArray(typedArray)) {
+        if (compareArg instanceof JSUndefined && !typedArray.hasBigIntElements()) {
             if (countingSort16BitIntegerArray(context, typedArray, target, length)) {
                 return target;
             }
