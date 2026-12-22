@@ -5,10 +5,21 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 public final class AndroidSmoke {
     public static void main(String[] args) {
-        checkByteArrayAccess();
-        checkDesugaredLibrary();
+        try {
+            phase("byte-array access", AndroidSmoke::checkByteArrayAccess);
+            phase("desugared Java library", AndroidSmoke::checkDesugaredLibrary);
+            runEngineSmoke();
+            System.out.println("Android ART smoke OK");
+        } catch (Throwable failure) {
+            System.err.println("Android ART smoke failed: " + failure);
+            failure.printStackTrace(System.err);
+            throw failure;
+        }
+    }
+
+    private static void runEngineSmoke() {
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
-            checkAndroid10RuntimeApis(context);
+            phase("Android 10 runtime APIs", () -> checkAndroid10RuntimeApis(context));
             StringBuilder output = new StringBuilder();
             context.setJavaGlobal("output", output);
             context.setJavaGlobal("Builder", StringBuilder.class);
@@ -445,7 +456,12 @@ public final class AndroidSmoke {
                     list.size() === 2 && list.get(0) === 'first' && list.get(1) === 'second';
                     """);
         }
-        System.out.println("Android ART smoke OK");
+    }
+
+    private static void phase(String name, Runnable check) {
+        System.out.println("BEGIN: " + name);
+        check.run();
+        System.out.println("END: " + name);
     }
 
     private static void checkAndroid10RuntimeApis(JSContext context) {
