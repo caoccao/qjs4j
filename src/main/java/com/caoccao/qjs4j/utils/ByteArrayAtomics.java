@@ -46,7 +46,7 @@ public final class ByteArrayAtomics {
      * unrelated buffers rarely collide, few enough to be free when unused.
      */
     private static final int LOCK_COUNT = 64;
-    private static final boolean LOCK_FREE = supportsLockFree();
+    private static final boolean LOCK_FREE = !isAndroidRuntime() && supportsLockFree();
     private static final Object[] LOCKS = createLocks();
 
     private ByteArrayAtomics() {
@@ -212,6 +212,11 @@ public final class ByteArrayAtomics {
             return LockFree.getVolatileShort(array, offset);
         }
         return (short) Fallback.SHORT.get(array, offset);
+    }
+
+    private static boolean isAndroidRuntime() {
+        String vmName = System.getProperty("java.vm.name", "");
+        return vmName.contains("Dalvik") || vmName.contains("ART");
     }
 
     /**
