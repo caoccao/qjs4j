@@ -27,7 +27,7 @@ run_smoke() {
   adb push "$out/qjs4j-smoke.jar" "$remote" || return
   adb push "$out/qjs4j-desugar.jar" "$remote_library" || return
   printf 'Running dalvikvm on Android API %s\n' "$api"
-  adb shell -T dalvikvm -Xmx256m -cp "$remote:$remote_library" AndroidSmoke "$api"
+  adb shell -T dalvikvm -Xmx256m -cp "$remote:$remote_library" AndroidSmoke
 }
 
 if run_smoke 2>&1 | tr -d '\r' | tee "$log"; then

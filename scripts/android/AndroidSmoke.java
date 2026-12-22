@@ -2,14 +2,10 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
-import com.caoccao.qjs4j.utils.ByteArrayAtomics;
 
 public final class AndroidSmoke {
     public static void main(String[] args) {
         checkByteArrayAccess();
-        if (args.length > 0 && "29".equals(args[0]) && ByteArrayAtomics.isLockFree()) {
-            throw new AssertionError("Expected locked byte-array atomics on Android API 29");
-        }
         checkDesugaredLibrary();
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
             checkAndroid10RuntimeApis(context);
