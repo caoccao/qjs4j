@@ -257,7 +257,7 @@ final class IntlFormatOptions {
             return null;
         }
         JSObject intrinsicPrototype = functionRealm.getIntrinsicPrototypeByName("Intl." + intlConstructorName);
-        return Objects.requireNonNullElse(intrinsicPrototype, defaultPrototype);
+        return intrinsicPrototype == null ? defaultPrototype : intrinsicPrototype;
     }
 
     static boolean validateUnicodeType(JSContext context, String key, String value) {

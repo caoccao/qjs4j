@@ -22,7 +22,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -144,7 +143,7 @@ public final class JSByteBuffer {
 
     public JSByteBuffer get(byte[] target, int offset, int count) {
         check(position, count);
-        Objects.checkFromIndexSize(offset, count, target.length);
+        checkFromIndexSize(offset, count, target.length);
         long index = base + position;
         int remaining = count;
         while (remaining > 0) {
@@ -371,7 +370,7 @@ public final class JSByteBuffer {
     }
 
     private void write(long index, byte[] source, int offset, int count) {
-        Objects.checkFromIndexSize(offset, count, source.length);
+        checkFromIndexSize(offset, count, source.length);
         while (count > 0) {
             byte[] target = arrayAt(index);
             int destination = arrayOffsetAt(index);
@@ -414,6 +413,12 @@ public final class JSByteBuffer {
             throw new IllegalArgumentException("Invalid buffer capacity");
         }
         return new JSByteBuffer(new Store(capacity), 0, capacity);
+    }
+
+    private static void checkFromIndexSize(int offset, int count, int length) {
+        if (offset < 0 || count < 0 || offset > length - count) {
+            throw new IndexOutOfBoundsException();
+        }
     }
 
     public static JSByteBuffer wrap(byte[] bytes) {

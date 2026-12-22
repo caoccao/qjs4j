@@ -350,7 +350,7 @@ final class CompilerContext {
      *             updated or tested with {@code in}
      */
     JSSymbol privateSymbol(PrivateIdentifier identifier) {
-        JSSymbol symbol = Objects.requireNonNullElse(privateSymbols, Map.<String, JSSymbol>of())
+        JSSymbol symbol = (privateSymbols == null ? Map.<String, JSSymbol>of() : privateSymbols)
                 .get(identifier.getName());
         if (symbol == null) {
             throw new JSSyntaxErrorException(

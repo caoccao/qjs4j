@@ -197,11 +197,11 @@ public final class JSConsole {
     }
 
     public void setErr(PrintStream err) {
-        this.err = Objects.requireNonNullElse(err, System.err);
+        this.err = err == null ? System.err : err;
     }
 
     public void setOut(PrintStream out) {
-        this.out = Objects.requireNonNullElse(out, System.out);
+        this.out = out == null ? System.out : out;
     }
 
     /**
