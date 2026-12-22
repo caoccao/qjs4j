@@ -214,11 +214,11 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue includes(JSContext context, JSValue thisArg, JSValue[] args) {
-        return searchIndex(context, thisArg, args, Search.INCLUDES);
+        return search(context, thisArg, args, ElementSearch.INCLUDES);
     }
 
     public static JSValue indexOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        return searchIndex(context, thisArg, args, Search.FIRST);
+        return search(context, thisArg, args, ElementSearch.INDEX_OF);
     }
 
     public static JSValue join(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -231,7 +231,7 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue lastIndexOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        return searchIndex(context, thisArg, args, Search.LAST);
+        return search(context, thisArg, args, ElementSearch.LAST_INDEX_OF);
     }
 
     public static JSValue map(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -284,11 +284,9 @@ public final class TypedArrayPrototype {
         return TypedArrayCopy.reverse(context, thisArg, args);
     }
 
-    private static JSValue searchIndex(JSContext context, JSValue thisArg, JSValue[] args, Search search) {
-        ArrayLikeElements elements = ArrayLikeElements.typed(context, thisArg, search.method);
-        return elements == null
-                ? context.getPendingException()
-                : elements.search(args, search == Search.LAST, search == Search.INCLUDES);
+    private static JSValue search(JSContext context, JSValue thisArg, JSValue[] args, ElementSearch search) {
+        ArrayLikeElements elements = ArrayLikeElements.typed(context, thisArg, search.typedArrayMethodName);
+        return elements == null ? context.getPendingException() : elements.search(args, search);
     }
 
     public static JSValue set(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -480,15 +478,5 @@ public final class TypedArrayPrototype {
 
     public static JSValue withMethod(JSContext context, JSValue thisArg, JSValue[] args) {
         return TypedArrayCopy.withMethod(context, thisArg, args);
-    }
-
-    private enum Search {
-        FIRST("TypedArray.prototype.indexOf"),
-        INCLUDES("TypedArray.prototype.includes"),
-        LAST("TypedArray.prototype.lastIndexOf");
-        final String method;
-        Search(String method) {
-            this.method = method;
-        }
     }
 }

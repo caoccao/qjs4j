@@ -28,9 +28,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>
  * Every one of them was uncovered — the accessors existed, the state holder behind them existed, and nothing in the
  * suite had ever asked what any of them answered. The observable half is checked against V8, because these are
- * web-reality semantics rather than anything the specification pins down, and V8 is the reality. The rest of the class
- * is defensive arithmetic that a match cannot reach — a capture list shorter than nine, offsets the engine did not
- * supply — and those go through the holder directly.
+ * web-reality semantics rather than anything the specification pins down, and V8 is the reality. What a script cannot
+ * reach, such as a capture index outside one to nine, goes through the holder directly.
  */
 public class RegExpLegacyStaticsTest extends BaseJavetTest {
     @Test
@@ -62,50 +61,12 @@ public class RegExpLegacyStaticsTest extends BaseJavetTest {
         // The accessor is reached from property lookup on the constructor, where the index has
         // already been parsed out of a name — so it answers rather than throws.
         RegExpLegacyStatics statics = new RegExpLegacyStatics();
-        statics.update("abc", new String[]{"abc", "a"}, null, 0);
+        statics.update("abc", new int[]{0, 3, 0, 1});
         assertThat(statics.getCapture(1)).isEqualTo("a");
         assertThat(statics.getCapture(0)).isEmpty();
         assertThat(statics.getCapture(-1)).isEmpty();
         assertThat(statics.getCapture(10)).isEmpty();
         assertThat(statics.getCapture(Integer.MAX_VALUE)).isEmpty();
-    }
-
-    @Test
-    public void testAnUpdateWithNothingToRecordLeavesEverythingEmpty() {
-        // The matcher always supplies a match; a caller that supplies neither text nor offsets is
-        // the guard against it one day not doing so.
-        RegExpLegacyStatics statics = new RegExpLegacyStatics();
-        statics.update("abc", new String[]{"abc", "a"}, new int[][]{{0, 3}}, 0);
-        statics.update(null, null, null, 0);
-        assertThat(statics.getInput()).isEmpty();
-        assertThat(statics.getLastMatch()).isEmpty();
-        assertThat(statics.getLastParen()).isEmpty();
-        assertThat(statics.getLeftContext()).isEmpty();
-        assertThat(statics.getRightContext()).isEmpty();
-        assertThat(statics.getCapture(1)).isEmpty();
-    }
-
-    @Test
-    public void testAnUpdateWithoutOffsetsFindsTheMatchInTheSubject() {
-        // Offsets are how the contexts are decided. Without them the match text is searched for,
-        // starting where the caller says the search began — which is what keeps `leftContext` from
-        // pointing at an earlier occurrence of the same text.
-        RegExpLegacyStatics statics = new RegExpLegacyStatics();
-        statics.update("abcabc", new String[]{"bc"}, null, 3);
-        assertThat(statics.getLastMatch()).isEqualTo("bc");
-        assertThat(statics.getLeftContext()).isEqualTo("abca");
-        assertThat(statics.getRightContext()).isEmpty();
-
-        // A start index past the last occurrence falls back to the first one rather than losing it.
-        statics.update("abcabc", new String[]{"bc"}, null, 99);
-        assertThat(statics.getLeftContext()).isEqualTo("a");
-        assertThat(statics.getRightContext()).isEqualTo("abc");
-
-        // Match text that is not in the subject at all leaves the contexts at the start.
-        statics.update("abc", new String[]{"zz"}, null, 0);
-        assertThat(statics.getLastMatch()).isEqualTo("zz");
-        assertThat(statics.getLeftContext()).isEmpty();
-        assertThat(statics.getRightContext()).isEqualTo("abc");
     }
 
     @Test
@@ -141,37 +102,20 @@ public class RegExpLegacyStaticsTest extends BaseJavetTest {
                 RegExp.lastParen""");
 
         RegExpLegacyStatics statics = new RegExpLegacyStatics();
-        statics.update("ab", new String[]{"ab", "a", "b", null}, new int[][]{{0, 2}}, 0);
+        statics.update("ab", new int[]{0, 2, 0, 1, 1, 2, -1, -1});
         assertThat(statics.getLastParen()).isEmpty();
-        statics.update("ab", new String[]{"ab", "a", "b"}, new int[][]{{0, 2}}, 0);
+        statics.update("ab", new int[]{0, 2, 0, 1, 1, 2});
         assertThat(statics.getLastParen()).isEqualTo("b");
         // No groups at all leaves it empty.
-        statics.update("ab", new String[]{"ab"}, new int[][]{{0, 2}}, 0);
+        statics.update("ab", new int[]{0, 2});
         assertThat(statics.getLastParen()).isEmpty();
-    }
-
-    @Test
-    public void testOffsetsOutsideTheSubjectAreClampedToIt() {
-        // The offsets come from the matcher, and a subject the caller then reported differently
-        // would otherwise index outside it.
-        RegExpLegacyStatics statics = new RegExpLegacyStatics();
-        statics.update("abc", new String[]{""}, new int[][]{{-5, 99}}, 0);
-        assertThat(statics.getLastMatch()).as("empty match text is taken from the offsets").isEqualTo("abc");
-        assertThat(statics.getLeftContext()).isEmpty();
-        assertThat(statics.getRightContext()).isEmpty();
-
-        // An end before the start collapses to an empty match at the start.
-        statics.update("abc", new String[]{""}, new int[][]{{2, 1}}, 0);
-        assertThat(statics.getLastMatch()).isEmpty();
-        assertThat(statics.getLeftContext()).isEqualTo("ab");
-        assertThat(statics.getRightContext()).isEqualTo("c");
     }
 
     @Test
     public void testReleaseDropsTheSubjectAndEveryCapture() {
         // The subject can be arbitrarily large and a closed context must own nothing.
         RegExpLegacyStatics statics = new RegExpLegacyStatics();
-        statics.update("abc", new String[]{"abc", "a"}, new int[][]{{0, 3}}, 0);
+        statics.update("abc", new int[]{0, 3, 0, 1});
         statics.release();
         assertThat(statics.getInput()).isNull();
         assertThat(statics.getLastMatch()).isNull();
@@ -197,10 +141,10 @@ public class RegExpLegacyStaticsTest extends BaseJavetTest {
                 [parts.join(','), RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext].join('|')""");
 
         RegExpLegacyStatics statics = new RegExpLegacyStatics();
-        statics.update("abc", new String[]{"b"}, new int[][]{{1, 2}}, 0);
+        statics.update("abc", new int[]{1, 2});
         assertThat(statics.getLeftContext()).isEqualTo("a");
         assertThat(statics.getRightContext()).isEqualTo("c");
-        statics.update("wxyz", new String[]{"x"}, new int[][]{{1, 2}}, 0);
+        statics.update("wxyz", new int[]{1, 2});
         assertThat(statics.getRightContext()).isEqualTo("yz");
         assertThat(statics.getLeftContext()).isEqualTo("w");
         assertThat(statics.getLeftContext()).isSameAs(statics.getLeftContext());

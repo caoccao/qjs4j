@@ -287,6 +287,21 @@ public final class VirtualMachine {
     }
 
     /**
+     * Account for a loop that handled many elements at once, so that an interrupt or an expired deadline is noticed as
+     * promptly as if each element had been a step of its own.
+     *
+     * @param steps
+     *            the elements handled since the last call
+     */
+    public void chargeExecutionInterrupt(int steps) {
+        interruptCounter -= steps;
+        if (interruptCounter <= 0) {
+            interruptCounter = INTERRUPT_CHECK_INTERVAL;
+            checkExecutionInterrupt();
+        }
+    }
+
+    /**
      * Check whether the host wants this evaluation to stop.
      * <p>
      * Both the deadline and {@link JSRuntime#shouldInterrupt()} raise a {@link JSTerminationException} so a script

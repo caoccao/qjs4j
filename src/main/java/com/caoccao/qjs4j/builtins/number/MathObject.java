@@ -640,7 +640,7 @@ public final class MathObject {
      * a Number argument these callbacks cannot run script or observe the receiver. Other inputs still go through
      * ToNumber in the native call frame.
      */
-    public enum Unary implements JSNativeCallback.UnaryNumber {
+    public enum Unary implements JSNativeCallback.UnaryNumber, JSNativeCallback.Pure {
         ABS,
         ACOS,
         ASIN,
@@ -694,6 +694,21 @@ public final class MathObject {
         @Override
         public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
             return apply(numberArgument(context, args));
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
+            return arity == 1 ? apply(first) : null;
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return arity == 1 && first instanceof JSNumber number ? apply(number.value()) : null;
+        }
+
+        @Override
+        public JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return JSNativeCallback.UnaryNumber.super.tryCall(context, receiver, arity, first, second);
         }
     }
 }

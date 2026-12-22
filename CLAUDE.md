@@ -151,6 +151,7 @@ for the Java API migration from contiguous `ByteBuffer` storage.
 | `RealmIntrinsics` | cached/hidden prototypes, iterator prototypes, `%ThrowTypeError%`, `getPrototypeFromConstructor`, `getFunctionRealm` |
 | `GlobalLexicalScope` | global `let`/`const` bindings and the declaration tables (QuickJS `global_var_obj`) |
 | `EvalOverlayManager` | temporary caller-binding overlays for direct eval; module imports use JSModuleEnvironment |
+| `RegExpCompilationCache` | the compiled patterns that `RegExp` objects with the same source and flags share |
 | `RegExpLegacyStatics` | `RegExp.input` / `.lastMatch` / `.$1`–`.$9` |
 | `EvalRunner` | the eval pipeline (QuickJS `JS_EvalInternal`); `EvalActivation` runs it phase by phase |
 | `ModuleSourceTransformer` | the textual module rewrite, all `MODULE_*` patterns, identifier/string decoding |

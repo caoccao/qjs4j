@@ -24,11 +24,13 @@ import com.caoccao.qjs4j.core.JSRuntimeOptions;
  */
 public final class RegExpEngine {
     /**
-     * Backtracking steps and start positions between two interrupt polls.
+     * Characters scanned, backtracking steps and start positions between two interrupt polls.
      */
     static final int INTERRUPT_POLL_INTERVAL = 4096;
     private final long backtrackLimit;
     private final RegExpBytecode bytecode;
+    /** The decoded bytecode, or null until the first match. */
+    private RegExpProgram program;
 
     public RegExpEngine(RegExpBytecode bytecode) {
         this(bytecode, JSRuntimeOptions.DEFAULT_REGEXP_BACKTRACK_LIMIT);
@@ -61,33 +63,64 @@ public final class RegExpEngine {
     }
 
     /**
-     * Execute the regex, polling the host for an interrupt or a deadline as the match runs.
-     * <p>
-     * The matcher never polled, so an embedder that raised or removed the backtracking limit could not stop a match:
-     * {@code JSRuntime.requestInterrupt()} and the execution deadline were ignored until it returned.
+     * Execute the regex as {@link #match} does and copy the matched strings.
      *
      * @param input
      *            The string to match against
      * @param startIndex
      *            The index to start matching from
      * @param interruptProbe
-     *            called every {@value #INTERRUPT_POLL_INTERVAL} backtracking steps and start positions; it throws to
-     *            stop the match, or null not to poll
+     *            see {@link #match}
      * @return The match result, or null if no match
      */
     public MatchResult exec(String input, int startIndex, Runnable interruptProbe) {
+        int[] offsets = match(input, startIndex, interruptProbe);
+        if (offsets == null) {
+            return null;
+        }
+        String[] captures = new String[offsets.length / 2];
+        int[][] indices = new int[captures.length][];
+        for (int i = 0; i < captures.length; i++) {
+            int start = offsets[i * 2];
+            int end = offsets[i * 2 + 1];
+            indices[i] = new int[]{start, end};
+            captures[i] = start < 0 ? null : input.substring(start, end);
+        }
+        boolean unicode = bytecode.isUnicode() || bytecode.hasUnicodeSets();
+        return new MatchResult(true, unicode ? input.codePointCount(0, offsets[0]) : offsets[0],
+                unicode ? input.codePointCount(0, offsets[1]) : offsets[1], captures, indices);
+    }
+
+    /**
+     * Find the first match without copying any part of the input.
+     *
+     * @param input
+     *            The string to match against
+     * @param startIndex
+     *            The index to start matching from
+     * @param interruptProbe
+     *            called after about every {@value #INTERRUPT_POLL_INTERVAL} characters and backtracking steps; it
+     *            throws to stop the match, or null not to poll
+     * @return the start and the end of the match and then of each capture group, as UTF-16 offsets, with -1 twice for a
+     *         group that took no part; null if there is no match
+     */
+    public int[] match(String input, int startIndex, Runnable interruptProbe) {
         if (input == null || startIndex < 0 || startIndex > input.length()) {
             return null;
         }
-
-        return RegExpMatcher.find(bytecode, input, startIndex, backtrackLimit, interruptProbe);
+        RegExpProgram decoded = program;
+        if (decoded == null) {
+            decoded = RegExpProgramDecoder.decode(bytecode);
+            program = decoded;
+        }
+        return RegExpMatcher.find(decoded, input, startIndex, backtrackLimit, interruptProbe);
     }
 
     /**
      * Test if the regex matches the input.
      */
     public boolean test(String input) {
-        return exec(input, 0) != null;
+        return match(input, 0, null) != null;
     }
 
     /**

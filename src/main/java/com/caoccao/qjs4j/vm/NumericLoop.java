@@ -126,7 +126,7 @@ abstract sealed class NumericLoop {
     abstract int executeBatch(StackFrame frame, int sp);
 
     /** A negative operand names a capture. Resolve it in this closure, never in the shared template. */
-    private static JSValue receiver(StackFrame frame, int source) {
+    static JSValue receiver(StackFrame frame, int source) {
         if (source >= 0) {
             return frame.locals[source];
         }

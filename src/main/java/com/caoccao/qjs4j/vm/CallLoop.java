@@ -26,24 +26,38 @@ import java.util.ArrayList;
  * Counted calls with arbitrary targets and results. Decode operand locations once, but read their values on every
  * iteration. A call may run script, mutate any binding, replace the stack or throw. Keep operands on the real stack and
  * publish the exact call position, so a failed guard resumes at the first unexecuted instruction.
+ * <p>
+ * A body without effects runs on registers first. Its {@link ValueLoop} is reached from here rather than from the
+ * interpreter. C2 inlines the interpreter's own loop helpers into the dispatch loop, where a larger helper uses up the
+ * budget that the opcodes after it need.
  */
 final class CallLoop {
     private final Step[] body;
     private final NumericLoopDecoder.Header loop;
     private final int space;
     private final int stepPc;
+    /** The register plan of a body without effects, or null. */
+    final ValueLoop values;
 
-    private CallLoop(NumericLoopDecoder.Header loop, Step[] body, int space, int stepPc) {
+    private CallLoop(NumericLoopDecoder.Header loop, Step[] body, int space, int stepPc, ValueLoop values) {
         this.loop = loop;
         this.body = body;
         this.space = space;
         this.stepPc = stepPc;
+        this.values = values;
     }
 
     /** Execute through the next back-edge poll, or leave the frame at the exact instruction where dispatch resumes. */
     int execute(StackFrame frame, int base) {
         int remaining = Interpreter.BACKWARD_JUMPS_PER_POLL;
-        if (frame.stack().length - base < space) {
+        if (values != null) {
+            remaining -= values.execute(frame, base);
+            if (remaining == 0) {
+                return 0;
+            }
+        }
+        // The rest of the interval starts at the loop header, where a register plan leaves an unfinished iteration.
+        if (body == null || frame.stack().length - base < space) {
             return resume(frame, loop.body() - NumericLoopDecoder.HEADER_SIZE, base, remaining);
         }
         JSValue[] locals = frame.locals;
@@ -179,6 +193,14 @@ final class CallLoop {
             return null;
         }
         int end = jump - OpcodeCodes.SIZE_U8;
+        ValueLoop values = ValueLoopDecoder.decode(code, loop, end, caches);
+        CallLoop calls = decodeCalls(code, loop, end, caches, values);
+        return calls != null || values == null ? calls : new CallLoop(loop, null, 0, end, values);
+    }
+
+    /** Decode a body for the operand stack. Return null when an instruction needs ordinary dispatch. */
+    private static CallLoop decodeCalls(Bytecode code, NumericLoopDecoder.Header loop, int end, FunctionCaches caches,
+            ValueLoop values) {
         int depth = 0;
         int space = 2;
         boolean called = false;
@@ -298,7 +320,7 @@ final class CallLoop {
             space = Math.max(space, depth);
             body.add(new Step(start, top, op, index, literal, global, field));
         }
-        return called && depth == 0 ? new CallLoop(loop, body.toArray(Step[]::new), space, end) : null;
+        return called && depth == 0 ? new CallLoop(loop, body.toArray(Step[]::new), space, end, values) : null;
     }
 
     private static int resume(StackFrame frame, int pc, int sp, int remaining) {

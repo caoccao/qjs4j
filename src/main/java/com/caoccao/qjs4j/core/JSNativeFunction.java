@@ -108,6 +108,11 @@ public final class JSNativeFunction extends JSFunction {
         return name;
     }
 
+    /** The callback, when a caller can repeat a call it has already made. Check the live function on each entry. */
+    public JSNativeCallback.Pure getPureCallback(JSContext context) {
+        return getDirectCallback(context) instanceof JSNativeCallback.Pure pure ? pure : null;
+    }
+
     @Override
     protected boolean hasOrdinaryNamedProperties() {
         return true;

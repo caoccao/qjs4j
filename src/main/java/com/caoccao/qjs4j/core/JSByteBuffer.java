@@ -318,6 +318,19 @@ public final class JSByteBuffer {
         return this;
     }
 
+    /**
+     * The array to read the byte at an index from, at {@link #arrayOffsetAt(long)}. The bytes that follow it up to the
+     * next multiple of {@link #PAGE_SIZE} are in the same array.
+     *
+     * @param index
+     *            the index
+     * @return the array, or null for a page that has never been written, whose bytes are all zero
+     */
+    byte[] readableArrayAt(long index) {
+        check(index, 1);
+        return store.bytes != null ? store.bytes : store.pages.get((base + index) / PAGE_SIZE);
+    }
+
     private long readBits(long index, int size) {
         check(index, size);
         long absolute = base + index;

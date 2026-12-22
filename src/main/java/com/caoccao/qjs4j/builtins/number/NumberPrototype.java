@@ -119,7 +119,7 @@ public final class NumberPrototype {
                 return context.throwRangeError("toFixed() digits argument must be between 0 and 100");
             }
             return new JSString(DtoaConverter.convertFixed(value, fractionDigits));
-        }).orElseGet(() -> context.throwTypeError("Number.prototype.toPrecision requires that 'this' be a Number"));
+        }).orElseGet(() -> context.throwTypeError("Number.prototype.toFixed requires that 'this' be a Number"));
     }
 
     /**
