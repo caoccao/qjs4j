@@ -19,6 +19,9 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
+import java.math.BigInteger;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,6 +29,56 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class ValueLoopTest extends BaseJavetTest {
     private static final int INTERVAL = Interpreter.BACKWARD_JUMPS_PER_POLL;
+
+    @Test
+    public void testBigIntsOfTheHost() {
+        // The host's own equals and signum can run script. The interpreter must call each of them once per iteration.
+        AtomicInteger calls = new AtomicInteger();
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((p, q, n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (p === q) s = (s + 1) | 0;
+                    const both = p !== q;
+                    s += p ? 1 : 0;
+                    if (both) s = -1;
+                  }
+                  return s;
+                })
+                """);
+        loop.call(context, JSUndefined.INSTANCE, JSNumber.of(1), JSNumber.of(1), JSNumber.of(20000));
+        assertThat(plan(loop)).isNotNull();
+        class HostInteger extends BigInteger {
+            HostInteger() {
+                super("7");
+            }
+
+            @Override
+            public boolean equals(Object other) {
+                calls.incrementAndGet();
+                return super.equals(other);
+            }
+
+            @Override
+            public int hashCode() {
+                return super.hashCode();
+            }
+
+            @Override
+            public int signum() {
+                calls.incrementAndGet();
+                return super.signum();
+            }
+        }
+        JSValue p = new JSBigInt(new HostInteger());
+        JSValue q = new JSBigInt(new HostInteger());
+        // Too few iterations for a plan.
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, p, q, JSNumber.of(16)), 32);
+        int each = calls.getAndSet(0) / 16;
+        assertThat(each).isPositive();
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, p, q, JSNumber.of(20000)), 40000);
+        assertThat(calls.get()).isEqualTo(each * 20000);
+    }
 
     @Test
     public void testBlockBindings() {
@@ -88,6 +141,34 @@ public class ValueLoopTest extends BaseJavetTest {
                   return s;
                 }
                 [run(1000), run(3000)].join()
+                """);
+    }
+
+    @Test
+    public void testBooleansInArithmetic() {
+        assertStringWithJavet("""
+                function run(n) {
+                  let hits = 0, both = 0, last;
+                  for (let i = 0; i < n; i++) {
+                    const k = i % 5;
+                    hits += (k < 2);
+                    both = both + (k === 1) + !k;
+                    last = k > 3;
+                  }
+                  return [hits, both, last].join();
+                }
+                [run(3), run(5001)].join()
+                """, """
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const odd = (i & 1) === 1;
+                    s += odd;
+                    s -= odd === true ? 3 : 0;
+                  }
+                  return s;
+                }
+                String([run(3), run(4096)])
                 """);
     }
 
@@ -208,6 +289,86 @@ public class ValueLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testConditions() {
+        assertStringWithJavet("""
+                function run(n) {
+                  let odd = 0, even = 0, rest = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (i % 3 === 0) {
+                      if (i & 1) odd++; else even += 2;
+                    } else if (i & 4) rest = (rest + i) | 0;
+                  }
+                  return [odd, even, rest].join();
+                }
+                [run(1), run(256), run(5001)].join()
+                """,
+                """
+                        function run(n, values) {
+                          let hits = 0, max = -1, last = null;
+                          for (let i = 0; i < n; i++) {
+                            const v = values[i & 7];
+                            if (v > 2 && v < 7 || v === 9) hits++;
+                            if (v > max) { max = v; last = i; }
+                            if (!(v >= 3)) hits += 0.5;
+                          }
+                          return [hits, max, last].join();
+                        }
+                        [run(3, [5, 1, 9, 3, 4, 7, 2, 8]), run(4099, [5, 1, 9, 3, 4, 7, 2, 8]), run(4099, [NaN, 1, NaN, 3, 4, 7, 2, 8])].join()
+                        """,
+                """
+                        function run(n, values) {
+                          let s = 0, first = 'none', text = '';
+                          for (let i = 0; i < n; i++) {
+                            const v = values[i & 7];
+                            s += (v ?? 10) === 10 ? 1 : 2;
+                            first = v || first;
+                            text = v && text;
+                            const both = v !== 'a' && i > 5;
+                            if (both) s += 3;
+                          }
+                          return [s, first, text, typeof text].join();
+                        }
+                        [run(5, [1, 'a', null, undefined, 0, '', true, NaN]), run(4097, [1, 'a', null, undefined, 0, '', true, NaN])].join()
+                        """,
+                """
+                        function run(n) {
+                          let s = 0;
+                          for (let i = 0; i < n; i++) {
+                            if (i % 5 === 0) continue;
+                            const k = i & 1 ? i : -i;
+                            if (i === 3000) break;
+                            s = (s + k) | 0;
+                          }
+                          return s;
+                        }
+                        [run(4), run(3000), run(6000)].join()
+                        """, """
+                        function run(n, points) {
+                          let s = 0, missing = 0;
+                          for (let i = 0; i < n; i++) {
+                            const next = points[i & 3].next?.x;
+                            if (next == null) missing++; else s += next;
+                            if (typeof points[i & 3].x === 'number') s += points[i & 3].x;
+                          }
+                          return [s, missing].join();
+                        }
+                        const points = [{x: 1, next: {x: 2}}, {x: 'a', next: null}, {x: 3}, {x: null, next: {x: 0.5}}];
+                        [run(6, points), run(4098, points)].join()
+                        """, """
+                        function run(n) {
+                          let a = 1, b = 2, c = 3, turns = 0;
+                          for (let i = 0; i < n; i++) {
+                            if (i % 3 === 0) { const t = a; a = b; b = t; }
+                            else if (i % 3 === 1) { const t = a; a = b; b = c; c = t; turns++; }
+                            else a = b;
+                          }
+                          return [a, b, c, turns].join();
+                        }
+                        [run(2), run(4), run(3001)].join()
+                        """);
+    }
+
+    @Test
     public void testConversionsStayInTheInterpreter() {
         assertStringWithJavet("""
                 function run(n, x) {
@@ -269,6 +430,59 @@ public class ValueLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDeclarationsInBranches() {
+        assertStringWithJavet("""
+                function run(n) {
+                  let s = 0, last;
+                  for (let i = 0; i < n; i++) {
+                    let x;
+                    if (i & 1) { const y = i * 2; x = y; } else { let y = 'z'; x = y; y = 0; s += y; }
+                    if (x === 'z') s++; else s += x;
+                    last = x;
+                  }
+                  return [s, last].join();
+                }
+                [run(2), run(4097)].join()
+                """, """
+                function run(n) {
+                  const kept = [];
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const k = i * 2;
+                    if (i % 1000 === 999) { const own = s; kept.push(() => [k, own, s].join('/')); }
+                    s = (s + k) | 0;
+                  }
+                  return kept.map((f) => f()).join();
+                }
+                run(4096)
+                """, """
+                function run(n) {
+                  let s = 0;
+                  try {
+                    for (let i = 0; i < n; i++) {
+                      if (i > 3000) s += late;
+                      let late = i;
+                      s += late;
+                    }
+                  } catch (e) { return [e.name, s].join(); }
+                  return s;
+                }
+                [run(3000), run(4096)].join()
+                """, """
+                function run(n) {
+                  let last, best = null, s = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (i % 100 === 50) last = i * 2;
+                    if (i % 700 === 600) best = null; else if (i % 700 === 300) best = i;
+                    if (best !== null) s = s + best;
+                  }
+                  return [last, best, s].join();
+                }
+                [run(40), run(600), run(601), run(5000)].join()
+                """);
+    }
+
+    @Test
     public void testDecodedPlans() {
         // Without this a body that the decoder rejects would still pass every other test here.
         String[] covered = {"""
@@ -306,7 +520,47 @@ public class ValueLoopTest extends BaseJavetTest {
                   }
                   return current + previous + steps;
                 })
-                """};
+                """, """
+                (function (n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) { const k = i & 7; if (k === 3) s++; else s = s ^ k; }
+                  return s;
+                })
+                """, """
+                (function (n) {
+                  let a = 1, b = 2, s = 0;
+                  for (let i = 0; i < n; i++) { const t = a; a = b; b = t; s = s + a; }
+                  return s;
+                })
+                """, """
+                (function (n) {
+                  let s = 0, t = 0;
+                  for (let i = 0; i < n; i++) { try { s = (s + i) | 0; } catch (e) { s = -1; } finally { t++; } }
+                  return s + t;
+                })
+                """,
+                """
+                        (function (n) {
+                          let s = 0;
+                          for (let i = 0; i < n; i++) {
+                            switch ('abcd'[i & 3]) { case 'a': s += 1; break; case 'b': s += 2; case 'c': s += 3; break; default: s--; }
+                          }
+                          return s;
+                        })
+                        """,
+                """
+                        (function (n) {
+                          let s = 0;
+                          for (let i = 0; i < n; i++) { if (i < 0) throw new Error('never'); s += i % 3 || 5; }
+                          return s;
+                        })
+                        """, """
+                        (function (n) {
+                          let s = 0;
+                          for (let i = 0; i < n; i++) s += (i % 5 < 2);
+                          return s;
+                        })
+                        """};
         for (String source : covered) {
             JSBytecodeFunction loop = (JSBytecodeFunction) context.eval(source);
             loop.call(context, JSUndefined.INSTANCE, JSNumber.of(20000));
@@ -315,7 +569,7 @@ public class ValueLoopTest extends BaseJavetTest {
             JSNumber limit = JSNumber.of(20000);
             assertThat(plan.execute(frame(context.getVirtualMachine(), loop, limit), 0)).as(source).isEqualTo(INTERVAL);
         }
-        // The interpreter keeps an effect, a branch, a conversion of a literal and locals that trade values.
+        // The interpreter keeps an effect on every path, a closure and a conversion of a literal.
         String[] rejected = {"""
                 (function (n) {
                   const a = [];
@@ -324,9 +578,9 @@ public class ValueLoopTest extends BaseJavetTest {
                 })
                 """, """
                 (function (n) {
-                  let s = 0;
-                  for (let i = 0; i < n; i++) { const k = i & 7; if (k === 3) s++; }
-                  return s;
+                  const a = [];
+                  for (let i = 0; i < n; i++) { if (i & 1) a[0] = i; else a[1] = i; }
+                  return a.length;
                 })
                 """, """
                 (function (n) {
@@ -340,18 +594,163 @@ public class ValueLoopTest extends BaseJavetTest {
                   for (let i = 0; i < n; i++) { const k = i & 7; s = 'a' + k; }
                   return s;
                 })
-                """, """
-                (function (n) {
-                  let a = 1, b = 2, s = 0;
-                  for (let i = 0; i < n; i++) { const t = a; a = b; b = t; s = s + a; }
-                  return s;
-                })
                 """};
         for (String source : rejected) {
             JSBytecodeFunction loop = (JSBytecodeFunction) context.eval(source);
             loop.call(context, JSUndefined.INSTANCE, JSNumber.of(20000));
             assertThat(plan(loop)).as(source).isNull();
         }
+    }
+
+    @Test
+    public void testDoubtfulVariables() {
+        // Each loop has a variable that no path which runs can use as the plan expects: a string in arithmetic, a
+        // binding in its temporal dead zone and a name that does not exist.
+        String[] sources = {"""
+                (() => {
+                  let kind = 'x';
+                  const set = (value) => { kind = value; };
+                  return (n) => {
+                    let s = 0;
+                    for (let i = 0; i < n; i++) { const v = kind; if (v === 'x') s = (s + 1) | 0; else s = s + v * 2; }
+                    return s;
+                  };
+                })()
+                """, """
+                (n => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) { if (i < 0) s = late; s = (s + 1) | 0; }
+                  let late = 1;
+                  return s;
+                })
+                """, """
+                (n => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) { if (i < 0) s = missing.first + absent; s = (s + 1) | 0; }
+                  return s;
+                })
+                """};
+        for (String source : sources) {
+            JSBytecodeFunction loop = (JSBytecodeFunction) context.eval(source);
+            JSNumber limit = JSNumber.of(20000);
+            assertNumberValue(loop.call(context, JSUndefined.INSTANCE, limit), 20000);
+            StackFrame frame = frame(context.getVirtualMachine(), loop, limit);
+            int late = List.of(loop.getBytecode().getLocalVarNames()).indexOf("late");
+            if (late >= 0) {
+                frame.locals[late] = VirtualMachine.UNINITIALIZED_MARKER;
+            }
+            assertThat(plan(loop).execute(frame, 0)).as(source).isEqualTo(INTERVAL);
+        }
+        assertStringWithJavet("""
+                const log = [];
+                let shared = 'x';
+                function run(n, change) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const v = shared;
+                    if (v === 'x') s = (s + 1) | 0; else s = (s + v * 2) | 0;
+                    if (i === change) shared = shared === 'x' ? 3 : 'x';
+                  }
+                  return s;
+                }
+                log.push(run(9000, -1), run(9000, 5000), run(9000, 5000), run(9000, 8999), run(300, -1));
+                log.join()
+                """, """
+                function run(n, first) {
+                  let s = 0;
+                  try {
+                    for (let i = 0; i < n; i++) { if (i > first) s = s + late; s++; }
+                  } catch (e) { return [e.name, s].join(); }
+                  let late = 1;
+                  return s;
+                }
+                [run(9000, 9000), run(9000, 7000), run(9000, -1)].join()
+                """);
+    }
+
+    @Test
+    public void testExitReturnsAfterOneIteration() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((out, n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    s = (s + i) | 0;
+                    if (i % 100 === 99) out[0] = i;
+                  }
+                  return s;
+                })
+                """);
+        JSArray out = (JSArray) context.eval("[-1]");
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, out, JSNumber.of(20000)), 199990000);
+        assertNumberValue(out.get(0), 19999);
+        CallLoop calls = callLoop(loop);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        try {
+            StackFrame frame = frame(vm, loop, out, JSNumber.of(20000));
+            vm.interruptCounter = 30000;
+            // The store waits for the interpreter, which owes a poll as soon as it completes the iteration.
+            assertThat(calls.execute(frame, 0)).isOne();
+            assertNumberValue(frame.locals[3], 99);
+            assertNumberValue(frame.locals[2], 98 * 99 / 2);
+            assertNumberValue(out.get(0), 19999);
+            // One remainder for each iteration, and the poll will charge 156 jumps that nobody made.
+            assertThat(calls.values.handlerCost).isOne();
+            assertThat(vm.interruptCounter).isEqualTo(30000 - 99 + INTERVAL - 100);
+            // A plan that stops too soon to pay for itself leaves the rest of the interval alone.
+            frame.locals[3] = JSNumber.of(90);
+            vm.interruptCounter = 30000;
+            assertThat(calls.execute(frame, 0)).isEqualTo(INTERVAL - 9);
+            assertThat(vm.interruptCounter).isEqualTo(30000 - 9);
+            frame.locals[3] = JSNumber.of(0);
+            assertThat(calls.execute(frame, 0)).isEqualTo(INTERVAL);
+            assertNumberValue(frame.locals[3], 0);
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testExitsRunOnce() {
+        assertStringWithJavet("""
+                function run(n, out) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    s = (s + i) | 0;
+                    if (i % 40 === 39) out.push(s);
+                  }
+                  return s;
+                }
+                const out = [];
+                [run(5000, out), out.length, out[0], out[124]].join()
+                """, """
+                function run(n, limit) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (i > limit) missingName(i);
+                    s = (s + i) | 0;
+                  }
+                  return s;
+                }
+                const log = [run(5000, 5000)];
+                try { run(5000, 4000); } catch (e) { log.push(e.name); }
+                let calls = 0;
+                globalThis.missingName = (i) => { calls += i; };
+                log.push(run(5000, 4000), calls);
+                delete globalThis.missingName;
+                log.join()
+                """, """
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (i % 1500 === 1499) for (let k = 0; k < 300; k++) s = (s + k) | 0;
+                    if (i % 2000 === 1999) n -= 10;
+                    s ^= i;
+                  }
+                  return [s, n].join();
+                }
+                [run(1000), run(5000)].join()
+                """);
     }
 
     @Test
@@ -376,6 +775,56 @@ public class ValueLoopTest extends BaseJavetTest {
         assertNumberValue(own.get("calls"), 0);
         assertNumberValue(loop.call(context, JSUndefined.INSTANCE, items, JSNumber.of(20000)), 30000);
         assertNumberValue(own.get("calls"), 5000);
+    }
+
+    @Test
+    public void testFinallyBlocks() {
+        assertStringWithJavet("""
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    try { if (i % 7 === 3) continue; s = (s + i) | 0; } finally { s = (s + 2) | 0; }
+                  }
+                  return s;
+                }
+                [run(4), run(5000)].join()
+                """, """
+                function run(n, stop) {
+                  let s = 0, t = 0;
+                  for (let i = 0; i < n; i++) {
+                    try {
+                      try { if (i === stop) return ['returned', s, t].join(); if (i & 1) continue; s ^= i; }
+                      finally { if (i % 3) t++; else t += 2; }
+                    } catch (e) { s = 0; } finally { s = (s + 1) | 0; if (i === stop + 5) s = -1; }
+                  }
+                  return [s, t].join();
+                }
+                [run(5000, 6000), run(5000, 4000), run(5000, -3)].join()
+                """, """
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    try { s = (s + i) | 0; if (i === 3000) throw 'lost'; }
+                    finally { if (i % 50 === 7 || i === 3000) continue; if (i === 4000) break; s ^= 1; }
+                    s = (s + 3) | 0;
+                  }
+                  return s;
+                }
+                [run(60), run(5000)].join()
+                """);
+        // The normal path and the early exit each run the finally block with a state of their own.
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                (n => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    try { if (i % 7 === 3) continue; s = (s + 1) | 0; } finally { s = (s + 2) | 0; }
+                  }
+                  return s;
+                })
+                """);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSNumber.of(21000)), 60000);
+        StackFrame frame = frame(context.getVirtualMachine(), loop, JSNumber.of(20000));
+        assertThat(plan(loop).execute(frame, 0)).isEqualTo(INTERVAL);
     }
 
     @Test
@@ -594,6 +1043,193 @@ public class ValueLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testLocalsOfOtherTypes() {
+        assertStringWithJavet("""
+                function run(n) {
+                  let s = 0, t = '', x;
+                  for (let i = 0; i < n; i++) {
+                    if (i & 1) s += i;
+                    if (i % 1000 === 999) t += i;
+                    if (i % 1000 === 500) x = x + 1;
+                  }
+                  return [s, t, x].join();
+                }
+                [run(900), run(5000), run(5000)].join()
+                """, """
+                function run(n, start) {
+                  let t = start, s = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (i % 100 === 50) t = t + 1;
+                    s = s ^ i;
+                  }
+                  return [typeof t, String(t).length, s].join();
+                }
+                [run(5000, 1), run(5000, 'a'), run(5000, 0.5), run(5000, null), run(5000, 'b')].join()
+                """);
+        // A string that a rare path extends rules out a plan that expects a number there, but not the next one.
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((t, n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) { if (i > 30000) t += i; s = (s + (i & 7)) | 0; }
+                  return s;
+                })
+                """);
+        JSString text = new JSString("text");
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, text, JSNumber.of(20000)), 70000);
+        StackFrame frame = frame(context.getVirtualMachine(), loop, text, JSNumber.of(20000));
+        assertThat(plan(loop).execute(frame, 0)).isEqualTo(INTERVAL);
+        assertThat(frame.locals[0]).isSameAs(text);
+    }
+
+    @Test
+    public void testLooseEqualityWithNull() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((o, n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (o == null) s++;
+                    if (null != o) s += 10;
+                    if ((o ?? 1) === 1) s += 100;
+                  }
+                  return s / n;
+                })
+                """);
+        JSObject undetectable = context.createJSObject();
+        undetectable.setHTMLDDA(true);
+        JSNumber limit = JSNumber.of(5000);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSNull.INSTANCE, limit), 101);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSUndefined.INSTANCE, limit), 101);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSNumber.of(0), limit), 10);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, context.createJSObject(), limit), 10);
+        // Loosely equal to null, but an object to the ?? operator.
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, undetectable, limit), 1);
+        StackFrame frame = frame(context.getVirtualMachine(), loop, undetectable, limit);
+        assertThat(plan(loop).execute(frame, 0)).isEqualTo(INTERVAL);
+        assertNumberValue(frame.locals[2], INTERVAL);
+    }
+
+    @Test
+    public void testProtectedBlockAddsNoSteps() {
+        String[] sources = {"""
+                (function (n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) { const k = i & 7; s = (s + k) | 0; }
+                  return s;
+                })
+                """, """
+                (function (n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) { try { const k = i & 7; s = (s + k) | 0; } catch (e) { s = e; } }
+                  return s;
+                })
+                """, """
+                (function (n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) { const k = i & 7; try { s = (s + k) | 0; } catch { s++; } finally { } }
+                  return s;
+                })
+                """};
+        int[] dispatches = {0, 2, 6};
+        for (int i = 0; i < sources.length; i++) {
+            JSBytecodeFunction loop = (JSBytecodeFunction) context.eval(sources[i]);
+            assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSNumber.of(20000)), 70000);
+            // AND, ADD and INT32, which writes the sum itself.
+            assertThat(plan(loop).steps).as(sources[i]).hasSize(3);
+            // The budget still pays for the handlers that install and remove the marker.
+            assertThat(plan(loop).handlerCost).as(sources[i]).isEqualTo(dispatches[i]);
+        }
+    }
+
+    @Test
+    public void testProtectedBlocks() {
+        assertStringWithJavet("""
+                function run(n) {
+                  let s = 0, t = 0;
+                  for (let i = 0; i < n; i++) {
+                    try {
+                      const k = i & 7;
+                      s = (s + k) | 0;
+                      t = s ^ i;
+                    } catch (e) { s = -1; }
+                  }
+                  return [s, t].join();
+                }
+                [run(1), run(256), run(5001)].join()
+                """, """
+                function run(n, items) {
+                  let s = 0, caught = 0, last = '';
+                  for (let i = 0; i < n; i++) {
+                    try {
+                      s += items[i & 7].text.length;
+                    } catch (e) { caught++; last = e.name; }
+                  }
+                  return [s, caught, last].join();
+                }
+                const item = {text: 'abc'};
+                const log = [run(4096, [item, item, item, item, item, item, item, item])];
+                log.push(run(4096, [item, item, item, null, item, item, {}, item]));
+                log.join()
+                """, """
+                function run(n, x) {
+                  const log = [];
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    try {
+                      if (i === 1500) throw new RangeError('thrown');
+                      if (i === 1600) null.x;
+                      if (i === 1700) later;
+                      if (i === 1800) s = x + 1n;
+                      s = (s + i) | 0;
+                    } catch (e) { log.push(e.name, i, s); }
+                  }
+                  let later;
+                  return [s, ...log].join();
+                }
+                [run(1000, 1), run(4096, 1)].join()
+                """, """
+                function run(n) {
+                  let s = 0, cleaned = 0;
+                  const log = [];
+                  for (let i = 0; i < n; i++) {
+                    try {
+                      try { s = (s + i) | 0; if (i === 700) throw 'a'; if (i === 800) continue; }
+                      finally { cleaned++; if (i === 900) log.push(s); }
+                      s ^= 5;
+                    } catch (e) { log.push(e, s); } finally { cleaned += 2; }
+                  }
+                  return [s, cleaned, ...log].join();
+                }
+                [run(600), run(4096)].join()
+                """, """
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    try { s += 1; if (i === 2000) return ['returned', s].join(); } finally { s += 2; }
+                  }
+                  return s;
+                }
+                [run(1999), run(4096)].join()
+                """,
+                """
+                        function run(n, start) {
+                          let s = start, t = 0, old;
+                          for (let i = 0; i < n; i++) {
+                            try { old = s++; t += old; if (i % 50 === 49) throw t; t--; } catch (e) { t = e % 1000; } finally { t++; }
+                          }
+                          return [s, t, old].join();
+                        }
+                        [run(40, 0), run(4096, 0.5), run(300, '7')].join()
+                        """,
+                """
+                        var total = 0, failures = 0;
+                        for (let i = 0; i < 4096; i++) {
+                          try { total = total + i; if (i === 3000) throw i; } catch (e) { failures += e; }
+                        }
+                        [total, failures].join()
+                        """);
+    }
+
+    @Test
     public void testRealmAndCaptures() {
         assertStringWithJavet("""
                 function make(text) {
@@ -657,6 +1293,180 @@ public class ValueLoopTest extends BaseJavetTest {
         }
     }
 
+    @Test
+    public void testSelectionOfEarlierValues() {
+        assertStringWithJavet("""
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const a = i * 2, b = i * 3;
+                    const c = i & 1 ? a : b;
+                    s += c;
+                  }
+                  return s;
+                }
+                [run(4), run(5000)].join()
+                """, """
+                function run(n) {
+                  let s = 0, v;
+                  for (let i = 0; i < n; i++) {
+                    const a = i * 2, b = i * 3;
+                    if (i % 3) v = a; else v = b;
+                    s = (s + v) | 0;
+                  }
+                  return [s, v].join();
+                }
+                [run(4), run(5000)].join()
+                """, """
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const a = 'ab'.charAt(i & 1), b = 'cd'.charAt(i & 1), c = 'ef'.charAt(i & 1);
+                    const d = i % 3 === 0 ? a : i % 3 === 1 ? b : c;
+                    s += d.charCodeAt(0);
+                  }
+                  return s;
+                }
+                [run(6), run(4096)].join()
+                """, """
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const a = i & 3, b = i & 5, c = i & 9;
+                    s += a || b || c;
+                    s += (a && b) - (b && c);
+                  }
+                  return s;
+                }
+                [run(16), run(4096)].join()
+                """);
+    }
+
+    @Test
+    public void testSwitches() {
+        assertStringWithJavet("""
+                function run(n, words) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    switch (words[i & 7]) {
+                      case 'get': s += 1; break;
+                      case 'post': s += 20; break;
+                      case 'put': s += 300;
+                      case 'head': s += 4000; break;
+                      default: s += 50000;
+                    }
+                  }
+                  return s;
+                }
+                const words = ['get', 'post', 'put', 'delete', 'head', 'x', 'p' + 'ut', 5];
+                [run(7, words), run(4096, words)].join()
+                """, """
+                function run(n) {
+                  let s = 0, t = '';
+                  for (let i = 0; i < n; i++) {
+                    switch (i % 6) {
+                      case 0: { const k = i * 2; s += k; break; }
+                      default: s -= 1;
+                      case 4: s ^= 3; break;
+                      case 1: continue;
+                      case 2: { const k = 'b'; t = k; }
+                    }
+                    s = (s + 7) | 0;
+                  }
+                  return [s, t].join();
+                }
+                [run(5), run(4096)].join()
+                """);
+    }
+
+    @Test
+    public void testValuesOfUnusedPaths() {
+        assertStringWithJavet("""
+                function run(n, limit) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (i > limit) s += notDefinedYet;
+                    s = (s + (i & 7)) | 0;
+                  }
+                  return s;
+                }
+                const log = [run(5000, 5000)];
+                try { run(5000, 4000); } catch (e) { log.push(e.name); }
+                globalThis.notDefinedYet = 2;
+                log.push(run(5000, 4000));
+                globalThis.notDefinedYet = 'x';
+                log.push(run(5000, 4990));
+                delete globalThis.notDefinedYet;
+                log.join()
+                """, """
+                const log = [];
+                function run(n, limit) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (i > limit) s += later;
+                    s++;
+                  }
+                  return s;
+                }
+                log.push(run(4096, 5000));
+                try { run(4096, 3000); } catch (e) { log.push(e.name); }
+                const later = 3;
+                log.push(run(4096, 3000));
+                log.join()
+                """);
+        // A missing name stops the path that reads it, and no other.
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                (n => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    if (i > 30000) s += notDefinedAtAll;
+                    s = (s + (i & 7)) | 0;
+                  }
+                  return s;
+                })
+                """);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSNumber.of(20000)), 70000);
+        StackFrame frame = frame(context.getVirtualMachine(), loop, JSNumber.of(20000));
+        assertThat(plan(loop).execute(frame, 0)).isEqualTo(INTERVAL);
+    }
+
+    @Test
+    public void testWaitingPlanLeavesTheLoopToTheInterpreter() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((f, n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) { try { s = f(s, 1); } catch (e) { s = -1; } }
+                  return s;
+                })
+                """);
+        JSValue script = context.eval("((a, b) => (a + b) | 0)");
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, script, JSNumber.of(20000)), 20000);
+        CallLoop calls = null;
+        for (int i = 0; i <= ValueLoop.RETRY_INTERVALS && calls == null; i++) {
+            calls = callLoop(loop);
+        }
+        // The plan expects a built-in function. Each failure gives the interpreter the next intervals to itself.
+        assertThat(calls).isNotNull();
+        StackFrame frame = frame(context.getVirtualMachine(), loop, script, JSNumber.of(20000));
+        assertThat(calls.execute(frame, 0)).isEqualTo(INTERVAL);
+        assertNumberValue(frame.locals[3], 0);
+        for (int i = 0; i < ValueLoop.RETRY_INTERVALS; i++) {
+            assertThat(callLoop(loop)).isNull();
+        }
+        assertThat(callLoop(loop)).isSameAs(calls);
+    }
+
+    /** The plans of the only counted loop in a function that has run, or null when none covers it. */
+    private static CallLoop callLoop(JSBytecodeFunction function) {
+        Bytecode code = function.getBytecode();
+        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
+            if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
+                return function.getTemplate().caches.getCallLoop(pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1), pc);
+            }
+        }
+        throw new AssertionError("No loop");
+    }
+
     private static StackFrame frame(VirtualMachine vm, JSBytecodeFunction loop, JSValue... args) {
         StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
         frame.activate(vm, null, 0, 0, false);
@@ -666,16 +1476,9 @@ public class ValueLoopTest extends BaseJavetTest {
         return frame;
     }
 
-    /** The plan of the only counted loop in a function that has run, or null when none covers it. */
+    /** The register plan of the only counted loop in a function that has run, or null when none covers it. */
     private static ValueLoop plan(JSBytecodeFunction function) {
-        Bytecode code = function.getBytecode();
-        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
-            if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
-                CallLoop loop = function.getTemplate().caches
-                        .getCallLoop(pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1), pc);
-                return loop == null ? null : loop.values;
-            }
-        }
-        throw new AssertionError("No loop");
+        CallLoop loop = callLoop(function);
+        return loop == null ? null : loop.values;
     }
 }

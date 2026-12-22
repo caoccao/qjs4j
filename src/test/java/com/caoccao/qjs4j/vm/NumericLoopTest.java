@@ -1774,10 +1774,17 @@ public class NumericLoopTest extends BaseJavetTest {
         assertThat(caches.sampleLoop(header, jump)).isSameAs(plan);
         assertThat(new FunctionCaches(code).sampleLoop(header, jump)).isNull();
         assertNumberValue(function.call(context, JSUndefined.INSTANCE, JSNumber.of(1025)), 524800);
-        Bytecode padded = new Bytecode(Arrays.copyOf(code.getInstructions(), 500), JSValue.NO_ARGS, new String[0],
+        Bytecode padded = new Bytecode(Arrays.copyOf(code.getInstructions(), 1100), JSValue.NO_ARGS, new String[0],
                 code.getLocalCount());
         assertThat(NumericLoopDecoder.isCandidate(padded, header, jump)).isTrue();
-        assertThat(NumericLoopDecoder.isCandidate(padded, header, 495)).isFalse();
+        // A body with many conditions can still be a candidate. A longer one is not worth a plan.
+        assertThat(NumericLoopDecoder.isCandidate(padded, header, header + 1024)).isTrue();
+        assertThat(NumericLoopDecoder.isCandidate(padded, header, header + 1025)).isFalse();
+        // A long loop must not make a large function keep a table for all of its code. A short one always could.
+        Bytecode large = new Bytecode(Arrays.copyOf(code.getInstructions(), 2049), JSValue.NO_ARGS, new String[0],
+                code.getLocalCount());
+        assertThat(NumericLoopDecoder.isCandidate(large, header, header + 193)).isFalse();
+        assertThat(NumericLoopDecoder.isCandidate(large, header, header + 192)).isTrue();
     }
 
     @Test

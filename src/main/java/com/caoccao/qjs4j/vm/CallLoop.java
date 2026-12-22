@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import java.util.ArrayList;
+import java.util.Set;
 
 /**
  * Counted calls with arbitrary targets and results. Decode operand locations once, but read their values on every
@@ -54,6 +55,12 @@ final class CallLoop {
             remaining -= values.execute(frame, base);
             if (remaining == 0) {
                 return 0;
+            }
+            if (values.returnsSoon()) {
+                // One iteration needs the interpreter. Poll again right after it and refund the jumps not made.
+                frame.virtualMachine.interruptCounter += remaining - 1;
+                remaining = 1;
+                return resume(frame, loop.body() - NumericLoopDecoder.HEADER_SIZE, base, remaining);
             }
         }
         // The rest of the interval starts at the loop header, where a register plan leaves an unfinished iteration.
@@ -187,13 +194,24 @@ final class CallLoop {
         }
     }
 
-    static CallLoop decode(Bytecode code, int header, int jump, FunctionCaches caches) {
+    /** Count an interval in which a plan that failed waits for its next attempt, if nothing else runs the loop here. */
+    boolean waits() {
+        if (body != null || values.skip == 0) {
+            return false;
+        }
+        values.skip--;
+        return true;
+    }
+
+    /** Plans make no assumption about the variables in {@code doubtful}, which have stopped one before. */
+    static CallLoop decode(Bytecode code, int header, int jump, FunctionCaches caches,
+            Set<ValueLoop.Variable> doubtful) {
         NumericLoopDecoder.Header loop = NumericLoopDecoder.decodeHeader(code, header, jump);
         if (loop == null) {
             return null;
         }
         int end = jump - OpcodeCodes.SIZE_U8;
-        ValueLoop values = ValueLoopDecoder.decode(code, loop, end, caches);
+        ValueLoop values = ValueLoopDecoder.decode(code, loop, end, caches, doubtful);
         CallLoop calls = decodeCalls(code, loop, end, caches, values);
         return calls != null || values == null ? calls : new CallLoop(loop, null, 0, end, values);
     }

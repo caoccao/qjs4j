@@ -1,0 +1,832 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.vm;
+
+import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSUndefined;
+import com.caoccao.qjs4j.core.JSValue;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.Set;
+import java.util.function.IntConsumer;
+
+/**
+ * The data flow of one iteration, from which {@link #link} makes the steps of a {@link ValueLoop}. The first registers
+ * are the locals as the iteration finds them. Every other register is written once on each path, so a failed iteration
+ * never loses the value it started from.
+ * <p>
+ * Jumps only go forward. Where paths meet, a register of the {@link Merge} stands for the values that differ between
+ * them, and each path moves its own value there. The end of the body is a merge as well. Its registers are the locals,
+ * so the moves into it commit the iteration.
+ * <p>
+ * What reads a register decides whether it keeps an unboxed number, a reference or both.
+ */
+final class ValueLoopGraph {
+    static final int UNASSIGNED = -1;
+
+    /** Variables that have stopped a plan of this loop before. */
+    private final Set<ValueLoop.Variable> doubtful;
+    private final Merge end = new Merge();
+    private final ArrayList<ValueLoop.Input> inputs = new ArrayList<>();
+    private int inputsBefore;
+    private final int locals;
+    private final NumericLoopDecoder.Header loop;
+    private final ArrayList<Merge> merges = new ArrayList<>();
+    /** Registers for which the current block is the first to need a number. */
+    private final ArrayList<Register> numbers = new ArrayList<>();
+    private final ArrayList<Operation> operations = new ArrayList<>();
+    private int operationsBefore;
+    private final ArrayList<Register> registers = new ArrayList<>();
+
+    ValueLoopGraph(NumericLoopDecoder.Header loop, int locals, Set<ValueLoop.Variable> doubtful) {
+        this.doubtful = doubtful;
+        this.loop = loop;
+        this.locals = locals;
+        merges.add(end);
+        for (int i = 0; i < locals; i++) {
+            add(isHeaderLocal(i)
+                    ? new Register(Kind.NUMBER, null, 0)
+                    : variable(new ValueLoop.Variable(ValueLoop.Source.LOCAL, i)));
+        }
+        input(ValueLoop.Source.LOCAL, loop.counter(), loop.counter(), true);
+        input(ValueLoop.Source.LOCAL, loop.limit(), loop.limit(), true);
+        get(loop.counter()).number = true;
+        get(loop.limit()).number = true;
+    }
+
+    Operation add(Operation operation) {
+        operations.add(operation);
+        return operation;
+    }
+
+    int add(Register register) {
+        registers.add(register);
+        return registers.size() - 1;
+    }
+
+    /** Start a straight run of operations, which {@link #discardBlock} can drop. */
+    void beginBlock() {
+        inputsBefore = inputs.size();
+        operationsBefore = operations.size();
+        numbers.clear();
+    }
+
+    /**
+     * Let operations write the registers of a merge themselves, which saves the move. A value with no other reader can
+     * go straight to a merged register, because nothing reads that one before the paths meet. The operation must belong
+     * to the block that the path leaves from. One that ran earlier would also write on the way to another path, after
+     * or instead of the value of that path.
+     */
+    private void coalesce() {
+        int[] uses = new int[registers.size()];
+        Operation[] writers = new Operation[registers.size()];
+        for (Operation operation : operations) {
+            operation.operands(register -> uses[register]++);
+            if (operation.output != UNASSIGNED) {
+                writers[operation.output] = operation;
+            }
+        }
+        for (Merge merge : merges) {
+            for (Edge edge : merge.edges) {
+                for (Move move : edge.moves) {
+                    uses[move.source]++;
+                }
+            }
+        }
+        for (Merge merge : merges) {
+            for (Edge edge : merge.edges) {
+                if (merge != end) {
+                    edge.moves.removeIf(move -> {
+                        Operation writer = writers[move.source];
+                        if (writer == null || writer.block != edge.block || uses[move.source] != 1 || move.unbox) {
+                            return false;
+                        }
+                        writer.output = move.target;
+                        return true;
+                    });
+                }
+            }
+        }
+        for (int i = 0; i < operations.size(); i++) {
+            Operation operation = operations.get(i);
+            if (operation.op == BranchingValueLoop.JUMP && operation.edge.merge == end) {
+                while (commitEarly(operation.edge, i)) {
+                    // Each store that needs no move can free the local that another one waits for.
+                }
+            }
+        }
+    }
+
+    /**
+     * Let an operation in front of an unconditional end write its local. Nothing after it can fail, so the iteration is
+     * certain to complete, and nothing after it reads the value the local started with.
+     */
+    private boolean commitEarly(Edge edge, int jump) {
+        for (Move move : edge.moves) {
+            int index = jump - 1;
+            boolean free = !move.unbox;
+            while (free && index >= 0 && operations.get(index).block == edge.block
+                    && operations.get(index).output != move.source) {
+                Operation later = operations.get(index--);
+                free = !later.canFail() && !later.reads(move.target);
+            }
+            if (!free || index < 0 || operations.get(index).block != edge.block || move.source < locals) {
+                continue;
+            }
+            for (Move other : edge.moves) {
+                free &= other == move || other.source != move.target && !other.unbox;
+            }
+            if (free) {
+                int source = move.source;
+                operations.get(index).output = move.target;
+                for (int i = index + 1; i < jump; i++) {
+                    operations.get(i).replace(source, move.target);
+                }
+                edge.moves.remove(move);
+                for (Move other : edge.moves) {
+                    if (other.source == source) {
+                        other.source = move.target;
+                    }
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Forget the operations of a block that no iteration completes. A value that only such a block needs must not stop
+     * the others, like the error constructor of a check that never fails.
+     */
+    void discardBlock() {
+        inputs.subList(inputsBefore, inputs.size()).clear();
+        operations.subList(operationsBefore, operations.size()).clear();
+        for (Register register : numbers) {
+            register.number = false;
+        }
+    }
+
+    /** Emit the moves of a path. They act at once, so none may read a register that an earlier one has replaced. */
+    private void emitMoves(Edge edge, int cost, ArrayList<ValueLoop.Step> steps) {
+        for (Move move : edge.moves) {
+            if (move.unbox) {
+                // The guard comes before any store. A failure must leave the locals as the iteration found them.
+                int number = add(new Register(Kind.NUMBER, null, edge.block));
+                steps.add(ValueLoop.Step.move(BranchingValueLoop.UNBOX, move.source, number, cost));
+                move.number = number;
+            } else {
+                move.number = move.source;
+            }
+        }
+        ArrayList<Move> pending = new ArrayList<>(edge.moves);
+        while (!pending.isEmpty()) {
+            Move next = null;
+            for (Move move : pending) {
+                boolean free = true;
+                for (Move other : pending) {
+                    free &= other == move || other.source != move.target && other.number != move.target;
+                }
+                if (free) {
+                    next = move;
+                    break;
+                }
+            }
+            if (next == null) {
+                // Locals trade values. Save the one the first move replaces.
+                Move first = pending.get(0);
+                Register target = get(first.target);
+                int saved = add(new Register(Kind.EXPECTED, null, edge.block));
+                emitCopy(first.target, first.target, saved, target.number, target.value, cost, steps);
+                for (Move other : pending) {
+                    other.source = other.source == first.target ? saved : other.source;
+                    other.number = other.number == first.target ? saved : other.number;
+                }
+                continue;
+            }
+            pending.remove(next);
+            Register target = get(next.target);
+            emitCopy(next.number, next.source, next.target, target.number, target.value, cost, steps);
+        }
+    }
+
+    /** Box the result of arithmetic in a step of its own, and only where something needs the reference. */
+    private void emitOperation(Operation operation, BitSet carried, int undefined, FunctionCaches caches,
+            ArrayList<ValueLoop.Step> steps) {
+        Register result = get(operation.result);
+        int right = operation.right;
+        int second = undefined;
+        int arity = 0;
+        boolean stable = false;
+        if (operation.op == ValueLoop.CALL) {
+            arity = operation.arguments.length;
+            right = arity > 0 ? operation.arguments[0] : undefined;
+            second = arity > 1 ? operation.arguments[1] : undefined;
+            // Every number reaches the same method through the realm's prototype.
+            stable = operation.callee == UNASSIGNED
+                    ? isStable(operation.left, carried) || get(operation.left).unboxed
+                    : isStable(operation.callee, carried);
+        }
+        steps.add(new ValueLoop.Step(operation.op, operation.left, right, second, operation.output, operation.callee,
+                arity, operation.site, stable, operation.unboxed, operation.expected, result.number, result.value,
+                operation.atom == UNASSIGNED ? null : caches.getFieldReadCache(operation.atom), operation.cost));
+        if (result.unboxed && result.value) {
+            steps.add(ValueLoop.Step.move(ValueLoop.BOX, operation.output, operation.output, operation.cost));
+        }
+    }
+
+    private ValueLoop.Step[] emitSteps(BitSet carried, int undefined, FunctionCaches caches) {
+        ArrayList<ValueLoop.Step> steps = new ArrayList<>();
+        ArrayList<Integer> jumps = new ArrayList<>();
+        ArrayList<Merge> targets = new ArrayList<>();
+        for (int i = 0; i < operations.size(); i++) {
+            Operation operation = operations.get(i);
+            Edge edge = operation.edge;
+            if (operation.op == Operation.LABEL) {
+                operation.merge.position = steps.size();
+            } else if (operation.op == BranchingValueLoop.REQUIRE) {
+                steps.add(operation.branch(false, 0));
+            } else if (edge == null) {
+                emitOperation(operation, carried, undefined, caches, steps);
+            } else if (operation.op == BranchingValueLoop.JUMP) {
+                if (edge.exits()) {
+                    steps.add(ValueLoop.Step.jump(BranchingValueLoop.EXIT, 0, 0, false, 0, operation.cost));
+                    continue;
+                }
+                emitMoves(edge, operation.cost, steps);
+                if (!isNext(i, edge)) {
+                    jumps.add(steps.size());
+                    targets.add(edge.merge);
+                    steps.add(ValueLoop.Step.jump(BranchingValueLoop.JUMP, 0, 0, false, 0, operation.cost));
+                }
+            } else if (edge.moves.isEmpty() && !edge.exits()) {
+                // A branch over a plain jump is the opposite branch to where the jump leads.
+                Edge jump = i + 1 < operations.size() && operations.get(i + 1).op == BranchingValueLoop.JUMP
+                        && isNext(i + 1, edge) ? operations.get(i + 1).edge : null;
+                boolean invert = jump != null && jump.moves.isEmpty() && !jump.exits();
+                jumps.add(steps.size());
+                targets.add(invert ? jump.merge : edge.merge);
+                steps.add(operation.branch(operation.expected != invert, 0));
+                if (invert) {
+                    i++;
+                }
+            } else {
+                // The branch skips the work of the path it does not take.
+                int branch = steps.size();
+                steps.add(null);
+                if (edge.exits()) {
+                    steps.add(ValueLoop.Step.jump(BranchingValueLoop.EXIT, 0, 0, false, 0, operation.cost));
+                } else {
+                    emitMoves(edge, operation.cost, steps);
+                    jumps.add(steps.size());
+                    targets.add(edge.merge);
+                    steps.add(ValueLoop.Step.jump(BranchingValueLoop.JUMP, 0, 0, false, 0, operation.cost));
+                }
+                steps.set(branch, operation.branch(!operation.expected, steps.size()));
+            }
+        }
+        end.position = steps.size();
+        for (int i = 0; i < jumps.size(); i++) {
+            int jump = jumps.get(i);
+            steps.set(jump, steps.get(jump).to(targets.get(i).position));
+        }
+        return steps.toArray(ValueLoop.Step[]::new);
+    }
+
+    Merge end() {
+        return end;
+    }
+
+    /** The locals that some path replaces, each a merged register of the end. Drop those the body itself declares. */
+    private BitSet findCarried(BitSet fresh) {
+        BitSet carried = new BitSet();
+        for (int local = 0; local < locals; local++) {
+            if (fresh.get(local)) {
+                continue;
+            }
+            int[] sources = new int[end.edges.size()];
+            for (int i = 0; i < sources.length; i++) {
+                sources[i] = end.edges.get(i).bindings[local];
+                if (sources[i] != local) {
+                    carried.set(local);
+                }
+            }
+            if (carried.get(local)) {
+                end.phis.add(new Phi(local, local, sources));
+            }
+        }
+        return carried;
+    }
+
+    Register get(int register) {
+        return registers.get(register);
+    }
+
+    /** One register for each capture and global, however often the body reads it. A local already has its own. */
+    int input(ValueLoop.Source source, int index, int register, boolean required) {
+        for (int i = 0; i < inputs.size(); i++) {
+            ValueLoop.Input input = inputs.get(i);
+            if (input.source() == source && input.index() == index) {
+                if (required && !input.required()) {
+                    inputs.set(i, new ValueLoop.Input(source, index, input.register(), false, false, true));
+                }
+                return input.register();
+            }
+        }
+        int target = register != UNASSIGNED ? register : add(variable(new ValueLoop.Variable(source, index)));
+        inputs.add(new ValueLoop.Input(source, index, target, false, false, required));
+        return target;
+    }
+
+    boolean isDoubtful(ValueLoop.Source source, int index) {
+        return doubtful.contains(new ValueLoop.Variable(source, index));
+    }
+
+    boolean isHeaderLocal(int local) {
+        return local == loop.counter() || local == loop.limit();
+    }
+
+    boolean isInput(int register) {
+        for (ValueLoop.Input input : inputs) {
+            if (input.register() == register) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a path leads to what follows an operation anyway. */
+    private boolean isNext(int index, Edge edge) {
+        return index + 1 < operations.size() ? operations.get(index + 1).merge == edge.merge : edge.merge == end;
+    }
+
+    private boolean isRequired(int register) {
+        for (ValueLoop.Input input : inputs) {
+            if (input.register() == register) {
+                return input.required();
+            }
+        }
+        return false;
+    }
+
+    /** Whether a register keeps one value for a whole batch. The body assigns neither a capture nor a global. */
+    private boolean isStable(int register, BitSet carried) {
+        return get(register).literal != null
+                || isInput(register) && !carried.get(register) && register != loop.counter();
+    }
+
+    /** Locals in {@code fresh} belong to the body. Return null when no iteration could complete. */
+    ValueLoop link(FunctionCaches caches, BitSet fresh, int space, int calls) {
+        if (end.edges.isEmpty()) {
+            return null;
+        }
+        BitSet carried = findCarried(fresh);
+        for (Operation operation : operations) {
+            operation.markOperands(this);
+        }
+        propagateForms();
+        // The other readers have settled which registers hold numbers. A test that works on either form follows them.
+        for (Operation operation : operations) {
+            operation.settleTest(this);
+        }
+        propagateForms();
+        for (Phi phi : end.phis) {
+            Register local = get(phi.register);
+            if (!local.number && !local.value) {
+                // Nothing in the body reads this local. Keep the form its operations produce.
+                boolean number = true;
+                for (int source : phi.sources) {
+                    number &= get(source).unboxed;
+                }
+                local.number = number;
+                local.value = !number;
+            }
+        }
+        propagateForms();
+        for (Merge merge : merges) {
+            for (int i = 0; i < merge.edges.size(); i++) {
+                merge.edges.get(i).makeMoves(this, merge, i);
+            }
+        }
+        boolean completes = false;
+        for (Edge edge : end.edges) {
+            completes |= !edge.exits();
+        }
+        if (!completes) {
+            return null;
+        }
+        // A path need not test a value without which the plan does not start.
+        operations.removeIf(operation -> operation.op == BranchingValueLoop.REQUIRE && isRequired(operation.left));
+        coalesce();
+        ArrayList<ValueLoop.Output> outputs = new ArrayList<>();
+        for (int local = carried.nextSetBit(0); local >= 0; local = carried.nextSetBit(local + 1)) {
+            outputs.add(new ValueLoop.Output(local, get(local).number));
+        }
+        inputs.replaceAll(input -> {
+            Register register = get(input.register());
+            return new ValueLoop.Input(input.source(), input.index(), input.register(), register.number,
+                    register.value || !input.required(), input.required());
+        });
+        int undefined = literal(JSUndefined.INSTANCE);
+        ValueLoop.Step[] steps = emitSteps(carried, undefined, caches);
+        double[] numbers = new double[registers.size()];
+        JSValue[] literals = new JSValue[numbers.length];
+        for (int i = 0; i < numbers.length; i++) {
+            literals[i] = get(i).literal;
+            if (literals[i] instanceof JSNumber number) {
+                numbers[i] = number.value();
+            }
+        }
+        int cost = 0;
+        for (Edge edge : end.edges) {
+            cost = Math.max(cost, edge.cost);
+        }
+        boolean counterValue = get(loop.counter()).value;
+        ValueLoop.Input[] loads = inputs.toArray(ValueLoop.Input[]::new);
+        ValueLoop.Output[] stores = outputs.toArray(ValueLoop.Output[]::new);
+        int straight = steps.length;
+        while (straight > 0 && ValueLoop.Move.of(steps[straight - 1]) != null) {
+            straight--;
+        }
+        for (int i = 0; i < straight; i++) {
+            if (steps[i].op() > ValueLoop.XOR) {
+                return new BranchingValueLoop(loop, space, cost, calls, counterValue, numbers, literals, loads, steps,
+                        stores);
+            }
+        }
+        ValueLoop.Move[] moves = Arrays.stream(steps, straight, steps.length).map(ValueLoop.Move::of)
+                .toArray(ValueLoop.Move[]::new);
+        return new ValueLoop(loop, space, cost, calls, counterValue, numbers, literals, loads,
+                Arrays.copyOf(steps, straight), moves, stores);
+    }
+
+    /** The register of a constant. Equal constants share one, so paths that agree on a value need no merge for it. */
+    int literal(JSValue value) {
+        for (int i = locals; i < registers.size(); i++) {
+            JSValue literal = get(i).literal;
+            if (literal == value || literal instanceof JSNumber a && value instanceof JSNumber b
+                    && Double.doubleToRawLongBits(a.value()) == Double.doubleToRawLongBits(b.value())) {
+                return i;
+            }
+        }
+        return add(new Register(value instanceof JSNumber ? Kind.NUMBER : Kind.OTHER, value, 0));
+    }
+
+    Merge merge() {
+        Merge merge = new Merge();
+        merges.add(merge);
+        return merge;
+    }
+
+    /**
+     * What a path moves into a merged register must have the form its readers want. The source can itself be a merged
+     * register or the starting value of a local, so repeat until nothing changes.
+     */
+    private void propagateForms() {
+        for (boolean changed = true; changed;) {
+            changed = false;
+            for (Merge merge : merges) {
+                for (Phi phi : merge.phis) {
+                    Register target = get(phi.register);
+                    for (int i = 0; i < phi.sources.length; i++) {
+                        Register source = get(phi.sources[i]);
+                        boolean guarded = source.isNumberAt(merge.edges.get(i).block);
+                        if (target.number && guarded && !source.number) {
+                            source.number = true;
+                            changed = true;
+                        }
+                        if ((target.value || target.number && !guarded) && !source.value) {
+                            source.value = true;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Ask for the number of a register at its definition. */
+    void requireNumber(Register register) {
+        if (!register.number) {
+            register.number = true;
+            numbers.add(register);
+        }
+    }
+
+    int size() {
+        return operations.size();
+    }
+
+    /** The register of a variable. Without a block of its own, it gets a number guard where the number is needed. */
+    private Register variable(ValueLoop.Variable variable) {
+        return doubtful.contains(variable)
+                ? new Register(Kind.ANY, null, UNASSIGNED)
+                : new Register(Kind.EXPECTED, null, 0);
+    }
+
+    private static void emitCopy(int number, int value, int target, boolean asNumber, boolean asValue, int cost,
+            ArrayList<ValueLoop.Step> steps) {
+        if (asNumber) {
+            steps.add(ValueLoop.Step.move(BranchingValueLoop.MOVE, number, target, cost));
+        }
+        if (asValue) {
+            steps.add(ValueLoop.Step.move(BranchingValueLoop.COPY, value, target, cost));
+        }
+    }
+
+    /** One way into a merge, or out of the plan when there is no merge. */
+    static final class Edge {
+        final int[] bindings;
+        final int block;
+        /** Whether the path branches off, rather than continue what its block starts. */
+        final boolean conditional;
+        final int cost;
+        private boolean exit;
+        final Merge merge;
+        private final ArrayList<Move> moves = new ArrayList<>();
+        final int[] stack;
+
+        Edge(Merge merge, boolean conditional, int[] stack, int[] bindings, int block, int cost) {
+            this.merge = merge;
+            this.conditional = conditional;
+            this.stack = stack;
+            this.bindings = bindings;
+            this.block = block;
+            this.cost = cost;
+        }
+
+        /** Whether an iteration that takes this path has to run in the interpreter. */
+        private boolean exits() {
+            return exit || merge == null || merge.exit;
+        }
+
+        /** Leave the iterations that take this path to the interpreter. */
+        void leave() {
+            exit = true;
+        }
+
+        private void makeMoves(ValueLoopGraph graph, Merge merge, int index) {
+            for (Phi phi : merge.phis) {
+                int source = phi.sources[index];
+                Register target = graph.get(phi.register);
+                if (!target.number && !target.value) {
+                    continue;
+                }
+                if (source == phi.local) {
+                    // The path keeps what the local held before the iteration, without a test of its own.
+                    graph.input(ValueLoop.Source.LOCAL, source, source, true);
+                }
+                Register from = graph.get(source);
+                boolean unbox = target.number && !from.number;
+                // Another path left a number where this one leaves something else, such as null.
+                exit |= unbox && from.kind == Kind.OTHER;
+                if (source != phi.register) {
+                    moves.add(new Move(source, phi.register, unbox));
+                }
+            }
+        }
+    }
+
+    enum Kind {
+        /** Anything, a number among others. */
+        ANY,
+        /** Probably a number, as every local, capture or global that takes part in arithmetic. */
+        EXPECTED,
+        /** A number by construction rather than by a guard. */
+        NUMBER,
+        /** Never a number, such as the result of a comparison. */
+        OTHER
+    }
+
+    /** A point that several paths reach. */
+    static final class Merge {
+        final ArrayList<Edge> edges = new ArrayList<>();
+        /** Whether the paths leave states that no plan can combine. */
+        boolean exit;
+        final ArrayList<Phi> phis = new ArrayList<>();
+        private int position;
+    }
+
+    private static final class Move {
+        /** The register that holds the number, which differs from the source once a guard has unboxed it. */
+        private int number;
+        private int source;
+        private final int target;
+        private final boolean unbox;
+
+        Move(int source, int target, boolean unbox) {
+            this.source = source;
+            this.target = target;
+            this.unbox = unbox;
+        }
+    }
+
+    static final class Operation {
+        /** The position of a merge among the operations. */
+        static final int LABEL = -1;
+
+        int[] arguments;
+        int atom = UNASSIGNED;
+        private final int block;
+        int callee = UNASSIGNED;
+        private final int cost;
+        /** Where a jump or a branch leads. */
+        Edge edge;
+        /** The outcome of the test for which a branch is taken, or that a stored result calls true. */
+        boolean expected;
+        private int left;
+        Merge merge;
+        private int op;
+        /** Where the result goes, which can be a merged register that takes the place of {@link #result}. */
+        private int output;
+        /** The register that knows which forms of the result its readers need. */
+        private final int result;
+        private int right;
+        int site;
+        /** Whether a call takes its arguments, or a stored test gives its result, as numbers. */
+        boolean unboxed;
+
+        Operation(int op, int left, int right, int output, int block, int cost) {
+            this.op = op;
+            this.left = left;
+            this.right = right;
+            this.output = output;
+            result = output;
+            this.block = block;
+            this.cost = cost;
+        }
+
+        private ValueLoop.Step branch(boolean expected, int target) {
+            return ValueLoop.Step.jump(op, left, right, expected, target, cost);
+        }
+
+        /** Whether the step can leave the iteration to the interpreter. Arithmetic reads operands with a guard. */
+        private boolean canFail() {
+            return switch (op) {
+                case ValueLoop.CALL, ValueLoop.COMPUTED, ValueLoop.ELEMENT, ValueLoop.FIELD, ValueLoop.LENGTH,
+                        BranchingValueLoop.REQUIRE, BranchingValueLoop.UNBOX ->
+                    true;
+                default -> isSettledLater();
+            };
+        }
+
+        /** Whether the operation is a test that accepts numbers and references alike. */
+        private boolean isSettledLater() {
+            int test = op == BranchingValueLoop.TEST ? site : op;
+            return test == BranchingValueLoop.SAME || test == BranchingValueLoop.TRUTHY;
+        }
+
+        private void markOperands(ValueLoopGraph graph) {
+            if (op == LABEL || op == BranchingValueLoop.JUMP || op == BranchingValueLoop.REQUIRE || isSettledLater()) {
+                return;
+            }
+            Register first = graph.get(left);
+            switch (op) {
+                case ValueLoop.CALL -> {
+                    first.value = true;
+                    if (callee != UNASSIGNED) {
+                        graph.get(callee).value = true;
+                    }
+                    unboxed = arguments.length > 0;
+                    for (int argument : arguments) {
+                        unboxed &= graph.get(argument).unboxed;
+                    }
+                    for (int argument : arguments) {
+                        graph.get(argument).number |= unboxed;
+                        graph.get(argument).value |= !unboxed;
+                    }
+                }
+                case ValueLoop.FIELD, ValueLoop.LENGTH, BranchingValueLoop.NULLISH, BranchingValueLoop.TYPEOF,
+                        BranchingValueLoop.UNBOX, BranchingValueLoop.UNDETECTABLE ->
+                    first.value = true;
+                case ValueLoop.COMPUTED -> {
+                    first.value = true;
+                    graph.get(right).value = true;
+                }
+                case ValueLoop.ELEMENT -> {
+                    first.value = true;
+                    graph.get(right).number = true;
+                }
+                case BranchingValueLoop.TEST -> markTest(graph, first);
+                default -> {
+                    first.number = true;
+                    graph.get(right).number = true;
+                }
+            }
+        }
+
+        private void markTest(ValueLoopGraph graph, Register first) {
+            boolean number = site != BranchingValueLoop.NULLISH && site != BranchingValueLoop.UNDETECTABLE;
+            first.number |= number;
+            first.value |= !number;
+            graph.get(right).number |= number;
+        }
+
+        private void operands(IntConsumer consumer) {
+            if (op == LABEL || op == BranchingValueLoop.JUMP) {
+                return;
+            }
+            consumer.accept(left);
+            if (right != UNASSIGNED) {
+                consumer.accept(right);
+            }
+            if (callee != UNASSIGNED) {
+                consumer.accept(callee);
+            }
+            if (arguments != null) {
+                for (int argument : arguments) {
+                    consumer.accept(argument);
+                }
+            }
+        }
+
+        private boolean reads(int register) {
+            boolean[] found = new boolean[1];
+            operands(operand -> found[0] |= operand == register);
+            return found[0];
+        }
+
+        private void replace(int from, int to) {
+            left = left == from ? to : left;
+            right = right == from ? to : right;
+            callee = callee == from ? to : callee;
+            if (arguments != null) {
+                arguments = Arrays.stream(arguments).map(argument -> argument == from ? to : argument).toArray();
+            }
+        }
+
+        /** Compare unboxed numbers where both operands exist in that form anyway, and references otherwise. */
+        private void settleTest(ValueLoopGraph graph) {
+            if (!isSettledLater()) {
+                return;
+            }
+            Register first = graph.get(left);
+            Register second = graph.get(right);
+            boolean number = (first.unboxed || first.number) && (second.unboxed || second.number);
+            first.number |= number;
+            first.value |= !number;
+            second.number |= number;
+            second.value |= !number;
+            if (number) {
+                int test = (op == BranchingValueLoop.TEST ? site : op) == BranchingValueLoop.SAME
+                        ? BranchingValueLoop.EQUAL
+                        : BranchingValueLoop.NONZERO;
+                if (op == BranchingValueLoop.TEST) {
+                    site = test;
+                } else {
+                    op = test;
+                }
+            }
+        }
+    }
+
+    /** A register that takes its value from the path an iteration came by, and the local it stands for, or -1. */
+    record Phi(int register, int local, int[] sources) {
+    }
+
+    static final class Register {
+        /** The straight run of operations that computes the register. A merged value belongs to none. */
+        private final int block;
+        final Kind kind;
+        final JSValue literal;
+        /** Whether something reads the unboxed number. */
+        boolean number;
+        /** Whether the register is a number by construction rather than by a guard. */
+        final boolean unboxed;
+        /** Whether something reads the reference. */
+        boolean value;
+
+        Register(Kind kind, JSValue literal, int block) {
+            this.kind = kind;
+            this.literal = literal;
+            this.block = block;
+            unboxed = kind == Kind.NUMBER;
+        }
+
+        /**
+         * Whether a reader in a block can have the number from the start. A guard where the value is computed would
+         * also fail iterations that take another path, on which it need not be a number.
+         */
+        boolean isNumberAt(int reader) {
+            return isNumeric() || kind == Kind.ANY && (number || block == reader);
+        }
+
+        boolean isNumeric() {
+            return kind == Kind.NUMBER || kind == Kind.EXPECTED;
+        }
+    }
+}

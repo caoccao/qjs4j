@@ -30,9 +30,13 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
  * iteration and publishes the ones before it. The interpreter then repeats that iteration from the loop header, where
  * it runs any conversion, getter or exception in the ordinary way.
  * <p>
+ * A {@code try} block adds no step, because a step that would throw fails its guard instead. A body with conditions
+ * runs in a {@link BranchingValueLoop}. The steps of each class have a loop of their own, so C2 compiles this one for
+ * bodies that always run from the first step to the last.
+ * <p>
  * The closures of a function share the plan. It holds no object of the running script.
  */
-final class ValueLoop {
+class ValueLoop {
     static final int ADD = 0;
     static final int AND = 1;
     static final int BOX = 2;
@@ -44,12 +48,12 @@ final class ValueLoop {
     static final int INT32 = 8;
     static final int LENGTH = 9;
     /** Completed iterations that pay for loading the registers and for the one that failed. */
-    private static final int MIN_PROGRESS = 32;
+    static final int MIN_PROGRESS = 32;
     static final int MOD = 10;
     static final int MUL = 11;
     static final int OR = 12;
     /** Intervals to leave to ordinary dispatch, which can teach a property cache the receivers, before trying again. */
-    private static final int RETRY_INTERVALS = 8;
+    static final int RETRY_INTERVALS = 8;
     static final int SAR = 13;
     static final int SHL = 14;
     static final int SUB = 15;
@@ -57,19 +61,19 @@ final class ValueLoop {
     static final int XOR = 16;
 
     /** Calls, whose resolved targets one batch can keep. */
-    private final int calls;
-    private final boolean counterValue;
-    /** Handler dispatches the interpreter would charge for one iteration. */
+    final int calls;
+    final boolean counterValue;
+    /** The most handler dispatches the interpreter would charge for one iteration, whichever path it takes. */
     final int handlerCost;
-    private final Input[] inputs;
-    private final JSValue[] literals;
-    private final NumericLoopDecoder.Header loop;
+    final Input[] inputs;
+    final JSValue[] literals;
+    final NumericLoopDecoder.Header loop;
     private final Move[] moves;
-    private final double[] numbers;
-    private final Output[] outputs;
-    private int skip;
-    private final int stackSpace;
-    private final Step[] steps;
+    final double[] numbers;
+    final Output[] outputs;
+    int skip;
+    final int stackSpace;
+    final Step[] steps;
 
     ValueLoop(NumericLoopDecoder.Header loop, int stackSpace, int handlerCost, int calls, boolean counterValue,
             double[] numbers, JSValue[] literals, Input[] inputs, Step[] steps, Move[] moves, Output[] outputs) {
@@ -255,15 +259,25 @@ final class ValueLoop {
         return count;
     }
 
+    /** Whether the plan stopped at one iteration that it leaves to the interpreter and can continue after it. */
+    boolean returnsSoon() {
+        return false;
+    }
+
+    /** The variable that kept the plan from starting, reported once, or null. */
+    Variable takeMismatch() {
+        return null;
+    }
+
     /** An element named by a number, or an own data property named by a string or a symbol. */
-    private static JSValue computed(JSValue receiver, JSValue key) {
+    static JSValue computed(JSValue receiver, JSValue key) {
         if (key instanceof JSNumber number) {
             return element(receiver, number.value());
         }
         return receiver instanceof JSObject object ? object.findComputedData(key) : null;
     }
 
-    private static JSValue element(JSValue receiver, double key) {
+    static JSValue element(JSValue receiver, double key) {
         int index = (int) key;
         if (index != key || index < 0) {
             return null;
@@ -277,7 +291,7 @@ final class ValueLoop {
         return receiver instanceof JSTypedArray array ? array.getElementOrUndefined(index) : null;
     }
 
-    private static JSValue length(JSValue receiver) {
+    static JSValue length(JSValue receiver) {
         if (receiver instanceof JSString string) {
             return JSNumber.of(string.length());
         }
@@ -287,8 +301,11 @@ final class ValueLoop {
     /**
      * A value that stays the same for a batch, or a local that carries one from an earlier iteration. Read it again for
      * every batch. Only an ordinary iteration or an interrupt handler can have changed it.
+     *
+     * @param required
+     *            whether the plan needs the value to start. A path that reads any other tests it first.
      */
-    record Input(Source source, int index, int register, boolean number, boolean value) {
+    record Input(Source source, int index, int register, boolean number, boolean value, boolean required) {
         boolean load(StackFrame frame, double[] numbers, JSValue[] values) {
             JSValue current = switch (source) {
                 case CAPTURE -> NumericLoop.receiver(frame, ~index);
@@ -315,6 +332,14 @@ final class ValueLoop {
 
     /** Commit a local that the next iteration reads. The guards of this iteration have all passed. */
     record Move(int source, int target, boolean number, boolean value) {
+        /** The move that a step makes, or null for any other step. */
+        static Move of(Step step) {
+            boolean number = step.op == BranchingValueLoop.MOVE;
+            return number || step.op == BranchingValueLoop.COPY
+                    ? new Move(step.left, step.output, number, !number)
+                    : null;
+        }
+
         void apply(double[] numbers, JSValue[] values) {
             if (number) {
                 numbers[target] = numbers[source];
@@ -344,23 +369,25 @@ final class ValueLoop {
      * @param op
      *            the operation
      * @param left
-     *            the left operand, or the receiver
+     *            the left operand, the receiver, or the value to move or test
      * @param right
      *            the right operand, the key or the first argument
      * @param second
      *            the second argument
      * @param output
-     *            the result
+     *            the result. A jump and a test that holds as {@code expected} continue after this position instead.
      * @param callee
      *            the function to call, or -1 when {@code field} names a method of the receiver
      * @param arity
      *            the number of arguments
      * @param site
-     *            the index of a call among the calls of the body
+     *            the index of a call among the calls of the body, or the test that a {@code TEST} stores
      * @param stable
      *            whether the callee and the receiver of a call never change within a batch
      * @param unboxed
-     *            whether a call takes its arguments as unboxed numbers
+     *            whether a call takes its arguments, or a {@code TEST} gives its result, as unboxed numbers
+     * @param expected
+     *            the outcome of a test that takes the branch, or that a {@code TEST} stores as true
      * @param toNumber
      *            whether a later step needs the result unboxed, which guards that it is a number
      * @param toValue
@@ -368,14 +395,32 @@ final class ValueLoop {
      * @param field
      *            the read cache of a property or method name
      * @param cost
-     *            the handler dispatches of the iteration up to this step
+     *            the most handler dispatches of an iteration up to this step
      */
     record Step(int op, int left, int right, int second, int output, int callee, int arity, int site, boolean stable,
-            boolean unboxed, boolean toNumber, boolean toValue, JSPropertyCache field, int cost) {
+            boolean unboxed, boolean expected, boolean toNumber, boolean toValue, JSPropertyCache field, int cost) {
         /** Look the target up as the instruction would. The read cache knows data properties only. */
         JSNativeCallback.Pure resolve(JSContext context, JSValue receiver, JSValue[] values) {
             JSValue target = callee < 0 ? field.get(context, receiver) : values[callee];
             return target instanceof JSNativeFunction function ? function.getPureCallback(context) : null;
         }
+
+        /** The same jump or branch with its target known. The loop steps past the position it finds here. */
+        Step to(int target) {
+            return new Step(op, left, right, second, target - 1, callee, arity, site, stable, unboxed, expected,
+                    toNumber, toValue, field, cost);
+        }
+
+        static Step jump(int op, int left, int right, boolean expected, int target, int cost) {
+            return new Step(op, left, right, 0, target - 1, -1, 0, 0, false, false, expected, false, false, null, cost);
+        }
+
+        static Step move(int op, int source, int target, int cost) {
+            return new Step(op, source, source, 0, target, -1, 0, 0, false, false, false, false, false, null, cost);
+        }
+    }
+
+    /** A binding from outside of the loop body. */
+    record Variable(Source source, int index) {
     }
 }

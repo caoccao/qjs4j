@@ -20,69 +20,80 @@ import com.caoccao.qjs4j.core.*;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Set;
+import java.util.TreeMap;
 
 /**
- * Translate a straight-line loop body into the registers and steps of a {@link ValueLoop}. The first registers are the
- * locals as an iteration finds them. Each literal, capture, global and result has a register of its own, so a store to
- * a local only renames a register, and a failed iteration never loses the value it started from.
+ * Interpret a loop body once, in the order of its bytecode, on registers instead of values. A store to a local only
+ * renames a register. A jump records the state it leaves with, and the instruction it leads to continues with what all
+ * the paths there have in common, as V8's Maglev builds its graph.
  * <p>
- * A first pass over the bytecode builds the operations. What reads a register then decides whether the register needs
- * an unboxed number, a reference or both.
+ * A {@code try} block needs no work of its own. Every step is pure, and one that would throw fails its guard instead,
+ * so no path of the plan leads to a handler. An instruction the plan does not cover ends its path in the same way: the
+ * interpreter runs the iterations that get there.
  */
 final class ValueLoopDecoder {
     private static final int MAX_ARGUMENTS = 2;
-    private static final int UNASSIGNED = -1;
+    /** Every way into a finally block decodes it again. Nested ones could multiply without a limit. */
+    private static final int MAX_FINALLY_OPERATIONS = 256;
+    /** Jumps to follow from one instruction. An empty endless loop leads back to itself. */
+    private static final int MAX_HOPS = 16;
+    private static final int UNASSIGNED = ValueLoopGraph.UNASSIGNED;
 
     /** The register that holds each local at this point. A binding in its temporal dead zone has none. */
-    private final int[] bindings;
+    private int[] bindings;
+    /** Counts the straight runs of instructions. Only a guard in the same run is certain to be needed. */
+    private int block;
+    private int blockCount;
     private int callCount;
+    /** Whether every iteration that the plan completes comes through here. */
+    private boolean certain = true;
+    /** Whether every such iteration enters the finally block that is being decoded, or true outside of one. */
+    private boolean certainEntry = true;
     private final Bytecode code;
+    /** The most that any path to this point owes the interrupt counter. */
     private int cost;
+    /** What the operand stack holds besides registers. A negative stack slot names one. */
+    private final ArrayList<Object> deferred = new ArrayList<>();
     private final int end;
     /** Locals the body declares. Each iteration starts them again, so none is read before it is assigned. */
     private final BitSet fresh = new BitSet();
-    private final ArrayList<ValueLoop.Input> inputs = new ArrayList<>();
+    private final ValueLoopGraph graph;
+    private final ArrayList<Guard> guards = new ArrayList<>();
     private final int locals;
-    private final NumericLoopDecoder.Header loop;
-    private final ArrayList<Method> methods = new ArrayList<>();
-    private final ArrayList<Operation> operations = new ArrayList<>();
+    private TreeMap<Integer, ValueLoopGraph.Merge> merges = new TreeMap<>();
     private int pc;
-    private final ArrayList<Register> registers = new ArrayList<>();
+    /** Whether a path leads to this point. The code after a jump waits for the next merge. */
+    private boolean reachable = true;
     private int sp;
     private int space = 2;
-    private final int[] stack;
+    private int[] stack;
 
-    private ValueLoopDecoder(Bytecode code, NumericLoopDecoder.Header loop, int end) {
+    private ValueLoopDecoder(Bytecode code, NumericLoopDecoder.Header loop, int end, Set<ValueLoop.Variable> doubtful) {
         this.code = code;
-        this.loop = loop;
         this.end = end;
         pc = loop.body();
         locals = code.getLocalCount();
+        graph = new ValueLoopGraph(loop, locals, doubtful);
         // An increment pushes its literal above the operand.
         stack = new int[end - pc + 2];
         bindings = new int[locals];
         for (int i = 0; i < locals; i++) {
-            bindings[i] = add(new Register(null, isHeaderLocal(i)));
+            bindings[i] = i;
         }
-        input(ValueLoop.Source.LOCAL, loop.counter(), loop.counter());
-        input(ValueLoop.Source.LOCAL, loop.limit(), loop.limit());
-        registers.get(loop.counter()).number = true;
-        registers.get(loop.limit()).number = true;
-    }
-
-    private int add(Register register) {
-        registers.add(register);
-        return registers.size() - 1;
     }
 
     /** Stack: left right -> result. An operand that is not a number fails its guard as the loop runs. */
     private boolean arithmetic(int op) {
-        if (!hasValues(2)) {
+        if (sp < 2) {
             return false;
         }
-        int right = stack[--sp];
-        int left = stack[--sp];
-        if (op == ValueLoop.OR && registers.get(right).literal instanceof JSNumber number && number.value() == 0) {
+        int right = operand(stack[--sp]);
+        int left = operand(stack[--sp]);
+        if (left == UNASSIGNED || right == UNASSIGNED) {
+            return false;
+        }
+        if (op == ValueLoop.OR && graph.get(right).literal instanceof JSNumber number && number.value() == 0) {
             op = ValueLoop.INT32;
             right = left;
         }
@@ -90,17 +101,56 @@ final class ValueLoopDecoder {
         return true;
     }
 
-    private boolean decodeBody() {
-        while (pc < end) {
-            int operand = pc + 1;
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            pc += op.getSize();
-            if (pc > end || !decodeInstruction(op, operand)) {
-                return false;
-            }
-            space = Math.max(space, sp);
+    /** Stack: condition -> empty. Both paths know the outcome, so a copy of the condition is a constant on each. */
+    private boolean branch(boolean whenTrue, int target) {
+        if (sp == 0) {
+            return false;
         }
-        return sp == 0 && !operations.isEmpty();
+        int top = stack[--sp];
+        Condition condition;
+        if (top >= 0) {
+            JSValue literal = graph.get(top).literal;
+            if (literal != null) {
+                if (Interpreter.truthy(literal) == whenTrue) {
+                    jump(target);
+                }
+                return true;
+            }
+            condition = new Condition(BranchingValueLoop.TRUTHY, top, top, true);
+        } else if (deferred.get(~top) instanceof Condition pending) {
+            condition = pending;
+        } else {
+            return false;
+        }
+        for (int i = 0; i < sp; i++) {
+            if (stack[i] != top) {
+                materialize(i);
+            }
+        }
+        int[] fallThrough = Arrays.copyOf(stack, sp);
+        if (top < 0) {
+            for (int i = 0; i < sp; i++) {
+                if (stack[i] == top) {
+                    stack[i] = graph.literal(JSBoolean.valueOf(whenTrue));
+                    fallThrough[i] = graph.literal(JSBoolean.valueOf(!whenTrue));
+                }
+            }
+        }
+        ValueLoopGraph.Operation branch = new ValueLoopGraph.Operation(condition.test, condition.left, condition.right,
+                UNASSIGNED, block, cost);
+        branch.expected = condition.expected == whenTrue;
+        branch.edge = edge(target, true, top, whenTrue);
+        graph.add(branch);
+        System.arraycopy(fallThrough, 0, stack, 0, sp);
+        block = ++blockCount;
+        certain = false;
+        graph.beginBlock();
+        return true;
+    }
+
+    /** Stack: left right -> condition. The branch that follows usually consumes it without a value in between. */
+    private boolean compare(int test, int left, int right, boolean expected) {
+        return left != UNASSIGNED && right != UNASSIGNED && defer(new Condition(test, left, right, expected));
     }
 
     /** Stack: callee receiver argument... -> result. */
@@ -111,15 +161,21 @@ final class ValueLoopDecoder {
         }
         int receiver = stack[base + 1];
         int target = stack[base];
-        Method method = target < 0 ? methods.get(~target) : null;
+        Method method = null;
+        if (target < 0) {
+            if (!(deferred.get(~target) instanceof Method pending)) {
+                return false;
+            }
+            method = pending;
+        }
         // A plain call has an undefined receiver. The plan relies on it: only a method can depend on its receiver.
-        if (method != null ? method.receiver != receiver : registers.get(receiver).literal != JSUndefined.INSTANCE) {
+        if (method != null ? method.receiver != receiver : graph.get(receiver).literal != JSUndefined.INSTANCE) {
             return false;
         }
         cost++;
         int[] arguments = Arrays.copyOfRange(stack, base + 2, sp);
         sp = base;
-        Operation call = emit(ValueLoop.CALL, receiver, UNASSIGNED, false);
+        ValueLoopGraph.Operation call = emit(ValueLoop.CALL, receiver, UNASSIGNED, false);
         call.atom = method != null ? method.atom : UNASSIGNED;
         call.callee = method != null ? UNASSIGNED : target;
         call.arguments = arguments;
@@ -127,14 +183,45 @@ final class ValueLoopDecoder {
         return true;
     }
 
-    /** Handlers run most calls, indexed reads, divisions and uncached names. Each of them owes one interrupt count. */
+    /**
+     * Stack: return address -> return address. Decode a finally block in place, once for each instruction that enters
+     * it. The paths that enter it from different places never meet inside, so each keeps what it knows.
+     *
+     * @return the pc of the instruction that ends the block, or -1 when the plan does not cover it
+     */
+    private int decodeFinally(int start) {
+        // Compiled code only enters a block further on, so this cannot recurse into the same one.
+        int stop = start < pc ? -1 : findReturn(start);
+        if (stop < 0 || graph.size() > MAX_FINALLY_OPERATIONS) {
+            return -1;
+        }
+        TreeMap<Integer, ValueLoopGraph.Merge> outerMerges = merges;
+        boolean outerEntry = certainEntry;
+        merges = new TreeMap<>();
+        certainEntry = certain;
+        pc = start;
+        decodeUntil(stop);
+        // A break or a continue inside the block leads out of it with the return address still on the stack.
+        for (ValueLoopGraph.Merge merge : merges.values()) {
+            merge.edges.forEach(ValueLoopGraph.Edge::leave);
+        }
+        merges = outerMerges;
+        certainEntry = outerEntry;
+        return stop;
+    }
+
+    /**
+     * Handlers run most calls, indexed reads, divisions and uncached names. Each of them owes one interrupt count.
+     *
+     * @return whether the plan covers the instruction. The interpreter runs the iterations that reach any other.
+     */
     private boolean decodeInstruction(Opcode op, int operand) {
         switch (op) {
             case SET_LOC_UNINITIALIZED -> {
                 int local = code.readU16(operand);
                 // A slot the body has already used belongs to an outer binding.
-                if (local >= locals || isHeaderLocal(local)
-                        || !fresh.get(local) && (bindings[local] != local || isInput(local))) {
+                if (local >= locals || graph.isHeaderLocal(local)
+                        || !fresh.get(local) && (bindings[local] != local || graph.isInput(local))) {
                     return false;
                 }
                 fresh.set(local);
@@ -143,26 +230,31 @@ final class ValueLoopDecoder {
             }
             case GET_LOC, GET_LOC_CHECK -> {
                 int local = code.readU16(operand);
-                if (local >= locals || bindings[local] == UNASSIGNED) {
-                    return false;
-                }
-                return push(bindings[local] == local ? input(ValueLoop.Source.LOCAL, local, local) : bindings[local]);
+                return isReadable(local) && push(bindings[local] == local ? input(local) : bindings[local]);
             }
-            case PUT_LOC, PUT_LOC_CHECK -> {
+            case GET_LOC8 -> {
+                cost++;
+                int local = code.readU8(operand);
+                return isReadable(local) && push(bindings[local] == local ? input(local) : bindings[local]);
+            }
+            case PUT_LOC, PUT_LOC_CHECK, SET_LOC, SET_LOC_CHECK -> {
                 int local = code.readU16(operand);
-                if (local >= locals || isHeaderLocal(local) || !hasValues(1)) {
+                if (local >= locals || graph.isHeaderLocal(local) || !hasValues(1)) {
                     return false;
                 }
-                if (op == Opcode.PUT_LOC_CHECK) {
-                    if (bindings[local] == UNASSIGNED) {
+                if (op == Opcode.PUT_LOC_CHECK || op == Opcode.SET_LOC_CHECK) {
+                    if (!isReadable(local)) {
                         return false;
                     }
                     if (bindings[local] == local) {
                         // The store tests the binding even where nothing reads it.
-                        input(ValueLoop.Source.LOCAL, local, local);
+                        input(local);
                     }
                 }
-                bindings[local] = stack[--sp];
+                bindings[local] = stack[sp - 1];
+                if (op == Opcode.PUT_LOC || op == Opcode.PUT_LOC_CHECK) {
+                    sp--;
+                }
                 return true;
             }
             case GET_VAR_REF, GET_VAR_REF_CHECK -> {
@@ -171,21 +263,25 @@ final class ValueLoopDecoder {
             case GET_VAR -> {
                 return push(input(ValueLoop.Source.GLOBAL, code.readI32(operand), UNASSIGNED));
             }
+            case PUSH_I8 -> {
+                cost++;
+                return push(graph.literal(JSNumber.of(code.getInstructions()[operand])));
+            }
             case PUSH_I32 -> {
-                return push(literal(JSNumber.of(code.readI32(operand))));
+                return push(graph.literal(JSNumber.of(code.readI32(operand))));
             }
             case PUSH_CONST -> {
                 JSValue constant = code.getConstants()[code.readI32(operand)];
-                return (constant instanceof JSNumber || constant instanceof JSString) && push(literal(constant));
+                return (constant instanceof JSNumber || constant instanceof JSString) && push(graph.literal(constant));
             }
             case UNDEFINED -> {
-                return push(literal(JSUndefined.INSTANCE));
+                return push(graph.literal(JSUndefined.INSTANCE));
             }
             case NULL -> {
-                return push(literal(JSNull.INSTANCE));
+                return push(graph.literal(JSNull.INSTANCE));
             }
             case PUSH_FALSE, PUSH_TRUE -> {
-                return push(literal(JSBoolean.valueOf(op == Opcode.PUSH_TRUE)));
+                return push(graph.literal(JSBoolean.valueOf(op == Opcode.PUSH_TRUE)));
             }
             case ADD -> {
                 return arithmetic(ValueLoop.ADD);
@@ -215,23 +311,129 @@ final class ValueLoopDecoder {
             case SAR -> {
                 return arithmetic(ValueLoop.SAR);
             }
+            case NEG -> {
+                cost++;
+                return push(graph.literal(JSNumber.of(-1))) && arithmetic(ValueLoop.MUL);
+            }
             case INC_LOC, DEC_LOC -> {
                 int local = code.readU8(operand);
-                if (local >= locals || isHeaderLocal(local) || bindings[local] == UNASSIGNED) {
+                if (graph.isHeaderLocal(local) || !isReadable(local)) {
                     return false;
                 }
-                if (bindings[local] == local) {
-                    input(ValueLoop.Source.LOCAL, local, local);
-                }
-                push(bindings[local]);
-                push(literal(JSNumber.of(op == Opcode.INC_LOC ? 1 : -1)));
+                push(bindings[local] == local ? input(local) : bindings[local]);
+                push(graph.literal(JSNumber.of(op == Opcode.INC_LOC ? 1 : -1)));
                 space = Math.max(space, sp);
-                arithmetic(ValueLoop.ADD);
+                if (!arithmetic(ValueLoop.ADD)) {
+                    return false;
+                }
                 bindings[local] = stack[--sp];
                 return true;
             }
+            case POST_INC, POST_DEC -> {
+                // Stack: value -> number number+1. The first is what the expression evaluates to.
+                if (!hasValues(1)) {
+                    return false;
+                }
+                int number = number(stack[sp - 1]);
+                if (number == UNASSIGNED) {
+                    return false;
+                }
+                cost += op == Opcode.POST_DEC ? 1 : 0;
+                stack[sp - 1] = number;
+                push(number);
+                return push(graph.literal(JSNumber.of(op == Opcode.POST_INC ? 1 : -1))) && arithmetic(ValueLoop.ADD);
+            }
             case INC, DEC -> {
-                return push(literal(JSNumber.of(op == Opcode.INC ? 1 : -1))) && arithmetic(ValueLoop.ADD);
+                return push(graph.literal(JSNumber.of(op == Opcode.INC ? 1 : -1))) && arithmetic(ValueLoop.ADD);
+            }
+            case LT, LTE, GT, GTE -> {
+                if (!hasValues(2)) {
+                    return false;
+                }
+                int right = number(stack[--sp]);
+                int left = number(stack[--sp]);
+                int test = op == Opcode.LT || op == Opcode.GT ? BranchingValueLoop.LESS : BranchingValueLoop.LESS_EQUAL;
+                return op == Opcode.LT || op == Opcode.LTE
+                        ? compare(test, left, right, true)
+                        : compare(test, right, left, true);
+            }
+            case STRICT_EQ, STRICT_NEQ -> {
+                if (!hasValues(2)) {
+                    return false;
+                }
+                int right = stack[--sp];
+                int left = stack[--sp];
+                return compare(BranchingValueLoop.SAME, left, right, op == Opcode.STRICT_EQ);
+            }
+            case EQ, NEQ -> {
+                cost++;
+                return hasValues(2) && decodeLooseEquality(op == Opcode.EQ);
+            }
+            case IS_UNDEFINED_OR_NULL -> {
+                if (!hasValues(1)) {
+                    return false;
+                }
+                cost++;
+                int value = stack[--sp];
+                return compare(BranchingValueLoop.NULLISH, value, value, true);
+            }
+            case TYPEOF -> {
+                if (!hasValues(1)) {
+                    return false;
+                }
+                cost++;
+                emit(BranchingValueLoop.TYPEOF, stack[--sp], UNASSIGNED, false);
+                return true;
+            }
+            case LNOT -> {
+                if (sp == 0) {
+                    return false;
+                }
+                int value = stack[--sp];
+                if (value >= 0) {
+                    return compare(BranchingValueLoop.TRUTHY, value, value, false);
+                }
+                return deferred.get(~value) instanceof Condition condition
+                        && compare(condition.test, condition.left, condition.right, !condition.expected);
+            }
+            case IF_FALSE, IF_TRUE -> {
+                return branch(op == Opcode.IF_TRUE, pc + code.readI32(operand));
+            }
+            case GOTO -> {
+                jump(pc + code.readI32(operand));
+                return true;
+            }
+            case CATCH -> {
+                cost++;
+                return defer(Marker.HANDLER);
+            }
+            case NIP_CATCH -> {
+                // Stack: handler value... result -> result.
+                if (!hasValues(1)) {
+                    return false;
+                }
+                cost++;
+                int result = stack[--sp];
+                while (sp > 0 && stack[sp - 1] >= 0) {
+                    sp--;
+                }
+                if (sp == 0 || deferred.get(~stack[sp - 1]) != Marker.HANDLER) {
+                    return false;
+                }
+                stack[sp - 1] = result;
+                return true;
+            }
+            case GOSUB -> {
+                // Two handlers enter and leave the subroutine that a finally block is.
+                cost += 2;
+                defer(Marker.RETURN);
+                space = Math.max(space, sp);
+                int address = pc;
+                if (decodeFinally(pc + code.readI32(operand)) < 0) {
+                    return false;
+                }
+                pc = address;
+                return !reachable || sp > 0 && stack[sp - 1] < 0 && deferred.get(~stack[--sp]) == Marker.RETURN;
             }
             case GET_FIELD -> {
                 if (!hasValues(1)) {
@@ -253,8 +455,7 @@ final class ValueLoopDecoder {
                     return false;
                 }
                 int receiver = stack[--sp];
-                methods.add(new Method(receiver, code.readI32(operand)));
-                return push(~(methods.size() - 1)) && push(receiver);
+                return defer(new Method(receiver, code.readI32(operand))) && push(receiver);
             }
             case GET_ARRAY_EL -> {
                 if (!hasValues(2)) {
@@ -263,17 +464,18 @@ final class ValueLoopDecoder {
                 cost++;
                 int key = stack[--sp];
                 int receiver = stack[--sp];
-                emit(registers.get(key).unboxed ? ValueLoop.ELEMENT : ValueLoop.COMPUTED, receiver, key, false);
+                emit(graph.get(key).unboxed ? ValueLoop.ELEMENT : ValueLoop.COMPUTED, receiver, key, false);
                 return true;
             }
             case CALL, CALL_METHOD -> {
                 return decodeCall(code.readU16(operand));
             }
             case DUP -> {
-                return hasValues(1) && push(stack[sp - 1]);
+                return sp > 0 && (stack[sp - 1] >= 0 || deferred.get(~stack[sp - 1]) instanceof Condition)
+                        && push(stack[sp - 1]);
             }
             case DROP -> {
-                return hasValues(1) && --sp >= 0;
+                return sp > 0 && (stack[sp - 1] >= 0 || deferred.get(~stack[sp - 1]) instanceof Condition) && --sp >= 0;
             }
             default -> {
                 return false;
@@ -281,38 +483,175 @@ final class ValueLoopDecoder {
         }
     }
 
-    /** Push the result of a new operation. Arithmetic computes an unboxed number, everything else a reference. */
-    private Operation emit(int op, int left, int right, boolean unboxed) {
-        Operation operation = new Operation(op, left, right, add(new Register(null, unboxed)), cost);
-        operations.add(operation);
-        push(operation.output);
-        return operation;
+    /** Stack: left right -> condition. Values of different types convert, except that null equals undefined. */
+    private boolean decodeLooseEquality(boolean expected) {
+        int right = stack[--sp];
+        int left = stack[--sp];
+        if (isNullish(right)) {
+            return compare(BranchingValueLoop.UNDETECTABLE, left, left, expected);
+        }
+        if (isNullish(left)) {
+            return compare(BranchingValueLoop.UNDETECTABLE, right, right, expected);
+        }
+        return (graph.get(left).unboxed || graph.get(right).unboxed)
+                && compare(BranchingValueLoop.EQUAL, number(left), number(right), expected);
+    }
+
+    /** Decode until every path has reached an instruction or left the plan. */
+    private void decodeUntil(int stop) {
+        while (true) {
+            ValueLoopGraph.Merge merge = merges.get(pc);
+            if (merge != null) {
+                if (reachable) {
+                    jump(pc);
+                }
+                merges.remove(pc);
+                enter(merge);
+                continue;
+            }
+            if (!reachable) {
+                Integer next = merges.higherKey(pc);
+                if (next == null || next > stop) {
+                    return;
+                }
+                pc = next;
+                continue;
+            }
+            if (pc == stop) {
+                return;
+            }
+            int operand = pc + 1;
+            Opcode op = Opcode.decode(code.getInstructions()[pc]);
+            pc += op.getSize();
+            if (pc > end || !decodeInstruction(op, operand)) {
+                leave();
+            }
+            space = Math.max(space, sp);
+        }
+    }
+
+    private boolean defer(Object item) {
+        deferred.add(item);
+        return push(~(deferred.size() - 1));
     }
 
     /**
-     * The local that the last operation can write itself. It has no guard left to fail once it writes, but the starting
-     * value must not be needed by another local.
+     * Record that a path leads from here to an instruction. Follow it as far as the outcome is certain, so a chain of
+     * conditions needs no merge where one path only passes through a test that it has already settled.
+     *
+     * @param conditional
+     *            whether the path depends on a test
+     * @param known
+     *            a stack slot whose truth the path knows, although not its value
+     * @param truth
+     *            whether that slot is true
      */
-    private int findDirectOutput(BitSet carried) {
-        int result = operations.get(operations.size() - 1).output;
-        int direct = UNASSIGNED;
-        for (int local = carried.nextSetBit(0); local >= 0; local = carried.nextSetBit(local + 1)) {
-            if (bindings[local] == result) {
-                if (direct != UNASSIGNED) {
-                    return UNASSIGNED;
-                }
-                direct = local;
+    private ValueLoopGraph.Edge edge(int target, boolean conditional, int known, boolean truth) {
+        int depth = sp;
+        for (int hops = 0; target != end && target > 0 && target < end; hops++) {
+            Opcode op = Opcode.decode(code.getInstructions()[target]);
+            int next = target + op.getSize();
+            if (hops == MAX_HOPS || next > end) {
+                break;
             }
+            if (op == Opcode.GOTO) {
+                target = next + code.readI32(target + 1);
+                continue;
+            }
+            if (depth == 0 || stack[depth - 1] < 0) {
+                break;
+            }
+            if (op == Opcode.DROP) {
+                depth--;
+                target = next;
+                continue;
+            }
+            JSValue literal = graph.get(stack[depth - 1]).literal;
+            if (op != Opcode.IF_FALSE && op != Opcode.IF_TRUE || literal == null && stack[depth - 1] != known) {
+                break;
+            }
+            boolean value = literal == null ? truth : Interpreter.truthy(literal);
+            depth--;
+            target = value == (op == Opcode.IF_TRUE) ? next + code.readI32(target + 1) : next;
         }
-        return direct == UNASSIGNED || isSource(direct, carried) ? UNASSIGNED : direct;
+        ValueLoopGraph.Merge merge = null;
+        if (target == end) {
+            merge = depth == 0 ? graph.end() : null;
+        } else if (target >= pc && target < end) {
+            merge = merges.computeIfAbsent(target, key -> graph.merge());
+        }
+        ValueLoopGraph.Edge edge = new ValueLoopGraph.Edge(merge, conditional, Arrays.copyOf(stack, depth),
+                bindings.clone(), block, cost);
+        if (merge != null) {
+            merge.edges.add(edge);
+        }
+        return edge;
     }
 
-    /** Whether the top of the stack holds registers rather than methods that wait for their call. */
+    /** Push the result of a new operation. Arithmetic computes an unboxed number, everything else a reference. */
+    private ValueLoopGraph.Operation emit(int op, int left, int right, boolean unboxed) {
+        ValueLoopGraph.Kind kind = unboxed
+                ? ValueLoopGraph.Kind.NUMBER
+                : op == BranchingValueLoop.TYPEOF ? ValueLoopGraph.Kind.OTHER : ValueLoopGraph.Kind.ANY;
+        int output = graph.add(new ValueLoopGraph.Register(kind, null, block));
+        push(output);
+        return graph.add(new ValueLoopGraph.Operation(op, left, right, output, block, cost));
+    }
+
+    /** Continue with what the paths to an instruction have in common, and a register for each value that differs. */
+    private void enter(ValueLoopGraph.Merge merge) {
+        ValueLoopGraph.Edge first = merge.edges.get(0);
+        block = merge.edges.size() > 1 || first.conditional ? ++blockCount : first.block;
+        certain = certainEntry && merges.isEmpty() && graph.end().edges.isEmpty();
+        guards.clear();
+        sp = first.stack.length;
+        System.arraycopy(first.stack, 0, stack, 0, sp);
+        bindings = first.bindings.clone();
+        cost = first.cost;
+        for (ValueLoopGraph.Edge edge : merge.edges) {
+            cost = Math.max(cost, edge.cost);
+            merge.exit |= edge.stack.length != sp;
+        }
+        if (merge.edges.size() > 1 && !merge.exit) {
+            joinStack(merge);
+            joinBindings(merge);
+        }
+        reachable = !merge.exit;
+        if (reachable) {
+            ValueLoopGraph.Operation label = new ValueLoopGraph.Operation(ValueLoopGraph.Operation.LABEL, UNASSIGNED,
+                    UNASSIGNED, UNASSIGNED, block, cost);
+            label.merge = merge;
+            graph.add(label);
+        }
+        graph.beginBlock();
+    }
+
+    /** The end of the finally block that starts at an instruction, past the ones nested in it. */
+    private int findReturn(int start) {
+        BitSet nested = new BitSet();
+        int depth = 0;
+        for (int target = start; target > 0 && target < end;) {
+            depth += nested.get(target) ? 1 : 0;
+            Opcode op = Opcode.decode(code.getInstructions()[target]);
+            int next = target + op.getSize();
+            if (op == Opcode.RET && depth-- == 0) {
+                return target;
+            }
+            if (op == Opcode.GOSUB && next + code.readI32(target + 1) > target) {
+                nested.set(next + code.readI32(target + 1));
+            }
+            target = next;
+        }
+        return -1;
+    }
+
+    /** Whether the top of the stack holds registers. A condition becomes one where something needs its value. */
     private boolean hasValues(int count) {
         if (sp < count) {
             return false;
         }
         for (int i = sp - count; i < sp; i++) {
+            materialize(i);
             if (stack[i] < 0) {
                 return false;
             }
@@ -320,209 +659,147 @@ final class ValueLoopDecoder {
         return true;
     }
 
-    /** One register for each capture and global, however often the body reads it. A local already has its own. */
-    private int input(ValueLoop.Source source, int index, int register) {
-        for (ValueLoop.Input input : inputs) {
-            if (input.source() == source && input.index() == index) {
-                return input.register();
+    /** The register of a local as the iteration finds it. */
+    private int input(int local) {
+        return input(ValueLoop.Source.LOCAL, local, local);
+    }
+
+    /** The register of a value from outside of the body. A doubtful one need only exist on the paths that read it. */
+    private int input(ValueLoop.Source source, int index, int local) {
+        boolean required = certain || !graph.isDoubtful(source, index);
+        int register = graph.input(source, index, local, required);
+        if (!required && guards.stream().noneMatch(guard -> guard.source == register && guard.output == register)) {
+            graph.add(new ValueLoopGraph.Operation(BranchingValueLoop.REQUIRE, register, UNASSIGNED, UNASSIGNED, block,
+                    cost));
+            guards.add(new Guard(register, register));
+        }
+        return register;
+    }
+
+    private boolean isNullish(int register) {
+        JSValue literal = graph.get(register).literal;
+        return literal == JSUndefined.INSTANCE || literal == JSNull.INSTANCE;
+    }
+
+    /** Whether a local has a value here. A slot that belongs to an inner scope has none outside of it. */
+    private boolean isReadable(int local) {
+        return local < locals && bindings[local] != UNASSIGNED && !(fresh.get(local) && bindings[local] == local);
+    }
+
+    /** The register for a value that arrives by several paths, each with a register of its own. */
+    private int join(ValueLoopGraph.Merge merge, int local, int[] sources) {
+        boolean unboxed = true;
+        boolean numeric = true;
+        boolean other = true;
+        for (int source : sources) {
+            ValueLoopGraph.Register register = graph.get(source);
+            unboxed &= register.unboxed;
+            numeric &= register.isNumeric();
+            other &= register.kind == ValueLoopGraph.Kind.OTHER;
+        }
+        ValueLoopGraph.Kind kind = unboxed
+                ? ValueLoopGraph.Kind.NUMBER
+                : numeric ? ValueLoopGraph.Kind.EXPECTED : other ? ValueLoopGraph.Kind.OTHER : ValueLoopGraph.Kind.ANY;
+        int register = graph.add(new ValueLoopGraph.Register(kind, null, UNASSIGNED));
+        merge.phis.add(new ValueLoopGraph.Phi(register, local, sources));
+        return register;
+    }
+
+    private void joinBindings(ValueLoopGraph.Merge merge) {
+        for (int local = 0; local < locals; local++) {
+            int[] sources = sources(merge, false, local);
+            if (sources != null) {
+                // A path that has not entered the scope of a binding leaves it with the slot's old value.
+                boolean outside = contains(sources, UNASSIGNED) || fresh.get(local) && contains(sources, local);
+                bindings[local] = outside ? UNASSIGNED : join(merge, local, sources);
             }
         }
-        int target = register != UNASSIGNED ? register : add(new Register(null, false));
-        inputs.add(new ValueLoop.Input(source, index, target, false, false));
-        return target;
     }
 
-    private boolean isHeaderLocal(int local) {
-        return local == loop.counter() || local == loop.limit();
-    }
-
-    private boolean isInput(int register) {
-        for (ValueLoop.Input input : inputs) {
-            if (input.register() == register) {
-                return true;
+    private void joinStack(ValueLoopGraph.Merge merge) {
+        for (int slot = 0; slot < sp; slot++) {
+            int[] sources = sources(merge, true, slot);
+            if (sources == null) {
+                continue;
             }
-        }
-        return false;
-    }
-
-    /** Whether a local in the set ends the iteration with the value that another local started it with. */
-    private boolean isSource(int register, BitSet targets) {
-        for (int local = targets.nextSetBit(0); local >= 0; local = targets.nextSetBit(local + 1)) {
-            if (local != register && bindings[local] == register) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether a register keeps one value for a whole batch. The body assigns neither a capture nor a global. */
-    private boolean isStable(int register) {
-        return registers.get(register).literal != null || isInput(register)
-                && (register >= locals || bindings[register] == register) && register != loop.counter();
-    }
-
-    private ValueLoop link(FunctionCaches caches) {
-        for (Operation operation : operations) {
-            markOperands(operation);
-        }
-        BitSet carried = new BitSet();
-        for (int i = 0; i < locals; i++) {
-            if (bindings[i] != i && !fresh.get(i)) {
-                carried.set(i);
-            }
-        }
-        markCarried(carried);
-        for (Register register : registers) {
-            if (register.number && register.literal != null && !register.unboxed) {
-                // An operand such as 'a' or undefined needs a conversion. No guard would catch it as the loop runs.
-                return null;
-            }
-        }
-        ArrayList<ValueLoop.Output> outputs = new ArrayList<>();
-        for (int local = carried.nextSetBit(0); local >= 0; local = carried.nextSetBit(local + 1)) {
-            outputs.add(new ValueLoop.Output(local, registers.get(local).number));
-        }
-        int direct = findDirectOutput(carried);
-        if (direct != UNASSIGNED) {
-            carried.clear(direct);
-        }
-        ArrayList<ValueLoop.Move> moves = orderMoves(carried);
-        if (moves == null) {
-            return null;
-        }
-        inputs.replaceAll(input -> {
-            Register register = registers.get(input.register());
-            return new ValueLoop.Input(input.source(), input.index(), input.register(), register.number,
-                    register.value);
-        });
-        int undefined = literal(JSUndefined.INSTANCE);
-        ArrayList<ValueLoop.Step> steps = new ArrayList<>();
-        for (Operation operation : operations) {
-            boolean last = operation == operations.get(operations.size() - 1);
-            linkOperation(operation, last && direct != UNASSIGNED ? direct : operation.output, undefined, caches,
-                    steps);
-        }
-        double[] numbers = new double[registers.size()];
-        JSValue[] literals = new JSValue[numbers.length];
-        for (int i = 0; i < numbers.length; i++) {
-            literals[i] = registers.get(i).literal;
-            if (literals[i] instanceof JSNumber number) {
-                numbers[i] = number.value();
-            }
-        }
-        return new ValueLoop(loop, space, cost, callCount, registers.get(loop.counter()).value, numbers, literals,
-                inputs.toArray(ValueLoop.Input[]::new), steps.toArray(ValueLoop.Step[]::new),
-                moves.toArray(ValueLoop.Move[]::new), outputs.toArray(ValueLoop.Output[]::new));
-    }
-
-    /** Box the result of arithmetic in a step of its own, and only where something needs the reference. */
-    private void linkOperation(Operation operation, int output, int undefined, FunctionCaches caches,
-            ArrayList<ValueLoop.Step> steps) {
-        Register result = registers.get(operation.output);
-        int right = operation.right;
-        int second = undefined;
-        int arity = 0;
-        boolean stable = false;
-        if (operation.op == ValueLoop.CALL) {
-            arity = operation.arguments.length;
-            right = arity > 0 ? operation.arguments[0] : undefined;
-            second = arity > 1 ? operation.arguments[1] : undefined;
-            // Every number reaches the same method through the realm's prototype.
-            stable = operation.callee == UNASSIGNED
-                    ? isStable(operation.left) || registers.get(operation.left).unboxed
-                    : isStable(operation.callee);
-        }
-        steps.add(new ValueLoop.Step(operation.op, operation.left, right, second, output, operation.callee, arity,
-                operation.site, stable, operation.unboxed, result.number, result.value,
-                operation.atom == UNASSIGNED ? null : caches.getFieldReadCache(operation.atom), operation.cost));
-        if (result.unboxed && result.value) {
-            steps.add(new ValueLoop.Step(ValueLoop.BOX, output, output, undefined, output, UNASSIGNED, 0, 0, false,
-                    false, false, true, null, operation.cost));
-        }
-    }
-
-    private int literal(JSValue value) {
-        return add(new Register(value, value instanceof JSNumber));
-    }
-
-    /**
-     * What an iteration leaves in a local must have the form the next iteration reads. The source can be the starting
-     * value of another local, so repeat until nothing changes.
-     */
-    private void markCarried(BitSet carried) {
-        for (boolean changed = true; changed;) {
-            changed = false;
-            for (int local = carried.nextSetBit(0); local >= 0; local = carried.nextSetBit(local + 1)) {
-                Register target = registers.get(local);
-                Register source = registers.get(bindings[local]);
-                if (!target.number && !target.value) {
-                    // Nothing in the body reads this local. Keep the form its operation produces.
-                    target.number = source.unboxed;
-                    target.value = !source.unboxed;
-                    changed = true;
-                }
-                if (target.number && !source.number || target.value && !source.value) {
-                    source.number |= target.number;
-                    source.value |= target.value;
-                    changed = true;
+            for (int source : sources) {
+                if (source < 0) {
+                    // Paths that hold different handlers or methods have no common state.
+                    merge.exit = true;
+                    return;
                 }
             }
+            stack[slot] = join(merge, UNASSIGNED, sources);
         }
     }
 
-    private void markOperands(Operation operation) {
-        Register left = registers.get(operation.left);
-        Register right = operation.right == UNASSIGNED ? null : registers.get(operation.right);
-        switch (operation.op) {
-            case ValueLoop.CALL -> {
-                left.value = true;
-                if (operation.callee != UNASSIGNED) {
-                    registers.get(operation.callee).value = true;
-                }
-                operation.unboxed = operation.arguments.length > 0;
-                for (int argument : operation.arguments) {
-                    operation.unboxed &= registers.get(argument).unboxed;
-                }
-                for (int argument : operation.arguments) {
-                    registers.get(argument).number |= operation.unboxed;
-                    registers.get(argument).value |= !operation.unboxed;
-                }
-            }
-            case ValueLoop.FIELD, ValueLoop.LENGTH -> left.value = true;
-            case ValueLoop.COMPUTED -> {
-                left.value = true;
-                right.value = true;
-            }
-            case ValueLoop.ELEMENT -> {
-                left.value = true;
-                right.number = true;
-            }
-            default -> {
-                left.number = true;
-                right.number = true;
+    private void jump(int target) {
+        for (int i = 0; i < sp; i++) {
+            materialize(i);
+        }
+        ValueLoopGraph.Operation jump = new ValueLoopGraph.Operation(BranchingValueLoop.JUMP, UNASSIGNED, UNASSIGNED,
+                UNASSIGNED, block, cost);
+        jump.edge = edge(target, false, UNASSIGNED, false);
+        graph.add(jump);
+        reachable = false;
+    }
+
+    /** End this path at an instruction the plan does not cover. */
+    private void leave() {
+        graph.discardBlock();
+        ValueLoopGraph.Operation exit = new ValueLoopGraph.Operation(BranchingValueLoop.JUMP, UNASSIGNED, UNASSIGNED,
+                UNASSIGNED, block, cost);
+        exit.edge = new ValueLoopGraph.Edge(null, false, new int[0], bindings, block, cost);
+        graph.add(exit);
+        reachable = false;
+    }
+
+    private void materialize(int slot) {
+        if (stack[slot] < 0 && deferred.get(~stack[slot]) instanceof Condition condition) {
+            int output = store(condition, ValueLoopGraph.Kind.OTHER);
+            int pending = stack[slot];
+            for (int i = 0; i < sp; i++) {
+                stack[i] = stack[i] == pending ? output : stack[i];
             }
         }
     }
 
     /**
-     * Order the stores of an iteration so that none reads a local that an earlier one has replaced. Return null when
-     * locals trade values, which would need a temporary.
+     * The register that holds the number an operand stands for. A guard belongs where every path that runs it needs the
+     * number, so a value from an earlier run of instructions gets a guard of its own here.
+     *
+     * @return the register, or -1 for a value that needs a conversion, such as 'a' or undefined
      */
-    private ArrayList<ValueLoop.Move> orderMoves(BitSet pending) {
-        ArrayList<ValueLoop.Move> moves = new ArrayList<>();
-        while (!pending.isEmpty()) {
-            int local = pending.nextSetBit(0);
-            while (local >= 0 && isSource(local, pending)) {
-                local = pending.nextSetBit(local + 1);
-            }
-            if (local < 0) {
-                return null;
-            }
-            pending.clear(local);
-            Register target = registers.get(local);
-            moves.add(new ValueLoop.Move(bindings[local], local, target.number, target.value));
+    private int number(int operand) {
+        ValueLoopGraph.Register register = graph.get(operand);
+        if (register.isNumberAt(block)) {
+            graph.requireNumber(register);
+            return operand;
         }
-        return moves;
+        if (register.kind == ValueLoopGraph.Kind.OTHER) {
+            return UNASSIGNED;
+        }
+        for (Guard guard : guards) {
+            if (guard.source == operand && guard.output != operand) {
+                return guard.output;
+            }
+        }
+        int output = graph.add(new ValueLoopGraph.Register(ValueLoopGraph.Kind.NUMBER, null, block));
+        graph.add(new ValueLoopGraph.Operation(BranchingValueLoop.UNBOX, operand, UNASSIGNED, output, block, cost));
+        guards.add(new Guard(operand, output));
+        return output;
+    }
+
+    /** The number an operand of arithmetic stands for. A condition counts as zero or one, by way of a handler. */
+    private int operand(int slot) {
+        if (slot >= 0) {
+            return number(slot);
+        }
+        if (!(deferred.get(~slot) instanceof Condition condition)) {
+            return UNASSIGNED;
+        }
+        cost++;
+        return store(condition, ValueLoopGraph.Kind.NUMBER);
     }
 
     private boolean push(int slot) {
@@ -530,49 +807,72 @@ final class ValueLoopDecoder {
         return true;
     }
 
-    /** Called once for a loop that no numeric plan covers. The body ends where the loop step begins. */
-    static ValueLoop decode(Bytecode code, NumericLoopDecoder.Header loop, int end, FunctionCaches caches) {
-        ValueLoopDecoder decoder = new ValueLoopDecoder(code, loop, end);
-        return decoder.decodeBody() ? decoder.link(caches) : null;
+    /** Compute a condition as a value: a boolean, or the number it converts to. */
+    private int store(Condition condition, ValueLoopGraph.Kind kind) {
+        int output = graph.add(new ValueLoopGraph.Register(kind, null, block));
+        ValueLoopGraph.Operation test = graph.add(new ValueLoopGraph.Operation(BranchingValueLoop.TEST, condition.left,
+                condition.right, output, block, cost));
+        test.site = condition.test;
+        test.expected = condition.expected;
+        test.unboxed = kind == ValueLoopGraph.Kind.NUMBER;
+        return output;
     }
 
-    /** A method load, which the matching call completes. A negative stack slot names one. */
+    private static boolean contains(int[] sources, int register) {
+        for (int source : sources) {
+            if (source == register) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Decode a loop that no numeric plan covers, and decode it again each time another variable has proved doubtful.
+     *
+     * @param end
+     *            where the loop step begins
+     * @param doubtful
+     *            the variables that have stopped an earlier plan. A path that reads one loads it for itself.
+     * @return null when no iteration could complete
+     */
+    static ValueLoop decode(Bytecode code, NumericLoopDecoder.Header loop, int end, FunctionCaches caches,
+            Set<ValueLoop.Variable> doubtful) {
+        ValueLoopDecoder decoder = new ValueLoopDecoder(code, loop, end, doubtful);
+        decoder.decodeUntil(end);
+        if (decoder.reachable) {
+            decoder.jump(end);
+        }
+        return decoder.graph.link(caches, decoder.fresh, decoder.space, decoder.callCount);
+    }
+
+    /** What each path leaves in a stack slot or a local, or null when all of them agree. */
+    private static int[] sources(ValueLoopGraph.Merge merge, boolean onStack, int index) {
+        int[] sources = new int[merge.edges.size()];
+        boolean same = true;
+        for (int i = 0; i < sources.length; i++) {
+            ValueLoopGraph.Edge edge = merge.edges.get(i);
+            sources[i] = onStack ? edge.stack[index] : edge.bindings[index];
+            same &= sources[i] == sources[0];
+        }
+        return same ? null : sources;
+    }
+
+    /** A test whose result nothing has asked for as a value. Its registers never change, so it can wait. */
+    private record Condition(int test, int left, int right, boolean expected) {
+    }
+
+    /** A guard that later instructions of the same path can share, and the register that has passed it. */
+    private record Guard(int source, int output) {
+    }
+
+    private enum Marker {
+        HANDLER,
+        RETURN
+    }
+
+    /** A method load, which the matching call completes. */
     private record Method(int receiver, int atom) {
     }
 
-    private static final class Operation {
-        private int[] arguments;
-        private int atom = UNASSIGNED;
-        private int callee = UNASSIGNED;
-        private final int cost;
-        private final int left;
-        private final int op;
-        private final int output;
-        private final int right;
-        private int site;
-        private boolean unboxed;
-
-        Operation(int op, int left, int right, int output, int cost) {
-            this.op = op;
-            this.left = left;
-            this.right = right;
-            this.output = output;
-            this.cost = cost;
-        }
-    }
-
-    private static final class Register {
-        private final JSValue literal;
-        /** Whether something reads the unboxed number. */
-        private boolean number;
-        /** Whether the register is a number by construction rather than by a guard. */
-        private final boolean unboxed;
-        /** Whether something reads the reference. */
-        private boolean value;
-
-        Register(JSValue literal, boolean unboxed) {
-            this.literal = literal;
-            this.unboxed = unboxed;
-        }
-    }
 }

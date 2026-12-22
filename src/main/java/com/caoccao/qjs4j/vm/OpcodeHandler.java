@@ -1114,7 +1114,7 @@ public final class OpcodeHandler {
     /**
      * The {@code typeof} result as one of the eight shared strings, so the operator allocates nothing.
      */
-    private static JSString typeofString(String type) {
+    static JSString typeofString(String type) {
         return switch (type) {
             case "undefined" -> TYPEOF_UNDEFINED;
             case "object" -> TYPEOF_OBJECT;

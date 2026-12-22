@@ -24,6 +24,8 @@ import com.caoccao.qjs4j.core.property.InstanceOfCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * Execution caches shared by a function template and its closures. Names are indexed by atom. Stack markers, object
@@ -105,7 +107,10 @@ public final class FunctionCaches {
         return siteData != null && siteData[pc] instanceof JSPropertyCache.Bindings bindings ? bindings : null;
     }
 
-    /** Only decode the general path when unboxed execution is unavailable or a guard has failed. */
+    /**
+     * Only decode the general path when unboxed execution is unavailable or a guard has failed. Return null for an
+     * interval that the interpreter runs alone, so that it need not leave its loop.
+     */
     CallLoop getCallLoop(int header, int jump) {
         if (siteData == null || !(siteData[jump] instanceof LoopFeedback feedback)) {
             return null;
@@ -113,11 +118,11 @@ public final class FunctionCaches {
         if (feedback.plan != null && !feedback.missed) {
             return null;
         }
-        if (!feedback.decodedCalls) {
-            feedback.calls = CallLoop.decode(bytecode, header, jump, this);
+        if (!feedback.decodedCalls || feedback.doubtsVariable()) {
+            feedback.calls = CallLoop.decode(bytecode, header, jump, this, feedback.doubtful);
             feedback.decodedCalls = true;
         }
-        return feedback.calls;
+        return feedback.calls == null || feedback.calls.waits() ? null : feedback.calls;
     }
 
     /**
@@ -374,12 +379,31 @@ public final class FunctionCaches {
         static final Object WARM = new Object();
         CallLoop calls;
         boolean decodedCalls;
+        Set<ValueLoop.Variable> doubtful = Set.of();
         boolean missed;
         final NumericLoop plan;
         int skip;
+        ValueLoop.Variable suspect;
 
         LoopFeedback(NumericLoop plan) {
             this.plan = plan;
+        }
+
+        /**
+         * Whether to decode the plan again because the same variable has stopped it twice. Once can be a variable that
+         * has no value yet. The next plan makes no assumption about it and loads it where a path reads it.
+         */
+        boolean doubtsVariable() {
+            ValueLoop.Variable variable = calls == null || calls.values == null ? null : calls.values.takeMismatch();
+            if (variable == null || !variable.equals(suspect)) {
+                suspect = variable == null ? suspect : variable;
+                return false;
+            }
+            if (doubtful.contains(variable)) {
+                return false;
+            }
+            doubtful = new HashSet<>(doubtful);
+            return doubtful.add(variable);
         }
     }
 
