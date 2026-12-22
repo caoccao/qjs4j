@@ -25,6 +25,12 @@ import com.caoccao.qjs4j.regexp.RegExpEngine;
 public final class RegExpPrototype {
     static final JSPropertyKey PROPERTY_FLAGS = JSPropertyKey.fromString("flags");
 
+    /** The text of a capture group, or undefined when the group took no part in the match. */
+    static JSValue captureValue(JSString input, int[] offsets, int group) {
+        int start = offsets[group * 2];
+        return start < 0 ? JSUndefined.INSTANCE : input.substring(start, offsets[group * 2 + 1]);
+    }
+
     /**
      * RegExp.prototype.compile(pattern, flags) AnnexB B.2.5.1 Reinitializes the RegExp object in-place.
      */
@@ -73,25 +79,22 @@ public final class RegExpPrototype {
         return regexp;
     }
 
-    private static JSValue createIndexPairValue(JSContext context, int[] pair) {
-        if (pair == null || pair.length < 2 || pair[0] < 0 || pair[1] < 0) {
+    private static JSValue createIndexPairValue(JSContext context, int[] offsets, int group) {
+        if (offsets[group * 2] < 0) {
             return JSUndefined.INSTANCE;
         }
         JSArray range = context.createJSArray();
-        range.push(JSNumber.of(pair[0]));
-        range.push(JSNumber.of(pair[1]));
+        range.push(JSNumber.of(offsets[group * 2]));
+        range.push(JSNumber.of(offsets[group * 2 + 1]));
         return range;
     }
 
-    private static JSValue createIndicesValue(JSContext context, int[][] indices, String[] groupNames) {
-        if (indices == null) {
-            return JSUndefined.INSTANCE;
-        }
+    private static JSValue createIndicesValue(JSContext context, int[] offsets, String[] groupNames) {
         JSArray indicesArray = context.createJSArray();
         JSObject groupIndices = new JSObject(context);
         groupIndices.setPrototype(null);
-        for (int i = 0; i < indices.length; i++) {
-            JSValue pairValue = createIndexPairValue(context, indices[i]);
+        for (int i = 0; i < offsets.length / 2; i++) {
+            JSValue pairValue = createIndexPairValue(context, offsets, i);
             indicesArray.push(pairValue);
             if (i > 0 && groupNames != null && i < groupNames.length) {
                 String groupName = groupNames[i];
@@ -107,23 +110,19 @@ public final class RegExpPrototype {
         return indicesArray;
     }
 
-    private static JSValue createNamedGroupsValue(JSContext context, String[] captures, String[] groupNames) {
-        if (groupNames == null || captures == null) {
+    static JSValue createNamedGroupsValue(JSContext context, JSString input, int[] offsets, String[] groupNames) {
+        if (groupNames == null) {
             return JSUndefined.INSTANCE;
         }
 
         JSObject groups = new JSObject(context);
         groups.setPrototype(null);
 
-        int maxLength = Math.min(captures.length, groupNames.length);
+        int maxLength = Math.min(offsets.length / 2, groupNames.length);
         for (int i = 1; i < maxLength; i++) {
             String groupName = groupNames[i];
-            if (groupName != null) {
-                if (captures[i] != null) {
-                    groups.createDataProperty(JSPropertyKey.fromString(groupName), new JSString(captures[i]));
-                } else if (!groups.hasOwnProperty(groupName)) {
-                    groups.createDataProperty(JSPropertyKey.fromString(groupName), JSUndefined.INSTANCE);
-                }
+            if (groupName != null && (offsets[i * 2] >= 0 || !groups.hasOwnProperty(groupName))) {
+                groups.createDataProperty(JSPropertyKey.fromString(groupName), captureValue(input, offsets, i));
             }
         }
         return groups;
@@ -193,76 +192,24 @@ public final class RegExpPrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String str = inputString.value();
-
-        long lastIndexLong = RegExpStringOperations.readLastIndex(context, regexp);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
+        int[] offsets = match(context, regexp, inputString.value());
+        if (offsets == null) {
+            return context.hasPendingException() ? JSUndefined.INSTANCE : JSNull.INSTANCE;
         }
-
-        // ES2024 22.2.7.2: Read flags AFTER ToLength(lastIndex), because
-        // side-effects during ToLength (e.g. RegExp.prototype.compile) may
-        // have changed the internal flags and engine.
-        boolean global = regexp.isGlobal();
-        boolean sticky = regexp.isSticky();
-
-        int lastIndex = 0;
-        if (global || sticky) {
-            if (lastIndexLong > str.length()) {
-                RegExpStringOperations.setLastIndexOrThrow(context, regexp, JSNumber.of(0));
-                if (context.hasPendingException()) {
-                    return JSUndefined.INSTANCE;
-                }
-                return JSNull.INSTANCE;
-            }
-            lastIndex = (int) lastIndexLong;
+        JSValue[] captures = new JSValue[offsets.length / 2];
+        for (int i = 0; i < captures.length; i++) {
+            captures[i] = captureValue(inputString, offsets, i);
         }
-
-        RegExpEngine engine = regexp.getEngine();
-        RegExpEngine.MatchResult result = engine.exec(str, lastIndex,
-                context.getVirtualMachine()::checkExecutionInterrupt);
-
-        if (result != null && result.matched()) {
-            String[] captures = result.captures();
-            JSValue[] values = new JSValue[captures.length];
-            for (int i = 0; i < captures.length; i++) {
-                values[i] = captures[i] == null ? JSUndefined.INSTANCE : new JSString(captures[i]);
-            }
-            JSArray array = context.createJSArray(values, true);
-
-            int[][] indices = result.indices();
-            if (indices != null && indices.length > 0) {
-                array.createDataProperty(JSPropertyKey.INDEX, JSNumber.of(indices[0][0]));
-            }
-            array.createDataProperty(JSPropertyKey.INPUT, inputString);
-            array.createDataProperty(JSPropertyKey.GROUPS,
-                    createNamedGroupsValue(context, captures, regexp.getBytecode().groupNames()));
-            if (regexp.hasIndices()) {
-                array.createDataProperty(JSPropertyKey.INDICES,
-                        createIndicesValue(context, indices, regexp.getBytecode().groupNames()));
-            }
-
-            context.updateRegExpLegacyStatics(str, captures, indices, lastIndex);
-
-            if (global || sticky) {
-                if (indices != null && indices.length > 0) {
-                    RegExpStringOperations.setLastIndexOrThrow(context, regexp, JSNumber.of(indices[0][1]));
-                    if (context.hasPendingException()) {
-                        return JSUndefined.INSTANCE;
-                    }
-                }
-            }
-
-            return array;
+        JSArray array = context.createJSArray(captures, true);
+        array.createDataProperty(JSPropertyKey.INDEX, JSNumber.of(offsets[0]));
+        array.createDataProperty(JSPropertyKey.INPUT, inputString);
+        String[] groupNames = regexp.getBytecode().groupNames();
+        array.createDataProperty(JSPropertyKey.GROUPS,
+                createNamedGroupsValue(context, inputString, offsets, groupNames));
+        if (regexp.hasIndices()) {
+            array.createDataProperty(JSPropertyKey.INDICES, createIndicesValue(context, offsets, groupNames));
         }
-
-        if (global || sticky) {
-            RegExpStringOperations.setLastIndexOrThrow(context, regexp, JSNumber.of(0));
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-        return JSNull.INSTANCE;
+        return array;
     }
 
     public static JSValue getDotAllAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -370,6 +317,36 @@ public final class RegExpPrototype {
 
     static boolean isRegExpPrototypeObject(JSContext context, JSValue value) {
         return value instanceof JSObject && value == context.getCachedRegExpPrototype();
+    }
+
+    /**
+     * RegExpBuiltinExec (ES2024 22.2.7.2) without the array it returns: find the next match, record it for the legacy
+     * static properties of RegExp and advance lastIndex. Most callers never look at the array.
+     *
+     * @return the offsets of {@link RegExpEngine#match}, or null when there is no match or an exception is pending
+     */
+    static int[] match(JSContext context, JSRegExp regexp, String input) {
+        long lastIndex = RegExpStringOperations.readLastIndex(context, regexp);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        // Read the flags after converting lastIndex, which can run script that recompiles the pattern.
+        boolean advances = regexp.isGlobal() || regexp.isSticky();
+        int[] offsets = null;
+        if (!advances || lastIndex <= input.length()) {
+            offsets = regexp.getEngine().match(input, advances ? (int) lastIndex : 0,
+                    context.getVirtualMachine()::checkExecutionInterrupt);
+        }
+        if (offsets != null) {
+            context.updateRegExpLegacyStatics(input, offsets);
+        }
+        if (advances) {
+            RegExpStringOperations.setLastIndexOrThrow(context, regexp, JSNumber.of(offsets == null ? 0 : offsets[1]));
+            if (context.hasPendingException()) {
+                return null;
+            }
+        }
+        return offsets;
     }
 
     /**

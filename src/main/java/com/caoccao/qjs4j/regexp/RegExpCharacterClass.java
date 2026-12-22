@@ -35,7 +35,7 @@ final class RegExpCharacterClass {
      * JavaScript whitespace ranges for \s (differs from Unicode White_Space: includes U+FEFF which is not in the
      * Unicode White_Space property). Pairs of [start, end] inclusive.
      */
-    private static final int[] JS_WHITESPACE_RANGES = {0x0009, 0x000D, // TAB, LF, VT, FF, CR
+    static final int[] JS_WHITESPACE_RANGES = {0x0009, 0x000D, // TAB, LF, VT, FF, CR
             0x0020, 0x0020, // SPACE
             0x00A0, 0x00A0, // NO-BREAK SPACE
             0x1680, 0x1680, // OGHAM SPACE MARK
@@ -138,7 +138,9 @@ final class RegExpCharacterClass {
         context.emitPreviousIfBackward(isBackwardDirection);
         boolean emitInvertedRanges = isInverted;
         if (isInverted && context.isUnicodeMode() && context.isIgnoreCase()) {
-            propertyRanges = UnicodePropertyResolver.invertRanges(propertyRanges);
+            propertyRanges = context.isUnicodeSetsMode()
+                    ? property.inverted(context).ranges()
+                    : UnicodePropertyResolver.invertRanges(propertyRanges);
             emitInvertedRanges = false;
         }
         emitRanges(context, propertyRanges, emitInvertedRanges);

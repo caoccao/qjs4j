@@ -142,7 +142,8 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
                 if (context.lastUnicodeSetsOperandWasRange) {
                     throw new RegExpSyntaxException("Invalid set operation in character class");
                 }
-                result = "&&".equals(operator) ? result.filter(right, true) : result.filter(right, false);
+                result = result.withCaseVariants(context).filter(right.withCaseVariants(context),
+                        "&&".equals(operator));
             }
             if (!isUnicodeSetsClassEnd(context)) {
                 throw new RegExpSyntaxException("Invalid set operation in character class");
@@ -201,7 +202,7 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
     private static RegExpUnicodeSet parseUnicodeSetsPropertyEscapeSet(RegExpCompilation context, boolean inverted) {
         RegExpUnicodeSet set = readProperty(context, !inverted);
         if (inverted) {
-            return new RegExpUnicodeSet(UnicodePropertyResolver.invertRanges(set.ranges()), List.of(), null);
+            return set.inverted(context);
         }
         return set.sequences().isEmpty() ? set : set.normalized();
     }
@@ -270,8 +271,7 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
             if (!extendedClassSet.sequences().isEmpty()) {
                 throw new RegExpSyntaxException("Invalid UnicodeSets negated class");
             }
-            extendedClassSet = new RegExpUnicodeSet(UnicodePropertyResolver.invertRanges(extendedClassSet.ranges()),
-                    List.of(), null);
+            extendedClassSet = extendedClassSet.inverted(context);
         }
 
         return extendedClassSet;
@@ -315,6 +315,24 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
             }
         }
         return new RegExpUnicodeSet(filtered, kept, null);
+    }
+
+    /** The code points outside this set. */
+    RegExpUnicodeSet inverted(RegExpCompilation context) {
+        return new RegExpUnicodeSet(UnicodePropertyResolver.invertRanges(withCaseVariants(context).ranges), List.of(),
+                null);
+    }
+
+    /** The same set, or when the pattern ignores case an equivalent one that another set can be compared with. */
+    private RegExpUnicodeSet withCaseVariants(RegExpCompilation context) {
+        if (!context.isIgnoreCase()) {
+            return this;
+        }
+        List<int[]> folded = new ArrayList<>();
+        for (int[] sequence : sequences) {
+            folded.add(Arrays.stream(sequence).map(CharacterProperties::caseFold).toArray());
+        }
+        return new RegExpUnicodeSet(RegExpCharacterSet.withCaseVariants(ranges), folded, singleCodePoint);
     }
 
     private record Sequence(int[] points) {

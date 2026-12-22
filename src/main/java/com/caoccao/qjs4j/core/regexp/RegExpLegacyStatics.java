@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.core.regexp;
 
 import com.caoccao.qjs4j.core.JSContext;
 
-import java.util.Arrays;
-
 /**
  * One realm's RegExp legacy static state: {@code RegExp.input}, {@code RegExp.lastMatch}, {@code RegExp.lastParen},
  * {@code RegExp.leftContext}, {@code RegExp.rightContext} and {@code RegExp.$1} through {@code RegExp.$9}.
@@ -29,46 +27,34 @@ import java.util.Arrays;
  * class, so {@code RegExpConstructor} and {@code RegExpPrototype} are unaffected.
  */
 public final class RegExpLegacyStatics {
-    /**
-     * {@code RegExp.$1} through {@code RegExp.$9}, in that order.
-     */
-    private final String[] captures;
+    /** The number of captures with a name: {@code RegExp.$1} through {@code RegExp.$9}. */
+    private static final int ADDRESSABLE_CAPTURES = 9;
     private String input;
-    private String lastMatch;
-    private String lastParen;
     /**
-     * {@code RegExp.leftContext}, built from {@link #matchSubject} on first read; null until then.
+     * {@code RegExp.leftContext}, built on first read; null until then.
      */
     private String leftContext;
+    /** The start and the end of the last match in {@link #matchSubject}, then those of each of its captures. */
+    private int[] offsets;
     /**
-     * Where the last match ended in {@link #matchSubject}: the start of {@code RegExp.rightContext}.
-     */
-    private int matchEnd;
-    /**
-     * Where the last match started in {@link #matchSubject}: the end of {@code RegExp.leftContext}.
-     */
-    private int matchStart;
-    /**
-     * The subject of the last successful match. Kept apart from {@link #input}, which a script can reassign without
-     * changing {@code RegExp.leftContext} or {@code RegExp.rightContext}.
-     */
-    private String matchSubject;
-    /**
-     * {@code RegExp.rightContext}, built from {@link #matchSubject} on first read; null until then.
+     * {@code RegExp.rightContext}, built on first read; null until then.
      */
     private String rightContext;
+    /**
+     * The subject of the last successful match. Kept apart from {@link #input}, which a script can reassign without
+     * changing the values that come from the match.
+     */
+    private String subject;
 
     public RegExpLegacyStatics() {
-        captures = new String[9];
-        input = "";
-        lastMatch = "";
-        lastParen = "";
-        matchSubject = "";
-        matchStart = 0;
-        matchEnd = 0;
-        leftContext = "";
-        rightContext = "";
-        Arrays.fill(captures, "");
+        update("", new int[]{0, 0});
+    }
+
+    private String capture(int index) {
+        // A group that took no part in the match has no offsets, and a closed context has no subject.
+        return offsets[index * 2] < 0 || subject == null
+                ? ""
+                : subject.substring(offsets[index * 2], offsets[index * 2 + 1]);
     }
 
     /**
@@ -79,52 +65,58 @@ public final class RegExpLegacyStatics {
      * @return the capture, or the empty string when there is none
      */
     public String getCapture(int captureIndex) {
-        if (captureIndex < 1 || captureIndex > captures.length) {
-            return "";
-        }
-        String captureValue = captures[captureIndex - 1];
-        if (captureValue == null) {
-            return "";
-        } else {
-            return captureValue;
-        }
+        return captureIndex < 1 || captureIndex > ADDRESSABLE_CAPTURES || captureIndex >= offsets.length / 2
+                ? ""
+                : capture(captureIndex);
     }
 
     public String getInput() {
         return input;
     }
 
+    /**
+     * The value of {@code RegExp.lastMatch}.
+     *
+     * @return the text of the last match, or null after {@link #release()}
+     */
     public String getLastMatch() {
-        return lastMatch;
+        return subject == null ? null : capture(0);
     }
 
+    /**
+     * The value of {@code RegExp.lastParen}: the last capture group by position, whether or not it took part in the
+     * match. {@code /(a)|(z)/.exec('a')} gives the empty string, as in V8. QuickJS has no legacy statics, so V8 is the
+     * reference here.
+     *
+     * @return the capture, or null after {@link #release()}
+     */
     public String getLastParen() {
-        return lastParen;
+        if (subject == null) {
+            return null;
+        }
+        return offsets.length > 2 ? capture(offsets.length / 2 - 1) : "";
     }
 
     /**
      * The value of {@code RegExp.leftContext}: the last match's subject before the match.
-     * <p>
-     * Built on first read rather than on every match. Copying both contexts on each match copied the whole subject once
-     * per match, which made a global replace, split or exec loop quadratic in the subject length.
      *
      * @return the left context, or null after {@link #release()}
      */
     public String getLeftContext() {
-        if (leftContext == null && matchSubject != null) {
-            leftContext = matchSubject.substring(0, matchStart);
+        if (leftContext == null && subject != null) {
+            leftContext = subject.substring(0, offsets[0]);
         }
         return leftContext;
     }
 
     /**
-     * The value of {@code RegExp.rightContext}: the last match's subject after the match, built on first read.
+     * The value of {@code RegExp.rightContext}: the last match's subject after the match.
      *
      * @return the right context, or null after {@link #release()}
      */
     public String getRightContext() {
-        if (rightContext == null && matchSubject != null) {
-            rightContext = matchSubject.substring(matchEnd);
+        if (rightContext == null && subject != null) {
+            rightContext = subject.substring(offsets[1]);
         }
         return rightContext;
     }
@@ -136,11 +128,8 @@ public final class RegExpLegacyStatics {
      * must own nothing.
      */
     public void release() {
-        Arrays.fill(captures, "");
         input = null;
-        lastMatch = null;
-        lastParen = null;
-        matchSubject = null;
+        subject = null;
         leftContext = null;
         rightContext = null;
     }
@@ -154,75 +143,20 @@ public final class RegExpLegacyStatics {
     }
 
     /**
-     * Record the result of a successful match.
+     * Record a successful match. The strings are built when a script reads them, which it hardly ever does. Copying the
+     * text around each match would also make a global replace, split or exec loop quadratic in the subject length.
      *
-     * @param inputValue
+     * @param subject
      *            the subject string
-     * @param captureValues
-     *            the match and its captures, index 0 being the whole match
-     * @param captureIndices
-     *            the start/end offsets of each capture, or null when unavailable
-     * @param fallbackStartIndex
-     *            where to start searching for the match when offsets are unavailable
+     * @param offsets
+     *            the start and the end of the match and then of each capture, with a negative start for a group that
+     *            took no part; the caller must not change the array afterwards
      */
-    public void update(String inputValue, String[] captureValues, int[][] captureIndices, int fallbackStartIndex) {
-        String normalizedInput = inputValue != null ? inputValue : "";
-        input = normalizedInput;
-
-        String matchedText = "";
-        if (captureValues != null && captureValues.length > 0 && captureValues[0] != null) {
-            matchedText = captureValues[0];
-        }
-
-        int inputLength = normalizedInput.length();
-        int matchStart = 0;
-        int matchEnd = 0;
-        if (captureIndices != null && captureIndices.length > 0 && captureIndices[0] != null
-                && captureIndices[0].length >= 2) {
-            matchStart = Math.max(0, Math.min(inputLength, captureIndices[0][0]));
-            matchEnd = Math.max(matchStart, Math.min(inputLength, captureIndices[0][1]));
-            if (matchedText.isEmpty() && matchEnd >= matchStart) {
-                matchedText = normalizedInput.substring(matchStart, matchEnd);
-            }
-        } else if (!matchedText.isEmpty()) {
-            int normalizedFallbackStart = Math.max(0, fallbackStartIndex);
-            int foundIndex = normalizedInput.indexOf(matchedText, normalizedFallbackStart);
-            if (foundIndex < 0) {
-                foundIndex = normalizedInput.indexOf(matchedText);
-            }
-            if (foundIndex >= 0) {
-                matchStart = foundIndex;
-                matchEnd = Math.min(inputLength, foundIndex + matchedText.length());
-            }
-        }
-
-        lastMatch = matchedText;
-        matchSubject = normalizedInput;
-        this.matchStart = matchStart;
-        this.matchEnd = matchEnd;
-        leftContext = null;
-        rightContext = null;
-
-        for (int captureIndex = 0; captureIndex < captures.length; captureIndex++) {
-            String captureValue = "";
-            int captureValueIndex = captureIndex + 1;
-            if (captureValues != null && captureValueIndex < captureValues.length
-                    && captureValues[captureValueIndex] != null) {
-                captureValue = captureValues[captureValueIndex];
-            }
-            captures[captureIndex] = captureValue;
-        }
-
-        // `RegExp.lastParen` is the last capture group by position, whether or not it participated,
-        // not the last one that did: `/(a)|(z)/.exec('a')` gives "", as in V8. QuickJS has no legacy
-        // statics, so V8 is the reference here.
-        String lastParenValue = "";
-        if (captureValues != null && captureValues.length > 1) {
-            String lastCaptureValue = captureValues[captureValues.length - 1];
-            if (lastCaptureValue != null) {
-                lastParenValue = lastCaptureValue;
-            }
-        }
-        lastParen = lastParenValue;
+    public void update(String subject, int[] offsets) {
+        this.input = subject;
+        this.subject = subject;
+        this.offsets = offsets;
+        this.leftContext = null;
+        this.rightContext = null;
     }
 }

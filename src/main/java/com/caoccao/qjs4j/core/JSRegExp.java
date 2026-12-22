@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.regexp.RegExpCompilationCache;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.regexp.RegExpBytecode;
 import com.caoccao.qjs4j.regexp.RegExpCompiler;
@@ -88,22 +89,19 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
         return pattern;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     private void initialize(String pattern, String flags) {
-        String nextPattern = pattern != null ? pattern : "";
-        String rawFlags = flags != null ? flags : "";
-
-        RegExpCompiler compiler = new RegExpCompiler(getContext().getUnicodePropertyResolver());
-        RegExpBytecode nextBytecode = compiler.compile(nextPattern, rawFlags);
-        RegExpEngine nextEngine = new RegExpEngine(nextBytecode,
-                getContext().getRuntime().getOptions().getRegExpBacktrackLimit());
-        String nextFlags = nextBytecode.flagsToString();
-
+        RegExpCompilationCache.Entry compiled = getContext().getRegExpCompilationCache()
+                .compile(pattern != null ? pattern : "", flags != null ? flags : "");
         // Update internal slots only after successful compilation.
-        this.pattern = nextPattern;
-        this.bytecode = nextBytecode;
-        this.engine = nextEngine;
-        this.flags = nextFlags;
-
+        this.pattern = compiled.pattern();
+        this.bytecode = compiled.bytecode();
+        this.engine = compiled.engine();
+        this.flags = compiled.flags();
     }
 
     /**

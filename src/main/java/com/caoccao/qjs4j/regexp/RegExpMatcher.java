@@ -16,818 +16,520 @@
 
 package com.caoccao.qjs4j.regexp;
 
-import static com.caoccao.qjs4j.regexp.RegExpBytecode.readU16;
-import static com.caoccao.qjs4j.regexp.RegExpBytecode.readU32;
 import static com.caoccao.qjs4j.regexp.RegExpEngine.INTERRUPT_POLL_INTERVAL;
-import com.caoccao.qjs4j.regexp.RegExpEngine.MatchResult;
+
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
-import com.caoccao.qjs4j.unicode.CharacterProperties;
 import com.caoccao.qjs4j.unicode.UnicodeData;
 import java.util.Arrays;
-import java.util.Objects;
 
-/** The captures, input cursor and backtracking budget of one RegExp execution. */
+/**
+ * The state, backtracking stack and budgets of one search with a {@link RegExpProgram}.
+ * <p>
+ * A position is always an offset in UTF-16 code units, as in V8 and QuickJS. In Unicode mode the character at a
+ * position is a code point, so one step over a surrogate pair is two units long. Copying the subject into an array of
+ * code points would cost time and memory in proportion to its whole length for every match of a global search.
+ */
 final class RegExpMatcher {
     /**
-     * Ints per entry on the backtrack stack: {@code pc}, {@code pos}, {@code stateOffset}.
-     * <p>
-     * Saved state lives in {@link #stateData} and is written only when it actually changes, so an entry is 12 bytes and
-     * the budget buys a comparable amount of backtracking to V8's. Captures and registers held inline in every entry,
-     * sized for 16 registers, would cost {@code 3 + 2 * captureCount + 16} ints per backtrack point — 84 bytes for a
-     * group-less pattern, against the 4 bytes of a V8 slot. Test262's {@code property-escapes} tests match a greedy
-     * {@code +} against every code point in Unicode, ~1.11 million backtrack points, which at 84 bytes each is ~93 MiB:
-     * above V8's whole 64 MiB budget, for a pattern V8 matches comfortably.
-     * <p>
-     * A state is {@code 2 * captureCount + registerCount} ints, with the real register count the compiler reports
-     * rather than a fixed 16: almost no pattern allocates any registers — only the zero-advance check does. Together
-     * the compact entry and the sized state are what let {@code /^([\s\S])+$/u}, which dirties state on every iteration
-     * and so cannot share a saved copy, match the same subject V8 matches.
+     * Ints in a choice on the stack: the last position to resume at, the next position to resume at, and the
+     * instruction to resume with, which is never negative. The positions differ only for a run, which gives back one
+     * character each time it is resumed, so a run needs one choice however long it is.
      */
-    private static final int BACKTRACK_ENTRY_SIZE = 3;
-    private static final int INITIAL_BACKTRACK_ENTRIES = 64;
-    private static final int INITIAL_SAVED_STATES = 4;
+    private static final int CHOICE_SIZE = 3;
+    private static final int INITIAL_STACK_SIZE = 48;
     /**
-     * Hard cap on the backtracking stack, in bytes — V8's {@code RegExpStack::kMaximumStackSize}, {@code 64 * MB} in
-     * {@code src/regexp/regexp-stack.h}.
-     * <p>
-     * A cap in <em>entries</em> is not a memory bound and does not correspond to anything V8 has: V8 bounds the bytes
-     * and lets the entry count fall out of the frame size. Counting entries instead made the budget mean different
-     * things for different patterns — at 2<sup>20</sup> entries a one-group pattern reserved 21 ints each and a
-     * 100,000-group pattern 200,019 — and it silently set the real ceiling far below V8's for ordinary patterns.
-     *
-     * @see #MAX_BACKTRACK_INTS
+     * Hard cap on the backtracking stack, in bytes: V8's {@code RegExpStack::kMaximumStackSize}, {@code 64 * MB} in
+     * {@code src/regexp/regexp-stack.h}. V8 bounds the bytes and lets the number of entries follow from their size. A
+     * cap on entries would mean something else for each pattern.
      */
-    private static final int MAX_BACKTRACK_BYTES = 64 * 1024 * 1024;
-    /**
-     * {@link #MAX_BACKTRACK_BYTES} expressed in {@code int} slots, which is what the two stacks are measured in. The
-     * entry stack and the saved-state store share this one budget.
-     */
-    private static final int MAX_BACKTRACK_INTS = MAX_BACKTRACK_BYTES / Integer.BYTES;
+    private static final int MAX_STACK_BYTES = 64 * 1024 * 1024;
+    private static final int MAX_STACK_SIZE = MAX_STACK_BYTES / Integer.BYTES;
+    /** The last int of a saved state, which follows the value of every slot. */
+    private static final int SAVED_STATE = -1;
+    /** The last int of a saved {@link #skippedSteps}, which follows its value. */
+    private static final int SKIPPED_STEPS = -2;
 
-    // The backtrack stack proper: BACKTRACK_ENTRY_SIZE ints per entry, [pc, pos, stateOffset].
-    private int[] backtrackData;
-    /**
-     * Budget of backtracking steps for this match attempt; 0 means unbounded.
-     */
+    /** Budget of backtracking steps for this search; 0 means unbounded. */
     private final long backtrackLimit;
-    /**
-     * Backtracking steps consumed so far.
-     */
     private long backtrackSteps;
-    private int backtrackTop;
-    private final int captureCount;
-    private final int[] captureEnds;
-    private final int[] captureStarts;
-    private final int[] codePoints;
-    private final String[] groupNames;
     private final String input;
     private final int inputLength;
-    /**
-     * Steps left before the next call to {@link #interruptProbe}.
-     */
-    private int interruptCountdown = INTERRUPT_POLL_INTERVAL;
-    /**
-     * The host's interrupt and deadline check, or null.
-     */
+    /** Work left before the next call to {@link #interruptProbe}. */
+    private long interruptCountdown = INTERRUPT_POLL_INTERVAL;
+    /** The host's interrupt and deadline check, or null. */
     private final Runnable interruptProbe;
-    private int lastStateOffset;
-    private int pos; // Current position in code points
-    private final RegExpBytecode program;
+    /** Where {@link #backtrack} resumes. */
+    private int position;
+    private final RegExpProgram program;
     /**
-     * Registers this pattern allocated, from the compiler. Sized to what the pattern uses rather than to
-     * {@link RegExpBytecode.ExecutionLimits#MAX_REGISTERS}: the saved state is copied on every backtrack point where
-     * state changed, and 16 registers is 64 bytes per point that almost no pattern needs.
+     * Characters that the runs since the latest choice will not give back. Backtracking past those runs spends as many
+     * steps as giving the characters back one at a time would have.
      */
-    private final int registerCount;
-    private final int[] registers; // Registers for loop counters and position tracking (QuickJS
-    // capture[2*captureCount+...])
-    // Saved captures and registers, appended only when they have actually changed since the
-    // last save. Consecutive entries with unmodified state share one copy by pointing at the
-    // same offset, which is what keeps a greedy loop's backtrack points at 12 bytes each.
-    private int[] stateData;
-    private boolean stateDirty; // true if captures/registers modified since last state save
-    /**
-     * Ints per saved state: {@code captureCount * 2 + registerCount}.
-     */
-    private final int stateSize;
-    private int stateTop;
+    private int skippedSteps;
+    private int[] stack;
+    private int stackTop;
+    /** The slots of the {@link RegExpProgram}. Within a pattern, {@link #store} changes them. */
+    private final int[] state;
+    /** Whether a surrogate pair is one character. */
     private final boolean unicode;
 
-    private RegExpMatcher(RegExpBytecode program, String input, int[] codePoints, long backtrackLimit,
-            Runnable interruptProbe) {
+    private RegExpMatcher(RegExpProgram program, String input, long backtrackLimit, Runnable interruptProbe) {
         this.program = program;
         this.input = input;
-        this.codePoints = codePoints;
-        this.unicode = codePoints != null;
-        this.inputLength = unicode ? codePoints.length : input.length();
+        this.inputLength = input.length();
+        this.unicode = program.unicode();
         this.backtrackLimit = backtrackLimit;
         this.interruptProbe = interruptProbe;
-        this.registerCount = Math.max(0,
-                Math.min(program.registerCount(), RegExpBytecode.ExecutionLimits.MAX_REGISTERS));
-        this.captureCount = program.captureCount();
-        this.groupNames = program.groupNames();
-        this.captureStarts = new int[captureCount];
-        this.captureEnds = new int[captureCount];
-        this.registers = new int[registerCount];
-        this.stateSize = captureCount * 2 + registerCount;
-        this.stateDirty = true;
+        this.state = new int[program.stateSize()];
+    }
+
+    /** The character that starts at a position. */
+    private int at(int pos) {
+        return unicode ? input.codePointAt(pos) : input.charAt(pos);
     }
 
     /**
-     * ES spec Canonicalize for case-insensitive matching. Non-Unicode mode: toUpperCase, but if ch >= 128 and result <
-     * 128, return ch unchanged. Unicode mode: simple case fold.
+     * Return to the latest choice above {@code base}, restoring the state it was made with, and leave where to resume
+     * in {@link #position}.
+     * <p>
+     * The matcher is a backtracking engine, so a pattern like {@code /(a+)+$/} takes time exponential in the length of
+     * the subject. Its stack stays shallow meanwhile, so counting the steps is what bounds it.
+     *
+     * @return the instruction to resume with, or -1 when no choice is left
      */
-    private int canonicalize(int ch) {
-        if (unicode) {
-            return CharacterProperties.caseFold(ch);
-        }
-        int upper = Character.toUpperCase(ch);
-        // ES2024 22.2.2.8.2: if ch >= 128 and upper < 128, return ch unchanged
-        if (ch >= 128 && upper < 128) {
-            return ch;
-        }
-        return upper;
-    }
-
-    private int charOffset(int from, int to, int offset) {
-        if (!unicode) {
-            return to;
-        }
-        for (int i = from; i < to && i < inputLength; i++) {
-            offset += Character.charCount(inputAt(i));
-        }
-        return offset;
-    }
-
-    private boolean codePointEqualsIgnoreCaseUnicode(int leftCodePoint, int rightCodePoint) {
-        if (leftCodePoint == rightCodePoint) {
-            return true;
-        }
-        // U+0130 and U+0131 fold only to themselves under simple case folding (their i/I foldings are Turkic),
-        // but Java's case-insensitive comparison relates them to i and I: /[İ]/iu matched "i", as V8 does not.
-        if (leftCodePoint == 0x0130 || leftCodePoint == 0x0131 || rightCodePoint == 0x0130
-                || rightCodePoint == 0x0131) {
-            return false;
-        }
-        String leftString = new String(Character.toChars(leftCodePoint));
-        String rightString = new String(Character.toChars(rightCodePoint));
-        return leftString.equalsIgnoreCase(rightString);
-    }
-
-    private void copyCapturesFrom(RegExpMatcher other) {
-        stateDirty = true;
-        System.arraycopy(other.captureStarts, 0, captureStarts, 0, captureCount);
-        System.arraycopy(other.captureEnds, 0, captureEnds, 0, captureCount);
-    }
-
-    private MatchResult createResult() {
-        // Save the end position of the overall match (capture group 0)
-        if (captureCount > 0) {
-            captureEnds[0] = pos;
-        }
-
-        int startIndex = captureCount > 0 ? captureStarts[0] : -1;
-        int endIndex = captureCount > 0 ? captureEnds[0] : -1;
-
-        String[] captures = new String[captureCount];
-        int[][] indices = new int[captureCount][2];
-
-        for (int i = 0; i < captureCount; i++) {
-            if (captureStarts[i] >= 0 && captureEnds[i] >= 0) {
-                int start = captureStarts[i];
-                int end = captureEnds[i];
-
-                int charStart = charOffset(0, start, 0);
-                int charEnd = charOffset(start, end, charStart);
-
-                captures[i] = input.substring(charStart, charEnd);
-                indices[i][0] = charStart;
-                indices[i][1] = charEnd;
-            } else {
-                indices[i][0] = -1;
-                indices[i][1] = -1;
+    private int backtrack(int base) {
+        spend(skippedSteps);
+        skippedSteps = 0;
+        while (stackTop > base) {
+            int resume = stack[stackTop - 1];
+            if (resume == SAVED_STATE) {
+                restoreState();
+                continue;
             }
-        }
-
-        return new MatchResult(true, startIndex, endIndex, captures, indices);
-    }
-
-    /**
-     * Execute the bytecode starting from the given instruction pointer.
-     */
-    private boolean execute(int start, int end, boolean assertionBody) {
-        byte[] bc = program.instructions();
-        int pc = start;
-        resetBacktrack();
-
-        while (true) {
-            match : while (pc < end) {
-                int op = bc[pc] & 0xFF;
-
-                switch (op) {
-                    case RegExpOpcodeCodes.CHAR, RegExpOpcodeCodes.CHAR_I -> {
-                        if (!matchChar(readU16(bc, pc + 1), op == RegExpOpcodeCodes.CHAR_I)) {
-                            break match;
-                        }
-                        pc += 3;
-                    }
-                    case RegExpOpcodeCodes.CHAR32, RegExpOpcodeCodes.CHAR32_I -> {
-                        if (!matchChar(readU32(bc, pc + 1), op == RegExpOpcodeCodes.CHAR32_I)) {
-                            break match;
-                        }
-                        pc += 5;
-                    }
-
-                    case RegExpOpcodeCodes.DOT -> {
-                        if (!matchDot()) {
-                            break match;
-                        }
-                        pc += 1;
-                    }
-
-                    case RegExpOpcodeCodes.ANY -> {
-                        if (!matchAny()) {
-                            break match;
-                        }
-                        pc += 1;
-                    }
-
-                    case RegExpOpcodeCodes.LINE_START, RegExpOpcodeCodes.LINE_START_M -> {
-                        if (!matchLineStart(op == RegExpOpcodeCodes.LINE_START_M)) {
-                            break match;
-                        }
-                        pc += 1;
-                    }
-
-                    case RegExpOpcodeCodes.LINE_END, RegExpOpcodeCodes.LINE_END_M -> {
-                        if (!matchLineEnd(op == RegExpOpcodeCodes.LINE_END_M)) {
-                            break match;
-                        }
-                        pc += 1;
-                    }
-
-                    case RegExpOpcodeCodes.MATCH -> {
-                        return true;
-                    }
-
-                    case RegExpOpcodeCodes.LOOKAHEAD, RegExpOpcodeCodes.LOOKBEHIND,
-                            RegExpOpcodeCodes.NEGATIVE_LOOKAHEAD, RegExpOpcodeCodes.NEGATIVE_LOOKBEHIND -> {
-                        int len = readU32(bc, pc + 1);
-                        RegExpMatcher assertion = executeAssertion(pc + 5, len, end);
-                        boolean negative = op == RegExpOpcodeCodes.NEGATIVE_LOOKAHEAD
-                                || op == RegExpOpcodeCodes.NEGATIVE_LOOKBEHIND;
-                        if ((assertion != null) == negative) {
-                            break match;
-                        }
-                        if (assertion != null) {
-                            copyCapturesFrom(assertion);
-                        }
-                        pc += 5 + len;
-                    }
-
-                    case RegExpOpcodeCodes.LOOKAHEAD_MATCH, RegExpOpcodeCodes.NEGATIVE_LOOKAHEAD_MATCH,
-                            RegExpOpcodeCodes.LOOKBEHIND_MATCH, RegExpOpcodeCodes.NEGATIVE_LOOKBEHIND_MATCH -> {
-                        return true;
-                    }
-
-                    case RegExpOpcodeCodes.SAVE_START -> {
-                        int captureIndex = readU16(bc, pc + 1);
-                        saveStart(captureIndex);
-                        pc += 3;
-                    }
-
-                    case RegExpOpcodeCodes.SAVE_END -> {
-                        int captureIndex = readU16(bc, pc + 1);
-                        saveEnd(captureIndex);
-                        pc += 3;
-                    }
-
-                    case RegExpOpcodeCodes.RANGE, RegExpOpcodeCodes.RANGE_I, RegExpOpcodeCodes.NOT_RANGE,
-                            RegExpOpcodeCodes.NOT_RANGE_I -> {
-                        // The size of a large Unicode class can exceed 16 bits.
-                        int length = readU32(bc, pc + 1);
-                        boolean ignoreCase = op == RegExpOpcodeCodes.RANGE_I || op == RegExpOpcodeCodes.NOT_RANGE_I;
-                        boolean negated = op == RegExpOpcodeCodes.NOT_RANGE || op == RegExpOpcodeCodes.NOT_RANGE_I;
-                        if (!matchRange(bc, pc + 5, ignoreCase, negated)) {
-                            break match;
-                        }
-                        pc += 5 + length;
-                    }
-                    case RegExpOpcodeCodes.SPACE, RegExpOpcodeCodes.NOT_SPACE -> {
-                        if (!matchSpace(op == RegExpOpcodeCodes.NOT_SPACE)) {
-                            break match;
-                        }
-                        pc++;
-                    }
-                    case RegExpOpcodeCodes.BACK_REFERENCE, RegExpOpcodeCodes.BACK_REFERENCE_I,
-                            RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE, RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE_I -> {
-                        boolean backward = op == RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE
-                                || op == RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE_I;
-                        boolean folded = op == RegExpOpcodeCodes.BACK_REFERENCE_I
-                                || op == RegExpOpcodeCodes.BACKWARD_BACK_REFERENCE_I;
-                        if (!matchBackReference(readU16(bc, pc + 1), folded, backward)) {
-                            break match;
-                        }
-                        pc += 3;
-                    }
-
-                    case RegExpOpcodeCodes.GOTO -> {
-                        int offset = readU32(bc, pc + 1);
-                        pc += 5 + offset;
-                    }
-
-                    case RegExpOpcodeCodes.WORD_BOUNDARY, RegExpOpcodeCodes.WORD_BOUNDARY_I -> {
-                        if (!matchWordBoundary(op == RegExpOpcodeCodes.WORD_BOUNDARY_I)) {
-                            break match;
-                        }
-                        pc += 1;
-                    }
-
-                    case RegExpOpcodeCodes.NOT_WORD_BOUNDARY, RegExpOpcodeCodes.NOT_WORD_BOUNDARY_I -> {
-                        if (!matchNotWordBoundary(op == RegExpOpcodeCodes.NOT_WORD_BOUNDARY_I)) {
-                            break match;
-                        }
-                        pc += 1;
-                    }
-
-                    case RegExpOpcodeCodes.SPLIT_GOTO_FIRST -> {
-                        int offset = readU32(bc, pc + 1);
-                        pushBacktrack(pc + 5);
-                        pc = pc + 5 + offset;
-                    }
-
-                    case RegExpOpcodeCodes.SPLIT_NEXT_FIRST -> {
-                        int offset = readU32(bc, pc + 1);
-                        pushBacktrack(pc + 5 + offset);
-                        pc += 5;
-                    }
-
-                    case RegExpOpcodeCodes.SET_I32 -> {
-                        int register = bc[pc + 1] & 0xFF;
-                        stateDirty = true;
-                        registers[register] = readU32(bc, pc + 2);
-                        pc += 6;
-                    }
-
-                    case RegExpOpcodeCodes.LOOP -> {
-                        int register = bc[pc + 1] & 0xFF;
-                        stateDirty = true;
-                        pc += --registers[register] != 0 ? 6 + readU32(bc, pc + 2) : 6;
-                        pollInterrupt();
-                    }
-
-                    case RegExpOpcodeCodes.SET_CHAR_POS -> {
-                        int regIdx = bc[pc + 1] & 0xFF;
-                        if (regIdx < registers.length) {
-                            stateDirty = true;
-                            registers[regIdx] = pos;
-                        }
-                        pc += 2;
-                    }
-
-                    case RegExpOpcodeCodes.CHECK_ADVANCE -> {
-                        int regIdx = bc[pc + 1] & 0xFF;
-                        if (regIdx < registers.length && registers[regIdx] == pos) {
-                            break match;
-                        }
-                        pc += 2;
-                    }
-
-                    case RegExpOpcodeCodes.PREV -> {
-                        if (!movePrevious()) {
-                            break match;
-                        }
-                        pc += 1;
-                    }
-
-                    case RegExpOpcodeCodes.SAVE_RESET -> {
-                        int startCapture = readU16(bc, pc + 1);
-                        int endCapture = readU16(bc, pc + 3);
-                        stateDirty = true;
-                        for (int i = startCapture; i <= endCapture && i < captureCount; i++) {
-                            captureStarts[i] = -1;
-                            captureEnds[i] = -1;
-                        }
-                        pc += 5;
-                    }
-
-                    default -> {
-                        break match;
-                    }
+            spend(1);
+            poll(1);
+            position = stack[stackTop - 2];
+            if (position > stack[stackTop - 3]) {
+                stack[stackTop - 2] = previous(position);
+            } else {
+                stackTop -= CHOICE_SIZE;
+                if (stackTop > base && stack[stackTop - 1] == SKIPPED_STEPS) {
+                    // The runs before this choice are now the ones since the latest choice.
+                    skippedSteps = stack[stackTop - 2];
+                    stackTop -= 2;
                 }
             }
-            if (pc == end && assertionBody) {
-                return true;
-            }
-            if (!hasBacktrack()) {
-                return false;
-            }
-            pc = popBacktrack();
+            return resume;
         }
+        return -1;
     }
 
-    private RegExpMatcher executeAssertion(int start, int length, int enclosingEnd) {
-        // The closing opcode is the assertion's success boundary. Its jumps are relative,
-        // so nested assertions can execute the same instruction array as the outer match.
-        int end = start;
-        if (length > 0) {
-            Objects.checkFromIndexSize(start, length, enclosingEnd);
-            end = start + length - 1;
+    private void choose(int resume, int first, int last) {
+        reserve(CHOICE_SIZE + 2);
+        if (skippedSteps > 0) {
+            stack[stackTop] = skippedSteps;
+            stack[stackTop + 1] = SKIPPED_STEPS;
+            stackTop += 2;
+            skippedSteps = 0;
         }
-        RegExpMatcher nested = new RegExpMatcher(program, input, codePoints, remainingBacktrackBudget(),
-                interruptProbe);
-        nested.pos = pos;
-        nested.copyCapturesFrom(this);
-        try {
-            return nested.execute(start, end, true) ? nested : null;
-        } finally {
-            backtrackSteps += nested.backtrackSteps;
+        stack[stackTop] = last;
+        stack[stackTop + 1] = first;
+        stack[stackTop + 2] = resume;
+        stackTop += CHOICE_SIZE;
+    }
+
+    /** The start and the end of each capture, or -1 twice when it took no part in the match. */
+    private int[] createOffsets() {
+        int[] offsets = Arrays.copyOf(state, program.captureCount() * 2);
+        for (int i = 0; i < offsets.length; i += 2) {
+            if (offsets[i] < 0 || offsets[i + 1] < 0) {
+                offsets[i] = -1;
+                offsets[i + 1] = -1;
+            }
         }
+        return offsets;
+    }
+
+    /** Whether a position is between the halves of a surrogate pair that is one character. */
+    private boolean isInsidePair(int pos) {
+        return unicode && pos > 0 && pos < inputLength && Character.isLowSurrogate(input.charAt(pos))
+                && Character.isHighSurrogate(input.charAt(pos - 1));
+    }
+
+    private boolean isWordCharacter(int pos, boolean ignoreCase) {
+        if (pos < 0 || pos >= inputLength) {
+            return false;
+        }
+        // No word character has surrogates.
+        int ch = input.charAt(pos);
+        // The long s and the Kelvin sign fold to ASCII letters. The compiler asks for this in Unicode mode only.
+        return UnicodeData.isWordChar(ch) || ignoreCase && (ch == 0x017F || ch == 0x212A);
     }
 
     /**
-     * Double an int stack, refusing to let the two stacks together exceed {@link #MAX_BACKTRACK_INTS}.
-     * <p>
-     * The two share one budget because they are two halves of the same structure; bounding them separately would let
-     * the pair reach twice V8's ceiling.
+     * Execute the instructions from {@code pc} until the pattern or the lookaround they belong to matches.
      *
-     * @param array
-     *            the stack to grow
-     * @param required
-     *            the length it must reach
-     * @param otherLength
-     *            the length of the other stack, which shares the budget
-     * @return the grown array
-     * @throws JSRangeErrorException
-     *             when the budget cannot accommodate {@code required}
+     * @param base
+     *            the height of the stack below which choices belong to the caller
+     * @return false when every path has failed
      */
-    private int[] growWithinBudget(int[] array, int required, int otherLength) {
-        // Computed in long: required and otherLength are both ints, but their sum is not
-        // guaranteed to be, and a wrapped sum would silently pass the check.
-        long budget = MAX_BACKTRACK_INTS - (long) otherLength;
-        if ((long) required > budget) {
-            throw new JSRangeErrorException("regular expression execution exceeded the backtracking stack limit");
-        }
-        long grown = Math.max((long) array.length * 2, required);
-        return Arrays.copyOf(array, (int) Math.min(budget, grown));
-    }
-
-    private boolean hasBacktrack() {
-        return backtrackTop > 0;
-    }
-
-    private int inputAt(int index) {
-        return unicode ? codePoints[index] : input.charAt(index);
-    }
-
-    private boolean isInFoldedRanges(byte[] bc, int offset, int numRanges, int ch) {
-        int canonCh = canonicalize(ch);
-        for (int i = 0; i < numRanges; i++) {
-            int start = readU32(bc, offset);
-            int end = readU32(bc, offset + 4);
-            offset += 8;
-
-            int canonStart = canonicalize(start);
-            int canonEnd = canonicalize(end);
-            if ((canonCh >= canonStart && canonCh <= canonEnd)
-                    || (unicode && start == end && codePointEqualsIgnoreCaseUnicode(ch, start))) {
-                return true;
+    private boolean match(int pc, int pos, int base) {
+        int[] code = program.code();
+        RegExpCharacterSet[] sets = program.sets();
+        while (true) {
+            // An instruction that matches continues the loop. One that does not leaves the switch.
+            switch (code[pc]) {
+                case RegExpProgram.CHAR -> {
+                    if (pos < inputLength && at(pos) == code[pc + 1]) {
+                        pos += Character.charCount(code[pc + 1]);
+                        pc += 2;
+                        continue;
+                    }
+                }
+                case RegExpProgram.SET -> {
+                    if (pos < inputLength) {
+                        int ch = at(pos);
+                        if (sets[code[pc + 1]].contains(ch)) {
+                            pos += Character.charCount(ch);
+                            pc += 2;
+                            continue;
+                        }
+                    }
+                }
+                case RegExpProgram.RUN -> {
+                    int end = scan(sets[code[pc + 1]], pos, code[pc + 3], true);
+                    int last = skip(pos, code[pc + 2], end);
+                    poll(end - pos);
+                    if (last <= end) {
+                        pos = end;
+                        if (code[pc + 4] != 0) {
+                            skippedSteps += end - last;
+                        } else if (last < end) {
+                            choose(pc + 5, previous(end), last);
+                        }
+                        pc += 5;
+                        continue;
+                    }
+                }
+                case RegExpProgram.SPLIT -> {
+                    choose(code[pc + 2], pos, pos);
+                    pc = code[pc + 1];
+                    continue;
+                }
+                case RegExpProgram.GOTO -> {
+                    pc = code[pc + 1];
+                    continue;
+                }
+                case RegExpProgram.SAVE -> {
+                    store(code[pc + 1], pos);
+                    pc += 2;
+                    continue;
+                }
+                case RegExpProgram.EITHER -> {
+                    if (pos < inputLength) {
+                        int ch = at(pos);
+                        if (ch == code[pc + 1] || ch == code[pc + 2]) {
+                            pos += Character.charCount(ch);
+                            pc += 3;
+                            continue;
+                        }
+                    }
+                }
+                case RegExpProgram.PAIR -> {
+                    if (pos + 1 < inputLength && input.charAt(pos) == code[pc + 1]
+                            && input.charAt(pos + 1) == code[pc + 2]) {
+                        pos += 2;
+                        pc += 3;
+                        continue;
+                    }
+                }
+                case RegExpProgram.LINE_START -> {
+                    if (pos == 0) {
+                        pc++;
+                        continue;
+                    }
+                }
+                case RegExpProgram.LINE_START_MULTILINE -> {
+                    if (pos == 0 || UnicodeData.isLineTerminator(input.charAt(pos - 1))) {
+                        pc++;
+                        continue;
+                    }
+                }
+                case RegExpProgram.LINE_END -> {
+                    if (pos == inputLength) {
+                        pc++;
+                        continue;
+                    }
+                }
+                case RegExpProgram.LINE_END_MULTILINE -> {
+                    if (pos == inputLength || UnicodeData.isLineTerminator(input.charAt(pos))) {
+                        pc++;
+                        continue;
+                    }
+                }
+                case RegExpProgram.WORD_BOUNDARY -> {
+                    boolean ignoreCase = code[pc + 2] != 0;
+                    boolean boundary = isWordCharacter(pos - 1, ignoreCase) != isWordCharacter(pos, ignoreCase);
+                    if (boundary == (code[pc + 1] == 0)) {
+                        pc += 3;
+                        continue;
+                    }
+                }
+                case RegExpProgram.BACK_REFERENCE -> {
+                    int next = matchBackReference(code[pc + 1], pos, code[pc + 2] != 0, code[pc + 3] != 0);
+                    if (next >= 0) {
+                        pos = next;
+                        pc += 4;
+                        continue;
+                    }
+                }
+                case RegExpProgram.LOOKAROUND -> {
+                    if (matchLookaround(pc + 3, pos, code[pc + 1] != 0)) {
+                        pc = code[pc + 2];
+                        continue;
+                    }
+                }
+                case RegExpProgram.CLEAR -> {
+                    for (int slot = code[pc + 1]; slot < code[pc + 2]; slot++) {
+                        store(slot, -1);
+                    }
+                    pc += 3;
+                    continue;
+                }
+                case RegExpProgram.STORE -> {
+                    store(code[pc + 1], code[pc + 2]);
+                    pc += 3;
+                    continue;
+                }
+                case RegExpProgram.LOOP -> {
+                    int left = state[code[pc + 1]] - 1;
+                    store(code[pc + 1], left);
+                    poll(1);
+                    pc = left != 0 ? code[pc + 2] : pc + 3;
+                    continue;
+                }
+                case RegExpProgram.CHECK_ADVANCE -> {
+                    if (state[code[pc + 1]] != pos) {
+                        pc += 2;
+                        continue;
+                    }
+                }
+                case RegExpProgram.PREVIOUS -> {
+                    if (pos > 0) {
+                        pos = previous(pos);
+                        pc++;
+                        continue;
+                    }
+                }
+                case RegExpProgram.MATCH -> {
+                    return true;
+                }
+                default -> {
+                    // FAIL
+                }
             }
-        }
-        return false;
-    }
-
-    /**
-     * Test a code point against sorted, disjoint inclusive ranges encoded in bytecode.
-     */
-    private boolean isInSortedRanges(byte[] bc, int offset, int numRanges, int ch) {
-        int low = 0;
-        int high = numRanges - 1;
-        while (low <= high) {
-            int middle = (low + high) >>> 1;
-            int rangeOffset = offset + middle * 8;
-            int start = readU32(bc, rangeOffset);
-            if (ch < start) {
-                high = middle - 1;
-                continue;
-            }
-            int end = readU32(bc, rangeOffset + 4);
-            if (ch > end) {
-                low = middle + 1;
-                continue;
-            }
-            return true;
-        }
-        return false;
-    }
-
-    private boolean isWordChar(int ch, boolean ignoreCase) {
-        // Word characters: [a-zA-Z0-9_]
-        if (ch < 256) {
-            return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
-        }
-        // For Unicode mode with ignore case, handle special characters
-        // 0x017f: Latin Small Letter Long S
-        // 0x212a: Kelvin Sign
-        return ignoreCase && (ch == 0x017f || ch == 0x212a);
-    }
-
-    private boolean matchAny() {
-        if (pos >= inputLength) {
-            return false;
-        }
-        pos++;
-        return true;
-    }
-
-    private boolean matchBackReference(int groupNum, boolean ignoreCase, boolean backward) {
-        groupNum = resolveNamedBackReferenceGroup(groupNum);
-        if (groupNum >= captureCount || captureStarts[groupNum] == -1 || captureEnds[groupNum] == -1) {
-            return true;
-        }
-        int start = captureStarts[groupNum];
-        int length = captureEnds[groupNum] - start;
-        if (backward && length <= 0) {
-            return true;
-        }
-        if (backward ? length > pos : length > inputLength - pos) {
-            return false;
-        }
-        int inputStart = backward ? pos - length : pos;
-        for (int i = 0; i < length; i++) {
-            int captured = inputAt(start + i);
-            int current = inputAt(inputStart + i);
-            if (captured != current && (!ignoreCase || canonicalize(captured) != canonicalize(current))) {
+            pc = backtrack(base);
+            if (pc < 0) {
                 return false;
             }
+            pos = position;
         }
-        pos = backward ? inputStart : pos + length;
-        return true;
     }
 
-    private boolean matchChar(int ch, boolean ignoreCase) {
-        if (pos >= inputLength) {
-            return false;
+    /** The position after the text of a capture, or before it when matching backward; -1 when the text differs. */
+    private int matchBackReference(int group, int pos, boolean ignoreCase, boolean backward) {
+        int slot = resolveNamedGroup(group) * 2;
+        int start = state[slot];
+        int length = state[slot + 1] - start;
+        // A capture that has not finished matches the empty string.
+        if (start < 0 || state[slot + 1] < 0 || length <= 0) {
+            return pos;
         }
-        if (!unicode && ch > 0xFFFF) {
-            if (pos + 1 >= inputLength || inputAt(pos) != Character.highSurrogate(ch)
-                    || inputAt(pos + 1) != Character.lowSurrogate(ch)) {
-                return false;
+        // Characters that differ only in case have the same length.
+        int from = backward ? pos - length : pos;
+        if (from < 0 || length > inputLength - from || isInsidePair(from) || isInsidePair(from + length)) {
+            return -1;
+        }
+        for (int i = 0; i < length;) {
+            int captured = at(start + i);
+            int current = at(from + i);
+            if (captured != current && (!ignoreCase || RegExpCharacterSet.canonicalize(captured,
+                    unicode) != RegExpCharacterSet.canonicalize(current, unicode))) {
+                return -1;
             }
-            pos += 2;
-            return true;
+            i += Character.charCount(captured);
         }
-        int current = inputAt(pos);
-        if (current != ch && (!ignoreCase || canonicalize(current) != canonicalize(ch))) {
-            return false;
-        }
-        pos++;
-        return true;
+        return backward ? from : pos + length;
     }
 
-    private boolean matchDot() {
-        if (pos >= inputLength) {
-            return false;
+    /** Match the body of a lookaround. Only a positive one that matches keeps the captures its body has set. */
+    private boolean matchLookaround(int body, int pos, boolean negative) {
+        int height = stackTop;
+        // Whether the latest choice, if there is one, has its copy of the state already.
+        boolean saved = height == 0 || stack[height - 1] == SAVED_STATE;
+        saveState();
+        int base = stackTop;
+        int skipped = skippedSteps;
+        skippedSteps = 0;
+        boolean matched = match(body, pos, base);
+        // The choices of the body go with it.
+        stackTop = base;
+        skippedSteps = skipped;
+        if (negative || !matched) {
+            restoreState();
+        } else if (saved) {
+            stackTop = height;
         }
-        int ch = inputAt(pos);
-        // Dot matches everything except line terminators
-        if (UnicodeData.isLineTerminator(ch)) {
-            return false;
-        }
-        pos++;
-        return true;
+        return matched != negative;
     }
 
-    private boolean matchLineEnd(boolean multilineMode) {
-        if (pos >= inputLength) {
-            return true;
-        }
-        return multilineMode && UnicodeData.isLineTerminator(inputAt(pos));
-    }
-
-    private boolean matchLineStart(boolean multilineMode) {
-        if (pos == 0) {
-            return true;
-        }
-        return multilineMode && pos < inputLength && UnicodeData.isLineTerminator(inputAt(pos - 1));
-    }
-
-    private boolean matchNotWordBoundary(boolean ignoreCase) {
-        return !matchWordBoundary(ignoreCase);
-    }
-
-    private boolean matchRange(byte[] bc, int offset, boolean ignoreCase, boolean negated) {
-        if (pos >= inputLength) {
-            return false;
-        }
-        int ch = inputAt(pos);
-        int count = readU32(bc, offset);
-        boolean contains = ignoreCase
-                ? isInFoldedRanges(bc, offset + 4, count, ch)
-                : isInSortedRanges(bc, offset + 4, count, ch);
-        if (contains == negated) {
-            return false;
-        }
-        pos++;
-        return true;
-    }
-
-    private boolean matchSpace(boolean negated) {
-        if (pos >= inputLength) {
-            return false;
-        }
-        int ch = inputAt(pos);
-        // JavaScript whitespace: space, tab, line terminators, Unicode Zs category
-        boolean space = ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' || ch == 0x0B || ch == 0x00A0
-                || ch == 0xFEFF || ch == 0x2028 || ch == 0x2029 || Character.getType(ch) == Character.SPACE_SEPARATOR;
-        if (space != negated) {
-            pos++;
-            return true;
-        }
-        return false;
-    }
-
-    private boolean matchWordBoundary(boolean ignoreCase) {
-        boolean before = pos > 0 && isWordChar(inputAt(pos - 1), ignoreCase);
-        boolean after = pos < inputLength && isWordChar(inputAt(pos), ignoreCase);
-        return before != after;
-    }
-
-    private boolean movePrevious() {
-        if (pos <= 0) {
-            return false;
-        }
-        pos--;
-        return true;
-    }
-
-    private void pollInterrupt() {
-        if (interruptProbe != null && --interruptCountdown <= 0) {
+    private void poll(int work) {
+        interruptCountdown -= work;
+        if (interruptCountdown <= 0) {
             interruptCountdown = INTERRUPT_POLL_INTERVAL;
-            interruptProbe.run();
-        }
-    }
-
-    private int popBacktrack() {
-        // The matcher is a backtracking engine, so a pattern like /(a+)+$/ takes time
-        // exponential in the input length. Counting pops bounds that: the stack depth stays
-        // small during exponential blow-up, so a depth limit alone would not catch it.
-        if (backtrackLimit > 0 && ++backtrackSteps > backtrackLimit) {
-            throw new JSRangeErrorException("regular expression execution exceeded the backtracking limit");
-        }
-        pollInterrupt();
-        backtrackTop -= BACKTRACK_ENTRY_SIZE;
-        int base = backtrackTop;
-        pos = backtrackData[base + 1];
-        int stateOffset = backtrackData[base + 2];
-        System.arraycopy(stateData, stateOffset, captureStarts, 0, captureCount);
-        System.arraycopy(stateData, stateOffset + captureCount, captureEnds, 0, captureCount);
-        System.arraycopy(stateData, stateOffset + captureCount + captureCount, registers, 0, registerCount);
-        // The popped entry no longer owns a slot in the saved-state store. Retain only the
-        // states referenced by entries that remain on the stack. Offsets are non-decreasing —
-        // an entry either appends a state or reuses the previous entry's — so the final entry
-        // also references the final live state. Keeping the popped entry's state here would leak
-        // one state on every pop/push cycle and make a shallow alternation accumulate saved
-        // states for the whole match.
-        if (backtrackTop == 0) {
-            stateTop = 0;
-            lastStateOffset = 0;
-        } else {
-            lastStateOffset = backtrackData[backtrackTop - BACKTRACK_ENTRY_SIZE + 2];
-            stateTop = lastStateOffset + stateSize;
-        }
-        stateDirty = true;
-        return backtrackData[base];
-    }
-
-    private void pushBacktrack(int pc) {
-        if (backtrackData == null) {
-            // Straight-line patterns and lookarounds never need either backtracking stack.
-            backtrackData = new int[BACKTRACK_ENTRY_SIZE * INITIAL_BACKTRACK_ENTRIES];
-            stateData = new int[stateSize * INITIAL_SAVED_STATES];
-        }
-        if (stateDirty || stateTop == 0) {
-            if (stateTop + stateSize > stateData.length) {
-                stateData = growWithinBudget(stateData, stateTop + stateSize, backtrackData.length);
+            if (interruptProbe != null) {
+                interruptProbe.run();
             }
-            lastStateOffset = stateTop;
-            System.arraycopy(captureStarts, 0, stateData, stateTop, captureCount);
-            System.arraycopy(captureEnds, 0, stateData, stateTop + captureCount, captureCount);
-            System.arraycopy(registers, 0, stateData, stateTop + captureCount + captureCount, registerCount);
-            stateTop += stateSize;
-            stateDirty = false;
         }
-        if (backtrackTop + BACKTRACK_ENTRY_SIZE > backtrackData.length) {
-            backtrackData = growWithinBudget(backtrackData, backtrackTop + BACKTRACK_ENTRY_SIZE, stateData.length);
+    }
+
+    /** The start of the character before a position. */
+    private int previous(int pos) {
+        return isInsidePair(pos - 1) ? pos - 2 : pos - 1;
+    }
+
+    private void reserve(int size) {
+        if (stack == null) {
+            // Many patterns never need the stack.
+            stack = new int[Math.max(INITIAL_STACK_SIZE, size)];
+        } else if (size > stack.length - stackTop) {
+            if (size > MAX_STACK_SIZE - stackTop) {
+                throw new JSRangeErrorException("regular expression execution exceeded the backtracking stack limit");
+            }
+            stack = Arrays.copyOf(stack, Math.min(MAX_STACK_SIZE, Math.max(stack.length * 2, stackTop + size)));
         }
-        int base = backtrackTop;
-        backtrackData[base] = pc;
-        backtrackData[base + 1] = pos;
-        backtrackData[base + 2] = lastStateOffset;
-        backtrackTop += BACKTRACK_ENTRY_SIZE;
+    }
+
+    /** The group a named back reference means: names can repeat in alternatives, of which at most one has matched. */
+    private int resolveNamedGroup(int group) {
+        String[] names = program.groupNames();
+        if (names == null || group >= names.length || names[group] == null) {
+            return group;
+        }
+        for (int other = Math.min(names.length, program.captureCount()) - 1; other > 0; other--) {
+            if (names[group].equals(names[other]) && state[other * 2] >= 0 && state[other * 2 + 1] >= 0) {
+                return other;
+            }
+        }
+        return group;
+    }
+
+    private void restoreState() {
+        stackTop -= state.length + 1;
+        System.arraycopy(stack, stackTop, state, 0, state.length);
+    }
+
+    private void saveState() {
+        reserve(state.length + 1);
+        System.arraycopy(state, 0, stack, stackTop, state.length);
+        stackTop += state.length + 1;
+        stack[stackTop - 1] = SAVED_STATE;
     }
 
     /**
-     * Budget available to a nested match (a lookaround).
+     * The end of the longest sequence of characters from a position that are all in the set, or all outside it.
      *
-     * @return the unspent part of this context's budget, or 0 when unbounded
-     * @throws JSRangeErrorException
-     *             when this context has already exhausted its budget
+     * @param maximum
+     *            the most characters to take
+     * @param member
+     *            whether the characters are in the set
      */
-    private long remainingBacktrackBudget() {
-        if (backtrackLimit <= 0) {
-            return 0;
+    private int scan(RegExpCharacterSet set, int from, int maximum, boolean member) {
+        int pos = from;
+        if (!unicode) {
+            int limit = maximum < inputLength - from ? from + maximum : inputLength;
+            while (pos < limit && set.contains(input.charAt(pos)) == member) {
+                pos++;
+            }
+            return pos;
         }
-        long remaining = backtrackLimit - backtrackSteps;
-        if (remaining <= 0) {
-            throw new JSRangeErrorException("regular expression execution exceeded the backtracking limit");
+        for (int left = maximum; left > 0 && pos < inputLength; left--) {
+            int ch = input.codePointAt(pos);
+            if (set.contains(ch) != member) {
+                break;
+            }
+            pos += Character.charCount(ch);
         }
-        return remaining;
+        return pos;
     }
 
-    private void reset(int startPos) {
-        this.pos = startPos;
-        Arrays.fill(captureStarts, -1);
-        Arrays.fill(captureEnds, -1);
-        if (captureCount > 0) {
-            captureStarts[0] = startPos;
+    /** The position a number of characters further on, or a position after {@code limit} when that comes first. */
+    private int skip(int pos, int characters, int limit) {
+        if (characters > limit - pos) {
+            return limit + 1;
         }
-        stateDirty = true;
+        if (!unicode) {
+            return pos + characters;
+        }
+        for (int i = 0; i < characters; i++) {
+            if (pos >= limit) {
+                return limit + 1;
+            }
+            pos += Character.charCount(input.codePointAt(pos));
+        }
+        return pos;
+    }
+
+    private void spend(long steps) {
+        backtrackSteps += steps;
+        if (backtrackLimit > 0 && backtrackSteps > backtrackLimit) {
+            throw new JSRangeErrorException("regular expression execution exceeded the backtracking limit");
+        }
     }
 
     /**
-     * Discard both stacks before a match attempt.
-     * <p>
-     * The saved-state store has to be reset alongside the entry stack: leaving {@code stateTop} where the previous
-     * attempt left it would make the next attempt append states above stale data and count them against the budget.
+     * Change a slot. The first change after a choice saves the whole state for that choice, so choices with the same
+     * state share one copy and the stack grows by at most one copy for each choice.
      */
-    private void resetBacktrack() {
-        backtrackTop = 0;
-        stateTop = 0;
-        lastStateOffset = 0;
-        stateDirty = true;
+    private void store(int slot, int value) {
+        if (stackTop > 0 && stack[stackTop - 1] != SAVED_STATE) {
+            saveState();
+        }
+        state[slot] = value;
     }
 
-    private int resolveNamedBackReferenceGroup(int groupNum) {
-        if (groupNames == null || groupNum <= 0 || groupNum >= captureCount || groupNum >= groupNames.length) {
-            return groupNum;
-        }
-        String groupName = groupNames[groupNum];
-        if (groupName == null) {
-            return groupNum;
-        }
-        int resolvedGroupNum = groupNum;
-        for (int captureIndex = groupNum + 1; captureIndex < captureCount
-                && captureIndex < groupNames.length; captureIndex++) {
-            if (!groupName.equals(groupNames[captureIndex])) {
-                continue;
-            }
-            if (captureStarts[captureIndex] >= 0 && captureEnds[captureIndex] >= 0) {
-                resolvedGroupNum = captureIndex;
-            }
-        }
-        if (captureStarts[resolvedGroupNum] >= 0 && captureEnds[resolvedGroupNum] >= 0) {
-            return resolvedGroupNum;
-        }
-        for (int captureIndex = groupNum - 1; captureIndex > 0 && captureIndex < groupNames.length; captureIndex--) {
-            if (!groupName.equals(groupNames[captureIndex])) {
-                continue;
-            }
-            if (captureStarts[captureIndex] >= 0 && captureEnds[captureIndex] >= 0) {
-                return captureIndex;
-            }
-        }
-        return groupNum;
-    }
-
-    private void saveEnd(int captureIndex) {
-        if (captureIndex < captureCount) {
-            stateDirty = true;
-            captureEnds[captureIndex] = pos;
-        }
-    }
-
-    private void saveStart(int captureIndex) {
-        if (captureIndex < captureCount) {
-            stateDirty = true;
-            captureStarts[captureIndex] = pos;
-        }
-    }
-
-    static MatchResult find(RegExpBytecode program, String input, int startIndex, long backtrackLimit,
+    /**
+     * Search for the first match.
+     *
+     * @return the offsets of {@link #createOffsets}, or null when there is no match
+     */
+    static int[] find(RegExpProgram program, String input, int startIndex, long backtrackLimit,
             Runnable interruptProbe) {
-        boolean unicode = program.isUnicode() || program.hasUnicodeSets();
-        RegExpMatcher matcher = new RegExpMatcher(program, input, unicode ? input.codePoints().toArray() : null,
-                backtrackLimit, interruptProbe);
-        int first = unicode ? input.codePointCount(0, startIndex) : startIndex;
-        int last = program.isSticky() ? first : matcher.inputLength;
-        for (int pos = first; pos <= last; pos++) {
-            matcher.pollInterrupt();
-            matcher.reset(pos);
-            if (matcher.execute(0, program.instructions().length, false)) {
-                return matcher.createResult();
-            }
+        RegExpMatcher matcher = new RegExpMatcher(program, input, backtrackLimit, interruptProbe);
+        // A search that would start inside a character starts at it.
+        int pos = matcher.isInsidePair(startIndex) ? startIndex - 1 : startIndex;
+        if (program.anchored() && pos > 0) {
+            return null;
         }
-        return null;
+        int last = program.sticky() || program.anchored() ? pos : matcher.inputLength;
+        while (true) {
+            if (program.first() != null && pos < last) {
+                int candidate = matcher.scan(program.first(), pos, Integer.MAX_VALUE, false);
+                matcher.poll(candidate - pos);
+                pos = candidate;
+            }
+            matcher.poll(1);
+            Arrays.fill(matcher.state, -1);
+            if (matcher.match(0, pos, 0)) {
+                return matcher.createOffsets();
+            }
+            if (program.leadingRun() != null) {
+                pos = matcher.scan(program.leadingRun(), pos, Integer.MAX_VALUE, true);
+            }
+            if (pos >= last) {
+                return null;
+            }
+            pos = matcher.skip(pos, 1, last);
+        }
     }
 }

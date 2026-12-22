@@ -32,6 +32,7 @@ import com.caoccao.qjs4j.core.module.ModuleSourceTransformer;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.realm.RealmIntrinsics;
+import com.caoccao.qjs4j.core.regexp.RegExpCompilationCache;
 import com.caoccao.qjs4j.core.regexp.RegExpLegacyStatics;
 import com.caoccao.qjs4j.core.runtime.JSValueFactory;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
@@ -128,6 +129,8 @@ public final class JSContext implements AutoCloseable {
     private IJSPromiseRejectCallback promiseRejectCallback;
     // The realm's intrinsic objects and prototype-resolution rules; see RealmIntrinsics
     private final RealmIntrinsics realmIntrinsics;
+    // The compiled patterns that RegExp objects with the same source and flags share
+    private final RegExpCompilationCache regExpCompilationCache;
     // RegExp.input / .lastMatch / .lastParen / .leftContext / .rightContext / .$1-$9
     private final RegExpLegacyStatics regExpLegacyStatics;
     /**
@@ -179,6 +182,7 @@ public final class JSContext implements AutoCloseable {
         this.runtime = runtime;
         this.unicodePropertyResolver = new UnicodePropertyResolver();
         this.inBareVariableAssignment = false;
+        this.regExpCompilationCache = new RegExpCompilationCache(this);
         this.regExpLegacyStatics = new RegExpLegacyStatics();
         this.stackDepth = 0;
         this.strictMode = false;
@@ -295,6 +299,7 @@ public final class JSContext implements AutoCloseable {
         constructorNewTarget = null;
         nativeConstructorNewTarget = null;
         currentThis = null;
+        regExpCompilationCache.release();
         // RegExp legacy static state holds the last subject string, which can be arbitrarily large.
         regExpLegacyStatics.release();
         virtualMachine.reset();
@@ -1244,6 +1249,11 @@ public final class JSContext implements AutoCloseable {
         return realmIntrinsics.getPrototypeFromConstructor(constructor, intrinsicDefaultPrototypeName);
     }
 
+    /** The compiled patterns that the regular expressions of this realm share. */
+    public RegExpCompilationCache getRegExpCompilationCache() {
+        return regExpCompilationCache;
+    }
+
     public String getRegExpLegacyCapture(int captureIndex) {
         return regExpLegacyStatics.getCapture(captureIndex);
     }
@@ -1357,7 +1367,7 @@ public final class JSContext implements AutoCloseable {
         return globalLexicalScope.hasLexicalBinding(name);
     }
 
-    /** Whether the receiver inherits this realm's original RegExp.prototype.exec as a data property. */
+    /** Whether a match of the regular expression would run this realm's original RegExp.prototype.exec. */
     public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
         return realmIntrinsics.hasIntrinsicRegExpExec(regexp);
     }
@@ -2047,9 +2057,9 @@ public final class JSContext implements AutoCloseable {
         return realmIntrinsics.transferPrototypeFromConstructor(receiver, constructor);
     }
 
-    public void updateRegExpLegacyStatics(String inputValue, String[] captureValues, int[][] captureIndices,
-            int fallbackStartIndex) {
-        regExpLegacyStatics.update(inputValue, captureValues, captureIndices, fallbackStartIndex);
+    /** Record a successful match: see {@link RegExpLegacyStatics#update}. */
+    public void updateRegExpLegacyStatics(String subject, int[] offsets) {
+        regExpLegacyStatics.update(subject, offsets);
     }
 
     public void writeGlobalLexicalBinding(String name, JSValue value) {

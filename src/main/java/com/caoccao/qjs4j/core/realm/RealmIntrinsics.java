@@ -42,6 +42,7 @@ import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -136,6 +137,9 @@ public final class RealmIntrinsics {
     private JSObject numberPrototype;
     /** {@code %Object.prototype.toString%}, or null before the realm has finished initializing. */
     private JSValue objectPrototypeToString;
+    /** Where the regular expressions of this realm find {@code exec}, which every operation on one depends on. */
+    private final JSPropertyCache regExpExecCache = new JSPropertyCache(JSPropertyKey.EXEC,
+            JSPropertyCache.Operation.GET);
     /** The original %RegExp.prototype.exec% for this realm. */
     private JSValue regExpPrototypeExec;
     private JSObject stringPrototype;
@@ -456,11 +460,13 @@ public final class RealmIntrinsics {
         return throwTypeErrorIntrinsic;
     }
 
-    /** Require the original direct prototype and reject overrides without running getters or proxy traps. */
+    /** Whether RegExpExec would call this realm's original exec. Finding out runs no getter and no proxy trap. */
     public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
-        return regExpPrototypeExec != null && regexp.getContext() == context
-                && regexp.getPrototype() == cachedRegExpPrototype && !regexp.hasOwnProperty(JSPropertyKey.EXEC)
-                && cachedRegExpPrototype.getOwnDataPropertyForDiagnostics(JSPropertyKey.EXEC) == regExpPrototypeExec;
+        JSValue exec = regExpExecCache.get(context, regexp);
+        if (exec == null) {
+            exec = regExpExecCache.recordGet(context, regexp);
+        }
+        return exec != null && exec == regExpPrototypeExec;
     }
 
     public boolean isErrorToStringIntrinsic(JSValue function) {
