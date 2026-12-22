@@ -8,6 +8,7 @@ public final class AndroidSmoke {
         checkByteArrayAccess();
         checkDesugaredLibrary();
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
+            checkAndroid10RuntimeApis(context);
             StringBuilder output = new StringBuilder();
             context.setJavaGlobal("output", output);
             context.setJavaGlobal("Builder", StringBuilder.class);
@@ -444,6 +445,24 @@ public final class AndroidSmoke {
                     """);
         }
         System.out.println("Android ART smoke OK");
+    }
+
+    private static void checkAndroid10RuntimeApis(JSContext context) {
+        Object object = context.eval("({ answer: 42 })").toJavaObject();
+        Object array = context.eval("[1, 2, 3]").toJavaObject();
+        if (!(object instanceof java.util.Map<?, ?> values) || !Double.valueOf(42).equals(values.get("answer"))
+                || !(array instanceof java.util.List<?> list) || !list.equals(java.util.List.of(1, 2, 3))) {
+            throw new AssertionError("JavaScript object conversion failed on the Android 10 API path");
+        }
+
+        context.clearMicrotaskFailures();
+        context.setMicrotaskFailureCallback(null);
+        context.recordMicrotaskFailure(new IllegalStateException("Android 10 logging probe"));
+        if (context.getMicrotaskFailures().size() != 1) {
+            throw new AssertionError("Microtask failure logging failed on the Android 10 API path");
+        }
+        context.clearMicrotaskFailures();
+        System.out.println("PASS: Android 10 runtime APIs");
     }
 
     private static void checkByteArrayAccess() {

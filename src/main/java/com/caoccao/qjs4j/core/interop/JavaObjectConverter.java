@@ -61,17 +61,7 @@ public final class JavaObjectConverter {
      * Whether a class leaves {@code toJavaObject()} to this converter: it does unless it overrides the method below
      * {@link JSObject} and {@link JSArray}.
      */
-    private static final ClassValue<Boolean> CONVERTED_HERE = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            try {
-                Class<?> declaringClass = type.getMethod("toJavaObject").getDeclaringClass();
-                return declaringClass == JSObject.class || declaringClass == JSArray.class;
-            } catch (NoSuchMethodException e) {
-                return false;
-            }
-        }
-    };
+    private static final Map<Class<?>, Boolean> CONVERTED_HERE = new WeakHashMap<>();
     /**
      * The Java object for every JavaScript object met: a leaf's conversion as soon as it is met, a container's once the
      * graph has been read.
@@ -156,7 +146,7 @@ public final class JavaObjectConverter {
             addNode(object, Kind.MAP);
         } else if (object instanceof JSSet) {
             addNode(object, Kind.SET);
-        } else if (!CONVERTED_HERE.get(object.getClass())) {
+        } else if (!isConvertedHere(object.getClass())) {
             converted.put(object, leafConverter.apply(object));
         } else {
             addNode(object, object instanceof JSArray ? Kind.ARRAY : Kind.OBJECT);
@@ -349,6 +339,22 @@ public final class JavaObjectConverter {
         converter.fillMapsAndSets(components);
         JavaCollectionKeys.forget(converter.keyHashes);
         return converter.converted.get(root);
+    }
+
+    private static boolean isConvertedHere(Class<?> type) {
+        synchronized (CONVERTED_HERE) {
+            Boolean result = CONVERTED_HERE.get(type);
+            if (result == null) {
+                try {
+                    Class<?> declaringClass = type.getMethod("toJavaObject").getDeclaringClass();
+                    result = declaringClass == JSObject.class || declaringClass == JSArray.class;
+                } catch (NoSuchMethodException e) {
+                    result = false;
+                }
+                CONVERTED_HERE.put(type, result);
+            }
+            return result;
+        }
     }
 
     /**

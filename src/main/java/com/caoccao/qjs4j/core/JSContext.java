@@ -1704,8 +1704,8 @@ public final class JSContext implements AutoCloseable {
         }
         // Never silent. A JSException is not left to the promise reject callback: a failure
         // escaping a microtask is not a promise rejection, so that callback never sees it.
-        System.getLogger(JSContext.class.getName()).log(System.Logger.Level.WARNING, "Unhandled failure in microtask",
-                failure);
+        System.err.println("Unhandled failure in microtask");
+        failure.printStackTrace(System.err);
     }
 
     /**
