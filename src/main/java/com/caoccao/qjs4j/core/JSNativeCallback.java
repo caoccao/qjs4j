@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.exceptions.JSErrorException;
+import com.caoccao.qjs4j.exceptions.JSException;
 import java.util.function.DoubleSupplier;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
@@ -75,14 +77,111 @@ public interface JSNativeCallback {
     }
 
     /**
-     * A keyed read is side-effect-free. A predicate always returns a boolean. Missing arguments are undefined and
-     * arguments after the key are ignored. The guarded implementation cannot throw or reenter the VM.
+     * An ordinary callback that is pure on a receiver of one type and at most two primitive arguments: converting them
+     * runs no script. It can still raise an exception, such as a RangeError for a count. An ordinary call leaves that
+     * pending. A caller that runs ahead drops it, because the call it stands for may never happen.
      */
-    record Read(JSNativeCallback callback, Class<? extends JSValue> type, Reader get,
-            boolean predicate) implements Direct {
+    record Primitive(JSNativeCallback callback, Class<? extends JSValue> type) implements Pure {
+        /** An object can run script as it converts, and neither a symbol nor a BigInt converts to a number. */
+        private static boolean accepts(JSValue argument) {
+            return !(argument instanceof JSObject || argument instanceof JSSymbol || argument instanceof JSBigInt);
+        }
+
+        private boolean accepts(JSValue receiver, int arity, JSValue first, JSValue second) {
+            // A missing argument is undefined, which passes the test.
+            return accepts(first) && accepts(second) && arity <= 2 && type.isInstance(receiver);
+        }
+
+        private static JSValue[] arguments(int arity, JSValue first, JSValue second) {
+            return switch (arity) {
+                case 0 -> JSValue.NO_ARGS;
+                case 1 -> new JSValue[]{first};
+                default -> new JSValue[]{first, second};
+            };
+        }
+
         @Override
         public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
             return callback.call(context, receiver, arguments);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (!accepts(receiver, arity, first, second)) {
+                return null;
+            }
+            JSValue result;
+            try {
+                result = callback.call(context, receiver, arguments(arity, first, second));
+            } catch (JSException | JSErrorException e) {
+                result = null;
+            }
+            if (context.hasPendingException()) {
+                context.clearPendingException();
+                return null;
+            }
+            return result;
+        }
+
+        @Override
+        public JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (!accepts(receiver, arity, first, second)) {
+                return null;
+            }
+            context.getVirtualMachine().checkExecutionInterrupt();
+            return callback.call(context, receiver, arguments(arity, first, second));
+        }
+    }
+
+    /**
+     * A function of its operands alone. It runs no script and has no effect, so a caller can drop the result and repeat
+     * the call. That lets a loop run a whole iteration ahead and give it back to ordinary dispatch when a later step
+     * fails. A callback that counts its calls, draws a random number or reads a clock is not pure.
+     */
+    interface Pure extends Direct {
+        /**
+         * The same function for number arguments. An implementation that needs no boxed argument overrides this. The
+         * operand of a missing argument has no meaning.
+         */
+        default JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
+            return evaluate(context, receiver, arity, arity > 0 ? JSNumber.of(first) : JSUndefined.INSTANCE,
+                    arity > 1 ? JSNumber.of(second) : JSUndefined.INSTANCE);
+        }
+
+        /**
+         * Evaluate without the interrupt check of a native call, and without leaving an exception pending.
+         *
+         * @param arity
+         *            the number of arguments supplied. The operand of a missing argument is undefined.
+         * @return null to request the ordinary call with the same operands
+         */
+        JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second);
+
+        @Override
+        default JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            JSValue result = evaluate(context, receiver, arity, first, second);
+            if (result != null) {
+                context.getVirtualMachine().checkExecutionInterrupt();
+            }
+            return result;
+        }
+    }
+
+    /**
+     * A keyed read is side-effect-free and can be repeated. A predicate always returns a boolean. Missing arguments are
+     * undefined and arguments after the key are ignored. The guarded implementation cannot throw or reenter the VM.
+     */
+    record Read(JSNativeCallback callback, Class<? extends JSValue> type, Reader get,
+            boolean predicate) implements Pure {
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+            return callback.call(context, receiver, arguments);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            // A host-supplied BigInteger can reenter the VM through hashCode or equals.
+            return !type.isInstance(receiver) || first instanceof JSBigInt ? null : get.apply(receiver, first);
         }
 
         @Override

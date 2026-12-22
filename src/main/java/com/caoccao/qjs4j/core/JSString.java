@@ -121,6 +121,27 @@ public final class JSString extends JSValue {
         return length;
     }
 
+    /**
+     * The code units from {@code start} up to {@code end}, or the empty string when there are none. As in V8, a range
+     * that copies nothing or one code unit returns a string that already exists.
+     *
+     * @param start
+     *            the first index, from 0 to the length
+     * @param end
+     *            the index after the last, up to the length
+     * @return the string of the range
+     */
+    public JSString substring(int start, int end) {
+        if (end <= start) {
+            return EMPTY;
+        }
+        if (end - start == length) {
+            return this;
+        }
+        String text = value();
+        return end - start == 1 ? of(text.charAt(start)) : new JSString(text.substring(start, end));
+    }
+
     @Override
     public Object toJavaObject() {
         return value();

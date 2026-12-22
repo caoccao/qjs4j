@@ -703,6 +703,23 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * A computed read that finds an own data property on a plain object by its string or symbol key. It runs no script
+     * and has no visible effect, so a caller can repeat it.
+     *
+     * @param key
+     *            the property key
+     * @return the value, or null when an ordinary read must run
+     */
+    public final JSValue findComputedData(JSValue key) {
+        if (getClass() != JSObject.class || sparseProperties != null || rareSlots != null || shape.hasIndexProperties()
+                || shape.getPropertyCount() == 0 || !(key instanceof JSString || key instanceof JSSymbol)) {
+            return null;
+        }
+        int offset = shape.getPropertyOffsetByRawKey(key instanceof JSString string ? string.value() : key);
+        return offset >= 0 && (shape.getFlagsAt(offset) & JSShape.ACCESSOR) == 0 ? propertyValues[offset] : null;
+    }
+
+    /**
      * Read a data property along the prototype chain for diagnostics, guaranteeing that no script runs.
      * <p>
      * Error objects keep {@code name} on their prototype, so a diagnostic reader has to walk. The walk stops at a

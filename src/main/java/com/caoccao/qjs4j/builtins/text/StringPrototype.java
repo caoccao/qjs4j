@@ -41,24 +41,7 @@ public final class StringPrototype {
      * indices.
      */
     public static JSValue at(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg);
-        String s = str.value();
-
-        // A missing index is undefined, which ToIntegerOrInfinity makes 0: "abc".at() is "a", not undefined.
-        long index = (long) JSTypeConversions.toInteger(context, JSValue.argumentOrUndefined(args, 0));
-        int length = s.length();
-
-        // Handle negative indices
-        if (index < 0) {
-            index = length + index;
-        }
-
-        // Check bounds
-        if (index < 0 || index >= length) {
-            return JSUndefined.INSTANCE;
-        }
-
-        return JSString.of(s.charAt((int) index));
+        return CharacterAt.AT.call(context, thisArg, args);
     }
 
     /**
@@ -354,7 +337,9 @@ public final class StringPrototype {
             if (Double.isNaN(numPos)) {
                 position = s.length();
             } else {
-                position = (long) JSTypeConversions.toInteger(context, args[1]);
+                // The cast truncates as ToIntegerOrInfinity does. Converting the argument again would run its valueOf
+                // twice.
+                position = (long) numPos;
             }
         } else {
             position = s.length();
@@ -739,15 +724,7 @@ public final class StringPrototype {
      * String.prototype.slice(beginIndex[, endIndex]) ES2020 21.1.3.16
      */
     public static JSValue slice(JSContext context, JSValue thisArg, JSValue[] args) {
-        String s = toStringCheckObject(context, thisArg).value();
-        int len = s.length();
-
-        long begin = integerArgument(context, args, 0, 0);
-        long end = integerArgument(context, args, 1, len);
-
-        int startIndex = stringIndex(begin, len, true);
-        int endIndex = stringIndex(end, len, true);
-        return new JSString(s.substring(startIndex, Math.max(startIndex, endIndex)));
+        return Range.SLICE.call(context, thisArg, args);
     }
 
     /**
@@ -868,37 +845,14 @@ public final class StringPrototype {
      * String.prototype.substr(start[, length]) ES2020 B.2.3.1 (Deprecated, but still widely used)
      */
     public static JSValue substr(JSContext context, JSValue thisArg, JSValue[] args) {
-        String s = toStringCheckObject(context, thisArg).value();
-        int len = s.length();
-
-        long start = integerArgument(context, args, 0, 0);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        long length = integerArgument(context, args, 1, len);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-
-        start = stringIndex(start, len, true);
-        length = Math.max(0, Math.min(length, len - start));
-
-        return new JSString(s.substring((int) start, (int) (start + length)));
+        return Range.SUBSTR.call(context, thisArg, args);
     }
 
     /**
      * String.prototype.substring(indexStart[, indexEnd]) ES2020 21.1.3.19
      */
     public static JSValue substring(JSContext context, JSValue thisArg, JSValue[] args) {
-        String s = toStringCheckObject(context, thisArg).value();
-        int len = s.length();
-
-        long start = integerArgument(context, args, 0, 0);
-        long end = integerArgument(context, args, 1, len);
-
-        int first = stringIndex(start, len, false);
-        int last = stringIndex(end, len, false);
-        return new JSString(s.substring(Math.min(first, last), Math.max(first, last)));
+        return Range.SUBSTRING.call(context, thisArg, args);
     }
 
     /**
@@ -1044,22 +998,26 @@ public final class StringPrototype {
     }
 
     /** The string indexing methods share receiver and index conversion, but differ in their result. */
-    public enum CharacterAt implements JSNativeCallback.Direct {
+    public enum CharacterAt implements JSNativeCallback.Pure {
+        AT,
         CHARACTER,
         CODE_POINT,
         CODE_UNIT;
 
         public JSValue apply(String value, long position) {
+            if (this == AT && position < 0) {
+                position += value.length();
+            }
             if (position < 0 || position >= value.length()) {
                 return switch (this) {
                     case CHARACTER -> JSString.EMPTY;
                     case CODE_UNIT -> JSNumber.of(Double.NaN);
-                    case CODE_POINT -> JSUndefined.INSTANCE;
+                    case AT, CODE_POINT -> JSUndefined.INSTANCE;
                 };
             }
             int index = (int) position;
             return switch (this) {
-                case CHARACTER -> JSString.of(value.charAt(index));
+                case AT, CHARACTER -> JSString.of(value.charAt(index));
                 case CODE_UNIT -> JSNumber.of(value.charAt(index));
                 case CODE_POINT -> JSNumber.of(value.codePointAt(index));
             };
@@ -1096,12 +1054,77 @@ public final class StringPrototype {
         }
 
         @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
+            return receiver instanceof JSString string ? apply(string.value(), arity > 0 ? (long) first : 0) : null;
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return receiver instanceof JSString string && first instanceof JSNumber index
+                    ? apply(string.value(), (long) index.value())
+                    : null;
+        }
+
+        @Override
         public JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
             if (!(receiver instanceof JSString string) || !(first instanceof JSNumber index)) {
                 return null;
             }
             context.getVirtualMachine().checkExecutionInterrupt();
             return apply(string.value(), (long) index.value());
+        }
+    }
+
+    /**
+     * The methods that copy a range of a string share receiver and index conversion, but differ in how the two numbers
+     * select the range.
+     */
+    public enum Range implements JSNativeCallback.Pure {
+        SLICE,
+        SUBSTR,
+        SUBSTRING;
+
+        /** The operands are the results of ToIntegerOrInfinity. A missing second operand is the length. */
+        private JSString apply(JSString value, long first, long second) {
+            int length = value.length();
+            int start = stringIndex(first, length, this != SUBSTRING);
+            if (this == SUBSTR) {
+                return value.substring(start, start + (int) Math.max(0, Math.min(second, length - start)));
+            }
+            int end = stringIndex(second, length, this == SLICE);
+            return this == SUBSTRING && end < start ? value.substring(end, start) : value.substring(start, end);
+        }
+
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
+            JSString value = toStringCheckObject(context, receiver);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+            long first = integerArgument(context, args, 0, 0);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+            long second = integerArgument(context, args, 1, value.length());
+            return context.hasPendingException() ? context.getPendingException() : apply(value, first, second);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
+            return receiver instanceof JSString string
+                    ? apply(string, arity > 0 ? (long) first : 0, arity > 1 ? (long) second : string.length())
+                    : null;
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            // An undefined operand is a missing argument, whatever the arity.
+            if (!(receiver instanceof JSString string) || !(first instanceof JSNumber || first instanceof JSUndefined)
+                    || !(second instanceof JSNumber || second instanceof JSUndefined)) {
+                return null;
+            }
+            return apply(string, first instanceof JSNumber start ? (long) start.value() : 0,
+                    second instanceof JSNumber end ? (long) end.value() : string.length());
         }
     }
 

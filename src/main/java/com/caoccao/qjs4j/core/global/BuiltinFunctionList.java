@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.JSValue;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -65,6 +66,16 @@ final class BuiltinFunctionList {
 
         void method(String name, int length, JSNativeCallback callback) {
             entries.add(new Entry(JSPropertyKey.fromString(name), name, length, callback, false));
+        }
+
+        /** A callback that is pure on a receiver of the given type and primitive arguments. */
+        void pure(Class<? extends JSValue> receiver, Method method, JSNativeCallback callback) {
+            method(method, new JSNativeCallback.Primitive(callback, receiver));
+        }
+
+        /** A callback that is pure on a receiver of the given type and primitive arguments. */
+        void pure(Class<? extends JSValue> receiver, String name, int length, JSNativeCallback callback) {
+            method(name, length, new JSNativeCallback.Primitive(callback, receiver));
         }
 
         /** Merge getter groups into the lexicographic order specified for Temporal prototypes. */

@@ -24,6 +24,9 @@ import com.caoccao.qjs4j.core.JSValue;
 
 /** Numeric prefix parsing for the global parseInt and parseFloat functions. */
 public final class GlobalNumberParser {
+    /** From here on, not every integer has a double of its own. */
+    private static final double MAX_EXACT_INTEGER = 0x1p53;
+
     private GlobalNumberParser() {
     }
 
@@ -103,19 +106,7 @@ public final class GlobalNumberParser {
     }
 
     public static JSValue parseInt(JSContext context, JSValue[] args, String inputString) {
-        int index = JSTypeConversions.skipLeadingWhitespace(inputString);
-        if (index >= inputString.length()) {
-            return JSNumber.of(Double.NaN);
-        }
-
-        int sign = 1;
-        if (inputString.charAt(index) == '+') {
-            index++;
-        } else if (inputString.charAt(index) == '-') {
-            sign = -1;
-            index++;
-        }
-
+        // The radix converts, and can throw, whatever the string holds.
         int radix = 0;
         if (args.length > 1 && !(args[1] instanceof JSUndefined)) {
             JSValue radixValue = args[1];
@@ -130,8 +121,17 @@ public final class GlobalNumberParser {
             }
         }
 
-        if (radix != 0 && (radix < 2 || radix > 36)) {
+        int index = JSTypeConversions.skipLeadingWhitespace(inputString);
+        if (index >= inputString.length() || radix != 0 && (radix < 2 || radix > 36)) {
             return JSNumber.of(Double.NaN);
+        }
+
+        int sign = 1;
+        if (inputString.charAt(index) == '+') {
+            index++;
+        } else if (inputString.charAt(index) == '-') {
+            sign = -1;
+            index++;
         }
 
         boolean stripPrefix = radix == 0 || radix == 16;
@@ -144,23 +144,50 @@ public final class GlobalNumberParser {
             radix = 16;
         }
 
+        int start = index;
         double result = 0.0;
-        boolean foundDigit = false;
         while (index < inputString.length()) {
             int digit = asciiDigitValue(inputString.charAt(index));
             if (digit < 0 || digit >= radix) {
                 break;
             }
             result = result * radix + digit;
-            foundDigit = true;
             index++;
         }
 
-        if (!foundDigit) {
+        if (index == start) {
             return JSNumber.of(Double.NaN);
+        }
+        if (result >= MAX_EXACT_INTEGER) {
+            // Each digit past 2^53 rounded the sum again. The specification asks for the nearest Number in these
+            // radices.
+            if (radix == 10) {
+                result = Double.parseDouble(inputString.substring(start, index));
+            } else if (Integer.bitCount(radix) == 1) {
+                result = roundBinaryDigits(inputString, start, index, radix);
+            }
         }
 
         return JSNumber.of(sign * result);
+    }
+
+    /** The nearest double to digits whose radix is a power of two, with a tie going to the even one. */
+    private static double roundBinaryDigits(String text, int start, int end, int radix) {
+        int digitBits = Integer.numberOfTrailingZeros(radix);
+        long leading = 0;
+        int index = start;
+        while (index < end && leading < 1L << Long.SIZE - 1 - digitBits) {
+            leading = leading << digitBits | asciiDigitValue(text.charAt(index++));
+        }
+        long exponent = (long) (end - index) * digitBits;
+        // The leading digits hold more bits than a double. Of the rest, only whether any is set can break a tie.
+        for (; index < end; index++) {
+            if (text.charAt(index) != '0') {
+                leading |= 1;
+                break;
+            }
+        }
+        return Math.scalb((double) leading, (int) Math.min(exponent, 2 * Double.MAX_EXPONENT));
     }
 
     private static int skipDigits(String text, int start) {

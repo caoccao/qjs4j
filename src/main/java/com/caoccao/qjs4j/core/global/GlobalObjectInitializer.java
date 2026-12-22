@@ -992,8 +992,10 @@ public final class GlobalObjectInitializer {
         JSObject stringPrototype = new JSStringObject(context);
         context.transferPrototype(stringPrototype, JSObject.NAME);
         IntrinsicFunctions.STRING_PROTOTYPE.install(stringPrototype);
-        JSNativeFunction trimEnd = new JSNativeFunction(context, "trimEnd", 0, StringPrototype::trimEnd);
-        JSNativeFunction trimStart = new JSNativeFunction(context, "trimStart", 0, StringPrototype::trimStart);
+        JSNativeFunction trimEnd = new JSNativeFunction(context, "trimEnd", 0,
+                new JSNativeCallback.Primitive(StringPrototype::trimEnd, JSString.class));
+        JSNativeFunction trimStart = new JSNativeFunction(context, "trimStart", 0,
+                new JSNativeCallback.Primitive(StringPrototype::trimStart, JSString.class));
         defineBuiltin(stringPrototype, "trimEnd", trimEnd);
         defineBuiltin(stringPrototype, "trimRight", trimEnd);
         defineBuiltin(stringPrototype, "trimStart", trimStart);

@@ -43,7 +43,10 @@ import com.caoccao.qjs4j.builtins.regexp.RegExpPrototype;
 import com.caoccao.qjs4j.builtins.text.StringConstructor;
 import com.caoccao.qjs4j.builtins.text.StringPrototype;
 import com.caoccao.qjs4j.core.JSGlobalObject.GlobalFunction;
+import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.global.BuiltinFunctionList.Method;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
@@ -228,8 +231,8 @@ enum IntrinsicFunctions {
     GLOBAL_OBJECT(properties -> {
         properties.method(Method.IS_FINITE, GlobalFunction::isFinite);
         properties.method(Method.IS_NA_N, GlobalFunction::isNaN);
-        properties.method("parseFloat", 1, GlobalFunction::parseFloat);
-        properties.method("parseInt", 2, GlobalFunction::parseInt);
+        properties.pure(JSValue.class, "parseFloat", 1, GlobalFunction::parseFloat);
+        properties.pure(JSValue.class, "parseInt", 2, GlobalFunction::parseInt);
         properties.method("decodeURI", 1, GlobalFunction::decodeURI);
         properties.method("decodeURIComponent", 1, GlobalFunction::decodeURIComponent);
         properties.method("encodeURI", 1, GlobalFunction::encodeURI);
@@ -349,11 +352,11 @@ enum IntrinsicFunctions {
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::numberFormatResolvedOptions);
     }),
     NUMBER_PROTOTYPE(properties -> {
-        properties.method("toExponential", 1, NumberPrototype::toExponential);
-        properties.method("toFixed", 1, NumberPrototype::toFixed);
+        properties.pure(JSNumber.class, "toExponential", 1, NumberPrototype::toExponential);
+        properties.pure(JSNumber.class, "toFixed", 1, NumberPrototype::toFixed);
         properties.method(Method.TO_LOCALE_STRING, NumberPrototype::toLocaleString);
-        properties.method("toPrecision", 1, NumberPrototype::toPrecision);
-        properties.method("toString", 1, NumberPrototype::toString);
+        properties.pure(JSNumber.class, "toPrecision", 1, NumberPrototype::toPrecision);
+        properties.pure(JSNumber.class, "toString", 1, NumberPrototype::toString);
         properties.method(Method.VALUE_OF, NumberPrototype::valueOf);
     }),
     OBJECT_CONSTRUCTOR(properties -> {
@@ -479,33 +482,33 @@ enum IntrinsicFunctions {
         properties.method("raw", 1, StringConstructor::raw);
     }),
     STRING_PROTOTYPE(properties -> {
-        properties.method(Method.AT, StringPrototype::at);
+        properties.method(Method.AT, StringPrototype.CharacterAt.AT);
         properties.method("charAt", 1, StringPrototype.CharacterAt.CHARACTER);
         properties.method("charCodeAt", 1, StringPrototype.CharacterAt.CODE_UNIT);
         properties.method("codePointAt", 1, StringPrototype.CharacterAt.CODE_POINT);
         properties.method("concat", 1, StringPrototype::concat);
-        properties.method("endsWith", 1, StringPrototype::endsWith);
-        properties.method(Method.INCLUDES, StringPrototype::includes);
-        properties.method(Method.INDEX_OF, StringPrototype::indexOf);
-        properties.method(Method.LAST_INDEX_OF, StringPrototype::lastIndexOf);
+        properties.pure(JSString.class, "endsWith", 1, StringPrototype::endsWith);
+        properties.pure(JSString.class, Method.INCLUDES, StringPrototype::includes);
+        properties.pure(JSString.class, Method.INDEX_OF, StringPrototype::indexOf);
+        properties.pure(JSString.class, Method.LAST_INDEX_OF, StringPrototype::lastIndexOf);
         properties.method("localeCompare", 1, StringPrototype::localeCompare);
         properties.method("match", 1, StringPrototype::match);
         properties.method("matchAll", 1, StringPrototype::matchAll);
-        properties.method("padEnd", 1, StringPrototype::padEnd);
-        properties.method("padStart", 1, StringPrototype::padStart);
-        properties.method("repeat", 1, StringPrototype::repeat);
-        properties.method("replace", 2, StringPrototype::replace);
-        properties.method("replaceAll", 2, StringPrototype::replaceAll);
+        properties.pure(JSString.class, "padEnd", 1, StringPrototype::padEnd);
+        properties.pure(JSString.class, "padStart", 1, StringPrototype::padStart);
+        properties.pure(JSString.class, "repeat", 1, StringPrototype::repeat);
+        properties.pure(JSString.class, "replace", 2, StringPrototype::replace);
+        properties.pure(JSString.class, "replaceAll", 2, StringPrototype::replaceAll);
         properties.method("search", 1, StringPrototype::search);
-        properties.method(Method.SLICE, StringPrototype::slice);
+        properties.method(Method.SLICE, StringPrototype.Range.SLICE);
         properties.method("split", 2, StringPrototype::split);
-        properties.method("startsWith", 1, StringPrototype::startsWith);
-        properties.method("substr", 2, StringPrototype::substr);
-        properties.method("substring", 2, StringPrototype::substring);
-        properties.method("toLowerCase", 0, StringPrototype::toLowerCase);
+        properties.pure(JSString.class, "startsWith", 1, StringPrototype::startsWith);
+        properties.method("substr", 2, StringPrototype.Range.SUBSTR);
+        properties.method("substring", 2, StringPrototype.Range.SUBSTRING);
+        properties.pure(JSString.class, "toLowerCase", 0, StringPrototype::toLowerCase);
         properties.method("toString", 0, StringPrototype::toString_);
-        properties.method("toUpperCase", 0, StringPrototype::toUpperCase);
-        properties.method("trim", 0, StringPrototype::trim);
+        properties.pure(JSString.class, "toUpperCase", 0, StringPrototype::toUpperCase);
+        properties.pure(JSString.class, "trim", 0, StringPrototype::trim);
     }),
     STRING_PROTOTYPE_AFTER_TRIM(properties -> {
         properties.method(Method.VALUE_OF, StringPrototype::valueOf);
@@ -524,11 +527,11 @@ enum IntrinsicFunctions {
         properties.method("strike", 0, StringPrototype::strike);
         properties.method("sub", 0, StringPrototype::sub);
         properties.method("sup", 0, StringPrototype::sup);
-        properties.method("isWellFormed", 0, StringPrototype::isWellFormed);
-        properties.method("normalize", 0, StringPrototype::normalize);
+        properties.pure(JSString.class, "isWellFormed", 0, StringPrototype::isWellFormed);
+        properties.pure(JSString.class, "normalize", 0, StringPrototype::normalize);
         properties.method("toLocaleLowerCase", 0, StringPrototype::toLocaleLowerCase);
         properties.method("toLocaleUpperCase", 0, StringPrototype::toLocaleUpperCase);
-        properties.method("toWellFormed", 0, StringPrototype::toWellFormed);
+        properties.pure(JSString.class, "toWellFormed", 0, StringPrototype::toWellFormed);
     }),
     TYPED_ARRAY_ACCESSORS(properties -> {
         properties.getter("buffer", TypedArrayPrototype::getBuffer);

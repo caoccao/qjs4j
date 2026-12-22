@@ -313,6 +313,31 @@ public class NumberPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testParseIntRadixAndPrecision() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  let conversions = 0;
+                  const radix = {valueOf() { conversions++; return 10; }};
+                  log.push(parseInt('', radix), parseInt('  ', radix), parseInt('7', radix), conversions);
+                  try { parseInt(' ', 1n); } catch (e) { log.push(e.name); }
+                  for (const text of ['12345678901234567890', '1' + '0'.repeat(30), '9007199254740993',
+                      '9'.repeat(400), '-123456789012345678', '9007199254740992', '0'.repeat(40) + '12']) {
+                    log.push(parseInt(text));
+                  }
+                  for (const bits of ['1' + '0'.repeat(52) + '1', '1' + '0'.repeat(52) + '11',
+                      '1' + '0'.repeat(52) + '10', '1' + '0'.repeat(52) + '1' + '0'.repeat(80) + '1',
+                      '1' + '0'.repeat(51) + '11' + '0'.repeat(80), '1'.repeat(64), '1'.repeat(1100)]) {
+                    log.push(parseInt(bits, 2));
+                  }
+                  log.push(parseInt('20000000000011', 16), parseInt('0x' + 'f'.repeat(20)), parseInt('7'.repeat(30), 8),
+                    parseInt('v'.repeat(15), 32), parseInt('3'.repeat(40), 4), parseInt('0'.repeat(30) + '11', 16));
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testParseIntWithJavet() {
         assertBooleanWithJavet("parseInt('-0xF') === -15", "Number.parseInt('-0xF') === -15",
                 "parseInt('+0x10') === 16", "Number.parseInt('+0x10') === 16", "parseInt('0o10') === 0",
@@ -423,6 +448,15 @@ public class NumberPrototypeTest extends BaseJavetTest {
         assertStringWithJavet("(1000000000000000128).toString()", "(1000000000000000128).toFixed(0)",
                 "(0.1).toFixed(20)", "(0.2).toFixed(20)", "(0.1 + 0.2).toFixed(20)", "(1e20).toFixed(0)",
                 "(-1e20).toFixed(0)", "(1.005).toFixed(2)", "(0.5).toFixed(0)", "(1.5).toFixed(0)", "(2.5).toFixed(0)");
+    }
+
+    @Test
+    public void testToFixedReceiver() {
+        assertStringWithJavet("""
+                (() => {
+                  try { Number.prototype.toFixed.call('x'); } catch (e) { return e.name + ': ' + e.message; }
+                })()
+                """);
     }
 
     @Test

@@ -48,6 +48,24 @@ public class StringPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testArgumentConversionOrder() {
+        assertStringWithJavet("""
+                (() => {
+                  const log = [];
+                  const value = (name, result) => ({valueOf() { log.push(name); return result; }});
+                  for (const method of ['slice', 'substring', 'substr', 'lastIndexOf', 'indexOf', 'at']) {
+                    log.push(method, 'abcabc'[method](value('first', 1), value('second', 3)));
+                  }
+                  const fail = {valueOf() { log.push('fail'); throw 'stop'; }};
+                  for (const method of ['slice', 'substring', 'substr']) {
+                    try { 'abcabc'[method](fail, value('skipped', 3)); } catch (e) { log.push(method, e); }
+                  }
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testBig() {
         assertStringWithJavet("'test'.big()", "'hello'.big()", "''.big()");
     }
@@ -606,6 +624,39 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testPrototype() {
         assertObjectWithJavet("Object.getOwnPropertyNames(String.prototype).sort()");
+    }
+
+    @Test
+    public void testRangeConvention() {
+        JSNativeFunction slice = (JSNativeFunction) context.eval("String.prototype.slice");
+        JSNativeCallback.Pure range = slice.getPureCallback(context);
+        JSNumber two = JSNumber.of(2);
+        JSString text = new JSString("hello");
+        assertThat(range.evaluate(context, text, 1, two, JSUndefined.INSTANCE)).hasToString("llo");
+        assertThat(range.evaluate(context, text, 2, -4.0, 4.9)).hasToString("ell");
+        assertThat(range.evaluate(context, text, 0, 9.0, 9.0)).isSameAs(text);
+        assertThat(range.evaluate(context, text, 2, Double.NaN, Double.POSITIVE_INFINITY)).isSameAs(text);
+        assertThat(range.evaluate(context, text, 2, 3.0, 1.0)).isSameAs(JSString.EMPTY);
+        assertThat(range.evaluate(context, text, 2, 1.0, 2.0)).isSameAs(JSString.of('e'));
+        assertThat(range.evaluate(context, text, 1, new JSString("2"), JSUndefined.INSTANCE)).isNull();
+        assertThat(range.evaluate(context, two, 1, two, JSUndefined.INSTANCE)).isNull();
+        try (JSContext foreign = context.getRuntime().createContext()) {
+            assertThat(slice.getPureCallback(foreign)).isNull();
+        }
+        assertStringWithJavet("""
+                (() => {
+                  const ends = [undefined, null, 0, -0, 1, 2.9, -1, -2.5, 5, 6, NaN, Infinity, -Infinity, '2', true];
+                  const log = [];
+                  for (const method of ['slice', 'substring', 'substr']) {
+                    log.push('hello'[method]());
+                    for (const a of ends) {
+                      log.push('hello'[method](a));
+                      for (const b of ends) log.push('hello'[method](a, b));
+                    }
+                  }
+                  return log.join('|');
+                })()
+                """);
     }
 
     @Test
