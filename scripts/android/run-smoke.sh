@@ -15,5 +15,5 @@ remote_library=/data/local/tmp/qjs4j-desugar.jar
 trap 'adb shell rm -f "$remote" "$remote_library" || true' EXIT
 adb push build/android-smoke/qjs4j-smoke.jar "$remote"
 adb push build/android-smoke/qjs4j-desugar.jar "$remote_library"
-adb shell dalvikvm -Xmx256m -cp "$remote:$remote_library" AndroidSmoke 2>&1 | tee build/android-smoke/art.log
+adb shell dalvikvm -Xmx256m -cp "$remote:$remote_library" AndroidSmoke "$api" 2>&1 | tee build/android-smoke/art.log
 grep -Fxq 'Android ART smoke OK' build/android-smoke/art.log

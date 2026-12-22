@@ -42,81 +42,33 @@ import java.util.Set;
  */
 public final class ByteArrayAtomics {
     /**
-     * The array-element handle for {@code byte[]}. Not a view handle: it addresses the array's own elements and needs
-     * no heap {@code byte[]} alignment, so it works wherever {@code VarHandle} itself does. Like the view handles below
-     * it is created inside the {@code static} block's {@code try}, so a runtime without it degrades to the locked path
-     * rather than failing the class.
-     */
-    private static final VarHandle BYTE_VH;
-    private static final VarHandle INT_VH;
-    /**
      * Locks for the fallback path. A power of two so the stripe is a mask of the identity hash; enough of them that
      * unrelated buffers rarely collide, few enough to be free when unused.
      */
     private static final int LOCK_COUNT = 64;
-    /**
-     * Whether the JDK's byte-array view handles still offer atomic access modes. Computed after the handles are
-     * created; if creating any of them failed, this is {@code false} and every operation routes through
-     * {@link Fallback}.
-     */
-    private static final boolean LOCK_FREE;
+    private static final boolean LOCK_FREE = supportsLockFree();
     private static final Object[] LOCKS = createLocks();
-    private static final VarHandle LONG_VH;
-    /**
-     * The byte-array view handles and the array-element handle. Deliberately not field initialisers: on a runtime whose
-     * {@code MethodHandles.byteArrayViewVarHandle} or {@code MethodHandles.arrayElementVarHandle} is missing or throws
-     * on the call itself — most Android ART ports, and some JDK builds — a field initialiser would fail the whole class
-     * with an {@code ExceptionInInitializerError} before {@link #supportsAtomicAccessModes()} could probe anything.
-     * Creating them inside a {@code try} that also degrades {@code LOCK_FREE} lets a {@code NoSuchMethodError}, an
-     * {@code UnsupportedOperationException} or any other failure of creation fall back to the locked path instead of
-     * taking the class down.
-     */
-    private static final VarHandle SHORT_VH;
-
-    static {
-        VarHandle byteVh = null;
-        VarHandle shortVh = null;
-        VarHandle intVh = null;
-        VarHandle longVh = null;
-        boolean handle = true;
-        try {
-            byteVh = MethodHandles.arrayElementVarHandle(byte[].class);
-            shortVh = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
-            intVh = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
-            longVh = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
-        } catch (Throwable creationFailure) {
-            // Any failure to build a handle means the direct path cannot exist; the locked fallback
-            // is the whole implementation. Throwable, not RuntimeException, because a
-            // NoSuchMethodError (an Error) is the most likely symptom on an ART port.
-            handle = false;
-        }
-        BYTE_VH = byteVh;
-        SHORT_VH = shortVh;
-        INT_VH = intVh;
-        LONG_VH = longVh;
-        LOCK_FREE = handle && supportsAtomicAccessModes();
-    }
 
     private ByteArrayAtomics() {
     }
 
     public static byte compareAndExchangeByte(byte[] array, int offset, byte expected, byte replacement) {
         if (LOCK_FREE) {
-            return (byte) BYTE_VH.compareAndExchange(array, offset, expected, replacement);
+            return LockFree.compareAndExchangeByte(array, offset, expected, replacement);
         }
         return (byte) Fallback.BYTE.compareAndExchange(array, offset, expected, replacement);
     }
 
     public static int compareAndExchangeInt(byte[] array, int offset, int expected, int replacement) {
         if (LOCK_FREE) {
-            return (int) INT_VH.compareAndExchange(array, offset, expected, replacement);
+            return LockFree.compareAndExchangeInt(array, offset, expected, replacement);
         }
         return (int) Fallback.INT.compareAndExchange(array, offset, expected, replacement);
     }
 
     public static long compareAndExchangeLong(byte[] array, int offset, long expected, long replacement) {
         if (LOCK_FREE) {
-            return (long) LONG_VH.compareAndExchange(array, offset, expected, replacement);
+            return LockFree.compareAndExchangeLong(array, offset, expected, replacement);
         }
         return Fallback.LONG.compareAndExchange(array, offset, expected, replacement);
     }
@@ -131,133 +83,133 @@ public final class ByteArrayAtomics {
 
     public static byte getAndAddByte(byte[] array, int offset, byte delta) {
         if (LOCK_FREE) {
-            return (byte) BYTE_VH.getAndAdd(array, offset, delta);
+            return LockFree.updateByte(array, offset, Update.ADD, delta);
         }
         return (byte) Fallback.BYTE.update(array, offset, Update.ADD, delta);
     }
 
     public static int getAndAddInt(byte[] array, int offset, int delta) {
         if (LOCK_FREE) {
-            return (int) INT_VH.getAndAdd(array, offset, delta);
+            return LockFree.updateInt(array, offset, Update.ADD, delta);
         }
         return (int) Fallback.INT.update(array, offset, Update.ADD, delta);
     }
 
     public static long getAndAddLong(byte[] array, int offset, long delta) {
         if (LOCK_FREE) {
-            return (long) LONG_VH.getAndAdd(array, offset, delta);
+            return LockFree.updateLong(array, offset, Update.ADD, delta);
         }
         return Fallback.LONG.update(array, offset, Update.ADD, delta);
     }
 
     public static byte getAndBitwiseAndByte(byte[] array, int offset, byte operand) {
         if (LOCK_FREE) {
-            return (byte) BYTE_VH.getAndBitwiseAnd(array, offset, operand);
+            return LockFree.updateByte(array, offset, Update.AND, operand);
         }
         return (byte) Fallback.BYTE.update(array, offset, Update.AND, operand);
     }
 
     public static int getAndBitwiseAndInt(byte[] array, int offset, int operand) {
         if (LOCK_FREE) {
-            return (int) INT_VH.getAndBitwiseAnd(array, offset, operand);
+            return LockFree.updateInt(array, offset, Update.AND, operand);
         }
         return (int) Fallback.INT.update(array, offset, Update.AND, operand);
     }
 
     public static long getAndBitwiseAndLong(byte[] array, int offset, long operand) {
         if (LOCK_FREE) {
-            return (long) LONG_VH.getAndBitwiseAnd(array, offset, operand);
+            return LockFree.updateLong(array, offset, Update.AND, operand);
         }
         return Fallback.LONG.update(array, offset, Update.AND, operand);
     }
 
     public static byte getAndBitwiseOrByte(byte[] array, int offset, byte operand) {
         if (LOCK_FREE) {
-            return (byte) BYTE_VH.getAndBitwiseOr(array, offset, operand);
+            return LockFree.updateByte(array, offset, Update.OR, operand);
         }
         return (byte) Fallback.BYTE.update(array, offset, Update.OR, operand);
     }
 
     public static int getAndBitwiseOrInt(byte[] array, int offset, int operand) {
         if (LOCK_FREE) {
-            return (int) INT_VH.getAndBitwiseOr(array, offset, operand);
+            return LockFree.updateInt(array, offset, Update.OR, operand);
         }
         return (int) Fallback.INT.update(array, offset, Update.OR, operand);
     }
 
     public static long getAndBitwiseOrLong(byte[] array, int offset, long operand) {
         if (LOCK_FREE) {
-            return (long) LONG_VH.getAndBitwiseOr(array, offset, operand);
+            return LockFree.updateLong(array, offset, Update.OR, operand);
         }
         return Fallback.LONG.update(array, offset, Update.OR, operand);
     }
 
     public static byte getAndBitwiseXorByte(byte[] array, int offset, byte operand) {
         if (LOCK_FREE) {
-            return (byte) BYTE_VH.getAndBitwiseXor(array, offset, operand);
+            return LockFree.updateByte(array, offset, Update.XOR, operand);
         }
         return (byte) Fallback.BYTE.update(array, offset, Update.XOR, operand);
     }
 
     public static int getAndBitwiseXorInt(byte[] array, int offset, int operand) {
         if (LOCK_FREE) {
-            return (int) INT_VH.getAndBitwiseXor(array, offset, operand);
+            return LockFree.updateInt(array, offset, Update.XOR, operand);
         }
         return (int) Fallback.INT.update(array, offset, Update.XOR, operand);
     }
 
     public static long getAndBitwiseXorLong(byte[] array, int offset, long operand) {
         if (LOCK_FREE) {
-            return (long) LONG_VH.getAndBitwiseXor(array, offset, operand);
+            return LockFree.updateLong(array, offset, Update.XOR, operand);
         }
         return Fallback.LONG.update(array, offset, Update.XOR, operand);
     }
 
     public static byte getAndSetByte(byte[] array, int offset, byte value) {
         if (LOCK_FREE) {
-            return (byte) BYTE_VH.getAndSet(array, offset, value);
+            return LockFree.updateByte(array, offset, Update.SET, value);
         }
         return (byte) Fallback.BYTE.update(array, offset, Update.SET, value);
     }
 
     public static int getAndSetInt(byte[] array, int offset, int value) {
         if (LOCK_FREE) {
-            return (int) INT_VH.getAndSet(array, offset, value);
+            return LockFree.updateInt(array, offset, Update.SET, value);
         }
         return (int) Fallback.INT.update(array, offset, Update.SET, value);
     }
 
     public static long getAndSetLong(byte[] array, int offset, long value) {
         if (LOCK_FREE) {
-            return (long) LONG_VH.getAndSet(array, offset, value);
+            return LockFree.updateLong(array, offset, Update.SET, value);
         }
         return Fallback.LONG.update(array, offset, Update.SET, value);
     }
 
     public static byte getVolatileByte(byte[] array, int offset) {
         if (LOCK_FREE) {
-            return (byte) BYTE_VH.getVolatile(array, offset);
+            return LockFree.getVolatileByte(array, offset);
         }
         return (byte) Fallback.BYTE.get(array, offset);
     }
 
     public static int getVolatileInt(byte[] array, int offset) {
         if (LOCK_FREE) {
-            return (int) INT_VH.getVolatile(array, offset);
+            return LockFree.getVolatileInt(array, offset);
         }
         return (int) Fallback.INT.get(array, offset);
     }
 
     public static long getVolatileLong(byte[] array, int offset) {
         if (LOCK_FREE) {
-            return (long) LONG_VH.getVolatile(array, offset);
+            return LockFree.getVolatileLong(array, offset);
         }
         return Fallback.LONG.get(array, offset);
     }
 
     public static short getVolatileShort(byte[] array, int offset) {
         if (LOCK_FREE) {
-            return (short) SHORT_VH.getVolatile(array, offset);
+            return LockFree.getVolatileShort(array, offset);
         }
         return (short) Fallback.SHORT.get(array, offset);
     }
@@ -294,35 +246,9 @@ public final class ByteArrayAtomics {
         return (short) ByteArrayAccess.read16(array, offset);
     }
 
-    /**
-     * Every access mode the direct path invokes on a view of the given width.
-     * <p>
-     * Naming the modes in one place keeps the probe and the calls it authorises the same list. The direct path invokes
-     * long {@code SET_VOLATILE}, {@code COMPARE_AND_EXCHANGE}, {@code GET_AND_SET} and all three bitwise modes, plus
-     * short {@code SET_VOLATILE}; a probe that checked all eight modes on the {@code int} view but fewer on
-     * {@code long} and {@code short} would state a contract broader than what it verified. On the JDKs this project
-     * supports those capabilities move together, so nothing would fail — but a JVM with partial support would take the
-     * direct path and throw {@code UnsupportedOperationException} from an unchecked mode.
-     *
-     * @param viewType
-     *            the view element type: {@code short[]}, {@code int[]} or {@code long[]}
-     * @return the access modes that width requires
-     */
-    static Set<VarHandle.AccessMode> requiredAccessModes(Class<?> viewType) {
-        if (viewType == short[].class) {
-            // 16-bit access goes through the enclosing 32-bit word for read-modify-write, so the
-            // short view itself only ever loads and stores.
-            return EnumSet.of(VarHandle.AccessMode.GET_VOLATILE, VarHandle.AccessMode.SET_VOLATILE);
-        }
-        return EnumSet.of(VarHandle.AccessMode.GET_VOLATILE, VarHandle.AccessMode.SET_VOLATILE,
-                VarHandle.AccessMode.COMPARE_AND_EXCHANGE, VarHandle.AccessMode.GET_AND_SET,
-                VarHandle.AccessMode.GET_AND_ADD, VarHandle.AccessMode.GET_AND_BITWISE_AND,
-                VarHandle.AccessMode.GET_AND_BITWISE_OR, VarHandle.AccessMode.GET_AND_BITWISE_XOR);
-    }
-
     public static void setVolatileByte(byte[] array, int offset, byte value) {
         if (LOCK_FREE) {
-            BYTE_VH.setVolatile(array, offset, value);
+            LockFree.setVolatileByte(array, offset, value);
             return;
         }
         Fallback.BYTE.set(array, offset, value);
@@ -330,7 +256,7 @@ public final class ByteArrayAtomics {
 
     public static void setVolatileInt(byte[] array, int offset, int value) {
         if (LOCK_FREE) {
-            INT_VH.setVolatile(array, offset, value);
+            LockFree.setVolatileInt(array, offset, value);
             return;
         }
         Fallback.INT.set(array, offset, value);
@@ -338,7 +264,7 @@ public final class ByteArrayAtomics {
 
     public static void setVolatileLong(byte[] array, int offset, long value) {
         if (LOCK_FREE) {
-            LONG_VH.setVolatile(array, offset, value);
+            LockFree.setVolatileLong(array, offset, value);
             return;
         }
         Fallback.LONG.set(array, offset, value);
@@ -346,38 +272,18 @@ public final class ByteArrayAtomics {
 
     public static void setVolatileShort(byte[] array, int offset, short value) {
         if (LOCK_FREE) {
-            SHORT_VH.setVolatile(array, offset, value);
+            LockFree.setVolatileShort(array, offset, value);
             return;
         }
         Fallback.SHORT.set(array, offset, value);
     }
 
-    private static boolean supportsAtomicAccessModes() {
+    private static boolean supportsLockFree() {
         try {
-            return supportsRequiredAccessModes(SHORT_VH, short[].class)
-                    && supportsRequiredAccessModes(INT_VH, int[].class)
-                    && supportsRequiredAccessModes(LONG_VH, long[].class);
-        } catch (RuntimeException e) {
+            return LockFree.isSupported();
+        } catch (LinkageError | RuntimeException e) {
             return false;
         }
-    }
-
-    /**
-     * Whether one view handle offers every mode the direct path would invoke on it.
-     *
-     * @param handle
-     *            the view handle
-     * @param viewType
-     *            the view element type
-     * @return true when every required mode is supported
-     */
-    private static boolean supportsRequiredAccessModes(VarHandle handle, Class<?> viewType) {
-        for (VarHandle.AccessMode accessMode : requiredAccessModes(viewType)) {
-            if (!handle.isAccessModeSupported(accessMode)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static void writeInt(byte[] array, int offset, int value) {
@@ -452,6 +358,118 @@ public final class ByteArrayAtomics {
                 case INT -> writeInt(array, offset, (int) value);
                 case LONG -> writeLong(array, offset, value);
             }
+        }
+    }
+
+    // Keep signature-polymorphic instructions and VarHandle types out of the class loaded on older ART.
+    static final class LockFree {
+        private static final VarHandle BYTE = MethodHandles.arrayElementVarHandle(byte[].class);
+        private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+        private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class,
+                ByteOrder.LITTLE_ENDIAN);
+        private static final VarHandle SHORT = MethodHandles.byteArrayViewVarHandle(short[].class,
+                ByteOrder.LITTLE_ENDIAN);
+
+        private LockFree() {
+        }
+
+        static byte compareAndExchangeByte(byte[] array, int offset, byte expected, byte replacement) {
+            return (byte) BYTE.compareAndExchange(array, offset, expected, replacement);
+        }
+
+        static int compareAndExchangeInt(byte[] array, int offset, int expected, int replacement) {
+            return (int) INT.compareAndExchange(array, offset, expected, replacement);
+        }
+
+        static long compareAndExchangeLong(byte[] array, int offset, long expected, long replacement) {
+            return (long) LONG.compareAndExchange(array, offset, expected, replacement);
+        }
+
+        static byte getVolatileByte(byte[] array, int offset) {
+            return (byte) BYTE.getVolatile(array, offset);
+        }
+
+        static int getVolatileInt(byte[] array, int offset) {
+            return (int) INT.getVolatile(array, offset);
+        }
+
+        static long getVolatileLong(byte[] array, int offset) {
+            return (long) LONG.getVolatile(array, offset);
+        }
+
+        static short getVolatileShort(byte[] array, int offset) {
+            return (short) SHORT.getVolatile(array, offset);
+        }
+
+        private static boolean isSupported() {
+            return supportsRequiredAccessModes(BYTE, byte[].class) && supportsRequiredAccessModes(SHORT, short[].class)
+                    && supportsRequiredAccessModes(INT, int[].class) && supportsRequiredAccessModes(LONG, long[].class);
+        }
+
+        static Set<VarHandle.AccessMode> requiredAccessModes(Class<?> viewType) {
+            if (viewType == short[].class) {
+                // 16-bit read-modify-write uses the enclosing 32-bit word.
+                return EnumSet.of(VarHandle.AccessMode.GET_VOLATILE, VarHandle.AccessMode.SET_VOLATILE);
+            }
+            return EnumSet.of(VarHandle.AccessMode.GET_VOLATILE, VarHandle.AccessMode.SET_VOLATILE,
+                    VarHandle.AccessMode.COMPARE_AND_EXCHANGE, VarHandle.AccessMode.GET_AND_SET,
+                    VarHandle.AccessMode.GET_AND_ADD, VarHandle.AccessMode.GET_AND_BITWISE_AND,
+                    VarHandle.AccessMode.GET_AND_BITWISE_OR, VarHandle.AccessMode.GET_AND_BITWISE_XOR);
+        }
+
+        static void setVolatileByte(byte[] array, int offset, byte value) {
+            BYTE.setVolatile(array, offset, value);
+        }
+
+        static void setVolatileInt(byte[] array, int offset, int value) {
+            INT.setVolatile(array, offset, value);
+        }
+
+        static void setVolatileLong(byte[] array, int offset, long value) {
+            LONG.setVolatile(array, offset, value);
+        }
+
+        static void setVolatileShort(byte[] array, int offset, short value) {
+            SHORT.setVolatile(array, offset, value);
+        }
+
+        private static boolean supportsRequiredAccessModes(VarHandle handle, Class<?> viewType) {
+            for (VarHandle.AccessMode accessMode : requiredAccessModes(viewType)) {
+                if (!handle.isAccessModeSupported(accessMode)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        static byte updateByte(byte[] array, int offset, Update operation, byte operand) {
+            return switch (operation) {
+                case ADD -> (byte) BYTE.getAndAdd(array, offset, operand);
+                case AND -> (byte) BYTE.getAndBitwiseAnd(array, offset, operand);
+                case OR -> (byte) BYTE.getAndBitwiseOr(array, offset, operand);
+                case SET -> (byte) BYTE.getAndSet(array, offset, operand);
+                case XOR -> (byte) BYTE.getAndBitwiseXor(array, offset, operand);
+            };
+        }
+
+        static int updateInt(byte[] array, int offset, Update operation, int operand) {
+            return switch (operation) {
+                case ADD -> (int) INT.getAndAdd(array, offset, operand);
+                case AND -> (int) INT.getAndBitwiseAnd(array, offset, operand);
+                case OR -> (int) INT.getAndBitwiseOr(array, offset, operand);
+                case SET -> (int) INT.getAndSet(array, offset, operand);
+                case XOR -> (int) INT.getAndBitwiseXor(array, offset, operand);
+            };
+        }
+
+        static long updateLong(byte[] array, int offset, Update operation, long operand) {
+            return switch (operation) {
+                case ADD -> (long) LONG.getAndAdd(array, offset, operand);
+                case AND -> (long) LONG.getAndBitwiseAnd(array, offset, operand);
+                case OR -> (long) LONG.getAndBitwiseOr(array, offset, operand);
+                case SET -> (long) LONG.getAndSet(array, offset, operand);
+                case XOR -> (long) LONG.getAndBitwiseXor(array, offset, operand);
+            };
         }
     }
 
