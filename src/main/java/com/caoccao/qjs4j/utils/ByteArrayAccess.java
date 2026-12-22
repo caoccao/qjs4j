@@ -21,13 +21,14 @@ import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 
 /**
- * Unaligned 16- and 32-bit values in a byte array, little-endian: the operands of VM and RegExp bytecode, and the
- * elements {@code Atomics} reads and writes in an array buffer. One order for every internal format, the one QuickJS's
- * bytecode has on the hosts it runs on, so an operand reads the same whichever format it is in, and the hosts Java runs
- * on read it without swapping bytes.
+ * Unaligned 16-, 32- and 64-bit values in a byte array, little-endian: the operands of VM and RegExp bytecode, the
+ * elements {@code Atomics} reads and writes in an array buffer, and the words a search compares. One order for every
+ * internal format, the one QuickJS's bytecode has on the hosts it runs on, so an operand reads the same whichever
+ * format it is in, and the hosts Java runs on read it without swapping bytes.
  */
 public final class ByteArrayAccess {
     private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
+    private static final VarHandle LONG = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
     private static final VarHandle SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
 
     private ByteArrayAccess() {
@@ -57,6 +58,19 @@ public final class ByteArrayAccess {
      */
     public static int read32(byte[] bytes, int offset) {
         return (int) INT.get(bytes, offset);
+    }
+
+    /**
+     * Read a 64-bit value.
+     *
+     * @param bytes
+     *            the bytes
+     * @param offset
+     *            the offset of its first byte
+     * @return the value
+     */
+    public static long read64(byte[] bytes, int offset) {
+        return (long) LONG.get(bytes, offset);
     }
 
     /**

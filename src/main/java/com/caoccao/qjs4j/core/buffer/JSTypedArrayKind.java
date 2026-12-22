@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.utils.Float16;
 
+import java.math.BigInteger;
 import java.util.List;
 
 /** Intrinsic metadata for the concrete typed arrays. */
@@ -137,6 +138,68 @@ public enum JSTypedArrayKind {
 
     public JSTypedArray createRawView(JSContext context, IJSArrayBuffer buffer, long byteOffset, long length) {
         return rawViews.create(context, buffer, byteOffset, length);
+    }
+
+    /** Whether the elements are floating-point numbers, which have two zeros and many NaNs. */
+    public boolean isFloatingPoint() {
+        return this == FLOAT16 || this == FLOAT32 || this == FLOAT64;
+    }
+
+    /**
+     * Whether an element of this kind can equal a BigInt.
+     *
+     * @param value
+     *            the BigInt
+     * @return false for the element kinds that hold numbers
+     */
+    public boolean represents(BigInteger value) {
+        return switch (this) {
+            case BIGINT64 -> value.bitLength() < Long.SIZE;
+            case BIGUINT64 -> value.signum() >= 0 && value.bitLength() <= Long.SIZE;
+            default -> false;
+        };
+    }
+
+    /**
+     * Whether an element of this kind can equal a number: no conversion is needed to store it, except that an integer
+     * element has one zero.
+     *
+     * @param value
+     *            the number
+     * @return false for NaN, and for the element kinds that hold BigInts
+     */
+    public boolean represents(double value) {
+        return switch (this) {
+            case INT8 -> (byte) value == value;
+            case UINT8, UINT8_CLAMPED -> ((int) value & 0xFF) == value;
+            case INT16 -> (short) value == value;
+            case UINT16 -> ((int) value & 0xFFFF) == value;
+            case INT32 -> (int) value == value;
+            case UINT32 -> ((long) value & 0xFFFF_FFFFL) == value;
+            case FLOAT16 -> Float16.toFloat(Float16.toHalf(value)) == value;
+            case FLOAT32 -> (float) value == value;
+            case FLOAT64 -> !Double.isNaN(value);
+            case BIGINT64, BIGUINT64 -> false;
+        };
+    }
+
+    /**
+     * The bits of the element that stores a number this kind can {@linkplain #represents(double) represent}.
+     *
+     * @param value
+     *            the number
+     * @return the bits, zero-extended
+     */
+    public long toBits(double value) {
+        return switch (this) {
+            case INT8, UINT8, UINT8_CLAMPED -> (long) value & 0xFFL;
+            case INT16, UINT16 -> (long) value & 0xFFFFL;
+            case INT32, UINT32 -> (long) value & 0xFFFF_FFFFL;
+            case FLOAT16 -> Short.toUnsignedLong(Float16.toHalf(value));
+            case FLOAT32 -> Integer.toUnsignedLong(Float.floatToRawIntBits((float) value));
+            case FLOAT64 -> Double.doubleToRawLongBits(value);
+            case BIGINT64, BIGUINT64 -> (long) value;
+        };
     }
 
     private JSTypedArray view(JSContext context, IJSArrayBuffer buffer, long byteOffset, long length) {

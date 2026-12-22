@@ -499,6 +499,98 @@ public sealed abstract class JSTypedArray extends JSObject
         return JSNumber.of(readElement(view, index));
     }
 
+    /**
+     * Search the elements for a value, comparing their bytes rather than a value made from each.
+     *
+     * @param caller
+     *            the context of the running script, whose deadline a long search observes; the array may belong to
+     *            another
+     * @param search
+     *            what is searched for
+     * @param wanted
+     *            the value searched for
+     * @param start
+     *            the first index searched
+     * @param end
+     *            the index after the last one searched; may lie beyond the current length
+     * @return the index of the element found, {@link ElementSearch#NOT_FOUND}, or {@link ElementSearch#UNSUPPORTED}
+     */
+    public final long search(JSContext caller, ElementSearch search, JSValue wanted, long start, long end) {
+        long currentLength = getLength();
+        if (wanted instanceof JSUndefined) {
+            // No element is undefined, but reading an index the view has lost since the search began is.
+            long missing = Math.max(start, currentLength);
+            return search == ElementSearch.INCLUDES && missing < end ? missing : ElementSearch.NOT_FOUND;
+        }
+        end = Math.min(end, currentLength);
+        if (start >= end) {
+            return ElementSearch.NOT_FOUND;
+        }
+        long bits;
+        long mask = kind.bytesPerElement == Long.BYTES ? -1L : (1L << (kind.bytesPerElement * Byte.SIZE)) - 1;
+        if (wanted instanceof JSNumber number) {
+            double value = number.value();
+            if (Double.isNaN(value) && search == ElementSearch.INCLUDES && kind.isFloatingPoint()) {
+                // Many bit patterns are NaN.
+                return ElementSearch.UNSUPPORTED;
+            }
+            if (!kind.represents(value)) {
+                return ElementSearch.NOT_FOUND;
+            }
+            bits = value == 0 ? 0 : kind.toBits(value);
+            if (bits == 0 && kind.isFloatingPoint()) {
+                // The sign does not tell the two zeros apart.
+                mask >>>= 1;
+            }
+        } else if (wanted instanceof JSBigInt bigInt && kind.represents(bigInt.value())) {
+            bits = bigInt.value().longValue();
+        } else {
+            return ElementSearch.NOT_FOUND;
+        }
+        // Another agent can write to a shared buffer, and must not be seen to have written half an element.
+        return buffer instanceof JSArrayBuffer
+                ? searchBytes(caller, search, indexedView(currentLength), start, end, bits, mask)
+                : ElementSearch.UNSUPPORTED;
+    }
+
+    private long searchBytes(JSContext caller, ElementSearch search, JSByteBuffer view, long start, long end, long bits,
+            long mask) {
+        boolean reverse = search == ElementSearch.LAST_INDEX_OF;
+        int size = kind.bytesPerElement;
+        long from = start * size;
+        long to = end * size;
+        while (from < to) {
+            // The bytes of one page are in one array. The next page can be in another.
+            long first = reverse ? to - size : from;
+            int pageOffset = view.arrayOffsetAt(first) % JSByteBuffer.PAGE_SIZE;
+            int pageBytes = reverse ? pageOffset + size : JSByteBuffer.PAGE_SIZE - pageOffset;
+            int count = (int) Math.min(to - from, pageBytes);
+            long runStart = reverse ? to - count : from;
+            byte[] bytes = view.readableArrayAt(first);
+            long found = ElementSearch.NOT_FOUND;
+            if (bytes != null) {
+                int offset = view.arrayOffsetAt(runStart);
+                int position = search.find(bytes, offset, offset + count, size, bits, mask);
+                if (position >= 0) {
+                    found = runStart + position - offset;
+                }
+            } else if (bits == 0) {
+                found = first;
+            }
+            long visited = found < 0 ? count : reverse ? to - found : found - from + size;
+            caller.getVirtualMachine().chargeExecutionInterrupt((int) visited / size);
+            if (found >= 0) {
+                return found / size;
+            }
+            if (reverse) {
+                to = runStart;
+            } else {
+                from += count;
+            }
+        }
+        return ElementSearch.NOT_FOUND;
+    }
+
     /** A numeric index is already canonical. Even an invalid index must convert the assigned value. */
     @Override
     public final void set(int index, JSValue value) {

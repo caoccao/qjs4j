@@ -127,7 +127,9 @@ final class ArrayLikeElements {
                 : accumulator;
     }
 
-    JSValue search(JSValue[] args, boolean reverse, boolean includes) {
+    JSValue search(JSValue[] args, ElementSearch search) {
+        boolean includes = search == ElementSearch.INCLUDES;
+        boolean reverse = search == ElementSearch.LAST_INDEX_OF;
         JSValue missing = includes ? JSBoolean.FALSE : JSNumber.of(-1);
         if (length == 0) {
             return missing;
@@ -141,6 +143,10 @@ final class ArrayLikeElements {
             return missing;
         }
         long start = ArrayIndexRange.searchStart(offset, length, reverse);
+        long found = searchStorage(search, needle, reverse ? 0 : start, reverse ? start + 1 : length);
+        if (found != ElementSearch.UNSUPPORTED) {
+            return found < 0 ? missing : includes ? JSBoolean.TRUE : JSNumber.of(found);
+        }
         long step = reverse ? -1 : 1;
         long end = reverse ? -1 : length;
         for (long i = start; i != end; i += step) {
@@ -156,6 +162,16 @@ final class ArrayLikeElements {
             }
         }
         return missing;
+    }
+
+    /** Search [start, end) without reading an element at a time, when no read can run script. */
+    private long searchStorage(ElementSearch search, JSValue needle, long start, long end) {
+        if (typedArray != null) {
+            return typedArray.search(context, search, needle, start, end);
+        }
+        return object instanceof JSArray array
+                ? array.searchDense(context, search, needle, start, end)
+                : ElementSearch.UNSUPPORTED;
     }
 
     static ArrayLikeElements arrayCallback(JSContext context, JSValue receiver, JSValue[] args, String method) {
@@ -184,8 +200,11 @@ final class ArrayLikeElements {
     }
 
     static JSValue getPresent(JSContext context, JSObject object, long index) {
-        if (object instanceof JSArray array && array.hasElement(index)) {
-            return array.get(index);
+        if (object instanceof JSArray array) {
+            JSValue element = array.storedElement(index);
+            if (element != null) {
+                return element;
+            }
         }
         JSPropertyKey key = JSPropertyKey.fromIndexString(index);
         return object.has(key) && !context.hasPendingException() ? object.get(key) : null;

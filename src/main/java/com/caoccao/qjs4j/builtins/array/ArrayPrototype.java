@@ -190,8 +190,7 @@ public final class ArrayPrototype {
      * Array.prototype.includes(searchElement[, fromIndex]) Determines whether an array includes a certain element.
      */
     public static JSValue includes(JSContext context, JSValue thisArg, JSValue[] args) {
-        ArrayLikeElements elements = ArrayLikeElements.ordinary(context, thisArg, "includes");
-        return elements == null ? context.getPendingException() : elements.search(args, false, true);
+        return search(context, thisArg, args, ElementSearch.INCLUDES);
     }
 
     /**
@@ -199,7 +198,7 @@ public final class ArrayPrototype {
      * found.
      */
     public static JSValue indexOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        return searchIndex(context, thisArg, args, false);
+        return search(context, thisArg, args, ElementSearch.INDEX_OF);
     }
 
     /**
@@ -215,7 +214,7 @@ public final class ArrayPrototype {
      * found.
      */
     public static JSValue lastIndexOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        return searchIndex(context, thisArg, args, true);
+        return search(context, thisArg, args, ElementSearch.LAST_INDEX_OF);
     }
 
     /**
@@ -296,9 +295,9 @@ public final class ArrayPrototype {
         return ArrayMutation.reverse(context, thisArg, args);
     }
 
-    private static JSValue searchIndex(JSContext context, JSValue thisArg, JSValue[] args, boolean fromEnd) {
-        ArrayLikeElements elements = ArrayLikeElements.ordinary(context, thisArg, fromEnd ? "lastIndexOf" : "indexOf");
-        return elements == null ? context.getPendingException() : elements.search(args, fromEnd, false);
+    private static JSValue search(JSContext context, JSValue thisArg, JSValue[] args, ElementSearch search) {
+        ArrayLikeElements elements = ArrayLikeElements.ordinary(context, thisArg, search.methodName);
+        return elements == null ? context.getPendingException() : elements.search(args, search);
     }
 
     /**

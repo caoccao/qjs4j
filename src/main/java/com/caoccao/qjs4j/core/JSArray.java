@@ -36,7 +36,7 @@ public final class JSArray extends JSObject {
      * Bits of the NaN that marks a hole in {@link #doubleArray}. A stored NaN is always canonicalized, so no element
      * value has these bits.
      */
-    private static final long HOLE_BITS = 0x7FFC_0DEA_DBEE_F001L;
+    static final long HOLE_BITS = 0x7FFC_0DEA_DBEE_F001L;
     public static final int INITIAL_CAPACITY = 8;
     /**
      * Elements a dense loop handles between two polls for a host interrupt or an expired execution deadline. It is the
@@ -1153,6 +1153,55 @@ public final class JSArray extends JSObject {
         return true;
     }
 
+    /**
+     * Search dense storage for a value. Unlike {@link #hasFastElements()}, this only needs elements that can be read
+     * without running script, so an array that is not extensible qualifies.
+     *
+     * @param caller
+     *            the context of the running script, whose deadline a long search observes; the array may belong to
+     *            another
+     * @param search
+     *            what is searched for
+     * @param wanted
+     *            the value searched for
+     * @param start
+     *            the first index searched
+     * @param end
+     *            the index after the last one searched; may lie beyond the current length
+     * @return the index of the element found, {@link ElementSearch#NOT_FOUND}, or {@link ElementSearch#UNSUPPORTED}
+     */
+    public long searchDense(JSContext caller, ElementSearch search, JSValue wanted, long start, long end) {
+        if (sparseProperties != null || shape.hasIndexProperties() || prototypeChainMayHaveIndexedProperties()) {
+            return ElementSearch.UNSUPPORTED;
+        }
+        boolean reverse = search == ElementSearch.LAST_INDEX_OF;
+        long stored = Math.min(length, denseCapacity());
+        int from = (int) Math.min(start, stored);
+        int to = (int) Math.min(end, stored);
+        while (from < to) {
+            int count = Math.min(INTERRUPT_POLL_ELEMENTS, to - from);
+            int chunkStart = reverse ? to - count : from;
+            int found = doubleArray != null
+                    ? search.find(doubleArray, chunkStart, chunkStart + count, wanted)
+                    : search.find(denseArray, chunkStart, chunkStart + count, wanted);
+            int visited = found < 0 ? count : reverse ? to - found : found - from + 1;
+            caller.getVirtualMachine().chargeExecutionInterrupt(visited);
+            if (found >= 0) {
+                return found;
+            }
+            if (reverse) {
+                to = chunkStart;
+            } else {
+                from += count;
+            }
+        }
+        // An index past the storage is a hole, and reading a hole is undefined.
+        long hole = Math.max(start, stored);
+        return search == ElementSearch.INCLUDES && wanted instanceof JSUndefined && hole < end
+                ? hole
+                : ElementSearch.NOT_FOUND;
+    }
+
     @Override
     public void set(int index, JSValue value) {
         set((long) index, value);
@@ -1484,7 +1533,14 @@ public final class JSArray extends JSObject {
         return true;
     }
 
-    private JSValue storedElement(long index) {
+    /**
+     * The own element at an index when it is plain data, found with one lookup whichever way it is stored.
+     *
+     * @param index
+     *            the index
+     * @return the element, or null for a hole, an accessor or an index out of range
+     */
+    public JSValue storedElement(long index) {
         if (index < 0 || index >= length || index > Integer.MAX_VALUE) {
             return null;
         }
