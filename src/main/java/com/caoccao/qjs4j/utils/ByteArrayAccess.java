@@ -38,6 +38,7 @@ public final class ByteArrayAccess {
     public static long read64(byte[] bytes, int offset) {
         return (read32(bytes, offset) & 0xFFFFFFFFL) | ((long) read32(bytes, offset + 4) << 32);
     }
+
     public static void write16(byte[] bytes, int offset, int value) {
         checkWriteRange(bytes, offset, 2);
         bytes[offset] = (byte) value;
