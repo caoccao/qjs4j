@@ -247,15 +247,6 @@ final class TokenCursor {
         lexer.setStrictMode(strict);
     }
 
-    String source() {
-        return lexer.getSource();
-    }
-
-    /** Where {@link #source()} starts in the script; subtract it from a location offset to index {@link #source()}. */
-    int sourceOffset() {
-        return lexer.getSourceOffset();
-    }
-
     JSSyntaxErrorException unexpectedToken() {
         return unexpectedToken(currentToken);
     }

@@ -237,7 +237,7 @@ final class StatementParser extends GrammarProduction {
                 validateForInDeclarationInitializers(declaration);
             }
         } else {
-            validateForTarget((Expression) left, tokens.current().offset());
+            validateForTarget((Expression) left);
         }
         tokens.advance();
         Expression right = of
@@ -309,8 +309,7 @@ final class StatementParser extends GrammarProduction {
             if (expr instanceof BinaryExpression binary && binary.getOperator() == BinaryOperator.IN
                     && tokens.match(TokenType.RPAREN)) {
                 requireSynchronousFor(isAwait);
-                int offset = binary.getLocation() != null ? binary.getLocation().offset() : tokens.current().offset();
-                validateForTarget(binary.getLeft(), offset);
+                validateForTarget(binary.getLeft());
                 tokens.expect(TokenType.RPAREN);
                 return new ForInStatement(binary.getLeft(), binary.getRight(),
                         parseIterationBody("for-in", binary.getLeft()), location);
@@ -801,11 +800,11 @@ final class StatementParser extends GrammarProduction {
         }
     }
 
-    private void validateForTarget(Expression left, int offset) {
+    private void validateForTarget(Expression left) {
         if (!parserContext.isValidForInOfTarget(left)) {
             throw new JSSyntaxErrorException("Invalid left-hand side in for-loop");
         }
-        parserContext.expressions.validateForInOfAssignmentTarget(left, offset);
+        parserContext.expressions.validateForInOfAssignmentTarget(left);
     }
 
     private void validateFunctionInStatementPosition(Statement statement, String position) {

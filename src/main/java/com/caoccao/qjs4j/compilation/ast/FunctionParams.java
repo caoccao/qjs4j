@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.compilation.ast;
 
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Holds function parameters: regular params, default values, and optional rest parameter.
@@ -65,6 +66,23 @@ public record FunctionParams(List<Pattern> params, List<Expression> defaults, Re
             }
         }
         return restParameter != null && restParameter.getArgument().getBoundNames().contains(name);
+    }
+
+    /** Whether a pattern, a default value or the rest parameter has what the query asks for. */
+    public boolean contains(Predicate<ASTNode> query) {
+        for (Pattern param : params) {
+            if (query.test(param)) {
+                return true;
+            }
+        }
+        if (defaults != null) {
+            for (Expression value : defaults) {
+                if (value != null && query.test(value)) {
+                    return true;
+                }
+            }
+        }
+        return restParameter != null && query.test(restParameter);
     }
 
     /** Visit bound names in source order, including destructuring and rest parameters. */

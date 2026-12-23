@@ -151,63 +151,19 @@ final class ExpressionParser extends GrammarProduction {
         Expression left = parseConditionalExpression();
 
         if (tokens.match(TokenType.ARROW) && !tokens.hasNewlineBefore()) {
-            List<Pattern> params = new ArrayList<>();
-            List<Expression> defaults = new ArrayList<>();
-            RestParameter restParameter = null;
-
-            if (left instanceof Identifier identifier) {
-                parserContext.validateBindingIdentifier(identifier.getName());
-                params.add(identifier);
-                defaults.add(null);
-            } else if (left instanceof AssignmentExpression assignExpr
-                    && assignExpr.getOperator() == AssignmentOperator.ASSIGN
-                    && assignExpr.getLeft() instanceof Identifier paramId) {
-                params.add(paramId);
-                defaults.add(assignExpr.getRight());
-            } else if (left instanceof ObjectExpression || (left instanceof AssignmentExpression assignmentExpression
-                    && assignmentExpression.getOperator() == AssignmentOperator.ASSIGN
-                    && (assignmentExpression.getLeft() instanceof ObjectExpression
-                            || assignmentExpression.getLeft() instanceof ArrayExpression))) {
-                AssignmentPatterns.parseDestructuringArrowParameter(parserContext, left, params, defaults);
-            } else if (left instanceof SequenceExpression seqExpr) {
-                for (Expression expr : seqExpr.getExpressions()) {
-                    if (parserContext.isParenthesizedExpression(expr)) {
-                        // ((a), b) => 1: a parameter cannot be parenthesized.
-                        throw new JSSyntaxErrorException("Invalid destructuring assignment target");
-                    }
-                    AssignmentPatterns.parseArrowParameterExpression(parserContext, expr, params, defaults);
-                }
-            } else if (left instanceof ArrayExpression arrayExpr) {
-                boolean isParenthesizedParameterList = arrayExpr.getLocation().offset() == location.offset();
-                if (!isParenthesizedParameterList) {
-                    AssignmentPatterns.parseDestructuringArrowParameter(parserContext, left, params, defaults);
-                } else if (!arrayExpr.getElements().isEmpty()) {
-                    for (int i = 0; i < arrayExpr.getElements().size(); i++) {
-                        Expression expr = arrayExpr.getElements().get(i);
-
-                        if (expr instanceof SpreadElement spreadElem) {
-                            if (i != arrayExpr.getElements().size() - 1) {
-                                throw new JSSyntaxErrorException("Rest parameter must be last formal parameter");
-                            }
-                            Pattern restArgPattern = AssignmentPatterns.convertArrowExpressionToPattern(parserContext,
-                                    spreadElem.getArgument());
-                            restParameter = new RestParameter(restArgPattern, spreadElem.getLocation());
-                        } else {
-                            AssignmentPatterns.parseArrowParameterExpression(parserContext, expr, params, defaults);
-                        }
-                    }
-                }
-            } else if (parserContext.isParenthesizedExpression(left)) {
-                // (a + b) => 1: a parenthesized expression that is not a parameter list, as V8 reports it.
-                throw new JSSyntaxErrorException("Invalid destructuring assignment target");
+            FunctionParams params;
+            if (ParserContext.isIdentifierReference(left)) {
+                params = AssignmentPatterns.convertArrowParameters(parserContext, List.of(left));
+            } else if (left instanceof SequenceExpression parenthesized) {
+                params = AssignmentPatterns.convertArrowParameters(parserContext, parenthesized.getExpressions());
             } else {
-                // a + b => 1, (a)(b) => 1, and an arrow's body before a second arrow: no parameter list at all.
+                // [a] => 1, a + b => 1, (a)(b) => 1, and an arrow's body before a second arrow: no parameter list.
                 throw new JSSyntaxErrorException("Malformed arrow function parameter list");
             }
 
             tokens.advance();
 
-            return parseArrowBody(new FunctionParams(params, defaults, restParameter), false, location);
+            return parseArrowBody(params, false, location);
         }
 
         AssignmentOperator operator = AssignmentOperator.fromToken(tokens.current().type());
@@ -249,13 +205,12 @@ final class ExpressionParser extends GrammarProduction {
             }
 
             location = tokens.getLocation();
-            int assignmentOperatorOffset = location.offset();
             tokens.advance();
             Expression right = parseAssignmentExpression();
 
             if (operator == AssignmentOperator.ASSIGN
                     && (left instanceof ArrayExpression || left instanceof ObjectExpression)) {
-                AssignmentPatterns.validateAssignmentPatternTarget(parserContext, left, assignmentOperatorOffset);
+                AssignmentPatterns.validateAssignmentPatternTarget(parserContext, left);
             }
 
             boolean isIdentifierRef = lhsStartsWithIdentifier && left instanceof Identifier;
@@ -416,8 +371,8 @@ final class ExpressionParser extends GrammarProduction {
                 : parseAssignmentExpression();
     }
 
-    void validateForInOfAssignmentTarget(Expression expression, int assignmentBoundaryOffset) {
-        AssignmentPatterns.validateForInOfAssignmentTarget(parserContext, expression, assignmentBoundaryOffset);
+    void validateForInOfAssignmentTarget(Expression expression) {
+        AssignmentPatterns.validateForInOfAssignmentTarget(parserContext, expression);
     }
 
     private static boolean isDisallowedExponentiationUnaryBaseToken(TokenType tokenType) {
