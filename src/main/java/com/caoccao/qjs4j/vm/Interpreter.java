@@ -311,7 +311,7 @@ final class Interpreter {
         JSValue returnValue = (JSValue) valueStack.stack[sp - 1];
         frame.sp = sp - 1;
         frame.pc = pc;
-        vm.lastConstructorThisArg = frame.getThisArg();
+        vm.lastConstructorThisArg = frame.thisArg;
         vm.finalizeExecuteReturn(frame);
         frame.returnValue = returnValue;
         frame.opcodeRequestedReturn = true;
@@ -670,15 +670,17 @@ final class Interpreter {
                                 continue;
                             }
                             break;
-                        case OpcodeCodes.PUSH_THIS :
+                        case OpcodeCodes.PUSH_THIS : {
                             // A derived constructor's this is in its temporal dead zone until super() returns.
-                            if (frame.getDerivedThisRef() == null) {
-                                stack[sp] = frame.getThisArg();
+                            JSValue self = frame.thisArg;
+                            if (self != null) {
+                                stack[sp] = self;
                                 sp++;
                                 pc++;
                                 continue;
                             }
                             break;
+                        }
                         case OpcodeCodes.STRICT_EQ :
                         case OpcodeCodes.STRICT_NEQ :
                             stack[sp - 2] = strictEquals(stack[sp - 2],

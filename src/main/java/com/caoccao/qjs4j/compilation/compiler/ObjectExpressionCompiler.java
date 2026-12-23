@@ -97,7 +97,8 @@ final class ObjectExpressionCompiler {
                         if (prop.getValue().isAnonymousFunction()) {
                             compilerContext.emitter.emitOpcode(Opcode.SET_NAME_COMPUTED);
                         }
-                        compilerContext.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, 4);
+                        compilerContext.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED,
+                                BytecodeOperands.DEFINE_VALUE);
                     }
                 }
             }

@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
@@ -36,6 +37,8 @@ public final class FunctionCaches {
     /** DUP, GET_FIELD name, PUT_LOC local. */
     static final int OBJECT_BINDING_SIZE = 1 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
     private final Bytecode bytecode;
+    /** A {@link ConstructorBody}, FALSE for code that has none, or null before the first construction. */
+    private Object constructorBody;
     private JSPropertyCache[] defineFieldCaches;
     private JSPropertyCache[] getFieldCaches;
     private GlobalVariableCache[] globalVariableCaches;
@@ -142,6 +145,21 @@ public final class FunctionCaches {
         JSCatchOffset marker = new JSCatchOffset(target, (operand & BytecodeOperands.CATCH_FINALLY_FLAG) != 0);
         sites[pc] = marker;
         return marker;
+    }
+
+    /**
+     * The decoded code of a constructor.
+     *
+     * @param function
+     *            any function with this code
+     * @return the decoded code, or null when it does more than store values
+     */
+    ConstructorBody getConstructorBody(JSBytecodeFunction function) {
+        if (constructorBody == null) {
+            ConstructorBody body = ConstructorBody.decode(function);
+            constructorBody = body == null ? Boolean.FALSE : body;
+        }
+        return constructorBody instanceof ConstructorBody body ? body : null;
     }
 
     /**

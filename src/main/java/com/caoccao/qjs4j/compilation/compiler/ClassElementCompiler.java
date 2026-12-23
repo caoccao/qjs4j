@@ -67,7 +67,7 @@ final class ClassElementCompiler {
                 compilerContext.compileExpression(field.getKey());
             }
             emitter.emitOpcode(Opcode.TO_PROPKEY);
-            emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, 4);
+            emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, BytecodeOperands.DEFINE_VALUE);
             emitter.emitOpcode(Opcode.SWAP);
         } finally {
             compilerContext.popState();
@@ -405,10 +405,23 @@ final class ClassElementCompiler {
             ctx.emitter.emitPushConstant(symbol);
             ctx.emitter.emitOpcode(Opcode.GET_ARRAY_EL);
         } else {
+            String name = getFieldName(field.getKey());
+            if (name != null) {
+                // Stack: object value -> object
+                emitFieldValue(ctx, field);
+                if (field.getValue() != null && field.getValue().isAnonymousFunction()) {
+                    ctx.emitter.emitOpcodeAtom(Opcode.SET_NAME, name);
+                }
+                ctx.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, name);
+                return;
+            }
             emitNonComputedPublicFieldKey(ctx, field.getKey());
         }
         emitFieldValue(ctx, field);
-        ctx.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, 4);
+        if (field.getValue() != null && field.getValue().isAnonymousFunction()) {
+            ctx.emitter.emitOpcode(Opcode.SET_NAME_COMPUTED);
+        }
+        ctx.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, BytecodeOperands.DEFINE_VALUE);
     }
 
     private void initializeInstanceElements(CompilerContext compilerContext, List<PrivateMethodEntry> privateMethods,
@@ -463,12 +476,8 @@ final class ClassElementCompiler {
         }
     }
 
-    static void emitNonComputedPublicFieldKey(CompilerContext compilerContext, Expression key) {
+    private static void emitNonComputedPublicFieldKey(CompilerContext compilerContext, Expression key) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        if (key instanceof Identifier id) {
-            emitter.emitPushConstant(new JSString(id.getName()));
-            return;
-        }
         if (key instanceof Literal literal) {
             Object value = literal.getValue();
             if (value == null) {
@@ -479,8 +488,6 @@ final class ClassElementCompiler {
                 emitter.emitPushConstant(new JSBigInt(bigInt));
             } else if (value instanceof Number num) {
                 emitter.emitPushConstant(JSNumber.of(num.doubleValue()));
-            } else if (value instanceof String str) {
-                emitter.emitPushConstant(new JSString(str));
             } else {
                 throw new JSCompilerException("Unsupported field key literal type: " + value.getClass(), key);
             }
@@ -496,6 +503,14 @@ final class ClassElementCompiler {
         initializer.getTemplate().markStaticInitializer();
         ctx.captureResolver.initializeTemplate(initializer);
         return initializer;
+    }
+
+    /** The key of a field that is written as a name or a string, or null. */
+    private static String getFieldName(Expression key) {
+        if (key instanceof Identifier identifier) {
+            return identifier.getName();
+        }
+        return key instanceof Literal literal && literal.getValue() instanceof String name ? name : null;
     }
 
     static void registerPrivateName(Map<String, String> privateNameKinds, String privateName, String kind,

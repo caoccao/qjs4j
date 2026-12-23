@@ -992,7 +992,8 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
-     * Get the pending exception.
+     * The {@code new.target} of the native constructor that is running. Script reads its own from its frame, and what
+     * script calls is not being constructed, so this is null while script runs.
      */
     public JSValue getConstructorNewTarget() {
         return constructorNewTarget;

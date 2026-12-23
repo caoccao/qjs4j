@@ -182,6 +182,25 @@ public class TailCallPositionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testTailCallInAConstructor() {
+        // What a constructor returns depends on its this as well as on the result of the call.
+        assertStringWithJavet(
+                """
+                        'use strict';
+                        const other = { tag: 'other', none() {}, own() { return { own: 1 }; }, bad() { return 5; } };
+                        class A { constructor(x, k) { this.x = x; return other[k](); } }
+                        class B extends A { constructor(x, k) { super(x, 'none'); return other[k](); } }
+                        class C extends A { constructor(x, k) { super(x, 'none'); return x ? other[k]() : (0, other.none)(); } }
+                        class D extends B { constructor(x, k) { super(x, k); return (() => undefined)(); } }
+                        const log = [];
+                        for (const K of [A, B, C, D]) for (const k of ['none', 'own', 'bad']) for (const x of [0, 1]) {
+                          try { const o = new K(x, k); log.push(JSON.stringify(o) + (o instanceof K)); } catch (e) { log.push(e.name); }
+                        }
+                        log.join()
+                        """);
+    }
+
+    @Test
     public void testTailCallPreservesLexicalNewTarget() {
         assertStringWithJavet("""
                 'use strict';

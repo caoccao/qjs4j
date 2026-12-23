@@ -42,6 +42,11 @@ public final class BytecodeOperands {
      */
     public static final int COPY_DATA_PROPERTIES_TARGET_MASK = 3;
     /**
+     * {@code DEFINE_METHOD_COMPUTED} flags: an enumerable property that holds a value rather than a method. A function
+     * keeps its name and its home object.
+     */
+    public static final int DEFINE_VALUE = 4 | 16;
+    /**
      * {@code EVAL} flag: the call is in a class field initializer.
      */
     public static final int EVAL_FLAG_CLASS_FIELD_INITIALIZER = 2;

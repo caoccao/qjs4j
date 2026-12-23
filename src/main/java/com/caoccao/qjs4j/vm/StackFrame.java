@@ -113,7 +113,11 @@ public final class StackFrame {
     /** The operand stack depth while a handler runs; the interpreter loop keeps it in a local in between. */
     int sp;
     private final int stackBase;
-    private JSValue thisArg;
+    /**
+     * The value of {@code this}, or null where only {@link #getDerivedThisRef()} can tell: before {@code super()} has
+     * returned in a derived constructor, and in the arrow functions and eval code that started inside one before that.
+     */
+    JSValue thisArg;
     private JSArguments unmappedArgumentsObject;
     final VarRef[] varRefs;
     /** The VM running the current activation. */
@@ -414,7 +418,17 @@ public final class StackFrame {
         return caller;
     }
 
+    /**
+     * The binding of {@code this} that a derived constructor shares with the arrow functions and the eval code inside
+     * it. It exists from the first time one of them asks for it.
+     *
+     * @return the binding, or null when {@code this} is not in a derived constructor
+     */
     public VarRef getDerivedThisRef() {
+        if (derivedThisRef == null && function instanceof JSBytecodeFunction constructor
+                && constructor.isDerivedConstructor()) {
+            derivedThisRef = new VarRef(thisArg != null ? thisArg : VirtualMachine.UNINITIALIZED_MARKER);
+        }
         return derivedThisRef;
     }
 
@@ -534,7 +548,7 @@ public final class StackFrame {
     }
 
     public JSValue getThisArg() {
-        return thisArg;
+        return thisArg != null ? thisArg : JSUndefined.INSTANCE;
     }
 
     /**
@@ -589,6 +603,11 @@ public final class StackFrame {
         return null;
     }
 
+    /** Whether {@code super()} has returned in a derived constructor or in anything that shares its {@code this}. */
+    boolean hasBoundDerivedThis() {
+        return thisArg instanceof JSObject || derivedThisRef != null && derivedThisRef.get() instanceof JSObject;
+    }
+
     public boolean hasDynamicVarBinding(String name) {
         if (dynamicVarBindingLocalIndexes != null && dynamicVarBindingLocalIndexes.containsKey(name)) {
             return true;
@@ -610,8 +629,22 @@ public final class StackFrame {
         return dynamicVarBindings != null || dynamicVarBindingLocalIndexes != null;
     }
 
+    /** Bind {@code this} once {@code super()} has returned, for everything that shares the binding. */
+    void initializeDerivedThis(JSObject value) {
+        thisArg = value;
+        if (derivedThisRef != null) {
+            derivedThisRef.set(value);
+        }
+    }
+
     boolean isDefiningPrivateNameClass() {
         return definingPrivateNameClass;
+    }
+
+    /** Whether this frame runs the constructor whose {@code this} an arrow function or eval code shares. */
+    boolean isDerivedConstructorOf(StackFrame inner) {
+        return derivedThisRef != null && derivedThisRef == inner.derivedThisRef
+                && function instanceof JSBytecodeFunction constructor && constructor.isDerivedConstructor();
     }
 
     /**
@@ -738,8 +771,10 @@ public final class StackFrame {
         }
     }
 
+    /** Run inside a derived constructor, as one of its arrow functions or its eval code. */
     public void setDerivedThisRef(VarRef derivedThisRef) {
         this.derivedThisRef = derivedThisRef;
+        thisArg = derivedThisRef.get() instanceof JSObject object ? object : null;
     }
 
     public void setDynamicVarBinding(String name, JSValue value) {
@@ -773,10 +808,6 @@ public final class StackFrame {
 
     public void setProgramCounter(int pc) {
         this.pc = pc;
-    }
-
-    public void setThisArg(JSValue thisArg) {
-        this.thisArg = thisArg;
     }
 
     /**
