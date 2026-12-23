@@ -36,7 +36,7 @@ final class NumericLoopDecoder {
     static final int HEADER_SIZE = 2 * OpcodeCodes.SIZE_U16 + 1 + OpcodeCodes.SIZE_I32;
     private static final int MAX_BYTES = 192;
     private static final int MAX_LOCALS = 256;
-    /** A sampled loop makes its function keep a table with a slot for each byte of its code. */
+    /** A sampled counted loop makes its function keep a table with a slot for each byte of its code. */
     private static final int MAX_LONG_LOOP_CODE_BYTES = 2048;
     /** Conditions make a body long without making an iteration long. */
     private static final int MAX_LOOP_BYTES = 1024;
@@ -680,8 +680,15 @@ final class NumericLoopDecoder {
                 : null;
     }
 
-    /** Both the unboxed and general call plans must agree on the loop test and the back edge. */
+    /**
+     * Both the unboxed and general call plans must agree on the loop test and the back edge.
+     *
+     * @return null for a loop with another test or step
+     */
     static Header decodeHeader(Bytecode code, int header, int jump) {
+        if (jump - header < HEADER_SIZE + TRAILER_SIZE) {
+            return null;
+        }
         int counter = code.readU8(jump - 1);
         int limit = code.readU16(header + OpcodeCodes.SIZE_U16 + 1);
         int comparison = code.readOpcode(header + 2 * OpcodeCodes.SIZE_U16);
@@ -696,6 +703,24 @@ final class NumericLoopDecoder {
             return null;
         }
         return new Header(header + HEADER_SIZE, counter, limit, comparison, step == OpcodeCodes.INC_LOC ? 1 : -1);
+    }
+
+    /**
+     * The last jump back to the same header. A {@code continue} in a {@code while} loop jumps back from the middle of
+     * the body.
+     */
+    static int findLastJump(Bytecode code, int header, int jump) {
+        int last = jump;
+        int limit = Math.min(code.getLength() - OpcodeCodes.SIZE_I32, header + MAX_LOOP_BYTES);
+        for (int pc = jump; pc <= limit;) {
+            Opcode op = Opcode.decode(code.getInstructions()[pc]);
+            int next = pc + op.getSize();
+            if (op == Opcode.GOTO && next + code.readI32(pc + 1) == header) {
+                last = pc;
+            }
+            pc = next;
+        }
+        return last;
     }
 
     static boolean isAccumulatorCandidate(Bytecode code) {
@@ -726,12 +751,24 @@ final class NumericLoopDecoder {
                 || (first == Opcode.FOR_OF_NEXT.getCode() && length >= FOR_OF_HEADER_SIZE + OpcodeCodes.SIZE_U16);
     }
 
+    /** Whether a candidate has the form of the loops that numeric plans and call plans are made for. */
+    static boolean isCountedOrForOf(Bytecode code, int header, int jump) {
+        return code.readOpcode(header) == Opcode.FOR_OF_NEXT.getCode() || decodeHeader(code, header, jump) != null;
+    }
+
     static boolean isFieldReductionCandidate(Bytecode code) {
         int length = code.getLength();
         return length > 0 && length <= MAX_BYTES && code.getLocalCount() <= MAX_LOCALS
                 && code.readOpcode(0) == OpcodeCodes.PUSH_THIS;
     }
 
+    /** Whether a loop of any form is short enough for a {@link GeneralValueLoop}. */
+    static boolean isGeneralCandidate(Bytecode code, int header, int jump) {
+        int length = jump - header;
+        return header >= 0 && length > 0 && length <= MAX_LOOP_BYTES && code.getLocalCount() <= MAX_LOCALS;
+    }
+
+    /** The loop test and the step of {@code for (...; counter < limit; counter++)} on two locals. */
     record Header(int body, int counter, int limit, int comparison, int increment) {
     }
 }

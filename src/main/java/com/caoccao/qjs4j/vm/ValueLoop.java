@@ -17,8 +17,11 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * A counted loop over a straight-line body that mixes numbers with other values. Every value the body computes has its
@@ -31,8 +34,9 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
  * it runs any conversion, getter or exception in the ordinary way.
  * <p>
  * A {@code try} block adds no step, because a step that would throw fails its guard instead. A body with conditions
- * runs in a {@link BranchingValueLoop}. The steps of each class have a loop of their own, so C2 compiles this one for
- * bodies that always run from the first step to the last.
+ * runs in a {@link BranchingValueLoop}, and a loop with a test or a step of another form in a {@link GeneralValueLoop}.
+ * The steps of each class have a loop of their own, so C2 compiles this one for bodies that always run from the first
+ * step to the last.
  * <p>
  * The closures of a function share the plan. It holds no object of the running script.
  */
@@ -67,7 +71,10 @@ class ValueLoop {
     final int handlerCost;
     final Input[] inputs;
     final JSValue[] literals;
+    /** The test and the step of a counted loop, or null when the steps include both. */
     final NumericLoopDecoder.Header loop;
+    /** The variable that kept the plan from starting, or null. A body without conditions does not report any. */
+    Mismatch mismatch;
     private final Move[] moves;
     final double[] numbers;
     final Output[] outputs;
@@ -265,8 +272,10 @@ class ValueLoop {
     }
 
     /** The variable that kept the plan from starting, reported once, or null. */
-    Variable takeMismatch() {
-        return null;
+    final Mismatch takeMismatch() {
+        Mismatch reported = mismatch;
+        mismatch = null;
+        return reported;
     }
 
     /** An element named by a number, or an own data property named by a string or a symbol. */
@@ -298,20 +307,91 @@ class ValueLoop {
         return receiver instanceof JSArray array ? JSNumber.of(array.getLength()) : null;
     }
 
+    /** The variables that a loop cannot count on, as the plans it had so far have shown. */
+    static final class Doubts {
+        /** Variables that a path has to test before it uses them. */
+        private Set<Variable> doubtful = Set.of();
+        /** Variables that did not exist or could not change when the body was about to assign them. */
+        private Set<Variable> rejecting = Set.of();
+        private Mismatch suspect;
+
+        /**
+         * Whether to decode a plan again because the same variable has stopped it twice. Once can be a variable that
+         * has no value yet. The next plan makes no assumption about it and loads it where a path reads it.
+         */
+        boolean addFrom(ValueLoop plan) {
+            Mismatch mismatch = plan == null ? null : plan.takeMismatch();
+            if (mismatch == null || !mismatch.equals(suspect)) {
+                suspect = mismatch == null ? suspect : mismatch;
+                return false;
+            }
+            Set<Variable> known = mismatch.rejects ? rejecting : doubtful;
+            if (known.contains(mismatch.variable)) {
+                return false;
+            }
+            HashSet<Variable> variables = new HashSet<>(known);
+            variables.add(mismatch.variable);
+            if (mismatch.rejects) {
+                rejecting = variables;
+            } else {
+                doubtful = variables;
+            }
+            return true;
+        }
+
+        boolean isDoubtful(Variable variable) {
+            return doubtful.contains(variable) || rejecting.contains(variable);
+        }
+
+        /** Whether an assignment to the variable needs the interpreter. */
+        boolean isRejecting(Variable variable) {
+            return rejecting.contains(variable);
+        }
+    }
+
     /**
-     * A value that stays the same for a batch, or a local that carries one from an earlier iteration. Read it again for
-     * every batch. Only an ordinary iteration or an interrupt handler can have changed it.
+     * A value that stays the same for a batch, or a variable that carries one from an earlier iteration. Read it again
+     * for every batch, because ordinary iterations can run in between.
      *
      * @param required
      *            whether the plan needs the value to start. A path that reads any other tests it first.
+     * @param assigned
+     *            whether a path of the plan assigns a variable from outside of the function. One that rejects the
+     *            assignment, as a constant does, counts as missing.
      */
-    record Input(Source source, int index, int register, boolean number, boolean value, boolean required) {
+    record Input(Source source, int index, int register, boolean number, boolean value, boolean required,
+            boolean assigned) {
+        /** Why the plan did not start with this value, or null when that says nothing about the variable. */
+        Mismatch explain(StackFrame frame) {
+            boolean rejects = false;
+            if (source == Source.GLOBAL) {
+                JSContext context = frame.virtualMachine.context;
+                GlobalVariableCache cache = frame.caches.getGlobalVariableCache(index);
+                if (cache.isForeign(context)) {
+                    // Another realm that runs the same code uses the plan. This one never can.
+                    return null;
+                }
+                rejects = assigned && !cache.isAssignable(context);
+            } else if (source == Source.CAPTURE) {
+                JSValue current = NumericLoop.receiver(frame, ~index);
+                rejects = assigned && (current == null || current == VirtualMachine.UNINITIALIZED_MARKER);
+            }
+            return new Mismatch(new Variable(source, index), rejects);
+        }
+
+        /** The global object, unless a read by the name in {@code index} can find its properties by inheritance. */
+        private JSValue findGlobalObject(StackFrame frame) {
+            JSObject object = frame.virtualMachine.context.getGlobalObject();
+            return index >= 0 && frame.caches.getFieldReadCache(index).inheritsFrom(object) ? null : object;
+        }
+
         boolean load(StackFrame frame, double[] numbers, JSValue[] values) {
             JSValue current = switch (source) {
                 case CAPTURE -> NumericLoop.receiver(frame, ~index);
                 case GLOBAL -> frame.resolvesFreeNamesGlobally() && !frame.hasDynamicVarBindings()
-                        ? frame.caches.getGlobalVariableCache(index).get(frame.virtualMachine.context)
+                        ? loadGlobal(frame.caches.getGlobalVariableCache(index), frame.virtualMachine.context)
                         : null;
+                case GLOBAL_OBJECT -> findGlobalObject(frame);
                 case LOCAL -> frame.locals[index];
             };
             if (current == null || current == VirtualMachine.UNINITIALIZED_MARKER) {
@@ -328,9 +408,28 @@ class ValueLoop {
             }
             return true;
         }
+
+        private JSValue loadGlobal(GlobalVariableCache cache, JSContext context) {
+            JSValue current = cache.get(context);
+            if (!assigned) {
+                return current;
+            }
+            // The initializer of a var is a store that ordinary dispatch does not teach the cache about.
+            current = current != null ? current : cache.record(context);
+            return cache.isAssignable(context) ? current : null;
+        }
     }
 
-    /** Commit a local that the next iteration reads. The guards of this iteration have all passed. */
+    /**
+     * A variable that kept a plan from starting.
+     *
+     * @param rejects
+     *            whether the body assigns the variable, which does not exist or cannot change
+     */
+    record Mismatch(Variable variable, boolean rejects) {
+    }
+
+    /** Commit a variable that the next iteration reads. The guards of this iteration have all passed. */
     record Move(int source, int target, boolean number, boolean value) {
         /** The move that a step makes, or null for any other step. */
         static Move of(Step step) {
@@ -350,16 +449,60 @@ class ValueLoop {
         }
     }
 
-    /** A local the body assigns. A binding declared inside the body is dead at the loop header and needs no store. */
-    record Output(int local, boolean number) {
+    /**
+     * A capture or a global that the body assigns. No script runs between the assignments of a batch, so storing the
+     * last value once has the effect of all of them.
+     */
+    static final class OuterOutput extends Output {
+        OuterOutput(Variable variable, int register, boolean number) {
+            super(variable, register, number);
+        }
+
+        @Override
         void publish(StackFrame frame, double[] numbers, JSValue[] values) {
-            frame.locals[local] = number ? JSNumber.of(numbers[local]) : values[local];
+            JSValue value = number ? JSNumber.of(numbers[register]) : values[register];
+            int index = variable.index;
+            if (variable.source == Source.CAPTURE) {
+                frame.varRefs[index].set(value);
+            } else if (!frame.caches.getGlobalVariableCache(index).put(frame.virtualMachine.context, value)) {
+                throw new IllegalStateException("A batch changed where a global is");
+            }
+        }
+    }
+
+    /**
+     * A local the body assigns. A binding declared inside the body is dead at the loop header and needs no store.
+     * <p>
+     * An {@link OuterOutput} has a class of its own, so C2 keeps its code out of the loops that only assign locals.
+     */
+    static class Output {
+        final boolean number;
+        final int register;
+        final Variable variable;
+
+        Output(Variable variable, int register, boolean number) {
+            this.variable = variable;
+            this.register = register;
+            this.number = number;
+        }
+
+        void publish(StackFrame frame, double[] numbers, JSValue[] values) {
+            // The register of a local has the number of the local.
+            frame.locals[register] = number ? JSNumber.of(numbers[register]) : values[register];
+        }
+
+        static Output of(Variable variable, int register, boolean number) {
+            return variable.source == Source.LOCAL
+                    ? new Output(variable, register, number)
+                    : new OuterOutput(variable, register, number);
         }
     }
 
     enum Source {
         CAPTURE,
         GLOBAL,
+        /** The object that has the globals as properties. */
+        GLOBAL_OBJECT,
         LOCAL
     }
 
@@ -387,7 +530,8 @@ class ValueLoop {
      * @param unboxed
      *            whether a call takes its arguments, or a {@code TEST} gives its result, as unboxed numbers
      * @param expected
-     *            the outcome of a test that takes the branch, or that a {@code TEST} stores as true
+     *            the outcome of a test that takes the branch, or that a {@code TEST} stores as true. For an
+     *            {@code EXIT}, whether it leaves the loop.
      * @param toNumber
      *            whether a later step needs the result unboxed, which guards that it is a number
      * @param toValue
@@ -420,7 +564,7 @@ class ValueLoop {
         }
     }
 
-    /** A binding from outside of the loop body. */
+    /** A variable from outside of the loop body. */
     record Variable(Source source, int index) {
     }
 }

@@ -206,7 +206,7 @@ public final class GlobalLexicalScope {
         }
 
         public boolean assign(JSValue newValue) {
-            if (constant || value == UNINITIALIZED) {
+            if (!isAssignable()) {
                 return false;
             }
             value = newValue;
@@ -215,6 +215,11 @@ public final class GlobalLexicalScope {
 
         public JSValue getInitializedValue() {
             return value == UNINITIALIZED ? null : value;
+        }
+
+        /** Whether an assignment succeeds: the binding is neither a constant nor in its temporal dead zone. */
+        public boolean isAssignable() {
+            return !constant && value != UNINITIALIZED;
         }
     }
 }

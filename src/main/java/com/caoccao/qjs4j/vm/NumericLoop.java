@@ -1089,6 +1089,80 @@ abstract sealed class NumericLoop {
         }
     }
 
+    /**
+     * A loop with another test or step than a {@link NumericLoopDecoder.Header} describes, such as
+     * {@code i < a.length}, {@code i += 2}, a global counter or {@code while}. The whole iteration runs on the
+     * registers of a {@link GeneralValueLoop}, which leaves its unfinished iteration at the loop test.
+     */
+    static final class General extends NumericLoop {
+        private static final Result NOTHING = new Result(0, false);
+        private final ValueLoop.Doubts doubts;
+        private final int end;
+        private final int header;
+        /** What the previous batch completed. A loop can end right where a batch does. */
+        private int previous;
+        GeneralValueLoop values;
+
+        private General(int header, int end, ValueLoop.Doubts doubts, GeneralValueLoop values) {
+            super(0, NOTHING, 0, 0, new int[0], new double[0], new Binary[0]);
+            this.header = header;
+            this.end = end;
+            this.doubts = doubts;
+            this.values = values;
+        }
+
+        /**
+         * Return the number of completed iterations, or a larger one that makes the interpreter poll again after fewer
+         * jumps.
+         */
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            frame.virtualMachine.interruptCounter += Byte.toUnsignedInt(frame.unspentJumps);
+            frame.unspentJumps = 0;
+            GeneralValueLoop values = this.values;
+            if (doubts.addFrom(values)) {
+                values = ValueLoopDecoder.decodeGeneral(frame.bytecode, header, end, frame.caches, doubts);
+                this.values = values;
+            }
+            if (values == null) {
+                return 0;
+            }
+            int count = values.execute(frame, sp);
+            int recent = previous + count;
+            previous = count;
+            if (values.returnsSoon()) {
+                // One iteration needs the interpreter.
+                return pollAfter(1, count, frame);
+            }
+            if (values.isFinished() && recent >= ValueLoop.MIN_PROGRESS) {
+                // An outer loop is likely to start this one again, right after a jump of its own.
+                return pollAfter(2, count, frame);
+            }
+            return count;
+        }
+
+        static General decode(Bytecode code, int header, int jump, FunctionCaches caches) {
+            int end = NumericLoopDecoder.findLastJump(code, header, jump);
+            ValueLoop.Doubts doubts = new ValueLoop.Doubts();
+            GeneralValueLoop values = ValueLoopDecoder.decodeGeneral(code, header, end, caches, doubts);
+            return values == null ? null : new General(header, end, doubts, values);
+        }
+
+        /**
+         * Have the interpreter poll after a few jumps. That poll charges a whole interval, so the frame keeps what the
+         * loop has not used of it. A function that returns first pays for the interval as any other loop does.
+         */
+        private static int pollAfter(int jumps, int count, StackFrame frame) {
+            int completed = Interpreter.BACKWARD_JUMPS_PER_POLL - jumps;
+            if (completed < count) {
+                frame.virtualMachine.interruptCounter -= count - completed;
+            } else {
+                frame.unspentJumps = (byte) (completed - count);
+            }
+            return completed;
+        }
+    }
+
     /** Continue the batch only if this numeric branch skips the unoptimized block. */
     record Guard(int position, int input, boolean truthy) {
     }

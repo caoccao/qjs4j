@@ -21,7 +21,6 @@ import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import java.util.ArrayList;
-import java.util.Set;
 
 /**
  * Counted calls with arbitrary targets and results. Decode operand locations once, but read their values on every
@@ -203,15 +202,14 @@ final class CallLoop {
         return true;
     }
 
-    /** Plans make no assumption about the variables in {@code doubtful}, which have stopped one before. */
-    static CallLoop decode(Bytecode code, int header, int jump, FunctionCaches caches,
-            Set<ValueLoop.Variable> doubtful) {
+    /** Plans make no assumption about the variables in {@code doubts}, which have stopped one before. */
+    static CallLoop decode(Bytecode code, int header, int jump, FunctionCaches caches, ValueLoop.Doubts doubts) {
         NumericLoopDecoder.Header loop = NumericLoopDecoder.decodeHeader(code, header, jump);
         if (loop == null) {
             return null;
         }
         int end = jump - OpcodeCodes.SIZE_U8;
-        ValueLoop values = ValueLoopDecoder.decode(code, loop, end, caches, doubtful);
+        ValueLoop values = ValueLoopDecoder.decode(code, loop, end, caches, doubts);
         CallLoop calls = decodeCalls(code, loop, end, caches, values);
         return calls != null || values == null ? calls : new CallLoop(loop, null, 0, end, values);
     }

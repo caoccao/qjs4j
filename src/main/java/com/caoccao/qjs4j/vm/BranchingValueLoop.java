@@ -46,8 +46,6 @@ final class BranchingValueLoop extends ValueLoop {
     static final int UNBOX = 31;
     static final int UNDETECTABLE = 32;
 
-    /** The variable that kept the plan from starting, or null. */
-    private Variable mismatch;
     private boolean returnsSoon;
 
     BranchingValueLoop(NumericLoopDecoder.Header loop, int stackSpace, int handlerCost, int calls, boolean counterValue,
@@ -76,7 +74,7 @@ final class BranchingValueLoop extends ValueLoop {
                 // The loop test needs the counter and the limit as numbers in any case.
                 mismatch = input.register() == loop.counter() || input.register() == loop.limit()
                         ? null
-                        : new Variable(input.source(), input.index());
+                        : input.explain(frame);
                 skip = RETRY_INTERVALS;
                 return 0;
             }
@@ -308,29 +306,22 @@ final class BranchingValueLoop extends ValueLoop {
         return returnsSoon;
     }
 
-    @Override
-    Variable takeMismatch() {
-        Variable variable = mismatch;
-        mismatch = null;
-        return variable;
-    }
-
-    private static boolean isNonzero(double value) {
+    static boolean isNonzero(double value) {
         return value != 0 && value == value;
     }
 
     /** Whether a value equals null loosely, as a few objects of a host do. */
-    private static boolean isUndetectable(JSValue value) {
+    static boolean isUndetectable(JSValue value) {
         return JSTypeChecking.isNullish(value) || value instanceof JSObject object && object.isHTMLDDA();
     }
 
     /** A host can supply the BigInteger of a BigInt, whose methods can reenter the VM. */
-    private static boolean runsHostCode(JSValue left, JSValue right) {
+    static boolean runsHostCode(JSValue left, JSValue right) {
         return left instanceof JSBigInt && right instanceof JSBigInt;
     }
 
     /** The result of a test that something needs as a value, or null to leave it to the interpreter. */
-    private static JSBoolean test(Step step, double[] numbers, JSValue[] values) {
+    static JSBoolean test(Step step, double[] numbers, JSValue[] values) {
         int left = step.left();
         int right = step.right();
         boolean result;
