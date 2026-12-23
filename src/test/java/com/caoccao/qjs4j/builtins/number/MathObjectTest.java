@@ -693,8 +693,9 @@ public class MathObjectTest extends BaseJavetTest {
         JSNativeFunction constructor = new JSNativeFunction(context, "sqrt", 1, MathObject.Unary.SQRT, true, true);
         assertThat(constructor.tryCallUnary(context, JSUndefined.INSTANCE, argument)).isNull();
         JSNativeFunction tagged = new JSNativeFunction(context, "sqrt", 1, MathObject.Unary.SQRT);
+        // The type decides what new creates. A call runs the callback, as it does for String and Number.
         tagged.setConstructorType(JSConstructorType.BIG_INT_OBJECT);
-        assertThat(tagged.tryCallUnary(context, JSUndefined.INSTANCE, argument)).isNull();
+        assertNumberValue(tagged.tryCallUnary(context, JSUndefined.INSTANCE, argument), 3);
     }
 
     @Test

@@ -96,8 +96,7 @@ public final class JSNativeFunction extends JSFunction {
 
     /** Recheck a bound direct callback after an operation that can run script. */
     public boolean canCallDirect(JSContext context) {
-        return getRealmContext() == context && !requiresNew && getConstructorType() == null
-                && !context.hasPendingException();
+        return getRealmContext() == context && !requiresNew && !context.hasPendingException();
     }
 
     /** A decoded loop also guards the receiver and checks for interruption at each native entry. */

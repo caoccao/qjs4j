@@ -187,4 +187,50 @@ public final class StringConstructor {
 
         return new JSString(result.toString());
     }
+
+    /** The functions that make a string of one primitive. */
+    public enum Conversion implements JSNativeCallback.Pure {
+        /** {@code String.fromCharCode} */
+        CODE_UNIT {
+            @Override
+            public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
+                return fromCharCode(context, receiver, args);
+            }
+
+            @Override
+            public JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
+                return arity == 1 ? JSString.of((char) JSTypeConversions.toInt32(first)) : null;
+            }
+
+            @Override
+            public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+                return arity == 1 && first instanceof JSNumber number
+                        ? JSString.of((char) JSTypeConversions.toInt32(number.value()))
+                        : null;
+            }
+        },
+        /** {@code String} without {@code new} */
+        STRING {
+            @Override
+            public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
+                return StringConstructor.call(context, receiver, args);
+            }
+
+            @Override
+            public JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
+                return arity > 0 ? JSString.ofNumber(first) : JSString.EMPTY;
+            }
+
+            @Override
+            public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+                if (arity == 0) {
+                    return JSString.EMPTY;
+                }
+                // Text that the host supplies as a BigInteger can reenter the VM.
+                return first instanceof JSObject || first instanceof JSBigInt
+                        ? null
+                        : StringConstructor.call(context, receiver, new JSValue[]{first});
+            }
+        }
+    }
 }

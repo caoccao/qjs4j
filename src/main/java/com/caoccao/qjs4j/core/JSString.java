@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.utils.DtoaConverter;
+
 import java.util.ArrayDeque;
 import java.util.Objects;
 
@@ -167,6 +169,22 @@ public final class JSString extends JSValue {
         return currentValue != null ? currentValue : flatten();
     }
 
+    /** Concatenate a number and a string, as {@link #concat(JSString, double)} does. */
+    private static JSString concat(double left, JSString right) {
+        int integer = (int) left;
+        return integer == left && right.length > 0 && right.length < ROPE_MIN_LENGTH - Integers.MAX_LENGTH
+                ? new JSString(integer + right.value())
+                : concat(ofNumber(left), right);
+    }
+
+    /** Concatenate a string and a number without a string for the number alone, unless the result is long. */
+    private static JSString concat(JSString left, double right) {
+        int integer = (int) right;
+        return integer == right && left.length > 0 && left.length < ROPE_MIN_LENGTH - Integers.MAX_LENGTH
+                ? new JSString(left.value() + integer)
+                : concat(left, ofNumber(right));
+    }
+
     /**
      * Concatenate two strings, keeping a long result as a rope. The caller checks the result against
      * {@link #MAX_LENGTH}.
@@ -205,11 +223,88 @@ public final class JSString extends JSValue {
         return codeUnit < Ascii.STRINGS.length ? Ascii.STRINGS[codeUnit] : new JSString(String.valueOf(codeUnit));
     }
 
+    /** The string of a boolean, null or undefined, or null for any other value. */
+    private static JSString ofConstant(JSValue value) {
+        return value instanceof JSBoolean || value instanceof JSNull || value instanceof JSUndefined
+                ? new JSString(value.toString())
+                : null;
+    }
+
+    /**
+     * The string that a number converts to. As in V8, small integers share their strings.
+     *
+     * @param value
+     *            the number
+     * @return the string
+     */
+    public static JSString ofNumber(double value) {
+        int integer = (int) value;
+        if (integer != value) {
+            return new JSString(DtoaConverter.convert(value));
+        }
+        return integer >= 0 && integer < Integers.STRINGS.length
+                ? Integers.STRINGS[integer]
+                : new JSString(Integer.toString(integer));
+    }
+
+    /** The concatenation of a number and a string, or null when it could be too long. */
+    public static JSString tryConcat(double left, JSString right) {
+        return right.length <= MAX_LENGTH - DtoaConverter.MAX_SHORTEST_LENGTH ? concat(left, right) : null;
+    }
+
+    /** The concatenation of a string and a number, or null when it could be too long. */
+    public static JSString tryConcat(JSString left, double right) {
+        return left.length <= MAX_LENGTH - DtoaConverter.MAX_SHORTEST_LENGTH ? concat(left, right) : null;
+    }
+
+    /**
+     * Add two primitives of which at least one is a string. That runs no script and changes nothing.
+     *
+     * @param left
+     *            the left operand
+     * @param right
+     *            the right operand
+     * @return the concatenation, or null when neither operand is a string, one of them needs a conversion that is not
+     *         as simple, or the result would be too long
+     */
+    public static JSString tryConcat(JSValue left, JSValue right) {
+        if (left instanceof JSString leftString) {
+            if (right instanceof JSNumber number) {
+                return tryConcat(leftString, number.value());
+            }
+            JSString rightString = right instanceof JSString string ? string : ofConstant(right);
+            return rightString != null && (long) leftString.length + rightString.length <= MAX_LENGTH
+                    ? concat(leftString, rightString)
+                    : null;
+        }
+        if (!(right instanceof JSString rightString)) {
+            return null;
+        }
+        if (left instanceof JSNumber number) {
+            return tryConcat(number.value(), rightString);
+        }
+        JSString leftString = ofConstant(left);
+        return leftString != null && (long) leftString.length + rightString.length <= MAX_LENGTH
+                ? concat(leftString, rightString)
+                : null;
+    }
+
     private static final class Ascii {
         private static final JSString[] STRINGS = new JSString[128];
         static {
             for (char i = 0; i < STRINGS.length; i++) {
                 STRINGS[i] = new JSString(String.valueOf(i));
+            }
+        }
+    }
+
+    private static final class Integers {
+        /** The digits and the sign of an int. */
+        private static final int MAX_LENGTH = 11;
+        private static final JSString[] STRINGS = new JSString[1024];
+        static {
+            for (int i = 0; i < STRINGS.length; i++) {
+                STRINGS[i] = new JSString(Integer.toString(i));
             }
         }
     }

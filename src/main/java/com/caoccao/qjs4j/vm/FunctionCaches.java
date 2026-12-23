@@ -26,6 +26,8 @@ import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
 
+import java.util.BitSet;
+
 /**
  * Execution caches shared by a function template and its closures. Names are indexed by atom. Stack markers, object
  * bindings and decoded sequences are indexed by instruction position. Each array is allocated only when its first
@@ -35,6 +37,9 @@ public final class FunctionCaches {
     /** DUP, GET_FIELD name, PUT_LOC local. */
     static final int OBJECT_BINDING_SIZE = 1 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
     private final Bytecode bytecode;
+    private int concatenationCount;
+    /** The additions that have concatenated strings, by instruction position, or null before the first one. */
+    private BitSet concatenations;
     /** A {@link ConstructorBody}, FALSE for code that has none, or null before the first construction. */
     private Object constructorBody;
     private JSPropertyCache[] defineFieldCaches;
@@ -48,6 +53,11 @@ public final class FunctionCaches {
 
     FunctionCaches(Bytecode bytecode) {
         this.bytecode = bytecode;
+    }
+
+    /** The number of additions that have concatenated strings. A plan decoded with fewer can assume too much. */
+    int countConcatenations() {
+        return concatenationCount;
     }
 
     /** Keep each opcode's hit profile separate for C2. Only first use of a name takes this shared path. */
@@ -129,7 +139,8 @@ public final class FunctionCaches {
         if (feedback.plan != null && !feedback.missed) {
             return null;
         }
-        if (!feedback.decodedCalls || feedback.doubts.addFrom(feedback.calls == null ? null : feedback.calls.values)) {
+        if (!feedback.decodedCalls
+                || feedback.doubts.addFrom(this, feedback.calls == null ? null : feedback.calls.values)) {
             feedback.calls = CallLoop.decode(bytecode, header, jump, this, feedback.doubts);
             feedback.decodedCalls = true;
         }
@@ -355,6 +366,22 @@ public final class FunctionCaches {
             return plan;
         }
         return decodeYieldLoop(resume);
+    }
+
+    /** Whether the addition at an instruction position has concatenated strings. */
+    boolean hasConcatenation(int pc) {
+        return concatenations != null && concatenations.get(pc);
+    }
+
+    /** Remember that an addition concatenates strings, as V8 collects feedback for its compilers. */
+    void recordConcatenation(int pc) {
+        if (concatenations == null) {
+            concatenations = new BitSet(pc + 1);
+        }
+        if (!concatenations.get(pc)) {
+            concatenations.set(pc);
+            concatenationCount++;
+        }
     }
 
     /**

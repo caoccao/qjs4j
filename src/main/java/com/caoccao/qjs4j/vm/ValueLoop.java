@@ -33,10 +33,11 @@ import java.util.Set;
  * iteration and publishes the ones before it. The interpreter then repeats that iteration from the loop header, where
  * it runs any conversion, getter or exception in the ordinary way.
  * <p>
- * A {@code try} block adds no step, because a step that would throw fails its guard instead. A body with conditions
- * runs in a {@link BranchingValueLoop}, and a loop with a test or a step of another form in a {@link GeneralValueLoop}.
- * The steps of each class have a loop of their own, so C2 compiles this one for bodies that always run from the first
- * step to the last.
+ * A {@code try} block adds no step, because a step that would throw fails its guard instead. A body with conditions,
+ * concatenations or calls of functions runs in a {@link BranchingValueLoop}, and a loop with a test or a step of
+ * another form in a {@link GeneralValueLoop}. The steps of each class have a loop of their own. C2 arranges it by how
+ * often each kind of step has run, so the bodies of arithmetic, reads and method calls here need one apart from the
+ * others.
  * <p>
  * The closures of a function share the plan. It holds no object of the running script.
  */
@@ -309,6 +310,8 @@ class ValueLoop {
 
     /** The variables that a loop cannot count on, as the plans it had so far have shown. */
     static final class Doubts {
+        /** The additions of the function that had concatenated strings when a plan was last decoded. */
+        private int concatenations;
         /** Variables that a path has to test before it uses them. */
         private Set<Variable> doubtful = Set.of();
         /** Variables that did not exist or could not change when the body was about to assign them. */
@@ -316,10 +319,15 @@ class ValueLoop {
         private Mismatch suspect;
 
         /**
-         * Whether to decode a plan again because the same variable has stopped it twice. Once can be a variable that
-         * has no value yet. The next plan makes no assumption about it and loads it where a path reads it.
+         * Whether to decode a plan again, because an addition has concatenated strings for the first time or because
+         * the same variable has stopped the plan twice. Once can be a variable that has no value yet. The next plan
+         * makes no assumption about it and loads it where a path reads it.
          */
-        boolean addFrom(ValueLoop plan) {
+        boolean addFrom(FunctionCaches caches, ValueLoop plan) {
+            if (concatenations != caches.countConcatenations()) {
+                observe(caches);
+                return true;
+            }
             Mismatch mismatch = plan == null ? null : plan.takeMismatch();
             if (mismatch == null || !mismatch.equals(suspect)) {
                 suspect = mismatch == null ? suspect : mismatch;
@@ -346,6 +354,11 @@ class ValueLoop {
         /** Whether an assignment to the variable needs the interpreter. */
         boolean isRejecting(Variable variable) {
             return rejecting.contains(variable);
+        }
+
+        /** Note what the function has done so far. A plan that is about to be decoded builds on it. */
+        void observe(FunctionCaches caches) {
+            concatenations = caches.countConcatenations();
         }
     }
 
@@ -520,13 +533,14 @@ class ValueLoop {
      * @param output
      *            the result. A jump and a test that holds as {@code expected} continue after this position instead.
      * @param callee
-     *            the function to call, or -1 when {@code field} names a method of the receiver
+     *            the function to call, or -1 when {@code field} names a method of the receiver or the call has an
+     *            {@code intrinsic}
      * @param arity
      *            the number of arguments
      * @param site
      *            the index of a call among the calls of the body, or the test that a {@code TEST} stores
      * @param stable
-     *            whether the callee and the receiver of a call never change within a batch
+     *            whether a call has the same target for a whole batch
      * @param unboxed
      *            whether a call takes its arguments, or a {@code TEST} gives its result, as unboxed numbers
      * @param expected
@@ -538,13 +552,24 @@ class ValueLoop {
      *            whether a later step needs the result as a reference
      * @param field
      *            the read cache of a property or method name
+     * @param intrinsic
+     *            what a call without a function object runs, or null
      * @param cost
      *            the most handler dispatches of an iteration up to this step
      */
     record Step(int op, int left, int right, int second, int output, int callee, int arity, int site, boolean stable,
-            boolean unboxed, boolean expected, boolean toNumber, boolean toValue, JSPropertyCache field, int cost) {
+            boolean unboxed, boolean expected, boolean toNumber, boolean toValue, JSPropertyCache field,
+            JSNativeCallback.Pure intrinsic, int cost) {
+        /** Whether this is a call of something else than a method, such as a concatenation. */
+        boolean callsFunction() {
+            return op == CALL && field == null;
+        }
+
         /** Look the target up as the instruction would. The read cache knows data properties only. */
         JSNativeCallback.Pure resolve(JSContext context, JSValue receiver, JSValue[] values) {
+            if (intrinsic != null) {
+                return intrinsic;
+            }
             JSValue target = callee < 0 ? field.get(context, receiver) : values[callee];
             return target instanceof JSNativeFunction function ? function.getPureCallback(context) : null;
         }
@@ -552,15 +577,17 @@ class ValueLoop {
         /** The same jump or branch with its target known. The loop steps past the position it finds here. */
         Step to(int target) {
             return new Step(op, left, right, second, target - 1, callee, arity, site, stable, unboxed, expected,
-                    toNumber, toValue, field, cost);
+                    toNumber, toValue, field, intrinsic, cost);
         }
 
         static Step jump(int op, int left, int right, boolean expected, int target, int cost) {
-            return new Step(op, left, right, 0, target - 1, -1, 0, 0, false, false, expected, false, false, null, cost);
+            return new Step(op, left, right, 0, target - 1, -1, 0, 0, false, false, expected, false, false, null, null,
+                    cost);
         }
 
         static Step move(int op, int source, int target, int cost) {
-            return new Step(op, source, source, 0, target, -1, 0, 0, false, false, false, false, false, null, cost);
+            return new Step(op, source, source, 0, target, -1, 0, 0, false, false, false, false, false, null, null,
+                    cost);
         }
     }
 

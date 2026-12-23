@@ -1506,6 +1506,9 @@ public final class VirtualMachine {
      * Convert a runtime value to an ECMAScript property key value (string or symbol).
      */
     JSValue toPropertyKeyValue(JSValue rawKey) {
+        if (rawKey instanceof JSString || rawKey instanceof JSSymbol) {
+            return rawKey;
+        }
         JSPropertyKey key = JSPropertyKey.fromValue(context, rawKey);
         if (key.isSymbol()) {
             return key.asSymbol();

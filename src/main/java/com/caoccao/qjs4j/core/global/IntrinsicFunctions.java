@@ -477,7 +477,7 @@ enum IntrinsicFunctions {
         properties.getter("maxByteLength", SharedArrayBufferPrototype::getMaxByteLength);
     }),
     STRING_CONSTRUCTOR(properties -> {
-        properties.method("fromCharCode", 1, StringConstructor::fromCharCode);
+        properties.method("fromCharCode", 1, StringConstructor.Conversion.CODE_UNIT);
         properties.method("fromCodePoint", 1, StringConstructor::fromCodePoint);
         properties.method("raw", 1, StringConstructor::raw);
     }),

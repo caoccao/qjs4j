@@ -918,7 +918,12 @@ public final class JSTypeConversions {
      */
     public static JSString toString(JSContext context, JSValue value) {
         JSValue operand = stringOperand(context, value);
-        return operand instanceof JSString string ? string : new JSString(String.valueOf(operand));
+        if (operand instanceof JSString string) {
+            return string;
+        }
+        return operand instanceof JSNumber number
+                ? JSString.ofNumber(number.value())
+                : new JSString(String.valueOf(operand));
     }
 
     /**

@@ -316,8 +316,8 @@ public final class GlobalObjectInitializer {
         defineMethod(booleanPrototype, "valueOf", 0, BooleanPrototype::valueOf);
 
         // Create Boolean constructor
-        JSNativeFunction booleanConstructor = new JSNativeFunction(context, JSBoolean.NAME, 1, BooleanConstructor::call,
-                true);
+        JSNativeFunction booleanConstructor = new JSNativeFunction(context, JSBoolean.NAME, 1,
+                BooleanConstructor.Conversion.BOOLEAN, true);
         linkConstructor(booleanConstructor, booleanPrototype, JSConstructorType.BOOLEAN_OBJECT);
 
         defineBuiltin(globalObject, JSBoolean.NAME, booleanConstructor);
@@ -776,7 +776,7 @@ public final class GlobalObjectInitializer {
 
         // Create Number constructor
         JSNativeFunction numberConstructor = new JSNativeFunction(context, JSNumberObject.NAME, 1,
-                NumberConstructor::call, true);
+                new JSNativeCallback.Primitive(NumberConstructor::call, JSValue.class), true);
         linkConstructor(numberConstructor, numberPrototype, JSConstructorType.NUMBER_OBJECT);
 
         // Number static methods
@@ -1011,8 +1011,8 @@ public final class GlobalObjectInitializer {
         stringPrototype.defineProperty(JSPropertyKey.LENGTH, JSNumber.of(0), JSPropertyDescriptor.DataState.None);
 
         // Create String constructor
-        JSNativeFunction stringConstructor = new JSNativeFunction(context, JSString.NAME, 1, StringConstructor::call,
-                true);
+        JSNativeFunction stringConstructor = new JSNativeFunction(context, JSString.NAME, 1,
+                StringConstructor.Conversion.STRING, true);
         linkConstructor(stringConstructor, stringPrototype, JSConstructorType.STRING_OBJECT);
 
         // Add static methods
