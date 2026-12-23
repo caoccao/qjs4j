@@ -556,17 +556,10 @@ public non-sealed class JSObject extends JSValue {
         if (propertyValues.length >= requiredCapacity) {
             return;
         }
-        int newCapacity;
-        if (propertyValues.length > 0) {
-            newCapacity = propertyValues.length;
-            while (newCapacity < requiredCapacity) {
-                newCapacity <<= 1;
-            }
-        } else {
-            newCapacity = INITIAL_PROPERTY_VALUE_CAPACITY;
-            while (newCapacity < requiredCapacity) {
-                newCapacity <<= 1;
-            }
+        // An array starts with room for its length alone, so its first named property gets the usual capacity.
+        int newCapacity = Math.max(propertyValues.length, INITIAL_PROPERTY_VALUE_CAPACITY);
+        while (newCapacity < requiredCapacity) {
+            newCapacity <<= 1;
         }
         propertyValues = Arrays.copyOf(propertyValues, newCapacity);
     }

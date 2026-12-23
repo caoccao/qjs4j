@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.eval;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSGlobalObject;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPromise;
@@ -31,17 +30,15 @@ import java.util.*;
 
 /**
  * Temporary global-object overlays used by direct eval to expose caller bindings. Frames retain displaced values and
- * descriptors for restoration. Lookup suppression lets indirect eval reach the realm's global scope. Module imports use
- * {@link JSModuleEnvironment} instead.
+ * descriptors for restoration. An indirect eval suspends them, so that its code runs in the realm's global scope.
+ * Module imports use {@link JSModuleEnvironment} instead.
  */
 public final class EvalOverlayManager {
     private final JSContext context;
     private final Deque<Frame> frames = new ArrayDeque<>();
-    private int lookupSuppressionDepth;
 
     public EvalOverlayManager(JSContext context) {
         this.context = context;
-        this.lookupSuppressionDepth = 0;
     }
 
     public void clear() {
@@ -74,9 +71,6 @@ public final class EvalOverlayManager {
     }
 
     public boolean hasBinding(String name) {
-        if (lookupSuppressionDepth > 0) {
-            return false;
-        }
         for (Frame frame : frames) {
             if (frame.savedGlobals().containsKey(name) || frame.absentKeys().contains(name)) {
                 return true;
@@ -94,21 +88,12 @@ public final class EvalOverlayManager {
     }
 
     public boolean hasFrames() {
-        if (lookupSuppressionDepth > 0) {
-            return false;
-        }
         return !frames.isEmpty();
     }
 
     public void pop() {
         if (!frames.isEmpty()) {
             frames.pop();
-        }
-    }
-
-    public void popLookupSuppression() {
-        if (lookupSuppressionDepth > 0) {
-            lookupSuppressionDepth--;
         }
     }
 
@@ -122,11 +107,7 @@ public final class EvalOverlayManager {
     }
 
     public void push(Map<String, JSValue> savedGlobals, Set<String> absentKeys, JSEvalEnvironment environment) {
-        push(savedGlobals, Map.of(), absentKeys, environment, Set.of());
-    }
-
-    public void pushLookupSuppression() {
-        lookupSuppressionDepth++;
+        push(savedGlobals, new HashMap<>(), absentKeys, environment, Set.of());
     }
 
     /**
@@ -157,12 +138,8 @@ public final class EvalOverlayManager {
                 new JSPromise.ReactionRecord(onReject, context, null, null));
     }
 
-    public void resetLookupSuppression() {
-        lookupSuppressionDepth = 0;
-    }
-
     private Binding resolve(String name, JSEvalEnvironment environment) {
-        if (lookupSuppressionDepth > 0 || environment == null) {
+        if (environment == null) {
             return null;
         }
         Frame displacer = null;
@@ -211,16 +188,50 @@ public final class EvalOverlayManager {
         }
     }
 
-    public void resume(JSGlobalObject.EvalOverlaySnapshot evalOverlaySnapshot) {
-        if (evalOverlaySnapshot == null) {
+    /**
+     * Put the overlays back. What the code that ran in between did to a global they overlay stays under them, and is on
+     * the global object once their evals have ended.
+     *
+     * @param suspension
+     *            what {@link #suspend()} returned
+     */
+    public void resume(Suspension suspension) {
+        if (suspension == null) {
             return;
         }
-        JSObject globalObject = context.getGlobalObject();
-        for (var entry : evalOverlaySnapshot.values().entrySet()) {
-            globalObject.set(JSPropertyKey.fromString(entry.getKey()), entry.getValue());
+        frames.addAll(suspension.frames());
+        for (var entry : suspension.overlays().entrySet()) {
+            JSPropertyKey key = JSPropertyKey.fromString(entry.getKey());
+            saveHiddenGlobal(entry.getKey(), key);
+            setGlobalProperty(key, entry.getValue());
         }
-        for (String absentKey : evalOverlaySnapshot.absentKeys()) {
-            globalObject.delete(JSPropertyKey.fromString(absentKey));
+    }
+
+    /** Record the property the global object has now as the one under every overlay of the name. */
+    private void saveHiddenGlobal(String name, JSPropertyKey key) {
+        Frame frame = firstOverlay(name);
+        JSPropertyDescriptor descriptor = context.getGlobalObject().getOwnPropertyDescriptor(key);
+        if (descriptor != null) {
+            frame.absentKeys().remove(name);
+            if (descriptor.isDataDescriptor()) {
+                frame.savedGlobals().put(name, descriptor.getValue());
+            } else {
+                // The value the getter returned when the name was overlaid. Calling it again would be observable.
+                frame.savedGlobals().putIfAbsent(name, JSUndefined.INSTANCE);
+            }
+            frame.savedDescriptors().put(name, descriptor);
+        } else {
+            frame.savedGlobals().remove(name);
+            frame.savedDescriptors().remove(name);
+            frame.absentKeys().add(name);
+        }
+    }
+
+    private void setGlobalProperty(JSPropertyKey key, JSPropertyDescriptor descriptor) {
+        if (descriptor == null) {
+            context.getGlobalObject().delete(key);
+        } else {
+            context.getGlobalObject().defineProperty(key, descriptor);
         }
     }
 
@@ -239,46 +250,40 @@ public final class EvalOverlayManager {
         frame.savedGlobals().put(name, value);
     }
 
-    public JSGlobalObject.EvalOverlaySnapshot suspend() {
+    /**
+     * Take every overlay away, for code that runs in the global scope while direct evals are active. The global object
+     * has its own properties again, and an eval the code makes starts with no overlay under it.
+     *
+     * @return what {@link #resume(Suspension)} needs to put them back, or null when there is none
+     */
+    public Suspension suspend() {
         if (frames.isEmpty()) {
             return null;
         }
-        JSObject globalObject = context.getGlobalObject();
-        Set<String> overlaidKeys = new HashSet<>();
+        Map<String, JSPropertyDescriptor> overlays = new HashMap<>();
         for (Frame frame : frames) {
-            overlaidKeys.addAll(frame.savedGlobals().keySet());
-            overlaidKeys.addAll(frame.absentKeys());
-        }
-
-        Map<String, JSValue> suspendedValues = new HashMap<>();
-        Set<String> suspendedAbsentKeys = new HashSet<>();
-        for (String key : overlaidKeys) {
-            JSPropertyKey propertyKey = JSPropertyKey.fromString(key);
-            if (globalObject.has(propertyKey)) {
-                suspendedValues.put(key, globalObject.get(propertyKey));
-            } else {
-                suspendedAbsentKeys.add(key);
-            }
-        }
-
-        Iterator<Frame> descendingIterator = frames.descendingIterator();
-        while (descendingIterator.hasNext()) {
-            Frame frame = descendingIterator.next();
-            for (var entry : frame.savedGlobals().entrySet()) {
-                JSPropertyKey overlayKey = JSPropertyKey.fromString(entry.getKey());
-                JSPropertyDescriptor currentDescriptor = globalObject.getOwnPropertyDescriptor(overlayKey);
-                if (currentDescriptor != null && currentDescriptor.isDataDescriptor()
-                        && !currentDescriptor.isWritable()) {
-                    globalObject.createDataProperty(overlayKey, entry.getValue());
-                } else {
-                    globalObject.set(overlayKey, entry.getValue());
+            for (Set<String> names : List.of(frame.savedGlobals().keySet(), frame.absentKeys())) {
+                for (String name : names) {
+                    overlays.put(name,
+                            context.getGlobalObject().getOwnPropertyDescriptor(JSPropertyKey.fromString(name)));
                 }
             }
-            for (String absentKey : frame.absentKeys()) {
-                globalObject.delete(JSPropertyKey.fromString(absentKey));
-            }
         }
-        return new JSGlobalObject.EvalOverlaySnapshot(suspendedValues, suspendedAbsentKeys);
+        for (String name : overlays.keySet()) {
+            // The oldest overlay of the name displaced the global object's own property.
+            Frame frame = firstOverlay(name);
+            JSPropertyDescriptor descriptor = frame.savedDescriptors().get(name);
+            JSValue value = frame.savedGlobals().get(name);
+            if (descriptor == null && value != null) {
+                descriptor = JSPropertyDescriptor.dataDescriptor(value, JSPropertyDescriptor.DataState.All);
+            } else if (descriptor != null && descriptor.isDataDescriptor()) {
+                descriptor.setValue(value);
+            }
+            setGlobalProperty(JSPropertyKey.fromString(name), descriptor);
+        }
+        List<Frame> suspendedFrames = List.copyOf(frames);
+        frames.clear();
+        return new Suspension(overlays, suspendedFrames);
     }
 
     /**
@@ -302,7 +307,18 @@ public final class EvalOverlayManager {
     record Frame(Map<String, JSValue> savedGlobals, Set<String> absentKeys, JSEvalEnvironment environment,
             Map<String, JSPropertyDescriptor> savedDescriptors, Set<String> constantBindings) {
         Frame(Map<String, JSValue> savedGlobals, Set<String> absentKeys) {
-            this(savedGlobals, absentKeys, null, Map.of(), Set.of());
+            this(savedGlobals, absentKeys, null, new HashMap<>(), Set.of());
         }
+    }
+
+    /**
+     * Overlays taken off the global object.
+     *
+     * @param overlays
+     *            the properties the overlaid names had on the global object, or null for a name that had none
+     * @param frames
+     *            the overlays, newest first
+     */
+    public record Suspension(Map<String, JSPropertyDescriptor> overlays, List<Frame> frames) {
     }
 }

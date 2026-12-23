@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.builtins.object;
 
+import com.caoccao.qjs4j.builtins.iterator.ElementCallback;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
@@ -62,11 +63,11 @@ final class ObjectEntries {
      *
      * @return true when grouped; false with an exception pending, after which the iterator is closed
      */
-    private static boolean addToGroup(JSContext context, JSObject result, JSValue callback, JSValue element,
+    private static boolean addToGroup(JSContext context, JSObject result, ElementCallback callback, JSValue element,
             long index) {
         JSPropertyKey key;
         try {
-            JSValue keyValue = JSCall.call(context, callback, JSUndefined.INSTANCE, element, JSNumber.of(index));
+            JSValue keyValue = callback.call(element, index);
             if (context.hasPendingException()) {
                 return false;
             }
@@ -105,12 +106,13 @@ final class ObjectEntries {
             result.setPrototype(null);
         }
 
+        ElementCallback groupKey = callback == null ? null : new ElementCallback(context, callback);
         long index = 0;
         // A step that fails leaves the iterator open; a failure with the element closes it.
         while (iteratorRecord.advance(context)) {
-            boolean added = callback == null
+            boolean added = groupKey == null
                     ? addEntry(context, result, iteratorRecord.value())
-                    : addToGroup(context, result, callback, iteratorRecord.value(), index++);
+                    : addToGroup(context, result, groupKey, iteratorRecord.value(), index++);
             if (!added) {
                 iteratorRecord.closeAfterThrow(context);
                 return JSUndefined.INSTANCE;

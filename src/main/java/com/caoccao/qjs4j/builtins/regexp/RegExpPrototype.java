@@ -200,11 +200,8 @@ public final class RegExpPrototype {
         for (int i = 0; i < captures.length; i++) {
             captures[i] = captureValue(inputString, offsets, i);
         }
-        JSArray array = context.createJSArray(captures, true);
-        array.createDataProperty(JSPropertyKey.INDEX, JSNumber.of(offsets[0]));
-        array.createDataProperty(JSPropertyKey.INPUT, inputString);
         String[] groupNames = regexp.getBytecode().groupNames();
-        array.createDataProperty(JSPropertyKey.GROUPS,
+        JSArray array = context.createRegExpResult(captures, offsets[0], inputString,
                 createNamedGroupsValue(context, inputString, offsets, groupNames));
         if (regexp.hasIndices()) {
             array.createDataProperty(JSPropertyKey.INDICES, createIndicesValue(context, offsets, groupNames));

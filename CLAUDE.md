@@ -14,6 +14,27 @@ The project implements ES2024 features with full QuickJS specification complianc
 
 Always run `./gradlew spotlessApply` after making changes, before final validation and before reporting the work complete. If you make further edits, run it again. Then run `./gradlew spotlessCheck` and the checks appropriate to the change. On Windows, use `./gradlew.bat` instead of `./gradlew`. This Gradle project uses the task names `spotlessApply` and `spotlessCheck` (the equivalents of Maven's `spotless:apply` and `spotless:check`).
 
+### Memory Limit for Testing
+
+Tests, conformance runs, benchmarks, fuzzing and any other measurement must never use more than **4 GB of memory in
+total**. The limit covers all processes together, including Gradle itself, not each JVM. Never exceed it to save time.
+
+- Run Gradle with one worker and a small heap. `--max-workers=1` also limits the tests to one JVM. Without it,
+  `./gradlew test` starts several, each with a heap of up to 2 GB: as many as three quarters of the cores on macOS.
+- Do not run all unit tests in one go: even a single test JVM grows past 3.7 GB. Run them one part after another, each
+  in its own Gradle run: `builtins`, `compilation`, `core`, `vm`, `regexp` with `test262`, and then everything else.
+  Split `core` as well, because it reaches 3.3 GB: the classes `core.JSA*` to `core.JSI*`, the other `core.JS*` classes,
+  and the rest of the package.
+
+  ```bash
+  ./gradlew --no-daemon --max-workers=1 -Dorg.gradle.jvmargs=-Xmx512m test --tests 'com.caoccao.qjs4j.vm.*'
+  ```
+
+- Run one test, benchmark or script at a time. Do not run suites, JVMs or engines side by side, and do not leave one
+  running in the background while starting another. This also applies to subagents.
+- Start every JVM outside Gradle with an explicit `-Xmx`, and count the native memory of a JVM on top of its heap.
+- Watch the memory of the whole process tree during a run, and stop the run before it reaches the limit.
+
 ### Build & Test
 ```bash
 ./gradlew build                   # Build
@@ -151,6 +172,7 @@ for the Java API migration from contiguous `ByteBuffer` storage.
 | `RealmIntrinsics` | cached/hidden prototypes, iterator prototypes, `%ThrowTypeError%`, `getPrototypeFromConstructor`, `getFunctionRealm` |
 | `GlobalLexicalScope` | global `let`/`const` bindings and the declaration tables (QuickJS `global_var_obj`) |
 | `EvalOverlayManager` | temporary caller-binding overlays for direct eval; module imports use JSModuleEnvironment |
+| `CompilationCache` | the code compiled from a source that is evaluated again, for scripts, evals and the `Function` constructors |
 | `RegExpCompilationCache` | the compiled patterns that `RegExp` objects with the same source and flags share |
 | `RegExpLegacyStatics` | `RegExp.input` / `.lastMatch` / `.$1`–`.$9` |
 | `EvalRunner` | the eval pipeline (QuickJS `JS_EvalInternal`); `EvalActivation` runs it phase by phase |

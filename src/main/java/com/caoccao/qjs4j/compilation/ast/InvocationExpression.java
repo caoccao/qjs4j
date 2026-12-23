@@ -33,7 +33,7 @@ public abstract sealed class InvocationExpression extends Expression permits New
 
     @Override
     boolean containsSuspension(SyntaxQuery kind) {
-        return kind.in(callee) || kind.in(arguments);
+        return kind == SyntaxQuery.CALL || kind.in(callee) || kind.in(arguments);
     }
 
     public List<Expression> getArguments() {

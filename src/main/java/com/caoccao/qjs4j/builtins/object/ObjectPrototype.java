@@ -250,12 +250,8 @@ public final class ObjectPrototype {
             switch (kind) {
                 case KEYS -> elements[i] = new JSString(key.toPropertyString());
                 case VALUES -> elements[i] = obj.get(key);
-                case ENTRIES -> {
-                    JSArray entry = context.createJSArray(2);
-                    entry.set(0, new JSString(key.toPropertyString()));
-                    entry.set(1, obj.get(key));
-                    elements[i] = entry;
-                }
+                case ENTRIES -> elements[i] = context
+                        .createJSArray(new JSValue[]{new JSString(key.toPropertyString()), obj.get(key)}, true);
             }
         }
         return context.createJSArray(elements, true);

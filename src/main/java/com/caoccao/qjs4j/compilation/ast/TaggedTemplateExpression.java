@@ -31,7 +31,7 @@ public final class TaggedTemplateExpression extends Expression {
 
     @Override
     boolean containsSuspension(SyntaxQuery kind) {
-        return kind.in(tag) || kind.in(quasi);
+        return kind == SyntaxQuery.CALL || kind.in(tag) || kind.in(quasi);
     }
 
     public TemplateLiteral getQuasi() {

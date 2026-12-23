@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.interop.JavaObjectConverter;
 import com.caoccao.qjs4j.core.property.JSShape;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.util.*;
@@ -92,15 +93,55 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Create an array that starts with other named properties than {@code length}. Takes ownership of both arrays.
+     *
+     * @param context
+     *            the owning context
+     * @param layout
+     *            the shape, derived from the realm's initial array shape
+     * @param properties
+     *            the value of each property in the shape; the first is the number of elements
+     * @param elements
+     *            the elements
+     */
+    JSArray(JSContext context, JSShape layout, JSValue[] properties, JSValue[] elements) {
+        super(context);
+        initializeArray(elements.length, layout, properties);
+        if (!storeNumbers(elements, 0, elements.length)) {
+            denseArray = elements;
+        }
+    }
+
+    /**
+     * Create an array from consecutive values of a larger array, such as the operand stack or a call's arguments. The
+     * values go straight into storage that fits them exactly, and {@code source} stays the caller's.
+     *
+     * @param context
+     *            the owning context
+     * @param source
+     *            the array to read
+     * @param start
+     *            the index of the first value
+     * @param count
+     *            how many values the array gets
+     */
+    public JSArray(JSContext context, JSStackValue[] source, int start, int count) {
+        super(context);
+        initializeArray(count);
+        if (!storeNumbers(source, start, count)) {
+            JSValue[] values = new JSValue[count];
+            for (int i = 0; i < count; i++) {
+                values[i] = (JSValue) source[start + i];
+            }
+            denseArray = values;
+        }
+    }
+
+    /**
      * Create an array from values.
      */
     public JSArray(JSContext context, JSValue... values) {
-        super(context);
-        this.length = values.length;
-        initializeDenseStorage(values, Math.max(values.length, INITIAL_CAPACITY), false);
-        // Mark as array class (equivalent to QuickJS class_id == JS_CLASS_ARRAY)
-        this.objectFlags |= ARRAY_OBJECT;
-        initializeLengthProperty();
+        this(context, values, 0, values.length);
     }
 
     /**
@@ -109,11 +150,10 @@ public final class JSArray extends JSObject {
      */
     public JSArray(JSContext context, JSValue[] ownedValues, boolean takeOwnership) {
         super(context);
-        this.length = ownedValues.length;
-        initializeDenseStorage(ownedValues, Math.max(ownedValues.length, INITIAL_CAPACITY), takeOwnership);
-        // Mark as array class (equivalent to QuickJS class_id == JS_CLASS_ARRAY)
-        this.objectFlags |= ARRAY_OBJECT;
-        initializeLengthProperty();
+        initializeArray(ownedValues.length);
+        if (!storeNumbers(ownedValues, 0, ownedValues.length)) {
+            denseArray = takeOwnership ? ownedValues : ownedValues.clone();
+        }
     }
 
     /**
@@ -148,7 +188,7 @@ public final class JSArray extends JSObject {
         // and createJSArray(2^32) one reporting 4294967296. Neither is an ECMAScript array length,
         // and every later operation on such an array is undefined behaviour.
         requireValidLength(length);
-        this.length = length;
+        initializeArray(length);
         if (length == 0 && capacity <= INITIAL_CAPACITY) {
             // An empty array allocates its storage on its first write, sized to it: many stay empty.
             this.doubleArray = NO_DOUBLES;
@@ -157,9 +197,6 @@ public final class JSArray extends JSObject {
             this.doubleArray = new double[capacity];
             Arrays.fill(this.doubleArray, HOLE);
         }
-        // Mark as array class (equivalent to QuickJS class_id == JS_CLASS_ARRAY)
-        this.objectFlags |= ARRAY_OBJECT;
-        initializeLengthProperty();
     }
 
     /**
@@ -891,38 +928,19 @@ public final class JSArray extends JSObject {
     }
 
     /**
-     * Take initial dense storage: unboxed when every value is a number, references otherwise.
+     * Make a new object an array of the given length: its class, and {@code length} as its only own property. Few
+     * arrays get another named property, so there is no room for one yet.
      */
-    private void initializeDenseStorage(JSValue[] values, int capacity, boolean takeOwnership) {
-        if (values.length == 0) {
-            // An empty array allocates its storage on its first write, sized to it: many stay empty.
-            doubleArray = NO_DOUBLES;
-            return;
-        }
-        boolean allNumbers = true;
-        for (JSValue value : values) {
-            if (!(value instanceof JSNumber)) {
-                allNumbers = false;
-                break;
-            }
-        }
-        if (allNumbers) {
-            double[] doubles = new double[capacity];
-            for (int i = 0; i < values.length; i++) {
-                doubles[i] = toStoredDouble(((JSNumber) values[i]).value());
-            }
-            Arrays.fill(doubles, values.length, capacity, HOLE);
-            doubleArray = doubles;
-        } else {
-            denseArray = takeOwnership ? values : Arrays.copyOf(values, capacity);
-        }
+    private void initializeArray(long initialLength) {
+        initializeArray(initialLength, context.getInitialArrayShape(), new JSValue[]{JSNumber.of(initialLength)});
     }
 
-    /**
-     * Initialize the "length" property as a special data property.
-     */
-    private void initializeLengthProperty() {
-        addOwnDataProperty(context.getInitialArrayShape(), JSNumber.of(length));
+    private void initializeArray(long initialLength, JSShape layout, JSValue[] properties) {
+        length = initialLength;
+        // Mark as array class (equivalent to QuickJS class_id == JS_CLASS_ARRAY)
+        objectFlags |= ARRAY_OBJECT;
+        shape = layout;
+        propertyValues = properties;
     }
 
     /**
@@ -1061,6 +1079,10 @@ public final class JSArray extends JSObject {
      * Add element to the end of the array.
      */
     public void push(JSValue value) {
+        // Extending the array defines an own element, whatever its prototypes have.
+        if (tryAppendDataProperty(length, value)) {
+            return;
+        }
         long previousLength = length;
         set(length, value);
 
@@ -1292,9 +1314,10 @@ public final class JSArray extends JSObject {
             }
         }
 
-        // Extend length if necessary
-        if (index >= length) {
-            setLength(index + 1);
+        // An array index is below the largest length, and extending the array removes nothing.
+        if (isAddingNewElement) {
+            length = index + 1;
+            updateLengthProperty();
         }
 
         if (index <= Integer.MAX_VALUE) {
@@ -1383,6 +1406,9 @@ public final class JSArray extends JSObject {
                     super.delete(key, context.getRunningContext().isStrictMode());
                 }
             }
+        } else if (newLength <= INITIAL_CAPACITY) {
+            // The dense operations need storage up to the length. Growing starts at this capacity anyway.
+            ensureDenseCapacity((int) newLength);
         }
 
         this.length = newLength;
@@ -1547,6 +1573,26 @@ public final class JSArray extends JSObject {
         int intIndex = (int) index;
         JSValue value = denseValue(intIndex);
         return value != null || sparseProperties == null ? value : sparseProperties.get(intIndex);
+    }
+
+    /**
+     * Take initial dense storage for values that are all numbers, unboxed.
+     *
+     * @return false when some value is not a number, and the array needs reference storage
+     */
+    private boolean storeNumbers(JSStackValue[] source, int start, int count) {
+        for (int i = 0; i < count; i++) {
+            if (!(source[start + i] instanceof JSNumber)) {
+                return false;
+            }
+        }
+        // An empty array allocates its storage on its first write, sized to it: many stay empty.
+        double[] numbers = count == 0 ? NO_DOUBLES : new double[count];
+        for (int i = 0; i < count; i++) {
+            numbers[i] = toStoredDouble(((JSNumber) source[start + i]).value());
+        }
+        doubleArray = numbers;
+        return true;
     }
 
     /**

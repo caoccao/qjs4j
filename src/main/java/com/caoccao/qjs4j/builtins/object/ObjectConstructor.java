@@ -305,10 +305,8 @@ public final class ObjectConstructor {
                     return JSUndefined.INSTANCE;
                 }
                 if (entries != null) {
-                    JSArray entry = context.createJSArray(2);
-                    entry.set(0, new JSString(key.toPropertyString()));
-                    entry.set(1, value);
-                    entries.push(entry);
+                    entries.push(
+                            context.createJSArray(new JSValue[]{new JSString(key.toPropertyString()), value}, true));
                 } else {
                     values.add(value);
                 }

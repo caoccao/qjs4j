@@ -152,9 +152,8 @@ public final class Program extends ASTNode {
                 }
             }
 
-            globalDeclarations = new GlobalDeclarations(Collections.unmodifiableSet(varDecls),
-                    Collections.unmodifiableSet(lexDecls), Collections.unmodifiableSet(constDecls),
-                    Collections.unmodifiableSet(functionDecls), Collections.unmodifiableSet(annexBFunctionDecls));
+            globalDeclarations = new GlobalDeclarations(readOnly(varDecls), readOnly(lexDecls), readOnly(constDecls),
+                    readOnly(functionDecls), readOnly(annexBFunctionDecls));
         }
         return globalDeclarations;
     }
@@ -181,6 +180,11 @@ public final class Program extends ASTNode {
     private static int offsetOf(ASTNode node) {
         SourceLocation location = node.getLocation();
         return location == null ? 0 : location.offset();
+    }
+
+    /** A read-only set in the same order, without the sets behind it when there are no names. */
+    private static Set<String> readOnly(Set<String> names) {
+        return names.isEmpty() ? Set.of() : Collections.unmodifiableSet(names);
     }
 
     /**

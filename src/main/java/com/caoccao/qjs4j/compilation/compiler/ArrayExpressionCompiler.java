@@ -24,6 +24,19 @@ import com.caoccao.qjs4j.vm.Opcode;
 import java.util.List;
 
 final class ArrayExpressionCompiler {
+    /**
+     * Operand stack slots an element takes when it is defined at an index: the array, the index and the element itself.
+     * That many leading elements can go on the stack without making it deeper. An argument list never puts more there,
+     * and neither does an element with a call: the elements below it stay on the stack while the call runs, once for
+     * each activation of a recursive function, and would use up the operand stack before the call depth.
+     */
+    private static final int INDEXED_ELEMENT_SLOTS = 3;
+    /**
+     * Leading elements of a literal evaluated on the operand stack before {@code ARRAY_FROM} creates the array, as in
+     * QuickJS.
+     */
+    private static final int MAX_STACK_ELEMENTS = 32;
+
     private ArrayExpressionCompiler() {
     }
 
@@ -32,33 +45,44 @@ final class ArrayExpressionCompiler {
     }
 
     /**
-     * Array literals and spread argument lists use the same index-tracking instructions. A spread that finds a value
-     * not iterable reports V8's message: the expression in an array literal, a fixed text in an argument list.
+     * Array literals and spread argument lists use the same instructions. The leading elements go into the array
+     * together, when it is created: those before the first hole, spread or element that should not wait on the operand
+     * stack. The others are defined at an index. A spread that finds a value not iterable reports V8's message: the
+     * expression in an array literal, a fixed text in an argument list.
      *
      * @param arguments
      *            whether the elements are a call's arguments
      */
     static void emitArray(CompilerContext context, List<Expression> elements, boolean arguments) {
         BytecodeEmitter emitter = context.emitter;
-        emitter.emitIntOperand(Opcode.ARRAY_FROM, 0);
-        int leadingHoles = 0;
-        for (Expression element : elements) {
-            if (element != null) {
-                break;
-            }
-            leadingHoles++;
+        int size = elements.size();
+        int created = 0;
+        while (created < size && staysOnStack(elements.get(created), created, arguments)) {
+            context.compileExpression(elements.get(created));
+            created++;
         }
-        if (leadingHoles > 0 && leadingHoles == elements.size()) {
+        emitter.emitIntOperand(Opcode.ARRAY_FROM, created);
+        if (created == size) {
+            return;
+        }
+        int next = created;
+        while (next < size && elements.get(next) == null) {
+            next++;
+        }
+        if (next == size) {
             emitter.emitOpcode(Opcode.DUP);
-            emitter.emitIntOperand(Opcode.PUSH_I32, leadingHoles);
+            emitter.emitIntOperand(Opcode.PUSH_I32, size);
             emitter.emitOpcode(Opcode.SWAP);
             emitter.emitOpcodeAtom(Opcode.PUT_FIELD, "length");
         } else {
-            emitter.emitIntOperand(Opcode.PUSH_I32, leadingHoles);
-            for (var iterator = elements.listIterator(leadingHoles); iterator.hasNext();) {
+            emitter.emitIntOperand(Opcode.PUSH_I32, next);
+            // Only an element extends the array. A hole does not, nor does a spread after it that has no elements.
+            boolean endsInHole = next > created;
+            for (var iterator = elements.listIterator(next); iterator.hasNext();) {
                 Expression element = iterator.next();
                 if (element == null) {
                     emitter.emitOpcode(Opcode.INC);
+                    endsInHole = true;
                 } else if (element instanceof SpreadElement spread) {
                     context.compileExpression(spread.getArgument());
                     emitter.emitSourcePosition(spread.getArgument().getLocation());
@@ -69,13 +93,22 @@ final class ArrayExpressionCompiler {
                 } else {
                     context.compileExpression(element);
                     emitter.emitArrayElement();
+                    endsInHole = false;
                 }
             }
-            if (!elements.isEmpty() && elements.get(elements.size() - 1) == null) {
+            if (endsInHole) {
                 emitter.emitOpcode(Opcode.DUP1);
                 emitter.emitOpcodeAtom(Opcode.PUT_FIELD, "length");
             }
         }
         emitter.emitOpcode(Opcode.DROP);
+    }
+
+    /** Whether an element that follows {@code index} others can be evaluated on top of them. */
+    private static boolean staysOnStack(Expression element, int index, boolean arguments) {
+        if (element == null || element instanceof SpreadElement) {
+            return false;
+        }
+        return index < INDEXED_ELEMENT_SLOTS || index < MAX_STACK_ELEMENTS && !arguments && !element.containsCall();
     }
 }

@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.eval;
 
 import com.caoccao.qjs4j.compilation.ast.Program;
-import com.caoccao.qjs4j.compilation.compiler.Compiler;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSFunction;
@@ -89,23 +88,14 @@ public final class EvalRunner {
     public JSValue eval(String code, String filename, boolean isModule, boolean isDirectEval,
             boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
             boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame) {
-        return eval(code, filename, isModule, isDirectEval, predeclareProgramLexicalsAsLocals,
-                skipGlobalDeclarationTracking, inheritedStrictModeForDirectEval, useDirectEvalCallerFrame, Set.of(),
-                Set.of());
+        EvalCode.Kind kind = isDirectEval
+                ? useDirectEvalCallerFrame ? EvalCode.Kind.DIRECT_EVAL : EvalCode.Kind.INDIRECT_EVAL
+                : predeclareProgramLexicalsAsLocals ? EvalCode.Kind.LOCAL_SCRIPT : EvalCode.Kind.PROGRAM;
+        return eval(code, filename, new EvalActivation(code, filename, isModule, kind, skipGlobalDeclarationTracking,
+                inheritedStrictModeForDirectEval));
     }
 
-    /**
-     * @param blockedAnnexBFunctionNames
-     *            for a direct eval, the names of its block-level functions that a binding of the caller's stops from
-     *            getting a {@code var} binding
-     * @param variableObjectFunctionNames
-     *            for a direct eval, the names of its functions whose var bindings a simple catch parameter of the
-     *            caller's hides from it, which it puts in its variable object instead
-     */
-    public JSValue eval(String code, String filename, boolean isModule, boolean isDirectEval,
-            boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
-            boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame,
-            Set<String> blockedAnnexBFunctionNames, Set<String> variableObjectFunctionNames) {
+    private JSValue eval(String code, String filename, EvalActivation activation) {
         // The single gateway every public eval overload funnels through, so the lifecycle check
         // belongs here. Duplicating it in selected overloads left eval(code, filename, isModule,
         // isDirectEval) unguarded: a closed context ran the source, mutated the realm, and only
@@ -118,9 +108,6 @@ public final class EvalRunner {
         if (!context.pushStackFrame(new JSStackFrame("<eval>", filename, 1))) {
             return context.throwError("RangeError", "Maximum call stack size exceeded");
         }
-        EvalActivation activation = new EvalActivation(code, filename, isModule, isDirectEval,
-                predeclareProgramLexicalsAsLocals, skipGlobalDeclarationTracking, inheritedStrictModeForDirectEval,
-                useDirectEvalCallerFrame, blockedAnnexBFunctionNames, variableObjectFunctionNames);
         evaluationDepth++;
         try {
             return activation.run();
@@ -168,6 +155,27 @@ public final class EvalRunner {
             throw new JSException(error);
         }
         return result;
+    }
+
+    /**
+     * Run eval code for {@link GlobalEval}, which has asked it what it declares.
+     *
+     * @param evalCode
+     *            the code
+     * @param environment
+     *            a direct eval's lexical environment, or null for an indirect one
+     * @param blockedAnnexBFunctionNames
+     *            for a direct eval, the names of its block-level functions that a binding of the caller's stops from
+     *            getting a {@code var} binding
+     * @param variableObjectFunctionNames
+     *            for a direct eval, the names of its functions whose var bindings a simple catch parameter of the
+     *            caller's hides from it, which it puts in its variable object instead
+     * @return the completion value, or null when the eval failed and left a pending exception
+     */
+    JSValue evalPrepared(EvalCode evalCode, JSEvalEnvironment environment, Set<String> blockedAnnexBFunctionNames,
+            Set<String> variableObjectFunctionNames) {
+        return eval(evalCode.getSource(), evalCode.getFilename(),
+                new EvalActivation(evalCode, environment, blockedAnnexBFunctionNames, variableObjectFunctionNames));
     }
 
     /**
@@ -226,6 +234,19 @@ public final class EvalRunner {
         }
     }
 
+    /**
+     * Take the source of an eval call to {@link #evalPrepared}, for {@link GlobalEval}.
+     *
+     * @param direct
+     *            whether the eval is a direct one, called by the running frame
+     */
+    EvalCode prepare(String code, String filename, boolean direct) {
+        // An indirect eval in a class field initializer is global code like any other.
+        boolean classFieldInitializer = consumeScheduledClassFieldEvalCall() && direct;
+        return new EvalCode(context, code, filename, false,
+                direct ? EvalCode.Kind.DIRECT_EVAL : EvalCode.Kind.INDIRECT_EVAL, classFieldInitializer, false);
+    }
+
     public void scheduleClassFieldEvalCall() {
         pendingClassFieldEval = true;
     }
@@ -269,25 +290,23 @@ public final class EvalRunner {
      * One run of the eval pipeline, from source text to completion value.
      * <p>
      * A class rather than one long method because the pipeline is a sequence of phases that share a great deal of
-     * state: the source (which module normalisation rewrites), the compiler and its flavour flags, the module records
-     * registered on the way in and unwound on the way out, and the error that decides what the context is left holding.
-     * Each phase below is one of the stages ECMAScript names — early errors, linking, GlobalDeclarationInstantiation /
+     * state: the source (which module normalisation rewrites) and the code it becomes, the module records registered on
+     * the way in and unwound on the way out, and the error that decides what the context is left holding. Each phase
+     * below is one of the stages ECMAScript names — early errors, linking, GlobalDeclarationInstantiation /
      * EvalDeclarationInstantiation, evaluation — in the order they must happen.
      * <p>
-     * An activation is used once. It is created after the stack frame is pushed and released in {@code eval}'s
+     * An activation is used once. It runs after the stack frame is pushed and is released in {@code eval}'s
      * {@code finally}, so every record it registered is unwound whether the body completed, threw, or left a pending
      * exception behind.
      */
     private final class EvalActivation {
-        private boolean allowNewTargetInEval;
-        private boolean allowSuperCallInEval;
-        private boolean allowSuperPropertyInEval;
         private final Set<String> blockedAnnexBFunctionNames;
         private String code;
-        private Compiler compiler;
-        private Compiler.CompileResult compileResult;
+        private CompiledCode compiledCode;
         private StackFrame directEvalCallerFrame;
         private JSDynamicImportModule dynamicImportEvalModuleRecord;
+        private final JSEvalEnvironment environment;
+        private EvalCode evalCode;
         private JSValue evalError;
         private JSValue evalNewTarget;
         private JSValue evalThisArg;
@@ -299,13 +318,13 @@ public final class EvalRunner {
         private final boolean inheritedStrictModeForDirectEval;
         private final boolean isDirectEval;
         private final boolean isModule;
+        private final EvalCode.Kind kind;
         /**
          * The completion of a module body with a top-level await, which runs as an async activation; null for any other
          * code.
          */
         private JSPromise moduleBodyPromise;
         private JSModuleEnvironment moduleEnvironment;
-        private final boolean predeclareProgramLexicalsAsLocals;
         private boolean removeSelfModuleRecordAfterEval;
         private JSDynamicImportModule.Status selfModulePreviousStatus;
         private JSDynamicImportModule selfModuleRecord;
@@ -313,82 +332,35 @@ public final class EvalRunner {
         private boolean shouldEvaluateRawTopLevelAwaitModule;
         private boolean skipEvaluatedDynamicImportModule;
         private final boolean skipGlobalDeclarationTracking;
-        private final boolean useDirectEvalCallerFrame;
         private final Set<String> variableObjectFunctionNames;
 
-        private EvalActivation(String code, String filename, boolean isModule, boolean isDirectEval,
-                boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
-                boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame,
-                Set<String> blockedAnnexBFunctionNames, Set<String> variableObjectFunctionNames) {
+        private EvalActivation(EvalCode evalCode, JSEvalEnvironment environment, Set<String> blockedAnnexBFunctionNames,
+                Set<String> variableObjectFunctionNames) {
             this.blockedAnnexBFunctionNames = blockedAnnexBFunctionNames;
             this.variableObjectFunctionNames = variableObjectFunctionNames;
+            this.environment = environment;
+            this.evalCode = evalCode;
+            code = evalCode.getSource();
+            filename = evalCode.getFilename();
+            kind = evalCode.getKind();
+            isDirectEval = true;
+            isModule = false;
+            skipGlobalDeclarationTracking = false;
+            inheritedStrictModeForDirectEval = false;
+        }
+
+        private EvalActivation(String code, String filename, boolean isModule, EvalCode.Kind kind,
+                boolean skipGlobalDeclarationTracking, boolean inheritedStrictModeForDirectEval) {
+            blockedAnnexBFunctionNames = Set.of();
+            variableObjectFunctionNames = Set.of();
+            environment = null;
             this.code = code;
             this.filename = filename;
             this.isModule = isModule;
-            this.isDirectEval = isDirectEval;
-            this.predeclareProgramLexicalsAsLocals = predeclareProgramLexicalsAsLocals;
+            this.kind = kind;
+            isDirectEval = kind == EvalCode.Kind.DIRECT_EVAL || kind == EvalCode.Kind.INDIRECT_EVAL;
             this.skipGlobalDeclarationTracking = skipGlobalDeclarationTracking;
             this.inheritedStrictModeForDirectEval = inheritedStrictModeForDirectEval;
-            this.useDirectEvalCallerFrame = useDirectEvalCallerFrame;
-        }
-
-        /**
-         * Build the compiler and resolve which flavour of eval this is.
-         * <p>
-         * Direct eval inherits a great deal from the frame that called it — strictness, {@code new.target}, the home
-         * object {@code super.x} resolves against, whether {@code super()} is allowed, and the private names in scope —
-         * and all of it is decided here, from the caller's frame, before a single token is read.
-         */
-        private void createCompiler() {
-            compiler = new Compiler(code, filename).setContext(context);
-            // Per QuickJS, eval code has is_eval=true which prevents top-level return.
-            // Only syntactic direct eval should inherit caller frame semantics.
-            directEvalCallerFrame = isDirectEval && useDirectEvalCallerFrame
-                    ? context.getVirtualMachine().getCurrentFrame()
-                    : null;
-            Map<String, JSSymbol> evalPrivateSymbols = Map.of();
-            boolean isClassFieldEval = consumeScheduledClassFieldEvalCall();
-            if (isDirectEval) {
-                compiler.setEval(true);
-                if (directEvalCallerFrame != null
-                        && directEvalCallerFrame.getFunction() instanceof JSBytecodeFunction callerBytecodeFunction) {
-                    allowNewTargetInEval = callerBytecodeFunction.isNewTargetAllowed();
-                    // Arrow functions inherit super binding from their enclosing method.
-                    // Following QuickJS: eval inherits super_allowed from the calling function
-                    // regardless of whether it is an arrow function or not.
-                    allowSuperPropertyInEval = callerBytecodeFunction.getHomeObject() != null;
-                    evalPrivateSymbols = collectEvalPrivateSymbols(callerBytecodeFunction);
-                    // Per QuickJS: direct eval inherits super_call_allowed from the calling function.
-                    // This is true for derived constructors, arrows inside derived constructors,
-                    // and nested eval that already has super call allowed.
-                    if (callerBytecodeFunction.isDerivedConstructor()) {
-                        allowSuperCallInEval = true;
-                    } else if (callerBytecodeFunction.isArrow() && directEvalCallerFrame.getDerivedThisRef() != null) {
-                        allowSuperCallInEval = true;
-                    } else if (callerBytecodeFunction.isEvalSuperCallAllowed()) {
-                        allowSuperCallInEval = true;
-                    }
-                }
-                // ES2024: class field initializer eval forbids arguments, new.target resolves to undefined
-                // Per spec 16.1.7, eval in class field initializer applies "outside constructor" rules,
-                // so super() is a SyntaxError there.
-                if (isClassFieldEval) {
-                    compiler.setClassFieldEval(true);
-                    allowSuperCallInEval = false;
-                }
-                compiler.setEvalContextFlags(allowSuperPropertyInEval, allowNewTargetInEval, allowSuperCallInEval);
-                compiler.setEvalPrivateSymbols(evalPrivateSymbols);
-                compiler.setBlockedAnnexBFunctionNames(blockedAnnexBFunctionNames);
-                compiler.setVariableObjectFunctionNames(variableObjectFunctionNames);
-                // Direct eval creates a fresh lexical environment whose bindings do not leak.
-                compiler.setPredeclareProgramLexicalsAsLocals(true);
-                if (directEvalCallerFrame != null && (context.isStrictMode() || inheritedStrictModeForDirectEval)) {
-                    compiler.setInheritedStrictMode(true);
-                }
-            }
-            if (predeclareProgramLexicalsAsLocals) {
-                compiler.setPredeclareProgramLexicalsAsLocals(true);
-            }
         }
 
         /**
@@ -457,7 +429,7 @@ public final class EvalRunner {
                 context.recordModuleBodyEvaluation();
             }
             try {
-                if (evaluatingModuleBody && compileResult.ast().containsAwait()) {
+                if (evaluatingModuleBody && evalCode.containsAwait()) {
                     // A top-level await suspends the body until what it awaits settles, which can be after this eval
                     // returns: a timer's promise settles only when the host runs the timer.
                     moduleBodyPromise = func.callAsyncBody(context, evalThisArg);
@@ -502,7 +474,7 @@ public final class EvalRunner {
             if (isModule || !isDirectEval) {
                 return;
             }
-            Program.GlobalDeclarations globalDeclarations = compileResult.ast().getGlobalDeclarations();
+            Program.GlobalDeclarations globalDeclarations = compiledCode.getDeclarations();
             Set<String> evalVarDeclarations = globalDeclarations.varDeclarations();
             globalEvalFunctionNames = globalDeclarations.functionDeclarations();
             if (!variableObjectFunctionNames.isEmpty()) {
@@ -535,10 +507,8 @@ public final class EvalRunner {
                 return;
             }
             // Top-level script: check GlobalDeclarationInstantiation per ES2024 16.1.7
-            func = compileResult.function();
-
             // Collect new declarations from this script
-            Program.GlobalDeclarations globalDeclarations = compileResult.ast().getGlobalDeclarations();
+            Program.GlobalDeclarations globalDeclarations = compiledCode.getDeclarations();
             Set<String> newConstDecls = globalDeclarations.constDeclarations();
             Set<String> newVarDecls = globalDeclarations.varDeclarations();
             Set<String> newLexDecls = globalDeclarations.lexicalDeclarations();
@@ -599,17 +569,12 @@ public final class EvalRunner {
         }
 
         /**
-         * Lexer → Parser → Compiler: turn the source into a bytecode function.
+         * Lexer → Parser → Compiler: turn the source into a bytecode function, or take the one the realm still has.
          */
         private void parseAndCompile() {
-            compileResult = compiler.compile(isModule);
-            func = compileResult.function();
+            compiledCode = evalCode.compile(blockedAnnexBFunctionNames, variableObjectFunctionNames);
+            func = compiledCode.createFunction();
             func.setDirectEvalCode(directEvalCallerFrame != null);
-            if (directEvalCallerFrame != null) {
-                // The caller's bindings the code sees, which the functions it creates keep seeing after it returns.
-                func.getTemplate().setCreationScope(((JSBytecodeFunction) directEvalCallerFrame.getFunction())
-                        .getBytecode().getMetadata().getDirectEvalScope(directEvalCallerFrame.getProgramCounter()));
-            }
         }
 
         /**
@@ -634,13 +599,13 @@ public final class EvalRunner {
             evalNewTarget = JSUndefined.INSTANCE;
             if (isDirectEval && directEvalCallerFrame != null) {
                 evalThisArg = directEvalCallerFrame.getThisArg();
-                if (allowNewTargetInEval) {
+                if (evalCode.isNewTargetAllowed()) {
                     evalNewTarget = directEvalCallerFrame.getNewTarget();
                 }
-                if (allowSuperPropertyInEval) {
+                if (evalCode.isSuperPropertyAllowed()) {
                     func.setHomeObject(directEvalCallerFrame.getFunction().getHomeObject());
                 }
-                if (allowSuperCallInEval) {
+                if (evalCode.isSuperCallAllowed()) {
                     func.setEvalSuperCallAllowed(true);
                     // Set up new.target for super() calls: inherit from caller
                     // (including arrows that capture new.target from the constructor)
@@ -680,7 +645,7 @@ public final class EvalRunner {
                         func.setCapturedDerivedThisRef(callerDerivedThisRef);
                     }
                 }
-                if (allowNewTargetInEval) {
+                if (evalCode.isNewTargetAllowed()) {
                     func.setNewTargetAllowed(true);
                 }
             }
@@ -697,7 +662,7 @@ public final class EvalRunner {
                 // Script-called eval, direct or indirect: its frames read as V8's
                 // `eval (eval at caller (file:line:col), <anonymous>:line:col)`.
                 func.setEvalOrigin(context.describeEvalOrigin());
-                func.setEvalEnvironment(context.takePendingDirectEvalEnvironment());
+                func.setEvalEnvironment(environment);
             }
         }
 
@@ -844,7 +809,12 @@ public final class EvalRunner {
         private JSValue run() {
             prepareModuleSource();
             trackDynamicImportModule();
-            createCompiler();
+            if (evalCode == null) {
+                evalCode = new EvalCode(context, code, filename, isModule, kind, consumeScheduledClassFieldEvalCall(),
+                        inheritedStrictModeForDirectEval);
+            }
+            // Only syntactic direct eval should inherit caller frame semantics.
+            directEvalCallerFrame = evalCode.getCallerFrame();
             if (skipEvaluatedDynamicImportModule) {
                 context.processMicrotasks();
                 return JSUndefined.INSTANCE;

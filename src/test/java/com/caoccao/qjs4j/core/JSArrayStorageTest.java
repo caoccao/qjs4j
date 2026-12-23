@@ -73,6 +73,64 @@ public class JSArrayStorageTest extends BaseJavetTest {
     }
 
     @Test
+    public void testArraysCreatedFromValuesFitThemAndCanGrow() throws ReflectiveOperationException {
+        JSValue numbers = context.eval("[1, 2.5, 3]");
+        assertThat((double[]) storageOf(numbers, "doubleArray")).containsExactly(1, 2.5, 3);
+        JSValue values = context.eval("[1, 'b']");
+        assertThat((JSValue[]) storageOf(values, "denseArray")).hasSize(2);
+        assertThat(storageOf(values, "doubleArray")).isNull();
+        JSValue rest = context.eval("((first, ...rest) => rest)('a', 1, 2)");
+        assertThat((double[]) storageOf(rest, "doubleArray")).containsExactly(1, 2);
+        JSValue pair = context.eval("Object.entries({ x: 1 })[0]");
+        assertThat((JSValue[]) storageOf(pair, "denseArray")).hasSize(2);
+        assertStringWithJavet(
+                """
+                        (() => {
+                          // Whatever creates the array, it can grow, shrink and take named properties afterwards.
+                          const map = new Map([['k', 1], [2, 'v']]);
+                          const created = [
+                            [1, 2, 3], ['a', 'b'], [{}], [1, 'x'], [NaN], ((...rest) => rest)(1, 2), ((x, ...rest) => rest)(0, 'r'),
+                            ...map, ...map.entries(), ...new Set([5, 's']).entries(), ...Object.entries({ p: 1, q: 'r' }),
+                            ...[7, 'z'].entries(), ...new Uint8Array([9]).entries(), /(a)(b)?/.exec('ab'), 'a,b'.split(',')];
+                          return JSON.stringify(created.map((array, i) => {
+                            const before = JSON.stringify(array);
+                            array.push(i);
+                            array.push('pushed', null);
+                            array[array.length] = i + 0.5;
+                            array.unshift('first');
+                            array.tag = i;
+                            array.other = { i };
+                            const grown = [...array, array.length, array.tag, array.other.i];
+                            array.length = 2;
+                            array[4] = 'far';
+                            return [before, grown, array.length, Object.keys(array), array.pop(), array.length];
+                          }));
+                        })()""");
+    }
+
+    @Test
+    public void testArraysDoNotShareStorageWithTheValuesTheyWereCreatedFrom() {
+        JSValue[] source = {JSNumber.of(0), new JSString("a"), new JSString("b"), JSNumber.of(3), null};
+        JSArray strings = context.createJSArray(source, 1, 2);
+        JSArray numbers = context.createJSArray(source, 3, 1);
+        JSArray hole = context.createJSArray(source, 3, 2);
+        JSArray empty = context.createJSArray(source, 2, 0);
+        source[1] = source[2] = source[3] = JSUndefined.INSTANCE;
+        assertThat(strings.toString()).isEqualTo("[\"a\", \"b\"]");
+        assertThat(numbers.toString()).isEqualTo("[3]");
+        assertThat(hole.getLength()).isEqualTo(2);
+        assertThat(hole.hasElement(0)).isTrue();
+        assertThat(hole.hasElement(1)).isFalse();
+        assertThat(empty.getLength()).isZero();
+        strings.push(JSNumber.of(1));
+        assertThat(source[3]).isSameAs(JSUndefined.INSTANCE);
+        for (JSArray array : new JSArray[]{strings, numbers, hole, empty}) {
+            assertThat(array.getPrototype()).isSameAs(((JSObject) context.eval("Array")).get("prototype"));
+            assertThat(array.get("length")).isEqualTo(JSNumber.of(array.getLength()));
+        }
+    }
+
+    @Test
     public void testDenseChunkBoundsDoNotOverflowNearTheMaximumCapacity() {
         // 32,767 chunks of 65,536 reach 2,147,418,112; adding one more interval would wrap an int negative.
         int start = 2_147_418_112;
@@ -170,6 +228,34 @@ public class JSArrayStorageTest extends BaseJavetTest {
     }
 
     @Test
+    public void testPushOnArraysThatAreNotPlain() throws ReflectiveOperationException {
+        JSArray readOnly = (JSArray) context.eval("Object.defineProperty([1, 2], 'length', { writable: false })");
+        readOnly.push(JSNumber.of(3));
+        assertThat(context.hasPendingException()).isTrue();
+        context.clearPendingException();
+        assertThat(readOnly.getLength()).isEqualTo(2);
+        assertThat(readOnly.hasElement(2)).isFalse();
+
+        JSArray sparse = (JSArray) context.eval("var sparse = [1]; sparse[1000000] = 2; sparse");
+        assertThat(sparseOf(sparse)).isNotNull();
+        sparse.push(new JSString("last"));
+        assertThat(sparse.getLength()).isEqualTo(1_000_002);
+        assertEvalText("[sparse[0], sparse[1000000], sparse[1000001], Object.keys(sparse).length].join()",
+                "1,2,last,3");
+
+        JSArray holes = context.createJSArray();
+        holes.push(null);
+        holes.push(JSNumber.of(1));
+        assertThat(holes.getLength()).isEqualTo(2);
+        assertThat(holes.hasElement(0)).isFalse();
+        assertNumberValue(holes.get(1), 1);
+
+        JSArray named = (JSArray) context.eval("var named = [1]; named.tag = 't'; named");
+        named.push(JSNumber.of(2));
+        assertEvalText("JSON.stringify([named, named.length, named.tag])", "[[1,2],2,\"t\"]");
+    }
+
+    @Test
     public void testPushReportsANonExtensibleArray() {
         JSArray array = context.createJSArray();
         array.push(JSNumber.of(1));
@@ -205,6 +291,29 @@ public class JSArrayStorageTest extends BaseJavetTest {
         JSArray empty = context.createJSArray();
         assertThat(empty.shift().isUndefined()).isTrue();
         assertThat(empty.pop().isUndefined()).isTrue();
+    }
+
+    @Test
+    public void testShortArraysKeepDenseStorageUpToTheirLength() {
+        for (String script : new String[]{"[1, , ,]", "[, ,]", "['a', , ...[]]",
+                "(() => { const a = [1]; a.length = 8; return a; })()",
+                "(() => { const a = []; a.length = 3; return a; })()", "new Array(5)"}) {
+            JSArray array = (JSArray) context.eval(script);
+            assertThat(array.hasFastElements()).as(script).isTrue();
+        }
+        assertStringWithJavet("""
+                (() => {
+                  const arrays = [[1, , ,], [, ,], ['a', , 'b', ,], [, 'x'], new Array(3), new Array(8)];
+                  const short = [1];
+                  short.length = 4;
+                  arrays.push(short);
+                  return JSON.stringify(arrays.map((a) => {
+                    const steps = [a.length, Object.keys(a), a.pop(), a.length, a.shift(), a.length];
+                    a.reverse();
+                    a.push('end');
+                    return [steps, a, Object.keys(a), a.slice(1), a.splice(0, 1, 'i', 'j'), a];
+                  }));
+                })()""");
     }
 
     @Test

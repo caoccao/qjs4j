@@ -19,9 +19,9 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.error.*;
+import com.caoccao.qjs4j.core.eval.CompilationCache;
 import com.caoccao.qjs4j.core.eval.EvalOverlayManager;
 import com.caoccao.qjs4j.core.eval.EvalRunner;
-import com.caoccao.qjs4j.core.eval.GlobalEval;
 import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
 import com.caoccao.qjs4j.core.eval.JSEvalOverlayBinding;
 import com.caoccao.qjs4j.core.global.GlobalLexicalScope;
@@ -36,6 +36,7 @@ import com.caoccao.qjs4j.core.realm.RealmIntrinsics;
 import com.caoccao.qjs4j.core.regexp.RegExpCompilationCache;
 import com.caoccao.qjs4j.core.regexp.RegExpLegacyStatics;
 import com.caoccao.qjs4j.core.runtime.JSValueFactory;
+import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
@@ -66,6 +67,8 @@ public final class JSContext implements AutoCloseable {
     private final Set<JSObject> arrayJoinStack;
     private final Deque<JSStackFrame> callStack;
     private boolean closed;
+    // The code compiled from the same source, which its evaluations share
+    private final CompilationCache compilationCache;
     // Temporarily holds new.target during native constructor calls
     // so native constructors can check if called directly vs from subclass
     private JSValue constructorNewTarget;
@@ -126,7 +129,6 @@ public final class JSContext implements AutoCloseable {
     // Loads, caches and orders the evaluation of modules; see ModuleLoader
     private final ModuleLoader moduleLoader;
     private JSValue nativeConstructorNewTarget;
-    private JSEvalEnvironment pendingDirectEvalEnvironment;
     private JSValue pendingException;
     private IJSPromiseRejectCallback promiseRejectCallback;
     // The realm's intrinsic objects and prototype-resolution rules; see RealmIntrinsics
@@ -135,6 +137,8 @@ public final class JSContext implements AutoCloseable {
     private final RegExpCompilationCache regExpCompilationCache;
     // RegExp.input / .lastMatch / .lastParen / .leftContext / .rightContext / .$1-$9
     private final RegExpLegacyStatics regExpLegacyStatics;
+    /** The layout of the array a match returns, as QuickJS keeps it in {@code regexp_result_shape}. */
+    private final JSShape regExpResultShape;
     /**
      * The empty shape this realm's objects start from, and the root of the tree of shapes they share. Each realm has
      * its own, so shapes stay confined to the realm's thread like the objects that use them.
@@ -158,6 +162,9 @@ public final class JSContext implements AutoCloseable {
         this.iteratorResultShape = rootShape.addProperty(JSPropertyKey.VALUE, JSShape.DEFAULT_DATA)
                 .addProperty(JSPropertyKey.DONE, JSShape.DEFAULT_DATA);
         this.initialArrayShape = rootShape.addProperty(JSPropertyKey.LENGTH, JSShape.WRITABLE);
+        this.regExpResultShape = initialArrayShape.addProperty(JSPropertyKey.INDEX, JSShape.DEFAULT_DATA)
+                .addProperty(JSPropertyKey.INPUT, JSShape.DEFAULT_DATA)
+                .addProperty(JSPropertyKey.GROUPS, JSShape.DEFAULT_DATA);
         this.callStack = new ArrayDeque<>();
         this.arrayJoinStack = Collections.newSetFromMap(new IdentityHashMap<>());
         this.errorReporter = new JSErrorReporter(this);
@@ -184,6 +191,7 @@ public final class JSContext implements AutoCloseable {
         this.runtime = runtime;
         this.unicodePropertyResolver = new UnicodePropertyResolver();
         this.inBareVariableAssignment = false;
+        this.compilationCache = new CompilationCache();
         this.regExpCompilationCache = new RegExpCompilationCache(this);
         this.regExpLegacyStatics = new RegExpLegacyStatics();
         this.stackDepth = 0;
@@ -255,7 +263,6 @@ public final class JSContext implements AutoCloseable {
      */
     public void clearTransientEvalState() {
         stackDepth = callStack.size();
-        evalOverlayManager.resetLookupSuppression();
         inCatchHandler = false;
         currentThis = jsGlobalObject.getGlobalObject();
     }
@@ -308,6 +315,7 @@ public final class JSContext implements AutoCloseable {
         constructorNewTarget = null;
         nativeConstructorNewTarget = null;
         currentThis = null;
+        compilationCache.release();
         regExpCompilationCache.release();
         // RegExp legacy static state holds the last subject string, which can be arbitrarily large.
         regExpLegacyStatics.release();
@@ -367,6 +375,22 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * Create a new JSArray from consecutive values of a larger array, such as the operand stack or a call's arguments,
+     * with the proper prototype chain.
+     *
+     * @param source
+     *            The array to read; the new array does not keep it
+     * @param start
+     *            Index of the first value
+     * @param count
+     *            Number of values
+     * @return A new JSArray instance with prototype set
+     */
+    public JSArray createJSArray(JSStackValue[] source, int start, int count) {
+        return valueFactory.initializeArray(new JSArray(this, source, start, count));
+    }
+
+    /**
      * Create a new JSArray with specified values and proper prototype chain. Sets the array's prototype to
      * Array.prototype from the global object.
      *
@@ -375,7 +399,7 @@ public final class JSContext implements AutoCloseable {
      * @return A new JSArray instance with prototype set
      */
     public JSArray createJSArray(JSValue... values) {
-        return valueFactory.initializePrototype(new JSArray(this, values), JSArray.NAME);
+        return valueFactory.initializeArray(new JSArray(this, values));
     }
 
     /**
@@ -383,7 +407,7 @@ public final class JSContext implements AutoCloseable {
      * defensive copy in hot built-in paths.
      */
     public JSArray createJSArray(JSValue[] values, boolean takeOwnership) {
-        return valueFactory.initializePrototype(new JSArray(this, values, takeOwnership), JSArray.NAME);
+        return valueFactory.initializeArray(new JSArray(this, values, takeOwnership));
     }
 
     /**
@@ -413,7 +437,7 @@ public final class JSContext implements AutoCloseable {
      *             when {@code length} is not a valid ECMAScript array length
      */
     public JSArray createJSArray(long length, int capacity) {
-        return valueFactory.initializePrototype(new JSArray(this, length, capacity), JSArray.NAME);
+        return valueFactory.initializeArray(new JSArray(this, length, capacity));
     }
 
     /**
@@ -793,6 +817,24 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * Create the array {@code RegExp.prototype.exec} returns.
+     *
+     * @param captures
+     *            The matched text and the captures; the array takes ownership
+     * @param index
+     *            Where the match starts
+     * @param input
+     *            The subject
+     * @param groups
+     *            The named groups, or undefined
+     * @return A new JSArray instance with prototype set
+     */
+    public JSArray createRegExpResult(JSValue[] captures, int index, JSString input, JSValue groups) {
+        JSValue[] properties = {JSNumber.of(captures.length), JSNumber.of(index), input, groups};
+        return valueFactory.initializeArray(new JSArray(this, regExpResultShape, properties, captures));
+    }
+
+    /**
      * Where the code about to be evaluated by {@code eval} is evaluated, for its stack frames.
      *
      * @return {@code eval at caller (location)}, or null when no script frame is calling
@@ -871,28 +913,13 @@ public final class JSContext implements AutoCloseable {
                 .evalOrThrow(evalRunner.eval(code, filename, false, true, false, false, inheritedStrictMode, true));
     }
 
-    /**
-     * Run a direct eval for {@link GlobalEval}.
-     *
-     * @param blockedAnnexBFunctionNames
-     *            the names of the eval code's block-level functions that a binding of the caller's stops from getting a
-     *            {@code var} binding
-     * @param variableObjectFunctionNames
-     *            the names of the eval code's functions whose var bindings a simple catch parameter of the caller's
-     *            hides from it, which it puts in its variable object instead
-     */
-    public JSValue evalDirectInternal(String code, String filename, boolean inheritedStrictMode,
-            Set<String> blockedAnnexBFunctionNames, Set<String> variableObjectFunctionNames) {
-        return evalRunner.eval(code, filename, false, true, false, false, inheritedStrictMode, true,
-                blockedAnnexBFunctionNames, variableObjectFunctionNames);
-    }
-
     public JSValue evalIndirect(String code, String filename) {
         return evalRunner.evalOrThrow(evalRunner.eval(code, filename, false, true, false, false, false, false));
     }
 
-    public JSValue evalIndirectInternal(String code, String filename) {
-        return evalRunner.eval(code, filename, false, true, false, false, false, false);
+    /** The eval pipeline, for the {@code eval} function. */
+    public EvalRunner evalRunner() {
+        return evalRunner;
     }
 
     public JSValue evalWithProgramLexicalsAsLocals(String code, String filename, boolean isModule) {
@@ -937,6 +964,10 @@ public final class JSContext implements AutoCloseable {
         return realmIntrinsics.getAsyncGeneratorPrototype();
     }
 
+    public JSObject getCachedArrayPrototype() {
+        return realmIntrinsics.getCachedArrayPrototype();
+    }
+
     public JSObject getCachedDatePrototype() {
         return realmIntrinsics.getCachedDatePrototype();
     }
@@ -962,6 +993,11 @@ public final class JSContext implements AutoCloseable {
      */
     public List<JSStackFrame> getCallStack() {
         return new ArrayList<>(callStack);
+    }
+
+    /** The code this realm has compiled from strings. */
+    public CompilationCache getCompilationCache() {
+        return compilationCache;
     }
 
     /**
@@ -1620,10 +1656,6 @@ public final class JSContext implements AutoCloseable {
         evalOverlayManager.pop();
     }
 
-    public void popEvalOverlayLookupSuppression() {
-        evalOverlayManager.popLookupSuppression();
-    }
-
     /**
      * Pop the current stack frame.
      */
@@ -1656,10 +1688,6 @@ public final class JSContext implements AutoCloseable {
     public void pushEvalOverlay(Map<String, JSValue> savedGlobals, Set<String> absentKeys,
             JSEvalEnvironment environment) {
         evalOverlayManager.push(savedGlobals, absentKeys, environment);
-    }
-
-    public void pushEvalOverlayLookupSuppression() {
-        evalOverlayManager.pushLookupSuppression();
     }
 
     /**
@@ -1789,8 +1817,8 @@ public final class JSContext implements AutoCloseable {
         }
     }
 
-    public void resumeEvalOverlays(JSGlobalObject.EvalOverlaySnapshot evalOverlaySnapshot) {
-        evalOverlayManager.resume(evalOverlaySnapshot);
+    public void resumeEvalOverlays(EvalOverlayManager.Suspension suspension) {
+        evalOverlayManager.resume(suspension);
     }
 
     public void scheduleClassFieldEvalCall() {
@@ -1925,11 +1953,6 @@ public final class JSContext implements AutoCloseable {
         this.nativeConstructorNewTarget = newTarget;
     }
 
-    /** The environment of the direct eval about to run, for the eval runner to hand to the compiled eval code. */
-    public void setPendingDirectEvalEnvironment(JSEvalEnvironment environment) {
-        pendingDirectEvalEnvironment = environment;
-    }
-
     /**
      * Set the pending exception.
      */
@@ -1965,7 +1988,7 @@ public final class JSContext implements AutoCloseable {
         this.waitable = waitable;
     }
 
-    public JSGlobalObject.EvalOverlaySnapshot suspendEvalOverlays() {
+    public EvalOverlayManager.Suspension suspendEvalOverlays() {
         return evalOverlayManager.suspend();
     }
 
@@ -1974,12 +1997,6 @@ public final class JSContext implements AutoCloseable {
         JSValue exception = getPendingException();
         clearAllPendingExceptions();
         return exception;
-    }
-
-    public JSEvalEnvironment takePendingDirectEvalEnvironment() {
-        JSEvalEnvironment environment = pendingDirectEvalEnvironment;
-        pendingDirectEvalEnvironment = null;
-        return environment;
     }
 
     /** Read and clear this context's pending exception. */

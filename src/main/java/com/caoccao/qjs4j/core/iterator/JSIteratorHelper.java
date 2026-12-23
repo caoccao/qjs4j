@@ -306,8 +306,8 @@ public final class JSIteratorHelper {
      * </ul>
      */
     public static final class IteratorRecord {
-        /** The array values iterator when a step can deliver the element directly. */
-        private final JSIterator intrinsicArrayIterator;
+        /** The iterator of a built-in collection when a step can deliver the value directly. */
+        private final JSIterator intrinsicCollectionIterator;
         /** The generator when a step may resume it directly, otherwise null. */
         private final JSGenerator intrinsicGenerator;
         /** Other intrinsic iterators use their ordinary Java step. */
@@ -321,9 +321,9 @@ public final class JSIteratorHelper {
             this.nextMethod = nextMethod;
             JSIterator intrinsic = iterator instanceof JSIterator engineIterator
                     && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator) ? engineIterator : null;
-            // Choose once so a Set or String spread need not check for array values on every step.
-            intrinsicArrayIterator = intrinsic != null && intrinsic.isArrayValuesIterator() ? intrinsic : null;
-            intrinsicIterator = intrinsicArrayIterator == null ? intrinsic : null;
+            // Choose once so a String spread need not check for a collection on every step.
+            intrinsicCollectionIterator = intrinsic != null && intrinsic.isCollectionIterator() ? intrinsic : null;
+            intrinsicIterator = intrinsicCollectionIterator == null ? intrinsic : null;
             intrinsicGenerator = iterator instanceof JSGenerator generator && generator.getContext() == context
                     && context.isGeneratorNextIntrinsic(nextMethod) ? generator : null;
         }
@@ -351,8 +351,8 @@ public final class JSIteratorHelper {
                     return true;
                 }
                 JSStackValue step;
-                if (intrinsicArrayIterator != null) {
-                    step = intrinsicArrayIterator.stepValue();
+                if (intrinsicCollectionIterator != null) {
+                    step = intrinsicCollectionIterator.stepValue();
                 } else if (intrinsicGenerator != null) {
                     step = intrinsicGenerator.step();
                 } else {

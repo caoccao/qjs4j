@@ -24,7 +24,7 @@ import java.util.List;
 public abstract sealed class ASTNode
         permits Pattern, Statement, ModuleItem, Program, RestParameter, VariableDeclarator, TryStatement.CatchClause,
         SwitchStatement.SwitchCase, ClassElement, ObjectProperty, ImportSpecifier, ExportSpecifier {
-    private byte cachedQueries;
+    private short cachedQueries;
     private final SourceLocation location;
 
     protected ASTNode(SourceLocation location) {
@@ -33,6 +33,15 @@ public abstract sealed class ASTNode
 
     public final boolean containsAwait() {
         return SyntaxQuery.AWAIT.in(this);
+    }
+
+    /**
+     * Whether this code contains a call of a function, of a constructor or of a template tag. Calls inside a nested
+     * function do not count, but those in a class body do. Calls the language makes itself, such as a getter's, cannot
+     * be seen here.
+     */
+    public final boolean containsCall() {
+        return SyntaxQuery.CALL.in(this);
     }
 
     /**
@@ -63,6 +72,8 @@ public abstract sealed class ASTNode
     enum SyntaxQuery {
         /** An await expression, a for-await-of loop or an await using declaration. */
         AWAIT(1),
+        /** A call, a constructor invocation or a tagged template. */
+        CALL(256),
         /**
          * Code that can capture a binding: a function, an arrow function, a class, or a direct eval, which can create
          * any of them.
@@ -74,7 +85,7 @@ public abstract sealed class ASTNode
         YIELD(4);
 
         private final int found;
-        // Each query has a known bit and a result bit. A single byte holds all three cached answers.
+        // Each query has a known bit and a result bit. A single short holds all the cached answers.
         private final int known;
 
         SyntaxQuery(int known) {
@@ -83,7 +94,7 @@ public abstract sealed class ASTNode
         }
 
         void cache(ASTNode node, boolean result) {
-            node.cachedQueries = (byte) ((node.cachedQueries & ~found) | known | (result ? found : 0));
+            node.cachedQueries = (short) ((node.cachedQueries & ~found) | known | (result ? found : 0));
         }
 
         Boolean cachedResult(ASTNode node) {

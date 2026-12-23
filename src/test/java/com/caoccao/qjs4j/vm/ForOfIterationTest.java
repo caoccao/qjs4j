@@ -254,6 +254,73 @@ public class ForOfIterationTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCollectionIteratorsShareOneCursor() {
+        assertStringWithJavet("""
+                (() => {
+                  // A loop, a spread and calls to next() continue where the last one stopped.
+                  const map = new Map([[1, 'a'], ['k', 2], [{}, null], [4, 4], [5, 5]]);
+                  const set = new Set([1, 'b', null, 4]);
+                  const make = [() => map[Symbol.iterator](), () => map.entries(), () => map.keys(), () => map.values(),
+                                () => set[Symbol.iterator](), () => set.entries(), () => set.keys()];
+                  return JSON.stringify(make.map((create) => {
+                    const iterator = create();
+                    const first = iterator.next();
+                    let second;
+                    for (second of { [Symbol.iterator]: () => ({ next: () => iterator.next() }) }) break;
+                    const [third] = iterator;
+                    return [first, second, third, [...iterator], iterator.next(), iterator.next()];
+                  }));
+                })()""",
+                """
+                        (() => {
+                          // An iterator that has finished stays finished when the collection grows. One that has not sees changes.
+                          const map = new Map([[1, 'a'], [2, 'b'], [3, 'c']]);
+                          const set = new Set([1, 2, 3]);
+                          const done = [map.entries(), map.values(), set.values(), set.entries()];
+                          for (const iterator of done) for (const value of iterator);
+                          const log = [];
+                          for (const [key, value] of map) {
+                            log.push(key, value);
+                            if (key === 1) { map.delete(2); map.set(4, 'd'); }
+                            if (key === 4) map.set(1, 'changed');
+                          }
+                          for (const value of set) {
+                            log.push(value);
+                            if (value === 1) { set.delete(2); set.delete(1); set.add(1); set.add(5); }
+                            if (log.length > 40) break;
+                          }
+                          const cleared = [];
+                          for (const key of map.keys()) { cleared.push(key); map.clear(); }
+                          map.set(9, 'late');
+                          return JSON.stringify([log, cleared, done.map((iterator) => [...iterator]), done.map((i) => i.next())]);
+                        })()""",
+                """
+                        (() => {
+                          // Each step gives a new pair, which the collection does not share.
+                          const map = new Map([['x', 1], ['y', 2]]);
+                          const set = new Set(['s', 7]);
+                          const pairs = [...map, ...map.entries(), ...set.entries()];
+                          for (const pair of pairs) { pair[1] = 'changed'; pair.push('more'); pair.length = 4; }
+                          return JSON.stringify([pairs, new Set(pairs).size, [...map], [...set.entries()]]);
+                        })()""", """
+                        (() => {
+                          // A replaced next method decides what every consumer sees.
+                          const prototype = Object.getPrototypeOf(new Map().entries());
+                          const original = prototype.next;
+                          let calls = 0;
+                          prototype.next = function () { calls++; return original.call(this); };
+                          try {
+                            const map = new Map([[1, 2], [3, 4]]);
+                            const seen = [...map];
+                            for (const [key] of map) seen.push(key);
+                            return JSON.stringify([seen, calls, new Map(map).size, calls]);
+                          } finally {
+                            prototype.next = original;
+                          }
+                        })()""");
+    }
+
+    @Test
     public void testDoneIsPerIteratorRecord() {
         assertStringWithJavet(
                 """

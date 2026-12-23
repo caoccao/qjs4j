@@ -236,6 +236,18 @@ public final class JSBytecodeFunction extends JSFunction {
         return functionRealm.getVirtualMachine().execute(this, thisArg, args, argCount, getCallNewTarget());
     }
 
+    /**
+     * A function for another evaluation of the program this one was compiled for. It shares the code and its execution
+     * caches and nothing else, so what an evaluation sets on its function stays there.
+     *
+     * @return the function
+     */
+    public JSBytecodeFunction copyProgram() {
+        JSBytecodeFunction target = copyWithTemplate(template, JSValue.NO_ARGS);
+        target.program = true;
+        return target;
+    }
+
     public JSBytecodeFunction copyTemplateWithRemappedPrivateSymbols(IdentityHashMap<JSSymbol, JSSymbol> symbolRemap) {
         if (symbolRemap == null || symbolRemap.isEmpty()) {
             return this;

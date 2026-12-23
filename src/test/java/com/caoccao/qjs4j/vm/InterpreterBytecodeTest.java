@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.JSBigInt;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSNativeFunction;
+import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
@@ -34,6 +35,27 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * The interpreter on instruction sequences the compiler does not emit but the instruction set allows.
  */
 public class InterpreterBytecodeTest extends OpcodeTest {
+    @Test
+    public void testArrayCreationReleasesItsOperandSlots() {
+        // Operands above the array would stay reachable for as long as nothing reused their slots.
+        for (int count : new int[]{0, 1, 3}) {
+            BytecodeEmitter emitter = new BytecodeEmitter();
+            for (int i = 0; i < count; i++) {
+                emitter.emitOpcode(Opcode.OBJECT);
+            }
+            emitter.emitIntOperand(Opcode.ARRAY_FROM, count);
+            emitter.emitOpcode(Opcode.RETURN);
+            JSValue result = execute(emitter, 0);
+            assertThat(result).isInstanceOfSatisfying(JSArray.class, array -> {
+                assertThat(array.getLength()).isEqualTo(count);
+                for (int i = 0; i < count; i++) {
+                    assertThat(array.get(i)).isInstanceOf(JSObject.class);
+                }
+            });
+            assertThat(context.getVirtualMachine().valueStack.stack).containsOnlyNulls();
+        }
+    }
+
     @Test
     public void testBackwardConditionalBranches() {
         // Loops of 100,000 turns, more jumps back than one interrupt check covers, which finish.
