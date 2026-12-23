@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.vm.InstancePlan;
+
 /** The ECMAScript Call operation, including callable proxies. */
 public final class JSCall {
     private JSCall() {
@@ -68,18 +70,19 @@ public final class JSCall {
             JSValue constructThis, JSValue[] args, JSValue newTarget) {
         JSValue savedNewTarget = context.getConstructorNewTarget();
         JSValue savedConstructorContextNewTarget = null;
-        JSValue savedNativeConstructorContextNewTarget = null;
-        context.setConstructorNewTarget(newTarget);
+        JSValue savedNativeNewTarget = constructorContext.getNativeConstructorNewTarget();
+        // Script reads new.target from its frame. A native function it calls is not being constructed.
+        JSValue nativeNewTarget = function instanceof JSNativeFunction ? newTarget : null;
+        context.setConstructorNewTarget(nativeNewTarget);
         if (constructorContext != context) {
             savedConstructorContextNewTarget = constructorContext.getConstructorNewTarget();
-            constructorContext.setConstructorNewTarget(newTarget);
+            constructorContext.setConstructorNewTarget(nativeNewTarget);
         }
+        constructorContext.setNativeConstructorNewTarget(nativeNewTarget);
         JSValue result;
         try {
             if (function instanceof JSNativeFunction nativeFunc) {
-                savedNativeConstructorContextNewTarget = constructorContext.getNativeConstructorNewTarget();
-                constructorContext.setNativeConstructorNewTarget(newTarget);
-                result = nativeFunc.call(context, constructThis, args);
+                result = nativeFunc.construct(context, constructThis, args);
             } else if (function instanceof JSBytecodeFunction bytecodeFunction) {
                 result = constructorContext.getVirtualMachine().execute(bytecodeFunction, constructThis, args,
                         newTarget);
@@ -92,9 +95,7 @@ public final class JSCall {
             }
         } finally {
             context.setConstructorNewTarget(savedNewTarget);
-            if (function instanceof JSNativeFunction) {
-                constructorContext.setNativeConstructorNewTarget(savedNativeConstructorContextNewTarget);
-            }
+            constructorContext.setNativeConstructorNewTarget(savedNativeNewTarget);
             if (constructorContext != context) {
                 constructorContext.setConstructorNewTarget(savedConstructorContextNewTarget);
             }
@@ -102,28 +103,50 @@ public final class JSCall {
         return result;
     }
 
+    /**
+     * What [[Construct]] of a derived constructor returns once its body has completed without an error.
+     *
+     * @param context
+     *            the realm that runs the caller
+     * @param result
+     *            what the body returned
+     * @param instance
+     *            the constructor's {@code this}, which is no object before {@code super()} has returned
+     * @return the new object, or the error of the exception thrown
+     */
+    public static JSValue completeDerivedConstruct(JSContext context, JSValue result, JSValue instance) {
+        if (result instanceof JSObject) {
+            return result;
+        }
+        if (!(result instanceof JSUndefined)) {
+            return context.throwTypeError("Derived constructors may only return object or undefined");
+        }
+        if (instance instanceof JSObject) {
+            return instance;
+        }
+        return context.throwReferenceError(
+                "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
+    }
+
     public static JSValue constructOrdinary(JSContext context, JSFunction function, JSValue[] args, JSValue newTarget) {
         JSContext constructorContext = function.getRealmContext() != null ? function.getRealmContext() : context;
-        // A derived constructor enters with uninitialized this. Only the base constructor reached by super()
-        // reads new.target.prototype, which can run a proxy trap or throw.
-        if (function instanceof JSBytecodeFunction bytecode && bytecode.isDerivedConstructor()) {
-            JSValue result = callConstructor(context, constructorContext, function, JSUndefined.INSTANCE, args,
-                    newTarget);
-            if (context.hasPendingException()) {
-                return context.getPendingException();
+        if (function instanceof JSBytecodeFunction bytecode) {
+            JSObject instance = InstancePlan.tryConstruct(context.getVirtualMachine(), bytecode, newTarget, args, 0,
+                    args.length);
+            if (instance != null) {
+                return instance;
             }
-            if (result instanceof JSObject) {
-                return result;
+            // A derived constructor enters with uninitialized this. Only the base constructor reached by super()
+            // reads new.target.prototype, which can run a proxy trap or throw.
+            if (bytecode.isDerivedConstructor()) {
+                JSValue result = callConstructor(context, constructorContext, function, JSUndefined.INSTANCE, args,
+                        newTarget);
+                if (context.hasPendingException()) {
+                    return context.getPendingException();
+                }
+                return completeDerivedConstruct(context, result,
+                        constructorContext.getVirtualMachine().getLastConstructorThisArg());
             }
-            if (!(result instanceof JSUndefined)) {
-                return context.throwTypeError("Derived constructors may only return object or undefined");
-            }
-            JSValue finalThis = constructorContext.getVirtualMachine().getLastConstructorThisArg();
-            if (finalThis instanceof JSObject) {
-                return finalThis;
-            }
-            return context.throwReferenceError(
-                    "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
         }
 
         JSObject prototypeSource = newTarget instanceof JSObject targetObject ? targetObject : function;

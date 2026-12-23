@@ -136,7 +136,7 @@ final class ClassOpcodes {
             JSString computedName = frame.virtualMachine.getComputedNameString(propertyKeyValue);
             boolean isPrivateSymbolKey = key != null && key.isSymbol() && key.asSymbol().isPrivateName();
             boolean isProxyPrivateTarget = isPrivateSymbolKey && object instanceof JSProxy;
-            if (methodValue instanceof JSFunction methodFunction) {
+            if (methodFlags != BytecodeOperands.DEFINE_VALUE && methodValue instanceof JSFunction methodFunction) {
                 JSObject homeObject = object;
                 if (isPrivateSymbolKey && !(object instanceof JSFunction)) {
                     JSObject prototypeObject = object.getPrototype();
@@ -253,7 +253,7 @@ final class ClassOpcodes {
                 }
             }
         }
-        if (hasInitializedThis(activeFrame, currentFunction)) {
+        if (activeFrame.hasBoundDerivedThis()) {
             activeFrame.raiseReferenceError("Super constructor may only be called once");
             operandStack.push(JSUndefined.INSTANCE);
             activeFrame.finishStackOpcode(op);
@@ -265,22 +265,18 @@ final class ClassOpcodes {
                 activeFrame.failStackTypeError(op, "super() returned non-object");
                 return;
             }
-            initializeDerivedThis(activeFrame, jsObject);
-            // For arrow functions and eval inside derived constructors, update the captured this
-            // and propagate the initialized this back to the enclosing constructor frame.
+            activeFrame.initializeDerivedThis(jsObject);
+            // In an arrow function or eval code, this belongs to the constructor around it.
             if (currentFunction instanceof JSBytecodeFunction currentBf
                     && (currentBf.isArrow() || currentBf.isEvalSuperCallAllowed())) {
                 if (currentBf.isArrow()) {
                     currentBf.setCapturedThisArg(jsObject);
                 }
-                StackFrame callerFrame = activeFrame.getCaller();
-                while (callerFrame != null) {
-                    JSFunction callerFunc = callerFrame.getFunction();
-                    if (callerFunc instanceof JSBytecodeFunction callerBf && callerBf.isDerivedConstructor()) {
-                        initializeDerivedThis(callerFrame, jsObject);
+                for (StackFrame caller = activeFrame.getCaller(); caller != null; caller = caller.getCaller()) {
+                    if (caller.isDerivedConstructorOf(activeFrame)) {
+                        caller.initializeDerivedThis(jsObject);
                         break;
                     }
-                    callerFrame = callerFrame.getCaller();
                 }
             }
             operandStack.push(jsObject);
@@ -289,7 +285,8 @@ final class ClassOpcodes {
             // constructor(...args) { super(...args); }
             JSObject superConstructorObject = currentFunction.getPrototype();
             if (!JSTypeChecking.isConstructor(superConstructorObject)) {
-                activeFrame.failStackTypeError(op, "parent class must be constructor");
+                activeFrame.failStackTypeError(op,
+                        CallOpcodes.notSuperConstructor(activeFrame, superConstructorObject));
                 return;
             }
 
@@ -310,7 +307,7 @@ final class ClassOpcodes {
                 activeFrame.raiseTypeError("super() returned non-object");
                 operandStack.push(JSUndefined.INSTANCE);
             } else {
-                initializeDerivedThis(activeFrame, superObject);
+                activeFrame.initializeDerivedThis(superObject);
                 operandStack.push(superObject);
             }
         }
@@ -357,26 +354,6 @@ final class ClassOpcodes {
             }
         }
         frame.finishOpcode(op, sp);
-    }
-
-    private static boolean hasInitializedThis(StackFrame frame, JSFunction function) {
-        if (frame.getThisArg() instanceof JSObject) {
-            return true;
-        }
-        if (!(function instanceof JSBytecodeFunction arrow) || !arrow.isArrow()) {
-            return false;
-        }
-        VarRef sharedThis = frame.getDerivedThisRef();
-        return arrow.getCapturedThisArg() instanceof JSObject
-                || sharedThis != null && sharedThis.get() instanceof JSObject;
-    }
-
-    private static void initializeDerivedThis(StackFrame frame, JSObject value) {
-        frame.setThisArg(value);
-        VarRef reference = frame.getDerivedThisRef();
-        if (reference != null) {
-            reference.set(value);
-        }
     }
 
     private static boolean setHeritage(StackFrame frame, JSFunction constructor, JSObject prototype, JSValue parent) {

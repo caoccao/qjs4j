@@ -184,6 +184,23 @@ public final class CallStack {
     }
 
     /**
+     * Make room for more values, unless that would exceed the ceiling.
+     *
+     * @param slots
+     *            the number of free slots needed
+     * @return whether the slots are free. The array may have been replaced.
+     */
+    boolean reserve(int slots) {
+        if (stack.length - stackTop < slots) {
+            if (maxStackSize - stackTop < slots) {
+                return false;
+            }
+            ensureCapacity(stackTop + slots);
+        }
+        return true;
+    }
+
+    /**
      * Set a value at a stack position (QuickJS: sp[-1-offset] = value). offset=0 means sp[-1], offset=1 means sp[-2],
      * etc.
      */

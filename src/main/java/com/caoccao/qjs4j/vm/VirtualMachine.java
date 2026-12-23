@@ -83,7 +83,8 @@ public final class VirtualMachine {
     JSValue generatorReturnValue; // The value of the return completion GENERATOR_RETURN_SIGNAL stands for
     final Interpreter interpreter;
     int interruptCounter;
-    JSValue lastConstructorThisArg; // Saved from frame before return for derived constructor check
+    /** The {@code this} of the last activation to return, null for a derived constructor without one. */
+    JSValue lastConstructorThisArg;
     /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
     StackFrame nativeCallFrame;
     JSValue pendingException;
@@ -722,9 +723,9 @@ public final class VirtualMachine {
                     if (currentFrame != null && currentFrame == nativeCallFrame) {
                         frame.markEnteredThroughNative();
                     }
-                    // For derived constructors, set up this TDZ tracking via shared VarRef
                     if (function.isDerivedConstructor()) {
-                        frame.setDerivedThisRef(new VarRef(UNINITIALIZED_MARKER));
+                        // Nothing to read before super() has returned.
+                        frame.thisArg = null;
                     } else if (function.isArrow() && function.getCapturedDerivedThisRef() != null) {
                         frame.setDerivedThisRef(function.getCapturedDerivedThisRef());
                     } else if (function.isEvalSuperCallAllowed() && function.getCapturedDerivedThisRef() != null) {
@@ -828,7 +829,8 @@ public final class VirtualMachine {
         activeGeneratorState = state;
         awaitSuspensionEnabled = true;
         try {
-            return execute(state.getFunction(), state.getThisArg(), state.getArgs());
+            JSBytecodeFunction function = state.getFunction();
+            return execute(function, state.getThisArg(), state.getArgs(), function.getCallNewTarget());
         } finally {
             activeGeneratorState = previousActiveGeneratorState;
             awaitSuspensionEnabled = previousAwaitSuspensionEnabled;
@@ -886,6 +888,11 @@ public final class VirtualMachine {
         if (function.isAsync()) {
             awaitSuspensionEnabled = true;
         }
+        // A native constructor can iterate the generator. What the body calls is not being constructed.
+        JSValue constructing = context.getConstructorNewTarget();
+        JSValue nativeConstructing = context.getNativeConstructorNewTarget();
+        context.setConstructorNewTarget(null);
+        context.setNativeConstructorNewTarget(null);
         JSValue result;
         YieldResult currentYieldResult;
         try {
@@ -896,6 +903,8 @@ public final class VirtualMachine {
             // completion entered resumes still carrying that completion.
             state.setReturnCompletionValue(generatorReturnValue);
         } finally {
+            context.setConstructorNewTarget(constructing);
+            context.setNativeConstructorNewTarget(nativeConstructing);
             awaitSuspensionEnabled = previousAwaitSuspensionEnabled;
             activeGeneratorState = previousActiveGeneratorState;
             generatorReturnValue = previousGeneratorReturnValue;

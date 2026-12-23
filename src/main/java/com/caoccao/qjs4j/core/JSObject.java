@@ -26,6 +26,7 @@ import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.property.ObjectLayout;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.vm.InstancePlan;
 
 import java.util.*;
 
@@ -78,6 +79,11 @@ public non-sealed class JSObject extends JSValue {
         @Override
         protected void add(JSObject object, JSShape shape, JSValue value) {
             object.addOwnDataProperty(shape, value);
+        }
+
+        @Override
+        protected JSObject create(JSContext context, JSObject prototype, JSShape shape, JSValue[] values) {
+            return new JSObject(context, prototype, shape, values);
         }
 
         @Override
@@ -160,6 +166,13 @@ public non-sealed class JSObject extends JSValue {
     public JSObject(JSContext context, JSObject prototype) {
         this(context);
         this.prototype = prototype;
+    }
+
+    private JSObject(JSContext context, JSObject prototype, JSShape shape, JSValue[] propertyValues) {
+        this.context = context;
+        this.prototype = prototype;
+        this.shape = shape;
+        this.propertyValues = propertyValues;
     }
 
     /**
@@ -912,6 +925,16 @@ public non-sealed class JSObject extends JSValue {
      */
     public JSContext getContext() {
         return context;
+    }
+
+    /**
+     * How to create the instances of a constructor.
+     *
+     * @return the plan of a function that has been {@code new.target}, or null
+     */
+    public final InstancePlan getInstancePlan() {
+        RareSlots slots = rareSlots;
+        return slots != null ? slots.instancePlan : null;
     }
 
     /**
@@ -1808,6 +1831,10 @@ public non-sealed class JSObject extends JSValue {
         objectFlags |= IMMUTABLE_PROTOTYPE;
     }
 
+    public final void setInstancePlan(InstancePlan instancePlan) {
+        rareSlots().instancePlan = instancePlan;
+    }
+
     /**
      * SetIntegrityLevel(O, level) ES2024 7.3.16.
      *
@@ -2329,13 +2356,14 @@ public non-sealed class JSObject extends JSValue {
 
     /**
      * The slots only a few objects use, held out of line so that every other object is a reference smaller for each:
-     * the stack trace captured on an error object, the [[PrimitiveValue]] of a wrapper object, and the
-     * {@code WeakMap}/{@code WeakSet} entries naming the object as their key.
+     * the stack trace captured on an error object, the [[PrimitiveValue]] of a wrapper object, the plan for the
+     * instances of a constructor, and the {@code WeakMap}/{@code WeakSet} entries naming the object as their key.
      *
      * @see JSWeakEntryTable
      */
     private static final class RareSlots {
         private JSStackTrace capturedStackTrace;
+        private InstancePlan instancePlan;
         private JSValue primitiveValue;
         private JSWeakEntryTable weakEntryTable;
     }

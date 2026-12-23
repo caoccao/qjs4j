@@ -469,7 +469,7 @@ public final class JSErrorReporter {
             return function.getEvalOrigin() != null ? "eval" : null;
         }
         String functionName = getFunctionDisplayName(function);
-        if (!(frame.getNewTarget() instanceof JSUndefined)) {
+        if (!function.isArrow() && !(frame.getNewTarget() instanceof JSUndefined)) {
             return "new " + (functionName.isEmpty() ? "<anonymous>" : functionName);
         }
         if (function.getTemplate().isStaticInitializer()) {

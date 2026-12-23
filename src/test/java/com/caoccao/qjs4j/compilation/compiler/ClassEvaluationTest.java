@@ -155,4 +155,63 @@ class ClassEvaluationTest extends BaseJavetTest {
                 [list instanceof Derived, Array.isArray(list), list.length, ...list].join()
                 """);
     }
+
+    @Test
+    public void testFieldNames() {
+        assertStringWithJavet(
+                """
+                        class A {
+                          f = function () {}; g = () => 1; h = class {}; i = class Named {}; 'j k' = function () {}; 5 = () => 2;
+                          ['c' + 1] = () => 3; static s = () => 4; static name = 'own'; static length = 9;
+                        }
+                        const a = new A();
+                        [a.f, a.g, a.h, a.i, a['j k'], a[5], a.c1, A.s].map((f) => f.name).join() + A.name + A.length
+                        """,
+                """
+                        class A { '7' = 'seven'; b = 1; '0' = 'zero'; 'a-b' = 2; __proto__ = 3; get = 4; static = 5; b = 6; }
+                        const log = [];
+                        for (let i = 0; i < 4; i++) {
+                          const a = new A();
+                          log.push(JSON.stringify(a), a[7], Object.getOwnPropertyNames(a), Object.getPrototypeOf(a) === A.prototype);
+                        }
+                        log.join()
+                        """);
+    }
+
+    @Test
+    public void testFieldValuesStayAsTheyAre() {
+        // Only a function written in the class takes the name of the field. A field is not a method either.
+        assertStringWithJavet(
+                """
+                        const nameless = (() => function () {})();
+                        const o = { __proto__: { get v() { return 'parent'; } }, m() { return super.v; } };
+                        class A {
+                          f = nameless; g = parseInt; ['h'] = Math.max; 5 = Math.min; m = o.m; ['m2'] = o.m; v = 'instance';
+                          static s = parseFloat; static ['t'] = isNaN; static 6 = o.m;
+                        }
+                        new A();
+                        const literal = { ['a']: nameless, 'b': isFinite, 7: Math.abs, c: Math.ceil, ['d']: o.m, v: 'literal' };
+                        [JSON.stringify(nameless.name), parseInt.name, Math.max.name, Math.min.name, parseFloat.name, isNaN.name,
+                          isFinite.name, Math.abs.name, Math.ceil.name, o.m(), literal.d(), new A().m2()].join()
+                        """,
+                """
+                        const log = [];
+                        class Open { constructor() { return new Proxy({}, {
+                          defineProperty(target, key, descriptor) {
+                            log.push('trap ' + key + JSON.stringify(descriptor));
+                            return Reflect.defineProperty(target, key, descriptor);
+                          },
+                        }); } }
+                        class Traps extends Open { x = 1; y; }
+                        class Setter { set x(v) { log.push('setter'); } }
+                        class Defines extends Setter { x = 1; z = this.x; }
+                        class Late extends Setter { constructor() { super(); return Object.freeze(this); } }
+                        class Refused extends Late { x = 1; }
+                        for (let i = 0; i < 3; i++) {
+                          log.push(JSON.stringify(new Traps()), JSON.stringify(new Defines()));
+                          try { new Refused(); } catch (e) { log.push(e.name); }
+                        }
+                        log.join()
+                        """);
+    }
 }

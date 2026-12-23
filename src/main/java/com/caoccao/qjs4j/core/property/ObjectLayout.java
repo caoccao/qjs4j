@@ -52,6 +52,9 @@ public abstract class ObjectLayout {
 
     protected abstract void add(JSObject object, JSShape shape, JSValue value);
 
+    /** An object with a finished shape. It takes over the values, one for each property. */
+    protected abstract JSObject create(JSContext context, JSObject prototype, JSShape shape, JSValue[] values);
+
     protected abstract boolean extensible(JSObject object);
 
     protected abstract boolean frozen(JSObject object);

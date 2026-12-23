@@ -615,7 +615,7 @@ public final class OpcodeHandler {
 
     static void handleReturn(Opcode op, StackFrame frame) {
         JSValue returnValue = frame.pop();
-        frame.virtualMachine.lastConstructorThisArg = frame.getThisArg();
+        frame.virtualMachine.lastConstructorThisArg = frame.thisArg;
         frame.virtualMachine.finalizeExecuteReturn(frame);
         frame.returnValue = returnValue;
         frame.opcodeRequestedReturn = true;
@@ -634,7 +634,7 @@ public final class OpcodeHandler {
         if (frame.sp < stack.length) {
             stack[frame.sp] = null;
         }
-        frame.virtualMachine.lastConstructorThisArg = frame.getThisArg();
+        frame.virtualMachine.lastConstructorThisArg = frame.thisArg;
         frame.virtualMachine.finalizeExecuteReturn(frame);
         frame.returnValue = JSUndefined.INSTANCE;
         frame.opcodeRequestedReturn = true;
@@ -644,8 +644,16 @@ public final class OpcodeHandler {
         int pc = frame.pc;
         int objectType = frame.operandU8();
         JSValue specialObject = frame.virtualMachine.createSpecialObject(objectType, frame);
+        int next = pc + op.getSize();
+        // A super call asks for the running constructor only to get its parent.
+        if (objectType == BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC && next < frame.instructions.length
+                && frame.instructions[next] == Opcode.GET_SUPER.getCode()
+                && specialObject instanceof JSFunction function && function.getPrototype() != null) {
+            specialObject = function.getPrototype();
+            next++;
+        }
         frame.push(specialObject);
-        frame.pc = pc + op.getSize();
+        frame.pc = next;
     }
 
     static void handleThrow(Opcode op, StackFrame frame) {
@@ -815,8 +823,7 @@ public final class OpcodeHandler {
             }
             closureFunction.setCapturedThisArg(activeFrame.getThisArg());
             // Capture new.target and active function lexically from enclosing function
-            JSFunction enclosingFunc = activeFrame.getFunction();
-            if (enclosingFunc instanceof JSBytecodeFunction enclosingBf
+            if (enclosingFunction instanceof JSBytecodeFunction enclosingBf
                     && (enclosingBf.isArrow() || enclosingBf.isEvalSuperCallAllowed())) {
                 // Nested arrow or arrow inside eval: propagate captured values from parent
                 closureFunction.setCapturedNewTarget(enclosingBf.getCapturedNewTarget());
@@ -828,10 +835,10 @@ public final class OpcodeHandler {
             } else {
                 // Direct arrow inside a regular function: capture from current frame, which always has a function
                 closureFunction.setCapturedNewTarget(activeFrame.getNewTarget());
-                closureFunction.setCapturedActiveFunction(enclosingFunc);
+                closureFunction.setCapturedActiveFunction(enclosingFunction);
                 // Capture home object for super property access
-                if (enclosingFunc.getHomeObject() != null) {
-                    closureFunction.setHomeObject(enclosingFunc.getHomeObject());
+                if (enclosingFunction.getHomeObject() != null) {
+                    closureFunction.setHomeObject(enclosingFunction.getHomeObject());
                 }
             }
         }

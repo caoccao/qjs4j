@@ -162,6 +162,52 @@ final class CallOpcodes {
         return result;
     }
 
+    /**
+     * Stack: ... slot ... args -> .... [[Construct]] of a function of this realm, whose arguments are the top operands.
+     * A failure leaves the exception pending in the VM.
+     */
+    private static JSValue construct(VirtualMachine vm, JSBytecodeFunction function, JSValue newTarget, int count,
+            int slot) {
+        CallStack stack = vm.valueStack;
+        JSObject instance = InstancePlan.tryConstruct(vm, function, newTarget, stack.stack, stack.stackTop - count,
+                count);
+        if (instance != null) {
+            stack.setStackTop(slot);
+            return instance;
+        }
+        JSContext context = vm.context;
+        // Script reads new.target from its frame. A native function it calls is not being constructed.
+        JSValue constructing = context.getConstructorNewTarget();
+        context.setConstructorNewTarget(null);
+        try {
+            JSObject receiver = null;
+            if (!function.isDerivedConstructor()) {
+                // Finding the prototype can run script, so the arguments stay on the stack until then.
+                receiver = createReceiver(context, function, newTarget);
+                if (receiver == null) {
+                    stack.setStackTop(slot);
+                    return callResult(vm, JSUndefined.INSTANCE);
+                }
+            }
+            JSValue[] args = bytecodeArguments(vm, stack.stackTop - count, count);
+            stack.stackTop = slot;
+            JSValue result = vm.execute(function, receiver == null ? JSUndefined.INSTANCE : receiver, args, count,
+                    newTarget);
+            if (context.hasPendingException()) {
+                return callResult(vm, result);
+            }
+            if (receiver != null) {
+                return result instanceof JSObject ? result : receiver;
+            }
+            return callResult(vm, JSCall.completeDerivedConstruct(context, result, vm.lastConstructorThisArg));
+        } catch (JSVirtualMachineException e) {
+            vm.captureVMException(e);
+            return JSUndefined.INSTANCE;
+        } finally {
+            context.setConstructorNewTarget(constructing);
+        }
+    }
+
     /** Stack: constructor args -> empty. The caller has popped the count and will bind the result to this. */
     static JSValue constructSuper(StackFrame frame, JSNumber argumentCount) {
         int count = (int) argumentCount.value();
@@ -176,6 +222,9 @@ final class CallOpcodes {
             stack.setStackTop(first - 1);
             frame.raiseTypeError(notSuperConstructor(frame, constructor));
             return JSUndefined.INSTANCE;
+        }
+        if (constructor instanceof JSBytecodeFunction function && function.getRealmContext() == vm.context) {
+            return construct(vm, function, frame.getNewTarget(), count, first - 1);
         }
         JSValue[] args = count == 0 ? JSValue.NO_ARGS : new JSValue[count];
         copyArguments(stack.stack, first, args, count);
@@ -220,6 +269,18 @@ final class CallOpcodes {
         for (int i = 0; i < count; i++) {
             args[i] = (JSValue) stack[start + i];
         }
+    }
+
+    private static JSObject createReceiver(JSContext context, JSBytecodeFunction function, JSValue newTarget) {
+        JSObject prototype = newTarget instanceof JSBytecodeFunction target ? target.getInstancePrototype() : null;
+        if (prototype == null) {
+            prototype = context.getPrototypeFromConstructor((JSObject) newTarget,
+                    context.getIntrinsicDefaultPrototypeName(function));
+            if (context.hasPendingException()) {
+                return null;
+            }
+        }
+        return new JSObject(context, prototype);
     }
 
     /**
@@ -644,14 +705,17 @@ final class CallOpcodes {
         VirtualMachine virtualMachine = frame.virtualMachine;
         JSContext context = virtualMachine.context;
         JSStackValue[] stack = virtualMachine.valueStack.stack;
-        int sp = frame.sp;
+        int sp = frame.sp - argumentCount - 1;
+        JSValue constructor = (JSValue) stack[sp];
+        if (constructor instanceof JSBytecodeFunction function && function.isConstructor()
+                && function.getRealmContext() == context) {
+            frame.finishWithResult(op, sp, construct(virtualMachine, function, function, argumentCount, sp));
+            return;
+        }
 
         // Pop arguments (constructors pass args to native/bytecode functions that rely on args.length)
         JSValue[] args = argumentCount == 0 ? JSValue.NO_ARGS : new JSValue[argumentCount];
-        sp -= argumentCount;
-        copyArguments(stack, sp, args, argumentCount);
-        // Pop constructor
-        JSValue constructor = (JSValue) stack[--sp];
+        copyArguments(stack, sp + 1, args, argumentCount);
         virtualMachine.valueStack.stackTop = sp;
 
         // The constructor runs JavaScript, which can replace the backing array, so the result is published to the
@@ -806,31 +870,26 @@ final class CallOpcodes {
     }
 
     private static JSValue missingNew(VirtualMachine vm, JSNativeFunction function) {
-        JSContext context = function.getRealmContext() != null ? function.getRealmContext() : vm.context;
-        String name = function.getName() != null ? function.getName() : "constructor";
-        String message = JSPromise.NAME.equals(name)
-                ? "Promise constructor cannot be invoked without 'new'"
-                : "Constructor " + name + " requires 'new'";
-        vm.pendingException = context.throwTypeError(message);
-        context.clearPendingException();
+        vm.pendingException = function.throwMissingNew(vm.context);
+        vm.context.clearPendingException();
         return JSUndefined.INSTANCE;
     }
 
     /**
      * V8's TypeError for a {@code super(...)} call whose super constructor is not a constructor:
-     * {@code Super constructor null of A is not a constructor}. The super constructor of a class that extends null is
-     * %Function.prototype%, which V8 names {@code null}.
+     * {@code Super constructor null of A is not a constructor}. V8 names a function without a name {@code null}, such
+     * as %Function.prototype%, the super constructor of a class that extends null.
      */
-    private static String notSuperConstructor(StackFrame frame, JSValue superConstructor) {
-        JSContext context = frame.virtualMachine.context;
-        String superName = superConstructor == context.getIntrinsicPrototypeByName(JSFunction.NAME)
-                ? "null"
+    static String notSuperConstructor(StackFrame frame, JSValue superConstructor) {
+        String superName = superConstructor instanceof JSFunction function
+                ? function.getName()
                 : JSCall.describeValue(superConstructor);
         JSFunction activeFunction = frame.getFunction();
         String className = activeFunction != null && !activeFunction.getName().isEmpty()
                 ? activeFunction.getName()
                 : "anonymous class";
-        return "Super constructor " + superName + " of " + className + " is not a constructor";
+        return "Super constructor " + (superName == null || superName.isEmpty() ? "null" : superName) + " of "
+                + className + " is not a constructor";
     }
 
     private static void tailCall(Opcode op, StackFrame frame, int count, boolean directEval) {
@@ -838,8 +897,10 @@ final class CallOpcodes {
         JSStackValue[] stack = vm.valueStack.stack;
         int firstArgument = frame.sp - count;
         int calleeSlot = firstArgument - (directEval ? 1 : 2);
+        // The result of a derived constructor also depends on its this, so its frame has to stay.
         if (stack[calleeSlot] instanceof JSBytecodeFunction function && !function.isClassConstructor()
-                && !function.isAsync() && !function.isGenerator()) {
+                && !function.isAsync() && !function.isGenerator()
+                && !(frame.getFunction() instanceof JSBytecodeFunction caller && caller.isDerivedConstructor())) {
             JSValue[] args = vm.borrowArgsBuffer(count);
             copyArguments(stack, firstArgument, args, count);
             vm.valueStack.stackTop = calleeSlot;
@@ -863,7 +924,7 @@ final class CallOpcodes {
             }
             frame.returnValue = frame.pop();
         }
-        vm.lastConstructorThisArg = frame.getThisArg();
+        vm.lastConstructorThisArg = frame.thisArg;
         vm.finalizeExecuteReturn(frame);
         frame.opcodeRequestedReturn = true;
     }

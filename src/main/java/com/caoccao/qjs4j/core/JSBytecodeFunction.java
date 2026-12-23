@@ -200,12 +200,31 @@ public final class JSBytecodeFunction extends JSFunction {
         return promise;
     }
 
+    /** What script calls while a native constructor calls it is not being constructed. */
+    private JSValue callInsideNativeConstructor(JSContext functionRealm, JSContext context, JSValue thisArg,
+            JSValue[] args, int argCount) {
+        JSValue newTarget = functionRealm.getConstructorNewTarget();
+        JSValue nativeNewTarget = functionRealm.getNativeConstructorNewTarget();
+        functionRealm.setConstructorNewTarget(null);
+        functionRealm.setNativeConstructorNewTarget(null);
+        try {
+            return callInternal(context, thisArg, args, argCount);
+        } finally {
+            functionRealm.setConstructorNewTarget(newTarget);
+            functionRealm.setNativeConstructorNewTarget(nativeNewTarget);
+        }
+    }
+
     private JSValue callInternal(JSContext context, JSValue thisArg, JSValue[] args, int argCount) {
         // Per ES spec, each function has a [[Realm]] internal slot. When called cross-realm,
         // the function should execute in its own realm, not the caller's realm.
-        JSContext functionRealm = getHomeContext() != null
-                ? getHomeContext()
-                : (context != null ? context : getContext());
+        JSContext functionRealm = getHomeContext();
+        if (functionRealm == null) {
+            functionRealm = context != null ? context : getContext();
+        }
+        if (functionRealm.getConstructorNewTarget() != null) {
+            return callInsideNativeConstructor(functionRealm, context, thisArg, args, argCount);
+        }
 
         if (classConstructor) {
             // The TypeError is created in the function's realm, and is pending in the caller's context, where a caller
@@ -458,6 +477,16 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public Set<String> getInheritedParameterScopeFunctionNames() {
         return inheritedParameterScopeFunctionNames;
+    }
+
+    /**
+     * The object that instances of this function inherit from.
+     *
+     * @return the prototype, or null when it takes the general lookup to find it
+     */
+    public JSObject getInstancePrototype() {
+        int offset = shape.getPropertyOffset(JSPropertyKey.PROTOTYPE);
+        return offset >= 0 && propertyValues[offset] instanceof JSObject object ? object : null;
     }
 
     @Override

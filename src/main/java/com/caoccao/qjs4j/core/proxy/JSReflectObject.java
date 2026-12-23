@@ -202,8 +202,10 @@ public final class JSReflectObject {
         // An error constructor reached through super() or Reflect.construct needs new.target: the stack it captures
         // leaves out the frames of the subclass constructors above it, as V8's does.
         boolean isErrorConstructor = constructorType.name().endsWith("ERROR");
+        JSValue savedConstructorNewTarget = context.getConstructorNewTarget();
         JSValue savedNativeConstructorNewTarget = context.getNativeConstructorNewTarget();
         if (isErrorConstructor) {
+            context.setConstructorNewTarget(newTarget);
             context.setNativeConstructorNewTarget(newTarget);
         }
         JSValue result;
@@ -212,6 +214,7 @@ public final class JSReflectObject {
         } catch (JSErrorException e) {
             return context.throwError(e);
         } finally {
+            context.setConstructorNewTarget(savedConstructorNewTarget);
             context.setNativeConstructorNewTarget(savedNativeConstructorNewTarget);
         }
         if (context.hasPendingException()) {
