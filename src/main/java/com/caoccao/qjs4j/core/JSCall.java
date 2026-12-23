@@ -70,7 +70,7 @@ public final class JSCall {
             JSValue constructThis, JSValue[] args, JSValue newTarget) {
         JSValue savedNewTarget = context.getConstructorNewTarget();
         JSValue savedConstructorContextNewTarget = null;
-        JSValue savedNativeConstructorContextNewTarget = null;
+        JSValue savedNativeNewTarget = constructorContext.getNativeConstructorNewTarget();
         // Script reads new.target from its frame. A native function it calls is not being constructed.
         JSValue nativeNewTarget = function instanceof JSNativeFunction ? newTarget : null;
         context.setConstructorNewTarget(nativeNewTarget);
@@ -78,12 +78,11 @@ public final class JSCall {
             savedConstructorContextNewTarget = constructorContext.getConstructorNewTarget();
             constructorContext.setConstructorNewTarget(nativeNewTarget);
         }
+        constructorContext.setNativeConstructorNewTarget(nativeNewTarget);
         JSValue result;
         try {
             if (function instanceof JSNativeFunction nativeFunc) {
-                savedNativeConstructorContextNewTarget = constructorContext.getNativeConstructorNewTarget();
-                constructorContext.setNativeConstructorNewTarget(newTarget);
-                result = nativeFunc.call(context, constructThis, args);
+                result = nativeFunc.construct(context, constructThis, args);
             } else if (function instanceof JSBytecodeFunction bytecodeFunction) {
                 result = constructorContext.getVirtualMachine().execute(bytecodeFunction, constructThis, args,
                         newTarget);
@@ -96,9 +95,7 @@ public final class JSCall {
             }
         } finally {
             context.setConstructorNewTarget(savedNewTarget);
-            if (function instanceof JSNativeFunction) {
-                constructorContext.setNativeConstructorNewTarget(savedNativeConstructorContextNewTarget);
-            }
+            constructorContext.setNativeConstructorNewTarget(savedNativeNewTarget);
             if (constructorContext != context) {
                 constructorContext.setConstructorNewTarget(savedConstructorContextNewTarget);
             }

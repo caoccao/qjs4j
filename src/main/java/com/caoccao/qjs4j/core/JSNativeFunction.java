@@ -60,19 +60,38 @@ public final class JSNativeFunction extends JSFunction {
         }
     }
 
+    /**
+     * The [[Call]] of this function, which constructs nothing even when a native constructor makes it, as one calls its
+     * executor, an iterator's methods or a conversion method: the callback sees no new.target.
+     */
     @Override
     public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
-        if (requiresNew && context.getConstructorNewTarget() == null) {
-            String constructorName = name != null ? name : "constructor";
-            String errorMessage;
-            if (JSPromise.NAME.equals(constructorName)) {
-                errorMessage = "Promise constructor cannot be invoked without 'new'";
-            } else {
-                errorMessage = "Constructor " + constructorName + " requires 'new'";
-            }
-            return context.throwTypeError(errorMessage);
+        if (requiresNew) {
+            return throwMissingNew(context);
         }
-        return callInRealm(context, getRealmContext(), callback, thisArg, args);
+        JSContext realm = getRealmContext();
+        if (realm == context && realm.getConstructorNewTarget() == null) {
+            context.getVirtualMachine().checkExecutionInterrupt();
+            return callback.call(context, thisArg, args);
+        }
+        return callWithoutNewTarget(realm, context, thisArg, args);
+    }
+
+    /** Call from another realm or from a native constructor, whose new.target is set aside for the call. */
+    private JSValue callWithoutNewTarget(JSContext realm, JSContext context, JSValue thisArg, JSValue[] args) {
+        if (realm == null) {
+            return callInRealm(context, null, callback, thisArg, args);
+        }
+        JSValue newTarget = realm.getConstructorNewTarget();
+        JSValue nativeNewTarget = realm.getNativeConstructorNewTarget();
+        realm.setConstructorNewTarget(null);
+        realm.setNativeConstructorNewTarget(null);
+        try {
+            return callInRealm(context, realm, callback, thisArg, args);
+        } finally {
+            realm.setConstructorNewTarget(newTarget);
+            realm.setNativeConstructorNewTarget(nativeNewTarget);
+        }
     }
 
     /** Recheck a bound direct callback after an operation that can run script. */
@@ -84,6 +103,13 @@ public final class JSNativeFunction extends JSFunction {
     /** A decoded loop also guards the receiver and checks for interruption at each native entry. */
     public boolean canCallDirect(JSContext context, JSNativeCallback expected) {
         return callback == expected && canCallDirect(context);
+    }
+
+    /**
+     * Run the callback as this function's [[Construct]]. {@link JSCall#callConstructor} has set the realm's new.target.
+     */
+    JSValue construct(JSContext context, JSValue thisArg, JSValue[] args) {
+        return callInRealm(context, getRealmContext(), callback, thisArg, args);
     }
 
     public CallingConvention getCallingConvention() {
@@ -140,6 +166,27 @@ public final class JSNativeFunction extends JSFunction {
 
     public boolean requiresNew() {
         return requiresNew;
+    }
+
+    /**
+     * Throw the TypeError for a call of a constructor that needs {@code new}. The error belongs to this function's
+     * realm, and is pending in the caller's context, where a caller of another realm looks for it.
+     *
+     * @param context
+     *            the caller's context
+     * @return the error
+     */
+    public JSValue throwMissingNew(JSContext context) {
+        JSContext realm = getRealmContext() != null ? getRealmContext() : context;
+        String constructorName = name != null ? name : "constructor";
+        JSValue error = realm.throwTypeError(JSPromise.NAME.equals(constructorName)
+                ? "Promise constructor cannot be invoked without 'new'"
+                : "Constructor " + constructorName + " requires 'new'");
+        if (realm != context) {
+            realm.clearPendingException();
+            context.setPendingException(error);
+        }
+        return error;
     }
 
     @Override

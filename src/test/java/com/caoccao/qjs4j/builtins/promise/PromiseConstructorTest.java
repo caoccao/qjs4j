@@ -28,6 +28,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class PromiseConstructorTest extends BaseJavetTest {
 
     @Test
+    public void testANativeExecutorIsCalledAndNotConstructed() {
+        assertStringWithJavet(
+                """
+                        (async () => {
+                          const log = [];
+                          for (const f of [WeakRef, Map, Set, WeakMap, WeakSet, Promise, Proxy, ArrayBuffer, DataView, Uint8Array,
+                            FinalizationRegistry, WeakRef.bind(null), new Proxy(WeakRef, {})]) {
+                            try { await new Promise(f); log.push('fulfilled'); } catch (e) { log.push(e.name + ': ' + e.message); }
+                          }
+                          return log.join();
+                        })()
+                        """,
+                """
+                        (async () => {
+                          const log = [];
+                          for (const f of [Object, Array, String, Number, Date, Error]) {
+                            log.push(await Promise.race([new Promise(f), 'pending']));
+                          }
+                          return log.join();
+                        })()
+                        """);
+    }
+
+    @Test
     public void testANonCallableResolverIsNamedAsV8NamesIt() {
         assertErrorWithJavet("new Promise()", "new Promise(0)", "new Promise({})", "new Promise([])",
                 "new Promise(null)", "new Promise('s')", "new Promise(Symbol('q'))", "new Promise(1n)",

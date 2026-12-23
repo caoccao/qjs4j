@@ -870,13 +870,8 @@ final class CallOpcodes {
     }
 
     private static JSValue missingNew(VirtualMachine vm, JSNativeFunction function) {
-        JSContext context = function.getRealmContext() != null ? function.getRealmContext() : vm.context;
-        String name = function.getName() != null ? function.getName() : "constructor";
-        String message = JSPromise.NAME.equals(name)
-                ? "Promise constructor cannot be invoked without 'new'"
-                : "Constructor " + name + " requires 'new'";
-        vm.pendingException = context.throwTypeError(message);
-        context.clearPendingException();
+        vm.pendingException = function.throwMissingNew(vm.context);
+        vm.context.clearPendingException();
         return JSUndefined.INSTANCE;
     }
 
