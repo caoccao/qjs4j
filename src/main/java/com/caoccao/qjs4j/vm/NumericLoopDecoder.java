@@ -36,6 +36,10 @@ final class NumericLoopDecoder {
     static final int HEADER_SIZE = 2 * OpcodeCodes.SIZE_U16 + 1 + OpcodeCodes.SIZE_I32;
     private static final int MAX_BYTES = 192;
     private static final int MAX_LOCALS = 256;
+    /** A sampled loop makes its function keep a table with a slot for each byte of its code. */
+    private static final int MAX_LONG_LOOP_CODE_BYTES = 2048;
+    /** Conditions make a body long without making an iteration long. */
+    private static final int MAX_LOOP_BYTES = 1024;
     /** A local store and a local increment or decrement, just before the jump. */
     private static final int TRAILER_SIZE = OpcodeCodes.SIZE_U16 + OpcodeCodes.SIZE_U8;
     /** PUT_ARRAY_EL, DROP and a local increment or decrement. */
@@ -713,7 +717,8 @@ final class NumericLoopDecoder {
     /** Screen before allocating any site data, in particular on large functions with large loops. */
     static boolean isCandidate(Bytecode code, int header, int jump) {
         int length = jump - header;
-        if (header < 0 || length <= 0 || length > MAX_BYTES || code.getLocalCount() > MAX_LOCALS) {
+        if (header < 0 || length <= 0 || length > MAX_LOOP_BYTES || code.getLocalCount() > MAX_LOCALS
+                || length > MAX_BYTES && code.getLength() > MAX_LONG_LOOP_CODE_BYTES) {
             return false;
         }
         int first = code.readOpcode(header);
