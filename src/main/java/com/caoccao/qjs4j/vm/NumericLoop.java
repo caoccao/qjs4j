@@ -1096,23 +1096,23 @@ abstract sealed class NumericLoop {
      */
     static sealed class General extends NumericLoop {
         private static final Result NOTHING = new Result(0, false);
-        final ValueLoop.Doubts doubts;
+        /** Whether {@link #values} is up to date. The first batch finds out which functions the loop calls. */
+        private boolean decoded;
+        private final ValueLoop.Doubts doubts = new ValueLoop.Doubts();
         final int end;
         final int header;
         /** What the previous batch completed. A loop can end right where a batch does. */
         private int previous;
         GeneralValueLoop values;
 
-        private General(int header, int end, ValueLoop.Doubts doubts, GeneralValueLoop values, NumericLoop alternate) {
+        private General(int header, int end, NumericLoop alternate) {
             super(0, NOTHING, 0, 0, new int[0], new double[0], new Binary[0], alternate);
             this.header = header;
             this.end = end;
-            this.doubts = doubts;
-            this.values = values;
         }
 
-        GeneralValueLoop decodeValues(StackFrame frame, ValueLoop.Doubts doubts) {
-            return ValueLoopDecoder.decodeGeneral(frame.bytecode, header, end, frame.caches, doubts);
+        GeneralValueLoop decodeValues(StackFrame frame, int sp, ValueLoop.Doubts doubts) {
+            return ValueLoopDecoder.decodeGeneral(frame, header, end, doubts);
         }
 
         /**
@@ -1124,14 +1124,19 @@ abstract sealed class NumericLoop {
             frame.virtualMachine.interruptCounter += Byte.toUnsignedInt(frame.unspentJumps);
             frame.unspentJumps = 0;
             GeneralValueLoop values = this.values;
-            if (doubts.addFrom(frame.caches, values)) {
-                values = decodeValues(frame, doubts);
+            if (!decoded || doubts.addFrom(values)) {
+                values = decodeValues(frame, sp, doubts);
                 this.values = values;
+                decoded = true;
             }
             if (values == null) {
+                doubts.observe(false);
                 return 0;
             }
+            values.pollEarly(frame.virtualMachine);
+            boolean waits = values.skip > 0;
             int count = values.execute(frame, sp);
+            doubts.observe(!waits && values.skip == 0);
             int recent = previous + count;
             previous = count;
             if (values.returnsSoon()) {
@@ -1145,11 +1150,8 @@ abstract sealed class NumericLoop {
             return count;
         }
 
-        static General decode(Bytecode code, int header, int jump, FunctionCaches caches) {
-            int end = NumericLoopDecoder.findLastJump(code, header, jump);
-            ValueLoop.Doubts doubts = new ValueLoop.Doubts();
-            GeneralValueLoop values = ValueLoopDecoder.decodeGeneral(code, header, end, caches, doubts);
-            return values == null ? null : new General(header, end, doubts, values, null);
+        static NumericLoop of(Bytecode code, int header, int jump) {
+            return new General(header, NumericLoopDecoder.findLastJump(code, header, jump), null);
         }
 
         /**
@@ -1681,11 +1683,10 @@ abstract sealed class NumericLoop {
     static final class Iteration extends General {
         /** The iterator, its next method and the marker that has ITERATOR_CLOSE and the unwinder close it. */
         static final int RECORD_SIZE = 3;
-        private boolean decoded;
         private final boolean pairs;
 
         private Iteration(int header, int end, boolean pairs, NumericLoop alternate) {
-            super(header, end, new ValueLoop.Doubts(), null, alternate);
+            super(header, end, alternate);
             this.pairs = pairs;
         }
 
@@ -1699,18 +1700,15 @@ abstract sealed class NumericLoop {
         }
 
         @Override
-        GeneralValueLoop decodeValues(StackFrame frame, ValueLoop.Doubts doubts) {
-            return ValueLoopDecoder.decodeIteration(frame.bytecode, header, end, frame.caches, doubts, pairs);
+        GeneralValueLoop decodeValues(StackFrame frame, int sp, ValueLoop.Doubts doubts) {
+            JSIterator iterator = (JSIterator) frame.stack()[sp - RECORD_SIZE];
+            return ValueLoopDecoder.decodeIteration(frame, header, end, doubts, pairs, iterator.peek(1));
         }
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
             if (!appliesTo(frame, sp)) {
                 return -1;
-            }
-            if (!decoded) {
-                values = decodeValues(frame, doubts);
-                decoded = true;
             }
             int count = super.executeBatch(frame, sp);
             return values == null ? -1 : count;

@@ -33,25 +33,36 @@ import java.util.ArrayList;
  */
 final class CallLoop {
     private final Step[] body;
+    /** Whether {@link #values} is up to date. The first execution finds out which functions the loop calls. */
+    private boolean decoded;
+    private final ValueLoop.Doubts doubts;
     private final NumericLoopDecoder.Header loop;
     private final int space;
     private final int stepPc;
     /** The register plan of a body without effects, or null. */
-    final ValueLoop values;
+    ValueLoop values;
 
-    private CallLoop(NumericLoopDecoder.Header loop, Step[] body, int space, int stepPc, ValueLoop values) {
+    private CallLoop(NumericLoopDecoder.Header loop, Step[] body, int space, int stepPc, ValueLoop.Doubts doubts) {
         this.loop = loop;
         this.body = body;
         this.space = space;
         this.stepPc = stepPc;
-        this.values = values;
+        this.doubts = doubts;
     }
 
     /** Execute through the next back-edge poll, or leave the frame at the exact instruction where dispatch resumes. */
     int execute(StackFrame frame, int base) {
         int remaining = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        if (!decoded) {
+            values = ValueLoopDecoder.decode(frame, loop, stepPc, doubts);
+            decoded = true;
+        }
+        ValueLoop values = this.values;
         if (values != null) {
+            values.pollEarly(frame.virtualMachine);
+            boolean waits = values.skip > 0;
             remaining -= values.execute(frame, base);
+            doubts.observe(!waits && values.skip == 0);
             if (remaining == 0) {
                 return 0;
             }
@@ -61,6 +72,8 @@ final class CallLoop {
                 remaining = 1;
                 return resume(frame, loop.body() - NumericLoopDecoder.HEADER_SIZE, base, remaining);
             }
+        } else {
+            doubts.observe(false);
         }
         // The rest of the interval starts at the loop header, where a register plan leaves an unfinished iteration.
         if (body == null || frame.stack().length - base < space) {
@@ -193,12 +206,24 @@ final class CallLoop {
         }
     }
 
-    /** Count an interval in which a plan that failed waits for its next attempt, if nothing else runs the loop here. */
+    /**
+     * Whether this interval runs in the interpreter alone, because no plan covers the loop or because one that failed
+     * waits for its next attempt.
+     */
     boolean waits() {
-        if (body != null || values.skip == 0) {
+        if (doubts.addFrom(values)) {
+            decoded = false;
+        }
+        if (body != null || !decoded) {
             return false;
         }
-        values.skip--;
+        if (values != null) {
+            if (values.skip == 0) {
+                return false;
+            }
+            values.skip--;
+        }
+        doubts.observe(false);
         return true;
     }
 
@@ -209,14 +234,13 @@ final class CallLoop {
             return null;
         }
         int end = jump - OpcodeCodes.SIZE_U8;
-        ValueLoop values = ValueLoopDecoder.decode(code, loop, end, caches, doubts);
-        CallLoop calls = decodeCalls(code, loop, end, caches, values);
-        return calls != null || values == null ? calls : new CallLoop(loop, null, 0, end, values);
+        CallLoop calls = decodeCalls(code, loop, end, caches, doubts);
+        return calls != null ? calls : new CallLoop(loop, null, 0, end, doubts);
     }
 
     /** Decode a body for the operand stack. Return null when an instruction needs ordinary dispatch. */
     private static CallLoop decodeCalls(Bytecode code, NumericLoopDecoder.Header loop, int end, FunctionCaches caches,
-            ValueLoop values) {
+            ValueLoop.Doubts doubts) {
         int depth = 0;
         int space = 2;
         boolean called = false;
@@ -336,7 +360,7 @@ final class CallLoop {
             space = Math.max(space, depth);
             body.add(new Step(start, top, op, index, literal, global, field));
         }
-        return called && depth == 0 ? new CallLoop(loop, body.toArray(Step[]::new), space, end, values) : null;
+        return called && depth == 0 ? new CallLoop(loop, body.toArray(Step[]::new), space, end, doubts) : null;
     }
 
     private static int resume(StackFrame frame, int pc, int sp, int remaining) {

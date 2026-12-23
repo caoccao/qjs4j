@@ -71,22 +71,7 @@ final class GeneralValueLoop extends ValueLoop {
                 numbers[step.output()] = result instanceof JSNumber number ? number.value() : 0;
                 values[step.output()] = result;
             } else {
-                double left = numbers[step.left()];
-                double right = numbers[step.right()];
-                numbers[step.output()] = switch (op) {
-                    case ADD -> left + right;
-                    case AND -> Interpreter.int32(left) & Interpreter.int32(right);
-                    case DIV -> left / right;
-                    case INT32 -> Interpreter.int32(left);
-                    case MOD -> left % right;
-                    case MUL -> left * right;
-                    case OR -> Interpreter.int32(left) | Interpreter.int32(right);
-                    case SAR -> Interpreter.int32(left) >> Interpreter.int32(right);
-                    case SHL -> Interpreter.int32(left) << Interpreter.int32(right);
-                    case SUB -> left - right;
-                    case XOR -> Interpreter.int32(left) ^ Interpreter.int32(right);
-                    default -> throw new AssertionError(op);
-                };
+                numbers[step.output()] = compute(op, numbers[step.left()], numbers[step.right()]);
             }
         }
         return true;
