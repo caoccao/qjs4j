@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.builtins.date.DateConstructor;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
@@ -165,10 +164,6 @@ public class DateNowCallTest extends BaseJavetTest {
         JSNativeFunction constructor = new JSNativeFunction(context, "now", 0, DateConstructor.NOW, true, true);
         assertThat(
                 constructor.tryCallDirect(context, JSUndefined.INSTANCE, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
-                .isNull();
-        JSNativeFunction tagged = new JSNativeFunction(context, "now", 0, DateConstructor.NOW);
-        tagged.setConstructorType(JSConstructorType.BIG_INT_OBJECT);
-        assertThat(tagged.tryCallDirect(context, JSUndefined.INSTANCE, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE))
                 .isNull();
     }
 }

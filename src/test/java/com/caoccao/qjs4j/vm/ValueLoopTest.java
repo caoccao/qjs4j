@@ -560,6 +560,12 @@ public class ValueLoopTest extends BaseJavetTest {
                           for (let i = 0; i < n; i++) s += (i % 5 < 2);
                           return s;
                         })
+                        """, """
+                        (function (n) {
+                          let s;
+                          for (let i = 0; i < n; i++) { const k = i & 7; s = 'a' + k; }
+                          return s;
+                        })
                         """};
         for (String source : covered) {
             JSBytecodeFunction loop = (JSBytecodeFunction) context.eval(source);
@@ -569,7 +575,7 @@ public class ValueLoopTest extends BaseJavetTest {
             JSNumber limit = JSNumber.of(20000);
             assertThat(plan.execute(frame(context.getVirtualMachine(), loop, limit), 0)).as(source).isEqualTo(INTERVAL);
         }
-        // The interpreter keeps an effect on every path, a closure and a conversion of a literal.
+        // The interpreter keeps an effect on every path and a closure.
         String[] rejected = {"""
                 (function (n) {
                   const a = [];
@@ -587,12 +593,6 @@ public class ValueLoopTest extends BaseJavetTest {
                   const f = [];
                   for (let i = 0; i < n; i++) { const k = i & 7; f[0] = () => k; }
                   return f[0]();
-                })
-                """, """
-                (function (n) {
-                  let s;
-                  for (let i = 0; i < n; i++) { const k = i & 7; s = 'a' + k; }
-                  return s;
                 })
                 """};
         for (String source : rejected) {

@@ -54,6 +54,7 @@ final class ValueLoopDecoder {
     private int blockCount;
     /** Where an iteration begins. */
     private final int body;
+    private final FunctionCaches caches;
     private int callCount;
     /** Whether every iteration that the plan completes comes through here. */
     private boolean certain = true;
@@ -86,9 +87,11 @@ final class ValueLoopDecoder {
      * @param loop
      *            the loop test and step, or null when both belong to the body
      */
-    private ValueLoopDecoder(Bytecode code, NumericLoopDecoder.Header loop, int body, int end,
+    private ValueLoopDecoder(Bytecode code, NumericLoopDecoder.Header loop, int body, int end, FunctionCaches caches,
             ValueLoop.Doubts doubts) {
         this.code = code;
+        this.caches = caches;
+        doubts.observe(caches);
         this.body = body;
         this.end = end;
         counted = loop != null;
@@ -105,6 +108,36 @@ final class ValueLoopDecoder {
         Arrays.setAll(bindings, i -> i);
     }
 
+    /**
+     * Stack: left right -> result. The addition is a concatenation if one of its operands is always a string. It can be
+     * one if it has been one before, and then leaves the choice to the operands.
+     */
+    private boolean add(int site) {
+        if (sp < 2) {
+            return false;
+        }
+        boolean concatenation = isText(stack[sp - 1]) || isText(stack[sp - 2]);
+        if (!concatenation && !caches.hasConcatenation(site)) {
+            return arithmetic(ValueLoop.ADD);
+        }
+        if (!hasValues(2)) {
+            return false;
+        }
+        int right = stack[sp - 1];
+        int left = stack[sp - 2];
+        // Arithmetic and the loop counter are unboxed. Only the other operand needs a reference then.
+        boolean prepend = graph.get(left).unboxed;
+        if (prepend && graph.get(right).unboxed) {
+            return arithmetic(ValueLoop.ADD);
+        }
+        cost++;
+        sp -= 2;
+        ValueLoopGraph.Operation sum = emitCall(prepend ? right : left,
+                concatenation ? ValueLoopGraph.Kind.STRING : ValueLoopGraph.Kind.ANY, prepend ? left : right);
+        sum.intrinsic = prepend ? Addition.PREPEND : Addition.APPEND;
+        return true;
+    }
+
     /** Stack: left right -> result. An operand that is not a number fails its guard as the loop runs. */
     private boolean arithmetic(int op) {
         if (sp < 2) {
@@ -119,7 +152,7 @@ final class ValueLoopDecoder {
             op = ValueLoop.INT32;
             right = left;
         }
-        emit(op, left, right, true);
+        emit(op, left, right, ValueLoopGraph.Kind.NUMBER);
         return true;
     }
 
@@ -191,7 +224,7 @@ final class ValueLoopDecoder {
         return left != UNASSIGNED && right != UNASSIGNED && defer(new Condition(test, left, right, expected));
     }
 
-    private ValueLoop decode(FunctionCaches caches) {
+    private ValueLoop decode() {
         decodeUntil(end);
         if (reachable) {
             jump(end);
@@ -221,11 +254,9 @@ final class ValueLoopDecoder {
         cost++;
         int[] arguments = Arrays.copyOfRange(stack, base + 2, sp);
         sp = base;
-        ValueLoopGraph.Operation call = emit(ValueLoop.CALL, receiver, UNASSIGNED, false);
+        ValueLoopGraph.Operation call = emitCall(receiver, ValueLoopGraph.Kind.ANY, arguments);
         call.atom = method != null ? method.atom : UNASSIGNED;
         call.callee = method != null ? UNASSIGNED : target;
-        call.arguments = arguments;
-        call.site = callCount++;
         return true;
     }
 
@@ -369,7 +400,7 @@ final class ValueLoopDecoder {
                 return push(graph.literal(JSBoolean.valueOf(op == Opcode.PUSH_TRUE)));
             }
             case ADD -> {
-                return arithmetic(ValueLoop.ADD);
+                return add(operand - 1);
             }
             case SUB -> {
                 return arithmetic(ValueLoop.SUB);
@@ -467,7 +498,7 @@ final class ValueLoopDecoder {
                     return false;
                 }
                 cost++;
-                emit(BranchingValueLoop.TYPEOF, stack[--sp], UNASSIGNED, false);
+                emit(BranchingValueLoop.TYPEOF, stack[--sp], UNASSIGNED, ValueLoopGraph.Kind.STRING);
                 return true;
             }
             case LNOT -> {
@@ -528,10 +559,10 @@ final class ValueLoopDecoder {
                 int receiver = stack[--sp];
                 if ("length".equals(code.getAtom(atom))) {
                     cost++;
-                    emit(ValueLoop.LENGTH, receiver, UNASSIGNED, false);
+                    emit(ValueLoop.LENGTH, receiver, UNASSIGNED, ValueLoopGraph.Kind.ANY);
                     return true;
                 }
-                ValueLoopGraph.Operation read = emit(ValueLoop.FIELD, receiver, UNASSIGNED, false);
+                ValueLoopGraph.Operation read = emit(ValueLoop.FIELD, receiver, UNASSIGNED, ValueLoopGraph.Kind.ANY);
                 read.atom = atom;
                 return !namesAssignedGlobal(atom) || excludeGlobalObject(read, atom);
             }
@@ -553,8 +584,13 @@ final class ValueLoopDecoder {
                 int receiver = stack[--sp];
                 boolean indexed = graph.get(key).unboxed;
                 ValueLoopGraph.Operation read = emit(indexed ? ValueLoop.ELEMENT : ValueLoop.COMPUTED, receiver, key,
-                        false);
+                        ValueLoopGraph.Kind.ANY);
                 return indexed || !assignsGlobal || excludeGlobalObject(read, UNASSIGNED);
+            }
+            case TO_PROPKEY -> {
+                // A template literal converts a value before it concatenates it, which only matters for an object.
+                cost++;
+                return hasValues(1) && isConcatenated();
             }
             case CALL, CALL_METHOD -> {
                 return decodeCall(code.readU16(operand));
@@ -682,14 +718,18 @@ final class ValueLoopDecoder {
         return edge;
     }
 
-    /** Push the result of a new operation. Arithmetic computes an unboxed number, everything else a reference. */
-    private ValueLoopGraph.Operation emit(int op, int left, int right, boolean unboxed) {
-        ValueLoopGraph.Kind kind = unboxed
-                ? ValueLoopGraph.Kind.NUMBER
-                : op == BranchingValueLoop.TYPEOF ? ValueLoopGraph.Kind.OTHER : ValueLoopGraph.Kind.ANY;
+    /** Push the result of a new operation. */
+    private ValueLoopGraph.Operation emit(int op, int left, int right, ValueLoopGraph.Kind kind) {
         int output = graph.add(new ValueLoopGraph.Register(kind, null, block));
         push(output);
         return graph.add(new ValueLoopGraph.Operation(op, left, right, output, block, cost));
+    }
+
+    private ValueLoopGraph.Operation emitCall(int receiver, ValueLoopGraph.Kind kind, int... arguments) {
+        ValueLoopGraph.Operation call = emit(ValueLoop.CALL, receiver, UNASSIGNED, kind);
+        call.arguments = arguments;
+        call.site = callCount++;
+        return call;
     }
 
     /** Continue with what the paths to an instruction have in common, and a register for each value that differs. */
@@ -816,6 +856,17 @@ final class ValueLoopDecoder {
         return register;
     }
 
+    /** Whether the next instructions concatenate the top of the stack with a string. */
+    private boolean isConcatenated() {
+        int next = pc;
+        boolean text = sp > 1 && isText(stack[sp - 2]);
+        if (next < end && code.readOpcode(next) == OpcodeCodes.PUSH_CONST) {
+            text = code.getConstants()[code.readI32(next + 1)] instanceof JSString;
+            next += OpcodeCodes.SIZE_I32;
+        }
+        return text && next < end && code.readOpcode(next) == OpcodeCodes.ADD;
+    }
+
     private boolean isNullish(int register) {
         JSValue literal = graph.get(register).literal;
         return literal == JSUndefined.INSTANCE || literal == JSNull.INSTANCE;
@@ -831,20 +882,31 @@ final class ValueLoopDecoder {
         return sp > depth && stack[sp - 1 - depth] < 0 && deferred.get(~stack[sp - 1 - depth]) instanceof Reference;
     }
 
+    /** Whether a stack slot holds a string on every path to this point. */
+    private boolean isText(int slot) {
+        return slot >= 0 && graph.get(slot).kind == ValueLoopGraph.Kind.STRING;
+    }
+
     /** The register for a value that arrives by several paths, each with a register of its own. */
     private int join(ValueLoopGraph.Merge merge, int home, int[] sources) {
         boolean unboxed = true;
         boolean numeric = true;
         boolean other = true;
+        boolean text = true;
         for (int source : sources) {
             ValueLoopGraph.Register register = graph.get(source);
             unboxed &= register.unboxed;
             numeric &= register.isNumeric();
-            other &= register.kind == ValueLoopGraph.Kind.OTHER;
+            other &= register.isNeverNumber();
+            text &= register.kind == ValueLoopGraph.Kind.STRING;
         }
         ValueLoopGraph.Kind kind = unboxed
                 ? ValueLoopGraph.Kind.NUMBER
-                : numeric ? ValueLoopGraph.Kind.EXPECTED : other ? ValueLoopGraph.Kind.OTHER : ValueLoopGraph.Kind.ANY;
+                : numeric
+                        ? ValueLoopGraph.Kind.EXPECTED
+                        : text
+                                ? ValueLoopGraph.Kind.STRING
+                                : other ? ValueLoopGraph.Kind.OTHER : ValueLoopGraph.Kind.ANY;
         int register = graph.add(new ValueLoopGraph.Register(kind, null, UNASSIGNED));
         merge.phis.add(new ValueLoopGraph.Phi(register, home, sources));
         return register;
@@ -935,7 +997,7 @@ final class ValueLoopDecoder {
             graph.requireNumber(register);
             return operand;
         }
-        if (register.kind == ValueLoopGraph.Kind.OTHER) {
+        if (register.isNeverNumber()) {
             return UNASSIGNED;
         }
         for (Guard guard : guards) {
@@ -1013,7 +1075,7 @@ final class ValueLoopDecoder {
      */
     static ValueLoop decode(Bytecode code, NumericLoopDecoder.Header loop, int end, FunctionCaches caches,
             ValueLoop.Doubts doubts) {
-        return new ValueLoopDecoder(code, loop, loop.body(), end, doubts).decode(caches);
+        return new ValueLoopDecoder(code, loop, loop.body(), end, caches, doubts).decode();
     }
 
     /**
@@ -1027,7 +1089,7 @@ final class ValueLoopDecoder {
      */
     static GeneralValueLoop decodeGeneral(Bytecode code, int header, int end, FunctionCaches caches,
             ValueLoop.Doubts doubts) {
-        return (GeneralValueLoop) new ValueLoopDecoder(code, null, header, end, doubts).decode(caches);
+        return (GeneralValueLoop) new ValueLoopDecoder(code, null, header, end, caches, doubts).decode();
     }
 
     /** What each path leaves in a stack slot or a local, or null when all of them agree. */

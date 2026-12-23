@@ -27,6 +27,8 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
  * <p>
  * A path that needs more than the plan can do ends in an exit, which works like a failed guard. An iteration that takes
  * it runs in the interpreter, and the plan continues with the next one.
+ * <p>
+ * Bodies without conditions also run here if they concatenate strings or call functions; see {@link ValueLoop}.
  */
 final class BranchingValueLoop extends ValueLoop {
     static final int COPY = 17;

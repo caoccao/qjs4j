@@ -40,15 +40,8 @@ public final class DtoaConverter {
 
     public static final int MAX_DIGITS = 100;
     public static final int MAX_PRECISION = 100;
-    private static final MathContext[] NEAREST = shortestRoundingContexts();
-
-    private static void appendExponential(StringBuilder result, String digits, int exponent) {
-        result.append(digits.charAt(0));
-        if (digits.length() > 1) {
-            result.append('.').append(digits, 1, digits.length());
-        }
-        result.append('e').append(exponent >= 0 ? '+' : '-').append(Math.abs(exponent));
-    }
+    /** The longest result of {@link #convert(double)}, as for {@code -0.0000012345678901234567}. */
+    public static final int MAX_SHORTEST_LENGTH = ShortestDecimal.MAX_LENGTH;
 
     private static void checkFractionDigits(int fractionDigits) {
         if (fractionDigits < 0 || fractionDigits > MAX_DIGITS) {
@@ -178,8 +171,9 @@ public final class DtoaConverter {
         if (Double.isInfinite(value)) {
             return value > 0 ? "Infinity" : "-Infinity";
         }
-        if (value == 0) {
-            return "0";
+        long integer = (long) value;
+        if (integer == value && Math.abs(value) <= NumberPrototype.MAX_SAFE_INTEGER) {
+            return Long.toString(integer, radix);
         }
         return doubleToRadixString(value, radix);
     }
@@ -447,44 +441,7 @@ public final class DtoaConverter {
             return exponential ? "0e+0" : "0";
         }
 
-        boolean negative = value < 0;
-        double absValue = Math.abs(value);
-
-        BigDecimal shortest = shortestDecimal(absValue);
-        String digits = shortest.unscaledValue().abs().toString();
-        int k = digits.length();
-        // n = exponent + 1 (position count of the most significant digit)
-        int n = shortest.precision() - shortest.scale();
-
-        // Format according to ES2024 Number::toString (7.1.12.1)
-        StringBuilder result = new StringBuilder();
-        if (negative) {
-            result.append('-');
-        }
-
-        if (exponential || n <= -6 || n > 21) {
-            appendExponential(result, digits, n - 1);
-        } else if (k <= n) {
-            // Case: integer form with trailing zeros (e.g., 1200)
-            result.append(digits);
-            for (int i = 0; i < n - k; i++) {
-                result.append('0');
-            }
-        } else if (0 < n) {
-            // Case: decimal form (e.g., 12.34)
-            result.append(digits, 0, n);
-            result.append('.');
-            result.append(digits, n, k);
-        } else {
-            // Case: small decimal (e.g., 0.001234)
-            result.append("0.");
-            for (int i = 0; i < -n; i++) {
-                result.append('0');
-            }
-            result.append(digits);
-        }
-
-        return result.toString();
+        return ShortestDecimal.format(value, exponential);
     }
 
     /**
@@ -495,43 +452,5 @@ public final class DtoaConverter {
             return 0;
         }
         return (int) Math.floor(Math.log10(Math.abs(value)));
-    }
-
-    private static BigDecimal shortestDecimal(double absValue) {
-        // Find the shortest decimal representation using BigDecimal.
-        // ES2024 spec: find s,k,n where k>=1, 10^(k-1) <= s < 10^k,
-        // s * 10^(n-k) == value as double, and k is as small as possible.
-        BigDecimal exact = new BigDecimal(absValue);
-        // Only a power of two has a rounding interval narrower below than above, so only there can the k-digit
-        // decimal on the far side of the value read back as the value while the nearest one does not.
-        boolean powerOfTwo = (Double.doubleToRawLongBits(absValue) & 0x000F_FFFF_FFFF_FFFFL) == 0;
-        for (int k = 1; k <= 21; k++) {
-            // The nearest k-digit decimal first, as the specification prefers; failing that, the k-digit decimal on
-            // the other side of the value. Testing only the nearest one missed values such as 2 ** -24, whose
-            // nearest 16-digit decimal (…062) reads back as another double while …063 reads back as itself, and
-            // printed 17 digits.
-            BigDecimal candidate = exact.round(NEAREST[k]);
-            if (candidate.doubleValue() == absValue) {
-                return candidate.stripTrailingZeros();
-            }
-            if (!powerOfTwo) {
-                continue;
-            }
-            RoundingMode otherSide = candidate.compareTo(exact) < 0 ? RoundingMode.CEILING : RoundingMode.FLOOR;
-            candidate = exact.round(new MathContext(k, otherSide));
-            if (candidate.doubleValue() == absValue) {
-                return candidate.stripTrailingZeros();
-            }
-        }
-
-        return exact.stripTrailingZeros();
-    }
-
-    private static MathContext[] shortestRoundingContexts() {
-        MathContext[] contexts = new MathContext[22];
-        for (int i = 1; i < contexts.length; i++) {
-            contexts[i] = new MathContext(i, RoundingMode.HALF_EVEN);
-        }
-        return contexts;
     }
 }

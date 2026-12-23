@@ -95,6 +95,36 @@ public class NumberToStringParityTest extends BaseJavetTest {
     }
 
     @Test
+    public void testLayoutOfTheShortestDecimal() {
+        // Each magnitude has its own place for the decimal point, up to where exponential notation starts.
+        assertStringWithJavet("""
+                (() => {
+                  const out = [];
+                  for (const digits of ['1', '9', '12', '105', '123456789', '12345678901234567', '9007199254740993']) {
+                    for (let e = -40; e <= 40; e++) {
+                      const x = Number(digits + 'e' + e);
+                      out.push(String(x), String(-x), x.toExponential(), x.toString(16));
+                    }
+                  }
+                  return out.join();
+                })()""",
+                """
+                        (() => {
+                          const view = new DataView(new ArrayBuffer(8));
+                          const out = [];
+                          for (let e = 0; e < 2047; e++) {
+                            for (const [high, low] of [[0, 0], [0, 1], [0, 2], [0xfffff, 0xffffffff], [0xfffff, 0xfffffffe], [0x80000, 0]]) {
+                              view.setUint32(0, e * 0x100000 + high);
+                              view.setUint32(4, low);
+                              out.push(String(view.getFloat64(0)));
+                            }
+                          }
+                          return out.join();
+                        })()""");
+        assertThat(DtoaConverter.convert(-1.2345678901234567e-6)).hasSize(DtoaConverter.MAX_SHORTEST_LENGTH);
+    }
+
+    @Test
     public void testMinusZeroFormatting() {
         assertThat(DtoaConverter.convert(-0.0)).isEqualTo("0");
         assertThat(DtoaConverter.convert(-0.0, false)).isEqualTo("0");

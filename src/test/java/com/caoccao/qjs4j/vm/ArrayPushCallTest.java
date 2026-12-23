@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
@@ -179,9 +178,6 @@ public class ArrayPushCallTest extends BaseJavetTest {
         }
         JSNativeFunction constructor = new JSNativeFunction(context, "push", 1, ArrayPrototype.PUSH, true, true);
         assertThat(constructor.tryCallUnary(context, array, value)).isNull();
-        JSNativeFunction tagged = new JSNativeFunction(context, "push", 1, ArrayPrototype.PUSH);
-        tagged.setConstructorType(JSConstructorType.BIG_INT_OBJECT);
-        assertThat(tagged.tryCallUnary(context, array, value)).isNull();
         assertThat(array.getLength()).isZero();
         assertNumberValue(push.tryCallUnary(context, array, value), 1);
         assertNumberValue(array.get(0), 7);

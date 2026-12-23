@@ -38,4 +38,20 @@ public final class BooleanConstructor {
         // The VM will handle the "new" case separately in handleCallConstructor
         return boolValue;
     }
+
+    /** {@code Boolean} without {@code new}. An object converts without running script. */
+    public enum Conversion implements JSNativeCallback.Pure {
+        BOOLEAN;
+
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
+            return BooleanConstructor.call(context, receiver, args);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            // A BigInteger that the host supplies can reenter the VM.
+            return first instanceof JSBigInt ? null : JSTypeConversions.toBoolean(first);
+        }
+    }
 }

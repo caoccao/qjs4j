@@ -158,6 +158,28 @@ public class JSStringRopeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testPrimitivesNextToAString() {
+        JSValue[] primitives = {JSNumber.of(0), JSNumber.of(-0.0), JSNumber.of(1023), JSNumber.of(1024),
+                JSNumber.of(Integer.MIN_VALUE), JSNumber.of(1L << 40), JSNumber.of(0.1), JSNumber.of(1e21),
+                JSNumber.of(Double.NaN), JSBoolean.TRUE, JSNull.INSTANCE, JSUndefined.INSTANCE, JSString.EMPTY};
+        String[] texts = {"0", "0", "1023", "1024", "-2147483648", "1099511627776", "0.1", "1e+21", "NaN", "true",
+                "null", "undefined", ""};
+        // A short result is flat and a long one is a rope, on both sides of the limit.
+        for (int length : new int[]{0, 1, 200, 243, 244, 245, 246, 254, 255, 256, 1000}) {
+            JSString string = new JSString("s".repeat(length));
+            for (int i = 0; i < primitives.length; i++) {
+                assertThat(JSString.tryConcat(string, primitives[i])).hasToString(string + texts[i]);
+                assertThat(JSString.tryConcat(primitives[i], string)).hasToString(texts[i] + string);
+            }
+        }
+        JSString string = new JSString("s");
+        assertThat(JSString.tryConcat(string, context.createJSObject())).isNull();
+        assertThat(JSString.tryConcat(new JSSymbol("s"), string)).isNull();
+        assertThat(JSString.tryConcat(new JSBigInt(1), string)).isNull();
+        assertThat(JSString.tryConcat(JSNumber.of(1), JSNumber.of(2))).isNull();
+    }
+
+    @Test
     public void testReadingTheLengthDoesNotFlatten() {
         assertThat(context.eval("var s = ''; for (var i = 0; i < 1000; i++) { s += 'x'; s.length } s"))
                 .isInstanceOfSatisfying(JSString.class, string -> {
@@ -169,6 +191,16 @@ public class JSStringRopeTest extends BaseJavetTest {
         assertErrorWithJavet("var s = 'abc'; s.length()");
         assertStringWithJavet("var s = 'abc'; typeof s.length",
                 "'use strict'; var s = 'abc'; try { s.length = 1; 'no' } catch (e) { e.constructor.name }");
+    }
+
+    @Test
+    public void testResultThatIsTooLong() {
+        JSString half = JSString.concat(new JSString("a".repeat(JSString.ROPE_MIN_LENGTH)), JSString.EMPTY);
+        while (half.length() <= JSString.MAX_LENGTH / 2) {
+            half = JSString.concat(half, half);
+        }
+        assertThat(JSString.tryConcat(half, half)).isNull();
+        assertThat(JSString.tryConcat(half, JSNumber.of(1)).length()).isEqualTo(half.length() + 1);
     }
 
     @Test

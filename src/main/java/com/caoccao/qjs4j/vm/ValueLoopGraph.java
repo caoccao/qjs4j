@@ -16,7 +16,9 @@
 
 package com.caoccao.qjs4j.vm;
 
+import com.caoccao.qjs4j.core.JSNativeCallback;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import java.util.ArrayList;
@@ -240,9 +242,9 @@ final class ValueLoopGraph {
             right = arity > 0 ? operation.arguments[0] : undefined;
             second = arity > 1 ? operation.arguments[1] : undefined;
             // Every number reaches the same method through the realm's prototype.
-            stable = operation.callee == UNASSIGNED
+            stable = operation.intrinsic != null || (operation.callee == UNASSIGNED
                     ? isStable(operation.left, carried) || get(operation.left).unboxed
-                    : isStable(operation.callee, carried);
+                    : isStable(operation.callee, carried));
         }
         if (operation.excluded != UNASSIGNED && operation.op != ValueLoop.ELEMENT) {
             steps.add(ValueLoop.Step.jump(BranchingValueLoop.SAME, operation.left, operation.excluded, false,
@@ -251,7 +253,8 @@ final class ValueLoopGraph {
         }
         steps.add(new ValueLoop.Step(operation.op, operation.left, right, second, operation.output, operation.callee,
                 arity, operation.site, stable, operation.unboxed, operation.expected, result.number, result.value,
-                operation.atom == UNASSIGNED ? null : caches.getFieldReadCache(operation.atom), operation.cost));
+                operation.atom == UNASSIGNED ? null : caches.getFieldReadCache(operation.atom), operation.intrinsic,
+                operation.cost));
         if (result.unboxed && result.value) {
             steps.add(ValueLoop.Step.move(ValueLoop.BOX, operation.output, operation.output, operation.cost));
         }
@@ -498,7 +501,7 @@ final class ValueLoopGraph {
             straight--;
         }
         for (int i = 0; i < straight; i++) {
-            if (steps[i].op() > ValueLoop.XOR) {
+            if (steps[i].op() > ValueLoop.XOR || steps[i].callsFunction()) {
                 return new BranchingValueLoop(loop, space, cost, calls, counterValue, numbers, literals, loads, steps,
                         stores);
             }
@@ -518,7 +521,8 @@ final class ValueLoopGraph {
                 return i;
             }
         }
-        return add(new Register(value instanceof JSNumber ? Kind.NUMBER : Kind.OTHER, value, 0));
+        Kind kind = value instanceof JSNumber ? Kind.NUMBER : value instanceof JSString ? Kind.STRING : Kind.OTHER;
+        return add(new Register(kind, value, 0));
     }
 
     Merge merge() {
@@ -660,7 +664,7 @@ final class ValueLoopGraph {
                 Register from = graph.get(source);
                 boolean unbox = target.number && !from.number;
                 // Another path left a number where this one leaves something else, such as null.
-                exit |= unbox && from.kind == Kind.OTHER;
+                exit |= unbox && from.isNeverNumber();
                 if (source != phi.register) {
                     moves.add(new Move(source, phi.register, unbox));
                 }
@@ -676,7 +680,9 @@ final class ValueLoopGraph {
         /** A number by construction rather than by a guard. */
         NUMBER,
         /** Never a number, such as the result of a comparison. */
-        OTHER
+        OTHER,
+        /** Always a string. */
+        STRING
     }
 
     /** A point that several paths reach. */
@@ -717,6 +723,8 @@ final class ValueLoopGraph {
         int excluded = UNASSIGNED;
         /** The outcome of the test for which a branch is taken, or that a stored result calls true. */
         boolean expected;
+        /** What a call without a function object runs. */
+        JSNativeCallback.Pure intrinsic;
         private int left;
         Merge merge;
         private int op;
@@ -900,6 +908,10 @@ final class ValueLoopGraph {
             this.literal = literal;
             this.block = block;
             unboxed = kind == Kind.NUMBER;
+        }
+
+        boolean isNeverNumber() {
+            return kind == Kind.OTHER || kind == Kind.STRING;
         }
 
         /**

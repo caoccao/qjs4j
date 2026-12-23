@@ -1120,7 +1120,7 @@ abstract sealed class NumericLoop {
             frame.virtualMachine.interruptCounter += Byte.toUnsignedInt(frame.unspentJumps);
             frame.unspentJumps = 0;
             GeneralValueLoop values = this.values;
-            if (doubts.addFrom(values)) {
+            if (doubts.addFrom(frame.caches, values)) {
                 values = ValueLoopDecoder.decodeGeneral(frame.bytecode, header, end, frame.caches, doubts);
                 this.values = values;
             }

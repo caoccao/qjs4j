@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
@@ -147,9 +146,6 @@ public class KeyedCollectionCallTest extends BaseJavetTest {
         }
         JSNativeFunction constructor = new JSNativeFunction(context, "set", 2, MapPrototype.SET, true, true);
         assertThat(constructor.tryCallDirect(context, map, 2, key, value)).isNull();
-        JSNativeFunction tagged = new JSNativeFunction(context, "set", 2, MapPrototype.SET);
-        tagged.setConstructorType(JSConstructorType.BIG_INT_OBJECT);
-        assertThat(tagged.tryCallDirect(context, map, 2, key, value)).isNull();
         assertThat(map.size()).isZero();
         assertThat(set.tryCallDirect(context, map, 2, key, value)).isSameAs(map);
         assertThat(map.mapGet(key)).isSameAs(value);

@@ -16,66 +16,67 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
+import com.caoccao.qjs4j.compilation.ast.BinaryExpression;
 import com.caoccao.qjs4j.compilation.ast.Expression;
+import com.caoccao.qjs4j.compilation.ast.Identifier;
+import com.caoccao.qjs4j.compilation.ast.Literal;
 import com.caoccao.qjs4j.compilation.ast.TemplateLiteral;
+import com.caoccao.qjs4j.compilation.ast.UnaryExpression;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import com.caoccao.qjs4j.regexp.RegExpLiteralValue;
 import com.caoccao.qjs4j.vm.Opcode;
 
 import java.util.List;
+import java.util.Objects;
 
 final class TemplateLiteralCompiler {
     private TemplateLiteralCompiler() {
     }
 
+    /**
+     * Compile an untagged template as an addition of its parts, from left to right. An object converts to a string
+     * rather than to a primitive with the default hint, and before the next substitution is evaluated. TO_PROPKEY does
+     * that. It leaves a symbol alone, for which the addition throws the TypeError of the specification.
+     */
     static void compile(CompilerContext compilerContext, TemplateLiteral templateLiteral) {
-        // Follow QuickJS strategy for untagged templates:
-        // emit first cooked quasi, then call String.prototype.concat with
-        // interleaved substitutions and following quasis.
-        // This preserves template-substitution ToString behavior (including
-        // Symbol TypeError) without introducing a new opcode.
-
         List<String> quasis = templateLiteral.getQuasis();
         List<Expression> expressions = templateLiteral.getExpressions();
-
-        if (quasis.isEmpty()) {
-            // Empty template literal
-            compilerContext.emitter.emitPushConstant(JSString.EMPTY);
-            return;
-        }
-
-        // Start with the first quasi
-        String firstQuasi = quasis.get(0);
-        if (firstQuasi == null) {
+        if (quasis.stream().anyMatch(Objects::isNull)) {
             throw new JSCompilerException("Invalid escape sequence in untagged template literal", templateLiteral);
         }
-        compilerContext.emitter.emitPushConstant(new JSString(firstQuasi));
-
-        if (expressions.isEmpty()) {
-            return;
+        BytecodeEmitter emitter = compilerContext.emitter;
+        String first = quasis.isEmpty() ? "" : quasis.get(0);
+        // Text after the first substitution makes its addition a concatenation, so nothing has to come before it.
+        boolean leading = !first.isEmpty() || quasis.size() < 2 || quasis.get(1).isEmpty();
+        if (leading) {
+            emitter.emitPushConstant(new JSString(first));
         }
-
-        compilerContext.emitter.emitOpcodeAtom(Opcode.GET_FIELD2, "concat");
-        compilerContext.emitter.emitOpcode(Opcode.SWAP);
-
-        int argumentCount = 0;
-        for (int index = 0; index < expressions.size(); index++) {
-            compilerContext.compileExpression(expressions.get(index));
-            argumentCount++;
-
-            if (index + 1 < quasis.size()) {
-                String quasi = quasis.get(index + 1);
-                if (quasi == null) {
-                    throw new JSCompilerException("Invalid escape sequence in untagged template literal",
-                            templateLiteral);
-                }
-                if (!quasi.isEmpty()) {
-                    compilerContext.emitter.emitPushConstant(new JSString(quasi));
-                    argumentCount++;
-                }
+        for (int i = 0; i < expressions.size(); i++) {
+            Expression expression = expressions.get(i);
+            compilerContext.compileExpression(expression);
+            if (expression instanceof Identifier && (i > 0 || !first.isEmpty())) {
+                // Reading a variable records no position, but converting its value can throw.
+                emitter.emitSourcePosition(expression.getLocation());
+            }
+            if (!isPrimitive(expression)) {
+                emitter.emitOpcode(Opcode.TO_PROPKEY);
+            }
+            if (leading || i > 0) {
+                emitter.emitOpcode(Opcode.ADD);
+            }
+            String quasi = i + 1 < quasis.size() ? quasis.get(i + 1) : "";
+            if (!quasi.isEmpty()) {
+                emitter.emitPushConstant(new JSString(quasi));
+                emitter.emitOpcode(Opcode.ADD);
             }
         }
+    }
 
-        compilerContext.emitter.emitIntOperand(Opcode.CALL_METHOD, argumentCount);
+    /** Whether an expression never has an object as its value. */
+    private static boolean isPrimitive(Expression expression) {
+        return expression instanceof BinaryExpression binary && binary.getOperator().isEagerOperator()
+                || expression instanceof Literal literal && !(literal.getValue() instanceof RegExpLiteralValue)
+                || expression instanceof TemplateLiteral || expression instanceof UnaryExpression;
     }
 }

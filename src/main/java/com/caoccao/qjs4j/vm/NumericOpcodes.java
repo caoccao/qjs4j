@@ -174,6 +174,22 @@ final class NumericOpcodes {
         frame.sp = operandStack.stackTop;
     }
 
+    /** Stack: left right -> result, for primitives of which one is a string. Return false to leave them there. */
+    private static boolean concatenate(StackFrame frame, JSValue left, JSValue right) {
+        VirtualMachine vm = frame.virtualMachine;
+        if (vm.pendingException != null || vm.context.hasPendingException()) {
+            return false;
+        }
+        JSString text = JSString.tryConcat(left, right);
+        if (text == null) {
+            return false;
+        }
+        frame.caches.recordConcatenation(frame.pc);
+        frame.set(1, text);
+        frame.sp--;
+        return true;
+    }
+
     static void handleAdd(Opcode op, StackFrame frame) {
         int sp = frame.sp;
         JSValue rightValue = frame.peek(0);
@@ -186,7 +202,7 @@ final class NumericOpcodes {
                 && !frame.virtualMachine.context.hasPendingException()) {
             frame.set(1, left.add(right));
             frame.sp--;
-        } else {
+        } else if (!concatenate(frame, leftValue, rightValue)) {
             frame.virtualMachine.valueStack.stackTop = sp;
             JSValue right = frame.virtualMachine.valueStack.pop();
             JSValue left = frame.virtualMachine.valueStack.pop();
