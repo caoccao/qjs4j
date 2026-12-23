@@ -184,8 +184,8 @@ final class UnaryExpressionCompiler {
      * <p>
      * Stack: (empty) -> (empty) when it returns true; nothing is emitted when it returns false
      *
-     * @return true when compiled; false when the expression is not an update of a binding the compiler resolved to a
-     *         slot, for the caller to compile it and drop its value
+     * @return true when compiled; false when the expression is not an update of a variable that can change, for the
+     *         caller to compile it and drop its value
      */
     static boolean compileUpdateForEffect(CompilerContext compilerContext, UnaryExpression unaryExpr) {
         UnaryExpression.UnaryOperator operator = unaryExpr.getOperator();
@@ -195,11 +195,18 @@ final class UnaryExpressionCompiler {
             return false;
         }
         var slot = compilerContext.captureResolver.resolveSlot(id.getName());
-        if (slot == null || slot.functionName() || slot.immutable()) {
+        if (slot != null && (slot.functionName() || slot.immutable())) {
             return false;
         }
         boolean increment = operator == UnaryExpression.UnaryOperator.INC;
         BytecodeEmitter emitter = compilerContext.emitter;
+        if (slot == null) {
+            AssignmentExpressionCompiler.emitIdentifierReference(compilerContext, id.getName());
+            emitter.emitOpcode(Opcode.GET_REF_VALUE);
+            emitter.emitOpcode(increment ? Opcode.INC : Opcode.DEC);
+            emitter.emitOpcode(Opcode.PUT_REF_VALUE);
+            return true;
+        }
         if (slot.isLocal() && slot.index() <= 0xFF && !compilerContext.tdzLocals.contains(id.getName())) {
             emitter.emitOpcodeU8(increment ? Opcode.INC_LOC : Opcode.DEC_LOC, slot.index());
             return true;

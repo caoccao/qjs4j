@@ -104,6 +104,29 @@ public final class GlobalVariableCache {
     }
 
     /**
+     * Whether the cache knows where the variable is and an assignment to it can only succeed.
+     *
+     * @param context
+     *            the realm the code runs in
+     * @return false when the general assignment must run
+     */
+    public boolean isAssignable(JSContext context) {
+        return isValid(context) && (binding != null ? binding.isAssignable() : writable);
+    }
+
+    /**
+     * Whether the cache belongs to another realm, for which alone it finds variables.
+     *
+     * @param context
+     *            the realm the code runs in
+     * @return true when another realm has recorded into the cache
+     */
+    public boolean isForeign(JSContext context) {
+        JSContext current = owner;
+        return current != null && current != context;
+    }
+
+    /**
      * Whether a reference to the variable has the global object as its base: the cache knows the variable, which is a
      * global lexical binding or a property of the global object.
      *

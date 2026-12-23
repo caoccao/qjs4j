@@ -291,6 +291,23 @@ public final class JSPropertyCache {
     }
 
     /**
+     * Whether the cache knows a receiver that inherits the property from an object.
+     *
+     * @param prototype
+     *            the object that has the property
+     * @return true when a read can return a property of the object without the object as its receiver
+     */
+    public boolean inheritsFrom(JSObject prototype) {
+        for (Entry entry : entries) {
+            if (entry != null && entry.chain != null && entry.chain.length != 0
+                    && entry.chain[entry.chain.length - 1].get() == prototype) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether a realm may record into this cache: the one that first tried to. Another realm that runs the same code
      * finds no entry of its own shapes and runs that code through the general path.
      */

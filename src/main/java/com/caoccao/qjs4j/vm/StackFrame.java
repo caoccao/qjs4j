@@ -119,6 +119,11 @@ public final class StackFrame {
      */
     JSValue thisArg;
     private JSArguments unmappedArgumentsObject;
+    /**
+     * Backward jumps that an early poll will charge although the loop has not made them, as an unsigned byte. The next
+     * general loop plan of this activation returns them. See {@link NumericLoop.General}.
+     */
+    byte unspentJumps;
     final VarRef[] varRefs;
     /** The VM running the current activation. */
     VirtualMachine virtualMachine;
@@ -197,6 +202,7 @@ public final class StackFrame {
         this.restoreStackTop = restoreStackTop;
         this.savedStrictMode = savedStrictMode;
         this.opcodeRequestedReturn = false;
+        this.unspentJumps = 0;
         this.returnValue = null;
         this.pc = 0;
         this.sp = 0;

@@ -22,17 +22,17 @@ import com.caoccao.qjs4j.core.JSValue;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
-import java.util.Set;
+import java.util.List;
 import java.util.function.IntConsumer;
 
 /**
  * The data flow of one iteration, from which {@link #link} makes the steps of a {@link ValueLoop}. The first registers
- * are the locals as the iteration finds them. Every other register is written once on each path, so a failed iteration
- * never loses the value it started from.
+ * are the variables as the iteration finds them: the locals, then the captures and globals that the body assigns. Every
+ * other register is written once on each path, so a failed iteration never loses the value it started from.
  * <p>
  * Jumps only go forward. Where paths meet, a register of the {@link Merge} stands for the values that differ between
- * them, and each path moves its own value there. The end of the body is a merge as well. Its registers are the locals,
- * so the moves into it commit the iteration.
+ * them, and each path moves its own value there. The end of the body is a merge as well. Its registers are the
+ * variables, so the moves into it commit the iteration.
  * <p>
  * What reads a register decides whether it keeps an unboxed number, a reference or both.
  */
@@ -40,11 +40,13 @@ final class ValueLoopGraph {
     static final int UNASSIGNED = -1;
 
     /** Variables that have stopped a plan of this loop before. */
-    private final Set<ValueLoop.Variable> doubtful;
+    private final ValueLoop.Doubts doubts;
     private final Merge end = new Merge();
+    /** The variable that each of the first registers holds. */
+    private final List<ValueLoop.Variable> homes;
     private final ArrayList<ValueLoop.Input> inputs = new ArrayList<>();
     private int inputsBefore;
-    private final int locals;
+    /** The test and the step of a counted loop, or null when the operations include both. */
     private final NumericLoopDecoder.Header loop;
     private final ArrayList<Merge> merges = new ArrayList<>();
     /** Registers for which the current block is the first to need a number. */
@@ -53,15 +55,16 @@ final class ValueLoopGraph {
     private int operationsBefore;
     private final ArrayList<Register> registers = new ArrayList<>();
 
-    ValueLoopGraph(NumericLoopDecoder.Header loop, int locals, Set<ValueLoop.Variable> doubtful) {
-        this.doubtful = doubtful;
+    ValueLoopGraph(NumericLoopDecoder.Header loop, List<ValueLoop.Variable> homes, ValueLoop.Doubts doubts) {
+        this.doubts = doubts;
         this.loop = loop;
-        this.locals = locals;
+        this.homes = homes;
         merges.add(end);
-        for (int i = 0; i < locals; i++) {
-            add(isHeaderLocal(i)
-                    ? new Register(Kind.NUMBER, null, 0)
-                    : variable(new ValueLoop.Variable(ValueLoop.Source.LOCAL, i)));
+        for (int i = 0; i < homes.size(); i++) {
+            add(isHeaderLocal(i) ? new Register(Kind.NUMBER, null, 0) : variable(homes.get(i)));
+        }
+        if (loop == null) {
+            return;
         }
         input(ValueLoop.Source.LOCAL, loop.counter(), loop.counter(), true);
         input(ValueLoop.Source.LOCAL, loop.limit(), loop.limit(), true);
@@ -126,15 +129,15 @@ final class ValueLoopGraph {
             Operation operation = operations.get(i);
             if (operation.op == BranchingValueLoop.JUMP && operation.edge.merge == end) {
                 while (commitEarly(operation.edge, i)) {
-                    // Each store that needs no move can free the local that another one waits for.
+                    // Each store that needs no move can free the variable that another one waits for.
                 }
             }
         }
     }
 
     /**
-     * Let an operation in front of an unconditional end write its local. Nothing after it can fail, so the iteration is
-     * certain to complete, and nothing after it reads the value the local started with.
+     * Let an operation in front of an unconditional end write its variable. Nothing after it can fail, so the iteration
+     * is certain to complete, and nothing after it reads the value the variable started with.
      */
     private boolean commitEarly(Edge edge, int jump) {
         for (Move move : edge.moves) {
@@ -145,7 +148,7 @@ final class ValueLoopGraph {
                 Operation later = operations.get(index--);
                 free = !later.canFail() && !later.reads(move.target);
             }
-            if (!free || index < 0 || operations.get(index).block != edge.block || move.source < locals) {
+            if (!free || index < 0 || operations.get(index).block != edge.block || move.source < homes.size()) {
                 continue;
             }
             for (Move other : edge.moves) {
@@ -185,7 +188,7 @@ final class ValueLoopGraph {
     private void emitMoves(Edge edge, int cost, ArrayList<ValueLoop.Step> steps) {
         for (Move move : edge.moves) {
             if (move.unbox) {
-                // The guard comes before any store. A failure must leave the locals as the iteration found them.
+                // The guard comes before any store. A failure must leave the variables as the iteration found them.
                 int number = add(new Register(Kind.NUMBER, null, edge.block));
                 steps.add(ValueLoop.Step.move(BranchingValueLoop.UNBOX, move.source, number, cost));
                 move.number = number;
@@ -207,7 +210,7 @@ final class ValueLoopGraph {
                 }
             }
             if (next == null) {
-                // Locals trade values. Save the one the first move replaces.
+                // Variables trade values. Save the one the first move replaces.
                 Move first = pending.get(0);
                 Register target = get(first.target);
                 int saved = add(new Register(Kind.EXPECTED, null, edge.block));
@@ -241,6 +244,11 @@ final class ValueLoopGraph {
                     ? isStable(operation.left, carried) || get(operation.left).unboxed
                     : isStable(operation.callee, carried);
         }
+        if (operation.excluded != UNASSIGNED && operation.op != ValueLoop.ELEMENT) {
+            steps.add(ValueLoop.Step.jump(BranchingValueLoop.SAME, operation.left, operation.excluded, false,
+                    steps.size() + 2, operation.cost));
+            steps.add(ValueLoop.Step.jump(BranchingValueLoop.EXIT, 0, 0, false, 0, operation.cost));
+        }
         steps.add(new ValueLoop.Step(operation.op, operation.left, right, second, operation.output, operation.callee,
                 arity, operation.site, stable, operation.unboxed, operation.expected, result.number, result.value,
                 operation.atom == UNASSIGNED ? null : caches.getFieldReadCache(operation.atom), operation.cost));
@@ -264,7 +272,7 @@ final class ValueLoopGraph {
                 emitOperation(operation, carried, undefined, caches, steps);
             } else if (operation.op == BranchingValueLoop.JUMP) {
                 if (edge.exits()) {
-                    steps.add(ValueLoop.Step.jump(BranchingValueLoop.EXIT, 0, 0, false, 0, operation.cost));
+                    steps.add(ValueLoop.Step.jump(BranchingValueLoop.EXIT, 0, 0, edge.ends, 0, operation.cost));
                     continue;
                 }
                 emitMoves(edge, operation.cost, steps);
@@ -289,7 +297,7 @@ final class ValueLoopGraph {
                 int branch = steps.size();
                 steps.add(null);
                 if (edge.exits()) {
-                    steps.add(ValueLoop.Step.jump(BranchingValueLoop.EXIT, 0, 0, false, 0, operation.cost));
+                    steps.add(ValueLoop.Step.jump(BranchingValueLoop.EXIT, 0, 0, edge.ends, 0, operation.cost));
                 } else {
                     emitMoves(edge, operation.cost, steps);
                     jumps.add(steps.size());
@@ -311,22 +319,24 @@ final class ValueLoopGraph {
         return end;
     }
 
-    /** The locals that some path replaces, each a merged register of the end. Drop those the body itself declares. */
+    /**
+     * The variables that some path replaces, each a merged register of the end. Drop those the body itself declares.
+     */
     private BitSet findCarried(BitSet fresh) {
         BitSet carried = new BitSet();
-        for (int local = 0; local < locals; local++) {
-            if (fresh.get(local)) {
+        for (int home = 0; home < homes.size(); home++) {
+            if (fresh.get(home)) {
                 continue;
             }
             int[] sources = new int[end.edges.size()];
             for (int i = 0; i < sources.length; i++) {
-                sources[i] = end.edges.get(i).bindings[local];
-                if (sources[i] != local) {
-                    carried.set(local);
+                sources[i] = end.edges.get(i).bindings[home];
+                if (sources[i] != home) {
+                    carried.set(home);
                 }
             }
-            if (carried.get(local)) {
-                end.phis.add(new Phi(local, local, sources));
+            if (carried.get(home)) {
+                end.phis.add(new Phi(home, home, sources));
             }
         }
         return carried;
@@ -336,28 +346,36 @@ final class ValueLoopGraph {
         return registers.get(register);
     }
 
-    /** One register for each capture and global, however often the body reads it. A local already has its own. */
+    /** Load a variable that has a register of its own into it. */
+    private void input(int home, boolean required) {
+        ValueLoop.Variable variable = homes.get(home);
+        input(variable.source(), variable.index(), home, required);
+    }
+
+    /**
+     * One register for each capture and global, however often the body reads it. A variable with a home has that one.
+     */
     int input(ValueLoop.Source source, int index, int register, boolean required) {
         for (int i = 0; i < inputs.size(); i++) {
             ValueLoop.Input input = inputs.get(i);
             if (input.source() == source && input.index() == index) {
                 if (required && !input.required()) {
-                    inputs.set(i, new ValueLoop.Input(source, index, input.register(), false, false, true));
+                    inputs.set(i, new ValueLoop.Input(source, index, input.register(), false, false, true, false));
                 }
                 return input.register();
             }
         }
         int target = register != UNASSIGNED ? register : add(variable(new ValueLoop.Variable(source, index)));
-        inputs.add(new ValueLoop.Input(source, index, target, false, false, required));
+        inputs.add(new ValueLoop.Input(source, index, target, false, false, required, false));
         return target;
     }
 
     boolean isDoubtful(ValueLoop.Source source, int index) {
-        return doubtful.contains(new ValueLoop.Variable(source, index));
+        return doubts.isDoubtful(new ValueLoop.Variable(source, index));
     }
 
     boolean isHeaderLocal(int local) {
-        return local == loop.counter() || local == loop.limit();
+        return loop != null && (local == loop.counter() || local == loop.limit());
     }
 
     boolean isInput(int register) {
@@ -383,14 +401,20 @@ final class ValueLoopGraph {
         return false;
     }
 
-    /** Whether a register keeps one value for a whole batch. The body assigns neither a capture nor a global. */
+    /** Whether a register keeps one value for a whole batch. */
     private boolean isStable(int register, BitSet carried) {
         return get(register).literal != null
-                || isInput(register) && !carried.get(register) && register != loop.counter();
+                || isInput(register) && !carried.get(register) && (loop == null || register != loop.counter());
     }
 
-    /** Locals in {@code fresh} belong to the body. Return null when no iteration could complete. */
-    ValueLoop link(FunctionCaches caches, BitSet fresh, int space, int calls) {
+    /**
+     * @param assigned
+     *            the captures and globals that some path assigns, if only what they hold already
+     * @param fresh
+     *            the locals that belong to the body
+     * @return null when no iteration could complete
+     */
+    ValueLoop link(FunctionCaches caches, BitSet assigned, BitSet fresh, int space, int calls) {
         if (end.edges.isEmpty()) {
             return null;
         }
@@ -399,15 +423,17 @@ final class ValueLoopGraph {
             operation.markOperands(this);
         }
         propagateForms();
-        // The other readers have settled which registers hold numbers. A test that works on either form follows them.
+        // The other readers have settled which registers hold numbers. Tests and keys that work in either form follow
+        // them.
         for (Operation operation : operations) {
             operation.settleTest(this);
+            operation.settleKey(this);
         }
         propagateForms();
         for (Phi phi : end.phis) {
             Register local = get(phi.register);
             if (!local.number && !local.value) {
-                // Nothing in the body reads this local. Keep the form its operations produce.
+                // Nothing in the body reads this variable. Keep the form its operations produce.
                 boolean number = true;
                 for (int source : phi.sources) {
                     number &= get(source).unboxed;
@@ -432,16 +458,21 @@ final class ValueLoopGraph {
         // A path need not test a value without which the plan does not start.
         operations.removeIf(operation -> operation.op == BranchingValueLoop.REQUIRE && isRequired(operation.left));
         coalesce();
+        ArrayList<Operation> invariants = takeInvariants(carried);
         ArrayList<ValueLoop.Output> outputs = new ArrayList<>();
-        for (int local = carried.nextSetBit(0); local >= 0; local = carried.nextSetBit(local + 1)) {
-            outputs.add(new ValueLoop.Output(local, get(local).number));
+        for (int home = carried.nextSetBit(0); home >= 0; home = carried.nextSetBit(home + 1)) {
+            outputs.add(ValueLoop.Output.of(homes.get(home), home, get(home).number));
         }
         inputs.replaceAll(input -> {
             Register register = get(input.register());
             return new ValueLoop.Input(input.source(), input.index(), input.register(), register.number,
-                    register.value || !input.required(), input.required());
+                    register.value || !input.required(), input.required(), assigned.get(input.register()));
         });
         int undefined = literal(JSUndefined.INSTANCE);
+        ArrayList<ValueLoop.Step> prologue = new ArrayList<>();
+        for (Operation operation : invariants) {
+            emitOperation(operation, carried, undefined, caches, prologue);
+        }
         ValueLoop.Step[] steps = emitSteps(carried, undefined, caches);
         double[] numbers = new double[registers.size()];
         JSValue[] literals = new JSValue[numbers.length];
@@ -455,9 +486,13 @@ final class ValueLoopGraph {
         for (Edge edge : end.edges) {
             cost = Math.max(cost, edge.cost);
         }
-        boolean counterValue = get(loop.counter()).value;
         ValueLoop.Input[] loads = inputs.toArray(ValueLoop.Input[]::new);
         ValueLoop.Output[] stores = outputs.toArray(ValueLoop.Output[]::new);
+        if (loop == null) {
+            return new GeneralValueLoop(space, cost, calls, numbers, literals, loads,
+                    prologue.toArray(ValueLoop.Step[]::new), steps, stores);
+        }
+        boolean counterValue = get(loop.counter()).value;
         int straight = steps.length;
         while (straight > 0 && ValueLoop.Move.of(steps[straight - 1]) != null) {
             straight--;
@@ -476,7 +511,7 @@ final class ValueLoopGraph {
 
     /** The register of a constant. Equal constants share one, so paths that agree on a value need no merge for it. */
     int literal(JSValue value) {
-        for (int i = locals; i < registers.size(); i++) {
+        for (int i = homes.size(); i < registers.size(); i++) {
             JSValue literal = get(i).literal;
             if (literal == value || literal instanceof JSNumber a && value instanceof JSNumber b
                     && Double.doubleToRawLongBits(a.value()) == Double.doubleToRawLongBits(b.value())) {
@@ -531,9 +566,38 @@ final class ValueLoopGraph {
         return operations.size();
     }
 
+    /**
+     * Take out the operations that give the same result in every iteration, which a batch runs once before the first
+     * one. The length of an array that a loop test reads is one. Nothing in the body can change it, since no step has
+     * an effect on an object. Only the operations before the first condition run in every iteration.
+     * <p>
+     * Only the plan of a loop that is not counted does this. The others need no step for the loop test.
+     */
+    private ArrayList<Operation> takeInvariants(BitSet carried) {
+        ArrayList<Operation> invariants = new ArrayList<>();
+        if (loop != null) {
+            return invariants;
+        }
+        BitSet constant = new BitSet();
+        for (int i = 0; i < registers.size(); i++) {
+            constant.set(i, isStable(i, carried) && (get(i).literal != null || isRequired(i)));
+        }
+        for (Operation operation : operations) {
+            // An operation that writes a merged register stands for the move into it.
+            if (operation.block == 0 && operation.isRepeatable() && operation.output == operation.result
+                    && constant.get(operation.left)
+                    && constant.get(operation.right != UNASSIGNED ? operation.right : operation.left)) {
+                invariants.add(operation);
+                constant.set(operation.output);
+            }
+        }
+        operations.removeAll(invariants);
+        return invariants;
+    }
+
     /** The register of a variable. Without a block of its own, it gets a number guard where the number is needed. */
     private Register variable(ValueLoop.Variable variable) {
-        return doubtful.contains(variable)
+        return doubts.isDoubtful(variable)
                 ? new Register(Kind.ANY, null, UNASSIGNED)
                 : new Register(Kind.EXPECTED, null, 0);
     }
@@ -555,13 +619,16 @@ final class ValueLoopGraph {
         /** Whether the path branches off, rather than continue what its block starts. */
         final boolean conditional;
         final int cost;
+        /** Whether the path leaves the loop. */
+        final boolean ends;
         private boolean exit;
         final Merge merge;
         private final ArrayList<Move> moves = new ArrayList<>();
         final int[] stack;
 
-        Edge(Merge merge, boolean conditional, int[] stack, int[] bindings, int block, int cost) {
+        Edge(Merge merge, boolean ends, boolean conditional, int[] stack, int[] bindings, int block, int cost) {
             this.merge = merge;
+            this.ends = ends;
             this.conditional = conditional;
             this.stack = stack;
             this.bindings = bindings;
@@ -586,9 +653,9 @@ final class ValueLoopGraph {
                 if (!target.number && !target.value) {
                     continue;
                 }
-                if (source == phi.local) {
-                    // The path keeps what the local held before the iteration, without a test of its own.
-                    graph.input(ValueLoop.Source.LOCAL, source, source, true);
+                if (source == phi.home) {
+                    // The path keeps what the variable held before the iteration, without a test of its own.
+                    graph.input(source, true);
                 }
                 Register from = graph.get(source);
                 boolean unbox = target.number && !from.number;
@@ -646,6 +713,8 @@ final class ValueLoopGraph {
         private final int cost;
         /** Where a jump or a branch leads. */
         Edge edge;
+        /** The object that a read must not have as its receiver, or -1. */
+        int excluded = UNASSIGNED;
         /** The outcome of the test for which a branch is taken, or that a stored result calls true. */
         boolean expected;
         private int left;
@@ -684,6 +753,11 @@ final class ValueLoopGraph {
             };
         }
 
+        /** Whether the operation is one step that only reads its operands and the objects they refer to. */
+        private boolean isRepeatable() {
+            return op >= 0 && op <= ValueLoop.XOR && op != ValueLoop.CALL && excluded == UNASSIGNED;
+        }
+
         /** Whether the operation is a test that accepts numbers and references alike. */
         private boolean isSettledLater() {
             int test = op == BranchingValueLoop.TEST ? site : op;
@@ -695,6 +769,9 @@ final class ValueLoopGraph {
                 return;
             }
             Register first = graph.get(left);
+            if (excluded != UNASSIGNED) {
+                graph.get(excluded).value = true;
+            }
             switch (op) {
                 case ValueLoop.CALL -> {
                     first.value = true;
@@ -713,10 +790,7 @@ final class ValueLoopGraph {
                 case ValueLoop.FIELD, ValueLoop.LENGTH, BranchingValueLoop.NULLISH, BranchingValueLoop.TYPEOF,
                         BranchingValueLoop.UNBOX, BranchingValueLoop.UNDETECTABLE ->
                     first.value = true;
-                case ValueLoop.COMPUTED -> {
-                    first.value = true;
-                    graph.get(right).value = true;
-                }
+                case ValueLoop.COMPUTED -> first.value = true;
                 case ValueLoop.ELEMENT -> {
                     first.value = true;
                     graph.get(right).number = true;
@@ -769,6 +843,17 @@ final class ValueLoopGraph {
             }
         }
 
+        /**
+         * Read an element by an unboxed number where the key exists in that form anyway, and by a reference otherwise.
+         */
+        private void settleKey(ValueLoopGraph graph) {
+            if (op == ValueLoop.COMPUTED) {
+                Register key = graph.get(right);
+                key.value |= !key.number;
+                op = key.number ? ValueLoop.ELEMENT : op;
+            }
+        }
+
         /** Compare unboxed numbers where both operands exist in that form anyway, and references otherwise. */
         private void settleTest(ValueLoopGraph graph) {
             if (!isSettledLater()) {
@@ -794,8 +879,8 @@ final class ValueLoopGraph {
         }
     }
 
-    /** A register that takes its value from the path an iteration came by, and the local it stands for, or -1. */
-    record Phi(int register, int local, int[] sources) {
+    /** A register that takes its value from the path an iteration came by, and the variable it stands for, or -1. */
+    record Phi(int register, int home, int[] sources) {
     }
 
     static final class Register {
