@@ -70,7 +70,8 @@ public final class TypedArrayPrototype {
             JSValue value = switch (kind) {
                 case KEYS -> JSNumber.of(current);
                 case VALUES -> typedArray.getJSElement(current);
-                case ENTRIES -> context.createJSArray(JSNumber.of(current), typedArray.getJSElement(current));
+                case ENTRIES ->
+                    context.createJSArray(new JSValue[]{JSNumber.of(current), typedArray.getJSElement(current)}, true);
             };
             return JSIterator.IteratorResult.of(context, value);
         }, "Array Iterator");

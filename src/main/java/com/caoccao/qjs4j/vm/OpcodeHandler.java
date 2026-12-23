@@ -145,16 +145,15 @@ public final class OpcodeHandler {
     static void handleArrayFrom(Opcode op, StackFrame frame) {
         int count = frame.operandU16();
         JSStackValue[] stack = frame.stack();
-        int sp = frame.sp;
-
-        JSValue[] elements = new JSValue[count];
-        for (int i = count - 1; i >= 0; i--) {
-            elements[i] = (JSValue) stack[--sp];
+        int start = frame.sp - count;
+        JSArray array = frame.virtualMachine.context.createJSArray(stack, start, count);
+        // The array takes the first slot. An element left in another one would stay reachable until the slot is reused.
+        for (int i = start + 1; i < frame.sp; i++) {
+            stack[i] = null;
         }
-        // The array takes the operand copy as its dense storage instead of appending each element. With no elements
-        // the opcode grows the stack, so the array goes through the checked push.
-        frame.sp = sp;
-        frame.push(frame.virtualMachine.context.createJSArray(elements, true));
+        // With no elements the opcode grows the stack, so the array goes through the checked push.
+        frame.sp = start;
+        frame.push(array);
         frame.advance(op);
     }
 
@@ -595,18 +594,11 @@ public final class OpcodeHandler {
         int firstRestArgumentIndex = frame.operandU16();
         int argumentCount = frame.getArgumentCount();
         JSContext context = frame.virtualMachine.context;
-        JSArray restArray;
-        if (firstRestArgumentIndex >= argumentCount) {
-            restArray = context.createJSArray();
-        } else if (firstRestArgumentIndex == 0) {
-            // The array constructor copies the values. The frame retains its original arguments.
-            restArray = context.createJSArray(frame.getArguments());
-        } else {
-            JSValue[] tail = new JSValue[argumentCount - firstRestArgumentIndex];
-            System.arraycopy(frame.getArguments(), firstRestArgumentIndex, tail, 0, tail.length);
-            restArray = context.createJSArray(tail, true);
-        }
-        frame.push(restArray);
+        // The array copies the values. The frame retains its original arguments.
+        frame.push(firstRestArgumentIndex >= argumentCount
+                ? context.createJSArray()
+                : context.createJSArray(frame.getArguments(), firstRestArgumentIndex,
+                        argumentCount - firstRestArgumentIndex));
         frame.pc = pc + op.getSize();
     }
 

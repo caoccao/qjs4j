@@ -252,7 +252,9 @@ final class PropertyOpcodes {
         }
 
         int index = (int) indexNumber.value();
-        array.set(index, value);
+        if (!array.tryAppendDataProperty(index, value)) {
+            array.set(index, value);
+        }
 
         frame.finishOpcode(op, sp);
     }

@@ -160,6 +160,35 @@ public class RegExpPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testExecResultIsAnOrdinaryArray() {
+        assertStringWithJavet(
+                """
+                        (() => {
+                          const describe = (m) => [m.length, Reflect.ownKeys(m).join(), Object.keys(m).join(),
+                            JSON.stringify(Object.getOwnPropertyDescriptors(m)), Array.isArray(m), JSON.stringify(m)].join('|');
+                          return [/(b)(x)?/.exec('abc'), /b/d.exec('abc'), /(?<first>b)(?<second>x)?/d.exec('abc'), /$/.exec(''),
+                            'abcb'.match(/b/), 'abc'.match(/(?<c>c)/)].map(describe).join(';');
+                        })()""",
+                """
+                        (() => {
+                          // Changing one result changes neither its layout for others nor their contents.
+                          const make = () => /(\\d)(\\d)/.exec('a12');
+                          const first = make();
+                          first.push('pushed');
+                          first.index = 'changed';
+                          first.extra = 1;
+                          delete first.input;
+                          first.length = 2;
+                          const second = make();
+                          second.groups = { g: 1 };
+                          second[1] = 9;
+                          second.reverse();
+                          return JSON.stringify([first, Reflect.ownKeys(first), first.index, first.groups === undefined, second,
+                            second.index, second.input, second.groups, Reflect.ownKeys(second), make(), make().index]);
+                        })()""");
+    }
+
+    @Test
     public void testFlagsAndPropertiesForIndicesAndUnicodeSets() {
         assertBooleanWithJavet("/a/d.hasIndices", "!/a/.hasIndices", "/a/v.unicodeSets", "!/a/u.unicodeSets");
         assertStringWithJavet("new RegExp('a', 'ig').flags", "Object.prototype.toString.call(/a/)");

@@ -99,9 +99,12 @@ public final class JSIterator extends JSObject {
         return toStringTag;
     }
 
-    /** Identifies the array values cursor. Direct steps also require the captured {@code next} to be intrinsic. */
-    public boolean isArrayValuesIterator() {
-        return iteratorFunction instanceof ArrayValues;
+    /**
+     * Whether {@link #stepValue()} takes the values of a built-in collection directly. Direct steps also require the
+     * captured {@code next} to be intrinsic.
+     */
+    public boolean isCollectionIterator() {
+        return iteratorFunction instanceof CollectionValues;
     }
 
     /**
@@ -129,13 +132,17 @@ public final class JSIterator extends JSObject {
     }
 
     /**
-     * Advance an iterator whose captured next method is intrinsic. Array values can go straight to the consumer without
-     * allocating an {@link IteratorResult} per element.
+     * Advance an iterator whose captured next method is intrinsic. The values of a built-in collection go straight to
+     * the consumer without allocating an {@link IteratorResult} per element.
      *
      * @return the value, or {@link JSIteratorHelper#ITERATOR_DONE} on completion
      */
     public JSStackValue stepValue() {
+        // Arrays have their own test, which lets the JIT compiler inline their step where other iterators run as well.
         if (iteratorFunction instanceof ArrayValues values) {
+            return values.nextValue();
+        }
+        if (iteratorFunction instanceof CollectionValues values) {
             return values.nextValue();
         }
         IteratorResult result = step();
@@ -187,19 +194,7 @@ public final class JSIterator extends JSObject {
     }
 
     private static JSIterator mapIterator(JSContext context, JSMap map, IteratorKind kind) {
-        JSMap.IterationCursor cursor = map.createIterationCursor();
-        return new JSIterator(context, () -> {
-            JSMap.IterationEntry entry = map.nextIterationEntry(cursor);
-            if (entry == null) {
-                return IteratorResult.done(context);
-            }
-            JSValue value = switch (kind) {
-                case KEYS -> entry.key();
-                case VALUES -> entry.value();
-                case ENTRIES -> context.createJSArray(entry.key(), entry.value());
-            };
-            return IteratorResult.of(context, value);
-        }, "Map Iterator", false);
+        return new JSIterator(context, new MapValues(context, map, kind), "Map Iterator", false);
     }
 
     /**
@@ -224,14 +219,7 @@ public final class JSIterator extends JSObject {
     }
 
     private static JSIterator setIterator(JSContext context, JSSet set, boolean entries) {
-        JSSet.IterationCursor cursor = set.createIterationCursor();
-        return new JSIterator(context, () -> {
-            JSValue value = set.nextIterationValue(cursor);
-            if (value == null) {
-                return IteratorResult.done(context);
-            }
-            return IteratorResult.of(context, entries ? context.createJSArray(value, value) : value);
-        }, "Set Iterator", false);
+        return new JSIterator(context, new SetValues(context, set, entries), "Set Iterator", false);
     }
 
     /**
@@ -260,26 +248,18 @@ public final class JSIterator extends JSObject {
     }
 
     /** The same cursor backs direct iteration and calls to next(), including calls from an element getter. */
-    private static final class ArrayValues implements IteratorFunction {
+    private static final class ArrayValues extends CollectionValues {
         /** Cleared on exhaustion, so a retained iterator releases its array and stays done if the array grows. */
         private JSArray array;
-        private final JSContext context;
         private long index;
 
         private ArrayValues(JSContext context, JSArray array) {
-            this.context = context;
+            super(context);
             this.array = array;
         }
 
         @Override
-        public IteratorResult next() {
-            JSStackValue value = nextValue();
-            return value == JSIteratorHelper.ITERATOR_DONE
-                    ? IteratorResult.done(context)
-                    : IteratorResult.of(context, (JSValue) value);
-        }
-
-        private JSStackValue nextValue() {
+        JSStackValue nextValue() {
             if (array == null || index >= array.getLength()) {
                 array = null;
                 return JSIteratorHelper.ITERATOR_DONE;
@@ -287,6 +267,29 @@ public final class JSIterator extends JSObject {
             // Advance before [[Get]], which may throw or re-enter this iterator.
             return JSIteratorHelper.getArrayLikeValue(array, index++);
         }
+    }
+
+    /**
+     * The iteration of a built-in collection, one value at a time. Once it has answered
+     * {@link JSIteratorHelper#ITERATOR_DONE} it always does, whatever happens to the collection afterwards.
+     */
+    private abstract static class CollectionValues implements IteratorFunction {
+        final JSContext context;
+
+        private CollectionValues(JSContext context) {
+            this.context = context;
+        }
+
+        @Override
+        public final IteratorResult next() {
+            JSStackValue value = nextValue();
+            return value == JSIteratorHelper.ITERATOR_DONE
+                    ? IteratorResult.done(context)
+                    : IteratorResult.of(context, (JSValue) value);
+        }
+
+        /** The next value, or {@link JSIteratorHelper#ITERATOR_DONE}. */
+        abstract JSStackValue nextValue();
     }
 
     /**
@@ -326,6 +329,58 @@ public final class JSIterator extends JSObject {
 
         public static IteratorResult of(JSContext context, JSValue value) {
             return new IteratorResult(context, value, false);
+        }
+    }
+
+    private static final class MapValues extends CollectionValues {
+        private final JSMap.IterationCursor cursor;
+        private final IteratorKind kind;
+        /** Cleared on exhaustion, so a retained iterator releases its map. */
+        private JSMap map;
+
+        private MapValues(JSContext context, JSMap map, IteratorKind kind) {
+            super(context);
+            this.map = map;
+            this.kind = kind;
+            cursor = map.createIterationCursor();
+        }
+
+        @Override
+        JSStackValue nextValue() {
+            JSMap.IterationEntry entry = map == null ? null : map.nextIterationEntry(cursor);
+            if (entry == null) {
+                map = null;
+                return JSIteratorHelper.ITERATOR_DONE;
+            }
+            return switch (kind) {
+                case KEYS -> entry.key();
+                case VALUES -> entry.value();
+                case ENTRIES -> context.createJSArray(new JSValue[]{entry.key(), entry.value()}, true);
+            };
+        }
+    }
+
+    private static final class SetValues extends CollectionValues {
+        private final JSSet.IterationCursor cursor;
+        private final boolean entries;
+        /** Cleared on exhaustion, so a retained iterator releases its set. */
+        private JSSet set;
+
+        private SetValues(JSContext context, JSSet set, boolean entries) {
+            super(context);
+            this.set = set;
+            this.entries = entries;
+            cursor = set.createIterationCursor();
+        }
+
+        @Override
+        JSStackValue nextValue() {
+            JSValue value = set == null ? null : set.nextIterationValue(cursor);
+            if (value == null) {
+                set = null;
+                return JSIteratorHelper.ITERATOR_DONE;
+            }
+            return entries ? context.createJSArray(new JSValue[]{value, value}, true) : value;
         }
     }
 }

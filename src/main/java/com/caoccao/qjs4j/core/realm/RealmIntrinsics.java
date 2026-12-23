@@ -87,6 +87,7 @@ public final class RealmIntrinsics {
      */
     private JSObject bigIntPrototype;
     private JSObject booleanPrototype;
+    private JSObject cachedArrayPrototype;
     private JSObject cachedDatePrototype;
     private JSObject cachedErrorConstructor;
     // Cached Object.prototype for fast internal object creation
@@ -189,7 +190,8 @@ public final class RealmIntrinsics {
         stringPrototype = intrinsicPrototypes.get(JSStringObject.NAME);
         symbolPrototype = intrinsicPrototypes.get(JSSymbolObject.NAME);
         // Array.prototype and its @@iterator, %Array.prototype.values%, exist once the realm is initialized.
-        arrayPrototypeValues = (JSObject) intrinsicPrototypes.get(JSArray.NAME).get(JSPropertyKey.SYMBOL_ITERATOR);
+        cachedArrayPrototype = intrinsicPrototypes.get(JSArray.NAME);
+        arrayPrototypeValues = (JSObject) cachedArrayPrototype.get(JSPropertyKey.SYMBOL_ITERATOR);
         errorPrototypeToString = intrinsicPrototypes.get(JSError.NAME).get(JSPropertyKey.TO_STRING);
         functionPrototypeCall = intrinsicPrototypes.get(JSFunction.NAME).get("call");
         objectPrototypeToString = intrinsicPrototypes.get(JSObject.NAME).get(JSPropertyKey.TO_STRING);
@@ -231,6 +233,13 @@ public final class RealmIntrinsics {
 
     public JSObject getAsyncGeneratorPrototype() {
         return asyncGeneratorPrototype;
+    }
+
+    /**
+     * {@code %Array.prototype%}, or null before the realm has finished initializing.
+     */
+    public JSObject getCachedArrayPrototype() {
+        return cachedArrayPrototype;
     }
 
     public JSObject getCachedDatePrototype() {
@@ -542,6 +551,7 @@ public final class RealmIntrinsics {
         asyncFunctionConstructor = null;
         asyncGeneratorFunctionPrototype = null;
         asyncGeneratorPrototype = null;
+        cachedArrayPrototype = null;
         cachedDatePrototype = null;
         cachedErrorConstructor = null;
         cachedObjectPrototype = null;

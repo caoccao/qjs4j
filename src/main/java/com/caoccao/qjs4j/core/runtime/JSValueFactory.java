@@ -151,6 +151,10 @@ public final class JSValueFactory {
         return initializePrototype(jsRegExp, context.getCachedRegExpPrototype(), JSRegExp.NAME);
     }
 
+    public JSArray initializeArray(JSArray array) {
+        return initializePrototype(array, context.getCachedArrayPrototype(), JSArray.NAME);
+    }
+
     public <T extends JSError> T initializeError(T error) {
         context.transferPrototype(error, error.getErrorName());
         context.captureStackTrace(error, null);

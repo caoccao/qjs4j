@@ -58,6 +58,33 @@ public class ExpressionContainsAwaitYieldTest {
     }
 
     @Test
+    public void testCallsAreFoundOutsideNestedFunctions() {
+        CallExpression call = new CallExpression(new Identifier("f", LOCATION), List.of(), false, LOCATION);
+        NewExpression construction = new NewExpression(new Identifier("F", LOCATION), List.of(), LOCATION);
+        TaggedTemplateExpression tagged = new TaggedTemplateExpression(new Identifier("f", LOCATION),
+                new TemplateLiteral(List.of("x"), List.of("x"), List.of(), LOCATION), LOCATION);
+        ArrowFunctionExpression arrow = new ArrowFunctionExpression(new FunctionParams(List.of(), List.of(), null),
+                call, false, LOCATION);
+        for (Expression expression : List.of(call, construction, tagged)) {
+            ArrayExpression array = new ArrayExpression(List.of(new Identifier("x", LOCATION), expression), LOCATION);
+            assertThat(array.containsCall()).isTrue();
+            // Each query keeps its own answer.
+            assertThat(array.containsClosure()).isFalse();
+            assertThat(array.containsAwait()).isFalse();
+            assertThat(array.containsYield()).isFalse();
+            assertThat(array.containsDirectEvalVarArguments()).isFalse();
+            for (ASTNode.SyntaxQuery query : ASTNode.SyntaxQuery.values()) {
+                assertThat(query.cachedResult(array)).isEqualTo(query == ASTNode.SyntaxQuery.CALL);
+            }
+        }
+        ArrayExpression closure = new ArrayExpression(List.of(arrow), LOCATION);
+        assertThat(closure.containsClosure()).isTrue();
+        assertThat(closure.containsCall()).isFalse();
+        assertThat(ASTNode.SyntaxQuery.CALL.cachedResult(closure)).isFalse();
+        assertThat(ASTNode.SyntaxQuery.CLOSURE.cachedResult(closure)).isTrue();
+    }
+
+    @Test
     public void testClassExpressionContainsAwaitAndYield() {
         ClassExpression awaitClassExpression = new ClassExpression(null,
                 new AwaitExpression(new Identifier("Base", LOCATION), LOCATION), List.of(), LOCATION);

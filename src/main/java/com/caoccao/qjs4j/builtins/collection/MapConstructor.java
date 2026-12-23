@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.builtins.collection;
 
+import com.caoccao.qjs4j.builtins.iterator.ElementCallback;
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
@@ -52,7 +53,7 @@ public final class MapConstructor {
         if (args.length < 2 || !JSTypeChecking.isCallable(args[1])) {
             return context.throwTypeError("not a function");
         }
-        JSValue callback = args[1];
+        ElementCallback callback = new ElementCallback(context, args[1]);
 
         JSValue items = JSValue.argumentOrUndefined(args, 0);
         JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, items);
@@ -80,7 +81,7 @@ public final class MapConstructor {
 
             JSValue key;
             try {
-                key = JSCall.call(context, callback, JSUndefined.INSTANCE, value, JSNumber.of(index));
+                key = callback.call(value, index);
             } catch (RuntimeException e) {
                 // A script error from a bytecode callback arrives as a Java exception; an engine defect is rethrown.
                 context.setPendingException(context.takeRejectionReason(e));

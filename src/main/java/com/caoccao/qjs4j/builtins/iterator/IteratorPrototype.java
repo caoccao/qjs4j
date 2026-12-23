@@ -60,11 +60,9 @@ public final class IteratorPrototype {
             if (kind == ArrayIteration.VALUES) {
                 return JSIterator.IteratorResult.of(context, JSIteratorHelper.getArrayLikeValue(arrayLike, index[0]++));
             }
-            JSArray pair = context.createJSArray();
-            pair.push(JSNumber.of(index[0]));
-            pair.push(JSIteratorHelper.getArrayLikeValue(arrayLike, index[0]));
+            JSValue[] pair = {JSNumber.of(index[0]), JSIteratorHelper.getArrayLikeValue(arrayLike, index[0])};
             index[0]++;
-            return JSIterator.IteratorResult.of(context, pair);
+            return JSIterator.IteratorResult.of(context, context.createJSArray(pair, true));
         }, "Array Iterator", false);
     }
 

@@ -46,6 +46,22 @@ public class OperandStackLimitTest {
     }
 
     @Test
+    public void testElementsBeforeACallAddNoSlotsToARecursion() {
+        // Each activation holds the call and at most two slots of the literal, whatever its length.
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(1024));
+                JSContext context = runtime.createContext()) {
+            assertThat(context.eval("""
+                    function last(n) { return n === 0 ? 0 : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, last(n - 1)].length; }
+                    function nested(n) { return n === 0 ? 0 : [1, 2, 3, 4, 5, 6, 7, [8, { v: nested(n - 1) }]].length; }
+                    function created(n) { this.v = n === 0 ? 0 : [1, 2, 3, 4, 5, 6, 7, 8, new created(n - 1)].length; }
+                    function tag(strings, n) { return tagged(n); }
+                    function tagged(n) { return n === 0 ? 0 : [1, 2, 3, 4, 5, 6, 7, 8, tag`${n - 1}`].length; }
+                    [last(120), nested(120), new created(120).v, tagged(80)].join()
+                    """).toString()).isEqualTo("12,8,9,9");
+        }
+    }
+
+    @Test
     public void testEveryCeilingGivesTheValueOrARangeError() {
         String[][] cases = {{"(function (a) { var x = a, y = a, z = a; return x + (y + z); })", "3"},
                 {"(function (a) { let x = a; function g() { return x; } return x + g() + (() => x)(); })", "3"},
