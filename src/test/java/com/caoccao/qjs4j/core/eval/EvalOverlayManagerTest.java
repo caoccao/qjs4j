@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.eval;
 
 import com.caoccao.qjs4j.BaseTest;
-import com.caoccao.qjs4j.core.JSGlobalObject;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPromise;
@@ -146,35 +145,6 @@ public class EvalOverlayManagerTest extends BaseTest {
     }
 
     @Test
-    public void testLookupSuppressionHidesTheOverlayWithoutUnwindingIt() {
-        // An indirect eval has to reach the real global scope, so it suppresses the overlay rather
-        // than popping it — the module body underneath is still running and still needs it.
-        manager.push(savedGlobals("x", new JSString("outer")), new LinkedHashSet<>(Set.of("y")));
-        assertThat(manager.hasFrames()).isTrue();
-        assertThat(manager.hasBinding("x")).isTrue();
-
-        manager.pushLookupSuppression();
-        manager.pushLookupSuppression();
-        assertThat(manager.hasFrames()).as("suppressed, not unwound").isFalse();
-        assertThat(manager.hasBinding("x")).isFalse();
-        assertThat(manager.hasBinding("y")).isFalse();
-
-        manager.popLookupSuppression();
-        assertThat(manager.hasBinding("x")).as("the outer suppression is still in force").isFalse();
-        manager.popLookupSuppression();
-        assertThat(manager.hasBinding("x")).isTrue();
-        assertThat(manager.hasFrames()).isTrue();
-
-        // Unbalanced pops cannot drive the depth negative, which would make the next push read as
-        // "not suppressed".
-        manager.popLookupSuppression();
-        manager.pushLookupSuppression();
-        assertThat(manager.hasBinding("x")).isFalse();
-        manager.resetLookupSuppression();
-        assertThat(manager.hasBinding("x")).isTrue();
-    }
-
-    @Test
     public void testPushAndPopTrackWhichNamesAnOverlayOwns() {
         assertThat(manager.hasFrames()).isFalse();
         assertThat(manager.hasBinding("x")).isFalse();
@@ -246,17 +216,17 @@ public class EvalOverlayManagerTest extends BaseTest {
         // Suspension is per stack, not per frame: a nested evaluation has to see through all of
         // them, and resuming has to put every name back that any of them owns.
         setGlobal(X, "outer");
-        manager.push(savedGlobals("x", new JSString("outer")), Set.of());
+        manager.push(savedGlobals("x", new JSString("outer")), new LinkedHashSet<>());
         setGlobal(X, "first");
         manager.push(new LinkedHashMap<>(), new LinkedHashSet<>(Set.of("y")));
         setGlobal(Y, "second");
 
-        JSGlobalObject.EvalOverlaySnapshot snapshot = manager.suspend();
+        EvalOverlayManager.Suspension suspension = manager.suspend();
         assertThat(globalText(X)).as("the first frame's name is restored").isEqualTo("outer");
         assertThat(context.getGlobalObject().has(Y)).as("the second frame's name is deleted").isFalse();
-        assertThat(snapshot.absentKeys()).isEmpty();
+        assertThat(suspension.overlays()).containsOnlyKeys("x", "y").doesNotContainValue(null);
 
-        manager.resume(snapshot);
+        manager.resume(suspension);
         assertThat(globalText(X)).isEqualTo("first");
         assertThat(globalText(Y)).isEqualTo("second");
     }
@@ -270,11 +240,14 @@ public class EvalOverlayManagerTest extends BaseTest {
         // one back by any means.
         context.getGlobalObject().defineProperty(X, new JSString("overlay"),
                 JSPropertyDescriptor.DataState.Configurable);
-        manager.push(savedGlobals("x", new JSString("outer")), Set.of());
+        manager.push(savedGlobals("x", new JSString("outer")), new LinkedHashSet<>());
 
-        JSGlobalObject.EvalOverlaySnapshot snapshot = manager.suspend();
+        EvalOverlayManager.Suspension suspension = manager.suspend();
         assertThat(globalText(X)).isEqualTo("outer");
-        assertThat(snapshot.values().get("x")).hasToString("overlay");
+        manager.resume(suspension);
+        assertThat(globalText(X)).isEqualTo("overlay");
+        assertThat(context.getGlobalObject().getOwnPropertyDescriptor(X).isWritable())
+                .as("the overlay comes back with the attributes it had").isFalse();
     }
 
     @Test
@@ -284,13 +257,14 @@ public class EvalOverlayManagerTest extends BaseTest {
         manager.push(new LinkedHashMap<>(), new LinkedHashSet<>(Set.of("y")));
         assertThat(context.getGlobalObject().has(Y)).isFalse();
 
-        JSGlobalObject.EvalOverlaySnapshot snapshot = manager.suspend();
-        assertThat(snapshot.absentKeys()).containsExactly("y");
-        assertThat(snapshot.values()).isEmpty();
+        EvalOverlayManager.Suspension suspension = manager.suspend();
+        assertThat(suspension.overlays()).containsOnlyKeys("y").containsValue(null);
 
         setGlobal(Y, "leaked");
-        manager.resume(snapshot);
+        manager.resume(suspension);
         assertThat(context.getGlobalObject().has(Y)).isFalse();
+        assertThat(manager.getHiddenGlobal("y")).as("the global the code made is under the overlay")
+                .hasToString("leaked");
     }
 
     @Test
@@ -300,14 +274,49 @@ public class EvalOverlayManagerTest extends BaseTest {
         setGlobal(X, "overlay");
         setGlobal(Y, "overlay");
 
-        JSGlobalObject.EvalOverlaySnapshot snapshot = manager.suspend();
+        EvalOverlayManager.Suspension suspension = manager.suspend();
         assertThat(globalText(X)).as("the nested evaluation sees the realm").isEqualTo("outer");
         assertThat(context.getGlobalObject().has(Y)).isFalse();
-        assertThat(manager.hasFrames()).as("suspending does not unwind the stack").isTrue();
+        assertThat(manager.hasFrames()).as("code in the global scope sees no overlay").isFalse();
+        assertThat(manager.hasBinding("x")).isFalse();
 
-        manager.resume(snapshot);
+        // An eval of that code has an overlay of its own, which is gone when the others come back.
+        manager.push(savedGlobals("x", new JSString("outer")), new LinkedHashSet<>());
+        assertThat(manager.hasBinding("x")).isTrue();
+        assertThat(manager.hasBinding("y")).isFalse();
+        manager.pop();
+        context.getGlobalObject().delete(X);
+        setGlobal(Y, "made");
+
+        manager.resume(suspension);
         assertThat(globalText(X)).isEqualTo("overlay");
         assertThat(globalText(Y)).isEqualTo("overlay");
+        assertThat(manager.hasBinding("x")).isTrue();
+        assertThat(manager.getHiddenGlobal("x")).as("a global the code deleted stays deleted").isNull();
+        assertThat(manager.getHiddenGlobal("y")).hasToString("made");
+    }
+
+    @Test
+    public void testSuspendUnderTwoOverlaysOfANameRestoresTheGlobal() {
+        setGlobal(X, "outer");
+        manager.push(savedGlobals("x", new JSString("outer")), new LinkedHashSet<>());
+        setGlobal(X, "first");
+        manager.push(savedGlobals("x", new JSString("first")), new LinkedHashSet<>());
+        setGlobal(X, "second");
+
+        EvalOverlayManager.Suspension suspension = manager.suspend();
+        assertThat(globalText(X)).isEqualTo("outer");
+        setGlobal(X, "changed");
+        manager.resume(suspension);
+        assertThat(globalText(X)).isEqualTo("second");
+        assertThat(manager.getHiddenGlobal("x")).hasToString("changed");
+
+        // Eval code can delete what it sees under a name.
+        context.getGlobalObject().delete(X);
+        suspension = manager.suspend();
+        assertThat(globalText(X)).isEqualTo("changed");
+        manager.resume(suspension);
+        assertThat(context.getGlobalObject().has(X)).isFalse();
     }
 
     @Test

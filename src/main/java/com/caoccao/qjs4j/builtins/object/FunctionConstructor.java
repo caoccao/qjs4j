@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
+import com.caoccao.qjs4j.core.eval.CompilationCache;
+import com.caoccao.qjs4j.core.eval.CompiledCode;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
@@ -123,13 +125,19 @@ public final class FunctionConstructor {
         parameterValidationSource.append("\n}");
 
         try {
-            // Validate parameter list in isolation so comment/string bridging from body
-            // cannot make malformed parameters parse successfully.
-            new Compiler(parameterValidationSource.toString(), filename).setContext(context).parse(false);
-
-            // Compile the function
-            JSBytecodeFunction func = new Compiler(functionSource.toString(), filename).setContext(context)
-                    .compile(false).function();
+            Compiler compiler = new Compiler(functionSource.toString(), filename).setContext(context);
+            CompilationCache cache = context.getCompilationCache();
+            // Where the parameters end is part of the key: the same text can be divided in a way that is an error.
+            Compiler.CacheKey key = compiler.getCacheKey(paramsSource.length());
+            CompiledCode code = cache.find(key);
+            if (code == null) {
+                // Validate parameter list in isolation so comment/string bridging from body
+                // cannot make malformed parameters parse successfully.
+                new Compiler(parameterValidationSource.toString(), filename).setContext(context).parse(false);
+                code = new CompiledCode(compiler.compile(false));
+                cache.add(key, code);
+            }
+            JSBytecodeFunction func = code.createFunction();
 
             // Initialize the function's prototype chain
             func.initializePrototypeChain(context);

@@ -21,8 +21,6 @@ import com.caoccao.qjs4j.core.global.GlobalNumberParser;
 import com.caoccao.qjs4j.core.global.GlobalObjectInitializer;
 import com.caoccao.qjs4j.core.global.UriCodec;
 
-import java.util.*;
-
 /**
  * The global object with built-in functions. Based on ECMAScript specification global properties and functions.
  * <p>
@@ -59,9 +57,6 @@ public final class JSGlobalObject {
      */
     public void initialize() {
         GlobalObjectInitializer.initialize(context, globalObject, console, jsonObject);
-    }
-
-    public record EvalOverlaySnapshot(Map<String, JSValue> values, Set<String> absentKeys) {
     }
 
     public static class GlobalFunction {

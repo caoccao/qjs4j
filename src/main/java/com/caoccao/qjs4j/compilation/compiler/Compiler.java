@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.compilation.lexer.Lexer;
 import com.caoccao.qjs4j.compilation.parser.Parser;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
@@ -33,6 +34,7 @@ import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.Bytecode;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -83,9 +85,30 @@ public final class Compiler {
      *             if compilation fails
      */
     public CompileResult compile(boolean isModule) {
-        Program ast = null;
+        Program ast;
         try {
             ast = parse(isModule);
+        } catch (JSCompilerException | JSErrorException e) {
+            throw e;
+        } catch (Exception e) {
+            throw createUnexpectedException(e, null);
+        }
+        return compile(ast);
+    }
+
+    /**
+     * Compile what {@link #parse(boolean)} of this compiler returned, for a caller that needs to know what the source
+     * declares before it can say how to compile it.
+     *
+     * @param ast
+     *            the program
+     * @return the bytecode function and the program
+     * @throws JSCompilerException
+     *             if compilation fails
+     */
+    public CompileResult compile(Program ast) {
+        boolean isModule = ast.isModule();
+        try {
             validateTopLevelUsingDeclarations(ast, isModule);
             BytecodeCompiler compiler = new BytecodeCompiler();
             compiler.setContext(context);
@@ -114,8 +137,29 @@ public final class Compiler {
         } catch (StackOverflowError e) {
             throw createStackOverflowException();
         } catch (Exception e) {
-            throw new JSCompilerException("Unexpected compilation error: " + e.getMessage(), e, ast);
+            throw createUnexpectedException(e, ast);
         }
+    }
+
+    /**
+     * What the code of this script or eval depends on, as the key of a cache that keeps compiled code: the source and
+     * every setting that changes how it parses or compiles. The caller adds what it knows of the place the code is for.
+     *
+     * @param site
+     *            the place, compared by {@code equals}, or null when the code does not depend on any
+     * @return the key, or null when the code depends on private names of the class a direct eval is in, which each
+     *         evaluation of the class creates anew
+     */
+    public CacheKey getCacheKey(Object site) {
+        if (!evalPrivateSymbols.isEmpty()) {
+            return null;
+        }
+        JSRuntimeOptions options = context.getRuntime().getOptions();
+        int settings = (isEval ? 1 : 0) | (classFieldEval ? 1 << 1 : 0) | (evalAllowNewTarget ? 1 << 2 : 0)
+                | (evalAllowSuperCall ? 1 << 3 : 0) | (evalAllowSuperProperty ? 1 << 4 : 0)
+                | (inheritedStrictMode ? 1 << 5 : 0) | (predeclareProgramLexicalsAsLocals ? 1 << 6 : 0)
+                | (options.isDecoratorsEnabled() ? 1 << 7 : 0) | (options.isProperTailCalls() ? 1 << 8 : 0);
+        return new CacheKey(source, fileName, settings, site);
     }
 
     /**
@@ -241,6 +285,30 @@ public final class Compiler {
      */
     private static JSRangeErrorException createStackOverflowException() {
         return new JSRangeErrorException(MAXIMUM_CALL_STACK_SIZE_EXCEEDED);
+    }
+
+    private static JSCompilerException createUnexpectedException(Exception cause, Program ast) {
+        return new JSCompilerException("Unexpected compilation error: " + cause.getMessage(), cause, ast);
+    }
+
+    /**
+     * What compiled code depends on; see {@link #getCacheKey(Object)}. Code compiled for equal keys is interchangeable.
+     *
+     * @param source
+     *            the source
+     * @param fileName
+     *            the name the code gives as its own
+     * @param settings
+     *            the settings of the compiler and the runtime, a bit each
+     * @param site
+     *            the place the code is for, or null
+     */
+    public record CacheKey(String source, String fileName, int settings, Object site) {
+        /** The file name rarely tells two keys apart. */
+        @Override
+        public int hashCode() {
+            return (source.hashCode() * 31 + settings) * 31 + Objects.hashCode(site);
+        }
     }
 
     public record CompileResult(JSBytecodeFunction function, Program ast) {
