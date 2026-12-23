@@ -43,13 +43,12 @@ final class ArrayDestructuringCompiler {
             restIndex++;
         }
         boolean hasRest = restIndex < elements.size();
-        int doneLocal = IteratorCompiler.startArrayDestructuring(ctx,
-                assignment ? "#arrayAssignIterDone" : "#arrayPatternIteratorDone", hasRest);
+        IteratorCompiler.startArrayDestructuring(ctx);
         for (int i = 0; i < restIndex; i++) {
             Pattern element = elements.get(i);
             // Resolve an assignment target before stepping the iterator.
             int depth = assignment ? ExpressionDestructuringAssignmentCompiler.prepare(ctx, (Expression) element) : 0;
-            IteratorCompiler.emitNextDestructuringValue(ctx, depth, doneLocal);
+            IteratorCompiler.emitNextDestructuringValue(ctx, depth);
             if (element == null) {
                 ctx.emitter.emitOpcode(Opcode.DROP);
             } else if (assignment) {
@@ -59,7 +58,8 @@ final class ArrayDestructuringCompiler {
             }
         }
         if (!hasRest) {
-            IteratorCompiler.emitIteratorCloseUnlessDone(ctx, doneLocal);
+            // Closing the record of an iterator that is done only removes it.
+            ctx.emitter.emitOpcode(Opcode.ITERATOR_CLOSE);
         } else if (assignment) {
             Expression target = ((SpreadElement) elements.get(restIndex)).getArgument();
             int depth = ExpressionDestructuringAssignmentCompiler.prepare(ctx, target);

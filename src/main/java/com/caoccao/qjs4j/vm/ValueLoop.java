@@ -68,7 +68,10 @@ class ValueLoop {
     /** Calls, whose resolved targets one batch can keep. */
     final int calls;
     final boolean counterValue;
-    /** The most handler dispatches the interpreter would charge for one iteration, whichever path it takes. */
+    /**
+     * The most handler dispatches the interpreter would charge for one iteration, whichever path it takes. An array
+     * pattern counts as one, although it can take more.
+     */
     final int handlerCost;
     final Input[] inputs;
     final JSValue[] literals;
@@ -377,6 +380,10 @@ class ValueLoop {
         /** Why the plan did not start with this value, or null when that says nothing about the variable. */
         Mismatch explain(StackFrame frame) {
             boolean rejects = false;
+            if (source == Source.ARRAY_ITERATION) {
+                // A script has changed how arrays iterate. It can undo that, and until then the plan does not start.
+                return null;
+            }
             if (source == Source.GLOBAL) {
                 JSContext context = frame.virtualMachine.context;
                 GlobalVariableCache cache = frame.caches.getGlobalVariableCache(index);
@@ -400,6 +407,8 @@ class ValueLoop {
 
         boolean load(StackFrame frame, double[] numbers, JSValue[] values) {
             JSValue current = switch (source) {
+                case ARRAY_ITERATION ->
+                    frame.virtualMachine.context.isArrayIterationIntact() ? JSUndefined.INSTANCE : null;
                 case CAPTURE -> NumericLoop.receiver(frame, ~index);
                 case GLOBAL -> frame.resolvesFreeNamesGlobally() && !frame.hasDynamicVarBindings()
                         ? loadGlobal(frame.caches.getGlobalVariableCache(index), frame.virtualMachine.context)
@@ -512,6 +521,8 @@ class ValueLoop {
     }
 
     enum Source {
+        /** No value, but the condition that an array pattern on an array runs no script. */
+        ARRAY_ITERATION,
         CAPTURE,
         GLOBAL,
         /** The object that has the globals as properties. */

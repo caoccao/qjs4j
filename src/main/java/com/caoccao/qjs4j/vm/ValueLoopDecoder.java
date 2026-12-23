@@ -31,6 +31,10 @@ import java.util.TreeMap;
  * read or change the variable, so the loop loads it once per batch and stores its last value. The global object shows a
  * global as a property. A read that could find an assigned one there keeps away from that object.
  * <p>
+ * An array literal is a list of registers until something needs the object, and so is an entry that a {@code for...of}
+ * loop gets from an iterator. An array pattern reads the elements without an iterator. A swap of two variables only
+ * moves values between registers then, as it does in V8 after escape analysis.
+ * <p>
  * A {@code try} block needs no work of its own. Every step is pure, and one that would throw fails its guard instead,
  * so no path of the plan leads to a handler. An instruction the plan does not cover ends its path in the same way: the
  * interpreter runs the iterations that get there.
@@ -82,14 +86,19 @@ final class ValueLoopDecoder {
     private int sp;
     private int space = 2;
     private int[] stack;
+    /** What the loop iterates, or null when it is not a {@code for...of} loop. */
+    private final Values values;
 
     /**
      * @param loop
      *            the loop test and step, or null when both belong to the body
+     * @param values
+     *            what the loop iterates, or null when it is not a {@code for...of} loop
      */
-    private ValueLoopDecoder(Bytecode code, NumericLoopDecoder.Header loop, int body, int end, FunctionCaches caches,
-            ValueLoop.Doubts doubts) {
+    private ValueLoopDecoder(Bytecode code, NumericLoopDecoder.Header loop, Values values, int body, int end,
+            FunctionCaches caches, ValueLoop.Doubts doubts) {
         this.code = code;
+        this.values = values;
         this.caches = caches;
         doubts.observe(caches);
         this.body = body;
@@ -101,9 +110,10 @@ final class ValueLoopDecoder {
             homes.add(new ValueLoop.Variable(ValueLoop.Source.LOCAL, i));
         }
         findAssignments(doubts);
-        graph = new ValueLoopGraph(loop, homes, doubts);
-        // An increment pushes its literal above the operand.
-        stack = new int[end - pc + 2];
+        graph = new ValueLoopGraph(loop, values != null, homes, doubts);
+        // No instruction pushes more than two values for each of its bytes. An increment pushes its literal above the
+        // operand.
+        stack = new int[2 * (end - pc) + 2];
         bindings = new int[homes.size()];
         Arrays.setAll(bindings, i -> i);
     }
@@ -222,6 +232,25 @@ final class ValueLoopDecoder {
     /** Stack: left right -> condition. The branch that follows usually consumes it without a value in between. */
     private boolean compare(int test, int left, int right, boolean expected) {
         return left != UNASSIGNED && right != UNASSIGNED && defer(new Condition(test, left, right, expected));
+    }
+
+    /** Replace an array literal by the array, because something needs the object. */
+    private boolean createArray(int slot) {
+        int item = stack[slot];
+        if (!(deferred.get(~item) instanceof Literal literal) || literal.elements.length == 0
+                || literal.elements.length > ArrayOperation.MAX_ELEMENTS) {
+            return false;
+        }
+        int[] elements = literal.elements;
+        ValueLoopGraph.Operation creation = emitCall(elements[0], ValueLoopGraph.Kind.OTHER,
+                Arrays.copyOfRange(elements, 1, elements.length));
+        creation.intrinsic = ArrayOperation.CREATE;
+        int array = stack[--sp];
+        for (int i = 0; i < sp; i++) {
+            // Every copy is the same object.
+            stack[i] = stack[i] == item ? array : stack[i];
+        }
+        return true;
     }
 
     private ValueLoop decode() {
@@ -379,6 +408,23 @@ final class ValueLoopDecoder {
                 push(reference);
                 return push(value);
             }
+            case RETURN, RETURN_UNDEF -> {
+                leave(true);
+                return true;
+            }
+            case ROT3L -> {
+                // Stack: value reference -> reference value. The reference of a global takes two slots.
+                cost++;
+                if (!isReference(0)) {
+                    return false;
+                }
+                int reference = stack[--sp];
+                if (!hasValues(1)) {
+                    return false;
+                }
+                int value = stack[--sp];
+                return push(reference) && push(value);
+            }
             case PUSH_I8 -> {
                 cost++;
                 return push(graph.literal(JSNumber.of(code.getInstructions()[operand])));
@@ -484,6 +530,13 @@ final class ValueLoopDecoder {
             case EQ, NEQ -> {
                 cost++;
                 return hasValues(2) && decodeLooseEquality(op == Opcode.EQ);
+            }
+            case IS_UNDEFINED -> {
+                if (!hasValues(1)) {
+                    return false;
+                }
+                cost++;
+                return compare(BranchingValueLoop.SAME, stack[--sp], graph.literal(JSUndefined.INSTANCE), true);
             }
             case IS_UNDEFINED_OR_NULL -> {
                 if (!hasValues(1)) {
@@ -595,12 +648,39 @@ final class ValueLoopDecoder {
             case CALL, CALL_METHOD -> {
                 return decodeCall(code.readU16(operand));
             }
+            case ARRAY_FROM -> {
+                int count = code.readU16(operand);
+                cost++;
+                if (!hasValues(count)) {
+                    return false;
+                }
+                sp -= count;
+                return defer(new Literal(Arrays.copyOfRange(stack, sp, sp + count)));
+            }
+            case FOR_OF_START -> {
+                return startPattern();
+            }
+            case FOR_OF_NEXT -> {
+                return operand - 1 == body && values != null ? takeNext() : takeItem(code.readU8(operand));
+            }
+            case ITERATOR_CLOSE -> {
+                if (values != null && !hasPattern()) {
+                    // The loop closes its own iterator before a return, or before it goes on with an outer loop.
+                    leave(true);
+                    return true;
+                }
+                // Stack: iterator next close -> empty. An array iterator has no method to call here. A pattern without
+                // a step has not found out whether its source is an array.
+                sp -= NumericLoop.Iteration.RECORD_SIZE;
+                return isPattern(sp) && deferred.get(~stack[sp]) instanceof Pattern pattern
+                        && (pattern.literal != null || pattern.index > 0);
+            }
             case DUP -> {
-                return sp > 0 && (stack[sp - 1] >= 0 || deferred.get(~stack[sp - 1]) instanceof Condition)
-                        && push(stack[sp - 1]);
+                return sp > 0 && isCopyable(stack[sp - 1]) && push(stack[sp - 1]);
             }
             case DROP -> {
-                return sp > 0 && (stack[sp - 1] >= 0 || deferred.get(~stack[sp - 1]) instanceof Condition) && --sp >= 0;
+                return sp > 0 && (isCopyable(stack[sp - 1]) || deferred.get(~stack[sp - 1]) == Marker.DONE)
+                        && --sp >= 0;
             }
             default -> {
                 return false;
@@ -649,7 +729,7 @@ final class ValueLoopDecoder {
             Opcode op = Opcode.decode(code.getInstructions()[pc]);
             pc += op.getSize();
             if (pc > end || !decodeInstruction(op, operand)) {
-                leave();
+                leave(false);
             }
             reserveStack();
         }
@@ -815,14 +895,27 @@ final class ValueLoopDecoder {
         return -1;
     }
 
-    /** Whether the top of the stack holds registers. A condition becomes one where something needs its value. */
+    /** Whether the stack holds the record of an array pattern. */
+    private boolean hasPattern() {
+        for (int slot = 0; slot <= sp - NumericLoop.Iteration.RECORD_SIZE; slot++) {
+            if (isPattern(slot)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the top of the stack holds registers. A condition or an array literal becomes one where something needs
+     * its value.
+     */
     private boolean hasValues(int count) {
         if (sp < count) {
             return false;
         }
         for (int i = sp - count; i < sp; i++) {
             materialize(i);
-            if (stack[i] < 0) {
+            if (stack[i] < 0 && !createArray(i)) {
                 return false;
             }
         }
@@ -867,9 +960,21 @@ final class ValueLoopDecoder {
         return text && next < end && code.readOpcode(next) == OpcodeCodes.ADD;
     }
 
+    /** Whether a stack slot holds something that can be there twice, or not at all. */
+    private boolean isCopyable(int slot) {
+        return slot >= 0 || deferred.get(~slot) instanceof Condition || deferred.get(~slot) instanceof Literal;
+    }
+
     private boolean isNullish(int register) {
         JSValue literal = graph.get(register).literal;
         return literal == JSUndefined.INSTANCE || literal == JSNull.INSTANCE;
+    }
+
+    /** Whether the record of an array pattern starts at a stack slot. */
+    private boolean isPattern(int slot) {
+        return slot >= 0 && stack[slot] < 0 && deferred.get(~stack[slot]) instanceof Pattern && stack[slot + 1] < 0
+                && deferred.get(~stack[slot + 1]) == Marker.RECORD && stack[slot + 2] < 0
+                && deferred.get(~stack[slot + 2]) == Marker.RECORD;
     }
 
     /** Whether a local has a value here. A slot that belongs to an inner scope has none outside of it. */
@@ -931,7 +1036,7 @@ final class ValueLoopDecoder {
             }
             for (int source : sources) {
                 if (source < 0) {
-                    // Paths that hold different handlers or methods have no common state.
+                    // Paths that hold different handlers, methods or array literals have no common state.
                     merge.exit = true;
                     return;
                 }
@@ -951,12 +1056,17 @@ final class ValueLoopDecoder {
         reachable = false;
     }
 
-    /** End this path at an instruction the plan does not cover. */
-    private void leave() {
+    /**
+     * End this path at an instruction the plan does not cover.
+     *
+     * @param ends
+     *            whether the path leaves the loop there
+     */
+    private void leave(boolean ends) {
         graph.discardBlock();
         ValueLoopGraph.Operation exit = new ValueLoopGraph.Operation(BranchingValueLoop.JUMP, UNASSIGNED, UNASSIGNED,
                 UNASSIGNED, block, cost);
-        exit.edge = new ValueLoopGraph.Edge(null, false, false, new int[0], bindings, block, cost);
+        exit.edge = new ValueLoopGraph.Edge(null, ends, false, new int[0], bindings, block, cost);
         graph.add(exit);
         reachable = false;
     }
@@ -1043,6 +1153,27 @@ final class ValueLoopDecoder {
         space = Math.max(space, depth);
     }
 
+    /**
+     * Stack: array -> iterator next close. Nothing can tell that there is no iterator as long as iterating an array
+     * runs no script, which a batch checks once.
+     */
+    private boolean startPattern() {
+        cost++;
+        if (sp == 0) {
+            return false;
+        }
+        int source = stack[--sp];
+        Literal literal = null;
+        if (source < 0) {
+            if (!(deferred.get(~source) instanceof Literal pending)) {
+                return false;
+            }
+            literal = pending;
+        }
+        graph.input(ValueLoop.Source.ARRAY_ITERATION, 0, UNASSIGNED, true);
+        return defer(new Pattern(source, literal, 0)) && defer(Marker.RECORD) && defer(Marker.RECORD);
+    }
+
     /** Compute a condition as a value: a boolean, or the number it converts to. */
     private int store(Condition condition, ValueLoopGraph.Kind kind) {
         int output = graph.add(new ValueLoopGraph.Register(kind, null, block));
@@ -1052,6 +1183,38 @@ final class ValueLoopDecoder {
         test.expected = condition.expected;
         test.unboxed = kind == ValueLoopGraph.Kind.NUMBER;
         return output;
+    }
+
+    /** Stack: iterator next close [operands] -> iterator next close [operands] value done, for an array pattern. */
+    private boolean takeItem(int depth) {
+        int slot = sp - depth - NumericLoop.Iteration.RECORD_SIZE;
+        if (!isPattern(slot)) {
+            return false;
+        }
+        Pattern pattern = (Pattern) deferred.get(~stack[slot]);
+        int index = pattern.index;
+        defer(new Pattern(pattern.source, pattern.literal, index + 1));
+        stack[slot] = stack[--sp];
+        if (pattern.literal != null) {
+            int[] elements = pattern.literal.elements;
+            push(index < elements.length ? elements[index] : graph.literal(JSUndefined.INSTANCE));
+        } else {
+            emitCall(pattern.source, ValueLoopGraph.Kind.ANY,
+                    graph.literal(JSNumber.of(index))).intrinsic = ArrayOperation.ITEM;
+        }
+        return defer(Marker.DONE);
+    }
+
+    /** Stack: empty -> value done, above the iterator of the loop. An iteration only starts when there is a value. */
+    private boolean takeNext() {
+        cost++;
+        emit(GeneralValueLoop.NEXT, UNASSIGNED, UNASSIGNED, ValueLoopGraph.Kind.ANY);
+        if (values == Values.PAIRS) {
+            emit(GeneralValueLoop.NEXT_SECOND, UNASSIGNED, UNASSIGNED, ValueLoopGraph.Kind.ANY);
+            sp -= 2;
+            defer(new Literal(new int[]{stack[sp], stack[sp + 1]}));
+        }
+        return push(graph.literal(JSBoolean.FALSE));
     }
 
     private static boolean contains(int[] sources, int register) {
@@ -1075,7 +1238,7 @@ final class ValueLoopDecoder {
      */
     static ValueLoop decode(Bytecode code, NumericLoopDecoder.Header loop, int end, FunctionCaches caches,
             ValueLoop.Doubts doubts) {
-        return new ValueLoopDecoder(code, loop, loop.body(), end, caches, doubts).decode();
+        return new ValueLoopDecoder(code, loop, null, loop.body(), end, caches, doubts).decode();
     }
 
     /**
@@ -1089,7 +1252,24 @@ final class ValueLoopDecoder {
      */
     static GeneralValueLoop decodeGeneral(Bytecode code, int header, int end, FunctionCaches caches,
             ValueLoop.Doubts doubts) {
-        return (GeneralValueLoop) new ValueLoopDecoder(code, null, header, end, caches, doubts).decode();
+        return (GeneralValueLoop) new ValueLoopDecoder(code, null, null, header, end, caches, doubts).decode();
+    }
+
+    /**
+     * Decode a {@code for...of} loop over a built-in collection.
+     *
+     * @param header
+     *            the step of the iterator
+     * @param end
+     *            the last jump back to the header
+     * @param pairs
+     *            whether the iterator gives entries
+     * @return null when no iteration could complete
+     */
+    static GeneralValueLoop decodeIteration(Bytecode code, int header, int end, FunctionCaches caches,
+            ValueLoop.Doubts doubts, boolean pairs) {
+        return (GeneralValueLoop) new ValueLoopDecoder(code, null, pairs ? Values.PAIRS : Values.SINGLE, header, end,
+                caches, doubts).decode();
     }
 
     /** What each path leaves in a stack slot or a local, or null when all of them agree. */
@@ -1112,8 +1292,16 @@ final class ValueLoopDecoder {
     private record Guard(int source, int output) {
     }
 
+    /** An array literal, or an entry, whose elements are in registers. The array itself does not exist yet. */
+    private record Literal(int[] elements) {
+    }
+
     private enum Marker {
+        /** Whether a pattern has run out of values, which it only drops. */
+        DONE,
         HANDLER,
+        /** The rest of the iterator record of a pattern. */
+        RECORD,
         RETURN
     }
 
@@ -1121,8 +1309,28 @@ final class ValueLoopDecoder {
     private record Method(int receiver, int atom) {
     }
 
+    /**
+     * What an array pattern takes apart.
+     *
+     * @param source
+     *            the register that holds the array
+     * @param literal
+     *            the literal in place of an array, or null
+     * @param index
+     *            the element that the next step reads
+     */
+    private record Pattern(int source, Literal literal, int index) {
+    }
+
     /** The target of an assignment to a global. */
     private record Reference(int atom) {
+    }
+
+    /** What an iterator gives. */
+    private enum Values {
+        /** An array of two for each entry. */
+        PAIRS,
+        SINGLE
     }
 
 }

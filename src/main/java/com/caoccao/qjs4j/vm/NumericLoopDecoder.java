@@ -410,8 +410,11 @@ final class NumericLoopDecoder {
     /**
      * Stack: iterator next close -> iterator next close. Only a successful step falls through the branch. Leave
      * completion to FOR_OF_NEXT and reject any body that could fail after consuming a number.
+     *
+     * @param alternate
+     *            what runs the loop when the values are not numbers, and instead of a body with more than arithmetic
      */
-    private NumericLoop decodeForOf() {
+    private NumericLoop decodeForOf(NumericLoop alternate) {
         int branch = pc + OpcodeCodes.SIZE_U8;
         int store = branch + OpcodeCodes.SIZE_I32;
         int element = code.readU16(store + 1);
@@ -420,19 +423,19 @@ final class NumericLoopDecoder {
                 || code.readOpcode(store) != OpcodeCodes.PUT_LOC || element >= next || destination >= next
                 || element == destination
                 || (code.readOpcode(end) != OpcodeCodes.PUT_LOC_CHECK && code.readOpcode(end) != OpcodeCodes.PUT_LOC)) {
-            return null;
+            return alternate;
         }
         handlerCost = 1; // FOR_OF_NEXT
         inputs.set(destination);
         pc += FOR_OF_HEADER_SIZE;
         if (!decodeBody(false) || read != null) {
-            return null;
+            return alternate;
         }
         // The iterator supplies a fresh value before the first use of this binding.
         inputs.clear(element);
         NumericLoop.Result result = decodeResult();
         return new NumericLoop.ForOf(element, destination, result, space, handlerCost, inputs.stream().toArray(),
-                Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new));
+                Arrays.copyOf(initial, next), operations.toArray(NumericLoop.Binary[]::new), alternate);
     }
 
     /** Stack: element operand -> empty. Only the numeric expression and its local store may be skipped. */
@@ -587,7 +590,8 @@ final class NumericLoopDecoder {
     /** Called only for a sampled backward jump that passed isCandidate. */
     static NumericLoop decode(Bytecode code, int header, int jump, FunctionCaches caches) {
         if (code.readOpcode(header) == Opcode.FOR_OF_NEXT.getCode()) {
-            return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U16).decodeForOf();
+            return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U16)
+                    .decodeForOf(NumericLoop.Iteration.of(code, header, jump));
         }
         int drop = jump - OpcodeCodes.SIZE_U8 - 1;
         if (code.readOpcode(drop) == OpcodeCodes.DROP) {

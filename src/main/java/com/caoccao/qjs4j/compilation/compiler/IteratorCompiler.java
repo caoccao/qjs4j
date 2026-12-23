@@ -48,21 +48,6 @@ final class IteratorCompiler {
         emitter.emitDrops(4);
     }
 
-    /**
-     * Emit ITERATOR_CLOSE for any for-of loops between the current position and the target loop context. This is needed
-     * when labeled break/continue crosses for-of loop boundaries, to properly close inner iterators whose cleanup code
-     * would otherwise be skipped. Following QuickJS close_scopes pattern for iterator cleanup.
-     */
-    static void emitIteratorCloseUnlessDone(CompilerContext compilerContext, int doneLocal) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        emitter.emitGetLocal(doneLocal);
-        int exhausted = emitter.emitJump(Opcode.IF_TRUE);
-        emitter.emitOpcode(Opcode.ITERATOR_CLOSE);
-        int end = emitter.beginAlternate(exhausted);
-        compilerContext.emitter.emitDrops(3);
-        emitter.patchJumpToHere(end);
-    }
-
     static void emitIteratorRestArray(CompilerContext compilerContext, int targetDepth) {
         BytecodeEmitter emitter = compilerContext.emitter;
         emitter.emitIntOperand(Opcode.ARRAY_FROM, 0);
@@ -90,28 +75,22 @@ final class IteratorCompiler {
         }
     }
 
-    static void emitNextDestructuringValue(CompilerContext compilerContext, int depth, int doneLocal) {
+    /**
+     * Read the next value of an array pattern. The iterator record itself remembers that the iterator is done, so the
+     * flag that the step also reports is not needed.
+     * <p>
+     * Stack: iterator next close [operands] -> iterator next close [operands] value
+     */
+    static void emitNextDestructuringValue(CompilerContext compilerContext, int depth) {
         BytecodeEmitter emitter = compilerContext.emitter;
         emitter.emitIntOperand(Opcode.FOR_OF_NEXT, depth);
-        if (doneLocal >= 0) {
-            emitter.emitOpcode(Opcode.DUP);
-            emitter.emitPutLocal(doneLocal);
-        }
         emitter.emitOpcode(Opcode.DROP);
     }
 
-    static int startArrayDestructuring(CompilerContext compilerContext, String doneLocalPrefix, boolean hasRest) {
+    static void startArrayDestructuring(CompilerContext compilerContext) {
         BytecodeEmitter emitter = compilerContext.emitter;
         emitter.emitCallDescription(compilerContext.arrayPatternNotIterable);
         compilerContext.arrayPatternNotIterable = null;
         emitter.emitOpcode(Opcode.FOR_OF_START);
-        if (hasRest) {
-            return -1;
-        }
-        int doneLocal = compilerContext.scopeManager.currentScope()
-                .declareLocal(doneLocalPrefix + emitter.currentOffset());
-        emitter.emitOpcode(Opcode.PUSH_FALSE);
-        emitter.emitPutLocal(doneLocal);
-        return doneLocal;
     }
 }

@@ -48,6 +48,8 @@ final class ValueLoopGraph {
     private final List<ValueLoop.Variable> homes;
     private final ArrayList<ValueLoop.Input> inputs = new ArrayList<>();
     private int inputsBefore;
+    /** Whether each iteration takes a value from an iterator. */
+    private final boolean iterates;
     /** The test and the step of a counted loop, or null when the operations include both. */
     private final NumericLoopDecoder.Header loop;
     private final ArrayList<Merge> merges = new ArrayList<>();
@@ -57,9 +59,11 @@ final class ValueLoopGraph {
     private int operationsBefore;
     private final ArrayList<Register> registers = new ArrayList<>();
 
-    ValueLoopGraph(NumericLoopDecoder.Header loop, List<ValueLoop.Variable> homes, ValueLoop.Doubts doubts) {
+    ValueLoopGraph(NumericLoopDecoder.Header loop, boolean iterates, List<ValueLoop.Variable> homes,
+            ValueLoop.Doubts doubts) {
         this.doubts = doubts;
         this.loop = loop;
+        this.iterates = iterates;
         this.homes = homes;
         merges.add(end);
         for (int i = 0; i < homes.size(); i++) {
@@ -233,6 +237,9 @@ final class ValueLoopGraph {
     private void emitOperation(Operation operation, BitSet carried, int undefined, FunctionCaches caches,
             ArrayList<ValueLoop.Step> steps) {
         Register result = get(operation.result);
+        if (operation.takesNext() && !result.number && !result.value) {
+            return;
+        }
         int right = operation.right;
         int second = undefined;
         int arity = 0;
@@ -493,7 +500,7 @@ final class ValueLoopGraph {
         ValueLoop.Output[] stores = outputs.toArray(ValueLoop.Output[]::new);
         if (loop == null) {
             return new GeneralValueLoop(space, cost, calls, numbers, literals, loads,
-                    prologue.toArray(ValueLoop.Step[]::new), steps, stores);
+                    prologue.toArray(ValueLoop.Step[]::new), steps, stores, iterates);
         }
         boolean counterValue = get(loop.counter()).value;
         int straight = steps.length;
@@ -755,10 +762,15 @@ final class ValueLoopGraph {
         private boolean canFail() {
             return switch (op) {
                 case ValueLoop.CALL, ValueLoop.COMPUTED, ValueLoop.ELEMENT, ValueLoop.FIELD, ValueLoop.LENGTH,
-                        BranchingValueLoop.REQUIRE, BranchingValueLoop.UNBOX ->
+                        BranchingValueLoop.REQUIRE, BranchingValueLoop.UNBOX, GeneralValueLoop.NEXT,
+                        GeneralValueLoop.NEXT_SECOND ->
                     true;
                 default -> isSettledLater();
             };
+        }
+
+        private boolean hasOperands() {
+            return op != LABEL && op != BranchingValueLoop.JUMP && !takesNext();
         }
 
         /** Whether the operation is one step that only reads its operands and the objects they refer to. */
@@ -773,7 +785,7 @@ final class ValueLoopGraph {
         }
 
         private void markOperands(ValueLoopGraph graph) {
-            if (op == LABEL || op == BranchingValueLoop.JUMP || op == BranchingValueLoop.REQUIRE || isSettledLater()) {
+            if (!hasOperands() || op == BranchingValueLoop.REQUIRE || isSettledLater()) {
                 return;
             }
             Register first = graph.get(left);
@@ -819,7 +831,7 @@ final class ValueLoopGraph {
         }
 
         private void operands(IntConsumer consumer) {
-            if (op == LABEL || op == BranchingValueLoop.JUMP) {
+            if (!hasOperands()) {
                 return;
             }
             consumer.accept(left);
@@ -884,6 +896,11 @@ final class ValueLoopGraph {
                     op = test;
                 }
             }
+        }
+
+        /** Whether the operation gives a value of the iterator. */
+        private boolean takesNext() {
+            return op == GeneralValueLoop.NEXT || op == GeneralValueLoop.NEXT_SECOND;
         }
     }
 

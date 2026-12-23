@@ -81,4 +81,42 @@ public class LoopBodyBindingTest extends BaseJavetTest {
                         })()""");
     }
 
+    @Test
+    public void testIterationBindingsOfLeftIterations() {
+        // A continue ends the iteration as its last statement does, and a break leaves the binding to its closures.
+        assertStringWithJavet("""
+                const fs = [];
+                for (const e of [1, 2, 3, 4]) { fs.push(() => e); if (e % 2) continue; fs.push(() => -e); }
+                fs.map((f) => f()).join()
+                """,
+                """
+                        const fs = [];
+                        for (const [k, v] of Object.entries({ a: 1, b: 2, c: 3 })) { fs.push(() => k + v); if (v > 1) continue; v; }
+                        for (let key in { x: 1, y: 2 }) { fs.push(() => key); if (key) continue; key = 'z'; }
+                        fs.map((f) => f()).join()
+                        """,
+                """
+                        const fs = [];
+                        outer: for (const e of [1, 2, 3]) {
+                          for (const i of [10, 20]) { fs.push(() => e + i); if (i === 10) continue; if (e < 3) continue outer; }
+                        }
+                        fs.map((f) => f()).join()
+                        """,
+                """
+                        const fs = [];
+                        for (let j = 0; j < 3; j++) for (const e of [j, 5]) { fs.push(() => e); break; }
+                        for (let j = 0; j < 3; j++) for (const [e] of [[j], [5]]) { fs.push(() => e); if (j) break; }
+                        fs.map((f) => f()).join()
+                        """,
+                """
+                        function* g(list) { for (const e of list) { yield () => e; if (e < 3) continue; yield () => 'last'; } }
+                        [...g([1, 2, 3])].map((f) => f()).join()
+                        """,
+                """
+                        const fs = [];
+                        let count = 0;
+                        for (const e of Array.from({ length: 2000 }, (_, i) => i)) { if (++count % 300 === 7) fs.push(() => e); if (count) continue; }
+                        fs.map((f) => f()).join()
+                        """);
+    }
 }

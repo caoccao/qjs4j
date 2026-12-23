@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSForInEnumerator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
 import com.caoccao.qjs4j.core.value.JSStackValue;
@@ -38,29 +39,47 @@ final class IteratorOpcodes {
      */
     static final JSInternalValue ITERATOR_DONE = JSIteratorHelper.ITERATOR_DONE;
 
+    /** What an array pattern needs above its array: the rest of the iterator record, a value and a flag. */
+    private static final int PATTERN_SPACE = 4;
+
     private IteratorOpcodes() {
     }
 
     private static JSNumber appendIterable(StackFrame frame, JSArray array, int position, JSValue enumerableObject) {
         try {
             JSContext context = frame.virtualMachine.context;
-            // A string is spread by String.prototype[Symbol.iterator], and each step calls the next read here once.
-            JSValue method = JSIteratorHelper.getIteratorMethod(context, enumerableObject);
-            if (frame.capturePendingException()) {
-                return null;
+            ArrayIterationGuard guard = context.getArrayIterationGuard();
+            boolean appends = position == array.getLength();
+            JSIteratorHelper.IteratorRecord iterator;
+            if (appends && guard != null && enumerableObject instanceof JSArray source && guard.covers(source)) {
+                int count = array.pushDense(source);
+                position += count;
+                if (count == source.getLength()) {
+                    return JSNumber.of(position);
+                }
+                // The prototype chain can have the next element, or a getter can compute it.
+                iterator = JSIteratorHelper.getIteratorDirect(context,
+                        JSIterator.arrayIterator(context, source, count));
+            } else {
+                // A string is spread by String.prototype[Symbol.iterator], and each step calls the next read here once.
+                JSValue method = JSIteratorHelper.getIteratorMethod(context, enumerableObject);
+                if (frame.capturePendingException()) {
+                    return null;
+                }
+                if (!JSTypeChecking.isCallable(method)) {
+                    frame.virtualMachine.pendingException = context
+                            .throwTypeError(notIterableMessage(frame, enumerableObject));
+                    context.clearPendingException();
+                    return null;
+                }
+                iterator = JSIteratorHelper.getIteratorFromMethod(context, enumerableObject, method);
+                if (frame.capturePendingException()) {
+                    return null;
+                }
+                if (appends) {
+                    position += iterator.appendTo(array);
+                }
             }
-            if (!JSTypeChecking.isCallable(method)) {
-                frame.virtualMachine.pendingException = context
-                        .throwTypeError(notIterableMessage(frame, enumerableObject));
-                context.clearPendingException();
-                return null;
-            }
-            JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIteratorFromMethod(context, enumerableObject,
-                    method);
-            if (frame.capturePendingException()) {
-                return null;
-            }
-
             while (iterator.advance(context)) {
                 JSValue value = iterator.value();
                 // The array being built is not yet visible to script, so an append is a dense-storage write.
@@ -80,6 +99,17 @@ final class IteratorOpcodes {
             return null;
         }
         return JSNumber.of(position);
+    }
+
+    /** Whether an instruction puts the top of the stack into a local that takes it. */
+    private static boolean canStore(Bytecode code, int pc, JSValue[] locals) {
+        int op = code.readOpcode(pc);
+        if (op != OpcodeCodes.PUT_LOC && op != OpcodeCodes.PUT_LOC_CHECK) {
+            return false;
+        }
+        int local = code.readU16(pc + 1);
+        return local < locals.length
+                && (op == OpcodeCodes.PUT_LOC || locals[local] != VirtualMachine.UNINITIALIZED_MARKER);
     }
 
     private static int findIteratorCloseMarker(JSStackValue[] stack, int top, int base) {
@@ -208,6 +238,13 @@ final class IteratorOpcodes {
     static void handleForOfStart(Opcode op, StackFrame frame) {
         int nextPc = frame.pc + 1;
         VirtualMachine vm = frame.virtualMachine;
+        if (frame.stack()[frame.sp - 1] instanceof JSArray array) {
+            ArrayIterationGuard guard = vm.context.getArrayIterationGuard();
+            if (guard != null && frame.stack().length - frame.sp >= PATTERN_SPACE && guard.covers(array)) {
+                startArray(frame, array, guard);
+                return;
+            }
+        }
         frame.beginStackOpcode();
         startForOf(frame, vm.valueStack.pop(), false);
         frame.finishStackOpcode(nextPc);
@@ -290,7 +327,8 @@ final class IteratorOpcodes {
             stack[index] = null;
         }
 
-        if (!asyncIterator && !iteratorAlreadyExhausted && iteratorValue instanceof JSObject iteratorObject) {
+        if (!asyncIterator && !iteratorAlreadyExhausted && iteratorValue instanceof JSObject iteratorObject
+                && !hasNothingToClose(frame.virtualMachine.context, iteratorObject)) {
             VirtualMachine vm = frame.virtualMachine;
             if (originalPendingException != null) {
                 // Leaving with a throw completion: nothing return() does can replace it.
@@ -344,6 +382,12 @@ final class IteratorOpcodes {
         frame.advance(op);
     }
 
+    /** Whether a lookup of {@code return} would run no script and find nothing. */
+    private static boolean hasNothingToClose(JSContext context, JSObject iterator) {
+        ArrayIterationGuard guard = iterator instanceof JSIterator ? context.getArrayIterationGuard() : null;
+        return guard != null && guard.hasNothingToClose(iterator);
+    }
+
     private static String notIterableMessage(StackFrame frame, JSValue iterable) {
         String message = frame.bytecode.getMetadata().getCallDescription(frame.pc);
         return message != null
@@ -362,6 +406,62 @@ final class IteratorOpcodes {
             return "object is not async iterable";
         }
         return notIterableMessage(frame, iterable);
+    }
+
+    /** The instruction that stores an element of an array pattern, past the default of one that is not undefined. */
+    private static int skipDefault(Bytecode code, int pc) {
+        // DUP, IS_UNDEFINED, IF_FALSE store, DROP, default
+        int branch = pc + 2;
+        return branch + OpcodeCodes.SIZE_I32 < code.getLength() && code.readOpcode(pc + 1) == OpcodeCodes.IS_UNDEFINED
+                && code.readOpcode(branch) == OpcodeCodes.IF_FALSE
+                        ? branch + OpcodeCodes.SIZE_I32 + code.readI32(branch + 1)
+                        : pc;
+    }
+
+    /**
+     * Stack: array -> iterator next close. Nothing can tell whether there is an iterator, so take the elements without
+     * one while an array pattern puts them into locals. A pattern that only does that is done then, and its array is
+     * all that it leaves to remove. Any other instruction gets an iterator that has passed those elements.
+     */
+    private static void startArray(StackFrame frame, JSArray array, ArrayIterationGuard guard) {
+        Bytecode code = frame.bytecode;
+        JSValue[] locals = frame.locals;
+        long length = array.getLength();
+        int limit = code.getLength() - OpcodeCodes.SIZE_U8 - OpcodeCodes.SIZE_U16;
+        int pc = frame.pc + 1;
+        int index = 0;
+        while (pc < limit && code.readOpcode(pc) == OpcodeCodes.FOR_OF_NEXT && code.readU8(pc + 1) == 0
+                && code.readOpcode(pc + OpcodeCodes.SIZE_U8) == OpcodeCodes.DROP) {
+            JSValue element = index < length ? array.getDenseElement(index) : JSUndefined.INSTANCE;
+            if (element == null) {
+                // The prototype chain can have this element, or a getter can compute it.
+                break;
+            }
+            int store = pc + OpcodeCodes.SIZE_U8 + 1;
+            if (code.readOpcode(store) == OpcodeCodes.DUP && element != JSUndefined.INSTANCE) {
+                store = skipDefault(code, store);
+            }
+            if (canStore(code, store, locals)) {
+                locals[code.readU16(store + 1)] = element;
+                pc = store + OpcodeCodes.SIZE_U16;
+            } else if (code.readOpcode(store) == OpcodeCodes.DROP) {
+                pc = store + 1;
+            } else {
+                break;
+            }
+            index++;
+        }
+        JSStackValue[] stack = frame.stack();
+        int sp = frame.sp;
+        if (index > 0 && code.readOpcode(pc) == OpcodeCodes.ITERATOR_CLOSE) {
+            stack[--sp] = null;
+            frame.finishOpcode(pc + 1, sp);
+            return;
+        }
+        stack[sp - 1] = JSIterator.arrayIterator(frame.virtualMachine.context, array, index);
+        stack[sp] = index > length ? ITERATOR_DONE : guard.getNext();
+        stack[sp + 1] = JSCatchOffset.ITERATOR_CLOSE_MARKER;
+        frame.finishOpcode(pc, sp + 2);
     }
 
     private static void startForOf(StackFrame frame, JSValue iterable, boolean async) {

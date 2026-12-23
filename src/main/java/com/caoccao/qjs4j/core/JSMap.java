@@ -134,6 +134,15 @@ public final class JSMap extends JSKeyedCollection {
         private IterationCursor(OrderedHashTable.Cursor<JSValue> cursor) {
             this.cursor = cursor;
         }
+
+        /** Read the next keys and values without moving. Either array can be null. */
+        int peek(JSValue[] keys, JSValue[] values) {
+            return cursor.peek(keys, values);
+        }
+
+        void skip(int count) {
+            cursor.skip(count);
+        }
     }
 
     public record IterationEntry(JSValue key, JSValue value) {

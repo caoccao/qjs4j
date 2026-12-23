@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.builtins.iterator;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 /**
@@ -33,51 +34,31 @@ public final class IteratorPrototype {
      * Array.prototype.entries() Returns an iterator of [index, value] pairs.
      */
     public static JSValue arrayEntries(JSContext context, JSValue thisArg, JSValue[] args) {
-        return arrayIterator(context, thisArg, ArrayIteration.ENTRIES);
+        return arrayIterator(context, thisArg, IteratorKind.ENTRIES);
     }
 
-    private static JSValue arrayIterator(JSContext context, JSValue thisArg, ArrayIteration kind) {
-        JSObject arrayLike = JSTypeConversions.toObject(context, thisArg);
-        if (arrayLike == null) {
+    private static JSValue arrayIterator(JSContext context, JSValue thisArg, IteratorKind kind) {
+        JSObject source = JSTypeConversions.toObject(context, thisArg);
+        if (source == null) {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
-        if (kind == ArrayIteration.VALUES && arrayLike instanceof JSArray array) {
-            return JSIterator.arrayIterator(context, array);
-        }
-        long[] index = {0};
-        return new JSIterator(context, () -> {
-            if (arrayLike instanceof JSTypedArray typed && typed.isOutOfBounds()) {
-                context.throwTypeError(
-                        "Cannot perform Array Iterator.prototype.next on a typed array backed by a detached or out-of-bounds buffer");
-                return JSIterator.IteratorResult.done(context);
-            }
-            if (index[0] >= getArrayLikeLength(context, arrayLike)) {
-                return JSIterator.IteratorResult.done(context);
-            }
-            if (kind == ArrayIteration.KEYS) {
-                return JSIterator.IteratorResult.of(context, JSNumber.of(index[0]++));
-            }
-            if (kind == ArrayIteration.VALUES) {
-                return JSIterator.IteratorResult.of(context, JSIteratorHelper.getArrayLikeValue(arrayLike, index[0]++));
-            }
-            JSValue[] pair = {JSNumber.of(index[0]), JSIteratorHelper.getArrayLikeValue(arrayLike, index[0])};
-            index[0]++;
-            return JSIterator.IteratorResult.of(context, context.createJSArray(pair, true));
-        }, "Array Iterator", false);
+        return JSIterator.indexedIterator(context, source, kind);
     }
 
     /**
      * Array.prototype.keys() Returns an iterator of array indices.
      */
     public static JSValue arrayKeys(JSContext context, JSValue thisArg, JSValue[] args) {
-        return arrayIterator(context, thisArg, ArrayIteration.KEYS);
+        return arrayIterator(context, thisArg, IteratorKind.KEYS);
     }
 
     /**
      * Array.prototype.values() Returns an iterator of array values.
      */
     public static JSValue arrayValues(JSContext context, JSValue thisArg, JSValue[] args) {
-        return arrayIterator(context, thisArg, ArrayIteration.VALUES);
+        return thisArg instanceof JSArray array
+                ? JSIterator.arrayIterator(context, array)
+                : arrayIterator(context, thisArg, IteratorKind.VALUES);
     }
 
     /**
@@ -296,14 +277,6 @@ public final class IteratorPrototype {
         }
 
         return createIteratorWrap(context, iteratorObject, nextMethod);
-    }
-
-    private static long getArrayLikeLength(JSContext context, JSObject arrayLike) {
-        // An array's length is an own data property that no script can turn into an accessor.
-        if (arrayLike instanceof JSArray array) {
-            return array.getLength();
-        }
-        return JSTypeConversions.toLength(context, arrayLike.get(JSPropertyKey.LENGTH));
     }
 
     /**
@@ -581,12 +554,6 @@ public final class IteratorPrototype {
      */
     public static JSValue zipKeyed(JSContext context, JSValue thisArg, JSValue[] args) {
         return IteratorZip.zipIterables(context, args, true);
-    }
-
-    private enum ArrayIteration {
-        ENTRIES,
-        KEYS,
-        VALUES
     }
 
     private static final class JSWrapOrHelperIteratorObject extends JSObject {

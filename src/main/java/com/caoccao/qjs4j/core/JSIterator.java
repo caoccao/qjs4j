@@ -27,6 +27,8 @@ import com.caoccao.qjs4j.core.value.JSStackValue;
  * two properties: value and done.
  */
 public final class JSIterator extends JSObject {
+    /** The kind of every iterator over an array or a typed array. */
+    public static final String ARRAY_ITERATOR = "Array Iterator";
     public static final String NAME = "Iterator";
     private final JSContext context;
     private boolean exhausted;
@@ -90,6 +92,11 @@ public final class JSIterator extends JSObject {
         }
     }
 
+    /** Whether {@link #peek} can read the values of this iterator. Any other can only be stepped. */
+    public boolean canPeek() {
+        return iteratorFunction instanceof Lookahead ahead && ahead.canPeek();
+    }
+
     /**
      * The kind this iterator was created with: its {@code Symbol.toStringTag}, or null for a generic iterator.
      *
@@ -97,6 +104,13 @@ public final class JSIterator extends JSObject {
      */
     public String getToStringTag() {
         return toStringTag;
+    }
+
+    /**
+     * Whether each value is a new array of two, as from {@code entries()}. {@link #peek} gives its elements instead.
+     */
+    public boolean hasPairs() {
+        return iteratorFunction instanceof Lookahead ahead && ahead.hasPairs();
     }
 
     /**
@@ -112,6 +126,23 @@ public final class JSIterator extends JSObject {
      */
     public JSObject next() {
         return step().toObject();
+    }
+
+    /**
+     * Read the next values without taking them, as far as that runs no script. The caller {@link #skip skips} the ones
+     * it has used. Until then nothing may change what is iterated.
+     *
+     * @param limit
+     *            the most values to read
+     * @return the values
+     */
+    public Ahead peek(int limit) {
+        return ((Lookahead) iteratorFunction).peek(limit);
+    }
+
+    /** Take a number of values that {@link #peek} has read. */
+    public void skip(int count) {
+        ((Lookahead) iteratorFunction).skip(count);
     }
 
     /**
@@ -179,11 +210,32 @@ public final class JSIterator extends JSObject {
      * Create an array iterator.
      */
     public static JSIterator arrayIterator(JSContext context, JSArray array) {
-        return new JSIterator(context, arrayValues(context, array), "Array Iterator", false);
+        return new JSIterator(context, new ArrayValues(context, array), ARRAY_ITERATOR, false);
+    }
+
+    /**
+     * Create an array iterator that has already passed some elements.
+     *
+     * @param index
+     *            the index of the element that the next step reads
+     */
+    public static JSIterator arrayIterator(JSContext context, JSArray array, int index) {
+        ArrayValues values = new ArrayValues(context, array);
+        values.index = index;
+        return new JSIterator(context, values, ARRAY_ITERATOR, false);
     }
 
     static IteratorFunction arrayValues(JSContext context, JSArray array) {
         return new ArrayValues(context, array);
+    }
+
+    /**
+     * Create an iterator over the indices, the elements or both of an array, a typed array or an array-like object.
+     */
+    public static JSIterator indexedIterator(JSContext context, JSObject source, IteratorKind kind) {
+        return kind == IteratorKind.VALUES && source instanceof JSArray array
+                ? arrayIterator(context, array)
+                : new JSIterator(context, new IndexedValues(context, source, kind), ARRAY_ITERATOR, false);
     }
 
     /**
@@ -211,6 +263,11 @@ public final class JSIterator extends JSObject {
         return mapIterator(context, map, IteratorKind.VALUES);
     }
 
+    /** An array of two, which an iterator over entries gives for each of them. */
+    private static JSArray pair(JSContext context, JSValue first, JSValue second) {
+        return context.createJSArray(new JSValue[]{first, second}, true);
+    }
+
     /**
      * Create a Set entries iterator. Returns [value, value] pairs (Set uses value twice for consistency with Map).
      */
@@ -233,22 +290,26 @@ public final class JSIterator extends JSObject {
      * Create a string iterator.
      */
     public static JSIterator stringIterator(JSContext context, JSString string) {
-        final String str = string.value();
-        final int[] index = {0};
-        return new JSIterator(context, () -> {
-            if (index[0] < str.length()) {
-                // Handle surrogate pairs for proper Unicode iteration
-                int codePoint = str.codePointAt(index[0]);
-                String character = new String(Character.toChars(codePoint));
-                index[0] += Character.charCount(codePoint);
-                return IteratorResult.of(context, new JSString(character));
-            }
-            return IteratorResult.done(context);
-        }, "String Iterator", false);
+        return new JSIterator(context, new StringValues(context, string.value()), "String Iterator", false);
+    }
+
+    /**
+     * Values that an iterator will give, read before it does.
+     *
+     * @param values
+     *            the values, or the first element of each pair
+     * @param seconds
+     *            the second element of each pair, or null when the values are not {@link JSIterator#hasPairs() pairs}
+     * @param count
+     *            the number of values. Fewer than asked for means that the step after them is the last one or has to
+     *            run script.
+     */
+    public record Ahead(JSValue[] values, JSValue[] seconds, int count) {
+        private static final Ahead NONE = new Ahead(new JSValue[0], new JSValue[0], 0);
     }
 
     /** The same cursor backs direct iteration and calls to next(), including calls from an element getter. */
-    private static final class ArrayValues extends CollectionValues {
+    private static final class ArrayValues extends CollectionValues implements Lookahead {
         /** Cleared on exhaustion, so a retained iterator releases its array and stays done if the array grows. */
         private JSArray array;
         private long index;
@@ -266,6 +327,20 @@ public final class JSIterator extends JSObject {
             }
             // Advance before [[Get]], which may throw or re-enter this iterator.
             return JSIteratorHelper.getArrayLikeValue(array, index++);
+        }
+
+        @Override
+        public Ahead peek(int limit) {
+            if (array == null) {
+                return Ahead.NONE;
+            }
+            JSValue[] values = new JSValue[(int) Math.min(limit, Math.max(array.getLength() - index, 0))];
+            return new Ahead(values, null, array.copyDense(index, values));
+        }
+
+        @Override
+        public void skip(int count) {
+            index += count;
         }
     }
 
@@ -290,6 +365,106 @@ public final class JSIterator extends JSObject {
 
         /** The next value, or {@link JSIteratorHelper#ITERATOR_DONE}. */
         abstract JSStackValue nextValue();
+    }
+
+    /** The indices or elements of anything with a length, one step at a time. */
+    private static final class IndexedValues extends CollectionValues implements Lookahead {
+        private long index;
+        private final IteratorKind kind;
+        /** Cleared on exhaustion, so a retained iterator releases the object and stays done if it grows. */
+        private JSObject source;
+
+        private IndexedValues(JSContext context, JSObject source, IteratorKind kind) {
+            super(context);
+            this.source = source;
+            this.kind = kind;
+        }
+
+        @Override
+        public boolean canPeek() {
+            return source == null || source instanceof JSArray || source instanceof JSTypedArray;
+        }
+
+        /** An element that reading takes no script for, or null. */
+        private JSValue elementAt(long position) {
+            return source instanceof JSArray array
+                    ? position <= Integer.MAX_VALUE ? array.getDenseElement((int) position) : null
+                    : ((JSTypedArray) source).getElementOrUndefined(position);
+        }
+
+        private JSValue get(long position) {
+            return source instanceof JSTypedArray typed
+                    ? typed.getElementOrUndefined(position)
+                    : JSIteratorHelper.getArrayLikeValue(source, position);
+        }
+
+        private long getLength() {
+            if (source instanceof JSArray array) {
+                // An array's length is an own data property that no script can turn into an accessor.
+                return array.getLength();
+            }
+            return source instanceof JSTypedArray typed
+                    ? typed.getLength()
+                    : JSTypeConversions.toLength(context, source.get(JSPropertyKey.LENGTH));
+        }
+
+        @Override
+        public boolean hasPairs() {
+            return kind == IteratorKind.ENTRIES;
+        }
+
+        @Override
+        JSStackValue nextValue() {
+            if (source == null) {
+                return JSIteratorHelper.ITERATOR_DONE;
+            }
+            if (source instanceof JSTypedArray typed && typed.isOutOfBounds()) {
+                source = null;
+                context.throwTypeError(
+                        "Cannot perform Array Iterator.prototype.next on a typed array backed by a detached or out-of-bounds buffer");
+                return JSIteratorHelper.ITERATOR_DONE;
+            }
+            if (index >= getLength()) {
+                source = null;
+                return JSIteratorHelper.ITERATOR_DONE;
+            }
+            // Advance before [[Get]], which may throw or re-enter this iterator.
+            long current = index++;
+            return switch (kind) {
+                case KEYS -> JSNumber.of(current);
+                case VALUES -> get(current);
+                case ENTRIES -> pair(context, JSNumber.of(current), get(current));
+            };
+        }
+
+        @Override
+        public Ahead peek(int limit) {
+            if (source == null || source instanceof JSTypedArray typed && typed.isOutOfBounds()) {
+                return Ahead.NONE;
+            }
+            int size = (int) Math.min(limit, Math.max(getLength() - index, 0));
+            JSValue[] values = new JSValue[size];
+            JSValue[] elements = kind == IteratorKind.ENTRIES ? new JSValue[size] : values;
+            int count = 0;
+            for (; count < size; count++) {
+                if (kind != IteratorKind.KEYS) {
+                    JSValue element = elementAt(index + count);
+                    if (element == null) {
+                        break;
+                    }
+                    elements[count] = element;
+                }
+                if (kind != IteratorKind.VALUES) {
+                    values[count] = JSNumber.of(index + count);
+                }
+            }
+            return new Ahead(values, kind == IteratorKind.ENTRIES ? elements : null, count);
+        }
+
+        @Override
+        public void skip(int count) {
+            index += count;
+        }
     }
 
     /**
@@ -332,7 +507,22 @@ public final class JSIterator extends JSObject {
         }
     }
 
-    private static final class MapValues extends CollectionValues {
+    /** An iteration whose next values can be read before they are taken. See {@link JSIterator#peek}. */
+    private interface Lookahead {
+        default boolean canPeek() {
+            return true;
+        }
+
+        default boolean hasPairs() {
+            return false;
+        }
+
+        Ahead peek(int limit);
+
+        void skip(int count);
+    }
+
+    private static final class MapValues extends CollectionValues implements Lookahead {
         private final JSMap.IterationCursor cursor;
         private final IteratorKind kind;
         /** Cleared on exhaustion, so a retained iterator releases its map. */
@@ -346,6 +536,11 @@ public final class JSIterator extends JSObject {
         }
 
         @Override
+        public boolean hasPairs() {
+            return kind == IteratorKind.ENTRIES;
+        }
+
+        @Override
         JSStackValue nextValue() {
             JSMap.IterationEntry entry = map == null ? null : map.nextIterationEntry(cursor);
             if (entry == null) {
@@ -355,12 +550,29 @@ public final class JSIterator extends JSObject {
             return switch (kind) {
                 case KEYS -> entry.key();
                 case VALUES -> entry.value();
-                case ENTRIES -> context.createJSArray(new JSValue[]{entry.key(), entry.value()}, true);
+                case ENTRIES -> pair(context, entry.key(), entry.value());
             };
+        }
+
+        @Override
+        public Ahead peek(int limit) {
+            if (map == null) {
+                return Ahead.NONE;
+            }
+            int size = Math.min(limit, map.size());
+            JSValue[] keys = kind == IteratorKind.VALUES ? null : new JSValue[size];
+            JSValue[] values = kind == IteratorKind.KEYS ? null : new JSValue[size];
+            int count = cursor.peek(keys, values);
+            return keys == null ? new Ahead(values, null, count) : new Ahead(keys, values, count);
+        }
+
+        @Override
+        public void skip(int count) {
+            cursor.skip(count);
         }
     }
 
-    private static final class SetValues extends CollectionValues {
+    private static final class SetValues extends CollectionValues implements Lookahead {
         private final JSSet.IterationCursor cursor;
         private final boolean entries;
         /** Cleared on exhaustion, so a retained iterator releases its set. */
@@ -374,13 +586,85 @@ public final class JSIterator extends JSObject {
         }
 
         @Override
+        public boolean hasPairs() {
+            return entries;
+        }
+
+        @Override
         JSStackValue nextValue() {
             JSValue value = set == null ? null : set.nextIterationValue(cursor);
             if (value == null) {
                 set = null;
                 return JSIteratorHelper.ITERATOR_DONE;
             }
-            return entries ? context.createJSArray(new JSValue[]{value, value}, true) : value;
+            return entries ? pair(context, value, value) : value;
+        }
+
+        @Override
+        public Ahead peek(int limit) {
+            if (set == null) {
+                return Ahead.NONE;
+            }
+            JSValue[] values = new JSValue[Math.min(limit, set.size())];
+            return new Ahead(values, entries ? values : null, cursor.peek(values));
+        }
+
+        @Override
+        public void skip(int count) {
+            cursor.skip(count);
+        }
+    }
+
+    /** The code points of a string. */
+    private static final class StringValues implements IteratorFunction, Lookahead {
+        private final JSContext context;
+        private int index;
+        private final String text;
+
+        private StringValues(JSContext context, String text) {
+            this.context = context;
+            this.text = text;
+        }
+
+        @Override
+        public IteratorResult next() {
+            if (index >= text.length()) {
+                return IteratorResult.done(context);
+            }
+            JSString character = characterAt(text, index);
+            index += character.length();
+            return IteratorResult.of(context, character);
+        }
+
+        @Override
+        public Ahead peek(int limit) {
+            JSValue[] values = new JSValue[Math.min(limit, text.length() - index)];
+            int position = index;
+            int count = 0;
+            while (position < text.length() && count < values.length) {
+                JSString character = characterAt(text, position);
+                values[count++] = character;
+                position += character.length();
+            }
+            return new Ahead(values, null, count);
+        }
+
+        @Override
+        public void skip(int count) {
+            for (int i = 0; i < count; i++) {
+                index += lengthAt(text, index);
+            }
+        }
+
+        private static JSString characterAt(String text, int position) {
+            char unit = text.charAt(position);
+            return Character.isHighSurrogate(unit) && lengthAt(text, position) == 2
+                    ? new JSString(text.substring(position, position + 2))
+                    : JSString.of(unit);
+        }
+
+        private static int lengthAt(String text, int position) {
+            return Character.charCount(text.codePointAt(position));
         }
     }
 }

@@ -307,6 +307,39 @@ public final class OrderedHashTable<T> {
             }
             return null;
         }
+
+        /**
+         * Read the next entries without moving the cursor.
+         *
+         * @param keys
+         *            receives the keys, from its start, or null
+         * @param values
+         *            receives the values, from its start, or null; as long as {@code keys} when there are both
+         * @return the number of entries read, less than the arrays hold only at the end of the table
+         */
+        public int peek(JSValue[] keys, T[] values) {
+            int limit = keys != null ? keys.length : values.length;
+            int count = 0;
+            for (Node<T> node = next; node != null && count < limit; node = node.next) {
+                if (node.key != null) {
+                    if (keys != null) {
+                        keys[count] = node.key;
+                    }
+                    if (values != null) {
+                        values[count] = node.value;
+                    }
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        /** Move past entries that {@link #peek} has read. */
+        public void skip(int count) {
+            for (int i = 0; i < count; i++) {
+                nextEntry();
+            }
+        }
     }
 
     public static final class Node<T> {

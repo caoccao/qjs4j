@@ -827,7 +827,8 @@ public class NumericLoopTest extends BaseJavetTest {
                   for (const v of a) s = (s + v) | 0;
                   return s;
                 }
-                ({sum, numbers: Array(1024).fill(2), strings: Array(600).fill("0")})
+                ({sum, numbers: Array(1024).fill(2), strings: Array(600).fill("0"),
+                  steps: {[Symbol.iterator]: () => ({i: 0, next() { return {done: this.i++ === 600, value: 1}; }})}})
                 """);
         JSBytecodeFunction sum = (JSBytecodeFunction) fixture.get("sum");
         Bytecode code = sum.getBytecode();
@@ -835,9 +836,12 @@ public class NumericLoopTest extends BaseJavetTest {
         int header = find(code, Opcode.FOR_OF_NEXT);
         int jump = find(code, Opcode.GOTO);
         assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("numbers")), 2048);
-        // Exhaustion on a batch boundary leaves the plan warm. A non-number at its first step defers it.
+        // Exhaustion on a batch boundary leaves the plan warm, and a value that is not a number leaves the loop to the
+        // plan for any values. An iterator that only a call can step defers both.
         assertThat(caches.sampleLoop(header, jump)).isInstanceOf(NumericLoop.ForOf.class);
         assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("strings")), 0);
+        assertThat(caches.sampleLoop(header, jump)).isInstanceOf(NumericLoop.ForOf.class);
+        assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("steps")), 600);
         assertThat(caches.sampleLoop(header, jump)).isNull();
         assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("numbers")), 2048);
     }

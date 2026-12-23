@@ -42,6 +42,7 @@ import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 
 import java.util.ArrayList;
@@ -70,6 +71,8 @@ public final class RealmIntrinsics {
      * The namespace objects whose members {@link #cacheFromGlobalObject} also records.
      */
     private static final List<String> INTRINSIC_NAMESPACES = List.of("Intl", "JSON", "Temporal");
+    /** What iterating an array of this realm depends on, or null until something has asked for it. */
+    private ArrayIterationGuard arrayIterationGuard;
     /**
      * {@code %Array.prototype.values%}, which every unmapped and mapped arguments object gets as its
      * {@code @@iterator}, whatever {@code Array.prototype[Symbol.iterator]} holds by then.
@@ -211,6 +214,20 @@ public final class RealmIntrinsics {
                 }
             }
         }
+    }
+
+    /**
+     * What tells whether iterating an array of this realm runs only the engine's own code.
+     *
+     * @return the guard, or null before the realm has finished initializing
+     */
+    public ArrayIterationGuard getArrayIterationGuard() {
+        if (arrayIterationGuard == null && arrayPrototypeValues != null) {
+            arrayIterationGuard = new ArrayIterationGuard(cachedArrayPrototype, arrayPrototypeValues,
+                    getIteratorPrototype(JSIterator.ARRAY_ITERATOR),
+                    getIteratorNextIntrinsic(JSIterator.ARRAY_ITERATOR));
+        }
+        return arrayIterationGuard;
     }
 
     /**
@@ -410,6 +427,12 @@ public final class RealmIntrinsics {
         return prototypeOrDefault(context.getGlobalObject().get(constructorName), null);
     }
 
+    /** The intrinsic {@code next} for iterators of the given kind, or null when there is none. */
+    private JSValue getIteratorNextIntrinsic(String toStringTag) {
+        int index = iteratorNextIntrinsicTags.indexOf(toStringTag);
+        return index < 0 ? null : iteratorNextIntrinsics.get(index);
+    }
+
     public JSObject getIteratorPrototype(String tag) {
         return iteratorPrototypes.get(tag);
     }
@@ -529,6 +552,7 @@ public final class RealmIntrinsics {
      * Called from {@link JSContext#close()}: each cached prototype is a live handle on the realm.
      */
     public void release() {
+        arrayIterationGuard = null;
         arrayPrototypeValues = null;
         bigIntPrototype = null;
         defaultLocaleCompareCollator = null;

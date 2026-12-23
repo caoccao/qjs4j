@@ -99,7 +99,7 @@ public final class FunctionCaches {
 
     /** A failed numeric guard can be temporary. Avoid trying the same plan at every poll in a non-numeric loop. */
     void deferLoop(int jump) {
-        if (siteData[jump] instanceof LoopFeedback feedback) {
+        if (siteData != null && siteData[jump] instanceof LoopFeedback feedback) {
             feedback.missed = true;
             feedback.skip = LoopFeedback.RETRY_SAMPLES;
         }
@@ -436,7 +436,7 @@ public final class FunctionCaches {
         private boolean decoded;
         private final int jump;
         private final GeneralLoop next;
-        private NumericLoop.General plan;
+        private NumericLoop plan;
 
         GeneralLoop(int jump, GeneralLoop next) {
             this.jump = jump;
@@ -446,7 +446,9 @@ public final class FunctionCaches {
         /** Decode the plan at the second sample. A null plan remembers a loop that the plans do not cover. */
         NumericLoop sample(FunctionCaches caches, int header) {
             if (!decoded) {
-                plan = NumericLoop.General.decode(caches.bytecode, header, jump, caches);
+                plan = caches.bytecode.readOpcode(header) == OpcodeCodes.FOR_OF_NEXT
+                        ? NumericLoop.Iteration.of(caches.bytecode, header, jump)
+                        : NumericLoop.General.decode(caches.bytecode, header, jump, caches);
                 decoded = true;
             }
             return plan;

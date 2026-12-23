@@ -306,6 +306,8 @@ public final class JSIteratorHelper {
      * </ul>
      */
     public static final class IteratorRecord {
+        /** How many values to read ahead at a time. */
+        public static final int BATCH_SIZE = 256;
         /** The iterator of a built-in collection when a step can deliver the value directly. */
         private final JSIterator intrinsicCollectionIterator;
         /** The generator when a step may resume it directly, otherwise null. */
@@ -379,6 +381,30 @@ public final class JSIteratorHelper {
         }
 
         /**
+         * Append the values that the iterator can give without running script to an array, in batches. Only an iterator
+         * over the values of a built-in collection can. Take the remaining values one step at a time.
+         *
+         * @param list
+         *            the array, not the one that the iterator reads
+         * @return the number of values appended
+         */
+        public int appendTo(JSArray list) {
+            JSIterator source = getPeekable();
+            int appended = 0;
+            int count = source == null ? 0 : BATCH_SIZE;
+            while (count == BATCH_SIZE) {
+                JSIterator.Ahead ahead = source.peek(BATCH_SIZE);
+                count = ahead.count();
+                if (count == 0 || !list.pushDense(ahead.values(), count)) {
+                    break;
+                }
+                source.skip(count);
+                appended += count;
+            }
+            return appended;
+        }
+
+        /**
          * IteratorClose with a completion that is not a throw, worded as a built-in reports it; see
          * {@link JSIteratorHelper#close(JSContext, JSObject, CloseWording)}.
          *
@@ -398,6 +424,17 @@ public final class JSIteratorHelper {
          */
         public void closeAfterThrow(JSContext context) {
             JSIteratorHelper.closeAfterThrow(context, iterator);
+        }
+
+        /**
+         * The iterator when a caller can {@link JSIterator#peek read its values ahead}, as long as nothing the caller
+         * does with them runs script. Each entry of a map needs an array of its own, which leaves nothing to save.
+         *
+         * @return the iterator, or null when its values have to be taken one step at a time
+         */
+        public JSIterator getPeekable() {
+            JSIterator source = intrinsicCollectionIterator != null ? intrinsicCollectionIterator : intrinsicIterator;
+            return source != null && source.canPeek() && !source.hasPairs() ? source : null;
         }
 
         /**
@@ -427,6 +464,7 @@ public final class JSIteratorHelper {
          */
         public JSArray toList(JSContext context) {
             JSArray list = context.createJSArray();
+            appendTo(list);
             while (advance(context)) {
                 list.push(value);
             }

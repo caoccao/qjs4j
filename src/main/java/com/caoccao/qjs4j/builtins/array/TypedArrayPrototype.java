@@ -56,25 +56,7 @@ public final class TypedArrayPrototype {
         if (typedArray == null) {
             return context.getPendingException();
         }
-        final long[] index = {0};
-        return new JSIterator(context, () -> {
-            if (typedArray.isOutOfBounds()) {
-                context.throwTypeError(
-                        "Cannot perform Array Iterator.prototype.next on a typed array backed by a detached or out-of-bounds buffer");
-                return JSIterator.IteratorResult.done(context);
-            }
-            if (index[0] >= typedArray.getLength()) {
-                return JSIterator.IteratorResult.done(context);
-            }
-            long current = index[0]++;
-            JSValue value = switch (kind) {
-                case KEYS -> JSNumber.of(current);
-                case VALUES -> typedArray.getJSElement(current);
-                case ENTRIES ->
-                    context.createJSArray(new JSValue[]{JSNumber.of(current), typedArray.getJSElement(current)}, true);
-            };
-            return JSIterator.IteratorResult.of(context, value);
-        }, "Array Iterator");
+        return JSIterator.indexedIterator(context, typedArray, kind);
     }
 
     static JSTypedArray createSameType(JSContext context, JSTypedArray typedArray, long length) {
