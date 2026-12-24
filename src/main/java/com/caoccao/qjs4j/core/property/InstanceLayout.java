@@ -106,16 +106,7 @@ public final class InstanceLayout {
             if (slot >= 0) {
                 return slot;
             }
-            if (chain == null) {
-                return -1;
-            }
-            for (JSObject object : chain) {
-                if (PROPERTY_LAYOUT.offset(object, key) >= 0) {
-                    return -1;
-                }
-            }
-            assigns = true;
-            return add(key, JSShape.DEFAULT_DATA);
+            return inheritsNothing(key) ? add(key, JSShape.DEFAULT_DATA) : -1;
         }
 
         public InstanceLayout build() {
@@ -137,6 +128,23 @@ public final class InstanceLayout {
         /** The slot of an own property, or -1. */
         public int find(JSPropertyKey key) {
             return shape.getPropertyOffset(key);
+        }
+
+        /**
+         * Whether the prototype chain has no property of a name, so that an assignment adds one to the instance. The
+         * layout only {@linkplain #matches matches} such prototypes from then on.
+         */
+        public boolean inheritsNothing(JSPropertyKey key) {
+            if (chain == null) {
+                return false;
+            }
+            for (JSObject object : chain) {
+                if (PROPERTY_LAYOUT.offset(object, key) >= 0) {
+                    return false;
+                }
+            }
+            assigns = true;
+            return true;
         }
 
         private static List<JSObject> plainChain(JSObject prototype) {

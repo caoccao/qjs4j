@@ -21,7 +21,7 @@ import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.property.InstanceLayout;
 import com.caoccao.qjs4j.core.property.JSShape;
 
-/** Creates an object or an array with its final layout and storage of exactly the right size. */
+/** Creates the object or the array of a literal with its final layout and storage of exactly the right size. */
 final class LiteralCreation extends Creation {
     /** The layout of an object, or null for an array. */
     private final InstanceLayout layout;
@@ -50,7 +50,7 @@ final class LiteralCreation extends Creation {
      * @return null for the code of another realm
      */
     @Override
-    public JSValue create(JSContext context, JSValue[] elements) {
+    public JSValue create(JSContext context, JSValue base, JSValue[] elements) {
         if (layout == null) {
             return context.createJSArray(elements, true);
         }

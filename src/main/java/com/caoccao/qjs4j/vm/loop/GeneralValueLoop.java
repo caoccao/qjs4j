@@ -339,7 +339,8 @@ public final class GeneralValueLoop extends ValueLoop {
                             result = OpcodeHandler.typeofString(JSTypeChecking.typeof(values[step.left()]));
                             break;
                         case CREATE :
-                            result = creations[step.site()].create(context, step.unboxed(), numbers, values);
+                            result = creations[step.site()].create(context, step.left(), step.unboxed(), numbers,
+                                    values);
                             break;
                         case DISTINCT :
                             if (values[step.left()] == values[step.right()]) {

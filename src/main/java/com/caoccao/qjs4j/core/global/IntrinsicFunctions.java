@@ -42,6 +42,7 @@ import com.caoccao.qjs4j.builtins.promise.PromisePrototype;
 import com.caoccao.qjs4j.builtins.regexp.RegExpPrototype;
 import com.caoccao.qjs4j.builtins.text.StringConstructor;
 import com.caoccao.qjs4j.builtins.text.StringPrototype;
+import com.caoccao.qjs4j.core.JSDate;
 import com.caoccao.qjs4j.core.JSGlobalObject.GlobalFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
@@ -155,25 +156,25 @@ enum IntrinsicFunctions {
         properties.method("parse", 1, DateConstructor::parse);
     }),
     DATE_PROTOTYPE(properties -> {
-        properties.method("getDate", 0, DatePrototype::getDate);
-        properties.method("getDay", 0, DatePrototype::getDay);
-        properties.method("getFullYear", 0, DatePrototype::getFullYear);
-        properties.method("getHours", 0, DatePrototype::getHours);
-        properties.method("getMilliseconds", 0, DatePrototype::getMilliseconds);
-        properties.method("getMinutes", 0, DatePrototype::getMinutes);
-        properties.method("getMonth", 0, DatePrototype::getMonth);
-        properties.method("getSeconds", 0, DatePrototype::getSeconds);
-        properties.method("getTime", 0, DatePrototype::getTime);
-        properties.method("getTimezoneOffset", 0, DatePrototype::getTimezoneOffset);
-        properties.method("getUTCDate", 0, DatePrototype::getUTCDate);
-        properties.method("getUTCDay", 0, DatePrototype::getUTCDay);
-        properties.method("getUTCFullYear", 0, DatePrototype::getUTCFullYear);
-        properties.method("getUTCHours", 0, DatePrototype::getUTCHours);
-        properties.method("getUTCMilliseconds", 0, DatePrototype::getUTCMilliseconds);
-        properties.method("getUTCMinutes", 0, DatePrototype::getUTCMinutes);
-        properties.method("getUTCMonth", 0, DatePrototype::getUTCMonth);
-        properties.method("getUTCSeconds", 0, DatePrototype::getUTCSeconds);
-        properties.method("getYear", 0, DatePrototype::getYear);
+        properties.method("getDate", 0, DatePrototype.Component.DATE);
+        properties.method("getDay", 0, DatePrototype.Component.DAY);
+        properties.method("getFullYear", 0, DatePrototype.Component.FULL_YEAR);
+        properties.method("getHours", 0, DatePrototype.Component.HOURS);
+        properties.method("getMilliseconds", 0, DatePrototype.Component.MILLISECONDS);
+        properties.method("getMinutes", 0, DatePrototype.Component.MINUTES);
+        properties.method("getMonth", 0, DatePrototype.Component.MONTH);
+        properties.method("getSeconds", 0, DatePrototype.Component.SECONDS);
+        properties.pure(JSDate.class, "getTime", 0, DatePrototype::getTime);
+        properties.pure(JSDate.class, "getTimezoneOffset", 0, DatePrototype::getTimezoneOffset);
+        properties.method("getUTCDate", 0, DatePrototype.Component.UTC_DATE);
+        properties.method("getUTCDay", 0, DatePrototype.Component.UTC_DAY);
+        properties.method("getUTCFullYear", 0, DatePrototype.Component.UTC_FULL_YEAR);
+        properties.method("getUTCHours", 0, DatePrototype.Component.UTC_HOURS);
+        properties.method("getUTCMilliseconds", 0, DatePrototype.Component.UTC_MILLISECONDS);
+        properties.method("getUTCMinutes", 0, DatePrototype.Component.UTC_MINUTES);
+        properties.method("getUTCMonth", 0, DatePrototype.Component.UTC_MONTH);
+        properties.method("getUTCSeconds", 0, DatePrototype.Component.UTC_SECONDS);
+        properties.pure(JSDate.class, "getYear", 0, DatePrototype::getYear);
         properties.method("setDate", 1, DatePrototype::setDate);
         properties.method("setFullYear", 3, DatePrototype::setFullYear);
         properties.method("setHours", 4, DatePrototype::setHours);
@@ -190,16 +191,16 @@ enum IntrinsicFunctions {
         properties.method("setUTCMonth", 2, DatePrototype::setUTCMonth);
         properties.method("setUTCSeconds", 2, DatePrototype::setUTCSeconds);
         properties.method("setYear", 1, DatePrototype::setYear);
-        properties.method("toDateString", 0, DatePrototype::toDateString);
+        properties.pure(JSDate.class, "toDateString", 0, DatePrototype::toDateString);
     }),
     DATE_STRING_METHODS(properties -> {
-        properties.method("toISOString", 0, DatePrototype::toISOString);
+        properties.pure(JSDate.class, "toISOString", 0, DatePrototype::toISOString);
         properties.method("toJSON", 1, DatePrototype::toJSON);
         properties.method("toLocaleDateString", 0, DatePrototype::toLocaleDateString);
         properties.method(Method.TO_LOCALE_STRING, DatePrototype::toLocaleString);
         properties.method("toLocaleTimeString", 0, DatePrototype::toLocaleTimeString);
-        properties.method("toString", 0, DatePrototype::toStringMethod);
-        properties.method("toTimeString", 0, DatePrototype::toTimeString);
+        properties.pure(JSDate.class, "toString", 0, DatePrototype::toStringMethod);
+        properties.pure(JSDate.class, "toTimeString", 0, DatePrototype::toTimeString);
     }),
     DATE_TIME_FORMAT_PROTOTYPE(properties -> {
         properties.getter("format", JSIntlObject::dateTimeFormatFormatGetter);

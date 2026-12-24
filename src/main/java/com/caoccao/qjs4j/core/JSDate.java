@@ -442,4 +442,37 @@ public final class JSDate extends JSObject {
 
     private record CalendarDate(long year, int month, int day) {
     }
+
+    /** {@code new Date} of now, a time value, a string, another date, or a year and a month. */
+    public enum Construction implements JSNativeCallback.Pure {
+        DATE;
+
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+            return create(context, arguments);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
+            return arity == 1
+                    ? context.createJSDate(timeClip(first))
+                    : evaluate(context, receiver, arity, JSNumber.of(first), JSNumber.of(second));
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (arity == 0) {
+                // A repeated call reads a later time, as if the first one had never happened.
+                return context.createJSDate((double) dateNow());
+            }
+            if (arity == 1) {
+                return first instanceof JSNumber || first instanceof JSString || first instanceof JSDate
+                        ? create(context, first)
+                        : null;
+            }
+            return arity == 2 && first instanceof JSNumber && second instanceof JSNumber
+                    ? create(context, first, second)
+                    : null;
+        }
+    }
 }

@@ -37,7 +37,7 @@ import java.util.BitSet;
 final class ClosureCreation extends Creation {
     /** Whether the last source is the {@code this} of an arrow function. */
     private final boolean bindsThis;
-    /** The capture that each source after the model belongs to. */
+    /** The capture that each source belongs to. */
     private final int[] captures;
     /**
      * For each of these captures, where the closure in the source has the same variable, or -1 when the source is the
@@ -47,7 +47,7 @@ final class ClosureCreation extends Creation {
 
     /**
      * @param sources
-     *            the registers of the model, of what each capture needs, and of {@code this} if the closure binds it
+     *            the registers of what each capture needs, and of {@code this} if the closure binds it
      */
     ClosureCreation(int[] sources, int[] captures, int[] shared, boolean bindsThis) {
         super(sources);
@@ -57,13 +57,13 @@ final class ClosureCreation extends Creation {
     }
 
     @Override
-    public JSValue create(JSContext context, JSValue[] elements) {
-        JSBytecodeFunction model = (JSBytecodeFunction) elements[0];
+    public JSValue create(JSContext context, JSValue base, JSValue[] elements) {
+        JSBytecodeFunction model = (JSBytecodeFunction) base;
         VarRef[] variables = model.getVarRefs();
         if (captures.length > 0) {
             variables = variables.clone();
             for (int i = 0; i < captures.length; i++) {
-                JSValue source = elements[i + 1];
+                JSValue source = elements[i];
                 variables[captures[i]] = shared[i] < 0
                         ? new VarRef(source)
                         : ((JSBytecodeFunction) source).getVarRefs()[shared[i]];

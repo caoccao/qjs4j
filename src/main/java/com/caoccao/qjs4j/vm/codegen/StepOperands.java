@@ -69,6 +69,9 @@ interface StepOperands {
                     BranchingValueLoop.UNBOX, BranchingValueLoop.UNDETECTABLE ->
                 operands.readValue(step.left());
             case GeneralValueLoop.CREATE -> {
+                if (step.left() >= 0) {
+                    operands.readValue(step.left());
+                }
                 for (int register : ((GeneralValueLoop) plan).creations[step.site()].sources()) {
                     argument(step, operands, register);
                 }

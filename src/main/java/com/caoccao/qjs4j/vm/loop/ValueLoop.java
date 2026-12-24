@@ -811,13 +811,15 @@ public class ValueLoop {
         METHOD,
         /** No value, but the condition that a new object inherits nothing under the names that the plan assigns. */
         OBJECT_PROTOTYPE,
+        /** What the instances of a class inherit from, or the parent of its constructor. */
+        PROTOTYPE,
         THIS,
         /** No value, but the condition that no closure has captured the variable that the first iteration closes. */
         UNSHARED;
 
         /** Whether the value depends on functions rather than on a variable. */
         boolean isCall() {
-            return this == CLOSURE || this == CLOSURES || this == FUNCTION || this == METHOD;
+            return this == CLOSURE || this == CLOSURES || this == FUNCTION || this == METHOD || this == PROTOTYPE;
         }
     }
 

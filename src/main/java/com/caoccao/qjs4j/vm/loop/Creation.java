@@ -23,19 +23,26 @@ import com.caoccao.qjs4j.core.JSValue;
  * What a {@link GeneralValueLoop} creates from registers in one step, with everything that the object has by then. V8
  * folds the allocations of an object that is still being built in the same way.
  */
-public abstract sealed class Creation permits ClosureCreation, LiteralCreation {
+public abstract sealed class Creation permits ClosureCreation, InstanceCreation, LiteralCreation {
     private final int[] sources;
 
     Creation(int[] sources) {
         this.sources = sources;
     }
 
+    /** Create the object from unboxed numbers alone, if {@link #takesNumbers()}. */
+    public JSValue create(JSContext context, double[] elements) {
+        throw new AssertionError(this);
+    }
+
     /**
+     * @param base
+     *            the register of what the object builds on, or -1
      * @param unboxed
      *            whether to take the elements from the unboxed numbers
      * @return null to leave the iteration to the interpreter
      */
-    final JSValue create(JSContext context, boolean unboxed, double[] numbers, JSValue[] values) {
+    final JSValue create(JSContext context, int base, boolean unboxed, double[] numbers, JSValue[] values) {
         int[] sources = this.sources;
         if (unboxed) {
             double[] elements = new double[sources.length];
@@ -48,20 +55,17 @@ public abstract sealed class Creation permits ClosureCreation, LiteralCreation {
         for (int i = 0; i < elements.length; i++) {
             elements[i] = values[sources[i]];
         }
-        return create(context, elements);
-    }
-
-    /** The same for unboxed numbers, if {@link #takesNumbers()}. */
-    public JSValue create(JSContext context, double[] elements) {
-        throw new AssertionError(this);
+        return create(context, base < 0 ? null : values[base], elements);
     }
 
     /**
      * Create the object from these values, which it can keep as its storage.
      *
+     * @param base
+     *            what the object builds on, such as the prototype of the instances of a class, or null
      * @return null to leave the iteration to the interpreter
      */
-    public abstract JSValue create(JSContext context, JSValue[] elements);
+    public abstract JSValue create(JSContext context, JSValue base, JSValue[] elements);
 
     /** The same creation with the registers that the plan has for the values in the end. */
     abstract Creation from(int[] sources);

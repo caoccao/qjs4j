@@ -72,7 +72,7 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member CREATE_NUMBERS = JvmClass.Member.method(Creation.class, "create",
             JSValue.class, JSContext.class, double[].class);
     private static final JvmClass.Member CREATE_VALUES = JvmClass.Member.method(Creation.class, "create", JSValue.class,
-            JSContext.class, JSValue[].class);
+            JSContext.class, JSValue.class, JSValue[].class);
     private static final JvmClass.Member ELEMENT = JvmClass.Member.staticMethod(ValueLoop.class, "element",
             JSValue.class, JSValue.class, double.class);
     private static final JvmClass.Member ELEMENT_AT = JvmClass.Member.staticMethod(ValueLoop.class, "element",
@@ -412,7 +412,15 @@ final class LoopCompiler implements StepOperands {
         Creation creation = general().creations[step.site()];
         int[] sources = creation.sources();
         Class<?> element = step.unboxed() ? double.class : JSValue.class;
-        constant(creation, Creation.class).load(JSContext.class, context).array(element, sources.length);
+        constant(creation, Creation.class).load(JSContext.class, context);
+        if (!step.unboxed()) {
+            if (step.left() < 0) {
+                code.op(JvmCode.ACONST_NULL);
+            } else {
+                value(step.left());
+            }
+        }
+        code.array(element, sources.length);
         for (int i = 0; i < sources.length; i++) {
             code.op(JvmCode.DUP).push(i);
             if (step.unboxed()) {

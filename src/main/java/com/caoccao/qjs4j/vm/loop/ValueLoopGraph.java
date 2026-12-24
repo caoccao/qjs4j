@@ -298,8 +298,8 @@ final class ValueLoopGraph {
         }
         Register result = get(operation.result);
         if (operation.op == GeneralValueLoop.CREATE) {
-            steps.add(new ValueLoop.Step(operation.op, 0, 0, 0, operation.output, UNASSIGNED, 0, creations.size(),
-                    false, operation.unboxed, false, false, true, null, null, operation.cost));
+            steps.add(new ValueLoop.Step(operation.op, operation.left, 0, 0, operation.output, UNASSIGNED, 0,
+                    creations.size(), false, operation.unboxed, false, false, true, null, null, operation.cost));
             creations.add(operation.creation.from(operation.arguments));
             return;
         }
@@ -316,7 +316,7 @@ final class ValueLoopGraph {
             second = arity > 1 ? operation.arguments[1] : undefined;
             // Every number reaches the same method through the realm's prototype.
             stable = operation.intrinsic != null || (operation.callee == UNASSIGNED
-                    ? isStable(operation.left, carried) || get(operation.left).unboxed
+                    ? isStable(operation.left, carried) || get(operation.left).unboxed || get(operation.left).uniform
                     : isStable(operation.callee, carried));
         }
         if (operation.excluded != UNASSIGNED && operation.op != ValueLoop.ELEMENT) {
@@ -685,6 +685,23 @@ final class ValueLoopGraph {
     }
 
     /**
+     * Move the last operations in front of the jump that starts a path.
+     *
+     * @param first
+     *            the first of the operations to move
+     */
+    void moveBefore(Edge edge, int first) {
+        List<Operation> last = operations.subList(first, operations.size());
+        ArrayList<Operation> moved = new ArrayList<>(last);
+        last.clear();
+        int position = 0;
+        while (operations.get(position).edge != edge) {
+            position++;
+        }
+        operations.addAll(position, moved);
+    }
+
+    /**
      * Have a path into the end make its stores right after the last operation that can fail.
      *
      * @return the position of the new operation, or -1 when the path leaves the plan, has a guard at its very end or
@@ -1003,6 +1020,9 @@ final class ValueLoopGraph {
                 }
                 case GeneralValueLoop.CREATE -> {
                     // The arguments follow the other readers.
+                    if (first != null) {
+                        first.value = true;
+                    }
                 }
                 case GeneralValueLoop.DISTINCT -> {
                     first.value = true;
@@ -1153,6 +1173,8 @@ final class ValueLoopGraph {
         boolean number;
         /** Whether the register is a number by construction rather than by a guard. */
         final boolean unboxed;
+        /** Whether all objects that the register ever holds have the same shape and the same prototype. */
+        boolean uniform;
         /** Whether something reads the reference. */
         boolean value;
 

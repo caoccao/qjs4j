@@ -38,6 +38,7 @@ import com.caoccao.qjs4j.core.JSInt16Array;
 import com.caoccao.qjs4j.core.JSInt32Array;
 import com.caoccao.qjs4j.core.JSInt8Array;
 import com.caoccao.qjs4j.core.JSMap;
+import com.caoccao.qjs4j.core.JSNativeCallback;
 import com.caoccao.qjs4j.core.JSNumberObject;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPromise;
@@ -51,6 +52,7 @@ import com.caoccao.qjs4j.core.JSStringObject;
 import com.caoccao.qjs4j.core.JSSuppressedError;
 import com.caoccao.qjs4j.core.JSSymbolObject;
 import com.caoccao.qjs4j.core.JSSyntaxError;
+import com.caoccao.qjs4j.core.JSTypeChecking;
 import com.caoccao.qjs4j.core.JSTypeError;
 import com.caoccao.qjs4j.core.JSURIError;
 import com.caoccao.qjs4j.core.JSUint16Array;
@@ -63,33 +65,37 @@ import com.caoccao.qjs4j.core.JSWeakRef;
 import com.caoccao.qjs4j.core.JSWeakSet;
 import com.caoccao.qjs4j.exceptions.JSException;
 
+import java.util.function.Function;
+
 /**
  * Enum representing internal constructor type markers. These correspond to [[Constructor]] internal slots in the
  * ECMAScript specification.
+ * <p>
+ * Some constructors have a {@linkplain #getPureConstructor() pure} form as well.
  */
 public enum JSConstructorType {
     AGGREGATE_ERROR(JSAggregateError.NAME, JSAggregateError::create),
-    ARRAY(JSArray.NAME, JSArray::create),
+    ARRAY(JSArray.NAME, JSArray::create, ofPrimitives(JSArray::create)),
     ARRAY_BUFFER(JSArrayBuffer.NAME, JSArrayBuffer::create),
     ASYNC_DISPOSABLE_STACK(JSAsyncDisposableStack.NAME, JSAsyncDisposableStack::create),
     BIG_INT_OBJECT(JSBigIntObject.NAME, JSBigIntObject::create),
-    BOOLEAN_OBJECT(JSBooleanObject.NAME, JSBooleanObject::create),
+    BOOLEAN_OBJECT(JSBooleanObject.NAME, JSBooleanObject::create, ofPrimitives(JSBooleanObject::create)),
     DATA_VIEW(JSDataView.NAME, JSDataView::create),
-    DATE(JSDate.NAME, JSDate::create),
+    DATE(JSDate.NAME, JSDate::create, JSDate.Construction.DATE),
     DISPOSABLE_STACK(JSDisposableStack.NAME, JSDisposableStack::create),
     ERROR(JSError.NAME, JSError::create),
     EVAL_ERROR(JSEvalError.NAME, JSEvalError::create),
     FINALIZATION_REGISTRY(JSFinalizationRegistry.NAME, JSFinalizationRegistry::create),
-    MAP(JSMap.NAME, JSMap::create),
-    NUMBER_OBJECT(JSNumberObject.NAME, JSNumberObject::create),
+    MAP(JSMap.NAME, JSMap::create, new Empty(JSContext::createJSMap)),
+    NUMBER_OBJECT(JSNumberObject.NAME, JSNumberObject::create, ofPrimitives(JSNumberObject::create)),
     PROMISE(JSPromise.NAME, JSPromise::create),
     PROXY(JSObject.NAME, JSProxy::create),
     RANGE_ERROR(JSRangeError.NAME, JSRangeError::create),
     REFERENCE_ERROR(JSReferenceError.NAME, JSReferenceError::create),
-    REGEXP(JSRegExp.NAME, JSRegExp::create),
-    SET(JSSet.NAME, JSSet::create),
+    REGEXP(JSRegExp.NAME, JSRegExp::create, ofPrimitives(JSRegExp::create)),
+    SET(JSSet.NAME, JSSet::create, new Empty(JSContext::createJSSet)),
     SHARED_ARRAY_BUFFER(JSSharedArrayBuffer.NAME, JSSharedArrayBuffer::create),
-    STRING_OBJECT(JSStringObject.NAME, JSStringObject::create),
+    STRING_OBJECT(JSStringObject.NAME, JSStringObject::create, ofPrimitives(JSStringObject::create)),
     SUPPRESSED_ERROR(JSSuppressedError.NAME, JSSuppressedError::create),
     SYMBOL_OBJECT(JSSymbolObject.NAME, JSSymbolObject::create),
     SYNTAX_ERROR(JSSyntaxError.NAME, JSSyntaxError::create),
@@ -107,17 +113,24 @@ public enum JSConstructorType {
     TYPED_ARRAY_UINT8(JSUint8Array.NAME, JSUint8Array::create),
     TYPED_ARRAY_UINT8_CLAMPED(JSUint8ClampedArray.NAME, JSUint8ClampedArray::create),
     URI_ERROR(JSURIError.NAME, JSURIError::create),
-    WEAK_MAP(JSWeakMap.NAME, JSWeakMap::create),
+    WEAK_MAP(JSWeakMap.NAME, JSWeakMap::create, new Empty(JSContext::createJSWeakMap)),
     WEAK_REF(JSWeakRef.NAME, JSWeakRef::create),
-    WEAK_SET(JSWeakSet.NAME, JSWeakSet::create);
+    WEAK_SET(JSWeakSet.NAME, JSWeakSet::create, new Empty(JSContext::createJSWeakSet));
 
     private final IJSConstructor constructor;
 
     private final String defaultPrototypeName;
 
+    private final JSNativeCallback.Pure pureConstructor;
+
     JSConstructorType(String defaultPrototypeName, IJSConstructor constructor) {
+        this(defaultPrototypeName, constructor, null);
+    }
+
+    JSConstructorType(String defaultPrototypeName, IJSConstructor constructor, JSNativeCallback.Pure pureConstructor) {
         this.defaultPrototypeName = defaultPrototypeName;
         this.constructor = constructor;
+        this.pureConstructor = pureConstructor;
     }
 
     public JSValue create(JSContext context, JSValue... args) {
@@ -129,5 +142,35 @@ public enum JSConstructorType {
 
     public String defaultPrototypeName() {
         return defaultPrototypeName;
+    }
+
+    /**
+     * The constructor for arguments that it converts without running script. Creating the object has no other effect
+     * then, so a caller can drop it and construct it again. The object has the prototype of this realm's intrinsic
+     * constructor, which no script can replace, so it is only right for {@code new} with that constructor itself.
+     *
+     * @return the constructor, or null when it always does more. The error constructors, for instance, record the
+     *         stack.
+     */
+    public JSNativeCallback.Pure getPureConstructor() {
+        return pureConstructor;
+    }
+
+    private static JSNativeCallback.Pure ofPrimitives(IJSConstructor constructor) {
+        return new JSNativeCallback.Primitive(
+                (context, receiver, arguments) -> constructor.construct(context, arguments), JSValue.class);
+    }
+
+    /** A collection without a source. Taking the elements of one can run script. */
+    private record Empty(Function<JSContext, JSValue> constructor) implements JSNativeCallback.Pure {
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+            return constructor.apply(context);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return JSTypeChecking.isNullish(first) ? constructor.apply(context) : null;
+        }
     }
 }

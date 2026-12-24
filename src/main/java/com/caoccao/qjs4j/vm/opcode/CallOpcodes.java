@@ -718,6 +718,16 @@ public final class CallOpcodes {
             frame.finishWithResult(op, sp, construct(virtualMachine, function, function, argumentCount, sp));
             return;
         }
+        if (constructor instanceof JSNativeFunction function && argumentCount <= 2) {
+            JSValue instance = function.tryConstruct(context, argumentCount,
+                    argumentCount > 0 ? (JSValue) stack[sp + 1] : JSUndefined.INSTANCE,
+                    argumentCount > 1 ? (JSValue) stack[sp + 2] : JSUndefined.INSTANCE);
+            if (instance != null) {
+                virtualMachine.valueStack.setStackTop(sp);
+                frame.finishWithResult(op, sp, instance);
+                return;
+            }
+        }
 
         // Pop arguments (constructors pass args to native/bytecode functions that rely on args.length)
         JSValue[] args = argumentCount == 0 ? JSValue.NO_ARGS : new JSValue[argumentCount];

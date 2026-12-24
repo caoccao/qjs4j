@@ -582,17 +582,17 @@ public class ValueLoopTest extends BaseJavetTest {
             JSNumber limit = JSNumber.of(20000);
             assertThat(plan.execute(frame(context.getVirtualMachine(), loop, limit), 0)).as(source).isEqualTo(INTERVAL);
         }
-        // The interpreter keeps an instance on every path and a generator function.
+        // The interpreter keeps the proxy, a loop in which neither path is covered, and the generator function.
         String[] rejected = {"""
                 (function (n) {
                   const a = [];
-                  for (let i = 0; i < n; i++) { const k = i & 7; a[k] = new Date(k); }
+                  for (let i = 0; i < n; i++) { const k = i & 7; a[k] = new Proxy({}, { k }); }
                   return a.length;
                 })
                 """, """
                 (function (n) {
                   const a = [];
-                  for (let i = 0; i < n; i++) { if (i & 1) a[0] = new Set(); else delete a[1]; }
+                  for (let i = 0; i < n; i++) { if (i & 1) a[0] = new WeakRef(a); else delete a[1]; }
                   return a.length;
                 })
                 """, """
@@ -687,7 +687,7 @@ public class ValueLoopTest extends BaseJavetTest {
                   return s;
                 })
                 """);
-        JSValue out = context.eval("var last = -1; (function (i) { last = i; })");
+        JSValue out = context.eval("var last = -1; (function (i) { last = i; }).bind(null)");
         assertNumberValue(loop.call(context, JSUndefined.INSTANCE, out, JSNumber.of(20000)), 199990000);
         assertNumberValue(context.eval("last"), 19999);
         CallLoop calls = callLoop(loop);
@@ -696,7 +696,8 @@ public class ValueLoopTest extends BaseJavetTest {
         try {
             StackFrame frame = frame(vm, loop, out, JSNumber.of(20000));
             vm.interruptCounter = 30000;
-            // The construction waits for the interpreter, which owes a poll as soon as it completes the iteration.
+            // The construction with a bound function waits for the interpreter, which owes a poll as soon as it
+            // completes the iteration.
             assertThat(calls.execute(frame, 0)).isOne();
             assertNumberValue(frame.locals[3], 99);
             assertNumberValue(frame.locals[2], 98 * 99 / 2);

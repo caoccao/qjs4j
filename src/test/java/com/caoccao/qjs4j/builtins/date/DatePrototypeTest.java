@@ -261,7 +261,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         // Test with 2024-01-01 00:00:00 UTC
         JSDate date = new JSDate(context, 1704067200000L);
 
-        var getDay = nativeMethod(DatePrototype::getDay);
+        var getDay = nativeMethod(DatePrototype.Component.DAY);
         assertThat(getDay.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
             assertThat(jsNum.value()).isBetween(0.0, 6.0);
         });
@@ -275,7 +275,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         // Test with 2024-01-01 00:00:00 UTC
         JSDate date = new JSDate(context, 1704067200000L);
 
-        var getHours = nativeMethod(DatePrototype::getHours);
+        var getHours = nativeMethod(DatePrototype.Component.HOURS);
         assertThat(getHours.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
             assertThat(jsNum.value()).isBetween(0.0, 23.0);
         });
@@ -387,17 +387,15 @@ public class DatePrototypeTest extends BaseJavetTest {
     }
 
     private static Stream<Arguments> dateGetters() {
-        return Stream.of(Arguments.of("new Date(1704067200000).getDate();", (JSNativeCallback) DatePrototype::getDate),
-                Arguments.of("new Date(1704067200000).getFullYear();", (JSNativeCallback) DatePrototype::getFullYear),
-                Arguments.of("new Date(1704067200000).getMilliseconds();",
-                        (JSNativeCallback) DatePrototype::getMilliseconds),
-                Arguments.of("new Date(1704067200000).getMinutes();", (JSNativeCallback) DatePrototype::getMinutes),
-                Arguments.of("new Date(1704067200000).getMonth();", (JSNativeCallback) DatePrototype::getMonth),
-                Arguments.of("new Date(1704067200000).getSeconds();", (JSNativeCallback) DatePrototype::getSeconds),
-                Arguments.of("new Date(1704067200000).getUTCDate();", (JSNativeCallback) DatePrototype::getUTCDate),
-                Arguments.of("new Date(1704067200000).getUTCFullYear();",
-                        (JSNativeCallback) DatePrototype::getUTCFullYear),
-                Arguments.of("new Date(1704067200000).getUTCHours();", (JSNativeCallback) DatePrototype::getUTCHours),
-                Arguments.of("new Date(1704067200000).getUTCMonth();", (JSNativeCallback) DatePrototype::getUTCMonth));
+        return Stream.of(Arguments.of("new Date(1704067200000).getDate();", DatePrototype.Component.DATE),
+                Arguments.of("new Date(1704067200000).getFullYear();", DatePrototype.Component.FULL_YEAR),
+                Arguments.of("new Date(1704067200000).getMilliseconds();", DatePrototype.Component.MILLISECONDS),
+                Arguments.of("new Date(1704067200000).getMinutes();", DatePrototype.Component.MINUTES),
+                Arguments.of("new Date(1704067200000).getMonth();", DatePrototype.Component.MONTH),
+                Arguments.of("new Date(1704067200000).getSeconds();", DatePrototype.Component.SECONDS),
+                Arguments.of("new Date(1704067200000).getUTCDate();", DatePrototype.Component.UTC_DATE),
+                Arguments.of("new Date(1704067200000).getUTCFullYear();", DatePrototype.Component.UTC_FULL_YEAR),
+                Arguments.of("new Date(1704067200000).getUTCHours();", DatePrototype.Component.UTC_HOURS),
+                Arguments.of("new Date(1704067200000).getUTCMonth();", DatePrototype.Component.UTC_MONTH));
     }
 }

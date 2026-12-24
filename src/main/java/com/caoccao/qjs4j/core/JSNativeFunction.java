@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -138,6 +139,14 @@ public final class JSNativeFunction extends JSFunction {
         return getDirectCallback(context) instanceof JSNativeCallback.Pure pure ? pure : null;
     }
 
+    /** What {@code new} does with this constructor and arguments that convert without running script, or null. */
+    public JSNativeCallback.Pure getPureConstructor(JSContext context) {
+        JSConstructorType type = getConstructorType();
+        return type != null && getRealmContext() == context && !context.hasPendingException()
+                ? type.getPureConstructor()
+                : null;
+    }
+
     @Override
     protected boolean hasOrdinaryNamedProperties() {
         return true;
@@ -203,6 +212,18 @@ public final class JSNativeFunction extends JSFunction {
 
     public JSValue tryCallUnary(JSContext context, JSValue receiver, JSValue argument) {
         return tryCallDirect(context, receiver, 1, argument, JSUndefined.INSTANCE);
+    }
+
+    /**
+     * Create the object of {@code new} with this constructor, when that runs no script.
+     *
+     * @param arity
+     *            the number of arguments supplied, at most two. The operand of a missing argument is undefined.
+     * @return null, with nothing changed, to request the ordinary construction
+     */
+    public JSValue tryConstruct(JSContext context, int arity, JSValue first, JSValue second) {
+        JSNativeCallback.Pure constructor = getPureConstructor(context);
+        return constructor == null ? null : constructor.evaluate(context, JSUndefined.INSTANCE, arity, first, second);
     }
 
     @Override
