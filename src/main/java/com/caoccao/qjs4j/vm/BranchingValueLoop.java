@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.exceptions.JSTerminationException;
 
 /**
  * A register plan for a body with conditions. A step can continue at another step further on, so {@code if},
@@ -48,8 +47,6 @@ final class BranchingValueLoop extends ValueLoop {
     static final int UNBOX = 31;
     static final int UNDETECTABLE = 32;
 
-    private boolean returnsSoon;
-
     BranchingValueLoop(NumericLoopDecoder.Header loop, int stackSpace, int handlerCost, int calls, boolean counterValue,
             double[] numbers, JSValue[] literals, Input[] inputs, Step[] steps, Output[] outputs) {
         super(loop, stackSpace, handlerCost, calls, counterValue, numbers, literals, inputs, steps, new Move[0],
@@ -57,42 +54,22 @@ final class BranchingValueLoop extends ValueLoop {
     }
 
     @Override
-    int execute(StackFrame frame, int sp) {
-        VirtualMachine vm = frame.virtualMachine;
-        returnsSoon = false;
-        if (skip > 0) {
-            skip--;
-            return 0;
-        }
-        if (frame.stack().length - sp < stackSpace
-                || vm.interruptCounter <= handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
-            return 0;
-        }
-        double[] numbers = this.numbers.clone();
-        JSValue[] values = literals.clone();
-        for (Input input : inputs) {
-            // A path that needs a value the plan could not load finds no reference in its register.
-            if (!input.load(frame, numbers, values) && input.required()) {
-                // The loop test needs the counter and the limit as numbers in any case.
-                mismatch = input.register() == loop.counter() || input.register() == loop.limit()
-                        ? null
-                        : input.explain(frame);
-                skip = RETRY_INTERVALS;
-                return 0;
-            }
-        }
+    void interpret(Batch batch) {
+        VirtualMachine vm = batch.vm;
+        double[] numbers = batch.numbers;
+        JSValue[] values = batch.values;
         JSContext context = vm.context;
         JSNativeCallback.Pure[] targets = new JSNativeCallback.Pure[calls];
         Step[] steps = this.steps;
         int counter = loop.counter();
         double index = numbers[counter];
         double bound = numbers[loop.limit()];
-        int count = 0;
+        int limit = batch.limit;
+        int count = batch.count;
         int position = 0;
         int budget = vm.interruptCounter;
         try {
-            iteration : while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                    && Interpreter.compare(loop.comparison(), index, bound)) {
+            iteration : while (count < limit && Interpreter.compare(loop.comparison(), index, bound)) {
                 budget = vm.interruptCounter;
                 if (counterValue) {
                     values[counter] = JSNumber.of(index);
@@ -240,7 +217,10 @@ final class BranchingValueLoop extends ValueLoop {
                             if (result == null) {
                                 break iteration;
                             }
-                            vm.checkExecutionInterrupt();
+                            if (step.intrinsic() == null) {
+                                // Only the call of a native function checks for an interrupt in the interpreter.
+                                vm.checkExecutionInterrupt();
+                            }
                             break;
                         }
                         case FIELD :
@@ -278,34 +258,35 @@ final class BranchingValueLoop extends ValueLoop {
                 numbers[counter] = index;
                 count++;
             }
-            if (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(loop.comparison(), index, bound)) {
+            if (count < limit && Interpreter.compare(loop.comparison(), index, bound)) {
                 // The interpreter repeats this iteration and charges all of it.
                 vm.interruptCounter = budget;
-                if (count < MIN_PROGRESS) {
-                    skip = RETRY_INTERVALS;
-                } else {
-                    returnsSoon = true;
-                }
             }
-        } catch (JSTerminationException e) {
-            // Charge through the interrupted call. The stores of its iteration stay uncommitted.
-            vm.interruptCounter -= steps[position].cost();
-            throw e;
         } finally {
-            if (count != 0) {
-                for (Output output : outputs) {
-                    output.publish(frame, numbers, values);
-                }
-                frame.locals[counter] = JSNumber.of(index);
-                vm.interruptCounter -= count * handlerCost;
-            }
+            batch.count = count;
+            batch.position = position;
         }
-        return count;
     }
 
     @Override
-    boolean returnsSoon() {
-        return returnsSoon;
+    void settleFailure(int completed) {
+        super.settleFailure(completed);
+        returnsSoon = completed >= MIN_PROGRESS;
+    }
+
+    @Override
+    boolean start(StackFrame frame, int sp, Batch batch) {
+        for (Input input : inputs) {
+            // A path that needs a value the plan could not load finds no reference in its register.
+            if (!input.load(frame, batch.numbers, batch.values) && input.required()) {
+                // The loop test needs the counter and the limit as numbers in any case.
+                mismatch = input.register() == loop.counter() || input.register() == loop.limit()
+                        ? null
+                        : input.explain(frame);
+                return false;
+            }
+        }
+        return true;
     }
 
     static boolean isNonzero(double value) {

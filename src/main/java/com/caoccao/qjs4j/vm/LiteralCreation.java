@@ -52,12 +52,26 @@ final class LiteralCreation {
             for (int i = 0; i < elements.length; i++) {
                 elements[i] = numbers[sources[i]];
             }
-            return context.createJSArray(elements);
+            return create(context, elements);
         }
         JSValue[] elements = new JSValue[sources.length];
         for (int i = 0; i < elements.length; i++) {
             elements[i] = values[sources[i]];
         }
+        return create(context, elements);
+    }
+
+    /** Create the array of these numbers, which becomes its storage. */
+    JSValue create(JSContext context, double[] elements) {
+        return context.createJSArray(elements);
+    }
+
+    /**
+     * Create the array or the object with these values, which become its storage.
+     *
+     * @return null for the code of another realm
+     */
+    JSValue create(JSContext context, JSValue[] elements) {
         if (layout == null) {
             return context.createJSArray(elements, true);
         }
@@ -67,6 +81,11 @@ final class LiteralCreation {
     /** The same creation with the registers that the plan has for the values in the end. */
     LiteralCreation from(int[] sources) {
         return new LiteralCreation(root, layout, sources);
+    }
+
+    /** The register of each value. */
+    int[] sources() {
+        return sources;
     }
 
     /** Whether the elements can be unboxed numbers. Properties hold references. */

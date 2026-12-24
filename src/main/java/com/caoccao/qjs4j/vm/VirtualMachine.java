@@ -85,6 +85,8 @@ public final class VirtualMachine {
     int interruptCounter;
     /** The {@code this} of the last activation to return, null for a derived constructor without one. */
     JSValue lastConstructorThisArg;
+    /** The steps that a register plan runs before {@link LoopCompiler} generates its code. */
+    long loopCompilationThreshold;
     /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
     StackFrame nativeCallFrame;
     JSValue pendingException;
@@ -98,6 +100,8 @@ public final class VirtualMachine {
         this.valueStack = new CallStack(context.getRuntime().getOptions().getMaxOperandStackSize());
         this.context = context;
         this.interpreter = new Interpreter(this);
+        long threshold = context.getRuntime().getOptions().getLoopCompilationThreshold();
+        this.loopCompilationThreshold = threshold < 0 ? Long.MAX_VALUE : threshold;
         this.generatorResumeRecords = List.of();
     }
 

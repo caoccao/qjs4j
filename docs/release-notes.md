@@ -5,6 +5,7 @@
 ### Embedding JavaScript
 
 - After the host clears an interrupt, the next `JSContext.eval()` can use the full configured call depth again, even if the interrupted script was deep in recursion. If a host callback handles termination of a nested evaluation, the outer script resumes in its original strict mode.
+- A loop that keeps running gets JVM bytecode of its own, which HotSpot compiles to machine code. `JSRuntimeOptions.setLoopCompilationThreshold(long)` sets how much work a loop does before that. Pass a negative number if the host cannot define classes at run time, for example in a GraalVM native image.
 
 ### JavaScript behavior
 

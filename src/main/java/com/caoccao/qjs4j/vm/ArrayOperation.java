@@ -45,14 +45,13 @@ enum ArrayOperation implements JSNativeCallback.Pure {
     }
 
     private JSValue checkOrRead(JSContext context, JSValue receiver, int index) {
-        ArrayIterationGuard guard = context.getArrayIterationGuard();
-        if (guard == null || !(receiver instanceof JSArray array) || !guard.inheritsValues(array)) {
+        if (!hasIntrinsicIteration(context, receiver)) {
             return null;
         }
         if (this == CHECK_LENGTH) {
-            return array.getLength() == index ? array : null;
+            return ((JSArray) receiver).getLength() == index ? receiver : null;
         }
-        return index < array.getLength() ? array.getDenseElement(index) : JSUndefined.INSTANCE;
+        return item(receiver, index);
     }
 
     @Override
@@ -72,5 +71,22 @@ enum ArrayOperation implements JSNativeCallback.Pure {
             case 1 -> new JSValue[]{receiver, first};
             default -> new JSValue[]{receiver, first, second};
         }, true);
+    }
+
+    /** Whether a value is an array whose iteration gives its elements without running script. */
+    static boolean hasIntrinsicIteration(JSContext context, JSValue receiver) {
+        ArrayIterationGuard guard = context.getArrayIterationGuard();
+        return guard != null && receiver instanceof JSArray array && guard.inheritsValues(array);
+    }
+
+    /** What an array pattern gets from an array that passes {@link #hasIntrinsicIteration}, or null. */
+    static JSValue item(JSValue receiver, int index) {
+        JSArray array = (JSArray) receiver;
+        return index < array.getLength() ? array.getDenseElement(index) : JSUndefined.INSTANCE;
+    }
+
+    /** The same for a number. For anything else, {@link JSArray#isDenseNumber} is false. */
+    static double itemNumber(JSValue receiver, int index) {
+        return ((JSArray) receiver).getDenseNumber(index);
     }
 }

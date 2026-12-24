@@ -774,5 +774,38 @@ final class NumericLoopDecoder {
 
     /** The loop test and the step of {@code for (...; counter < limit; counter++)} on two locals. */
     record Header(int body, int counter, int limit, int comparison, int increment) {
+        /** The magnitude of a counter that a batch cannot take out of the range of an int. */
+        private static final double MAX_COUNTER = 1 << 30;
+
+        /**
+         * Count the iterations until the loop test fails.
+         *
+         * @param numbers
+         *            the registers of a plan
+         * @param most
+         *            the most iterations to count
+         * @return -1 when the counter is not a small integer
+         */
+        int countIterations(double[] numbers, int most) {
+            double index = numbers[counter];
+            double bound = numbers[limit];
+            if (!(Math.abs(index) <= MAX_COUNTER) || !ValueLoop.isInt32(index)) {
+                return -1;
+            }
+            if (!Interpreter.compare(comparison, index, bound)) {
+                return 0;
+            }
+            boolean inclusive = comparison == OpcodeCodes.LTE || comparison == OpcodeCodes.GTE;
+            double distance;
+            if (increment > 0 && (comparison == OpcodeCodes.LT || comparison == OpcodeCodes.LTE)) {
+                distance = (inclusive ? Math.floor(bound) + 1 : Math.ceil(bound)) - index;
+            } else if (increment < 0 && (comparison == OpcodeCodes.GT || comparison == OpcodeCodes.GTE)) {
+                distance = index - (inclusive ? Math.ceil(bound) - 1 : Math.floor(bound));
+            } else {
+                // The counter moves away from the limit.
+                return most;
+            }
+            return distance < most ? (int) distance : most;
+        }
     }
 }

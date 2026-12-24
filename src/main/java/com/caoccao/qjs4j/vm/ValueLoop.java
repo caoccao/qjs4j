@@ -42,6 +42,9 @@ import java.util.Set;
  * <p>
  * A script function that the loop calls becomes a part of the body; see {@link InlinedFunction}. The closures of a
  * function share the plan. It holds no object of the running script.
+ * <p>
+ * A plan that has done enough work gets JVM bytecode of its own; see {@link LoopCompiler}. It still loads the registers
+ * and publishes them, and its steps can take over after any iteration.
  */
 class ValueLoop {
     static final int ADD = 0;
@@ -69,7 +72,11 @@ class ValueLoop {
 
     /** Calls, whose resolved targets one batch can keep. */
     final int calls;
+    /** The generated code of the steps, or null as long as the plan has not run enough. */
+    CompiledLoop compiled;
     final boolean counterValue;
+    /** Whether the last run ended because the loop did. Only a {@link GeneralValueLoop} can tell. */
+    boolean finished;
     /**
      * The most handler dispatches the interpreter would charge for one iteration, whichever path it takes. An array
      * pattern counts as one, although it can take more.
@@ -81,12 +88,15 @@ class ValueLoop {
     final NumericLoopDecoder.Header loop;
     /** The variable that kept the plan from starting, or null. A body without conditions does not report any. */
     Mismatch mismatch;
-    private final Move[] moves;
+    final Move[] moves;
     final double[] numbers;
     final Output[] outputs;
+    boolean returnsSoon;
     int skip;
     final int stackSpace;
     final Step[] steps;
+    /** The steps that the plan has run without generated code, or a negative number once it has asked for that. */
+    private long work;
 
     ValueLoop(NumericLoopDecoder.Header loop, int stackSpace, int handlerCost, int calls, boolean counterValue,
             double[] numbers, JSValue[] literals, Input[] inputs, Step[] steps, Move[] moves, Output[] outputs) {
@@ -109,8 +119,10 @@ class ValueLoop {
      * @return the number of completed iterations, zero when the plan does not apply. The next one starts at the loop
      *         header.
      */
-    int execute(StackFrame frame, int sp) {
+    final int execute(StackFrame frame, int sp) {
         VirtualMachine vm = frame.virtualMachine;
+        finished = false;
+        returnsSoon = false;
         if (skip > 0) {
             skip--;
             return 0;
@@ -119,26 +131,55 @@ class ValueLoop {
                 || vm.interruptCounter <= handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
             return 0;
         }
-        double[] numbers = this.numbers.clone();
-        JSValue[] values = literals.clone();
-        for (Input input : inputs) {
-            if (!input.load(frame, numbers, values)) {
-                skip = RETRY_INTERVALS;
-                return 0;
+        Batch batch = new Batch(vm, numbers.clone(), literals.clone());
+        if (!start(frame, sp, batch)) {
+            skip = RETRY_INTERVALS;
+            return 0;
+        }
+        try {
+            iterate(batch);
+            settle(batch);
+        } catch (JSTerminationException e) {
+            // Charge through the interrupted call. The stores of its iteration stay uncommitted.
+            vm.interruptCounter -= steps[batch.position].cost;
+            throw e;
+        } finally {
+            if (batch.count != 0) {
+                for (Output output : outputs) {
+                    output.publish(frame, batch.numbers, batch.values);
+                }
+                finish(frame, batch);
+                vm.interruptCounter -= batch.count * handlerCost;
             }
         }
+        return batch.count;
+    }
+
+    /** Publish the position of the loop after the completed iterations of a batch. */
+    void finish(StackFrame frame, Batch batch) {
+        frame.locals[loop.counter()] = JSNumber.of(batch.numbers[loop.counter()]);
+    }
+
+    /**
+     * Run iterations of a batch step by step, up to its limit, the end of the loop or a guard that fails. Generated
+     * code does the same; see {@link CompiledLoop#run}.
+     */
+    void interpret(Batch batch) {
+        VirtualMachine vm = batch.vm;
+        double[] numbers = batch.numbers;
+        JSValue[] values = batch.values;
         JSContext context = vm.context;
         JSNativeCallback.Pure[] targets = new JSNativeCallback.Pure[calls];
         Step[] steps = this.steps;
         int counter = loop.counter();
         double index = numbers[counter];
         double bound = numbers[loop.limit()];
-        int count = 0;
+        int limit = batch.limit;
+        int count = batch.count;
         int position = 0;
         int budget = vm.interruptCounter;
         try {
-            iteration : while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                    && Interpreter.compare(loop.comparison(), index, bound)) {
+            iteration : while (count < limit && Interpreter.compare(loop.comparison(), index, bound)) {
                 budget = vm.interruptCounter;
                 if (counterValue) {
                     values[counter] = JSNumber.of(index);
@@ -211,7 +252,10 @@ class ValueLoop {
                             if (result == null) {
                                 break iteration;
                             }
-                            vm.checkExecutionInterrupt();
+                            if (step.intrinsic == null) {
+                                // Only the call of a native function checks for an interrupt in the interpreter.
+                                vm.checkExecutionInterrupt();
+                            }
                             break;
                         }
                         case FIELD :
@@ -249,27 +293,53 @@ class ValueLoop {
                 numbers[counter] = index;
                 count++;
             }
-            if (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(loop.comparison(), index, bound)) {
+            if (count < limit && Interpreter.compare(loop.comparison(), index, bound)) {
                 // A guard failed. A callback such as trim polls as it runs, which ordinary dispatch will charge again.
                 vm.interruptCounter = budget;
-                if (count < MIN_PROGRESS) {
-                    skip = RETRY_INTERVALS;
-                }
             }
-        } catch (JSTerminationException e) {
-            // Charge through the interrupted call. The stores of its iteration stay uncommitted.
-            vm.interruptCounter -= steps[position].cost;
-            throw e;
         } finally {
-            if (count != 0) {
-                for (Output output : outputs) {
-                    output.publish(frame, numbers, values);
-                }
-                frame.locals[counter] = JSNumber.of(index);
-                vm.interruptCounter -= count * handlerCost;
-            }
+            batch.count = count;
+            batch.position = position;
         }
-        return count;
+    }
+
+    /** Whether the last run ended because the loop did. */
+    final boolean isFinished() {
+        return finished;
+    }
+
+    /**
+     * Run the iterations of a batch. A plan that has done enough work gets generated code. The interpreter of the steps
+     * can continue after any iteration of that code, and does so for most of a batch until HotSpot has compiled it.
+     */
+    private void iterate(Batch batch) {
+        CompiledLoop compiled = this.compiled;
+        if (compiled == null) {
+            interpret(batch);
+            work += (long) batch.count * steps.length;
+            if (work >= batch.vm.loopCompilationThreshold) {
+                // Do not try again if the plan is not suitable.
+                work = Long.MIN_VALUE;
+                this.compiled = CompiledLoop.of(this, batch.vm, true);
+            }
+            return;
+        }
+        int limit = batch.limit;
+        int end = loop == null ? limit : loop.countIterations(batch.numbers, limit);
+        if (end <= 0) {
+            interpret(batch);
+            return;
+        }
+        int share = compiled.share(end);
+        batch.limit = share;
+        boolean started = compiled.run(batch);
+        batch.limit = limit;
+        if (compiled.isUnsuitable(started)) {
+            this.compiled = CompiledLoop.of(this, batch.vm, false);
+        }
+        if (batch.count == share ? share < end : !started) {
+            interpret(batch);
+        }
     }
 
     /**
@@ -283,8 +353,33 @@ class ValueLoop {
     }
 
     /** Whether the plan stopped at one iteration that it leaves to the interpreter and can continue after it. */
-    boolean returnsSoon() {
-        return false;
+    final boolean returnsSoon() {
+        return returnsSoon;
+    }
+
+    /** Decide how to go on after a batch. */
+    void settle(Batch batch) {
+        if (batch.count < batch.limit
+                && Interpreter.compare(loop.comparison(), batch.numbers[loop.counter()], batch.numbers[loop.limit()])) {
+            settleFailure(batch.count);
+        }
+    }
+
+    /** Leave an iteration whose guard has failed to the interpreter. */
+    void settleFailure(int completed) {
+        if (completed < MIN_PROGRESS) {
+            skip = RETRY_INTERVALS;
+        }
+    }
+
+    /** Load the registers of a batch. Return false when the plan cannot start. */
+    boolean start(StackFrame frame, int sp, Batch batch) {
+        for (Input input : inputs) {
+            if (!input.load(frame, batch.numbers, batch.values)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The variable that kept the plan from starting, reported once, or null. */
@@ -322,7 +417,11 @@ class ValueLoop {
 
     static JSValue element(JSValue receiver, double key) {
         int index = (int) key;
-        if (index != key || index < 0) {
+        return index == key ? element(receiver, index) : null;
+    }
+
+    static JSValue element(JSValue receiver, int index) {
+        if (index < 0) {
             return null;
         }
         if (receiver instanceof JSArray array) {
@@ -334,11 +433,58 @@ class ValueLoop {
         return receiver instanceof JSTypedArray array ? array.getElementOrUndefined(index) : null;
     }
 
+    /** An element that is a number. For anything else, {@link JSArray#isDenseNumber} is false. */
+    static double elementNumber(JSValue receiver, double key) {
+        int index = (int) key;
+        return elementNumber(receiver, index == key ? index : -1);
+    }
+
+    static double elementNumber(JSValue receiver, int index) {
+        return receiver instanceof JSArray array && index >= 0
+                ? array.getDenseNumber(index)
+                : JSArray.toDenseNumber(element(receiver, index));
+    }
+
+    /** Whether a number is a 32-bit integer. A negative zero is not. */
+    static boolean isInt32(double value) {
+        return (int) value == value && Double.doubleToRawLongBits(value) != Long.MIN_VALUE;
+    }
+
     static JSValue length(JSValue receiver) {
+        long length = lengthOf(receiver);
+        return length >= 0 ? JSNumber.of(length) : null;
+    }
+
+    /** The length of a string or an array, or -1. */
+    static long lengthOf(JSValue receiver) {
         if (receiver instanceof JSString string) {
-            return JSNumber.of(string.length());
+            return string.length();
         }
-        return receiver instanceof JSArray array ? JSNumber.of(array.getLength()) : null;
+        return receiver instanceof JSArray array ? array.getLength() : -1;
+    }
+
+    /** The registers of the iterations up to one poll, and how far they have come. */
+    static final class Batch {
+        /** The completed iterations. */
+        int count;
+        /** The values that an iterator gives, or null. */
+        JSIterator.Ahead items;
+        JSIterator iterator;
+        /** The most iterations to complete. */
+        int limit = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        final double[] numbers;
+        /** The step whose call has thrown, or the exit that has ended the batch. It means nothing after another end. */
+        int position;
+        /** The collection of the iterator, or null. */
+        JSObject source;
+        final JSValue[] values;
+        final VirtualMachine vm;
+
+        Batch(VirtualMachine vm, double[] numbers, JSValue[] values) {
+            this.vm = vm;
+            this.numbers = numbers;
+            this.values = values;
+        }
     }
 
     /** The variables that a loop cannot count on, as the plans it had so far have shown. */
