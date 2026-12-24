@@ -66,6 +66,32 @@ public final class JSDate extends JSObject {
         this(context, (double) timeValue);
     }
 
+    /**
+     * Read a single component without materializing the nine fields used by formatters and setters. The weekday needs
+     * only the epoch day, and the clock fields depend only on the time within that day. As in {@link #getDateFields},
+     * the offset field is the local adjustment in whole minutes.
+     */
+    public double getDateField(int field, boolean isLocal) {
+        if (Double.isNaN(timeValue)) {
+            return Double.NaN;
+        }
+        long millis = (long) timeValue;
+        int offsetSeconds = isLocal ? offsetSecondsAt(millis) : 0;
+        millis += offsetSeconds * 1000L;
+        return switch (field) {
+            case FIELD_YEAR -> calendarDate(Math.floorDiv(millis, MILLIS_PER_DAY)).year;
+            case FIELD_MONTH -> calendarDate(Math.floorDiv(millis, MILLIS_PER_DAY)).month;
+            case FIELD_DATE -> calendarDate(Math.floorDiv(millis, MILLIS_PER_DAY)).day;
+            case FIELD_DAY -> weekday(Math.floorDiv(millis, MILLIS_PER_DAY));
+            case FIELD_HOURS -> mathMod(millis, MILLIS_PER_DAY) / 3_600_000;
+            case FIELD_MINUTES -> mathMod(millis, 3_600_000) / 60_000;
+            case FIELD_SECONDS -> mathMod(millis, 60_000) / 1000;
+            case FIELD_MILLISECONDS -> mathMod(millis, 1000);
+            case FIELD_TIMEZONE_OFFSET -> offsetSeconds / 60;
+            default -> throw new IllegalArgumentException("Invalid date field " + field);
+        };
+    }
+
     public ZonedDateTime getLocalZonedDateTime() {
         if (!Double.isFinite(timeValue)) {
             return null;
@@ -82,6 +108,11 @@ public final class JSDate extends JSObject {
             return null;
         }
         return ZonedDateTime.ofInstant(Instant.ofEpochMilli((long) timeValue), ZoneOffset.UTC);
+    }
+
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
     }
 
     public void setTimeValue(double timeValue) {
@@ -106,6 +137,33 @@ public final class JSDate extends JSObject {
             lastDateNow = result;
         }
         return result;
+    }
+
+    private static CalendarDate calendarDate(long days) {
+        // Estimate from the mean Gregorian year (365.2425 days), then correct at year boundaries.
+        long year = Math.floorDiv(days * 10_000, 3_652_425) + 1970;
+        long remaining = days - daysFromYear(year);
+        while (remaining < 0) {
+            remaining += daysInYear(--year);
+        }
+        int yearLength = daysInYear(year);
+        while (remaining >= yearLength) {
+            remaining -= yearLength;
+            yearLength = daysInYear(++year);
+        }
+
+        int month;
+        for (month = 0; month < 11; month++) {
+            int monthDays = MONTH_DAYS[month];
+            if (month == 1) {
+                monthDays += yearLength - 365;
+            }
+            if (remaining < monthDays) {
+                break;
+            }
+            remaining -= monthDays;
+        }
+        return new CalendarDate(year, month, (int) remaining + 1);
     }
 
     private static long clampToLong(double value) {
@@ -170,9 +228,6 @@ public final class JSDate extends JSObject {
 
     public static int getDateFields(double timeValue, double[] fields, boolean isLocal, boolean force) {
         long d;
-        long days;
-        long weekday;
-        long year;
         int timezone = 0;
 
         if (Double.isNaN(timeValue)) {
@@ -183,49 +238,29 @@ public final class JSDate extends JSObject {
         } else {
             d = (long) timeValue;
             if (isLocal) {
-                // The whole offset, seconds included: before standard time a zone's offset is its local mean
-                // time, Berlin's +0:53:28, and dropping the 28 seconds put every such date 28 seconds off.
-                int offsetSeconds = SYSTEM_ZONE_RULES.getOffset(Instant.ofEpochSecond(Math.floorDiv(d, 1000L)))
-                        .getTotalSeconds();
+                int offsetSeconds = offsetSecondsAt(d);
                 timezone = offsetSeconds / 60;
                 d += offsetSeconds * 1000L;
             }
         }
 
+        long days = Math.floorDiv(d, MILLIS_PER_DAY);
         long h = mathMod(d, MILLIS_PER_DAY);
-        days = (d - h) / MILLIS_PER_DAY;
         int milliseconds = (int) (h % 1000);
         h = (h - milliseconds) / 1000;
         int seconds = (int) (h % 60);
         h = (h - seconds) / 60;
         int minutes = (int) (h % 60);
         int hour = (int) ((h - minutes) / 60);
-        weekday = mathMod(days + 4, 7);
-
-        YearFromDaysResult yearResult = yearFromDays(days);
-        year = yearResult.year;
-        days = yearResult.remainingDays;
-
-        int month;
-        for (month = 0; month < 11; month++) {
-            int monthDays = MONTH_DAYS[month];
-            if (month == 1) {
-                monthDays += daysInYear(year) - 365;
-            }
-            if (days < monthDays) {
-                break;
-            }
-            days -= monthDays;
-        }
-
-        fields[FIELD_YEAR] = year;
-        fields[FIELD_MONTH] = month;
-        fields[FIELD_DATE] = days + 1;
+        CalendarDate date = calendarDate(days);
+        fields[FIELD_YEAR] = date.year;
+        fields[FIELD_MONTH] = date.month;
+        fields[FIELD_DATE] = date.day;
         fields[FIELD_HOURS] = hour;
         fields[FIELD_MINUTES] = minutes;
         fields[FIELD_SECONDS] = seconds;
         fields[FIELD_MILLISECONDS] = milliseconds;
-        fields[FIELD_DAY] = weekday;
+        fields[FIELD_DAY] = weekday(days);
         fields[FIELD_TIMEZONE_OFFSET] = timezone;
         return 1;
     }
@@ -282,9 +317,7 @@ public final class JSDate extends JSObject {
      * @return the offset in minutes
      */
     public static double getTimezoneOffsetMinutes(long epochMillis) {
-        long epochSecond = Math.floorDiv(epochMillis, 1000L);
-        ZoneOffset zoneOffset = SYSTEM_ZONE_RULES.getOffset(Instant.ofEpochSecond(epochSecond));
-        return -zoneOffset.getTotalSeconds() / 60.0;
+        return -offsetSecondsAt(epochMillis) / 60.0;
     }
 
     /**
@@ -344,6 +377,11 @@ public final class JSDate extends JSObject {
         return m + (m < 0 ? b : 0);
     }
 
+    /** Local mean time can include seconds. Round down to the epoch second containing the instant. */
+    private static int offsetSecondsAt(long epochMillis) {
+        return SYSTEM_ZONE_RULES.getOffset(Instant.ofEpochSecond(Math.floorDiv(epochMillis, 1000L))).getTotalSeconds();
+    }
+
     /**
      * Date.parse: the date time string format, then the legacy formats V8 accepts.
      *
@@ -397,25 +435,11 @@ public final class JSDate extends JSObject {
         return value < 0 ? Math.ceil(value) : Math.floor(value);
     }
 
-    private static YearFromDaysResult yearFromDays(long days) {
-        long y = Math.floorDiv(days * 10_000, 3_652_425) + 1970;
-        long d = days;
-        while (true) {
-            long d1 = d - daysFromYear(y);
-            if (d1 < 0) {
-                y--;
-                d1 += daysInYear(y);
-            } else {
-                long nd = daysInYear(y);
-                if (d1 < nd) {
-                    return new YearFromDaysResult(y, d1);
-                }
-                d1 -= nd;
-                y++;
-            }
-        }
+    private static long weekday(long days) {
+        // The epoch was a Thursday.
+        return mathMod(days + 4, 7);
     }
 
-    private record YearFromDaysResult(long year, long remainingDays) {
+    private record CalendarDate(long year, int month, int day) {
     }
 }

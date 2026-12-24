@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -49,6 +50,20 @@ public class JSDateLocalTimeTest extends BaseJavetTest {
                   attempt(() => new Date(2020, 0).setFullYear(300000)),
                   attempt(() => Date.UTC(300000, 0)),
                 ].join('\\n')""");
+    }
+
+    @Test
+    public void testFieldsOfJavaDateAtMinimumEpochMillis() {
+        // Java callers can bypass TimeClip. Subtracting the time within the day would underflow here.
+        JSDate date = new JSDate(context, Long.MIN_VALUE);
+        LocalDateTime utc = LocalDateTime.ofInstant(Instant.ofEpochMilli(Long.MIN_VALUE), ZoneOffset.UTC);
+        double[] fields = new double[9];
+        assertThat(JSDate.getDateFields(date.getTimeValue(), fields, false, false)).isOne();
+        assertThat(fields).containsExactly(utc.getYear(), utc.getMonthValue() - 1, utc.getDayOfMonth(), utc.getHour(),
+                utc.getMinute(), utc.getSecond(), utc.getNano() / 1_000_000, utc.getDayOfWeek().getValue() % 7, 0);
+        for (int field = 0; field < fields.length; field++) {
+            assertThat(date.getDateField(field, false)).isEqualTo(fields[field]);
+        }
     }
 
     @Test

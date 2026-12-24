@@ -224,6 +224,21 @@ public class JSPropertyCacheTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDateReadCache() {
+        JSPropertyCache cache = new JSPropertyCache(JSPropertyKey.fromString("getTime"), JSPropertyCache.Operation.GET);
+        JSObject first = context.createJSDate(0);
+        JSObject second = context.createJSDate(1);
+        JSValue method = first.get("getTime");
+        assertThat(cache.recordGet(context, first)).isSameAs(method);
+        assertThat(cache.get(context, second)).isSameAs(method);
+        second.set("getTime", JSBoolean.FALSE);
+        assertThat(cache.get(context, second)).isNull();
+        assertThat(cache.get(context, first)).isSameAs(method);
+        first.setPrototype(context.createJSObject());
+        assertThat(cache.get(context, first)).isNull();
+    }
+
+    @Test
     public void testDefinitionOnObjectsTheCacheLeavesAlone() {
         // A class field is defined on whatever the constructor returns: an array, or an object that stopped growing.
         assertStringWithJavet("""
