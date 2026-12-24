@@ -20,11 +20,11 @@ import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.iterator.AsyncGeneratorExecution;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
-import com.caoccao.qjs4j.vm.Bytecode;
-import com.caoccao.qjs4j.vm.DirectEvalScope;
-import com.caoccao.qjs4j.vm.FunctionTemplate;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
+import com.caoccao.qjs4j.vm.function.FunctionTemplate;
 
 import java.util.Collection;
 import java.util.Collections;

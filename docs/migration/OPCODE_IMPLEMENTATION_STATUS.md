@@ -29,11 +29,11 @@ equals its position among QuickJS's `DEF` entries (0–243). The table below lis
 ### Recent Updates (2026-02-10)
 
 - Completed all high-priority opcode handlers in `VirtualMachine.java`.
-- Added regression tests in `src/test/java/com/caoccao/qjs4j/vm/HighPriorityOpcodeTest.java`.
+- Added regression tests in `src/test/java/com/caoccao/qjs4j/vm/opcode/HighPriorityOpcodeTest.java`.
 - Completed medium-priority opcode handlers in `VirtualMachine.java`.
-- Added regression tests in `src/test/java/com/caoccao/qjs4j/vm/MediumPriorityOpcodeTest.java`.
+- Added regression tests in `src/test/java/com/caoccao/qjs4j/vm/opcode/MediumPriorityOpcodeTest.java`.
 - Completed low-priority opcode handlers, including SHORT_OPCODES (179-244).
-- Added regression tests in `src/test/java/com/caoccao/qjs4j/vm/LowPriorityOpcodeTest.java`.
+- Added regression tests in `src/test/java/com/caoccao/qjs4j/vm/opcode/LowPriorityOpcodeTest.java`.
 - Completed remaining medium-priority opcode handlers: `DELETE_VAR` and `PUSH_BIGINT_I32`.
 
 ## Opcode Categories
@@ -434,5 +434,5 @@ For each implemented opcode:
 
 - QuickJS Source: `../quickjs/quickjs-opcode.h`
 - QuickJS VM: `../quickjs/quickjs.c` (bytecode interpreter)
-- qjs4j Opcode Enum: `src/main/java/com/caoccao/qjs4j/vm/Opcode.java`
+- qjs4j Opcode Enum: `src/main/java/com/caoccao/qjs4j/vm/opcode/Opcode.java`
 - qjs4j VM: `src/main/java/com/caoccao/qjs4j/vm/VirtualMachine.java` (activations) and `src/main/java/com/caoccao/qjs4j/vm/Interpreter.java` (dispatch loop)

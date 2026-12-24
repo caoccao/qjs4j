@@ -25,8 +25,9 @@ import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.vm.Bytecode;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
+
 import org.junit.jupiter.api.Test;
 
 import java.lang.ref.Reference;

@@ -117,7 +117,13 @@ com.caoccao.qjs4j/
 │   ├── realm/             Realm intrinsics
 │   ├── eval/              Evaluation and caller-binding overlays
 │   └── module/            Module loading, linking, and async evaluation
-├── vm/                    ← VirtualMachine, Opcode, StackFrame, CallStack
+├── vm/                    ← VirtualMachine, Interpreter, StackFrame, CallStack, VarRef
+│   ├── bytecode/          Bytecode, its metadata and operands, direct eval scopes
+│   ├── opcode/            Opcode, OpcodeCodes and the handlers of the opcodes (*Opcodes)
+│   ├── function/          FunctionTemplate, FunctionCaches, InstancePlan: what closures and instances share
+│   ├── numeric/           Loops, callbacks and recursion that run on unboxed numbers
+│   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions
+│   └── codegen/           JVM bytecode generated for register plans (LoopCompiler)
 ├── builtins/              ← Constructor + Prototype pairs (ArrayConstructor/ArrayPrototype, etc.)
 ├── exceptions/            ← JSCompilerException, JSSyntaxErrorException, JSTypeErrorException,
 │                            JSRangeErrorException, JSVirtualMachineException, JSErrorException
@@ -137,7 +143,8 @@ com.caoccao.qjs4j/
 | BytecodeCompiler | `src/main/java/com/caoccao/qjs4j/compilation/compiler/BytecodeCompiler.java` |
 | BytecodeEmitter | `src/main/java/com/caoccao/qjs4j/compilation/compiler/BytecodeEmitter.java` |
 | VirtualMachine | `src/main/java/com/caoccao/qjs4j/vm/VirtualMachine.java` |
-| Opcode | `src/main/java/com/caoccao/qjs4j/vm/Opcode.java` |
+| Interpreter | `src/main/java/com/caoccao/qjs4j/vm/Interpreter.java` |
+| Opcode | `src/main/java/com/caoccao/qjs4j/vm/opcode/Opcode.java` |
 | JSContext | `src/main/java/com/caoccao/qjs4j/core/JSContext.java` |
 | JSRuntime | `src/main/java/com/caoccao/qjs4j/core/JSRuntime.java` |
 | JSGlobalObject | `src/main/java/com/caoccao/qjs4j/core/JSGlobalObject.java` |
@@ -185,6 +192,11 @@ Collaborators hold a `JSContext` reference and are built in dependency order in 
 where two of them need each other (the transformer and linker call back into the loader), they use the context to reach the loader after construction.
 
 #### Virtual Machine (vm/)
+
+The package itself has what runs an activation: the VM, the interpreter, frames and the operand stack. Its child
+packages hold the bytecode, the opcode handlers and the faster ways to run a function or a loop. All of them are engine
+internals. A type or member is `public` only where another package uses it, which does not make it part of the Java API.
+
 - **VirtualMachine**: Runs a bytecode function's activation (`execute`), with the generator, tail-call and exception bookkeeping around it
 - **Interpreter**: The dispatch loop — a `switch` on the instruction byte that runs the opcodes most code executes inline on local `pc`/`sp`/stack state, and hands every other opcode, or an operand an inline case leaves alone, to the opcode's handler. `OpcodeCodes` holds the opcode codes the `switch` uses
 - **Opcode**: Enumeration of the bytecode instruction set; each constant's handler implements the opcode in full
@@ -199,7 +211,7 @@ where two of them need each other (the transformer and linker call back into the
 - **JSShape**: An object's property keys and attributes; values live in the object. Shapes are shared through a per-realm transition tree (`JSContext.getRootShape()`), an object that deletes a property gets the shape of one built without it, and an object moves to a shape of its own when it reconfigures a property, keeps deleting properties or grows large. An owned shape's `getVersion()` advances on each change
 - **JSPropertyCache**: Cache of a named property read, assignment or object literal definition, shared by the instructions of a code that use the name, keyed by receiver shape and the prototypes' shapes; it holds the prototypes weakly, and backs off rather than giving up after misses. Only the realm that first records into a cache records into it
 - **GlobalVariableCache**: Cache of a global name, shared by the instructions of a code that name it: a global lexical binding's slot, or a global object property's offset. Only the realm that first records into a cache records into it
-- **InstancePlan** (vm/): Creates the instances of a class without running its constructors when all of them, up to the base class, only store values. `ConstructorBody` decodes what one constructor's code stores, and `InstanceLayout` holds the final shape and the prototype chain that makes each assignment a plain addition. The plan belongs to the function that is `new.target`, as V8's initial map does; when a check fails, the constructors run
+- **InstancePlan** (vm/function/): Creates the instances of a class without running its constructors when all of them, up to the base class, only store values. `ConstructorBody` decodes what one constructor's code stores, and `InstanceLayout` holds the final shape and the prototype chain that makes each assignment a plain addition. The plan belongs to the function that is `new.target`, as V8's initial map does; when a check fails, the constructors run
 
 #### Compiler (compilation/)
 - **Parser**: Recursive descent parser producing AST
@@ -267,7 +279,7 @@ For async code, always call `context.processMicrotasks()` to settle promises.
 | Lexer | `src/test/java/com/caoccao/qjs4j/compilation/lexer/` |
 | Built-ins | `src/test/java/com/caoccao/qjs4j/builtins/` |
 | Core/runtime | `src/test/java/com/caoccao/qjs4j/core/` |
-| VM/opcodes | `src/test/java/com/caoccao/qjs4j/vm/` |
+| VM, with the child packages of `vm` | `src/test/java/com/caoccao/qjs4j/vm/` |
 | RegExp | `src/test/java/com/caoccao/qjs4j/regexp/` |
 | Test262 | `src/test/java/com/caoccao/qjs4j/test262/` |
 

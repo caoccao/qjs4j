@@ -682,6 +682,24 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * What {@link #getDenseElement} returns if it is a number, without an object for it.
+     *
+     * @param index
+     *            the index, which must not be negative
+     * @return the number, or a value for which {@link #isDenseNumber} is false
+     */
+    public double getDenseNumber(int index) {
+        if (index >= length || shape.hasIndexProperties()) {
+            return HOLE;
+        }
+        double[] numbers = doubleArray;
+        if (numbers != null) {
+            return index < numbers.length ? numbers[index] : HOLE;
+        }
+        return index < denseArray.length ? toDenseNumber(denseArray[index]) : HOLE;
+    }
+
+    /**
      * Get the array length.
      */
     public long getLength() {
@@ -1985,6 +2003,11 @@ public final class JSArray extends JSObject {
         return array;
     }
 
+    /** Whether {@link #getDenseNumber} has found a number. */
+    public static boolean isDenseNumber(double element) {
+        return Double.doubleToRawLongBits(element) != HOLE_BITS;
+    }
+
     /**
      * The end of the chunk a dense loop handles from {@code start} before it polls again:
      * {@link #INTERRUPT_POLL_ELEMENTS} on, but never past {@code end}. Computed as a distance, so a chunk that starts
@@ -2024,6 +2047,11 @@ public final class JSArray extends JSObject {
         }
         long length = (long) value;
         return ((double) length == value) ? length : null;
+    }
+
+    /** The number that a value is, or one for which {@link #isDenseNumber} is false. */
+    public static double toDenseNumber(JSValue value) {
+        return value instanceof JSNumber number ? toStoredDouble(number.value()) : HOLE;
     }
 
     /**

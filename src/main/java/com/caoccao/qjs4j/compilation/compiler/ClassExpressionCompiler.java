@@ -20,7 +20,7 @@ import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSSymbol;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.*;
 

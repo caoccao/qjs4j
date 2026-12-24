@@ -19,10 +19,10 @@ package com.caoccao.qjs4j.core.eval;
 import com.caoccao.qjs4j.compilation.ast.Program;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.vm.DirectEvalScope;
+import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
 
 /**
  * The code of a script, of eval code or of a function built from strings. Once a {@link CompilationCache} keeps it,

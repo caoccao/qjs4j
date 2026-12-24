@@ -21,8 +21,8 @@ import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
-import com.caoccao.qjs4j.vm.BytecodeOperands;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 /**
  * Handles compilation of unary expressions including delete, typeof, increment/decrement, and standard unary operators.

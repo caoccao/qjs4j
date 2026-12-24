@@ -22,7 +22,7 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
-import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 
 import java.util.Map;
 import java.util.Set;

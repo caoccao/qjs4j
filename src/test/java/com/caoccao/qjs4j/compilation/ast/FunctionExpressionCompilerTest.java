@@ -18,8 +18,9 @@ package com.caoccao.qjs4j.compilation.ast;
 
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
-import com.caoccao.qjs4j.vm.Bytecode;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

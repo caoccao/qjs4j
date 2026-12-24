@@ -25,6 +25,12 @@ import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.codegen.CompiledLoop;
+import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
+import com.caoccao.qjs4j.vm.opcode.GeneratorOpcodes;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
+import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
 
 import java.math.BigInteger;
 import java.util.*;
@@ -46,14 +52,14 @@ public final class VirtualMachine {
      * {@code v} as the payload made a throw in a {@code finally} indistinguishable from the return, so it was
      * swallowed, and a {@code yield} in a {@code finally} later rethrew {@code v} as an ordinary exception.
      */
-    static final JSValue GENERATOR_RETURN_SIGNAL = new JSSymbol("GeneratorReturnSignal");
+    public static final JSValue GENERATOR_RETURN_SIGNAL = new JSSymbol("GeneratorReturnSignal");
     /**
      * Interrupt-counter decrements between checks of the deadline and the host's interrupt request. The interpreter
      * decrements the counter per backward jump and per handler it runs, as QuickJS polls on its jumps and calls, and on
      * entry to an activation by one for each {@link Interpreter#CODE_BYTES_PER_COUNT} bytes of code it can run going
      * forward: a loop polls every ~65K turns, and code that runs straight through every ~65K instructions.
      */
-    static final int INTERRUPT_CHECK_INTERVAL = 0xFFFF;
+    public static final int INTERRUPT_CHECK_INTERVAL = 0xFFFF;
     /**
      * The furthest an execution deadline can be: half the range of {@link System#nanoTime()} differences, about 146
      * years, so that the deadline reading cannot wrap past the readings before it.
@@ -65,12 +71,12 @@ public final class VirtualMachine {
      * Calls with at most this many arguments borrow {@link #smallArgsBuffer} instead of allocating an argument array.
      */
     static final int SMALL_ARGS_BUFFER_SIZE = 8;
-    static final JSValue UNINITIALIZED_MARKER = new JSSymbol("UninitializedMarker");
-    JSGeneratorState activeGeneratorState;
-    boolean awaitSuspensionEnabled;
-    JSPromise awaitSuspensionPromise;
-    final JSContext context;
-    StackFrame currentFrame;
+    public static final JSValue UNINITIALIZED_MARKER = new JSSymbol("UninitializedMarker");
+    public JSGeneratorState activeGeneratorState;
+    public boolean awaitSuspensionEnabled;
+    public JSPromise awaitSuspensionPromise;
+    public final JSContext context;
+    public StackFrame currentFrame;
     /**
      * The {@link System#nanoTime()} reading at which {@link #checkExecutionInterrupt()} ends the evaluation, or
      * {@link #NO_EXECUTION_DEADLINE}.
@@ -78,26 +84,30 @@ public final class VirtualMachine {
     long executionDeadlineNanoTime = NO_EXECUTION_DEADLINE;
     /** Identifies the caller below a tail call driven from another realm. Nested ordinary calls drive their own. */
     private Object foreignTailCaller;
-    int generatorResumeIndex;
+    public int generatorResumeIndex;
     List<JSGeneratorState.ResumeRecord> generatorResumeRecords;
-    JSValue generatorReturnValue; // The value of the return completion GENERATOR_RETURN_SIGNAL stands for
-    final Interpreter interpreter;
-    int interruptCounter;
+    public JSValue generatorReturnValue; // The value of the return completion GENERATOR_RETURN_SIGNAL stands for
+    public final Interpreter interpreter;
+    public int interruptCounter;
     /** The {@code this} of the last activation to return, null for a derived constructor without one. */
-    JSValue lastConstructorThisArg;
+    public JSValue lastConstructorThisArg;
+    /** The steps that a register plan runs before it gets the code of a {@link CompiledLoop}. */
+    public long loopCompilationThreshold;
     /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
-    StackFrame nativeCallFrame;
-    JSValue pendingException;
+    public StackFrame nativeCallFrame;
+    public JSValue pendingException;
     final JSValue[] singleArgBuffer = new JSValue[1]; // Reusable 1-element args buffer
-    final JSValue[] smallArgsBuffer = new JSValue[SMALL_ARGS_BUFFER_SIZE]; // Reusable small args buffer
-    TailCallRequest tailCallPending; // Set by TAIL_CALL handler for trampoline in execute()
-    final CallStack valueStack;
-    YieldResult yieldResult; // Set when generator yields
+    public final JSValue[] smallArgsBuffer = new JSValue[SMALL_ARGS_BUFFER_SIZE]; // Reusable small args buffer
+    public TailCallRequest tailCallPending; // Set by TAIL_CALL handler for trampoline in execute()
+    public final CallStack valueStack;
+    public YieldResult yieldResult; // Set when generator yields
 
     public VirtualMachine(JSContext context) {
         this.valueStack = new CallStack(context.getRuntime().getOptions().getMaxOperandStackSize());
         this.context = context;
         this.interpreter = new Interpreter(this);
+        long threshold = context.getRuntime().getOptions().getLoopCompilationThreshold();
+        this.loopCompilationThreshold = threshold < 0 ? Long.MAX_VALUE : threshold;
         this.generatorResumeRecords = Collections.emptyList();
     }
 
@@ -115,7 +125,7 @@ public final class VirtualMachine {
         }
     }
 
-    JSValue addValues(JSValue left, JSValue right) {
+    public JSValue addValues(JSValue left, JSValue right) {
         JSValue leftPrimitive = JSTypeConversions.toPrimitive(context, left, JSTypeConversions.PreferredType.DEFAULT);
         if (context.hasPendingException()) {
             capturePendingException();
@@ -180,7 +190,7 @@ public final class VirtualMachine {
      *            the number of arguments the caller is about to fill in
      * @return a buffer of at least {@code argCount} slots
      */
-    JSValue[] borrowArgsBuffer(int argCount) {
+    public JSValue[] borrowArgsBuffer(int argCount) {
         if (argCount == 0) {
             return JSValue.NO_ARGS;
         }
@@ -190,7 +200,7 @@ public final class VirtualMachine {
         return new JSValue[argCount];
     }
 
-    JSValue[] buildApplyArguments(JSValue argsArrayValue, boolean allowNullOrUndefined) {
+    public JSValue[] buildApplyArguments(JSValue argsArrayValue, boolean allowNullOrUndefined) {
         if (allowNullOrUndefined && argsArrayValue.isNullOrUndefined()) {
             return JSValue.NO_ARGS;
         }
@@ -218,7 +228,7 @@ public final class VirtualMachine {
      *            the exception that escaped the handler
      * @return true when the exception became a pending exception, false when it must propagate
      */
-    boolean captureHandlerException(RuntimeException e) {
+    public boolean captureHandlerException(RuntimeException e) {
         if (e instanceof JSVirtualMachineException vmException) {
             captureVMException(vmException);
             return true;
@@ -240,7 +250,7 @@ public final class VirtualMachine {
         return false;
     }
 
-    void capturePendingException() {
+    public void capturePendingException() {
         if (pendingException == null && context.hasPendingException()) {
             pendingException = context.getPendingException();
         }
@@ -257,7 +267,7 @@ public final class VirtualMachine {
      * @param sourceContext
      *            the realm of the object stored into
      */
-    void capturePendingExceptionFromContext(JSContext sourceContext) {
+    public void capturePendingExceptionFromContext(JSContext sourceContext) {
         if (sourceContext != null && sourceContext != context && sourceContext.hasPendingException()) {
             JSValue sourceException = sourceContext.takePendingException();
             if (sourceException instanceof JSError sourceError) {
@@ -277,7 +287,7 @@ public final class VirtualMachine {
      * Convert a JSVirtualMachineException to a pendingException so the VM's JS exception handling mechanism (catch
      * handlers on the value stack) can process it.
      */
-    void captureVMException(JSVirtualMachineException e) {
+    public void captureVMException(JSVirtualMachineException e) {
         pendingException = e.getThrownValue();
         if (pendingException == null) {
             pendingException = context.hasPendingException()
@@ -321,7 +331,7 @@ public final class VirtualMachine {
         }
     }
 
-    void checkExecutionInterruptForExecute() {
+    public void checkExecutionInterruptForExecute() {
         if (--interruptCounter <= 0) {
             interruptCounter = INTERRUPT_CHECK_INTERVAL;
             checkExecutionInterrupt();
@@ -339,7 +349,7 @@ public final class VirtualMachine {
         this.pendingException = null;
     }
 
-    JSValue constructFunction(JSFunction function, JSValue[] args, JSValue newTarget) {
+    public JSValue constructFunction(JSFunction function, JSValue[] args, JSValue newTarget) {
         if (function instanceof JSBoundFunction boundFunction) {
             JSFunction targetFunction = boundFunction.getTarget();
             if (!JSTypeChecking.isConstructor(targetFunction)) {
@@ -423,7 +433,7 @@ public final class VirtualMachine {
         return promise;
     }
 
-    void copyDataProperties(JSValue targetValue, JSValue sourceValue, JSValue excludeListValue) {
+    public void copyDataProperties(JSValue targetValue, JSValue sourceValue, JSValue excludeListValue) {
         if (!(targetValue instanceof JSObject targetObject)) {
             throw new JSVirtualMachineException(context.throwTypeError("copy target must be an object"));
         }
@@ -508,7 +518,7 @@ public final class VirtualMachine {
         return argumentsObject;
     }
 
-    JSObject createReferenceObject(Opcode makeRefOpcode, int refIndex, String atomName) {
+    public JSObject createReferenceObject(Opcode makeRefOpcode, int refIndex, String atomName) {
         StackFrame capturedFrame = currentFrame;
         JSObject referenceObject = new JSObject(context);
         JSPropertyKey key = JSPropertyKey.fromString(atomName);
@@ -535,7 +545,7 @@ public final class VirtualMachine {
      *            Current stack frame for context
      * @return The created special object
      */
-    JSValue createSpecialObject(int objectType, StackFrame currentFrame) {
+    public JSValue createSpecialObject(int objectType, StackFrame currentFrame) {
         switch (objectType) {
             case BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS :
                 // An arrow function never asks: it captures the arguments binding of the function it is in, as
@@ -601,7 +611,7 @@ public final class VirtualMachine {
         }
     }
 
-    JSGeneratorState.ResumeRecord currentGeneratorResumeRecord() {
+    public JSGeneratorState.ResumeRecord currentGeneratorResumeRecord() {
         return generatorResumeIndex < generatorResumeRecords.size()
                 ? generatorResumeRecords.get(generatorResumeIndex)
                 : null;
@@ -958,16 +968,16 @@ public final class VirtualMachine {
      * catches. A suspension (yield, await) is not an exit: it goes through {@link #requestOpcodeReturnFromExecute} and
      * keeps the frame's VarRefs open for the resumption.
      */
-    void finalizeExecuteReturn(StackFrame frame) {
+    public void finalizeExecuteReturn(StackFrame frame) {
         frame.closeVarRefsOnExit();
         restoreExecuteCallerState(frame.restoreStackTop, frame.previousFrame, frame.savedStrictMode);
     }
 
-    JSValue getArgumentValue(int index) {
+    public JSValue getArgumentValue(int index) {
         return currentFrame.getArgument(index);
     }
 
-    JSString getComputedNameString(JSValue keyValue) {
+    public JSString getComputedNameString(JSValue keyValue) {
         if (keyValue instanceof JSSymbol symbol) {
             return symbolName(symbol);
         }
@@ -993,18 +1003,18 @@ public final class VirtualMachine {
         return yieldResult;
     }
 
-    JSValue incrementNumericValue(JSValue numeric, int delta) {
+    public JSValue incrementNumericValue(JSValue numeric, int delta) {
         if (numeric instanceof JSBigInt bigInt) {
             return delta >= 0 ? bigInt.add(BIGINT_ONE) : bigInt.subtract(BIGINT_ONE);
         }
         return JSNumber.of(((JSNumber) numeric).value() + delta);
     }
 
-    JSValue incrementValue(JSValue value, int delta) {
+    public JSValue incrementValue(JSValue value, int delta) {
         return incrementNumericValue(toNumericValue(value), delta);
     }
 
-    void initializeConstantValueIfNeeded(JSValue constantValue) {
+    public void initializeConstantValueIfNeeded(JSValue constantValue) {
         if (constantValue instanceof JSFunction functionValue) {
             functionValue.initializePrototypeChain(context);
         } else if (constantValue instanceof JSObject objectValue) {
@@ -1038,11 +1048,11 @@ public final class VirtualMachine {
         return excludedKeys.contains(JSPropertyKey.fromIndexString(canonicalIndex));
     }
 
-    boolean isUninitialized(JSValue value) {
+    public boolean isUninitialized(JSValue value) {
         return value == UNINITIALIZED_MARKER;
     }
 
-    NumericPair numericPair(JSValue left, JSValue right) {
+    public NumericPair numericPair(JSValue left, JSValue right) {
         JSValue leftNumeric = toNumericValue(left);
         if (pendingException != null) {
             return null;
@@ -1060,7 +1070,7 @@ public final class VirtualMachine {
         return new NumericPair(leftNumeric, rightNumeric, leftIsBigInt);
     }
 
-    boolean ordinaryHasInstance(JSValue constructorValue, JSValue objectValue) {
+    public boolean ordinaryHasInstance(JSValue constructorValue, JSValue objectValue) {
         if (constructorValue instanceof JSBoundFunction boundFunction) {
             return ordinaryHasInstance(boundFunction.getTarget(), objectValue);
         }
@@ -1105,7 +1115,7 @@ public final class VirtualMachine {
      *            The arguments
      * @return The result of the call
      */
-    JSValue proxyApply(JSProxy proxy, JSValue thisArg, JSValue[] args) {
+    public JSValue proxyApply(JSProxy proxy, JSValue thisArg, JSValue[] args) {
         if (proxy.isRevoked()) {
             throw new JSException(context.throwTypeError("Cannot perform 'apply' on a proxy that has been revoked"));
         }
@@ -1156,7 +1166,7 @@ public final class VirtualMachine {
      *            The arguments
      * @return The constructed object
      */
-    JSValue proxyConstruct(JSProxy proxy, JSValue[] args, JSValue newTarget) {
+    public JSValue proxyConstruct(JSProxy proxy, JSValue[] args, JSValue newTarget) {
         if (proxy.isRevoked()) {
             throw new JSException(
                     context.throwTypeError("Cannot perform 'construct' on a proxy that has been revoked"));
@@ -1231,7 +1241,7 @@ public final class VirtualMachine {
         return referenceValue;
     }
 
-    void requestOpcodeReturnFromExecute(StackFrame frame, JSValue returnValue) {
+    public void requestOpcodeReturnFromExecute(StackFrame frame, JSValue returnValue) {
         restoreExecuteCallerState(frame.restoreStackTop, frame.previousFrame, frame.savedStrictMode);
         frame.returnValue = returnValue;
         frame.opcodeRequestedReturn = true;
@@ -1348,7 +1358,7 @@ public final class VirtualMachine {
         return exceptionObj.toString();
     }
 
-    void saveActiveGeneratorSuspendedExecutionState(StackFrame frame, int programCounter, JSStackValue[] stack,
+    public void saveActiveGeneratorSuspendedExecutionState(StackFrame frame, int programCounter, JSStackValue[] stack,
             int stackTop, int stackBase) {
         if (activeGeneratorState == null) {
             return;
@@ -1362,7 +1372,7 @@ public final class VirtualMachine {
         activeGeneratorState.saveSuspendedExecutionState(frame, programCounter, suspendedStackValues);
     }
 
-    void setArgumentValue(int index, JSValue value) {
+    public void setArgumentValue(int index, JSValue value) {
         // A write through PUT_ARG also updates its corresponding simple parameter binding, if any.
         currentFrame.setArgument(index, value);
     }
@@ -1387,7 +1397,7 @@ public final class VirtualMachine {
         this.interruptCounter = INTERRUPT_CHECK_INTERVAL;
     }
 
-    void setObjectName(JSValue objectValue, JSString nameValue) {
+    public void setObjectName(JSValue objectValue, JSString nameValue) {
         if (!(objectValue instanceof JSObject object)) {
             return;
         }
@@ -1416,7 +1426,7 @@ public final class VirtualMachine {
         object.defineProperty(JSPropertyKey.NAME, nameValue, JSPropertyDescriptor.DataState.Configurable);
     }
 
-    JSValue shiftBigInt(JSBigInt value, JSBigInt shiftCount, boolean leftShiftOperator) {
+    public JSValue shiftBigInt(JSBigInt value, JSBigInt shiftCount, boolean leftShiftOperator) {
         BigInteger count = shiftCount.value();
         boolean countPositive = count.signum() >= 0;
         boolean performLeftShift = leftShiftOperator == countPositive;
@@ -1441,7 +1451,7 @@ public final class VirtualMachine {
      * Return a reusable 1-element args array containing the given value. The returned array is owned by this VM —
      * callers must not retain it.
      */
-    JSValue[] singleArg(JSValue value) {
+    public JSValue[] singleArg(JSValue value) {
         singleArgBuffer[0] = value;
         return singleArgBuffer;
     }
@@ -1456,7 +1466,7 @@ public final class VirtualMachine {
         return JSUndefined.INSTANCE;
     }
 
-    void throwVariableUninitializedReferenceError() {
+    public void throwVariableUninitializedReferenceError() {
         throwVariableUninitializedReferenceError(null);
     }
 
@@ -1470,14 +1480,14 @@ public final class VirtualMachine {
      * @param variableName
      *            the variable's name, or {@code null} when it is not recoverable
      */
-    void throwVariableUninitializedReferenceError(String variableName) {
+    public void throwVariableUninitializedReferenceError(String variableName) {
         String message = variableName == null || variableName.isEmpty()
                 ? "Cannot access a variable before initialization"
                 : "Cannot access '" + variableName + "' before initialization";
         throw new JSVirtualMachineException(context.throwReferenceError(message));
     }
 
-    JSValue toNumericValue(JSValue value) {
+    public JSValue toNumericValue(JSValue value) {
         JSValue primitive;
         try {
             primitive = JSTypeConversions.toPrimitive(context, value, JSTypeConversions.PreferredType.NUMBER);
@@ -1498,14 +1508,14 @@ public final class VirtualMachine {
      * Convert a value to an object (auto-boxing for primitives). Returns null for null and undefined. Since JSFunction
      * now extends JSObject, functions are already objects.
      */
-    JSObject toObject(JSValue value) {
+    public JSObject toObject(JSValue value) {
         return JSTypeConversions.toObject(context, value);
     }
 
     /**
      * Convert a runtime value to an ECMAScript property key value (string or symbol).
      */
-    JSValue toPropertyKeyValue(JSValue rawKey) {
+    public JSValue toPropertyKeyValue(JSValue rawKey) {
         if (rawKey instanceof JSString || rawKey instanceof JSSymbol) {
             return rawKey;
         }
@@ -1632,7 +1642,7 @@ public final class VirtualMachine {
      *            the local slot index
      * @return the declared name, or {@code null} when it is unavailable
      */
-    static String localVariableName(StackFrame frame, int localIndex) {
+    public static String localVariableName(StackFrame frame, int localIndex) {
         if (frame == null || localIndex < 0) {
             return null;
         }
@@ -1684,7 +1694,7 @@ public final class VirtualMachine {
         }
         return new JSString("[" + description + "]");
     }
-    record NumericPair(JSValue left, JSValue right, boolean bigInt) {
+    public record NumericPair(JSValue left, JSValue right, boolean bigInt) {
     }
 
     enum PendingExceptionAction {
@@ -1694,6 +1704,6 @@ public final class VirtualMachine {
     }
 
     /** Replacement activation prepared by a tail-call opcode. */
-    record TailCallRequest(JSBytecodeFunction function, JSValue receiver, JSValue[] args, int argCount) {
+    public record TailCallRequest(JSBytecodeFunction function, JSValue receiver, JSValue[] args, int argCount) {
     }
 }

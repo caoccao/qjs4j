@@ -1,6 +1,7 @@
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 public final class AndroidSmoke {
@@ -18,6 +19,11 @@ public final class AndroidSmoke {
     }
 
     private static void runEngineSmoke() {
+        String vmName = System.getProperty("java.vm.name", "");
+        if ((vmName.contains("Dalvik") || vmName.contains("ART"))
+                && new JSRuntimeOptions().getLoopCompilationThreshold() >= 0) {
+            throw new AssertionError("JVM hidden-class loop compilation must be disabled on Android ART");
+        }
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
             phase("Android 10 runtime APIs", () -> checkAndroid10RuntimeApis(context));
             StringBuilder output = new StringBuilder();

@@ -1,0 +1,484 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.vm.function;
+
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.property.GlobalVariableCache;
+import com.caoccao.qjs4j.core.property.InstanceOfCache;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
+import com.caoccao.qjs4j.core.value.JSCatchOffset;
+import com.caoccao.qjs4j.core.value.JSInternalValue;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.loop.CallLoop;
+import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
+import com.caoccao.qjs4j.vm.loop.ValueLoop;
+import com.caoccao.qjs4j.vm.numeric.NumericAccumulator;
+import com.caoccao.qjs4j.vm.numeric.NumericCallback;
+import com.caoccao.qjs4j.vm.numeric.NumericLoop;
+import com.caoccao.qjs4j.vm.numeric.NumericLoopDecoder;
+import com.caoccao.qjs4j.vm.numeric.NumericRecursion;
+import com.caoccao.qjs4j.vm.numeric.YieldLoop;
+import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
+
+import java.util.BitSet;
+
+/**
+ * Execution caches shared by a function template and its closures. Names are indexed by atom. Stack markers, object
+ * bindings and decoded sequences are indexed by instruction position. Each array is allocated only when its first
+ * instruction executes.
+ */
+public final class FunctionCaches {
+    /** DUP, GET_FIELD name, PUT_LOC local. */
+    public static final int OBJECT_BINDING_SIZE = 1 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
+    private final Bytecode bytecode;
+    private int concatenationCount;
+    /** The additions that have concatenated strings, by instruction position, or null before the first one. */
+    private BitSet concatenations;
+    /** A {@link ConstructorBody}, FALSE for code that has none, or null before the first construction. */
+    private Object constructorBody;
+    private JSPropertyCache[] defineFieldCaches;
+    /** The sampled loops whose only plan is a {@link GeneralValueLoop}. A function has few of them. */
+    private GeneralLoop generalLoops;
+    private JSPropertyCache[] getFieldCaches;
+    private GlobalVariableCache[] globalVariableCaches;
+    private JSPropertyKey[] propertyKeyCache;
+    private JSPropertyCache[] putFieldCaches;
+    private Object[] siteData;
+
+    FunctionCaches(Bytecode bytecode) {
+        this.bytecode = bytecode;
+    }
+
+    /** The number of additions that have concatenated strings. A plan decoded with fewer can assume too much. */
+    public int countConcatenations() {
+        return concatenationCount;
+    }
+
+    /** Keep each opcode's hit profile separate for C2. Only first use of a name takes this shared path. */
+    private JSPropertyCache createFieldCache(JSPropertyCache[] caches, int atomIndex,
+            JSPropertyCache.Operation operation) {
+        JSPropertyCache cache = new JSPropertyCache(getPropertyKey(atomIndex), operation);
+        caches[atomIndex] = cache;
+        return cache;
+    }
+
+    private JSPropertyCache.Bindings decodeObjectBindings(int start, JSObject source) {
+        byte[] code = bytecode.getInstructions();
+        int end = start;
+        while (end <= code.length - OBJECT_BINDING_SIZE && code[end] == OpcodeCodes.DUP
+                && code[end + 1] == OpcodeCodes.GET_FIELD
+                && code[end + 1 + OpcodeCodes.SIZE_I32] == OpcodeCodes.PUT_LOC) {
+            end += OBJECT_BINDING_SIZE;
+        }
+        if (end == start) {
+            return null;
+        }
+        int count = (end - start) / OBJECT_BINDING_SIZE;
+        JSPropertyCache[] fields = new JSPropertyCache[count];
+        int[] locals = new int[count];
+        for (int i = 0; i < count; i++, start += OBJECT_BINDING_SIZE) {
+            fields[i] = getFieldReadCache(bytecode.readI32(start + 2));
+            locals[i] = bytecode.readU16(start + 2 + OpcodeCodes.SIZE_I32);
+        }
+        return new JSPropertyCache.Bindings(source, fields, locals);
+    }
+
+    private YieldLoop.Plan decodeYieldLoop(int resume) {
+        YieldLoop.Plan plan = YieldLoop.Plan.decode(bytecode, resume);
+        if (plan != null) {
+            siteData()[resume - 1] = plan;
+        }
+        return plan;
+    }
+
+    /** A failed numeric guard can be temporary. Avoid trying the same plan at every poll in a non-numeric loop. */
+    public void deferLoop(int jump) {
+        if (siteData != null && siteData[jump] instanceof LoopFeedback feedback) {
+            feedback.missed = true;
+            feedback.skip = LoopFeedback.RETRY_SAMPLES;
+        }
+    }
+
+    /** A speculative read must leave a cold cache untouched until normal dispatch reaches the instruction. */
+    public JSPropertyCache findFieldReadCache(int atomIndex) {
+        JSPropertyCache[] caches = getFieldCaches;
+        return caches != null && atomIndex >= 0 && atomIndex < caches.length ? caches[atomIndex] : null;
+    }
+
+    public JSPropertyCache findFieldWriteCache(int atomIndex) {
+        JSPropertyCache[] caches = putFieldCaches;
+        return caches != null && atomIndex >= 0 && atomIndex < caches.length ? caches[atomIndex] : null;
+    }
+
+    private GeneralLoop findGeneralLoop(int jump) {
+        GeneralLoop loop = generalLoops;
+        while (loop != null && loop.jump != jump) {
+            loop = loop.next;
+        }
+        return loop;
+    }
+
+    public JSPropertyCache.Bindings findObjectBindings(int pc) {
+        return siteData != null && siteData[pc] instanceof JSPropertyCache.Bindings bindings ? bindings : null;
+    }
+
+    /**
+     * Only decode the general path when unboxed execution is unavailable or a guard has failed. Return null for an
+     * interval that the interpreter runs alone, so that it need not leave its loop.
+     */
+    public CallLoop getCallLoop(int header, int jump) {
+        if (siteData == null || !(siteData[jump] instanceof LoopFeedback feedback)) {
+            return null;
+        }
+        if (feedback.plan != null && !feedback.missed) {
+            return null;
+        }
+        if (!feedback.decodedCalls) {
+            feedback.calls = CallLoop.decode(bytecode, header, jump, this, new ValueLoop.Doubts());
+            feedback.decodedCalls = true;
+        }
+        return feedback.calls == null || feedback.calls.waits() ? null : feedback.calls;
+    }
+
+    /**
+     * The {@link JSCatchOffset} the {@code CATCH} instruction at {@code pc} pushes, created once per instruction.
+     *
+     * @param pc
+     *            the instruction's program counter
+     * @return the shared marker
+     */
+    public JSCatchOffset getCatchOffsetMarker(int pc) {
+        Object[] sites = siteData();
+        if (sites[pc] instanceof JSCatchOffset existing) {
+            return existing;
+        }
+        int operand = bytecode.readI32(pc + 1);
+        int target = pc + OpcodeCodes.SIZE_I32 + (operand & ~BytecodeOperands.CATCH_FINALLY_FLAG);
+        JSCatchOffset marker = new JSCatchOffset(target, (operand & BytecodeOperands.CATCH_FINALLY_FLAG) != 0);
+        sites[pc] = marker;
+        return marker;
+    }
+
+    /**
+     * The decoded code of a constructor.
+     *
+     * @param function
+     *            any function with this code
+     * @return the decoded code, or null when it does more than store values
+     */
+    ConstructorBody getConstructorBody(JSBytecodeFunction function) {
+        if (constructorBody == null) {
+            ConstructorBody body = ConstructorBody.decode(function);
+            constructorBody = body == null ? Boolean.FALSE : body;
+        }
+        return constructorBody instanceof ConstructorBody body ? body : null;
+    }
+
+    /**
+     * The inline cache of a {@code DEFINE_FIELD} name.
+     *
+     * @param atomIndex
+     *            the atom index of the name
+     * @return the cache
+     */
+    public JSPropertyCache getFieldDefinitionCache(int atomIndex) {
+        if (defineFieldCaches == null) {
+            defineFieldCaches = new JSPropertyCache[bytecode.getAtoms().length];
+        }
+        JSPropertyCache cache = defineFieldCaches[atomIndex];
+        return cache != null ? cache : createFieldCache(defineFieldCaches, atomIndex, JSPropertyCache.Operation.DEFINE);
+    }
+
+    /**
+     * The inline cache of a {@code GET_FIELD} or {@code GET_FIELD2} name.
+     *
+     * @param atomIndex
+     *            the atom index of the name
+     * @return the cache
+     */
+    public JSPropertyCache getFieldReadCache(int atomIndex) {
+        if (getFieldCaches == null) {
+            getFieldCaches = new JSPropertyCache[bytecode.getAtoms().length];
+        }
+        JSPropertyCache cache = getFieldCaches[atomIndex];
+        return cache != null ? cache : createFieldCache(getFieldCaches, atomIndex, JSPropertyCache.Operation.GET);
+    }
+
+    /** A leading PUSH_THIS has no other site data. Cache only the arithmetic, never a receiver or its values. */
+    public NumericLoop.FieldReduction getFieldReduction() {
+        if (!NumericLoopDecoder.isFieldReductionCandidate(bytecode)) {
+            return null;
+        }
+        Object[] sites = siteData();
+        if (sites[0] == null) {
+            NumericLoop.FieldReduction plan = NumericLoopDecoder.decodeFieldReduction(bytecode);
+            sites[0] = plan == null ? Boolean.FALSE : plan;
+            return plan;
+        }
+        return sites[0] instanceof NumericLoop.FieldReduction plan ? plan : null;
+    }
+
+    /**
+     * The inline cache of a {@code PUT_FIELD} name.
+     *
+     * @param atomIndex
+     *            the atom index of the name
+     * @return the cache
+     */
+    public JSPropertyCache getFieldWriteCache(int atomIndex) {
+        if (putFieldCaches == null) {
+            putFieldCaches = new JSPropertyCache[bytecode.getAtoms().length];
+        }
+        JSPropertyCache cache = putFieldCaches[atomIndex];
+        return cache != null ? cache : createFieldCache(putFieldCaches, atomIndex, JSPropertyCache.Operation.PUT);
+    }
+
+    /**
+     * The inline cache of a name the code looks up in the global scope.
+     *
+     * @param atomIndex
+     *            the atom index of the name
+     * @return the cache
+     */
+    public GlobalVariableCache getGlobalVariableCache(int atomIndex) {
+        if (globalVariableCaches == null) {
+            globalVariableCaches = new GlobalVariableCache[bytecode.getAtoms().length];
+        }
+        GlobalVariableCache cache = globalVariableCaches[atomIndex];
+        if (cache == null) {
+            cache = new GlobalVariableCache(bytecode.getAtom(atomIndex));
+            globalVariableCaches[atomIndex] = cache;
+        }
+        return cache;
+    }
+
+    /** Each instanceof instruction remembers its own constructor layout. */
+    public InstanceOfCache getInstanceOfCache(int pc, JSContext context) {
+        Object[] sites = siteData();
+        if (sites[pc] instanceof InstanceOfCache cache) {
+            return cache;
+        }
+        InstanceOfCache cache = new InstanceOfCache(context);
+        sites[pc] = cache;
+        return cache;
+    }
+
+    /** A final RETURN_UNDEF has no other site data. Remember unsupported bodies as well as successful decodes. */
+    public NumericAccumulator.Plan getNumericAccumulator() {
+        if (!NumericLoopDecoder.isAccumulatorCandidate(bytecode)) {
+            return null;
+        }
+        int pc = bytecode.getLength() - 1;
+        Object[] sites = siteData();
+        if (sites[pc] == null) {
+            NumericAccumulator.Plan plan = NumericLoopDecoder.decodeAccumulator(bytecode);
+            sites[pc] = plan == null ? Boolean.FALSE : plan;
+            return plan;
+        }
+        return sites[pc] instanceof NumericAccumulator.Plan plan ? plan : null;
+    }
+
+    /** A final RETURN has no other site data. Remember unsupported bodies as well as successful decodes. */
+    public NumericCallback.Plan getNumericCallback() {
+        if (!NumericLoopDecoder.isCallbackCandidate(bytecode)) {
+            return null;
+        }
+        int pc = bytecode.getLength() - 1;
+        Object[] sites = siteData();
+        if (sites[pc] == null) {
+            NumericCallback.Plan plan = NumericLoopDecoder.decodeCallback(bytecode);
+            sites[pc] = plan == null ? Boolean.FALSE : plan;
+            return plan;
+        }
+        return sites[pc] instanceof NumericCallback.Plan plan ? plan : null;
+    }
+
+    /** The recursive evaluator has already matched a leading GET_LOC, so its slot is free for the decoded arms. */
+    public NumericRecursion getNumericRecursion() {
+        Object[] sites = siteData();
+        if (sites[0] instanceof NumericRecursion plan) {
+            return plan;
+        }
+        NumericRecursion plan = new NumericRecursion(bytecode);
+        sites[0] = plan;
+        return plan;
+    }
+
+    /** The named bindings after TO_OBJECT and DROP, or null if the pattern starts with other instructions. */
+    public JSPropertyCache.Bindings getObjectBindings(int pc, JSObject source) {
+        Object[] sites = siteData;
+        if (sites != null && sites[pc] instanceof JSPropertyCache.Bindings bindings) {
+            return bindings;
+        }
+        JSPropertyCache.Bindings bindings = decodeObjectBindings(pc + 2, source);
+        if (bindings != null) {
+            siteData()[pc] = bindings;
+        }
+        return bindings;
+    }
+
+    /**
+     * Get a cached JSPropertyKey for the given atom index. Avoids allocating a new JSPropertyKey on every
+     * GET_FIELD/PUT_FIELD opcode.
+     */
+    public JSPropertyKey getPropertyKey(int atomIndex) {
+        if (propertyKeyCache == null) {
+            propertyKeyCache = new JSPropertyKey[bytecode.getAtoms().length];
+        }
+        JSPropertyKey key = propertyKeyCache[atomIndex];
+        if (key == null) {
+            key = JSPropertyKey.fromString(bytecode.getAtom(atomIndex));
+            propertyKeyCache[atomIndex] = key;
+        }
+        return key;
+    }
+
+    /**
+     * The return-address marker the {@code GOSUB} instruction at {@code pc} pushes, created once per instruction.
+     *
+     * @param pc
+     *            the instruction's program counter
+     * @param returnAddress
+     *            the program counter its {@code RET} returns to
+     * @return the shared marker
+     */
+    public JSInternalValue getReturnAddressMarker(int pc, int returnAddress) {
+        Object[] sites = siteData();
+        if (sites[pc] instanceof JSInternalValue existing) {
+            return existing;
+        }
+        JSInternalValue marker = new JSInternalValue(returnAddress);
+        sites[pc] = marker;
+        return marker;
+    }
+
+    /** The YIELD instruction owns the decoded back edge. Its continuation can be a separate cache site. */
+    public YieldLoop.Plan getYieldLoop(int resume) {
+        Object[] sites = siteData;
+        if (sites != null && resume > 0 && resume <= sites.length && sites[resume - 1] instanceof YieldLoop.Plan plan) {
+            return plan;
+        }
+        return decodeYieldLoop(resume);
+    }
+
+    /** Whether the addition at an instruction position has concatenated strings. */
+    public boolean hasConcatenation(int pc) {
+        return concatenations != null && concatenations.get(pc);
+    }
+
+    /** Remember that an addition concatenates strings, as V8 collects feedback for its compilers. */
+    public void recordConcatenation(int pc) {
+        if (concatenations == null) {
+            concatenations = new BitSet(pc + 1);
+        }
+        if (!concatenations.get(pc)) {
+            concatenations.set(pc);
+            concatenationCount++;
+        }
+    }
+
+    /**
+     * Two samples at the same backward jump qualify the loop for decoding. A null plan remembers unsupported bytecode.
+     * Closures share decoded operations and the last linked numeric plan, never the active frame's operands.
+     */
+    public NumericLoop sampleLoop(int header, int jump) {
+        // A jump's target is fixed in the template. Once a site qualifies, later polls can reuse that decision.
+        Object[] sites = siteData;
+        Object entry = sites == null ? null : sites[jump];
+        if (entry instanceof LoopFeedback feedback) {
+            if (feedback.skip > 0) {
+                feedback.skip--;
+                return null;
+            }
+            feedback.missed = false;
+            return feedback.plan;
+        }
+        if (entry == null) {
+            GeneralLoop loop = findGeneralLoop(jump);
+            if (loop != null) {
+                return loop.sample(this, header);
+            }
+            if (NumericLoopDecoder.isCandidate(bytecode, header, jump)
+                    && NumericLoopDecoder.isCountedOrForOf(bytecode, header, jump)) {
+                siteData()[jump] = LoopFeedback.WARM;
+            } else if (NumericLoopDecoder.isGeneralCandidate(bytecode, header, jump)) {
+                generalLoops = new GeneralLoop(jump, generalLoops);
+            }
+            return null;
+        }
+        NumericLoop plan = NumericLoopDecoder.decode(bytecode, header, jump, this);
+        LoopFeedback feedback = new LoopFeedback(plan);
+        sites[jump] = feedback;
+        if (LoopFeedback.CALL_PROFILE_SAMPLES > 0 && (plan instanceof NumericLoop.DirectCall
+                || plan instanceof NumericLoop.MethodCalls methods && methods.keys != null)) {
+            feedback.skip = LoopFeedback.CALL_PROFILE_SAMPLES - 1;
+            return null;
+        }
+        return plan;
+    }
+
+    private Object[] siteData() {
+        if (siteData == null) {
+            siteData = new Object[bytecode.getLength()];
+        }
+        return siteData;
+    }
+
+    /** A sampled loop of any form. Unlike site data, it takes no space for the rest of the function's code. */
+    private static final class GeneralLoop {
+        private final int jump;
+        private final GeneralLoop next;
+        private NumericLoop plan;
+
+        GeneralLoop(int jump, GeneralLoop next) {
+            this.jump = jump;
+            this.next = next;
+        }
+
+        /** Create the plan at the second sample. It decodes the body as it runs for the first time. */
+        NumericLoop sample(FunctionCaches caches, int header) {
+            if (plan == null) {
+                plan = caches.bytecode.readOpcode(header) == OpcodeCodes.FOR_OF_NEXT
+                        ? NumericLoop.Iteration.of(caches.bytecode, header, jump)
+                        : NumericLoop.General.of(caches.bytecode, header, jump);
+            }
+            return plan;
+        }
+    }
+
+    private static final class LoopFeedback {
+        // On JDK 21, let C2 profile ordinary calls and keyed collection dispatch before batching them.
+        // Count polls only during initial profiling. No per-call or steady-state checks are needed.
+        static final int CALL_PROFILE_SAMPLES = "21".equals(System.getProperty("java.specification.version")) ? 512 : 0;
+        static final int RETRY_SAMPLES = 8;
+        static final Object WARM = new Object();
+        CallLoop calls;
+        boolean decodedCalls;
+        boolean missed;
+        final NumericLoop plan;
+        int skip;
+
+        LoopFeedback(NumericLoop plan) {
+            this.plan = plan;
+        }
+    }
+
+}

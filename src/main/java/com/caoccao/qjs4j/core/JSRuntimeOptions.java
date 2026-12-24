@@ -32,6 +32,10 @@ public class JSRuntimeOptions {
     @Deprecated
     public static final long BYTES_PER_STACK_FRAME = 256;
     /**
+     * Default work after which a hot loop gets JVM bytecode of its own: about a millisecond of running time.
+     */
+    public static final long DEFAULT_LOOP_COMPILATION_THRESHOLD = 250_000L;
+    /**
      * Default maximum call depth: 10,000 nested activations, about what V8 reaches for plain recursion.
      * <p>
      * Each activation also occupies Java stack — about 0.9 KiB for a plain call — so reaching the limit needs a thread
@@ -92,6 +96,7 @@ public class JSRuntimeOptions {
     protected boolean decoratorsEnabled;
     protected boolean javaInteropEnabled;
     protected boolean javaInteropPrivateAccessEnabled;
+    protected long loopCompilationThreshold;
     protected int maxCallDepth;
     protected long maxDataBlockBytes;
     protected int maxOperandStackSize;
@@ -108,6 +113,7 @@ public class JSRuntimeOptions {
     public JSRuntimeOptions() {
         decoratorsEnabled = false;
         javaInteropEnabled = false;
+        loopCompilationThreshold = isAndroidRuntime() ? -1 : DEFAULT_LOOP_COMPILATION_THRESHOLD;
         maxCallDepth = DEFAULT_MAX_CALL_DEPTH;
         maxDataBlockBytes = DEFAULT_MAX_DATA_BLOCK_BYTES;
         maxOperandStackSize = DEFAULT_MAX_OPERAND_STACK_SIZE;
@@ -128,6 +134,16 @@ public class JSRuntimeOptions {
      */
     public AtomicsObject getAtomicsObject() {
         return atomicsObject;
+    }
+
+    /**
+     * The work after which a hot loop gets JVM bytecode of its own.
+     *
+     * @return the number of operations, or a negative number when no loop does
+     * @see #setLoopCompilationThreshold(long)
+     */
+    public long getLoopCompilationThreshold() {
+        return loopCompilationThreshold;
     }
 
     /**
@@ -320,6 +336,26 @@ public class JSRuntimeOptions {
     }
 
     /**
+     * Choose when a hot loop gets JVM bytecode of its own.
+     * <p>
+     * The engine runs a loop in its interpreter first. If the loop keeps running, the engine generates a hidden class
+     * with the code of the loop, which HotSpot can compile to machine code. The class goes away together with the
+     * function. A script behaves the same with and without generated code. Turn it off where a host cannot define
+     * classes at run time, such as in a GraalVM native image, or does not want to.
+     * <p>
+     * Applies to contexts created afterwards.
+     *
+     * @param loopCompilationThreshold
+     *            the operations that a loop runs before it gets its code: 0 generates it at the first opportunity, and
+     *            a negative number never does
+     * @return this
+     */
+    public JSRuntimeOptions setLoopCompilationThreshold(long loopCompilationThreshold) {
+        this.loopCompilationThreshold = loopCompilationThreshold;
+        return this;
+    }
+
+    /**
      * Set the maximum call depth.
      * <p>
      * A call nested deeper raises {@code RangeError: Maximum call stack size exceeded}, which guest code can catch. The
@@ -479,5 +515,10 @@ public class JSRuntimeOptions {
     public JSRuntimeOptions setTemporalEnabled(boolean temporalEnabled) {
         this.temporalEnabled = temporalEnabled;
         return this;
+    }
+
+    private static boolean isAndroidRuntime() {
+        String vmName = System.getProperty("java.vm.name", "");
+        return vmName.contains("Dalvik") || vmName.contains("ART");
     }
 }

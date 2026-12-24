@@ -19,6 +19,11 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.value.JSStackValue;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
+import com.caoccao.qjs4j.vm.function.FunctionCaches;
+import com.caoccao.qjs4j.vm.function.FunctionTemplate;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.Arrays;
 import java.util.HashMap;
@@ -45,8 +50,8 @@ public final class StackFrame {
     /** The owned arguments, null while the only argument is held in {@link #singleArgument}. */
     private JSValue[] arguments;
     /** The function's bytecode and shared execution caches, both null for a native call. */
-    final Bytecode bytecode;
-    final FunctionCaches caches;
+    public final Bytecode bytecode;
+    public final FunctionCaches caches;
     private final StackFrame caller;
     private VarRef[] closedVarRefs;
     /**
@@ -69,7 +74,7 @@ public final class StackFrame {
     /**
      * Operand stack depth at which the current activation's operands start: the caller's depth when it began.
      */
-    int frameStackBase;
+    public int frameStackBase;
     /** {@link #resolvesFreeNamesGlobally()}, once worked out: one of the {@code FREE_NAMES_*} values. */
     private byte freeNameScope;
     private final JSFunction function;
@@ -79,13 +84,13 @@ public final class StackFrame {
      */
     GlobalVariableCache globalReference;
     /** {@link #bytecode}'s instructions. */
-    final byte[] instructions;
-    final JSValue[] locals;
+    public final byte[] instructions;
+    public final JSValue[] locals;
     private VarRef[] localVarRefs;
     private JSArguments mappedArgumentsObject;
     private final JSValue newTarget;
     /** Set by an opcode that ends the activation: a return, a suspension or a tail call. */
-    boolean opcodeRequestedReturn;
+    public boolean opcodeRequestedReturn;
     /**
      * The VarRefs through which the functions a parameter list creates capture this frame's locals, when the body might
      * declare a var through eval that takes over a parameter or the function's own name; null otherwise. Each is open
@@ -94,7 +99,7 @@ public final class StackFrame {
      */
     private VarRef[] parameterVarRefs;
     /** The program counter of the instruction this frame is executing, or executed last. */
-    int pc;
+    public int pc;
     /** The frame that was current when the current activation began, which becomes current again when it ends. */
     StackFrame previousFrame;
     /**
@@ -106,27 +111,27 @@ public final class StackFrame {
     /** The operand stack depth to restore when the current activation ends. */
     int restoreStackTop;
     /** The value an opcode that ended the activation produced. */
-    JSValue returnValue;
+    public JSValue returnValue;
     /** The caller's strict mode, restored when the current activation ends. */
     boolean savedStrictMode;
     private JSValue singleArgument;
     /** The operand stack depth while a handler runs; the interpreter loop keeps it in a local in between. */
-    int sp;
+    public int sp;
     private final int stackBase;
     /**
      * The value of {@code this}, or null where only {@link #getDerivedThisRef()} can tell: before {@code super()} has
      * returned in a derived constructor, and in the arrow functions and eval code that started inside one before that.
      */
-    JSValue thisArg;
+    public JSValue thisArg;
     private JSArguments unmappedArgumentsObject;
     /**
      * Backward jumps that an early poll will charge although the loop has not made them, as an unsigned byte. The next
      * plan that schedules early polls in this activation returns them. See {@link #pollAfter}.
      */
-    byte unspentJumps;
-    final VarRef[] varRefs;
+    public byte unspentJumps;
+    public final VarRef[] varRefs;
     /** The VM running the current activation. */
-    VirtualMachine virtualMachine;
+    public VirtualMachine virtualMachine;
 
     /**
      * Create a stack frame for a function call.
@@ -194,8 +199,8 @@ public final class StackFrame {
      * @param savedStrictMode
      *            the caller's strict mode, restored when the activation ends
      */
-    void activate(VirtualMachine virtualMachine, StackFrame previousFrame, int frameStackBase, int restoreStackTop,
-            boolean savedStrictMode) {
+    public void activate(VirtualMachine virtualMachine, StackFrame previousFrame, int frameStackBase,
+            int restoreStackTop, boolean savedStrictMode) {
         this.virtualMachine = virtualMachine;
         this.previousFrame = previousFrame;
         this.frameStackBase = frameStackBase;
@@ -209,17 +214,17 @@ public final class StackFrame {
     }
 
     /** Advance by the encoded instruction width, including any operands. */
-    void advance(Opcode op) {
+    public void advance(Opcode op) {
         pc += op.getSize();
     }
 
-    CallStack beginStackOpcode() {
+    public CallStack beginStackOpcode() {
         CallStack stack = virtualMachine.valueStack;
         stack.stackTop = sp;
         return stack;
     }
 
-    boolean capturePendingException() {
+    public boolean capturePendingException() {
         JSContext context = virtualMachine.context;
         if (context.hasPendingException()) {
             virtualMachine.pendingException = context.takePendingException();
@@ -351,33 +356,33 @@ public final class StackFrame {
         }
     }
 
-    void failStackTypeError(Opcode op, String message) {
+    public void failStackTypeError(Opcode op, String message) {
         raiseTypeError(message);
         virtualMachine.valueStack.push(JSUndefined.INSTANCE);
         finishStackOpcode(op);
     }
 
     /** Publish the next instruction and the operand stack depth after a handler completes. */
-    void finishOpcode(int nextPc, int stackPointer) {
+    public void finishOpcode(int nextPc, int stackPointer) {
         sp = stackPointer;
         pc = nextPc;
     }
 
-    void finishOpcode(Opcode op, int stackPointer) {
+    public void finishOpcode(Opcode op, int stackPointer) {
         finishOpcode(pc + op.getSize(), stackPointer);
     }
 
     /** A handler using CallStack.push/pop takes its final depth from that stack. */
-    void finishStackOpcode(int nextPc) {
+    public void finishStackOpcode(int nextPc) {
         finishOpcode(nextPc, virtualMachine.valueStack.stackTop);
     }
 
-    void finishStackOpcode(Opcode op) {
+    public void finishStackOpcode(Opcode op) {
         finishOpcode(op, virtualMachine.valueStack.stackTop);
     }
 
     /** A getter or call can grow the backing stack while it runs. Publish to its current array. */
-    void finishWithResult(Opcode op, int resultSlot, JSValue value) {
+    public void finishWithResult(Opcode op, int resultSlot, JSValue value) {
         virtualMachine.valueStack.stack[resultSlot] = value;
         finishOpcode(op, resultSlot + 1);
     }
@@ -458,7 +463,7 @@ public final class StackFrame {
      *            the name
      * @return the slot, or -1 when the name aliases no local
      */
-    int getDynamicVarBindingAliasIndex(String name) {
+    public int getDynamicVarBindingAliasIndex(String name) {
         Integer localIndex = dynamicVarBindingLocalIndexes != null ? dynamicVarBindingLocalIndexes.get(name) : null;
         return localIndex != null ? localIndex : -1;
     }
@@ -610,7 +615,7 @@ public final class StackFrame {
     }
 
     /** Whether {@code super()} has returned in a derived constructor or in anything that shares its {@code this}. */
-    boolean hasBoundDerivedThis() {
+    public boolean hasBoundDerivedThis() {
         return thisArg instanceof JSObject || derivedThisRef != null && derivedThisRef.get() instanceof JSObject;
     }
 
@@ -631,24 +636,24 @@ public final class StackFrame {
      *
      * @return true when the frame has a dynamic var binding or an alias of one
      */
-    boolean hasDynamicVarBindings() {
+    public boolean hasDynamicVarBindings() {
         return dynamicVarBindings != null || dynamicVarBindingLocalIndexes != null;
     }
 
     /** Bind {@code this} once {@code super()} has returned, for everything that shares the binding. */
-    void initializeDerivedThis(JSObject value) {
+    public void initializeDerivedThis(JSObject value) {
         thisArg = value;
         if (derivedThisRef != null) {
             derivedThisRef.set(value);
         }
     }
 
-    boolean isDefiningPrivateNameClass() {
+    public boolean isDefiningPrivateNameClass() {
         return definingPrivateNameClass;
     }
 
     /** Whether this frame runs the constructor whose {@code this} an arrow function or eval code shares. */
-    boolean isDerivedConstructorOf(StackFrame inner) {
+    public boolean isDerivedConstructorOf(StackFrame inner) {
         return derivedThisRef != null && derivedThisRef == inner.derivedThisRef
                 && function instanceof JSBytecodeFunction constructor && constructor.isDerivedConstructor();
     }
@@ -663,7 +668,7 @@ public final class StackFrame {
         return enteredThroughNative;
     }
 
-    void markDefiningPrivateNameClass() {
+    public void markDefiningPrivateNameClass() {
         definingPrivateNameClass = true;
     }
 
@@ -671,19 +676,19 @@ public final class StackFrame {
         enteredThroughNative = true;
     }
 
-    int operandI32() {
+    public int operandI32() {
         return bytecode.readU32(pc + 1);
     }
 
-    int operandU16() {
+    public int operandU16() {
         return bytecode.readU16(pc + 1);
     }
 
-    int operandU8() {
+    public int operandU8() {
         return bytecode.readU8(pc + 1);
     }
 
-    JSValue peek(int offset) {
+    public JSValue peek(int offset) {
         return (JSValue) stack()[sp - 1 - offset];
     }
 
@@ -691,7 +696,7 @@ public final class StackFrame {
      * Have the interpreter poll after a few jumps. That poll charges a whole interval, so the frame keeps what the loop
      * has not used of it. A function that returns first pays for the interval as any other loop does.
      */
-    int pollAfter(int jumps, int count) {
+    public int pollAfter(int jumps, int count) {
         int completed = Interpreter.BACKWARD_JUMPS_PER_POLL - jumps;
         if (completed < count) {
             virtualMachine.interruptCounter -= count - completed;
@@ -701,19 +706,19 @@ public final class StackFrame {
         return completed;
     }
 
-    JSValue pop() {
+    public JSValue pop() {
         return (JSValue) stack()[--sp];
     }
 
-    JSStackValue popStackValue() {
+    public JSStackValue popStackValue() {
         return stack()[--sp];
     }
 
-    void push(JSValue value) {
+    public void push(JSValue value) {
         pushStackValue(value);
     }
 
-    void pushStackValue(JSStackValue value) {
+    public void pushStackValue(JSStackValue value) {
         CallStack valueStack = virtualMachine.valueStack;
         if (sp >= valueStack.stack.length) {
             valueStack.stackTop = sp;
@@ -724,16 +729,16 @@ public final class StackFrame {
         }
     }
 
-    void raiseReferenceError(String message) {
+    public void raiseReferenceError(String message) {
         setErrorAsPending(virtualMachine.context.throwReferenceError(message));
     }
 
-    void raiseTypeError(String message) {
+    public void raiseTypeError(String message) {
         setErrorAsPending(virtualMachine.context.throwTypeError(message));
     }
 
     /** Return the part of the last poll interval that the frame did not use. */
-    void refundJumps() {
+    public void refundJumps() {
         virtualMachine.interruptCounter += Byte.toUnsignedInt(unspentJumps);
         unspentJumps = 0;
     }
@@ -755,7 +760,7 @@ public final class StackFrame {
      *
      * @return true when a free name is a global binding or nothing
      */
-    boolean resolvesFreeNamesGlobally() {
+    public boolean resolvesFreeNamesGlobally() {
         byte scope = freeNameScope;
         if (scope == FREE_NAMES_UNKNOWN) {
             scope = function instanceof JSBytecodeFunction bytecodeFunction
@@ -772,7 +777,7 @@ public final class StackFrame {
         evalDynamicScopeRetained = true;
     }
 
-    void set(int offset, JSValue value) {
+    public void set(int offset, JSValue value) {
         virtualMachine.valueStack.stack[sp - 1 - offset] = value;
     }
 
@@ -827,7 +832,7 @@ public final class StackFrame {
         dynamicVarBindingLocalIndexes.put(name, localIndex);
     }
 
-    void setErrorAsPending(JSValue errorValue) {
+    public void setErrorAsPending(JSValue errorValue) {
         virtualMachine.pendingException = errorValue;
         virtualMachine.context.clearPendingException();
     }
@@ -865,7 +870,7 @@ public final class StackFrame {
      * The backing array. JavaScript run by a handler (a getter, a call, a coercion) can replace it when the stack
      * grows, so a handler that has run JavaScript reads it again before writing a result.
      */
-    JSStackValue[] stack() {
+    public JSStackValue[] stack() {
         return virtualMachine.valueStack.stack;
     }
 
@@ -874,7 +879,7 @@ public final class StackFrame {
      * writes past {@link #sp} directly takes its array from here; past the ceiling this raises the same
      * {@code RangeError} as {@link #push(JSValue)}.
      */
-    JSStackValue[] stackWithRoom(int count) {
+    public JSStackValue[] stackWithRoom(int count) {
         CallStack valueStack = virtualMachine.valueStack;
         if (sp + count > valueStack.stack.length) {
             valueStack.stackTop = sp;
@@ -920,7 +925,7 @@ public final class StackFrame {
     }
 
     /** The VM supplies simple parameter locals. Non-simple lists bind their locals from GET_ARG and REST. */
-    static int positionalParameterCount(JSBytecodeFunction function) {
+    public static int positionalParameterCount(JSBytecodeFunction function) {
         return function.hasParameterExpressions() ? 0 : Math.max(0, function.getLength());
     }
 }

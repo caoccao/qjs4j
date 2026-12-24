@@ -25,7 +25,8 @@ import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.exceptions.JSException;
-import com.caoccao.qjs4j.vm.FunctionTemplate;
+import com.caoccao.qjs4j.vm.function.FunctionTemplate;
+
 import org.junit.jupiter.api.Test;
 
 /** Evaluations of the same source share its compiled code and nothing a script can see. */

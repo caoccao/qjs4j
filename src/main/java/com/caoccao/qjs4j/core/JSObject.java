@@ -26,7 +26,7 @@ import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.property.ObjectLayout;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
-import com.caoccao.qjs4j.vm.InstancePlan;
+import com.caoccao.qjs4j.vm.function.InstancePlan;
 
 import java.util.*;
 

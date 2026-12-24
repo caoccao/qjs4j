@@ -118,7 +118,7 @@ public final class VarRef {
      *            the locals of a frame
      * @return the index of the slot, or -1 when the VarRef holds something else than one of these locals
      */
-    int indexIn(JSValue[] slots) {
+    public int indexIn(JSValue[] slots) {
         return storage == slots ? index : -1;
     }
 
@@ -132,7 +132,7 @@ public final class VarRef {
     }
 
     /** Whether a write through one VarRef shows in the other. */
-    boolean isSameBinding(VarRef other) {
+    public boolean isSameBinding(VarRef other) {
         return this == other || storage != null && storage == other.storage && index == other.index;
     }
 
