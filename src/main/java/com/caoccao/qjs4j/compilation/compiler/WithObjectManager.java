@@ -74,17 +74,6 @@ final class WithObjectManager {
         return hasActiveWithObject() || !getInheritedBindingNames().isEmpty();
     }
 
-    /**
-     * The name of the local holding the next with object: {@code #withObject} and the number of with objects visible
-     * here, those of enclosing functions included, so the name is unique along the function nesting and orders the with
-     * objects from outermost to innermost. A nested function reaches an enclosing function's with object by name, which
-     * a name restarting in each function would hide.
-     */
-    String nextLocalName() {
-        return JSBytecodeFunction.WITH_OBJECT_LOCAL_PREFIX
-                + (inheritedBindingNames.size() + withObjectLocalStack.size());
-    }
-
     void popLocal() {
         withObjectLocalStack.pop();
     }
@@ -103,5 +92,15 @@ final class WithObjectManager {
      */
     static int levelOf(String bindingName) {
         return Integer.parseInt(bindingName.substring(JSBytecodeFunction.WITH_OBJECT_LOCAL_PREFIX.length()));
+    }
+
+    /**
+     * The name of the local holding the next with object: {@code #withObject} and the number of with objects visible
+     * here, those of enclosing functions included, so the name is unique along the function nesting and orders the with
+     * objects from outermost to innermost. A nested function reaches an enclosing function's with object by name, which
+     * a name restarting in each function would hide.
+     */
+    static String nextLocalName(ScopeManager scopeManager) {
+        return JSBytecodeFunction.WITH_OBJECT_LOCAL_PREFIX + scopeManager.withLevel;
     }
 }

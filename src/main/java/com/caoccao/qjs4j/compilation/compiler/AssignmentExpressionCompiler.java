@@ -133,7 +133,7 @@ final class AssignmentExpressionCompiler {
         String name = identifier.getName();
         AssignmentOperator operator = assignExpr.getOperator();
         var slot = compilerContext.captureResolver.resolveSlot(name);
-        if (slot != null && slot.functionName() && !compilerContext.withObjectManager.hasVisibleWithObject()) {
+        if (slot != null && slot.functionName() && !WithBindingCompiler.hasNearerObject(compilerContext, name)) {
             if (operator != AssignmentOperator.ASSIGN) {
                 slot.emitRead(emitter, false);
             }
@@ -154,7 +154,7 @@ final class AssignmentExpressionCompiler {
             return;
         }
         if (slot != null && !compilerContext.mayContainDirectEval
-                && !compilerContext.withObjectManager.hasVisibleWithObject()) {
+                && !WithBindingCompiler.hasNearerObject(compilerContext, name)) {
             compileDirectBindingAssignment(compilerContext, assignExpr, name, slot, keepValue);
             return;
         }
@@ -382,7 +382,7 @@ final class AssignmentExpressionCompiler {
     }
 
     static void emitIdentifierReference(CompilerContext compilerContext, String name) {
-        if (compilerContext.withObjectManager.hasVisibleWithObject()) {
+        if (WithBindingCompiler.hasNearerObject(compilerContext, name)) {
             WithBindingCompiler.REFERENCE.emitReference(compilerContext, name);
         } else {
             emitDirectIdentifierReference(compilerContext, name);

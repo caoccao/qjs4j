@@ -83,19 +83,18 @@ final class InvocationCompiler {
         if (callExpr.isDirectEvalCall()) {
             compilerContext.compileExpression(callExpr.getCallee());
             emitArguments(compilerContext, callExpr, hasSpread);
+            int flags = compilerContext.inClassFieldInitializer || compilerContext.classFieldEvalContext
+                    ? BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER
+                    : 0;
             if (hasSpread) {
                 emitter.emitDirectEvalScope(compilerContext.scopeManager);
-                emitter.emitIntOperand(Opcode.APPLY_EVAL, 0);
+                emitter.emitIntOperand(Opcode.APPLY_EVAL, flags);
             } else {
                 emitCallSourcePosition(compilerContext, callExpr);
                 emitter.emitDirectEvalScope(compilerContext.scopeManager);
                 emitter.emitOpcode(Opcode.EVAL);
                 emitter.emitU16(callExpr.getArguments().size());
-                int flags = tail ? BytecodeOperands.EVAL_FLAG_TAIL_CALL : 0;
-                if (compilerContext.inClassFieldInitializer || compilerContext.classFieldEvalContext) {
-                    flags |= BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER;
-                }
-                emitter.emitU16(flags);
+                emitter.emitU16(tail ? flags | BytecodeOperands.EVAL_FLAG_TAIL_CALL : flags);
             }
             return;
         }

@@ -26,11 +26,13 @@ import java.util.*;
  * Manages lexical scopes during compilation. Tracks scope depth, local variables, and provides scope traversal
  * operations.
  */
-final class ScopeManager implements Iterable<CompilerScope> {
+final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<CompilerScope> {
     private int maxLocalCount;
     private int scopeDepth;
     private final Deque<CompilerScope> scopes;
     private final UnwindOrder unwindOrder;
+    /** The number of with objects visible here, those of the enclosing functions included. */
+    int withLevel;
 
     ScopeManager(UnwindOrder unwindOrder) {
         this.unwindOrder = unwindOrder;
@@ -49,7 +51,7 @@ final class ScopeManager implements Iterable<CompilerScope> {
     void enterScope() {
         scopeDepth++;
         int baseIndex = scopes.isEmpty() ? 0 : currentScope().getLocalCount();
-        scopes.push(new CompilerScope(baseIndex, scopeDepth, unwindOrder.take()));
+        scopes.push(new CompilerScope(baseIndex, scopeDepth, unwindOrder.take(), withLevel));
     }
 
     void exitScope() {
@@ -77,7 +79,8 @@ final class ScopeManager implements Iterable<CompilerScope> {
         scopeDepth--;
     }
 
-    CaptureResolver.CaptureSource findBindingInScopes(String name) {
+    @Override
+    public CaptureResolver.CaptureSource findBinding(String name) {
         for (CompilerScope scope : scopes) {
             Integer index = scope.getLocal(name);
             if (index != null) {
@@ -88,6 +91,16 @@ final class ScopeManager implements Iterable<CompilerScope> {
             }
         }
         return null;
+    }
+
+    @Override
+    public int findBindingWithLevel(String name) {
+        for (CompilerScope scope : scopes) {
+            if (scope.getLocal(name) != null) {
+                return scope.withLevel;
+            }
+        }
+        return -1;
     }
 
     Integer findLocalInScopes(String name) {

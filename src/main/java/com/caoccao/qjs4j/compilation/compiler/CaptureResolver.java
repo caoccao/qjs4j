@@ -29,8 +29,6 @@ final class CaptureResolver {
     private final BindingLookup bindingLookup;
     private final LinkedHashMap<String, CaptureBinding> capturedBindings;
     private final CaptureResolver parentResolver;
-    /** The number of with objects visible where the function begins, in the functions enclosing it. */
-    int withLevel;
 
     CaptureResolver(CaptureResolver parentResolver, BindingLookup bindingLookup) {
         this.parentResolver = parentResolver;
@@ -45,9 +43,8 @@ final class CaptureResolver {
     }
 
     /**
-     * Where the function that binds a name begins, as the number of with objects visible there: the with objects of the
-     * functions enclosing it are farther than the binding, and those of its own with statements and of the functions
-     * between it and this one nearer, as their levels say.
+     * Where the binding of a name is, as the number of with objects around it, in this function and those enclosing it:
+     * these are farther than the binding, and any other with object is nearer, as its level says.
      *
      * @param name
      *            the name
@@ -55,8 +52,9 @@ final class CaptureResolver {
      */
     int findBindingWithLevel(String name) {
         for (CaptureResolver resolver = this; resolver != null; resolver = resolver.parentResolver) {
-            if (resolver.bindingLookup.findBinding(name) != null) {
-                return resolver.withLevel;
+            int level = resolver.bindingLookup.findBindingWithLevel(name);
+            if (level >= 0) {
+                return level;
             }
         }
         return -1;
@@ -143,9 +141,12 @@ final class CaptureResolver {
                         binding.source().functionName(), binding.source().varMarker());
     }
 
-    @FunctionalInterface
+    /** The bindings of one function. */
     interface BindingLookup {
         CaptureSource findBinding(String name);
+
+        /** The number of with objects around the nearest binding of the name, or -1 when the function has none. */
+        int findBindingWithLevel(String name);
     }
 
     record CaptureBinding(int slot, CaptureSource source) {

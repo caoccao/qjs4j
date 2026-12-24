@@ -12,7 +12,14 @@
 
 - Calling `function g(a) { var x; return x; }` as `g(1, 'extra')` now returns `undefined`. Extra arguments remain available through `arguments` and rest parameters.
 - With `setProperTailCalls(true)`, a function called in tail position resolves globals in its own realm. Non-strict callees also use their own realm when boxing `this`. Arrow functions called in tail position retain their captured `new.target`.
-- In non-strict code, a computed class key or an `extends` expression now has the `this` and `super` of the code around the class. Before, `this` was `undefined` there.
+- In non-strict code, a computed class key or an `extends` expression now has the `this` and `super` of the code around the class. Before, `this` was `undefined` there. These expressions now follow strict mode in generators and async functions too.
+- Computed class keys are evaluated in the order of the class elements. Before, the keys of all methods came first. A computed method key can use the private names of its class.
+- Async arrow functions in class fields can use `await`, for example `class C { load = async () => await fetchData(); }`. Before, this was a syntax error.
+- In class static blocks, `arguments` is a syntax error and `new.target` is `undefined`, also in arrow functions and direct `eval`. A direct `eval` in a static block or a field initializer sees all variables around the class.
+- `#x in object` is true only if the object itself has the private element. Before, it also searched the prototypes and called a proxy's `has` trap.
+- Adding a private method or accessor to a proxy no longer calls its `getPrototypeOf` trap, and works if the proxy is revoked. `super` in a private method always starts at the prototype of its class.
+- `typeof name` in a `with` statement looks the name up on the object, so `with ({ a: 'x' }) typeof a` gives `"string"`. A variable declared inside the `with` statement now takes precedence over a property of the same name. Class fields and static blocks see the object too.
+- `Reflect.ownKeys()` no longer lists internal symbols for a class with computed field names. For a `String` object it lists the character indices, and `Object.keys()` no longer lists them twice after the object is sealed or frozen.
 - A class can add private fields, methods and accessors to an object that is not extensible, for example a frozen object that its base class returns, as in V8. `JSRuntimeOptions.setNonExtensibleAppliesToPrivate(true)` makes this a `TypeError`, as the TC39 proposal "Non-extensible Applies to Private" has it.
 - `Reflect.ownKeys()` and similar functions no longer list the private names of an array, and freezing an array no longer makes its private fields read-only.
 - `Date.prototype.toString()` and `toTimeString()` always print the full time zone name, for example `(Central European Standard Time)`. Before, scripts without a file name got the abbreviation.

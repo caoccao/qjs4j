@@ -119,6 +119,9 @@ public final class VirtualMachine {
             boolean savedStrictMode, JSGeneratorState generatorStateForExecution, boolean resumeGeneratorExecution) {
         frame.activate(this, previousFrame, frameStackBase, restoreStackTop, savedStrictMode);
         if (resumeGeneratorExecution) {
+            if (frame.isStrictCode()) {
+                context.enterStrictMode();
+            }
             restoreGeneratorFrame(frame, frameStackBase, generatorStateForExecution);
         } else {
             frame.sp = valueStack.stackTop;
@@ -589,6 +592,11 @@ public final class VirtualMachine {
 
             case BytecodeOperands.SPECIAL_OBJECT_DISPOSE_CAPABILITY :
                 return context.createJSDisposeCapability();
+
+            case BytecodeOperands.SPECIAL_OBJECT_STRICT_CODE :
+            case BytecodeOperands.SPECIAL_OBJECT_STRICT_CODE_END :
+                currentFrame.setStrictCode(objectType == BytecodeOperands.SPECIAL_OBJECT_STRICT_CODE);
+                return JSUndefined.INSTANCE;
 
             case BytecodeOperands.SPECIAL_OBJECT_VAR_OBJECT :
                 // Only direct eval code asks for it, for the functions whose var bindings a catch parameter hides.

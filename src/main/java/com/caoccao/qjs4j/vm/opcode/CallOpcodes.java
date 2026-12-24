@@ -785,16 +785,7 @@ public final class CallOpcodes {
     static void handleEval(Opcode op, StackFrame frame) {
         int pc = frame.pc;
         int argumentCount = frame.operandU16();
-        int evalFlags = frame.bytecode.readU16(pc + 3);
-        boolean inClassFieldInitializer = (evalFlags & BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER) != 0;
-        int tailFlag = evalFlags & BytecodeOperands.EVAL_FLAG_TAIL_CALL;
-
-        // Schedule class field eval flag before the eval function is called
-        if (inClassFieldInitializer) {
-            frame.virtualMachine.context.scheduleClassFieldEvalCall();
-        }
-
-        if (tailFlag != 0) {
+        if ((frame.bytecode.readU16(pc + 3) & BytecodeOperands.EVAL_FLAG_TAIL_CALL) != 0) {
             tailCall(op, frame, argumentCount, true);
             return;
         }

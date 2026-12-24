@@ -1125,6 +1125,14 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * A private element of this object itself, or null when it has none with the name: a proxy's traps, the prototypes
+     * and the {@code [[GetOwnProperty]]} of an exotic object have no part in it.
+     */
+    public final JSPropertyDescriptor getOwnPrivatePropertyDescriptorDirect(JSPropertyKey key) {
+        return readOwnPropertyFromStorage(key);
+    }
+
+    /**
      * Get the property descriptor for a property.
      * <p>
      * The returned descriptor is the caller's own: a plain object makes it from its storage for the call, and any other
@@ -1365,6 +1373,11 @@ public non-sealed class JSObject extends JSValue {
      */
     protected boolean hasOrdinaryNamedProperties() {
         return getClass() == JSObject.class;
+    }
+
+    /** Whether this object itself has a private element; see {@link #getOwnPrivatePropertyDescriptorDirect}. */
+    public final boolean hasOwnPrivatePropertyDirect(JSPropertyKey key) {
+        return getOwnPropertyOffset(key) >= 0;
     }
 
     /**
@@ -1712,10 +1725,10 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
-     * Get all own property keys.
+     * {@link #getOwnPropertyKeys()}, which subclasses override, as an array.
      */
     public JSPropertyKey[] ownPropertyKeys() {
-        return getOrderedOwnKeys(false).toArray(new JSPropertyKey[0]);
+        return getOwnPropertyKeys().toArray(new JSPropertyKey[0]);
     }
 
     /**

@@ -1081,11 +1081,6 @@ public final class JSArray extends JSObject {
         }
     }
 
-    @Override
-    public JSPropertyKey[] ownPropertyKeys() {
-        return getOwnPropertyKeys().toArray(new JSPropertyKey[0]);
-    }
-
     /**
      * Remove and return the last element.
      */

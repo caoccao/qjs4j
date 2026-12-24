@@ -16,6 +16,53 @@ public class WithIdentifierResolutionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testABindingInsideAWithStatementComesBeforeItsObject() {
+        assertStringWithJavet("""
+                (function (object) {
+                  const results = [];
+                  with (object) {
+                    let a = 'let';
+                    results.push(a, typeof a, (() => a)(), (() => typeof a)(), (function () { return a; })());
+                    a += '!';
+                    (() => { a += '?'; })();
+                    results.push(a, delete a);
+                    with ({ b: 1 }) { results.push(a, b, typeof b); a = 'set'; }
+                    results.push(a);
+                  }
+                  return results.join() + object.a;
+                })({ a: 1 })""", """
+                (function (object) {
+                  const results = [];
+                  with (object) {
+                    try { throw 'caught'; } catch (a) { results.push(a); }
+                    for (const a of ['loop']) { results.push(a, (() => a)()); }
+                    { function a() { return 'function'; } results.push(a()); }
+                    { class a { static x = typeof a; } results.push(a.x); }
+                    switch (1) { case 1: let a = 'switch'; results.push(a); }
+                    results.push(((a) => a)('parameter'), (function a() { return typeof a; })());
+                  }
+                  return results.join() + object.a;
+                })({ a: 1 })""", """
+                (function (object) {
+                  with (object) {
+                    const a = 1;
+                    const results = [];
+                    for (const update of [() => { a++; }, () => { a = 2; }, () => { a += 2; }]) {
+                      try { update(); } catch (e) { results.push(e.name); }
+                    }
+                    try { --a; } catch (e) { results.push(e.name); }
+                    return results.join() + a + object.a;
+                  }
+                })({ a: 5 })""", """
+                (function (object) {
+                  with ({ a: 'far' }) { let a = 'between'; with (object) { return [a, typeof a, (() => a)()].join(); } }
+                })({ b: 1 })""", """
+                (function (object) {
+                  with (object) { try { a; } catch (e) { return e.name; } let a = 1; }
+                })({ a: 1 })""");
+    }
+
+    @Test
     public void testABindingOfAFunctionBetweenComesBeforeTheWithObjectsAroundIt() {
         // A with object of a function enclosing the one that binds a name is farther than the binding, an arrow
         // function's arguments binding, the function's it is in, included; one inside that function is nearer.
@@ -641,5 +688,61 @@ public class WithIdentifierResolutionTest extends BaseJavetTest {
                           return read + ':' + call + '|' + log.join(',');
                         }).join(';'))()
                         """);
+    }
+
+    @Test
+    public void testTheInitializersOfAClassSeeTheWithObject() {
+        assertStringWithJavet("""
+                (function (object) {
+                  with (object) {
+                    let block;
+                    class Implicit { x = a; static { block = a + (() => a)(); } static y = a; }
+                    class Explicit { constructor() {} x = a; }
+                    class Derived extends Implicit { z = a; }
+                    return [new Implicit().x, block, Implicit.y, new Explicit().x, new Derived().z].join();
+                  }
+                })({ a: 'with' })""");
+    }
+
+    @Test
+    public void testTypeofReadsTheWithObject() {
+        assertStringWithJavet("""
+                (function (objects) {
+                  var outer = 1n;
+                  const results = [];
+                  for (const object of objects) {
+                    with (object) {
+                      results.push(typeof a, typeof (a), (() => typeof a)(), (function () { return typeof a; })());
+                      with ({ near: 1 }) { results.push(typeof a, typeof near, typeof outer, typeof missing); }
+                    }
+                  }
+                  return results.join();
+                })([{ a: 'text' }, {}, { a: undefined }, Object.create({ a: 1 }), { get a() { return Symbol(); } },
+                  { a: 1, [Symbol.unscopables]: { a: true } }, Object.assign(() => {}, { a() {} }), 'primitive'])""",
+                """
+                        (function (object) {
+                          with (object) {
+                            const results = [typeof a === 'undefined', typeof a == 'function', typeof a !== 'string'];
+                            class C { static [typeof a] = 1; field = typeof a; static { results.push(typeof a); } static x = typeof a; }
+                            results.push(Object.keys(C), new C().field, C.x, ((p = typeof a) => p)(), { m() { return typeof a; } }.m());
+                            results.push([...(function* () { yield typeof a; })()], (function () { 'use strict'; return typeof a; })());
+                            return results.join();
+                          }
+                        })({ a: true })""",
+                """
+                        with ({ a: 'x', get broken() { throw new RangeError('getter'); } }) {
+                          let result = typeof a + (() => typeof a)() + typeof missing;
+                          try { typeof broken; } catch (e) { result += e.name; }
+                          result;
+                        }""", """
+                        (function () {
+                          // The property is gone by the time that typeof reads it.
+                          const make = () => ({ a: 1, get [Symbol.unscopables]() { delete this.a; } });
+                          const results = [];
+                          with (make()) { results.push(typeof a, typeof a); }
+                          with (make()) { results.push((function () { 'use strict'; return typeof a; })()); }
+                          with (make()) { class C { static [typeof a] = 1; } results.push(Object.keys(C)); }
+                          return results.join();
+                        })()""");
     }
 }

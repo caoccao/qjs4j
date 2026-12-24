@@ -42,12 +42,15 @@ public final class BytecodeOperands {
      */
     public static final int COPY_DATA_PROPERTIES_TARGET_MASK = 3;
     /**
-     * {@code DEFINE_METHOD_COMPUTED} flags: an enumerable property that holds a value rather than a method. A function
-     * keeps its name and its home object.
+     * {@code DEFINE_METHOD_COMPUTED} flag: a function keeps the name and the home object it has.
      */
-    public static final int DEFINE_VALUE = 4 | 16;
+    public static final int DEFINE_KEEPS_FUNCTION = 16;
     /**
-     * {@code EVAL} flag: the call is in a class field initializer.
+     * {@code DEFINE_METHOD_COMPUTED} flags: an enumerable property that holds a value rather than a method.
+     */
+    public static final int DEFINE_VALUE = 4 | DEFINE_KEEPS_FUNCTION;
+    /**
+     * {@code EVAL} and {@code APPLY_EVAL} flag: the call is in a class field initializer or a static block.
      */
     public static final int EVAL_FLAG_CLASS_FIELD_INITIALIZER = 2;
     /**
@@ -80,6 +83,16 @@ public final class BytecodeOperands {
     public static final int SPECIAL_OBJECT_NEW_TARGET = 3;
     /** A null-prototype object for the key set used by object rest. */
     public static final int SPECIAL_OBJECT_NULL_PROTOTYPE = 7;
+    /**
+     * {@code SPECIAL_OBJECT}: {@code undefined}. The frame's code goes on in strict mode, up to
+     * {@link #SPECIAL_OBJECT_STRICT_CODE_END} or a handler of the frame that takes an exception: a class definition in
+     * sloppy code.
+     */
+    public static final int SPECIAL_OBJECT_STRICT_CODE = 9;
+    /**
+     * {@code SPECIAL_OBJECT}: {@code undefined}. The end of {@link #SPECIAL_OBJECT_STRICT_CODE}.
+     */
+    public static final int SPECIAL_OBJECT_STRICT_CODE_END = 10;
     /**
      * {@code SPECIAL_OBJECT}: the running function itself.
      */

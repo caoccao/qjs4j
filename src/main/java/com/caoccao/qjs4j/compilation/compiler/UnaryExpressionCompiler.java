@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
@@ -114,23 +113,7 @@ final class UnaryExpressionCompiler {
 
         if (unaryExpr.getOperator() == UnaryExpression.UnaryOperator.TYPEOF
                 && unaryExpr.getOperand() instanceof Identifier id) {
-            String name = id.getName();
-            if ("import.meta".equals(name) || "new.target".equals(name)) {
-                compilerContext.compileExpression(unaryExpr.getOperand());
-                emitter.emitOpcode(Opcode.TYPEOF);
-                return;
-            }
-            if (JSKeyword.THIS.equals(name)) {
-                emitter.emitOpcode(Opcode.PUSH_THIS);
-            } else {
-                Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
-                if (localIndex != null) {
-                    IdentifierCompiler.emitLocalRead(compilerContext, name, localIndex);
-                } else {
-                    IdentifierCompiler.emitCapturedOrGlobalIdentifierLookup(compilerContext, name,
-                            Opcode.GET_VAR_UNDEF);
-                }
-            }
+            IdentifierCompiler.compile(compilerContext, id, WithBindingCompiler.TYPEOF);
             emitter.emitOpcode(Opcode.TYPEOF);
             return;
         }
@@ -191,7 +174,7 @@ final class UnaryExpressionCompiler {
         UnaryExpression.UnaryOperator operator = unaryExpr.getOperator();
         if (operator != UnaryExpression.UnaryOperator.INC && operator != UnaryExpression.UnaryOperator.DEC
                 || !(unaryExpr.getOperand() instanceof Identifier id)
-                || compilerContext.withObjectManager.hasVisibleWithObject()) {
+                || WithBindingCompiler.hasNearerObject(compilerContext, id.getName())) {
             return false;
         }
         var slot = compilerContext.captureResolver.resolveSlot(id.getName());
@@ -220,7 +203,7 @@ final class UnaryExpressionCompiler {
     private static void updateIdentifier(CompilerContext compilerContext, Identifier id, Opcode update,
             boolean isPrefix) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        if (!compilerContext.withObjectManager.hasVisibleWithObject()) {
+        if (!WithBindingCompiler.hasNearerObject(compilerContext, id.getName())) {
             var slot = compilerContext.captureResolver.resolveSlot(id.getName());
             if (slot != null) {
                 compilerContext.compileExpression(id);

@@ -383,13 +383,6 @@ public final class JSProxy extends JSObject {
     }
 
     /**
-     * Private field operations must bypass proxy traps and operate on the proxy object itself.
-     */
-    public JSPropertyDescriptor getOwnPrivatePropertyDescriptorDirect(JSPropertyKey key) {
-        return super.getOwnPropertyDescriptorRaw(key);
-    }
-
-    /**
      * Override getOwnPropertyDescriptor to intercept Object.getOwnPropertyDescriptor(). ES2020 9.5.5 [[GetOwnProperty]]
      */
     @Override
@@ -592,13 +585,6 @@ public final class JSProxy extends JSObject {
         return targetObj.has(key);
     }
 
-    /**
-     * Private field operations must bypass proxy traps and operate on the proxy object itself.
-     */
-    public boolean hasOwnPrivatePropertyDirect(JSPropertyKey key) {
-        return super.getOwnPropertyDescriptorRaw(key) != null;
-    }
-
     @Override
     public boolean hasOwnProperty(JSPropertyKey key) {
         return getOwnPropertyDescriptor(key) != null;
@@ -632,15 +618,6 @@ public final class JSProxy extends JSObject {
      */
     public boolean isRevoked() {
         return revoked;
-    }
-
-    /**
-     * Override ownPropertyKeys to use getOwnPropertyKeys.
-     */
-    @Override
-    public JSPropertyKey[] ownPropertyKeys() {
-        List<JSPropertyKey> keys = getOwnPropertyKeys();
-        return keys.toArray(new JSPropertyKey[0]);
     }
 
     /**
@@ -772,13 +749,6 @@ public final class JSProxy extends JSObject {
     @Override
     public void set(String propertyName, JSValue value) {
         set(JSPropertyKey.fromString(propertyName), value);
-    }
-
-    /**
-     * Private field operations must bypass proxy traps and operate on the proxy object itself.
-     */
-    public void setPrivatePropertyDirect(JSPropertyKey key, JSValue value) {
-        super.setPrivatePropertyDirect(key, value);
     }
 
     /**

@@ -49,9 +49,7 @@ final class ClassPropertyOpcodes {
             return result;
         }
         JSPropertyKey key = JSPropertyKey.fromSymbol(symbol);
-        JSPropertyDescriptor descriptor = object instanceof JSProxy proxy
-                ? proxy.getOwnPrivatePropertyDescriptorDirect(key)
-                : object.getOwnPropertyDescriptor(key);
+        JSPropertyDescriptor descriptor = object.getOwnPrivatePropertyDescriptorDirect(key);
         if (descriptor != null) {
             if (descriptor.isAccessorDescriptor()) {
                 JSFunction accessor = write ? descriptor.getSetter() : descriptor.getGetter();
@@ -80,8 +78,7 @@ final class ClassPropertyOpcodes {
             vm.pendingException = vm.context.throwTypeError(notExtensible(key));
             return;
         }
-        JSProxy proxy = object instanceof JSProxy p ? p : null;
-        if (proxy != null ? proxy.hasOwnPrivatePropertyDirect(key) : object.hasOwnProperty(key)) {
+        if (object.hasOwnPrivatePropertyDirect(key)) {
             vm.pendingException = vm.context
                     .throwTypeError("Cannot initialize the same private elements twice on an object");
             return;
@@ -153,6 +150,7 @@ final class ClassPropertyOpcodes {
         frame.finishWithResult(op, sp, result);
     }
 
+    /** Stack: object privateSymbol -> boolean. Only the object itself counts: no prototype and no proxy trap. */
     static void handlePrivateIn(Opcode op, StackFrame frame) {
         CallStack operandStack = frame.beginStackOpcode();
         JSValue privateField = operandStack.pop();
@@ -166,7 +164,7 @@ final class ClassPropertyOpcodes {
         }
         boolean result = false;
         if (privateField instanceof JSSymbol symbol) {
-            result = jsObj.has(JSPropertyKey.fromSymbol(symbol));
+            result = jsObj.hasOwnPrivatePropertyDirect(JSPropertyKey.fromSymbol(symbol));
         }
         operandStack.push(JSBoolean.valueOf(result));
         frame.finishStackOpcode(op);

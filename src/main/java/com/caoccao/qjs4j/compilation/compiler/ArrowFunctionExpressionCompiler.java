@@ -34,7 +34,26 @@ final class ArrowFunctionExpressionCompiler {
     }
 
     static void compile(CompilerContext compilerContext, ArrowFunctionExpression arrowExpr) {
-        CompilerContext functionContext = enterFunction(compilerContext, arrowExpr.getLocation(), arrowExpr.isAsync());
+        // Create a new compiler for the function body
+        // Arrow functions inherit strict mode from parent (QuickJS behavior)
+        CompilerContext functionContext = compilerContext.newFunctionContext(arrowExpr.getLocation());
+
+        // Enter function scope and add parameters as locals
+        functionContext.enterFunctionScope(arrowExpr.isAsync(), false);
+        functionContext.isInArrowFunction = true; // Arrow functions don't have their own arguments
+        // Arrow functions inherit class field eval context (new.target resolves to undefined,
+        // eval('arguments') should throw SyntaxError)
+        functionContext.classFieldEvalContext = compilerContext.classFieldEvalContext
+                || compilerContext.inClassFieldInitializer;
+        // Arrow functions inherit arguments from enclosing non-arrow function.
+        // If the parent is a regular function (not arrow, not global program), it has arguments binding.
+        // If the parent is also an arrow, inherit whatever it has.
+        // The global program is not a function and doesn't provide 'arguments'.
+        if (compilerContext.isInArrowFunction) {
+            functionContext.hasEnclosingArgumentsBinding = compilerContext.hasEnclosingArgumentsBinding;
+        } else {
+            functionContext.hasEnclosingArgumentsBinding = !compilerContext.isGlobalProgram;
+        }
 
         // Check for "use strict" directive if body is a block statement
         if (arrowExpr.getBody() instanceof BlockStatement block && block.hasUseStrictDirective()) {
@@ -98,32 +117,5 @@ final class ArrowFunctionExpressionCompiler {
         function.setHasParameterExpressions(hasNonSimpleParameters);
         function.setHasArgumentsParameterBinding(hasArgumentsParameterBinding);
         FunctionCompiler.publish(compilerContext, functionContext, function, enclosingParameterScopeFunctionNames);
-    }
-
-    /**
-     * Create the context that the code of an arrow function is compiled in and enter its function scope. The code is
-     * strict when the code around it is.
-     *
-     * @param location
-     *            the source range of the arrow function, or null when it is unknown
-     */
-    static CompilerContext enterFunction(CompilerContext compilerContext, SourceLocation location, boolean async) {
-        CompilerContext functionContext = compilerContext.newFunctionContext(location);
-        functionContext.enterFunctionScope(async, false);
-        functionContext.isInArrowFunction = true; // Arrow functions don't have their own arguments
-        // Arrow functions inherit class field eval context (new.target resolves to undefined,
-        // eval('arguments') should throw SyntaxError)
-        functionContext.classFieldEvalContext = compilerContext.classFieldEvalContext
-                || compilerContext.inClassFieldInitializer;
-        // Arrow functions inherit arguments from enclosing non-arrow function.
-        // If the parent is a regular function (not arrow, not global program), it has arguments binding.
-        // If the parent is also an arrow, inherit whatever it has.
-        // The global program is not a function and doesn't provide 'arguments'.
-        if (compilerContext.isInArrowFunction) {
-            functionContext.hasEnclosingArgumentsBinding = compilerContext.hasEnclosingArgumentsBinding;
-        } else {
-            functionContext.hasEnclosingArgumentsBinding = !compilerContext.isGlobalProgram;
-        }
-        return functionContext;
     }
 }

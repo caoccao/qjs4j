@@ -125,14 +125,6 @@ final class JSIteratorResultObject extends JSObject {
         doneValue = JSUndefined.INSTANCE;
     }
 
-    @Override
-    public JSPropertyKey[] ownPropertyKeys() {
-        if (pristine) {
-            return ITERATOR_RESULT_KEYS.clone();
-        }
-        return super.ownPropertyKeys();
-    }
-
     private JSValue pristineValue(JSPropertyKey key) {
         if (pristine) {
             if (JSPropertyKey.VALUE.equals(key)) {

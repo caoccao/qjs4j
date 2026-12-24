@@ -59,7 +59,6 @@ public final class EvalRunner {
     private final JSContext context;
     private int evaluationDepth;
     private final GlobalLexicalScope globalLexicalScope;
-    private boolean pendingClassFieldEval;
     private int pendingDirectEvalCalls;
     private final ModuleSourceTransformer transformer;
 
@@ -67,14 +66,7 @@ public final class EvalRunner {
         this.globalLexicalScope = globalLexicalScope;
         this.context = context;
         this.transformer = transformer;
-        this.pendingClassFieldEval = false;
         this.pendingDirectEvalCalls = 0;
-    }
-
-    public boolean consumeScheduledClassFieldEvalCall() {
-        boolean result = pendingClassFieldEval;
-        pendingClassFieldEval = false;
-        return result;
     }
 
     public boolean consumeScheduledDirectEvalCall() {
@@ -241,14 +233,8 @@ public final class EvalRunner {
      *            whether the eval is a direct one, called by the running frame
      */
     EvalCode prepare(String code, String filename, boolean direct) {
-        // An indirect eval in a class field initializer is global code like any other.
-        boolean classFieldInitializer = consumeScheduledClassFieldEvalCall() && direct;
         return new EvalCode(context, code, filename, false,
-                direct ? EvalCode.Kind.DIRECT_EVAL : EvalCode.Kind.INDIRECT_EVAL, classFieldInitializer, false);
-    }
-
-    public void scheduleClassFieldEvalCall() {
-        pendingClassFieldEval = true;
+                direct ? EvalCode.Kind.DIRECT_EVAL : EvalCode.Kind.INDIRECT_EVAL, false);
     }
 
     public void scheduleDirectEvalCall() {
@@ -810,8 +796,7 @@ public final class EvalRunner {
             prepareModuleSource();
             trackDynamicImportModule();
             if (evalCode == null) {
-                evalCode = new EvalCode(context, code, filename, isModule, kind, consumeScheduledClassFieldEvalCall(),
-                        inheritedStrictModeForDirectEval);
+                evalCode = new EvalCode(context, code, filename, isModule, kind, inheritedStrictModeForDirectEval);
             }
             // Only syntactic direct eval should inherit caller frame semantics.
             directEvalCallerFrame = evalCode.getCallerFrame();

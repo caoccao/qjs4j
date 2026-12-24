@@ -123,14 +123,24 @@ public final class OpcodeHandler {
      * list visit the n - 1 created before it. The search stops at the frame's stack base: below it are the callers'
      * operand stacks, and walking them would make creating a closure cost time in proportion to the call depth and
      * could pick up a remap from an unrelated class definition further up the stack.
+     * <p>
+     * The constructor of the class being defined is next to its prototype on the stack, which tells it from another
+     * class that a computed key works with. When the static initializers are created, it is there on its own.
+     *
+     * @param staticInitializer
+     *            whether the remap is for a static initializer of the class
      */
-    private static IdentityHashMap<JSSymbol, JSSymbol> getActivePrivateSymbolRemap(StackFrame frame, int sp) {
+    private static IdentityHashMap<JSSymbol, JSSymbol> getActivePrivateSymbolRemap(StackFrame frame, int sp,
+            boolean staticInitializer) {
         if (frame.isDefiningPrivateNameClass()) {
             JSStackValue[] stack = frame.stack();
             for (int i = sp - 1; i >= frame.frameStackBase; i--) {
                 if (stack[i] instanceof JSBytecodeFunction stackFunction) {
                     IdentityHashMap<JSSymbol, JSSymbol> stackRemap = stackFunction.getClassPrivateSymbolRemap();
-                    if (stackRemap != null && !stackRemap.isEmpty()) {
+                    JSObject prototype = stackFunction.getHomeObject();
+                    if (stackRemap != null && !stackRemap.isEmpty()
+                            && (staticInitializer || i + 1 < sp && stack[i + 1] == prototype
+                                    || i > frame.frameStackBase && stack[i - 1] == prototype)) {
                         return stackRemap;
                     }
                 }
@@ -924,7 +934,7 @@ public final class OpcodeHandler {
     private static void pushConstant(StackFrame frame, int constIndex, int nextPc) {
         JSValue constantValue = frame.bytecode.getConstants()[constIndex];
         if (constantValue instanceof JSSymbol symbol) {
-            IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = getActivePrivateSymbolRemap(frame, frame.sp);
+            IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = getActivePrivateSymbolRemap(frame, frame.sp, false);
             if (symbolRemap != null) {
                 JSSymbol remappedSymbol = symbolRemap.get(symbol);
                 if (remappedSymbol != null) {
@@ -974,7 +984,8 @@ public final class OpcodeHandler {
 
     private static IdentityHashMap<JSSymbol, JSSymbol> resolvePrivateSymbolRemap(StackFrame frame,
             JSBytecodeFunction templateFunction, int pc, Opcode op, int sp) {
-        IdentityHashMap<JSSymbol, JSSymbol> activeRemap = getActivePrivateSymbolRemap(frame, sp);
+        IdentityHashMap<JSSymbol, JSSymbol> activeRemap = getActivePrivateSymbolRemap(frame, sp,
+                templateFunction.getTemplate().isStaticInitializer());
         Set<JSSymbol> classPrivateSymbols = templateFunction.getClassPrivateSymbols();
         if (classPrivateSymbols != null && !classPrivateSymbols.isEmpty() && startsClassDefinition(frame, pc, op)) {
             frame.markDefiningPrivateNameClass();

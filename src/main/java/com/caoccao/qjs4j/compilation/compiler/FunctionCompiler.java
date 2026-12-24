@@ -27,19 +27,7 @@ import java.util.*;
 
 /** Compiles the shared function environment, parameter initialization, body and closure. */
 final class FunctionCompiler {
-    private static final FunctionParams NO_PARAMETERS = new FunctionParams(List.of(), null, null);
-
     private FunctionCompiler() {
-    }
-
-    /**
-     * Returns true when a strict-mode wrapper function can safely be used around a class body expression. Wrapper
-     * functions introduce a new function boundary, which breaks yield/await semantics, so they must only be used when
-     * the enclosing context is a plain (non-generator, non-async) sloppy-mode function.
-     */
-    private static boolean canUseStrictWrapper(CompilerContext compilerContext) {
-        return !compilerContext.strictMode && !compilerContext.isInGeneratorFunction
-                && !compilerContext.isInAsyncFunction;
     }
 
     static <T extends ASTNode & OrdinaryFunctionNode> JSBytecodeFunction compile(CompilerContext compilerContext,
@@ -200,47 +188,6 @@ final class FunctionCompiler {
         return functionSource;
     }
 
-    /**
-     * Compile a class body expression ensuring it executes in strict mode. If the enclosing function is sloppy and not
-     * a generator/async, wraps the expression in a strict arrow function called inline. Otherwise, compiles inline with
-     * compile-time strict mode set.
-     */
-    static void emitStrictClassBodyExpression(CompilerContext compilerContext, Expression expression) {
-        if (canUseStrictWrapper(compilerContext)) {
-            emitStrictExpressionCall(compilerContext, expression);
-        } else {
-            compilerContext.pushState();
-            compilerContext.strictMode = true;
-            try {
-                compilerContext.compileExpression(expression);
-            } finally {
-                compilerContext.popState();
-            }
-        }
-    }
-
-    /**
-     * Run an expression as the body of an arrow function that is called right away. The arrow function is strict and
-     * has the {@code this}, {@code super}, {@code arguments} and {@code new.target} of the code around the class.
-     */
-    private static void emitStrictExpressionCall(CompilerContext compilerContext, Expression expression) {
-        // An expression's location has no end, so it cannot tell whether there is a direct eval in the expression.
-        CompilerContext arrowContext = ArrowFunctionExpressionCompiler.enterFunction(compilerContext, null, false);
-        arrowContext.strictMode = true;
-        Set<String> enclosingParameterScopeFunctionNames = inheritFunctionCaptures(compilerContext, arrowContext,
-                NO_PARAMETERS);
-
-        arrowContext.compileExpression(expression);
-        arrowContext.emitter.emitOpcode(Opcode.RETURN);
-
-        JSBytecodeFunction arrowFunction = new JSBytecodeFunction(
-                compilerContext.requireRealm("A function", expression), arrowContext.finishFunctionScope(), "", 0,
-                JSValue.NO_ARGS, null, false, false, false, true, true, null);
-        publish(compilerContext, arrowContext, arrowFunction, enclosingParameterScopeFunctionNames);
-        compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
-        compilerContext.emitter.emitIntOperand(Opcode.CALL, 0);
-    }
-
     static void inheritClassInnerNameCapture(CompilerContext compilerContext, CompilerContext targetContext) {
         String classInnerName = compilerContext.classInnerNameToCapture;
         if (classInnerName != null) {
@@ -329,7 +276,7 @@ final class FunctionCompiler {
     static void inheritVisibleWithObjectBindings(CompilerContext compilerContext, CompilerContext functionContext) {
         functionContext.withObjectManager.addInheritedBindingNames(compilerContext.withObjectManager
                 .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager));
-        functionContext.captureResolver.withLevel = functionContext.withObjectManager.getInheritedBindingNames().size();
+        functionContext.scopeManager.withLevel = functionContext.withObjectManager.getInheritedBindingNames().size();
     }
 
     static void publish(CompilerContext parent, CompilerContext child, JSBytecodeFunction function,

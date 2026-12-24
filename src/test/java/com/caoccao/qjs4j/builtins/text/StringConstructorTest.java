@@ -51,6 +51,33 @@ public class StringConstructorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testOwnKeysOfStringObjects() {
+        assertStringWithJavet(
+                """
+                        const string = Object.assign(new String('ab'), { z: 1, 5: 2, 1.5: 3, [Symbol('s')]: 4 });
+                        [Reflect.ownKeys(string).map(String), Object.getOwnPropertyNames(string), Object.keys(string),
+                          JSON.stringify({ ...string }), Reflect.ownKeys(new String('')), Reflect.ownKeys(new Proxy(new String('xy'), {})),
+                          Reflect.ownKeys(new (class extends String { field = 1; })('q'))].join('|')""",
+                """
+                        const results = [];
+                        for (const change of [Object.seal, Object.freeze, Object.preventExtensions]) {
+                          const string = change(Object.assign(new String('ab'), { z: 1 }));
+                          const inLoop = [];
+                          for (const key in string) inLoop.push(key);
+                          results.push(Reflect.ownKeys(string), Object.keys(string), Object.values(string), Object.entries(string), inLoop,
+                            Object.isSealed(string), Object.isFrozen(string));
+                        }
+                        results.join('|')""",
+                """
+                        const string = new String('ab');
+                        [Reflect.defineProperty(string, '0', { value: 'a' }), Reflect.defineProperty(string, '0', { value: 'x' }),
+                          Reflect.defineProperty(string, '1', { enumerable: true, writable: false }),
+                          Reflect.defineProperty(string, '1', { enumerable: false }), Reflect.defineProperty(string, '2', { value: 'c' }),
+                          Reflect.ownKeys(string), Object.keys(string), string[0], string[2],
+                          JSON.stringify(Object.getOwnPropertyDescriptors(string))].join('|')""");
+    }
+
+    @Test
     public void testStringConstructorWithDifferentValues() {
         // Test with simple string
         JSValue result1 = context.eval("new String('test');");

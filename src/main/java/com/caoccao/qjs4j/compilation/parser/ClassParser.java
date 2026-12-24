@@ -220,30 +220,18 @@ final class ClassParser extends GrammarProduction {
     }
 
     private Expression parseClassFieldInitializer() {
-        Expression value = null;
-        if (tokens.consumeIf(TokenType.ASSIGN)) {
-            boolean savedInClassFieldInitializer = parserContext.inClassFieldInitializer;
-            boolean savedSuperPropertyAllowed = parserContext.superPropertyAllowed;
-            parserContext.inClassFieldInitializer = true;
-            parserContext.superPropertyAllowed = true;
-            // A field initializer is parsed [~Yield, ~Await] whatever function contains the class: `yield` in it is a
-            // strict mode reserved word, not a yield expression of an enclosing generator.
-            int savedGeneratorFunctionNesting = parserContext.generatorFunctionNesting;
-            int savedAsyncFunctionNesting = parserContext.asyncFunctionNesting;
-            parserContext.generatorFunctionNesting = 0;
-            parserContext.asyncFunctionNesting = 0;
-            parserContext.enterLexicalFunction(false);
-            try {
-                value = parserContext.expressions.parseAssignmentExpression();
-            } finally {
-                parserContext.exitLexicalFunction(false);
-                parserContext.asyncFunctionNesting = savedAsyncFunctionNesting;
-                parserContext.generatorFunctionNesting = savedGeneratorFunctionNesting;
-                parserContext.superPropertyAllowed = savedSuperPropertyAllowed;
-                parserContext.inClassFieldInitializer = savedInClassFieldInitializer;
-            }
+        if (!tokens.consumeIf(TokenType.ASSIGN)) {
+            return null;
         }
-        return value;
+        boolean savedSuperPropertyAllowed = parserContext.superPropertyAllowed;
+        parserContext.superPropertyAllowed = true;
+        parserContext.enterClassInitializer(false);
+        try {
+            return parserContext.expressions.parseAssignmentExpression();
+        } finally {
+            parserContext.exitFunctionContext();
+            parserContext.superPropertyAllowed = savedSuperPropertyAllowed;
+        }
     }
 
     private FunctionExpression parseClassMethod(String kind, SourceLocation methodStartLocation, boolean isAsync,
@@ -332,24 +320,17 @@ final class ClassParser extends GrammarProduction {
      * Parse a static initialization block: static { statements }
      */
     private StaticBlock parseStaticBlock() {
-        boolean savedInClassStaticInit = parserContext.inClassStaticInit;
         boolean savedSuperPropertyAllowed = parserContext.superPropertyAllowed;
-        int savedAsyncFunctionNesting = parserContext.asyncFunctionNesting;
-        int savedGeneratorFunctionNesting = parserContext.generatorFunctionNesting;
-        parserContext.inClassStaticInit = true;
         parserContext.superPropertyAllowed = true;
-        parserContext.asyncFunctionNesting = 0;
-        parserContext.generatorFunctionNesting = 0;
+        parserContext.enterClassInitializer(true);
         Deque<Set<String>> enclosingLabels = parserContext.enterFunctionLabelScope();
         try {
             BlockStatement blockStatement = parserContext.statements.parseBlockStatement(true);
             return new StaticBlock(blockStatement.getBody(), blockStatement.getHoistedDeclarations());
         } finally {
             parserContext.exitFunctionLabelScope(enclosingLabels);
-            parserContext.generatorFunctionNesting = savedGeneratorFunctionNesting;
-            parserContext.asyncFunctionNesting = savedAsyncFunctionNesting;
+            parserContext.exitFunctionContext();
             parserContext.superPropertyAllowed = savedSuperPropertyAllowed;
-            parserContext.inClassStaticInit = savedInClassStaticInit;
         }
     }
 

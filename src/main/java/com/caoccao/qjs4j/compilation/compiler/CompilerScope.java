@@ -60,10 +60,14 @@ final class CompilerScope {
      */
     private boolean varScope;
 
-    CompilerScope(int baseIndex, int scopeDepth, int unwindOrdinal) {
+    /** The number of with objects around the scope, those of the enclosing functions included. */
+    final int withLevel;
+
+    CompilerScope(int baseIndex, int scopeDepth, int unwindOrdinal, int withLevel) {
         this.nextLocalIndex = baseIndex;
         this.scopeDepth = scopeDepth;
         this.unwindOrdinal = unwindOrdinal;
+        this.withLevel = withLevel;
         this.usingStackAsync = false;
         this.usingStackLocalIndex = null;
     }

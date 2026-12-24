@@ -58,6 +58,11 @@ final class CompilerContext {
      * no {@code finally}, innermost first; each keeps its catch handler on the stack while it runs.
      */
     final Deque<Integer> catchHandlerOrdinals;
+    /**
+     * Whether the code is a static block or a static field's initializer, eval code in a class initializer or an arrow
+     * function in one: {@code new.target} is undefined and an eval cannot name {@code arguments}. See also
+     * {@link #inClassFieldInitializer}.
+     */
     boolean classFieldEvalContext;
     String classInnerNameToCapture;
     JSContext context;
@@ -73,7 +78,7 @@ final class CompilerContext {
      */
     final Deque<Integer> finallySubroutineOrdinals;
     boolean hasEnclosingArgumentsBinding;
-    boolean inClassBody;
+    /** Whether an instance field's initializer is being compiled, which is part of the constructor's code. */
     boolean inClassFieldInitializer;
     String inferredClassName;
     boolean inGlobalScope;
@@ -168,7 +173,7 @@ final class CompilerContext {
         this.activeFinallyHandlers = new ArrayDeque<>();
         this.annexBFunctionNames = new HashSet<>();
         this.annexBFunctionScopeLocals = new HashMap<>();
-        this.captureResolver = new CaptureResolver(parentCaptureResolver, scopeManager::findBindingInScopes);
+        this.captureResolver = new CaptureResolver(parentCaptureResolver, scopeManager);
         this.catchHandlerOrdinals = new ArrayDeque<>();
         this.context = context;
         this.emitter = new BytecodeEmitter();
@@ -228,6 +233,18 @@ final class CompilerContext {
             emitter.emitClosureScope(scopeManager, function);
         }
         emitter.emitOpcodeConstant(Opcode.FCLOSURE, function);
+    }
+
+    /**
+     * Have the code that follows run in strict mode although its function is sloppy, or end that. The function's code
+     * is strict only where this says so, and an exception that a handler of the function takes ends it too.
+     * <p>
+     * Stack: unchanged
+     */
+    void emitStrictCode(boolean begin) {
+        emitter.emitIntOperand(Opcode.SPECIAL_OBJECT,
+                begin ? BytecodeOperands.SPECIAL_OBJECT_STRICT_CODE : BytecodeOperands.SPECIAL_OBJECT_STRICT_CODE_END);
+        emitter.emitOpcode(Opcode.DROP);
     }
 
     /**
@@ -334,7 +351,6 @@ final class CompilerContext {
         CompilerStateFrame frame = stateStack.pop();
         strictMode = frame.strictMode();
         inGlobalScope = frame.inGlobalScope();
-        inClassBody = frame.inClassBody();
         inClassFieldInitializer = frame.inClassFieldInitializer();
         emitTailCalls = frame.emitTailCalls();
         varInGlobalProgram = frame.varInGlobalProgram();
@@ -361,8 +377,8 @@ final class CompilerContext {
     }
 
     void pushState() {
-        stateStack.push(new CompilerStateFrame(strictMode, inGlobalScope, inClassBody, inClassFieldInitializer,
-                emitTailCalls, varInGlobalProgram, privateSymbols, inferredClassName));
+        stateStack.push(new CompilerStateFrame(strictMode, inGlobalScope, inClassFieldInitializer, emitTailCalls,
+                varInGlobalProgram, privateSymbols, inferredClassName));
     }
 
     /**

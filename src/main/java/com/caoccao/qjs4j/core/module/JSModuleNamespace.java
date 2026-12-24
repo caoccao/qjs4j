@@ -35,11 +35,6 @@ public abstract sealed class JSModuleNamespace extends JSObject
     }
 
     @Override
-    public final JSPropertyKey[] ownPropertyKeys() {
-        return getOwnPropertyKeys().toArray(new JSPropertyKey[0]);
-    }
-
-    @Override
     public final void set(JSPropertyKey key, JSValue value) {
         setWithReceiverAndException(key, value, this);
     }

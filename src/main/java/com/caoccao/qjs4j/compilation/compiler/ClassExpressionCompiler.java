@@ -77,23 +77,28 @@ final class ClassExpressionCompiler {
             compilerContext.tdzLocals.add(className);
         }
 
+        // Every part of a class is strict mode code, and its heritage and computed keys are part of this function.
+        boolean beginsStrictCode = !compilerContext.strictMode && evaluatesExpressions(classExpr);
         compilerContext.pushState();
         try {
-            compilerContext.inClassBody = true;
+            if (beginsStrictCode) {
+                compilerContext.emitStrictCode(true);
+            }
+            compilerContext.strictMode = true;
 
             if (classExpr.getSuperClass() != null) {
-                FunctionCompiler.emitStrictClassBodyExpression(compilerContext, classExpr.getSuperClass());
+                compilerContext.compileExpression(classExpr.getSuperClass());
             } else {
                 compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
             }
 
-            List<MethodDefinition> methods = new ArrayList<>();
+            // The public methods, and the fields whose keys are computed, in the order that their keys are evaluated.
+            List<ClassMember<?>> keyedMembers = new ArrayList<>();
             List<MethodDefinition> privateInstanceMethods = new ArrayList<>();
             List<MethodDefinition> privateStaticMethods = new ArrayList<>();
             List<PropertyDefinition> instanceFields = new ArrayList<>();
             List<ClassElement> staticInitializers = new ArrayList<>();
-            List<PropertyDefinition> computedFieldsInDefinitionOrder = new ArrayList<>();
-            IdentityHashMap<PropertyDefinition, JSSymbol> computedFieldSymbols = new IdentityHashMap<>();
+            IdentityHashMap<PropertyDefinition, String> computedKeyBindings = new IdentityHashMap<>();
             IdentityHashMap<PropertyDefinition, String> autoAccessorBackingNames = new IdentityHashMap<>();
             MethodDefinition constructor = null;
             LinkedHashMap<String, String> privateNameKinds = new LinkedHashMap<>();
@@ -113,7 +118,7 @@ final class ClassExpressionCompiler {
                                     method.getKind(), privateId);
                         }
                     } else {
-                        methods.add(method);
+                        keyedMembers.add(method);
                     }
                 } else if (element instanceof PropertyDefinition field) {
                     if (field.isStatic()) {
@@ -132,14 +137,15 @@ final class ClassExpressionCompiler {
                                 autoAccessorBackingNames.size() + 1, privateNameKinds.keySet());
                         autoAccessorBackingNames.put(field, backingName);
                         ClassElementCompiler.registerPrivateName(privateNameKinds, backingName, "field", field);
-                        methods.add(field.toAutoAccessorMethod(JSKeyword.GET, backingName));
-                        methods.add(field.toAutoAccessorMethod(JSKeyword.SET, backingName));
+                        keyedMembers.add(field.toAutoAccessorMethod(JSKeyword.GET, backingName));
+                        keyedMembers.add(field.toAutoAccessorMethod(JSKeyword.SET, backingName));
                     }
 
                     if (field.isComputed() && !field.isPrivate()) {
-                        computedFieldsInDefinitionOrder.add(field);
-                        computedFieldSymbols.put(field,
-                                new JSSymbol("__computed_field_" + computedFieldsInDefinitionOrder.size()));
+                        keyedMembers.add(field);
+                        String binding = "#computed_key_" + field.getKey().getLocation().offset();
+                        compilerContext.scopeManager.currentScope().declareConstLocal(binding);
+                        computedKeyBindings.put(field, binding);
                     }
                 } else if (element instanceof StaticBlock block) {
                     staticInitializers.add(block);
@@ -159,7 +165,7 @@ final class ClassExpressionCompiler {
                     autoAccessorBackingSymbols.put(entry.getKey(), backingSymbol);
                 }
             }
-            ClassElementCompiler elements = new ClassElementCompiler(privateSymbols, computedFieldSymbols,
+            ClassElementCompiler elements = new ClassElementCompiler(privateSymbols, computedKeyBindings,
                     autoAccessorBackingSymbols);
             List<ClassElementCompiler.PrivateMethodEntry> privateInstanceMethodFunctions = elements
                     .compilePrivateMethodFunctions(compilerContext, privateInstanceMethods);
@@ -169,7 +175,8 @@ final class ClassExpressionCompiler {
             JSBytecodeFunction constructorFunc;
             if (constructor != null) {
                 constructorFunc = elements.compileMethodAsFunction(compilerContext, constructor, className,
-                        classExpr.getSuperClass() != null, instanceFields, privateInstanceMethodFunctions, true);
+                        classExpr.getSuperClass() != null, instanceFields, privateInstanceMethodFunctions, true,
+                        classExpr.getLocation());
             } else {
                 constructorFunc = elements.createDefaultConstructor(compilerContext, className,
                         classExpr.getSuperClass() != null, instanceFields, privateInstanceMethodFunctions,
@@ -185,10 +192,17 @@ final class ClassExpressionCompiler {
             compilerContext.emitClosure(constructorFunc);
             compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_CLASS, className);
 
+            // Stack: prototype constructor -> constructor prototype.
+            compilerContext.emitter.emitOpcode(Opcode.SWAP);
+            compilerContext.privateSymbols = privateSymbols;
+
             // The constructor now carries this evaluation's private-brand remapping. Close methods
             // while it is on the stack, so they share both that brand and the lexical environment.
+            // Their home object is the prototype, whatever object the constructor adds them to.
             for (ClassElementCompiler.PrivateMethodEntry entry : privateInstanceMethodFunctions) {
                 compilerContext.emitClosure(entry.function());
+                compilerContext.emitter.emitOpcode(Opcode.SET_HOME_OBJECT);
+                compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, entry.functionName());
                 compilerContext.emitter
                         .emitPutLocal(compilerContext.scopeManager.currentScope().getLocal(entry.bindingName()));
             }
@@ -201,15 +215,17 @@ final class ClassExpressionCompiler {
                         compilerContext.scopeManager.currentScope().getLocal(entry.bindingName()));
             }
 
-            compilerContext.emitter.emitOpcode(Opcode.SWAP);
-
-            for (MethodDefinition method : methods) {
+            for (ClassMember<?> member : keyedMembers) {
+                if (member instanceof PropertyDefinition field) {
+                    elements.compileComputedKey(compilerContext, field);
+                    continue;
+                }
+                MethodDefinition method = (MethodDefinition) member;
                 if (method.isStatic()) {
                     compilerContext.emitter.emitOpcode(Opcode.SWAP);
                 }
                 String methodName = method.getSimpleName();
-                JSBytecodeFunction methodFunc = elements.compileMethodAsFunction(compilerContext, method, methodName,
-                        false, List.of(), List.of(), false);
+                JSBytecodeFunction methodFunc = elements.compileMethod(compilerContext, method, methodName);
                 elements.emitClassMethodDefinition(compilerContext, method, methodFunc, methodName);
                 if (method.isStatic()) {
                     compilerContext.emitter.emitOpcode(Opcode.SWAP);
@@ -218,8 +234,10 @@ final class ClassExpressionCompiler {
 
             elements.installPrivateStaticMethods(compilerContext, privateStaticMethodFunctions);
 
-            for (PropertyDefinition field : computedFieldsInDefinitionOrder) {
-                elements.compileComputedFieldNameCache(compilerContext, field);
+            // The constructor keeps its keys as it keeps its private methods.
+            for (String binding : computedKeyBindings.values()) {
+                compilerContext.emitter.emitIntOperand(Opcode.CLOSE_LOC,
+                        compilerContext.scopeManager.currentScope().getLocal(binding));
             }
 
             compilerContext.emitter.emitOpcode(Opcode.SWAP);
@@ -234,9 +252,10 @@ final class ClassExpressionCompiler {
                 JSBytecodeFunction staticInitializerFunc;
                 if (staticInitializer instanceof PropertyDefinition staticField) {
                     staticInitializerFunc = elements.compileStaticFieldInitializer(compilerContext, staticField,
-                            className);
+                            className, classExpr.getLocation());
                 } else if (staticInitializer instanceof StaticBlock staticBlock) {
-                    staticInitializerFunc = elements.compileStaticBlock(compilerContext, staticBlock, className);
+                    staticInitializerFunc = elements.compileStaticBlock(compilerContext, staticBlock, className,
+                            classExpr.getLocation());
                 } else {
                     continue;
                 }
@@ -248,6 +267,9 @@ final class ClassExpressionCompiler {
                 compilerContext.emitter.emitOpcode(Opcode.DROP);
             }
 
+            if (beginsStrictCode) {
+                compilerContext.emitStrictCode(false);
+            }
         } finally {
             if (hasClassNameScope) {
                 compilerContext.scopeManager.exitScope();
@@ -258,5 +280,11 @@ final class ClassExpressionCompiler {
 
             compilerContext.popState();
         }
+    }
+
+    /** Whether the definition of a class evaluates its heritage or a computed key in the code around it. */
+    private static boolean evaluatesExpressions(ClassExpression classExpr) {
+        return classExpr.getSuperClass() != null || classExpr.getBody().stream().anyMatch(
+                element -> element instanceof ClassMember<?> member && member.isComputed() && !member.isPrivate());
     }
 }

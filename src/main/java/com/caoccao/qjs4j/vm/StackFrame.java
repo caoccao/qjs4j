@@ -118,6 +118,8 @@ public final class StackFrame {
     /** The operand stack depth while a handler runs; the interpreter loop keeps it in a local in between. */
     public int sp;
     private final int stackBase;
+    /** Whether the frame runs strict code of a sloppy function; see {@link #setStrictCode(boolean)}. */
+    private boolean strictCode;
     /**
      * The value of {@code this}, or null where only {@link #getDerivedThisRef()} can tell: before {@code super()} has
      * returned in a derived constructor, and in the arrow functions and eval code that started inside one before that.
@@ -673,6 +675,14 @@ public final class StackFrame {
         return enteredThroughNative;
     }
 
+    /**
+     * Whether the frame has begun strict code of a sloppy function and not ended it. It stays so while a generator or
+     * an async function is suspended there.
+     */
+    boolean isStrictCode() {
+        return strictCode;
+    }
+
     public void markDefiningPrivateNameClass() {
         definingPrivateNameClass = true;
     }
@@ -844,6 +854,16 @@ public final class StackFrame {
 
     public void setProgramCounter(int pc) {
         this.pc = pc;
+    }
+
+    /** Begin strict code of a sloppy function, as a class definition is, or end it. */
+    void setStrictCode(boolean strict) {
+        strictCode = strict;
+        if (strict) {
+            virtualMachine.context.enterStrictMode();
+        } else {
+            virtualMachine.context.exitStrictMode();
+        }
     }
 
     /**

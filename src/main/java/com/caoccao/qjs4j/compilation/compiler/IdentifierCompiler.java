@@ -30,6 +30,17 @@ final class IdentifierCompiler {
     }
 
     static void compile(CompilerContext compilerContext, Identifier identifier) {
+        compile(compilerContext, identifier, WithBindingCompiler.READ);
+    }
+
+    /**
+     * Read an identifier.
+     *
+     * @param lookup
+     *            {@link WithBindingCompiler#READ}, or {@link WithBindingCompiler#TYPEOF} for the operand of
+     *            {@code typeof}
+     */
+    static void compile(CompilerContext compilerContext, Identifier identifier, WithBindingCompiler lookup) {
         BytecodeEmitter emitter = compilerContext.emitter;
         String name = identifier.getName();
         // Handle 'this' keyword
@@ -63,11 +74,11 @@ final class IdentifierCompiler {
         }
 
         if (compilerContext.withObjectManager.hasActiveWithObject()) {
-            WithBindingCompiler.READ.emitLookup(compilerContext, name);
+            lookup.emitLookup(compilerContext, name);
             return;
         }
 
-        emitIdentifierLookupWithoutWith(compilerContext, name);
+        emitIdentifierLookupWithoutWith(compilerContext, name, lookup);
     }
 
     /**
@@ -123,7 +134,8 @@ final class IdentifierCompiler {
         }
     }
 
-    static void emitIdentifierLookupWithoutWith(CompilerContext compilerContext, String name) {
+    static void emitIdentifierLookupWithoutWith(CompilerContext compilerContext, String name,
+            WithBindingCompiler lookup) {
 
         // Always check local scopes first, even in global scope (for nested blocks/loops)
         // This must happen BEFORE the 'arguments' special handling so that
@@ -140,11 +152,11 @@ final class IdentifierCompiler {
         // capture of the arguments binding of the function it is in, or by name where none is.
 
         if (!compilerContext.withObjectManager.getInheritedBindingNames().isEmpty()) {
-            WithBindingCompiler.READ.emitInheritedLookup(compilerContext, name);
+            lookup.emitInheritedLookup(compilerContext, name);
             return;
         }
 
-        emitCapturedOrGlobalIdentifierLookup(compilerContext, name, Opcode.GET_VAR);
+        lookup.emitFallback(compilerContext, name);
     }
 
     static void emitLocalRead(CompilerContext compilerContext, String name, int index) {

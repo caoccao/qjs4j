@@ -333,10 +333,6 @@ public final class JSContext implements AutoCloseable {
         return globalLexicalScope.consumeFunctionBindingInitialization(name);
     }
 
-    public boolean consumeScheduledClassFieldEvalCall() {
-        return evalRunner.consumeScheduledClassFieldEvalCall();
-    }
-
     public boolean consumeScheduledDirectEvalCall() {
         return evalRunner.consumeScheduledDirectEvalCall();
     }
@@ -1849,10 +1845,6 @@ public final class JSContext implements AutoCloseable {
 
     public void resumeEvalOverlays(EvalOverlayManager.Suspension suspension) {
         evalOverlayManager.resume(suspension);
-    }
-
-    public void scheduleClassFieldEvalCall() {
-        evalRunner.scheduleClassFieldEvalCall();
     }
 
     public void scheduleDirectEvalCall() {

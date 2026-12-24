@@ -209,12 +209,8 @@ final class ObjectAndArrayParser extends GrammarProduction {
                         && (parserContext.isAwaitExpressionAllowed() || parserContext.inClassStaticInit)) {
                     throw new JSSyntaxErrorException("Unexpected reserved word");
                 }
-                // Shorthand value is an IdentifierReference to the variable.
-                // If referencing 'arguments' or 'eval', the enclosing function needs
-                // the implicit arguments binding, same as parseIdentifierReference().
-                if (JSKeyword.ARGUMENTS.equals(keyId.getName()) || JSKeyword.EVAL.equals(keyId.getName())) {
-                    parserContext.needsArguments = true;
-                }
+                // The shorthand value is an IdentifierReference to the variable.
+                parserContext.recordArgumentsUse(keyId.getName());
                 Expression value;
                 if (tokens.consumeIf(TokenType.ASSIGN)) {
                     Expression defaultValue = parserContext.expressions.parseAssignmentExpression();

@@ -41,7 +41,7 @@ final class ExpressionParser extends GrammarProduction {
     }
 
     private ArrowFunctionExpression parseArrowBody(FunctionParams params, boolean async, SourceLocation location) {
-        parserContext.enterLexicalFunction(async);
+        int enclosingAsyncNesting = parserContext.enterArrowFunction(async);
         boolean enclosingStaticInit = parserContext.inClassStaticInit;
         parserContext.inClassStaticInit = false;
         ASTNode body;
@@ -49,7 +49,7 @@ final class ExpressionParser extends GrammarProduction {
             body = readArrowBody();
         } finally {
             parserContext.inClassStaticInit = enclosingStaticInit;
-            parserContext.exitLexicalFunction(async);
+            parserContext.exitArrowFunction(enclosingAsyncNesting);
         }
         return finishArrow(params, body, async, location);
     }
@@ -94,7 +94,7 @@ final class ExpressionParser extends GrammarProduction {
                 }
 
                 if (tokens.match(TokenType.LPAREN) && peekPastParensIsArrow()) {
-                    parserContext.enterLexicalFunction(true);
+                    int enclosingAsyncNesting = parserContext.enterArrowFunction(true);
                     boolean savedInClassStaticInit = parserContext.inClassStaticInit;
                     parserContext.inClassStaticInit = false;
                     try {
@@ -105,7 +105,7 @@ final class ExpressionParser extends GrammarProduction {
                         return finishArrow(funcParams, readArrowBody(), true, location);
                     } finally {
                         parserContext.inClassStaticInit = savedInClassStaticInit;
-                        parserContext.exitLexicalFunction(true);
+                        parserContext.exitArrowFunction(enclosingAsyncNesting);
                     }
                 }
             }

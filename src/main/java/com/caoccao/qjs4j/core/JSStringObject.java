@@ -78,12 +78,22 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
         this(context, new JSString(value));
     }
 
+    /**
+     * The property of a character is not stored, and cannot change either: a definition of one that
+     * {@link #defineProperty(JSPropertyKey, JSPropertyDescriptor)} accepts, as when the object is sealed or frozen,
+     * says what the property is already.
+     */
+    @Override
+    protected void definePropertyInternal(JSPropertyKey key, JSPropertyDescriptor descriptor) {
+        if (!isCharacterIndex(key)) {
+            super.definePropertyInternal(key, descriptor);
+        }
+    }
+
     @Override
     public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
         JSContext context = this.context;
-        int index = key.toIndex();
-        boolean isCharacterIndex = index >= 0 && index < value.length();
-        if (isCharacterIndex) {
+        if (isCharacterIndex(key)) {
             if (throwOnFailure) {
                 context.throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
                         + getObjectDescriptionForDelete());
@@ -202,11 +212,13 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      */
     @Override
     public boolean hasOwnProperty(JSPropertyKey key) {
-        int charIndex = key.toIndex();
-        if (charIndex >= 0 && charIndex < value.value().length()) {
-            return true;
-        }
-        return super.hasOwnProperty(key);
+        return isCharacterIndex(key) || super.hasOwnProperty(key);
+    }
+
+    /** Whether a key is the index of a character of the string. */
+    private boolean isCharacterIndex(JSPropertyKey key) {
+        int index = key.toIndex();
+        return index >= 0 && index < value.length();
     }
 
     /**
@@ -215,8 +227,7 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      */
     @Override
     public void set(JSPropertyKey key, JSValue val) {
-        int charIndex = key.toIndex();
-        if (charIndex >= 0 && charIndex < value.value().length()) {
+        if (isCharacterIndex(key)) {
             // Character indices are non-writable, non-configurable own properties
             this.context.throwTypeError(
                     "Cannot assign to read only property '" + key.toPropertyString() + "' of object '[object String]'");
@@ -231,8 +242,7 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      */
     @Override
     public boolean setWithResult(JSPropertyKey key, JSValue value) {
-        int charIndex = key.toIndex();
-        if (charIndex >= 0 && charIndex < this.value.value().length()) {
+        if (isCharacterIndex(key)) {
             return false;
         }
         return super.setWithResult(key, value);

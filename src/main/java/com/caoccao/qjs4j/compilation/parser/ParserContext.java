@@ -57,7 +57,12 @@ final class ParserContext {
     int generatorFunctionNesting;
     /** The hoisted declarations of the variable scopes being read. */
     final HoistedDeclarationCollector hoisting = new HoistedDeclarationCollector();
-    boolean inClassFieldInitializer;
+    /**
+     * Whether the code being read is in a class field initializer or a static block, or in an arrow function in one.
+     * {@code arguments} is an early error there, and {@code new.target} is undefined.
+     */
+    boolean inClassInitializer;
+    /** Whether the code being read is directly in a static block, where {@code await} is reserved. */
     boolean inClassStaticInit;
     boolean inDerivedConstructor;
     boolean inFunctionBody;
@@ -202,14 +207,38 @@ final class ParserContext {
         return "Unexpected identifier '" + name + "'";
     }
 
+    /**
+     * Start an arrow function, or the body of one that is not async: {@code await} is an identifier there, whatever is
+     * around the function.
+     *
+     * @return the enclosing async nesting, to restore with {@link #exitArrowFunction(int)}
+     */
+    int enterArrowFunction(boolean asyncFunction) {
+        int enclosingAsyncNesting = asyncFunctionNesting;
+        functionNesting++;
+        asyncFunctionNesting = asyncFunction ? 1 : 0;
+        return enclosingAsyncNesting;
+    }
+
+    /**
+     * Start a class field initializer or a static block. Each is a function of its own, and neither a generator nor
+     * async, whatever function contains the class: {@code yield} in it is a strict mode reserved word. End it with
+     * {@link #exitFunctionContext()}.
+     */
+    void enterClassInitializer(boolean staticBlock) {
+        enterFunctionContext(false, false);
+        inClassInitializer = true;
+        inClassStaticInit = staticBlock;
+    }
+
     void enterFunctionContext(boolean asyncFunction, boolean generatorFunction) {
         savedFunctionNestingStack.push(new int[]{generatorFunctionNesting, asyncFunctionNesting, newTargetNesting,
-                inClassFieldInitializer ? 1 : 0, inClassStaticInit ? 1 : 0, needsArguments ? 1 : 0});
+                inClassInitializer ? 1 : 0, inClassStaticInit ? 1 : 0, needsArguments ? 1 : 0});
         functionNesting++;
         generatorFunctionNesting = generatorFunction ? 1 : 0;
         asyncFunctionNesting = asyncFunction ? 1 : 0;
         newTargetNesting = 1;
-        inClassFieldInitializer = false;
+        inClassInitializer = false;
         inClassStaticInit = false;
         needsArguments = false;
     }
@@ -226,11 +255,9 @@ final class ParserContext {
         return enclosingLabels;
     }
 
-    void enterLexicalFunction(boolean asyncFunction) {
-        functionNesting++;
-        if (asyncFunction) {
-            asyncFunctionNesting++;
-        }
+    void exitArrowFunction(int enclosingAsyncNesting) {
+        asyncFunctionNesting = enclosingAsyncNesting;
+        functionNesting--;
     }
 
     void exitFunctionContext() {
@@ -238,7 +265,7 @@ final class ParserContext {
         generatorFunctionNesting = saved[0];
         asyncFunctionNesting = saved[1];
         newTargetNesting = saved[2];
-        inClassFieldInitializer = saved[3] != 0;
+        inClassInitializer = saved[3] != 0;
         inClassStaticInit = saved[4] != 0;
         needsArguments = saved[5] != 0;
         functionNesting--;
@@ -246,13 +273,6 @@ final class ParserContext {
 
     void exitFunctionLabelScope(Deque<Set<String>> enclosingLabels) {
         labelStack = enclosingLabels;
-    }
-
-    void exitLexicalFunction(boolean asyncFunction) {
-        if (asyncFunction) {
-            asyncFunctionNesting--;
-        }
-        functionNesting--;
     }
 
     /** The offsets recorded by {@link #recordDirectEvalCall(int)}, sorted. */
@@ -267,11 +287,7 @@ final class ParserContext {
     }
 
     boolean isAwaitExpressionAllowed() {
-        if (inClassFieldInitializer || inClassStaticInit) {
-            return false;
-        } else {
-            return asyncFunctionNesting > 0 || (moduleMode && functionNesting == 0);
-        }
+        return asyncFunctionNesting > 0 || (moduleMode && functionNesting == 0);
     }
 
     boolean isAwaitIdentifierAllowed() {
@@ -279,8 +295,6 @@ final class ParserContext {
             return false;
         } else if (inClassStaticInit) {
             return false;
-        } else if (inClassFieldInitializer) {
-            return true;
         } else {
             return asyncFunctionNesting == 0;
         }
@@ -442,6 +456,19 @@ final class ParserContext {
     }
 
     /**
+     * Record that the function being read names {@code arguments}, or {@code eval}, which can: it then needs the
+     * binding. A class field initializer or static block has none (ES2024 ContainsArguments).
+     */
+    void recordArgumentsUse(String name) {
+        boolean namesArguments = JSKeyword.ARGUMENTS.equals(name);
+        if (namesArguments && inClassInitializer) {
+            throw new JSSyntaxErrorException(
+                    "'arguments' is not allowed in class field initializer or static initialization block");
+        }
+        needsArguments |= namesArguments || JSKeyword.EVAL.equals(name);
+    }
+
+    /**
      * Record the offset of a direct eval call: a call, not optional, whose callee is the identifier {@code eval}. The
      * compiler asks whether a function's range contains one instead of searching the function's source text.
      */
@@ -504,15 +531,7 @@ final class ParserContext {
             }
             throw new JSSyntaxErrorException("Unexpected token 'yield'");
         }
-        // ES2024 14.7.1 Static Semantics: ContainsArguments
-        // 'arguments' is forbidden in class field initializers (including arrows)
-        if (JSKeyword.ARGUMENTS.equals(name) && (inClassFieldInitializer || inClassStaticInit)) {
-            throw new JSSyntaxErrorException(
-                    "'arguments' is not allowed in class field initializer or static initialization block");
-        }
-        if (JSKeyword.ARGUMENTS.equals(name) || JSKeyword.EVAL.equals(name)) {
-            needsArguments = true;
-        }
+        recordArgumentsUse(name);
     }
 
     static boolean isAlwaysReservedIdentifierName(String name) {
