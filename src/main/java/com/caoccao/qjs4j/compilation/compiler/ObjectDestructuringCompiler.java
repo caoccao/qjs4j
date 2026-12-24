@@ -22,7 +22,6 @@ import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.math.BigInteger;
-import java.util.ArrayDeque;
 import java.util.List;
 
 /** Key access and object-rest bytecode shared by binding and assignment patterns. */
@@ -103,9 +102,24 @@ final class ObjectDestructuringCompiler {
             emitter.emitOpcode(Opcode.DUP);
             int keyLocal = hasRest ? saveComputedKey(context, property) : -1;
             String atom = prepareRead(context, property, keyLocal);
-            maybePreResolveBindingIdentifierReference(context, getBindingIdentifierForPreResolve(property.getValue()));
-            read(emitter, atom);
-            context.compilePattern(property.getValue());
+            WithReference reference = findVariableReference(context, property.getValue());
+            if (reference == null) {
+                read(emitter, atom);
+                context.compilePattern(property.getValue());
+            } else {
+                // The variable is resolved before its value is read, but the operands of the read are on the stack.
+                reference.emit();
+                int name = context.storeTemporary("#referenceName");
+                int object = context.storeTemporary("#referenceObject");
+                read(emitter, atom);
+                if (property.getValue() instanceof AssignmentPattern pattern_) {
+                    PatternCompiler.emitDefaultValue(context, pattern_.getLeft(), pattern_.getRight());
+                }
+                emitter.emitGetLocal(object);
+                emitter.emitGetLocal(name);
+                emitter.emitOpcode(Opcode.ROT3L);
+                reference.emitWrite(false);
+            }
             if (hasRest) {
                 // Keep both the source and the exclusion list for the following properties.
                 emitter.emitOpcode(Opcode.SWAP);
@@ -156,45 +170,19 @@ final class ObjectDestructuringCompiler {
         emitter.emitOpcode(Opcode.DROP);
     }
 
+    /** The reference that an element of a {@code var} declaration's pattern assigns through, or null. */
+    private static WithReference findVariableReference(CompilerContext context, Pattern element) {
+        Pattern target = element instanceof AssignmentPattern assignment ? assignment.getLeft() : element;
+        return context.useExistingBindingInParentScopes && target instanceof Identifier identifier
+                ? WithReference.find(context, identifier.getName())
+                : null;
+    }
+
     private static void finishRest(BytecodeEmitter emitter, boolean hasExclusions) {
         emitter.emitOpcode(Opcode.DROP);
         if (hasExclusions) {
             emitter.emitOpcode(Opcode.DROP);
         }
-    }
-
-    private static Identifier getBindingIdentifierForPreResolve(Pattern pattern) {
-        if (pattern instanceof Identifier identifier) {
-            return identifier;
-        }
-        if (pattern instanceof AssignmentPattern assignmentPattern
-                && assignmentPattern.getLeft() instanceof Identifier identifier) {
-            return identifier;
-        }
-        return null;
-    }
-
-    private static void maybePreResolveBindingIdentifierReference(CompilerContext compilerContext,
-            Identifier bindingIdentifier) {
-        if (!compilerContext.useExistingBindingInParentScopes || bindingIdentifier == null) {
-            return;
-        }
-
-        if (!compilerContext.withObjectManager.hasActiveWithObject()) {
-            IdentifierCompiler.compile(compilerContext, bindingIdentifier);
-            compilerContext.emitter.emitOpcode(Opcode.DROP);
-            return;
-        }
-
-        String bindingName = bindingIdentifier.getName();
-        AssignmentExpressionCompiler.emitIdentifierReference(compilerContext, bindingName);
-
-        int propertyLocalIndex = compilerContext.storeTemporary("#preResolvedRefProp");
-
-        int objectLocalIndex = compilerContext.storeTemporary("#preResolvedRefObj");
-
-        compilerContext.preResolvedBindingReferences.computeIfAbsent(bindingName, ignored -> new ArrayDeque<>())
-                .addLast(new CompilerContext.PreResolvedReference(objectLocalIndex, propertyLocalIndex));
     }
 
     /** Emit a key operand if needed, or return the atom for a direct field access. */

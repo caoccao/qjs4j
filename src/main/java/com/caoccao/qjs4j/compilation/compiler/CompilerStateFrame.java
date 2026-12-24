@@ -25,6 +25,5 @@ import java.util.Map;
  * nested compilation scopes.
  */
 record CompilerStateFrame(boolean strictMode, boolean inGlobalScope, boolean inClassFieldInitializer,
-        boolean emitTailCalls, boolean varInGlobalProgram, Map<String, JSSymbol> privateSymbols,
-        String inferredClassName) {
+        boolean emitTailCalls, Map<String, JSSymbol> privateSymbols, String inferredClassName) {
 }

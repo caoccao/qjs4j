@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.WithStatement;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
+import com.caoccao.qjs4j.vm.bytecode.ScopeObject;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 /**
@@ -39,14 +40,9 @@ final class WithStatementCompiler {
         }
 
         compilerContext.scopeManager.enterScope();
-        int withObjectLocalIndex = compilerContext.scopeManager.currentScope()
-                .declareLocal(WithObjectManager.nextLocalName(compilerContext.scopeManager));
         compilerContext.compileExpression(withStmt.getObject());
         compilerContext.emitter.emitOpcode(Opcode.TO_OBJECT);
-        compilerContext.emitter.emitPutLocal(withObjectLocalIndex);
-
-        compilerContext.withObjectManager.pushLocal(withObjectLocalIndex);
-        compilerContext.scopeManager.withLevel++;
+        compilerContext.enterScopeObject(ScopeObject.Kind.WITH, withStmt.containsClosure());
         boolean savedIsLastInProgram = compilerContext.isLastInProgram;
         compilerContext.isLastInProgram = false;
         try {
@@ -55,11 +51,9 @@ final class WithStatementCompiler {
             }
         } finally {
             compilerContext.isLastInProgram = savedIsLastInProgram;
-            // Do NOT clear the with-object local to undefined here.
-            // Closures defined inside the with block capture a VarRef to this local
-            // and need the with-object to remain accessible after the block exits.
+            // The local keeps the object: closures that the body created resolve names on it later.
             compilerContext.scopeManager.withLevel--;
-            compilerContext.withObjectManager.popLocal();
+            compilerContext.scopeObjectManager.pop();
         }
 
         UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);

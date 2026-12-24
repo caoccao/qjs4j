@@ -840,6 +840,11 @@ public final class JSContext implements AutoCloseable {
         return valueFactory.initializeArray(new JSArray(this, regExpResultShape, properties, captures));
     }
 
+    /** Have the eval code running see what a var of eval code hid, as the var was deleted. */
+    public void deleteEvalVar(String name) {
+        evalOverlayManager.deleteVar(name);
+    }
+
     /**
      * Where the code about to be evaluated by {@code eval} is evaluated, for its stack frames.
      *
@@ -1528,6 +1533,11 @@ public final class JSContext implements AutoCloseable {
      */
     public boolean isErrorToStringIntrinsic(JSValue function) {
         return realmIntrinsics.isErrorToStringIntrinsic(function);
+    }
+
+    /** Whether the direct eval that an environment belongs to has not ended. */
+    public boolean isEvalRunning(JSEvalEnvironment environment) {
+        return evalOverlayManager.isRunning(environment);
     }
 
     /**

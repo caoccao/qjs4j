@@ -20,7 +20,12 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Manages closure variable captures across nested functions.
@@ -43,12 +48,26 @@ final class CaptureResolver {
     }
 
     /**
-     * Where the binding of a name is, as the number of with objects around it, in this function and those enclosing it:
-     * these are farther than the binding, and any other with object is nearer, as its level says.
+     * How many scope objects are around the nearest binding of each name that the functions enclosing this one bind,
+     * for the names whose bindings have any around them.
+     *
+     * @return the numbers, by name
+     */
+    Map<String, Integer> collectOuterBindingLevels() {
+        Map<String, Integer> levels = new HashMap<>();
+        for (CaptureResolver resolver = parentResolver; resolver != null; resolver = resolver.parentResolver) {
+            resolver.bindingLookup.collectBindingLevels(levels);
+        }
+        return levels;
+    }
+
+    /**
+     * Where the binding of a name is, as the number of scope objects around it, in this function and those enclosing
+     * it: these are farther than the binding, and any other scope object is nearer.
      *
      * @param name
      *            the name
-     * @return the number, or -1 when no function binds the name, so every with object is nearer than its binding
+     * @return the number, or -1 when no function binds the name, so every scope object is nearer than its binding
      */
     int findBindingWithLevel(String name) {
         for (CaptureResolver resolver = this; resolver != null; resolver = resolver.parentResolver) {
@@ -82,6 +101,26 @@ final class CaptureResolver {
 
     Collection<CaptureBinding> getCapturedBindings() {
         return capturedBindings.values();
+    }
+
+    /**
+     * The names of the captured bindings that source text can name, of one kind.
+     *
+     * @param kind
+     *            the test for the kind
+     * @return the names
+     */
+    Set<String> getCapturedNames(Predicate<CaptureSource> kind) {
+        Set<String> names = Set.of();
+        for (var entry : capturedBindings.entrySet()) {
+            if (kind.test(entry.getValue().source()) && !entry.getKey().startsWith("#")) {
+                if (names.isEmpty()) {
+                    names = new HashSet<>();
+                }
+                names.add(entry.getKey());
+            }
+        }
+        return names;
     }
 
     /**
@@ -143,9 +182,12 @@ final class CaptureResolver {
 
     /** The bindings of one function. */
     interface BindingLookup {
+        /** Add the bindings with scope objects around them to the map, unless a nearer one of the name is there. */
+        void collectBindingLevels(Map<String, Integer> levels);
+
         CaptureSource findBinding(String name);
 
-        /** The number of with objects around the nearest binding of the name, or -1 when the function has none. */
+        /** The number of scope objects around the nearest binding of the name, or -1 when the function has none. */
         int findBindingWithLevel(String name);
     }
 

@@ -25,6 +25,7 @@ import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
+import com.caoccao.qjs4j.vm.VarRef;
 
 import java.util.*;
 
@@ -43,6 +44,40 @@ public final class EvalOverlayManager {
 
     public void clear() {
         frames.clear();
+    }
+
+    /**
+     * Take a var of eval code that was deleted off the overlays, so that the eval code sees what the var hid: another
+     * binding of its caller, or what is beneath the overlay. The evals that code of an eval calls can have the same
+     * var, so this goes on to older overlays until one has a binding of its caller under the name, which is not the
+     * var.
+     *
+     * @param name
+     *            the name
+     */
+    public void deleteVar(String name) {
+        for (Frame frame : frames) {
+            if (!frame.savedGlobals().containsKey(name) && !frame.absentKeys().contains(name)) {
+                continue;
+            }
+            JSEvalEnvironment environment = frame.environment();
+            if (environment == null || environment.isBoundToCaller(name)) {
+                return;
+            }
+            JSPropertyKey key = JSPropertyKey.fromString(name);
+            VarRef home = environment.restoreCallerBinding(name);
+            if (home != null) {
+                context.getGlobalObject().createDataProperty(key, home.get());
+                return;
+            }
+            JSValue value = frame.savedGlobals().remove(name);
+            JSPropertyDescriptor descriptor = frame.savedDescriptors().remove(name);
+            frame.absentKeys().remove(name);
+            if (descriptor == null && value != null) {
+                descriptor = JSPropertyDescriptor.dataDescriptor(value, JSPropertyDescriptor.DataState.All);
+            }
+            setGlobalProperty(key, descriptor);
+        }
     }
 
     /**
@@ -89,6 +124,16 @@ public final class EvalOverlayManager {
 
     public boolean hasFrames() {
         return !frames.isEmpty();
+    }
+
+    /** Whether the eval that an environment belongs to has not ended. */
+    public boolean isRunning(JSEvalEnvironment environment) {
+        for (Frame frame : frames) {
+            if (frame.environment() == environment) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void pop() {
@@ -148,7 +193,9 @@ public final class EvalOverlayManager {
                 continue;
             }
             if (frame.environment() != null && environment.isWithin(frame.environment())) {
-                return new Binding(frame, displacer);
+                return environment.hasNearerCallerBinding(name, frame.environment())
+                        ? null
+                        : new Binding(frame, displacer);
             }
             displacer = frame;
         }

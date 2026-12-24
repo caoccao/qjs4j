@@ -66,6 +66,11 @@ public final class BytecodeOperands {
      */
     public static final int SPECIAL_OBJECT_DISPOSE_CAPABILITY = 8;
     /**
+     * {@code SPECIAL_OBJECT}: the variables that sloppy eval code declares in the running function, as an object to
+     * resolve names on.
+     */
+    public static final int SPECIAL_OBJECT_EVAL_VARIABLES = 11;
+    /**
      * {@code SPECIAL_OBJECT}: the current function's home object.
      */
     public static final int SPECIAL_OBJECT_HOME_OBJECT = 4;
@@ -83,6 +88,11 @@ public final class BytecodeOperands {
     public static final int SPECIAL_OBJECT_NEW_TARGET = 3;
     /** A null-prototype object for the key set used by object rest. */
     public static final int SPECIAL_OBJECT_NULL_PROTOTYPE = 7;
+    /**
+     * {@code SPECIAL_OBJECT}: the variables among {@link #SPECIAL_OBJECT_EVAL_VARIABLES} that eval code in the
+     * parameter list declares, for a function whose body has variables of its own.
+     */
+    public static final int SPECIAL_OBJECT_PARAMETER_EVAL_VARIABLES = 12;
     /**
      * {@code SPECIAL_OBJECT}: {@code undefined}. The frame's code goes on in strict mode, up to
      * {@link #SPECIAL_OBJECT_STRICT_CODE_END} or a handler of the frame that takes an exception: a class definition in

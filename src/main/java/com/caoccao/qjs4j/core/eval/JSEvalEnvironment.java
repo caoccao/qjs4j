@@ -34,11 +34,20 @@ public final class JSEvalEnvironment {
     private Map<String, VarRef> callerBindings;
     /** The names among {@link #callerBindings} that are constant. */
     private Set<String> constantCallerBindingNames;
+    /** The bindings among {@link #callerBindings} that a var of the eval code hides, by name. */
+    private Map<String, VarRef> hiddenCallerBindings;
+    /** The names that the eval code cannot assign: constants, and the names of function expressions. */
+    private Set<String> immutableNames;
     private final JSEvalEnvironment parent;
     private JSObject variableObject;
 
     public JSEvalEnvironment(JSEvalEnvironment parent) {
         this.parent = parent;
+    }
+
+    /** Visit the bindings that {@link #getCallerBinding(String)} returns. */
+    void forEachCallerBinding(CallerBindingVisitor visitor) {
+        callerBindings.forEach((name, home) -> visitor.visit(name, home, constantCallerBindingNames.contains(name)));
     }
 
     /**
@@ -71,6 +80,32 @@ public final class JSEvalEnvironment {
     }
 
     /**
+     * Whether an eval between the code in this environment and another eval around it exposed a binding under a name.
+     * That eval has ended when the overlay of the outer one is the nearest with the name, and its caller's binding is
+     * nearer all the same.
+     *
+     * @param name
+     *            the name
+     * @param outer
+     *            the environment of the outer eval
+     * @return true when the overlay of the outer eval has another binding under the name than the code sees
+     */
+    boolean hasNearerCallerBinding(String name, JSEvalEnvironment outer) {
+        for (JSEvalEnvironment environment = this; environment != outer; environment = environment.parent) {
+            if (environment.isBoundToCaller(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the eval exposes a binding of its caller under a name, rather than a var of eval code. */
+    boolean isBoundToCaller(String name) {
+        return callerBindings.containsKey(name)
+                || immutableNames.contains(name) && !hiddenCallerBindings.containsKey(name);
+    }
+
+    /**
      * Whether a binding {@link #getCallerBinding(String)} returns is constant.
      *
      * @param name
@@ -97,11 +132,43 @@ public final class JSEvalEnvironment {
     }
 
     /**
+     * Expose a binding of the caller again that a var of the eval code hid, as the var was deleted.
+     *
+     * @param name
+     *            the name
+     * @return the binding, or null when the var hid none
+     */
+    VarRef restoreCallerBinding(String name) {
+        VarRef home = hiddenCallerBindings.remove(name);
+        if (home != null) {
+            callerBindings.put(name, home);
+        }
+        return home;
+    }
+
+    /**
      * Record the caller's bindings the eval exposes. The maps are the overlay's own, so a binding a var of the eval
      * code takes over is in them too.
+     *
+     * @param callerBindings
+     *            the variables of the caller, by name
+     * @param hiddenCallerBindings
+     *            those that a var of the eval code hides
+     * @param immutableNames
+     *            the names that cannot be assigned, also those that are bound to a value of their own
+     * @param constantCallerBindingNames
+     *            the names of constants
      */
-    public void setCallerBindings(Map<String, VarRef> callerBindings, Set<String> constantCallerBindingNames) {
+    void setCallerBindings(Map<String, VarRef> callerBindings, Map<String, VarRef> hiddenCallerBindings,
+            Set<String> immutableNames, Set<String> constantCallerBindingNames) {
         this.callerBindings = callerBindings;
+        this.hiddenCallerBindings = hiddenCallerBindings;
+        this.immutableNames = immutableNames;
         this.constantCallerBindingNames = constantCallerBindingNames;
+    }
+
+    @FunctionalInterface
+    interface CallerBindingVisitor {
+        void visit(String name, VarRef home, boolean constant);
     }
 }

@@ -559,7 +559,7 @@ public final class EvalRunner {
          */
         private void parseAndCompile() {
             compiledCode = evalCode.compile(blockedAnnexBFunctionNames, variableObjectFunctionNames);
-            func = compiledCode.createFunction();
+            func = evalCode.createFunction(compiledCode);
             func.setDirectEvalCode(directEvalCallerFrame != null);
         }
 

@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.ASTNode;
 import com.caoccao.qjs4j.compilation.ast.Expression;
+import com.caoccao.qjs4j.compilation.ast.FunctionNode;
 import com.caoccao.qjs4j.compilation.ast.Pattern;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
 import com.caoccao.qjs4j.compilation.ast.Program;
@@ -31,6 +32,8 @@ import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
+import com.caoccao.qjs4j.vm.bytecode.ScopeObject;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.*;
@@ -87,6 +90,13 @@ final class CompilerContext {
      * that, because the vars an eval in the body declares are not its to see.
      */
     boolean inParameterList;
+    /** Emits what {@link #instanceInitializer} does in the constructor itself, where only its own code needs it. */
+    Runnable instanceInitialization;
+    /**
+     * The local with the function that adds the class's fields and private methods to an instance, for a constructor
+     * that does not have the code itself, and the arrow functions and the eval code in it. Null elsewhere.
+     */
+    String instanceInitializer;
     boolean isGlobalProgram;
     boolean isInArrowFunction;
     boolean isInAsyncFunction;
@@ -123,6 +133,8 @@ final class CompilerContext {
      * computed key — starts a chain of its own.
      */
     Expression optionalChainLink;
+    /** {@link ScopeManager#withLevel} where the function is: how many scope objects are around it. */
+    int outerWithLevel;
     /**
      * The named-function-expression bindings the code being compiled resolves through enclosing parameter environments.
      * Never null; empty when there are none.
@@ -141,12 +153,11 @@ final class CompilerContext {
      * @see JSBytecodeFunction#getInheritedParameterScopeFunctionNames()
      */
     Set<String> parameterScopeFunctionNames = Set.of();
-    Runnable pendingPostSuperInitialization;
     boolean predeclareProgramLexicalsAsLocals;
-    // Pre-resolved binding references for with-statement var destructuring
-    final Map<String, Deque<PreResolvedReference>> preResolvedBindingReferences;
     Map<String, JSSymbol> privateSymbols;
     final ScopeManager scopeManager;
+    /** The objects that names are resolved on before the bindings farther out. */
+    final ScopeObjectManager scopeObjectManager;
     String sourceCode;
     private final Deque<CompilerStateFrame> stateStack;
     boolean strictMode;
@@ -160,15 +171,13 @@ final class CompilerContext {
     /** The order in which this function's unwind boundaries are entered. */
     final UnwindOrder unwindOrder;
     boolean useExistingBindingInParentScopes;
-    CompilerScope varDeclarationScopeOverride;
     /** See {@link BytecodeCompiler#setVariableObjectFunctionNames(Set)}; only the program's context reads it. */
     Set<String> variableObjectFunctionNames = Set.of();
-    boolean varInGlobalProgram;
-    final WithObjectManager withObjectManager;
 
     CompilerContext(boolean inheritedStrictMode, CaptureResolver parentCaptureResolver, JSContext context) {
         this.unwindOrder = new UnwindOrder();
         this.scopeManager = new ScopeManager(unwindOrder);
+        this.scopeObjectManager = new ScopeObjectManager();
 
         this.activeFinallyHandlers = new ArrayDeque<>();
         this.annexBFunctionNames = new HashSet<>();
@@ -189,7 +198,6 @@ final class CompilerContext {
         this.nonDeletableGlobalBindings = new HashSet<>();
         this.optionalChainJumps = null;
         this.optionalChainLink = null;
-        this.preResolvedBindingReferences = new HashMap<>();
         this.predeclareProgramLexicalsAsLocals = false;
         this.privateSymbols = Map.of();
         this.sourceCode = null;
@@ -197,9 +205,25 @@ final class CompilerContext {
         this.strictMode = inheritedStrictMode;
         this.tdzLocals = new HashSet<>();
         this.mayContainDirectEval = true;
-        this.varDeclarationScopeOverride = null;
-        this.varInGlobalProgram = false;
-        this.withObjectManager = new WithObjectManager();
+    }
+
+    /** The context of a program, which is eval code when anything is around it. */
+    CompilerContext(EvalSurroundings surroundings) {
+        this(false, new CaptureResolver(null, new EvalBindingLookup(surroundings)), null);
+        instanceInitializer = surroundings.instanceInitializer();
+        scopeObjectManager.inherit(surroundings.scopeObjects());
+        scopeManager.withLevel = surroundings.scopeObjects().size();
+        outerWithLevel = scopeManager.withLevel;
+    }
+
+    /** Capture the hidden locals around this function that a direct eval in it has to find in its frame. */
+    void captureForDirectEval() {
+        for (ScopeObject object : scopeObjectManager.getObjects()) {
+            captureResolver.resolveCapturedBindingIndex(object.binding());
+        }
+        if (instanceInitializer != null) {
+            captureResolver.resolveCapturedBindingIndex(instanceInitializer);
+        }
     }
 
     void compileExpression(Expression node) {
@@ -212,6 +236,66 @@ final class CompilerContext {
 
     void compileStatement(Statement node) {
         StatementCompiler.compile(this, node);
+    }
+
+    /**
+     * How many direct {@code eval} calls the source range of a location has.
+     *
+     * @return the number, or the largest one for a program whose calls are unknown
+     */
+    int countDirectEvalCalls(SourceLocation location) {
+        if (directEvalCallOffsets == null) {
+            return Integer.MAX_VALUE;
+        }
+        int count = 0;
+        for (int offset : directEvalCallOffsets) {
+            if (offset >= location.offset() && offset < location.endOffset()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Have the variables that sloppy eval code declares in this function be found before the bindings and the with
+     * objects around the function, also by the functions and the eval code in it. The function's own bindings are
+     * nearer still, or the same: a var of eval code named like a parameter or var of the function is that binding.
+     * <p>
+     * The function has captured what eval code can name of the bindings around it. Without any, and without variables
+     * of the parameter list, a body needs nothing: the lookup of a global variable finds the variables of eval code
+     * itself.
+     *
+     * @param inParameterList
+     *            whether this is for eval code in the parameter list of a function whose body has a variable scope of
+     *            its own, whose variables the functions created in the parameter list do not see
+     */
+    void declareEvalVariables(boolean inParameterList) {
+        boolean aroundOthers = captureResolver.getCapturedBindingCount() > 0 || scopeManager.withLevel > outerWithLevel;
+        if (!strictMode && (inParameterList || aroundOthers)) {
+            emitter.emitIntOperand(Opcode.SPECIAL_OBJECT,
+                    inParameterList
+                            ? BytecodeOperands.SPECIAL_OBJECT_PARAMETER_EVAL_VARIABLES
+                            : BytecodeOperands.SPECIAL_OBJECT_EVAL_VARIABLES);
+            enterScopeObject(inParameterList ? ScopeObject.Kind.PARAMETER_VARIABLES : ScopeObject.Kind.VARIABLES,
+                    false);
+            scopeManager.currentScope().withLevel = scopeManager.withLevel;
+        }
+    }
+
+    /**
+     * Declare the variables of eval code in a function whose parameters are declared and not yet initialized. The
+     * parameters come first, as their values arrive in the first locals. A body with a variable scope of its own has
+     * its variables declared there.
+     */
+    void declareEvalVariables(FunctionNode function, ASTNode body) {
+        if (!mayContainDirectEval) {
+            return;
+        }
+        if (function.getFunctionParams().contains(ASTNode::containsDirectEvalCall)) {
+            declareEvalVariables(true);
+        } else if (!function.getFunctionParams().hasNonSimpleParameters() && body.containsDirectEvalCall()) {
+            declareEvalVariables(false);
+        }
     }
 
     int declareTemporary(String prefix) {
@@ -272,6 +356,29 @@ final class CompilerContext {
         isInGeneratorFunction = generator;
     }
 
+    /**
+     * Resolve the names in the code that follows on an object first, which a local of the current scope holds.
+     * <p>
+     * Stack: object ->
+     *
+     * @param kind
+     *            what the object is
+     * @param captured
+     *            whether functions may still use the object that the local held before, as the same code can run in a
+     *            loop
+     */
+    void enterScopeObject(ScopeObject.Kind kind, boolean captured) {
+        // The level makes the name unique among the scope objects around the code, across the function nesting.
+        String binding = ScopeObject.LOCAL_PREFIX + scopeManager.withLevel;
+        int local = scopeManager.currentScope().declareLocal(binding);
+        if (captured) {
+            emitter.emitIntOperand(Opcode.CLOSE_LOC, local);
+        }
+        emitter.emitPutLocal(local);
+        scopeObjectManager.push(new ScopeObject(binding, kind));
+        scopeManager.withLevel++;
+    }
+
     String extractSourceCode(SourceLocation location) {
         if (sourceCode == null || location == null) {
             return null;
@@ -294,10 +401,20 @@ final class CompilerContext {
         return emitter.build(localCount, localNames);
     }
 
-    Bytecode finishInitializerScope() {
-        int localCount = scopeManager.currentScope().getLocalCount();
-        scopeManager.exitScope();
-        return emitter.build(localCount);
+    /**
+     * What a direct eval called here has to know of the code around it, apart from the levels of the bindings of this
+     * function's scopes, which can get more until the function ends.
+     */
+    EvalSurroundings getEvalSurroundings() {
+        Set<String> constants = captureResolver.getCapturedNames(CaptureResolver.CaptureSource::immutable);
+        Set<String> functionNames = captureResolver.getCapturedNames(CaptureResolver.CaptureSource::functionName);
+        if (scopeManager.withLevel == 0 && constants.isEmpty() && functionNames.isEmpty()
+                && instanceInitializer == null) {
+            return EvalSurroundings.NONE;
+        }
+        return new EvalSurroundings(List.copyOf(scopeObjectManager.getObjects()),
+                scopeManager.withLevel == 0 ? Map.of() : captureResolver.collectOuterBindingLevels(), constants,
+                functionNames, instanceInitializer);
     }
 
     /**
@@ -333,7 +450,7 @@ final class CompilerContext {
     CompilerContext newFunctionContext(SourceLocation location) {
         CompilerContext child = newNestedContext(strictMode, privateSymbols);
         child.mayContainDirectEval = mayContainDirectEval && mayContainDirectEvalCall(location);
-        FunctionCompiler.inheritVisibleWithObjectBindings(this, child);
+        FunctionCompiler.inheritScopeObjects(this, child);
         return child;
     }
 
@@ -353,7 +470,6 @@ final class CompilerContext {
         inGlobalScope = frame.inGlobalScope();
         inClassFieldInitializer = frame.inClassFieldInitializer();
         emitTailCalls = frame.emitTailCalls();
-        varInGlobalProgram = frame.varInGlobalProgram();
         privateSymbols = frame.privateSymbols();
         inferredClassName = frame.inferredClassName();
     }
@@ -378,7 +494,7 @@ final class CompilerContext {
 
     void pushState() {
         stateStack.push(new CompilerStateFrame(strictMode, inGlobalScope, inClassFieldInitializer, emitTailCalls,
-                varInGlobalProgram, privateSymbols, inferredClassName));
+                privateSymbols, inferredClassName));
     }
 
     /**
@@ -406,8 +522,5 @@ final class CompilerContext {
         int local = declareTemporary(prefix);
         emitter.emitPutLocal(local);
         return local;
-    }
-
-    record PreResolvedReference(int objectLocalIndex, int propertyLocalIndex) {
     }
 }

@@ -35,10 +35,16 @@ final class ExpressionDestructuringAssignmentCompiler {
         // Stack: [value]
         // Assign value to identifier and pop value from stack
         String name = id.getName();
+        WithReference reference = WithReference.find(compilerContext, name);
+        if (reference != null) {
+            reference.emitAssignment();
+            return;
+        }
         var slot = compilerContext.captureResolver.resolveSlot(name);
         if (slot == null) {
             emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF, name);
-            emitter.emitStoreValueBelowReference();
+            emitter.emitOpcode(Opcode.ROT3L);
+            emitter.emitOpcode(Opcode.PUT_REF_VALUE);
         } else if (slot.functionName()) {
             AssignmentExpressionCompiler.emitFunctionNameStore(compilerContext, slot, name, false);
         } else if (slot.immutable()) {
@@ -75,6 +81,8 @@ final class ExpressionDestructuringAssignmentCompiler {
             compile(compilerContext, target);
         } else if (target instanceof MemberExpression member) {
             MemberReferenceCompiler.store(compilerContext, member, true);
+        } else if (target instanceof Identifier identifier) {
+            WithReference.find(compilerContext, identifier.getName()).emitWrite(false);
         }
     }
 
@@ -96,6 +104,14 @@ final class ExpressionDestructuringAssignmentCompiler {
         if (element instanceof AssignmentExpression assignment
                 && assignment.getOperator() == AssignmentOperator.ASSIGN) {
             target = assignment.getLeft();
+        }
+        if (target instanceof Identifier identifier) {
+            WithReference reference = WithReference.find(ctx, identifier.getName());
+            if (reference == null) {
+                return 0;
+            }
+            reference.emit();
+            return 2;
         }
         return target instanceof MemberExpression member && !member.isOptional()
                 ? MemberReferenceCompiler.prepare(ctx, member)

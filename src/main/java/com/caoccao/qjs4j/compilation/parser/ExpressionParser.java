@@ -131,14 +131,8 @@ final class ExpressionParser extends GrammarProduction {
                 }
 
                 Expression argument = null;
-                if (delegate) {
-                    // yield* requires an AssignmentExpression (no line terminator restriction)
-                    argument = parseAssignmentExpression();
-                } else if (!tokens.hasNewlineBefore() && !tokens.match(TokenType.SEMICOLON)
-                        && !tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.RBRACKET)
-                        && !tokens.match(TokenType.RPAREN) && !tokens.match(TokenType.TEMPLATE)
-                        && !tokens.match(TokenType.COLON) && !tokens.match(TokenType.COMMA)
-                        && !tokens.match(TokenType.EOF)) {
+                // yield* requires an operand, which a line terminator can precede.
+                if (delegate || !tokens.hasNewlineBefore() && !isAfterExpression(tokens.current().type())) {
                     argument = parseAssignmentExpression();
                 }
 
@@ -373,6 +367,17 @@ final class ExpressionParser extends GrammarProduction {
 
     void validateForInOfAssignmentTarget(Expression expression) {
         AssignmentPatterns.validateForInOfAssignmentTarget(parserContext, expression);
+    }
+
+    /**
+     * Whether a token can only follow an AssignmentExpression, never start one: a {@code yield} in front of it has no
+     * operand.
+     */
+    private static boolean isAfterExpression(TokenType type) {
+        return switch (type) {
+            case COLON, COMMA, EOF, IN, RBRACE, RBRACKET, RPAREN, SEMICOLON -> true;
+            default -> false;
+        };
     }
 
     private static boolean isDisallowedExponentiationUnaryBaseToken(TokenType tokenType) {

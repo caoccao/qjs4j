@@ -20,19 +20,22 @@ import com.caoccao.qjs4j.core.JSBoolean;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
-import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSTypeChecking;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
+import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
+import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
 
 import java.util.*;
 
-/** Local slots, captures and with environments exposed by one direct eval. */
+/**
+ * Local slots and captures exposed by one direct eval. The objects of with statements are not: the eval code resolves
+ * names on them itself.
+ */
 final class EvalCallerBindings {
-    private static final String WITH_OBJECT_LOCAL_PREFIX = JSBytecodeFunction.WITH_OBJECT_LOCAL_PREFIX;
     private final String activeOwnParameterScopeFunctionName;
     private final JSBytecodeFunction callerBytecodeFunction;
     private final StackFrame callerFrame;
@@ -79,24 +82,45 @@ final class EvalCallerBindings {
         }
     }
 
-    /**
-     * Bind the properties of the with objects that enclosing functions hold and the caller captured, outermost first,
-     * except the caller's own locals. They are bound before the caller's other captures, which take precedence: a
-     * capture carries no record of whether its binding was declared inside or outside the with statement, and one
-     * declared inside, in a function between, must not be hidden.
-     */
-    private void bindCapturedWithObjects(int captureCount) {
-        List<WithObjectCandidate> withObjectCandidates = new ArrayList<>();
-        for (int captureSlot = 0; captureSlot < captureCount; captureSlot++) {
-            addWithObjectCandidate(withObjectCandidates, callerBytecodeFunction.getCapturedVarName(captureSlot),
-                    callerFrame.getVarRef(captureSlot));
+    /** Bind a name to a variable of the code around the call. */
+    private void bind(String name, VarRef home, boolean constant) {
+        overlay.bind(name, home);
+        if (constant) {
+            overlay.makeImmutable(name, home.get());
+            constantOverlayBindingNames.add(name);
+        } else {
+            constantOverlayBindingNames.remove(name);
         }
-        bindWithObjectProperties(withObjectCandidates, localVarNameToIndex.keySet());
     }
 
     void bindEnclosingScopes() {
+        VarRef[] callerVarRefs = callerBytecodeFunction.getVarRefs();
+        if (callerVarRefs != null) {
+            EvalSurroundings surroundings = directEvalScope.getSurroundings();
+            for (int captureSlot = 0; captureSlot < callerVarRefs.length; captureSlot++) {
+                String capturedVarName = callerBytecodeFunction.getCapturedVarName(captureSlot);
+                if (capturedVarName == null || capturedVarName.startsWith("#")) {
+                    continue;
+                }
+                if (localVarNameToIndex.containsKey(capturedVarName)) {
+                    continue;
+                }
+                // A named function expression's own name is immutable; a function declaration's own name is a binding
+                // of the code around it like any other.
+                if (inheritedParameterScopeFunctionNames.contains(capturedVarName)
+                        || surroundings.functionNameCaptures().contains(capturedVarName)) {
+                    JSValue capturedValue = callerFrame.getVarRef(captureSlot);
+                    overlay.bind(capturedVarName, capturedValue);
+                    overlay.makeImmutable(capturedVarName, capturedValue);
+                } else {
+                    bind(capturedVarName, callerVarRefs[captureSlot],
+                            surroundings.constantCaptures().contains(capturedVarName));
+                }
+            }
+        }
         IdentityHashMap<StackFrame, Boolean> visitedLexicalFrames = new IdentityHashMap<>();
-        if (callerBytecodeFunction.isEvalDynamicScopeLookupEnabled()
+        // The overlay of an eval whose code calls eval has the bindings around its own call.
+        if (!callerBytecodeFunction.isDirectEvalCode() && callerBytecodeFunction.isEvalDynamicScopeLookupEnabled()
                 && callerBytecodeFunction.getEvalDynamicScopeFrame() != null) {
             // The frames that enclose the caller lexically, each with the bindings in scope where the code it encloses
             // was created or, for an eval's caller, where it called eval. Callers that are not enclosing scopes are
@@ -105,33 +129,24 @@ final class EvalCallerBindings {
             DirectEvalScope evalScope = callerBytecodeFunction.getEvalDynamicScope();
             while (evalScopeFrame != null && visitedLexicalFrames.put(evalScopeFrame, Boolean.TRUE) == null) {
                 if (evalScopeFrame != callerFrame) {
-                    overlay.bindFrameLocals(evalScopeFrame, evalScope, localVarNameToIndex.keySet());
-                    overlay.bindDynamicVariables(evalScopeFrame, overlay.boundNames());
+                    bindFrameLocals(evalScopeFrame, evalScope);
+                    overlay.bindDynamicVariables(evalScopeFrame, evalScope.isInParameterList(), overlay.boundNames());
+                }
+                if (evalScopeFrame.getFunction() instanceof JSBytecodeFunction code && code.isDirectEvalCode()) {
+                    JSEvalEnvironment environment = code.getEvalEnvironment();
+                    if (callerFrame.virtualMachine.context.isEvalRunning(environment)) {
+                        // The overlay of that eval has the bindings around its call.
+                        break;
+                    }
+                    // Those that the eval exposed, which can be another iteration's than the locals of its caller are.
+                    environment.forEachCallerBinding((name, home, constant) -> {
+                        if (!isBound(name)) {
+                            bind(name, home, constant);
+                        }
+                    });
                 }
                 evalScope = evalScopeFrame.getLexicalParentScope();
                 evalScopeFrame = evalScopeFrame.getLexicalParentFrame();
-            }
-        }
-        VarRef[] callerVarRefs = callerBytecodeFunction.getVarRefs();
-        if (callerVarRefs != null) {
-            bindCapturedWithObjects(callerVarRefs.length);
-            for (int captureSlot = 0; captureSlot < callerVarRefs.length; captureSlot++) {
-                String capturedVarName = callerBytecodeFunction.getCapturedVarName(captureSlot);
-                if (capturedVarName == null || capturedVarName.startsWith("#")) {
-                    continue;
-                }
-                if (localVarNameToIndex.keySet().contains(capturedVarName)) {
-                    continue;
-                }
-                // A named function expression's own name, from an enclosing parameter list, is immutable; a function
-                // declaration's own name is a binding of the code around it like any other.
-                if (inheritedParameterScopeFunctionNames.contains(capturedVarName)) {
-                    JSValue capturedValue = callerFrame.getVarRef(captureSlot);
-                    overlay.bind(capturedVarName, capturedValue);
-                    overlay.makeImmutable(capturedVarName, capturedValue);
-                } else {
-                    overlay.bind(capturedVarName, callerVarRefs[captureSlot]);
-                }
             }
         }
         // ES2024 15.2.5: a default initializer runs in the parameter environment, whose
@@ -141,8 +156,41 @@ final class EvalCallerBindings {
         // frame and the name maps to the body one, so while the frame is still
         // initializing parameters the name has to be pointed back at the function.
         overlay.bindParameterFunction(callerFrame, callerBytecodeFunction);
-        overlay.bindDynamicVariables(callerFrame, localVarNameToIndex.keySet());
-        bindWithObjects();
+        overlay.bindDynamicVariables(callerFrame, isInParameterList(), localVarNameToIndex.keySet());
+    }
+
+    /**
+     * Bind the locals of an enclosing frame that no nearer binding hides.
+     *
+     * @param frame
+     *            the frame
+     * @param scope
+     *            its locals that are in scope
+     */
+    private void bindFrameLocals(StackFrame frame, DirectEvalScope scope) {
+        JSBytecodeFunction function = (JSBytecodeFunction) frame.getFunction();
+        String[] names = function.getBytecode().getLocalVarNames();
+        if (names == null) {
+            return;
+        }
+        for (int slot : scope.getLocalIndexes()) {
+            String name = names[slot];
+            JSValue value = frame.getLocals()[slot];
+            if (name == null || name.startsWith("#") || isBound(name) || VirtualMachine.isUninitializedMarker(value)) {
+                continue;
+            }
+            if (slot == function.getSelfLocalIndex() && !frame.hasDynamicVarBindingAlias(name)) {
+                // A named function expression's own name, which no var of eval code has taken over, is immutable.
+                overlay.bind(name, value);
+                overlay.makeImmutable(name, value);
+            } else {
+                bind(name,
+                        scope.isInParameterList()
+                                ? frame.getOrCreateParameterVarRef(slot)
+                                : frame.getOrCreateLocalVarRef(slot),
+                        scope.isConstant(slot));
+            }
+        }
     }
 
     void bindLocals(JSContext callerContext, String code, boolean shouldOverlayTopLevelLexicals) {
@@ -163,37 +211,8 @@ final class EvalCallerBindings {
                 overlay.makeImmutable(name, value);
                 return;
             }
-            overlay.bind(name, localVarRef(i));
-            if (directEvalScope.isConstant(i)) {
-                overlay.makeImmutable(name, value);
-                constantOverlayBindingNames.add(name);
-            }
+            bind(name, localVarRef(i), directEvalScope.isConstant(i));
         });
-    }
-
-    private void bindWithObjectProperties(List<WithObjectCandidate> withObjectCandidates, Set<String> excludedNames) {
-        withObjectCandidates.sort(Comparator.comparingInt(WithObjectCandidate::depth));
-        for (WithObjectCandidate withObjectCandidate : withObjectCandidates) {
-            JSObject withObject = withObjectCandidate.object();
-            for (JSPropertyKey propertyKey : withObject.ownPropertyKeys()) {
-                if (!propertyKey.isString()) {
-                    continue;
-                }
-                String keyName = propertyKey.asString();
-                if (!excludedNames.contains(keyName)) {
-                    overlay.bind(keyName, withObject.get(propertyKey));
-                }
-            }
-        }
-    }
-
-    private void bindWithObjects() {
-        List<WithObjectCandidate> withObjectCandidates = new ArrayList<>();
-        JSValue[] callerLocals = callerFrame.getLocals();
-        for (int i : directEvalScope.getLocalIndexes()) {
-            addWithObjectCandidate(withObjectCandidates, localVarNames[i], callerLocals[i]);
-        }
-        bindWithObjectProperties(withObjectCandidates, Set.of());
     }
 
     /**
@@ -293,6 +312,9 @@ final class EvalCallerBindings {
                 }
                 continue;
             }
+            if (!strict && !directEvalScope.isInParameterList()) {
+                callerFrame.separateParameterVar(name);
+            }
             JSValue existing = callerFrame.getDynamicVarBinding(name);
             JSValue initial = existing == null ? JSUndefined.INSTANCE : existing;
             if (visible) {
@@ -302,6 +324,9 @@ final class EvalCallerBindings {
                 // The declaration is a new binding of the caller's variable environment, which the caller reads from
                 // now on; an enclosing binding of the same name, bound for the eval, keeps its value.
                 callerFrame.setDynamicVarBinding(name, initial);
+                if (directEvalScope.isInParameterList()) {
+                    callerFrame.markParameterVar(name);
+                }
             }
         }
     }
@@ -310,9 +335,9 @@ final class EvalCallerBindings {
         return localVarNameToIndex.containsKey(name);
     }
 
-    /** Whether a local of the frame named {@code name} is in scope at the call, bound for the eval or not. */
-    boolean hasVisibleLocal(String name) {
-        return visibleNameToIndex.containsKey(name);
+    /** Whether the caller has a local of the name, or a nearer binding of it is bound already. */
+    private boolean isBound(String name) {
+        return localVarNameToIndex.containsKey(name) || overlay.boundNames().contains(name);
     }
 
     /**
@@ -340,7 +365,6 @@ final class EvalCallerBindings {
      */
     void push(JSEvalEnvironment environment) {
         constantOverlayBindingNames.remove(activeOwnParameterScopeFunctionName);
-        environment.setCallerBindings(overlay.homes(), constantOverlayBindingNames);
         overlay.push(environment, constantOverlayBindingNames);
     }
 
@@ -362,14 +386,6 @@ final class EvalCallerBindings {
             if (name != null && !name.startsWith("#")) {
                 visitor.visit(i, name, locals[i]);
             }
-        }
-    }
-
-    /** Add a with object's binding: a slot of that name holding an object, which it does once the statement ran. */
-    private static void addWithObjectCandidate(List<WithObjectCandidate> withObjectCandidates, String name,
-            JSValue value) {
-        if (name != null && name.startsWith(WITH_OBJECT_LOCAL_PREFIX) && value instanceof JSObject withObject) {
-            withObjectCandidates.add(new WithObjectCandidate(parseWithDepth(name), withObject));
         }
     }
 
@@ -409,25 +425,8 @@ final class EvalCallerBindings {
         return character == '_' || character == '$';
     }
 
-    private static int parseWithDepth(String localName) {
-        int depth = 0;
-        int index = WITH_OBJECT_LOCAL_PREFIX.length();
-        while (index < localName.length()) {
-            char current = localName.charAt(index);
-            if (current < '0' || current > '9') {
-                return depth;
-            }
-            depth = depth * 10 + (current - '0');
-            index++;
-        }
-        return depth;
-    }
-
     @FunctionalInterface
     private interface LocalVisitor {
         void visit(int slot, String name, JSValue value);
-    }
-
-    private record WithObjectCandidate(int depth, JSObject object) {
     }
 }

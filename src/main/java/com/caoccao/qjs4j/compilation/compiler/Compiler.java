@@ -32,6 +32,7 @@ import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
 
 import java.util.Map;
 import java.util.Objects;
@@ -51,6 +52,7 @@ public final class Compiler {
     private boolean evalAllowSuperCall;
     private boolean evalAllowSuperProperty;
     private Map<String, JSSymbol> evalPrivateSymbols;
+    private EvalSurroundings evalSurroundings;
     private final String fileName;
     private boolean inheritedStrictMode;
     private boolean isEval; // true if compiling eval code
@@ -70,6 +72,7 @@ public final class Compiler {
         this.inheritedStrictMode = false;
         this.isEval = false;
         this.evalPrivateSymbols = Map.of();
+        this.evalSurroundings = EvalSurroundings.NONE;
         this.predeclareProgramLexicalsAsLocals = false;
         this.blockedAnnexBFunctionNames = Set.of();
         this.variableObjectFunctionNames = Set.of();
@@ -110,7 +113,7 @@ public final class Compiler {
         boolean isModule = ast.isModule();
         try {
             validateTopLevelUsingDeclarations(ast, isModule);
-            BytecodeCompiler compiler = new BytecodeCompiler();
+            BytecodeCompiler compiler = new BytecodeCompiler(evalSurroundings);
             compiler.setContext(context);
             compiler.setSourceCode(source);
             compiler.setPredeclareProgramLexicalsAsLocals(predeclareProgramLexicalsAsLocals);
@@ -130,6 +133,7 @@ public final class Compiler {
             boolean strict = isModule || ast.isStrict();
             JSBytecodeFunction func = new JSBytecodeFunction(context, bytecode, name, 0, JSValue.NO_ARGS, null, true,
                     false, false, false, strict, null);
+            compiler.initializeCaptures(func);
             func.setProgram(true);
             return new CompileResult(func, ast);
         } catch (JSCompilerException | JSErrorException e) {
@@ -235,6 +239,18 @@ public final class Compiler {
 
     public Compiler setEvalPrivateSymbols(Map<String, JSSymbol> evalPrivateSymbols) {
         this.evalPrivateSymbols = evalPrivateSymbols != null ? evalPrivateSymbols : Map.of();
+        return this;
+    }
+
+    /**
+     * Set what is around the call of the direct eval whose code this compiles.
+     *
+     * @param evalSurroundings
+     *            the surroundings
+     * @return this compiler for chaining
+     */
+    public Compiler setEvalSurroundings(EvalSurroundings evalSurroundings) {
+        this.evalSurroundings = evalSurroundings;
         return this;
     }
 

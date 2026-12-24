@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
 
 /**
@@ -46,7 +47,23 @@ public final class CompiledCode {
      * @return the compiled function, or a copy of it when others may evaluate the code too
      */
     public JSBytecodeFunction createFunction() {
-        return shared ? function.copyProgram() : function;
+        return shared ? function.copyProgram(null) : function;
+    }
+
+    /**
+     * The function that runs the code of a direct eval once.
+     *
+     * @param variables
+     *            the variables of the caller that the code captures, in the order of {@link #getCapturedNames()}
+     * @return a copy of the compiled function
+     */
+    JSBytecodeFunction createFunction(VarRef[] variables) {
+        return function.copyProgram(variables);
+    }
+
+    /** The hidden locals around the call of a direct eval that the code captures, or null when it captures none. */
+    String[] getCapturedNames() {
+        return function.getCapturedVarNames();
     }
 
     Program.GlobalDeclarations getDeclarations() {

@@ -464,9 +464,12 @@ public final class PropertyOpcodes {
             JSValue index, JSValue value) {
         VirtualMachine vm = frame.virtualMachine;
         if (JSTypeChecking.isNullish(receiver)) {
-            Object name = fieldName != null ? fieldName : JSPropertyKey.fromValue(vm.context, index);
-            vm.context.throwTypeError(
-                    "cannot set property '" + name + "' of " + (receiver instanceof JSNull ? "null" : "undefined"));
+            // An object as the key is not converted, which would run script: the receiver fails first.
+            String name = fieldName != null || index instanceof JSObject
+                    ? fieldName
+                    : JSPropertyKey.fromValue(vm.context, index).toPropertyString();
+            vm.context.throwTypeError("Cannot set properties of " + (receiver instanceof JSNull ? "null" : "undefined")
+                    + (name != null ? " (setting '" + name + "')" : ""));
             vm.pendingException = vm.context.takePendingException();
             return;
         }
@@ -481,8 +484,10 @@ public final class PropertyOpcodes {
             // Inherited setters receive the original primitive.
             boolean success = target.setWithResult(key, value, receiver);
             if (!frame.capturePendingException() && !success && vm.context.isStrictMode()) {
-                vm.context.throwTypeError("Cannot create property '" + (fieldName != null ? fieldName : key) + "' on "
-                        + JSTypeChecking.typeof(receiver) + " '" + receiver + "'");
+                boolean readOnly = receiver instanceof JSString && target.hasOwnProperty(key);
+                vm.context.throwTypeError((readOnly ? "Cannot assign to read only" : "Cannot create") + " property '"
+                        + key.toPropertyString() + (readOnly ? "' of " : "' on ") + JSTypeChecking.typeof(receiver)
+                        + " '" + receiver + "'");
                 vm.pendingException = vm.context.takePendingException();
             }
         } catch (JSVirtualMachineException e) {

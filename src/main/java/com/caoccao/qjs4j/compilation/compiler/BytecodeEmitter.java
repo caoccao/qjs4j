@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeMetadata;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
+import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.io.ByteArrayOutputStream;
@@ -60,7 +61,7 @@ public final class BytecodeEmitter {
      * The scopes open at each direct eval call, innermost first, by the call instruction's position. They are read when
      * the code is built, once every one of them holds all its declarations.
      */
-    private Map<Integer, List<CompilerScope>> directEvalScopeChains;
+    private Map<Integer, DirectEvalScopeChain> directEvalScopeChains;
     /**
      * QuickJS's {@code pc2line} table, as flattened (pc, line, column) triples in ascending pc order: the source
      * position of the instructions from each pc up to the next entry's.
@@ -105,13 +106,15 @@ public final class BytecodeEmitter {
         if (directEvalScopeChains != null) {
             directEvalScopes = new HashMap<>();
             for (var entry : directEvalScopeChains.entrySet()) {
-                directEvalScopes.put(entry.getKey(), ScopeManager.resolveDirectEvalScope(entry.getValue()));
+                DirectEvalScopeChain chain = entry.getValue();
+                directEvalScopes.put(entry.getKey(),
+                        ScopeManager.resolveDirectEvalScope(chain.openScopes(), chain.surroundings()));
             }
         }
         if (closureScopeChains != null) {
             for (ClosureScopeChain chain : closureScopeChains) {
-                chain.function().getTemplate()
-                        .setCreationScope(ScopeManager.resolveDirectEvalScope(chain.openScopes()));
+                chain.function().getTemplate().setCreationScope(
+                        ScopeManager.resolveDirectEvalScope(chain.openScopes(), EvalSurroundings.NONE));
             }
         }
         BytecodeMetadata metadata = new BytecodeMetadata(localCount, localVarNames,
@@ -267,12 +270,14 @@ public final class BytecodeEmitter {
      *
      * @param scopeManager
      *            the function's scopes
+     * @param surroundings
+     *            what else the eval code has to know of the code around the call
      */
-    void emitDirectEvalScope(ScopeManager scopeManager) {
+    void emitDirectEvalScope(ScopeManager scopeManager, EvalSurroundings surroundings) {
         if (directEvalScopeChains == null) {
             directEvalScopeChains = new HashMap<>();
         }
-        directEvalScopeChains.put(codeSize, scopeManager.openScopes());
+        directEvalScopeChains.put(codeSize, new DirectEvalScopeChain(scopeManager.openScopes(), surroundings));
     }
 
     void emitDrops(int count) {
@@ -433,12 +438,6 @@ public final class BytecodeEmitter {
         sourcePositions[sourcePositionsSize++] = location.column();
     }
 
-    /** Store a value emitted before its object and property key. */
-    void emitStoreValueBelowReference() {
-        emitOpcode(Opcode.ROT3L);
-        emitOpcode(Opcode.PUT_REF_VALUE);
-    }
-
     /** Push the prototype of the home object for a super property access. */
     void emitSuperBase() {
         emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_HOME_OBJECT);
@@ -555,5 +554,9 @@ public final class BytecodeEmitter {
 
     /** The scopes open, innermost first, where a closure of a function is created. */
     private record ClosureScopeChain(JSBytecodeFunction function, List<CompilerScope> openScopes) {
+    }
+
+    /** The scopes open at a direct eval call, innermost first, and what is around the function's own. */
+    private record DirectEvalScopeChain(List<CompilerScope> openScopes, EvalSurroundings surroundings) {
     }
 }

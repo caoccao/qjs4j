@@ -19,6 +19,14 @@
 - `#x in object` is true only if the object itself has the private element. Before, it also searched the prototypes and called a proxy's `has` trap.
 - Adding a private method or accessor to a proxy no longer calls its `getPrototypeOf` trap, and works if the proxy is revoked. `super` in a private method always starts at the prototype of its class.
 - `typeof name` in a `with` statement looks the name up on the object, so `with ({ a: 'x' }) typeof a` gives `"string"`. A variable declared inside the `with` statement now takes precedence over a property of the same name. Class fields and static blocks see the object too.
+- Every form of assignment in a `with` statement now goes to the object if it has the name: logical assignments, destructuring, loop variables and `var` declarations too, and also if the name is a constant outside. Direct `eval` in a `with` statement reads, writes and deletes the properties of the object itself. Before, it worked on a copy.
+- A closure created in a `with` statement in a loop keeps the object of its own iteration.
+- `for (var x of list)` and `for (var x in object)` inside a block, such as an `if` or `try` block or another loop, now assign the variable of the function. Before, they assigned a separate variable, and `x` was `undefined` after the block.
+- A variable that non-strict `eval` code declares in a function is now seen by the closures in that function. One declared by `eval` in a default parameter value no longer becomes a global variable. Constants and the names of function expressions cannot be changed by `eval` code in a nested function, and `eval('delete x')` returns `false` for a variable of the function.
+- `super()` in an arrow function, in direct `eval` or in a default parameter value now adds the fields and private methods of the class to the instance.
+- Field initializers no longer see the parameters and variables of the constructor. In `const a = 1; class C { x = a; constructor(a) {} }`, `x` is always `1`.
+- `yield` can be followed directly by a template literal.
+- Assigning to a character of a `String` object, such as `new String('abc')[0] = 'x'`, is ignored in non-strict code and throws a `TypeError` in strict code. This also applies to objects that inherit from a `String` object.
 - `Reflect.ownKeys()` no longer lists internal symbols for a class with computed field names. For a `String` object it lists the character indices, and `Object.keys()` no longer lists them twice after the object is sealed or frozen.
 - A class can add private fields, methods and accessors to an object that is not extensible, for example a frozen object that its base class returns, as in V8. `JSRuntimeOptions.setNonExtensibleAppliesToPrivate(true)` makes this a `TypeError`, as the TC39 proposal "Non-extensible Applies to Private" has it.
 - `Reflect.ownKeys()` and similar functions no longer list the private names of an array, and freezing an array no longer makes its private fields read-only.

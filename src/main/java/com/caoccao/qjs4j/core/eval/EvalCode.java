@@ -23,11 +23,13 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
+import java.util.Arrays;
 import java.util.Set;
 
 /**
@@ -109,6 +111,7 @@ final class EvalCode {
             compiler.setInheritedStrictMode(inheritedStrictMode || caller.isStrict() || context.isStrictMode());
             compiler.setClassFieldEval(classInitializer);
             scope = caller.getBytecode().getMetadata().getDirectEvalScope(callerFrame.getProgramCounter());
+            compiler.setEvalSurroundings(scope.getSurroundings());
         }
         if (kind == Kind.DIRECT_EVAL) {
             compiler.setEvalContextFlags(superProperty, newTarget, superCall);
@@ -118,6 +121,26 @@ final class EvalCode {
         superCallAllowed = superCall;
         superPropertyAllowed = superProperty;
         key = module ? null : compiler.getCacheKey(scope);
+    }
+
+    /**
+     * The variable that a hidden local around the call of a direct eval is, which the caller has or has captured.
+     *
+     * @param name
+     *            the name of the local
+     * @return the variable
+     */
+    private VarRef captureVariable(String name) {
+        JSBytecodeFunction caller = (JSBytecodeFunction) callerFrame.getFunction();
+        String[] localNames = caller.getBytecode().getLocalVarNames();
+        for (int local : creationScope.getLocalIndexes()) {
+            if (name.equals(localNames[local])) {
+                return creationScope.isInParameterList()
+                        ? callerFrame.getOrCreateParameterVarRef(local)
+                        : callerFrame.getOrCreateLocalVarRef(local);
+            }
+        }
+        return caller.getVarRefs()[Arrays.asList(caller.getCapturedVarNames()).indexOf(name)];
     }
 
     /**
@@ -158,6 +181,23 @@ final class EvalCode {
     /** Whether a module, which {@link #compile(Set, Set)} has compiled, has a top-level await. */
     boolean containsAwait() {
         return program.containsAwait();
+    }
+
+    /**
+     * The function that runs the code once.
+     *
+     * @param code
+     *            what {@link #compile(Set, Set)} returned
+     * @return the function, with the variables around the call that the code captures
+     */
+    JSBytecodeFunction createFunction(CompiledCode code) {
+        String[] captures = code.getCapturedNames();
+        if (captures == null) {
+            return code.createFunction();
+        }
+        VarRef[] variables = new VarRef[captures.length];
+        Arrays.setAll(variables, i -> captureVariable(captures[i]));
+        return code.createFunction(variables);
     }
 
     private void find() {

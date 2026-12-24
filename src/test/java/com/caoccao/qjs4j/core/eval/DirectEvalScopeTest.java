@@ -1319,6 +1319,300 @@ class DirectEvalScopeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAFunctionOfAnEvalCallsEval() {
+        assertStringWithJavet(
+                """
+                        (function named() {
+                          const a = 1; let b = 1;
+                          const results = [];
+                          for (const code of ['a = 2', 'b = 2', 'named = 2', 'c = 2', 'typeof c', '[a, b, typeof named].join()']) {
+                            try { results.push(eval('code => eval(code)')(code)); } catch (e) { results.push(e.name); }
+                            try { results.push((() => eval('code => eval(code)'))()(code)); } catch (e) { results.push(e.name); }
+                          }
+                          const c = 1;
+                          return results.join('|');
+                        })()""",
+                """
+                        (function () {
+                          const functions = [];
+                          for (let i of [1, 2]) { functions.push(eval("() => eval('i')")); }
+                          { let i = 3; functions.push(eval("let j = 4; () => eval('i + j')")); }
+                          return functions.map(f => f()).join();
+                        })()""");
+    }
+
+    @Test
+    public void testAFunctionOfAnEvalInsideAnEvalSeesTheNearestBinding() {
+        assertStringWithJavet(
+                """
+                        (function () {
+                          { const f = () => eval('late = 2'); const late = 1; try { f(); } catch (e) { return e.message + late; } }
+                        })()""",
+                """
+                        (function () {
+                          let b = 'outer';
+                          return eval(`
+                            const results = [];
+                            { let b = 'block'; const f = eval('() => b'), g = eval('value => { b = value; }');
+                              results.push(f()); g('set'); results.push(f(), b); }
+                            try { throw 'caught'; } catch (b) { results.push(eval('() => b')()); }
+                            results.push((b => eval('() => b'))('parameter')(), eval('() => b')());
+                            { const b = 1; try { eval('() => { b = 2; }')(); } catch (e) { results.push(e.name, b); } }
+                            results.join()`) + b;
+                        })()""", """
+                        (function (object) {
+                          let b = 'outer';
+                          return eval("with (object) { let b = 'block'; const f = eval('() => [a, b].join()'); f(); }");
+                        })({ a: 'property' })""");
+    }
+
+    @Test
+    public void testAFunctionsOwnNameInAnEvalInsideAnEval() {
+        assertStringWithJavet("""
+                (function () {
+                  let b = 1;
+                  return eval("(function b() { return (function () { return eval('() => typeof b'); })(); })()()");
+                })()""", """
+                (function () {
+                  let b = 1;
+                  return eval("(function b() { return eval('() => { b = 2; return typeof b; }'); })()()") + b;
+                })()""");
+    }
+
+    @Test
+    public void testCatchParameterDoesNotHideTheLexicalBindingOfTheFunction() {
+        assertStringWithJavet(
+                """
+                        (function () {
+                          let a = 1;
+                          try { throw 2; } catch (a) { try { eval('var a = 3'); return 'none'; } catch (e) { return e.name + a; } }
+                        })()""",
+                """
+                        (function () {
+                          let b = 1;
+                          try { throw 2; } catch (a) { eval('var a = 3'); }
+                          return [a, b].join();
+                        })()""");
+    }
+
+    @Test
+    public void testDeletedVariableUncoversWhatItHid() {
+        assertStringWithJavet(
+                """
+                        (function () {
+                          return eval(`var a = 1;
+                            eval("var a = null; const results = [delete a]; try { (() => a)(); } catch (e) { results.push(e.name); } results.join()")`);
+                        })()""",
+                """
+                        (function () {
+                          let a = 'outer'; const b = 'constant';
+                          const results = (function () {
+                            const results = [eval("var a = 1; delete a; typeof a"), eval("var a = 1; eval('delete a'); a"),
+                              eval("var a = 1; (() => delete a)(); a = 'assigned'; a")];
+                            try { eval('var b = 1; delete b; b = 2'); } catch (e) { results.push(e.message); }
+                            eval('var a = 2; delete a');
+                            a += '!';
+                            return results.concat(a, b);
+                          })();
+                          return results.concat(a, b).join('|');
+                        })()""",
+                """
+                        (function () {
+                          const results = [];
+                          for (const code of ['var a = 1; delete a; typeof a', "var a = 1; eval('var a = 2; delete a'); typeof a",
+                            'var a = 1; delete a; var a = 3; typeof globalThis.a', 'typeof a']) { results.push(eval(code)); }
+                          delete globalThis.a;
+                          return results.join();
+                        })()""",
+                """
+                        (function a() { return (function () { eval('var a = 1'); return eval('delete a; typeof a'); })(); })()""",
+                """
+                        (function a() {
+                          return eval("(function () { eval('var a = 1'); return (() => eval('delete a') + typeof a)(); })() + typeof a");
+                        })()""");
+    }
+
+    @Test
+    public void testDeleteLeavesTheVariablesOfTheCaller() {
+        assertStringWithJavet(
+                """
+                        (function (a) {
+                          var b = 1; let c = 2;
+                          try { throw 3; } catch (d) {
+                            return [eval('delete a'), eval('delete b'), eval('delete c'), eval('delete d'), eval('delete arguments'),
+                              (() => eval('delete b'))(), eval('(() => delete b)()'), a, b, c, d].join();
+                          }
+                        })(0)""",
+                """
+                        (function named() { return [eval('delete named'), typeof named, eval('delete undeclared')].join(); })()""",
+                """
+                        (function () {
+                          eval('var a = 1; function f() {}');
+                          return [eval('delete a'), typeof a, eval('var b = 1; delete b'), (() => eval('delete f'))(), typeof f].join();
+                        })()""");
+    }
+
+    @Test
+    public void testEvalInAFunctionOfTheParameterListDoesNotSeeTheVariablesOfTheBody() {
+        assertStringWithJavet("""
+                (function (read = () => eval('typeof a'), readLater = eval('() => typeof a')) {
+                  eval("var a = 'body'");
+                  return [read(), readLater(), typeof a].join();
+                })()""", """
+                (function (x = eval('var a = 1'), read = () => eval('a'), readLater = eval('() => a')) {
+                  eval('var a = 2');
+                  return [read(), readLater(), a].join();
+                })()""", """
+                (function (count = eval('var a = 1; () => a++')) { count(); return [a, count(), a].join(); })()""");
+    }
+
+    @Test
+    public void testEvalInsideEvalAssignsTheSameVariable() {
+        assertStringWithJavet("""
+                (function () { eval("var a = 'first'; eval(\\"var a = 'second'\\")"); return a; })()""", """
+                (function () { eval("eval(\\"var a = 'inner'\\"); var a;"); return a; })()""", """
+                (function () { eval("var a = 1; eval('var b = a + 1; a = 7')"); return [a, b].join(); })()""", """
+                (function () { eval("function a() {} eval('a = 2')"); return String(a); })()""",
+                """
+                        (function () { eval("var a = 1; (() => { a++; })(); [1].forEach(() => { a++; })"); return String(a); })()""");
+    }
+
+    @Test
+    public void testFunctionsSeeTheVariablesThatEvalCodeDeclaresAroundThem() {
+        assertStringWithJavet("""
+                (function () {
+                  let a = 'outer';
+                  const b = 'outer';
+                  function inner() {
+                    const early = () => a;
+                    eval("var a = 'inner'; var b = 1;");
+                    const results = [a, early(), (() => () => a)()(), typeof a, (function () { return a; })()];
+                    a += '!'; results.push(a);
+                    (() => { a += '?'; [a] = [a + '.']; b++; ++b; })();
+                    b += 1;
+                    results.push(a, ++b, b++, b, delete a, a, (() => delete b)(), b);
+                    return results.join();
+                  }
+                  return [inner(), a, b].join('|');
+                })()""", """
+                (function () {
+                  let a = 1;
+                  const count = (function () {
+                    eval('0');
+                    a++; ++a; a += 1;
+                    return [a, (() => { a++; return a; })()].join();
+                  })();
+                  return [count, a].join('|');
+                })()""", """
+                (function () {
+                  let a = 1;
+                  return (function () { eval('var a = 5'); return [++a, a++, a, --a, a--, a].join(); })() + a;
+                })()""", """
+                (function () {
+                  const a = 1;
+                  return (function () {
+                    eval("var a = 'variable'");
+                    (() => { 'use strict'; eval("a = 'strict'"); })();
+                    return a;
+                  })() + a;
+                })()""",
+                """
+                        (function () {
+                          let call = () => 'outer';
+                          return (function () { eval('var call = function () { return this === globalThis; }'); return (() => String(call()))(); })();
+                        })()""");
+    }
+
+    @Test
+    public void testNamesThatCannotChange() {
+        assertStringWithJavet(
+                """
+                        (function named() {
+                          const a = 1; let b = 1;
+                          const results = [];
+                          for (const code of ['a = 2', 'a++', '[a] = [2]', 'for (a of [2]);', '(() => { a = 2; })()', "eval('a = 2')",
+                            'b = 2', 'named = 2']) {
+                            (() => { try { results.push(eval(code)); } catch (e) { results.push(e.message); } })();
+                          }
+                          return results.concat(a, b, typeof named).join('|');
+                        })()""",
+                """
+                        (function () {
+                          const a = 1;
+                          return [(() => { eval('var a = 2'); eval('a = 3'); return a; })(), (() => { eval('var a = 2; a = 4'); return a; })(),
+                            (function (a) { eval('a = 5'); return a; })(0), a].join();
+                        })()""",
+                """
+                        (function named() {
+                          eval('var named = 1');
+                          return [(() => { eval('named = 2'); return named; })(), named].join();
+                        })()""",
+                """
+                        (function named() { return (() => { 'use strict'; try { eval('named = 1'); } catch (e) { return e.message; } })(); })()""",
+                """
+                        (function () {
+                          let write;
+                          const a = 1;
+                          (() => { write = eval('() => { a = 2; }'); })();
+                          try { write(); } catch (e) { return e.message + a; }
+                        })()""",
+                """
+                        (() => { class A { method() { try { eval('A = 1'); } catch (e) { return e.message + typeof A; } } }
+                          return new A().method(); })()""");
+    }
+
+    @Test
+    public void testTypeofFindsTheNearestBinding() {
+        assertStringWithJavet(
+                """
+                        (function () {
+                          var a = 'outer';
+                          return [(function a() { return eval('typeof a'); })(), (function () { let a = 1; return eval('typeof a'); })(),
+                            (function (a) { return eval('typeof a'); })(null), (function () { eval('var a = 1n'); return eval('typeof a'); })(),
+                            (() => eval('typeof a'))()].join();
+                        })()""");
+    }
+
+    @Test
+    public void testUninitializedVariableIsNamed() {
+        assertStringWithJavet("""
+                (function () {
+                  const results = [];
+                  for (const read of [() => a, () => typeof a, () => a.b, () => { a++; }, () => eval('a')]) {
+                    try { read(); } catch (e) { results.push(e.name + e.message); }
+                  }
+                  let a = 1;
+                  return results.join('|');
+                })()""");
+    }
+
+    @Test
+    public void testVariablesOfEvalCodeInAParameterList() {
+        assertStringWithJavet("""
+                (function (x = eval("var a = 'list'"), read = () => a, write = value => { a = value; }) {
+                  const results = [a, read()];
+                  write('written');
+                  results.push(a, read(), typeof globalThis.a);
+                  return results.join();
+                })()""", """
+                (function (x = eval("var a = 'list'"), read = () => a) {
+                  eval("var a = 'body'");
+                  return [a, read()].join();
+                })()""", """
+                (function (x = eval("var a = 'list'")) {
+                  eval('var a');
+                  return typeof a;
+                })()""",
+                """
+                        (function (x = eval('function f() { return 5; }'), y = f(), call = () => f()) { return [y, call(), f(), typeof globalThis.f].join(); })()""",
+                """
+                        (function (read = () => typeof a, x = eval('var a = 1')) { return read(); })()""", """
+                        (function (read = () => typeof a) { eval('var a = 1'); return read() + typeof a; })()""",
+                """
+                        ((x = eval('var a = 1'), read = () => eval('a'), remove = () => delete a) => [read(), remove(), typeof a].join())()""");
+    }
+
+    @Test
     void theParameterListAndTheBodyShareAParameterNoEvalShadows() {
         // Until an eval of the body declares a var of its name, a parameter is one binding for the functions of the
         // parameter list and those of the body, before and after the call returns. In the last function only a function

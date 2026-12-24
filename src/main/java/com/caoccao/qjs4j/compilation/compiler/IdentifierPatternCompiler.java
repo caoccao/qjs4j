@@ -19,85 +19,56 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.Identifier;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
-import java.util.Deque;
-
 /**
- * Compiles Identifier pattern assignments into bytecode. Handles var/let/const declarations, global scope, TDZ,
- * with-objects, and pre-resolved binding references.
+ * Compiles Identifier pattern assignments into bytecode. Handles var/let/const declarations, global scope, TDZ and
+ * with-objects.
  */
 final class IdentifierPatternCompiler {
 
     private IdentifierPatternCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, Identifier id) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        // Stack: [value]
-        // Assign value to identifier binding
-        String varName = id.getName();
-        if (emitAssignmentUsingPreResolvedBindingReference(compilerContext, varName)) {
-            // Assignment consumed by a cached ResolveBinding reference.
-        } else if (compilerContext.useExistingBindingInParentScopes
-                && compilerContext.withObjectManager.hasActiveWithObject()) {
-            AssignmentExpressionCompiler.emitIdentifierReference(compilerContext, varName);
-            emitter.emitStoreValueBelowReference();
-        } else if (compilerContext.inGlobalScope && compilerContext.tdzLocals.contains(varName)) {
-            // TDZ local: let/const was pre-declared as a local for TDZ enforcement
-            Integer tdzLocal = compilerContext.scopeManager.findLocalInScopes(varName);
-            if (tdzLocal != null) {
-                emitter.emitPutLocal(tdzLocal);
-            } else {
-                emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
-            }
-        } else if (compilerContext.inGlobalScope) {
-            emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
-        } else if (compilerContext.varInGlobalProgram) {
-            // var declaration in global program inside a block (for, try, if, etc.).
-            // var is global-scoped, so use PUT_VAR — UNLESS the name is already
-            // a local (e.g., catch parameter per ES B.3.5), in which case use PUT_LOCAL.
-            Integer existingLocal = compilerContext.scopeManager.findLocalInScopes(varName);
-            if (existingLocal != null) {
-                emitter.emitPutLocal(existingLocal);
-            } else {
-                emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
-            }
+    /**
+     * Give the value to the variable a {@code var} declaration names. It exists already, a local of the function or a
+     * global variable, and the name can also be a scope object's property or a catch parameter in between.
+     * <p>
+     * Stack: value ->
+     */
+    private static void assignVariable(CompilerContext compilerContext, String name) {
+        WithReference reference = WithReference.find(compilerContext, name);
+        if (reference != null) {
+            reference.emitAssignment();
+            return;
+        }
+        Integer local = compilerContext.scopeManager.findLocalInScopes(name);
+        if (local != null) {
+            compilerContext.emitter.emitPutLocal(local);
         } else {
-            Integer localIndex;
-            if (compilerContext.useExistingBindingInParentScopes
-                    && compilerContext.varDeclarationScopeOverride != null) {
-                CompilerScope varDeclarationScope = compilerContext.varDeclarationScopeOverride;
-                localIndex = varDeclarationScope.declareLocal(varName);
-            } else if (compilerContext.useExistingBindingInParentScopes) {
-                localIndex = compilerContext.scopeManager.findLocalInScopes(varName);
-                if (localIndex == null) {
-                    localIndex = compilerContext.scopeManager.currentScope().declareLocal(varName);
-                }
-            } else {
-                // let/const declarations are lexical. They should resolve only against
-                // the current scope so block bindings shadow outer bindings.
-                localIndex = compilerContext.scopeManager.currentScope().declareLocal(varName);
-            }
-            emitter.emitPutLocal(localIndex);
+            compilerContext.emitter.emitOpcodeAtom(Opcode.PUT_VAR, name);
         }
     }
 
-    private static boolean emitAssignmentUsingPreResolvedBindingReference(CompilerContext compilerContext,
-            String variableName) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        Deque<CompilerContext.PreResolvedReference> references = compilerContext.preResolvedBindingReferences
-                .get(variableName);
-        if (references == null || references.isEmpty()) {
-            return false;
+    /** Stack: value -> */
+    static void compile(CompilerContext compilerContext, Identifier id) {
+        String name = id.getName();
+        if (compilerContext.useExistingBindingInParentScopes) {
+            assignVariable(compilerContext, name);
+            return;
         }
-
-        CompilerContext.PreResolvedReference reference = references.removeFirst();
-        if (references.isEmpty()) {
-            compilerContext.preResolvedBindingReferences.remove(variableName);
+        // A lexical declaration names a binding of the current scope, whatever the scopes around it bind.
+        Integer local;
+        if (!compilerContext.inGlobalScope) {
+            local = compilerContext.scopeManager.currentScope().declareLocal(name);
+        } else {
+            // A let or const of a script is a local only where it was declared as one for its temporal dead zone.
+            local = compilerContext.tdzLocals.contains(name)
+                    ? compilerContext.scopeManager.findLocalInScopes(name)
+                    : null;
         }
-
-        emitter.emitGetLocal(reference.objectLocalIndex());
-        emitter.emitGetLocal(reference.propertyLocalIndex());
-        emitter.emitStoreValueBelowReference();
-        return true;
+        if (local != null) {
+            compilerContext.emitter.emitPutLocal(local);
+        } else {
+            compilerContext.emitter.emitOpcodeAtom(Opcode.PUT_VAR, name);
+        }
     }
 }

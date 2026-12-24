@@ -68,7 +68,7 @@ public class FunctionTemplateTest extends BaseTest {
         FunctionCaches caches = template.getCaches();
         assertThat(caches.findFieldReadCache(0)).isNull();
         assertThat(caches.findFieldWriteCache(0)).isNull();
-        assertThat(originalFunction.copyProgram().getTemplate()).isSameAs(template);
+        assertThat(originalFunction.copyProgram(null).getTemplate()).isSameAs(template);
         assertThat(originalFunction.createClosure(context, independent, JSUndefined.INSTANCE, JSUndefined.INSTANCE,
                 null, JSValue.NO_ARGS, new VarRef[0]).getTemplate()).isSameAs(template);
         assertThat(template.getAnalysis()).isSameAs(template.getAnalysis());

@@ -73,6 +73,9 @@ public class ExpressionContainsAwaitYieldTest {
             assertThat(array.containsAwait()).isFalse();
             assertThat(array.containsYield()).isFalse();
             assertThat(array.containsDirectEvalVarArguments()).isFalse();
+            assertThat(array.containsDirectEvalCall()).isFalse();
+            assertThat(array.containsSuperCallInArrowFunction()).isFalse();
+            assertThat(ASTNode.SyntaxQuery.SUPER_CALL.in(array)).isFalse();
             for (ASTNode.SyntaxQuery query : ASTNode.SyntaxQuery.values()) {
                 assertThat(query.cachedResult(array)).isEqualTo(query == ASTNode.SyntaxQuery.CALL);
             }
@@ -94,6 +97,18 @@ public class ExpressionContainsAwaitYieldTest {
 
         assertThat(awaitClassExpression.containsAwait()).isTrue();
         assertThat(yieldClassExpression.containsYield()).isTrue();
+    }
+
+    @Test
+    public void testDirectEvalCallsAreFoundOutsideNestedFunctions() {
+        CallExpression call = new CallExpression(new Identifier("eval", LOCATION), List.of(), false, LOCATION);
+        CallExpression optional = new CallExpression(new Identifier("eval", LOCATION), List.of(), true, LOCATION);
+        ArrowFunctionExpression arrow = new ArrowFunctionExpression(new FunctionParams(List.of(), List.of(), null),
+                call, false, LOCATION);
+
+        assertThat(new ArrayExpression(List.of(new Literal(1, LOCATION), call), LOCATION).containsDirectEvalCall())
+                .isTrue();
+        assertThat(new ArrayExpression(List.of(arrow, optional), LOCATION).containsDirectEvalCall()).isFalse();
     }
 
     @Test
@@ -165,6 +180,26 @@ public class ExpressionContainsAwaitYieldTest {
         assertThat(awaitChain.containsDirectEvalVarArguments()).isFalse();
         // Cached on every node of the spine.
         assertThat(((BinaryExpression) yieldChain).getLeft().containsYield()).isFalse();
+    }
+
+    @Test
+    public void testSuperCallsAreFoundInArrowFunctions() {
+        CallExpression call = new CallExpression(new Identifier("super", LOCATION), List.of(), false, LOCATION);
+        FunctionParams noParameters = new FunctionParams(List.of(), List.of(), null);
+        ArrowFunctionExpression arrow = new ArrowFunctionExpression(noParameters, call, false, LOCATION);
+        ArrowFunctionExpression nested = new ArrowFunctionExpression(noParameters, arrow, false, LOCATION);
+        ArrowFunctionExpression withDefault = new ArrowFunctionExpression(
+                new FunctionParams(List.of(new Identifier("a", LOCATION)), List.of(call), null),
+                new Literal(1, LOCATION), false, LOCATION);
+        ArrowFunctionExpression other = new ArrowFunctionExpression(noParameters, new Literal(1, LOCATION), false,
+                LOCATION);
+
+        assertThat(new ArrayExpression(List.of(call), LOCATION).containsSuperCallInArrowFunction()).isFalse();
+        assertThat(new ArrayExpression(List.of(other, call), LOCATION).containsSuperCallInArrowFunction()).isFalse();
+        for (Expression expression : List.of(arrow, nested, withDefault)) {
+            ArrayExpression array = new ArrayExpression(List.of(other, expression), LOCATION);
+            assertThat(array.containsSuperCallInArrowFunction()).isTrue();
+        }
     }
 
     /** ES2024 8.1.4 stops Contains at an ordinary or arrow function boundary. */

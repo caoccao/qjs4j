@@ -60,8 +60,8 @@ final class CompilerScope {
      */
     private boolean varScope;
 
-    /** The number of with objects around the scope, those of the enclosing functions included. */
-    final int withLevel;
+    /** The number of scope objects around the scope, those of the enclosing functions included. */
+    int withLevel;
 
     CompilerScope(int baseIndex, int scopeDepth, int unwindOrdinal, int withLevel) {
         this.nextLocalIndex = baseIndex;

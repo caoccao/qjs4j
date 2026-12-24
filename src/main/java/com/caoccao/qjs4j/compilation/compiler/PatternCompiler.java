@@ -46,31 +46,10 @@ final class PatternCompiler {
     }
 
     /**
-     * Assign the iteration value in a for-of loop. For var declarations, use findLocalInScopes to store to the parent
-     * scope's local (since var is function-scoped, not block-scoped). For let/const, use the normal
-     * compilePatternAssignment which creates locals in the current (loop) scope.
+     * Give the value to the variables that a {@code var} declaration's pattern names, which exist already.
+     * <p>
+     * Stack: value ->
      */
-    static void compileForOfValueAssignment(CompilerContext compilerContext, Pattern pattern, boolean isVar) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        if (isVar && pattern instanceof Identifier id) {
-            Integer localIndex = compilerContext.scopeManager.findLocalInScopes(id.getName());
-            if (localIndex != null) {
-                emitter.emitPutLocal(localIndex);
-            } else if (compilerContext.inGlobalScope) {
-                emitter.emitOpcodeAtom(Opcode.PUT_VAR, id.getName());
-            } else {
-                int idx = compilerContext.scopeManager.currentScope().declareLocal(id.getName());
-                emitter.emitPutLocal(idx);
-            }
-        } else {
-            if (isVar) {
-                compileVarPatternAssignment(compilerContext, pattern);
-            } else {
-                compile(compilerContext, pattern);
-            }
-        }
-    }
-
     static void compileVarPatternAssignment(CompilerContext compilerContext, Pattern pattern) {
         boolean previousValue = compilerContext.useExistingBindingInParentScopes;
         compilerContext.useExistingBindingInParentScopes = true;

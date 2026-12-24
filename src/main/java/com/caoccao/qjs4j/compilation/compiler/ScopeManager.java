@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
+import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
 
 import java.util.*;
 
@@ -27,11 +28,13 @@ import java.util.*;
  * operations.
  */
 final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<CompilerScope> {
+    /** The depth of the innermost scope whose names the code being compiled does not see; 0 when it sees all. */
+    private int hiddenDepth;
     private int maxLocalCount;
     private int scopeDepth;
     private final Deque<CompilerScope> scopes;
     private final UnwindOrder unwindOrder;
-    /** The number of with objects visible here, those of the enclosing functions included. */
+    /** The number of scope objects visible here, those of the enclosing functions included. */
     int withLevel;
 
     ScopeManager(UnwindOrder unwindOrder) {
@@ -39,6 +42,17 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
         this.scopes = new ArrayDeque<>();
         this.scopeDepth = 0;
         this.maxLocalCount = 0;
+    }
+
+    @Override
+    public void collectBindingLevels(Map<String, Integer> levels) {
+        for (CompilerScope scope : scopes) {
+            if (scope.withLevel > 0 && scope.getScopeDepth() > hiddenDepth) {
+                for (String name : scope.getLocals().keySet()) {
+                    levels.putIfAbsent(name, scope.withLevel);
+                }
+            }
+        }
     }
 
     CompilerScope currentScope() {
@@ -82,7 +96,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
     @Override
     public CaptureResolver.CaptureSource findBinding(String name) {
         for (CompilerScope scope : scopes) {
-            Integer index = scope.getLocal(name);
+            Integer index = getVisibleLocal(scope, name);
             if (index != null) {
                 boolean functionName = scope.isFunctionNameLocal(name);
                 return new CaptureResolver.CaptureSource(CaptureResolver.CaptureSourceType.LOCAL, index,
@@ -96,7 +110,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
     @Override
     public int findBindingWithLevel(String name) {
         for (CompilerScope scope : scopes) {
-            if (scope.getLocal(name) != null) {
+            if (getVisibleLocal(scope, name) != null) {
                 return scope.withLevel;
             }
         }
@@ -105,17 +119,12 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
 
     Integer findLocalInScopes(String name) {
         for (CompilerScope scope : scopes) {
-            Integer index = scope.getLocal(name);
+            Integer index = getVisibleLocal(scope, name);
             if (index != null) {
                 return index;
             }
         }
         return null;
-    }
-
-    String findLocalNameByIndex(int index) {
-        return scopes.stream().map(scope -> scope.getLocalNamesByIndex().get(index)).filter(Objects::nonNull)
-                .findFirst().orElse(null);
     }
 
     String[] getLocalVarNames() {
@@ -138,6 +147,11 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
         return scopeDepth;
     }
 
+    /** The local that a name in the code being compiled finds in a scope. Hidden locals are never in the way. */
+    private Integer getVisibleLocal(CompilerScope scope, String name) {
+        return scope.getScopeDepth() > hiddenDepth || name.startsWith("#") ? scope.getLocal(name) : null;
+    }
+
     boolean hasEnclosingBlockScopeLocal(String name) {
         // Per B.3.5, simple catch parameters do not block Annex B hoisting.
         // Only lexical bindings (let/const/block-scoped functions) are blockers.
@@ -145,6 +159,18 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
         // parameter list is not simple, which is no block either.
         return scopes.stream().skip(1).limit(Math.max(0L, scopes.size() - 2L))
                 .anyMatch(scope -> !scope.isVarScope() && scope.hasLexicalLocal(name));
+    }
+
+    /**
+     * Hide the names of the open scopes from the code that is compiled next: a field's initializer is part of a
+     * constructor's instructions, and does not see the constructor's parameters and variables.
+     *
+     * @return what {@link #showScopes(int)} needs to end this
+     */
+    int hideOpenScopes() {
+        int previousDepth = hiddenDepth;
+        hiddenDepth = scopeDepth;
+        return previousDepth;
     }
 
     boolean isEmpty() {
@@ -162,12 +188,18 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
     }
 
     /**
-     * The scopes open now, innermost first.
+     * The scopes open now that the code being compiled sees, innermost first.
      *
      * @return a copy of the scope chain
      */
     List<CompilerScope> openScopes() {
-        return new ArrayList<>(scopes);
+        List<CompilerScope> openScopes = new ArrayList<>(scopes);
+        openScopes.removeIf(scope -> scope.getScopeDepth() <= hiddenDepth);
+        return openScopes;
+    }
+
+    void showScopes(int previousDepth) {
+        hiddenDepth = previousDepth;
     }
 
     void updateMaxLocalCount(int localCount) {
@@ -189,7 +221,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
             CompilerScope scope = openScopes.get(depth);
             if (scope.getLocal(name) != null) {
                 if (varDepth >= 0 && depth >= varDepth) {
-                    return depth;
+                    return depth == varDepth && scope.isLexicalLocal(name) ? -2 : depth;
                 }
                 if (!scope.isSimpleCatchParam(name)) {
                     return -2;
@@ -220,10 +252,16 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
      *
      * @param openScopes
      *            the scopes open at the call, innermost first
+     * @param surroundings
+     *            what the eval code has to know of the code around the call, without the levels of these scopes'
+     *            bindings
      * @return the slots of those bindings, which of them are constant, and where each is relative to the variable
-     *         environment
+     *         environment, with the surroundings
      */
-    static DirectEvalScope resolveDirectEvalScope(List<CompilerScope> openScopes) {
+    static DirectEvalScope resolveDirectEvalScope(List<CompilerScope> openScopes, EvalSurroundings surroundings) {
+        if (openScopes.isEmpty()) {
+            return new DirectEvalScope(new int[0], null, null, null, null, false, surroundings);
+        }
         int localCount = 0;
         int varDepth = -1;
         for (int depth = 0; depth < openScopes.size(); depth++) {
@@ -239,6 +277,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
         BitSet lexicalLocalIndexes = null;
         BitSet outerLocalIndexes = null;
         Map<Integer, Integer> catchParameterVarLocalIndexes = null;
+        Map<String, Integer> bindingLevels = null;
         for (int depth = 0; depth < openScopes.size(); depth++) {
             CompilerScope scope = openScopes.get(depth);
             for (var local : scope.getLocals().entrySet()) {
@@ -248,6 +287,12 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
                 }
                 int localIndex = local.getValue();
                 localIndexes[visibleCount++] = localIndex;
+                if (scope.withLevel > 0 && surroundings != EvalSurroundings.NONE) {
+                    if (bindingLevels == null) {
+                        bindingLevels = new HashMap<>(surroundings.bindingLevels());
+                    }
+                    bindingLevels.put(name, scope.withLevel);
+                }
                 if (scope.isConstLocal(name)) {
                     if (constantLocalIndexes == null) {
                         constantLocalIndexes = new BitSet();
@@ -300,6 +345,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
         return new DirectEvalScope(
                 visibleCount == localCount ? localIndexes : Arrays.copyOf(localIndexes, visibleCount),
                 constantLocalIndexes, lexicalLocalIndexes, outerLocalIndexes, catchParameterVarLocalIndexes,
-                varDepth < 0 && outermost.isParameterScope());
+                varDepth < 0 && outermost.isParameterScope(),
+                bindingLevels == null ? surroundings : surroundings.withBindingLevels(bindingLevels));
     }
 }

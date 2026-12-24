@@ -2016,6 +2016,9 @@ public non-sealed class JSObject extends JSValue {
             propertyValues[offset] = value;
             return true;
         }
+        if (this instanceof JSStringObject string && string.isCharacterIndex(key)) {
+            return failSet(key, throwOnFailure);
+        }
 
         // Property doesn't exist on own object - walk prototype chain for setters/writability checks.
         // Per ES spec 9.1.9.1 OrdinarySet, if a prototype is an exotic object, delegate to its [[Set]].
@@ -2025,6 +2028,9 @@ public non-sealed class JSObject extends JSValue {
         while (proto != null) {
             if (proto instanceof JSProxy proxy) {
                 return proxy.setWithResult(key, value, receiver);
+            }
+            if (proto instanceof JSStringObject string && string.isCharacterIndex(key)) {
+                return failSet(key, throwOnFailure);
             }
             // TypedArray has exotic [[Set]] for canonical numeric index keys
             if (proto instanceof JSTypedArray typedArray) {

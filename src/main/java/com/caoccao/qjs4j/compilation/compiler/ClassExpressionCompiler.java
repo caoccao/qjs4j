@@ -172,11 +172,16 @@ final class ClassExpressionCompiler {
             List<ClassElementCompiler.PrivateMethodEntry> privateStaticMethodFunctions = elements
                     .compilePrivateMethodFunctions(compilerContext, privateStaticMethods);
 
+            boolean hasInstanceElements = !instanceFields.isEmpty() || !privateInstanceMethodFunctions.isEmpty();
+            String instanceInitializer = constructor != null && hasInstanceElements
+                    ? elements.declareInstanceInitializer(compilerContext, constructor,
+                            classExpr.getSuperClass() != null, classExpr.getLocation())
+                    : null;
+
             JSBytecodeFunction constructorFunc;
             if (constructor != null) {
                 constructorFunc = elements.compileMethodAsFunction(compilerContext, constructor, className,
-                        classExpr.getSuperClass() != null, instanceFields, privateInstanceMethodFunctions, true,
-                        classExpr.getLocation());
+                        classExpr.getSuperClass() != null, instanceFields, privateInstanceMethodFunctions, true);
             } else {
                 constructorFunc = elements.createDefaultConstructor(compilerContext, className,
                         classExpr.getSuperClass() != null, instanceFields, privateInstanceMethodFunctions,
@@ -195,6 +200,16 @@ final class ClassExpressionCompiler {
             // Stack: prototype constructor -> constructor prototype.
             compilerContext.emitter.emitOpcode(Opcode.SWAP);
             compilerContext.privateSymbols = privateSymbols;
+
+            if (instanceInitializer != null) {
+                compilerContext.emitClosure(elements.compileInstanceInitializer(compilerContext,
+                        privateInstanceMethodFunctions, instanceFields, className, classExpr.getLocation()));
+                compilerContext.emitter.emitOpcode(Opcode.SET_HOME_OBJECT);
+                int local = compilerContext.scopeManager.currentScope().getLocal(instanceInitializer);
+                compilerContext.emitter.emitPutLocal(local);
+                // The constructor keeps it when the class is evaluated again.
+                compilerContext.emitter.emitIntOperand(Opcode.CLOSE_LOC, local);
+            }
 
             // The constructor now carries this evaluation's private-brand remapping. Close methods
             // while it is on the stack, so they share both that brand and the lexical environment.

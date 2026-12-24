@@ -55,6 +55,8 @@ public final class FunctionTemplate {
     public boolean hasParameterExpressions;
     /** See {@link JSBytecodeFunction#getInheritedParameterScopeFunctionNames()}. Never null. */
     public Set<String> inheritedParameterScopeFunctionNames = Set.of();
+    /** See {@link #isInstanceInitializer()}. */
+    private boolean instanceInitializer;
     public final int length;
     /** The value that the {@code length} property of each closure starts with. */
     public final JSNumber lengthValue;
@@ -112,6 +114,7 @@ public final class FunctionTemplate {
         hasArgumentsParameterBinding = original.hasArgumentsParameterBinding;
         hasParameterExpressions = original.hasParameterExpressions;
         inheritedParameterScopeFunctionNames = original.inheritedParameterScopeFunctionNames;
+        instanceInitializer = original.instanceInitializer;
         parameterScopeFunctionName = original.parameterScopeFunctionName;
         selfLocalIndex = original.selfLocalIndex;
         sourceCode = original.sourceCode;
@@ -140,8 +143,17 @@ public final class FunctionTemplate {
         return creationScope;
     }
 
+    /** Whether this adds a class's fields and private methods to an instance that {@code super()} returned. */
+    public boolean isInstanceInitializer() {
+        return instanceInitializer;
+    }
+
     public boolean isStaticInitializer() {
         return staticInitializer;
+    }
+
+    public void markInstanceInitializer() {
+        instanceInitializer = true;
     }
 
     public void markStaticInitializer() {

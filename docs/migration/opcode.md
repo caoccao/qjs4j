@@ -40,7 +40,7 @@ In QuickJS C, the compiler compiles a regex literal into two constants: the patt
 
 In QuickJS, these five opcodes handle variable access inside `with` statement scopes. Each is a 10-byte instruction encoding an atom name, a label offset, and a flags byte. The VM checks whether the variable exists as a property of the with-object; if found, accesses it there; otherwise jumps to the label to fall back to normal scope lookup.
 
-qjs4j implements `with` statement support entirely at compile time without dedicated opcodes. The compiler tracks active with-objects via `CompilerContext.withObjectLocalStack` and emits inline code for each identifier access within a `with` scope:
+qjs4j implements `with` statement support entirely at compile time without dedicated opcodes. The compiler tracks the with-objects around the code in `CompilerContext.scopeObjectManager` and emits inline code for each identifier access within a `with` scope:
 
 1. Load the with-object from its local variable (`GET_LOC`)
 2. Check if the property exists (`IN` operator, respecting `Symbol.unscopables`)

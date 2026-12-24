@@ -225,13 +225,14 @@ final class StatementParser extends GrammarProduction {
                 throw new JSSyntaxErrorException("The left-hand side of a for-in loop may not be a using declaration");
             }
             if (declaration.getDeclarations().size() != 1) {
-                throw new JSSyntaxErrorException(kind + " loop must have exactly one declaration");
+                throw new JSSyntaxErrorException(
+                        "Invalid left-hand side in " + kind + " loop: Must have a single binding.");
             }
             parserContext.declarations.validateForInOfDeclarationBoundNames(declaration);
             if (of) {
                 VariableDeclarator declarator = declaration.getDeclarations().get(0);
                 if (declarator != null && declarator.getInit() != null) {
-                    throw new JSSyntaxErrorException("Invalid initializer in for-of declaration");
+                    throw new JSSyntaxErrorException("for-of loop variable declaration may not have an initializer.");
                 }
             } else {
                 validateForInDeclarationInitializers(declaration);
@@ -792,11 +793,9 @@ final class StatementParser extends GrammarProduction {
         if (variableDeclarator == null || variableDeclarator.getInit() == null) {
             return;
         }
-        if (variableDeclaration.getKind() != VariableKind.VAR) {
-            throw new JSSyntaxErrorException("Invalid initializer in for-in declaration");
-        }
-        if (parserContext.strictMode || !(variableDeclarator.getId() instanceof Identifier)) {
-            throw new JSSyntaxErrorException("Invalid initializer in for-in declaration");
+        if (variableDeclaration.getKind() != VariableKind.VAR || parserContext.strictMode
+                || !(variableDeclarator.getId() instanceof Identifier)) {
+            throw new JSSyntaxErrorException("for-in loop variable declaration may not have an initializer.");
         }
     }
 

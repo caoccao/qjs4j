@@ -254,6 +254,105 @@ public class WithIdentifierResolutionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAClosureKeepsTheObjectOfItsWithStatement() {
+        assertStringWithJavet("""
+                (() => {
+                  const functions = [];
+                  for (var i = 0; i < 3; i++) { with ({ a: i }) { functions.push(() => a++); } }
+                  return functions.map(f => [f(), f()].join()).join('|');
+                })()""", """
+                (() => {
+                  const functions = [];
+                  for (const object of [{ a: 1 }, { a: 2 }]) {
+                    with (object) { if (a === 1) { functions.push(() => a); continue; } functions.push(() => a); }
+                  }
+                  return functions.map(f => f()).join();
+                })()""");
+    }
+
+    @Test
+    public void testAssignmentsGoToTheWithObject() {
+        assertStringWithJavet("""
+                (function (object) {
+                  var a = 'outer';
+                  const results = [];
+                  with (object) {
+                    a = 1; results.push(object.a);
+                    a += 1; results.push(object.a);
+                    results.push(a++, ++a, a--, object.a);
+                    a &&= 5; results.push(object.a);
+                    a ||= 6; results.push(object.a);
+                    a = null; a ??= 7; results.push(object.a);
+                    [a] = [8]; results.push(object.a);
+                    [a = 9] = []; results.push(object.a);
+                    [...a] = [10]; results.push(object.a);
+                    ({ a } = { a: 11 }); results.push(object.a);
+                    ({ b: a = 12 } = {}); results.push(object.a);
+                    ({ ...a } = { c: 13 }); results.push(JSON.stringify(object.a));
+                    [[a]] = [[14]]; results.push(object.a);
+                    for (a of [15]); results.push(object.a);
+                    for (a in { p16: 1 }); results.push(object.a);
+                    for ([a] of [[17]]); results.push(object.a);
+                    for ({ a } of [{ a: 18 }]); results.push(object.a);
+                    var a = 19; results.push(object.a);
+                    var [a] = [20]; results.push(object.a);
+                    var { a } = { a: 21 }; results.push(object.a);
+                    for (var a of [22]); results.push(object.a);
+                    for (var a in { p23: 1 }); results.push(object.a);
+                    for (var [a] of [[24]]); results.push(object.a);
+                    for (var a = 25; false;); results.push(object.a);
+                    (() => { a = 26; [a, object.b] = [a + 1, a]; })(); results.push(object.a, object.b);
+                    a = () => {}; results.push(a.name);
+                  }
+                  return results.join() + a;
+                })({ a: 0 })""", """
+                (function (object) {
+                  var a = 'outer';
+                  with (object) {
+                    a = 1; a += 1; a++; a &&= 5; [a] = [a + 1]; ({ a } = { a: a + 1 });
+                    for (a of [a + 1]); for (var a of [a + 1]); var a = a + 1; var { a } = { a: a + 1 };
+                    (() => { a++; })();
+                  }
+                  return a + JSON.stringify(object);
+                })({})""", """
+                (function (object) {
+                  a_ = 'global';
+                  with (object) { a_ += '!'; [a_] = [a_ + '?']; for (a_ of [a_ + '.']); }
+                  const result = a_ + JSON.stringify(object);
+                  delete globalThis.a_;
+                  return result;
+                })({})""");
+    }
+
+    @Test
+    public void testAssignmentsToANameThatIsConstantOutside() {
+        assertStringWithJavet("""
+                (function named(object) {
+                  const a = 'constant';
+                  const results = [];
+                  const assignments = [() => { a = 1; }, () => { a += 1; }, () => { a++; }, () => { a &&= 5; },
+                    () => { a ??= 5; }, () => { [a] = [6]; }, () => { ({ a } = { a: 7 }); }, () => { for (a of [8]); }];
+                  with (object) {
+                    a = 1; results.push(a);
+                    results.push(a += 1, a++, ++a, a &&= 5, a);
+                    [a] = [6]; results.push(a);
+                    ({ a } = { a: 7 }); results.push(a);
+                    for (a of [8]); results.push(a, object.a);
+                    delete object.a;
+                    for (const assign of [() => { a = 1; }, () => { a += 1; }, () => { a++; }, () => { --a; },
+                      () => { a &&= 5; }, () => { a ??= 5; }, () => { [a] = [6]; }, () => { ({ a } = { a: 7 }); },
+                      () => { for (a of [8]); }]) {
+                      try { results.push(assign()); } catch (e) { results.push(e.message); }
+                    }
+                    named = 1; results.push(named++, typeof named, typeof (named = 2));
+                    (function () { 'use strict'; try { named = 1; } catch (e) { results.push(e.message); } })();
+                    object.named = 1; named++; results.push(object.named);
+                  }
+                  return results.join() + a;
+                })({ a: 0 })""");
+    }
+
+    @Test
     public void testAWithInANestedFunctionKeepsTheEnclosingWithObjects() {
         // A nested function's own with object does not hide an enclosing function's: each is named for its level in
         // the function nesting, and a call resolved on either has it as the receiver.
@@ -702,6 +801,24 @@ public class WithIdentifierResolutionTest extends BaseJavetTest {
                     return [new Implicit().x, block, Implicit.y, new Explicit().x, new Derived().z].join();
                   }
                 })({ a: 'with' })""");
+    }
+
+    @Test
+    public void testTheReferenceIsResolvedBeforeTheValue() {
+        // V8 looks the name up again when it assigns; Test262 has the reference resolved first, as the specification.
+        assertStringWithTest262Semantics("1,1,1,undefined", """
+                (() => {
+                  const results = [];
+                  const run = (object, body) => {
+                    Function('object', 'a', 'with (object) { ' + body + ' }')(object, 'outer');
+                    results.push(String(object.a));
+                  };
+                  run({ a: 0 }, 'a = (delete object.a, 1);');
+                  run({ a: 0 }, '[a] = { *[Symbol.iterator]() { delete object.a; yield 1; } };');
+                  run({ a: 0 }, '({ a } = { get a() { delete object.a; return 1; } });');
+                  run({}, 'a = (object.a = undefined, 1);');
+                  return results.join();
+                })()""");
     }
 
     @Test

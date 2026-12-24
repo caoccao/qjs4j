@@ -203,23 +203,38 @@ final class UnaryExpressionCompiler {
     private static void updateIdentifier(CompilerContext compilerContext, Identifier id, Opcode update,
             boolean isPrefix) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        if (!WithBindingCompiler.hasNearerObject(compilerContext, id.getName())) {
-            var slot = compilerContext.captureResolver.resolveSlot(id.getName());
-            if (slot != null) {
-                compilerContext.compileExpression(id);
-                emitter.emitOpcode(update);
-                if (slot.functionName()) {
-                    AssignmentExpressionCompiler.emitFunctionNameStore(compilerContext, slot, id.getName(), isPrefix);
-                } else if (slot.immutable()) {
-                    slot.emitConstError(emitter, id.getName());
-                } else {
-                    Opcode store = slot.isLocal()
-                            ? (isPrefix ? Opcode.SET_LOC : Opcode.PUT_LOC)
-                            : (isPrefix ? Opcode.SET_VAR_REF : Opcode.PUT_VAR_REF);
-                    emitter.emitOpcodeU16(store, slot.index());
-                }
-                return;
+        WithReference reference = WithReference.find(compilerContext, id.getName());
+        if (reference != null) {
+            reference.emit();
+            reference.emitRead();
+            emitter.emitOpcode(update);
+            if (!isPrefix) {
+                // Stack: object name old new -> old object name new
+                emitter.emitOpcode(Opcode.PERM4);
             }
+            reference.emitWrite(isPrefix);
+            return;
+        }
+        var slot = compilerContext.captureResolver.resolveSlot(id.getName());
+        if (slot != null) {
+            compilerContext.compileExpression(id);
+            emitter.emitOpcode(update);
+            if (slot.functionName()) {
+                AssignmentExpressionCompiler.emitFunctionNameStore(compilerContext, slot, id.getName(), isPrefix);
+            } else if (slot.immutable()) {
+                slot.emitConstError(emitter, id.getName());
+            } else if (slot.isLocal()) {
+                emitter.emitOpcodeU16(isPrefix ? Opcode.SET_LOC : Opcode.PUT_LOC, slot.index());
+            } else if (isPrefix && !compilerContext.mayContainDirectEval) {
+                emitter.emitOpcodeU16(Opcode.SET_VAR_REF, slot.index());
+            } else {
+                // Unlike SET_VAR_REF, this finds a var that eval code declared under the name.
+                if (isPrefix) {
+                    emitter.emitOpcode(Opcode.DUP);
+                }
+                emitter.emitOpcodeU16(Opcode.PUT_VAR_REF, slot.index());
+            }
+            return;
         }
         // The reference determines the receiver before either reading or updating its value.
         AssignmentExpressionCompiler.emitIdentifierReference(compilerContext, id.getName());

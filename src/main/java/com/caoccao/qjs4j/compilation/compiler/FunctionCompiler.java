@@ -48,6 +48,7 @@ final class FunctionCompiler {
         }
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, node.getParams());
+        functionContext.declareEvalVariables(node, node.getBody());
         if (node.needsArguments()) {
             FunctionParametersCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
         }
@@ -229,6 +230,12 @@ final class FunctionCompiler {
         return parameterScopeFunctionNames;
     }
 
+    static void inheritScopeObjects(CompilerContext compilerContext, CompilerContext functionContext) {
+        functionContext.scopeObjectManager.inherit(compilerContext.scopeObjectManager.getObjects());
+        functionContext.scopeManager.withLevel = compilerContext.scopeManager.withLevel;
+        functionContext.outerWithLevel = compilerContext.scopeManager.withLevel;
+    }
+
     /**
      * Capture every binding the enclosing code can see, for a function that may contain a direct eval, in its own body
      * or in a function nested in it: the eval can name any of them, read or write it, and only a captured binding is
@@ -266,17 +273,7 @@ final class FunctionCompiler {
                 targetContext.captureResolver.resolveCapturedBindingIndex(bindingName);
             }
         }
-        // The with objects in scope too, which the eval resolves names on.
-        for (String withObjectName : compilerContext.withObjectManager
-                .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager)) {
-            targetContext.captureResolver.resolveCapturedBindingIndex(withObjectName);
-        }
-    }
-
-    static void inheritVisibleWithObjectBindings(CompilerContext compilerContext, CompilerContext functionContext) {
-        functionContext.withObjectManager.addInheritedBindingNames(compilerContext.withObjectManager
-                .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager));
-        functionContext.scopeManager.withLevel = functionContext.withObjectManager.getInheritedBindingNames().size();
+        targetContext.captureForDirectEval();
     }
 
     static void publish(CompilerContext parent, CompilerContext child, JSBytecodeFunction function,

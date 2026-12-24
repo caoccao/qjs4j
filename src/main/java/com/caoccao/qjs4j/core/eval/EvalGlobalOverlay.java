@@ -21,24 +21,24 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
-import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
-import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
 
 import java.util.*;
 
 /**
  * Caller bindings temporarily installed on the global object for one direct eval. A local or capture of the caller is
  * bound to its {@link VarRef}, which the eval code reads and writes through, so nothing is copied back when the eval
- * ends; a with object's property, a var of eval code and an immutable name are bound to a value of their own.
+ * ends; a var of eval code and an immutable name are bound to a value of their own.
  */
 final class EvalGlobalOverlay {
 
     private final Set<String> absentKeys = new HashSet<>();
     private final JSObject global;
+    /** The caller's bindings that a var of eval code hides, which come back when the var is deleted. */
+    private final Map<String, VarRef> hiddenHomes = new HashMap<>();
     /**
      * The caller's bindings the overlay binds names to: the property of each name only mirrors its binding, which the
      * eval code reads and writes, as do the functions that capture it.
@@ -65,7 +65,10 @@ final class EvalGlobalOverlay {
         if (name == null) {
             return;
         }
-        homes.remove(name);
+        VarRef home = homes.remove(name);
+        if (home != null) {
+            hiddenHomes.put(name, home);
+        }
         remember(name);
         JSPropertyKey key = JSPropertyKey.fromString(name);
         JSValue overlayValue = value != null ? value : JSUndefined.INSTANCE;
@@ -93,6 +96,7 @@ final class EvalGlobalOverlay {
     void bind(String name, VarRef home) {
         bind(name, home.get());
         homes.put(name, home);
+        hiddenHomes.remove(name);
     }
 
     /**
@@ -100,63 +104,21 @@ final class EvalGlobalOverlay {
      *
      * @param frame
      *            the frame
+     * @param inParameterList
+     *            whether this is for code of the parameter list, which sees only the vars that eval code there declared
      * @param nearerNames
      *            the names of nearer bindings, which the vars do not hide: those a block or catch clause around the
      *            call declares, for one
      */
-    void bindDynamicVariables(StackFrame frame, Set<String> nearerNames) {
+    void bindDynamicVariables(StackFrame frame, boolean inParameterList, Set<String> nearerNames) {
         Map<String, JSValue> bindings = frame.getDynamicVarBindings();
         if (bindings != null) {
-            for (var entry : bindings.entrySet()) {
-                if (!nearerNames.contains(entry.getKey())) {
-                    bind(entry.getKey(), entry.getValue());
+            for (String name : bindings.keySet()) {
+                JSValue value = inParameterList ? frame.getParameterVar(name) : bindings.get(name);
+                if (value != null && !nearerNames.contains(name) && !name.startsWith("#")) {
+                    bind(name, value);
                 }
             }
-        }
-    }
-
-    /**
-     * Bind the locals of an enclosing frame that are in scope.
-     *
-     * @param frame
-     *            the frame
-     * @param scope
-     *            its locals that are in scope
-     * @param localVarNameSet
-     *            the names bound already, by the eval's caller
-     */
-    void bindFrameLocals(StackFrame frame, DirectEvalScope scope, Set<String> localVarNameSet) {
-        if (frame == null || !(frame.getFunction() instanceof JSBytecodeFunction lexicalBytecodeFunction)) {
-            return;
-        }
-        String[] lexicalLocalVarNames = lexicalBytecodeFunction.getBytecode().getLocalVarNames();
-        JSValue[] lexicalLocals = frame.getLocals();
-        if (lexicalLocalVarNames == null || lexicalLocals == null) {
-            return;
-        }
-        for (int localIndex : scope.getLocalIndexes()) {
-            String localName = lexicalLocalVarNames[localIndex];
-            if (localName == null || localName.startsWith("#")) {
-                continue;
-            }
-            if (localVarNameSet != null && localVarNameSet.contains(localName)) {
-                continue;
-            }
-            if (touchedOverlayKeys.contains(localName)) {
-                continue;
-            }
-            if (global.getContext().hasEvalOverlayBinding(localName)) {
-                continue;
-            }
-            JSValue lexicalValue = lexicalLocals[localIndex];
-            if (lexicalValue instanceof JSSymbol symbolValue
-                    && "UninitializedMarker".equals(symbolValue.getDescription())) {
-                continue;
-            }
-            bind(localName,
-                    scope.isInParameterList()
-                            ? frame.getOrCreateParameterVarRef(localIndex)
-                            : frame.getOrCreateLocalVarRef(localIndex));
         }
     }
 
@@ -182,9 +144,9 @@ final class EvalGlobalOverlay {
         return touchedOverlayKeys;
     }
 
-    /** The caller's bindings the overlay binds names to, by name; see {@link #bind(String, VarRef)}. */
-    Map<String, VarRef> homes() {
-        return homes;
+    /** Whether the name is on the overlay, from which a var that was deleted has been taken off. */
+    boolean isInstalled(String name) {
+        return savedGlobals.containsKey(name) || absentKeys.contains(name);
     }
 
     void makeImmutable(String name, JSValue value) {
@@ -194,6 +156,7 @@ final class EvalGlobalOverlay {
     }
 
     void push(JSEvalEnvironment environment, Set<String> constants) {
+        environment.setCallerBindings(homes, hiddenHomes, immutableNames, constants);
         global.getContext().pushEvalOverlay(savedGlobals, savedDescriptors, absentKeys, environment, constants);
     }
 

@@ -285,17 +285,6 @@ public final class GlobalEval {
             if (varsInFunction) {
                 initializeVariableObjectFunctions(variableObjectFunctionNames, environment.peekVariableObject(),
                         varFrame);
-                if (sloppy) {
-                    for (String name : declarations.varDeclarations()) {
-                        if (varBindings.hasVisibleLocal(name) || catchHiddenVarNames.contains(name)) {
-                            continue;
-                        }
-                        JSPropertyKey key = JSPropertyKey.fromString(name);
-                        if (global.has(key)) {
-                            varFrame.setDynamicVarBinding(name, global.get(key));
-                        }
-                    }
-                }
             }
             return result;
         } catch (JSException e) {
@@ -314,28 +303,14 @@ public final class GlobalEval {
             }
             bindings.overlay.restore(keptGlobalVars, context);
             for (String name : absentGlobalNames) {
-                if (!bindings.hasLocal(name)) {
+                // One that the code deleted is a global variable again, which the code can have assigned since.
+                if (!bindings.hasLocal(name) && bindings.overlay.isInstalled(name)) {
                     global.delete(JSPropertyKey.fromString(name));
                 }
             }
             context.popEvalOverlay();
             if (!varsInFunction && !catchHiddenVarNames.isEmpty()) {
                 createGlobalCatchParameterVars(context, catchHiddenVarNames, environment.peekVariableObject());
-            }
-            // For an eval in a parameter list, eval-created vars need to persist on the global object so closures
-            // created in parameter defaults can see them. Per spec, these vars go into the parameter scope's var
-            // environment, which closures in defaults close over. An eval in the body declares vars of the body, which
-            // those closures do not see.
-            if (sloppy && evalInParameterList) {
-                for (String name : declarations.varDeclarations()) {
-                    if (bindings.hasLocal(name)) {
-                        continue;
-                    }
-                    JSValue value = callerFrame.getDynamicVarBinding(name);
-                    if (value != null) {
-                        global.set(JSPropertyKey.fromString(name), value);
-                    }
-                }
             }
         }
     }

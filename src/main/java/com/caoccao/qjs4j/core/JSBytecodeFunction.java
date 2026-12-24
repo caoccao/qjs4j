@@ -51,11 +51,6 @@ public final class JSBytecodeFunction extends JSFunction {
 
     public static final String NAME = JSFunction.NAME;
 
-    /**
-     * The prefix of the local that holds the object of a {@code with} statement, followed by the number of with objects
-     * visible where the statement is, in the function and the functions enclosing it.
-     */
-    public static final String WITH_OBJECT_LOCAL_PREFIX = "#withObject";
     private JSFunction capturedActiveFunction;
     private VarRef capturedDerivedThisRef;
     private JSValue capturedNewTarget;
@@ -267,10 +262,12 @@ public final class JSBytecodeFunction extends JSFunction {
      * A function for another evaluation of the program this one was compiled for. It shares the code and its execution
      * caches and nothing else, so what an evaluation sets on its function stays there.
      *
+     * @param variables
+     *            the variables that eval code captures, or null
      * @return the function
      */
-    public JSBytecodeFunction copyProgram() {
-        JSBytecodeFunction target = copy(template, JSValue.NO_ARGS, null);
+    public JSBytecodeFunction copyProgram(VarRef[] variables) {
+        JSBytecodeFunction target = copy(template, JSValue.NO_ARGS, variables);
         target.program = true;
         return target;
     }

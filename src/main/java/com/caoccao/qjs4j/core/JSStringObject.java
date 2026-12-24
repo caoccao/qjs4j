@@ -215,37 +215,13 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
         return isCharacterIndex(key) || super.hasOwnProperty(key);
     }
 
-    /** Whether a key is the index of a character of the string. */
-    private boolean isCharacterIndex(JSPropertyKey key) {
+    /**
+     * Whether a key is the index of a character of the string: an own property that cannot change, which
+     * {@link JSObject} takes into account when it assigns one here or on an object that inherits from this one.
+     */
+    boolean isCharacterIndex(JSPropertyKey key) {
         int index = key.toIndex();
         return index >= 0 && index < value.length();
-    }
-
-    /**
-     * Override set to reject writes to character index properties. Per ES spec 10.4.3 / OrdinarySetWithOwnDescriptor,
-     * String exotic objects have non-writable character index own properties, so Set must fail for those keys.
-     */
-    @Override
-    public void set(JSPropertyKey key, JSValue val) {
-        if (isCharacterIndex(key)) {
-            // Character indices are non-writable, non-configurable own properties
-            this.context.throwTypeError(
-                    "Cannot assign to read only property '" + key.toPropertyString() + "' of object '[object String]'");
-            return;
-        }
-        super.set(key, val);
-    }
-
-    /**
-     * Override setWithResult to reject writes to character index properties. Per ES spec 10.4.3, String exotic objects
-     * have non-writable character index own properties, so [[Set]] must return false for those keys.
-     */
-    @Override
-    public boolean setWithResult(JSPropertyKey key, JSValue value) {
-        if (isCharacterIndex(key)) {
-            return false;
-        }
-        return super.setWithResult(key, value);
     }
 
     @Override
