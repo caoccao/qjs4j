@@ -17,8 +17,9 @@
 package com.caoccao.qjs4j.vm;
 
 /**
- * The {@link Opcode#getCode() codes} of the opcodes {@link Interpreter} executes inline, as compile-time constants a
- * {@code switch} on an instruction byte can use. Each equals the code of the {@link Opcode} constant of the same name.
+ * The {@link Opcode#getCode() codes} of the opcodes that {@link Interpreter} executes inline or a handler looks for, as
+ * compile-time constants a {@code switch} on an instruction byte can use. Each equals the code of the {@link Opcode}
+ * constant of the same name.
  */
 final class OpcodeCodes {
     static final int ADD = 155;
@@ -32,6 +33,7 @@ final class OpcodeCodes {
     static final int DIV = 153;
     static final int DROP = 14;
     static final int DUP = 17;
+    static final int FOR_OF_NEXT = 126;
     static final int GET_ARRAY_EL = 67;
     static final int GET_FIELD = 61;
     static final int GET_FIELD2 = 62;
@@ -49,6 +51,8 @@ final class OpcodeCodes {
     static final int IF_TRUE = 105;
     static final int INC = 141;
     static final int INC_LOC = 145;
+    static final int IS_UNDEFINED = 240;
+    static final int ITERATOR_CLOSE = 130;
     static final int LNOT = 148;
     static final int LT = 161;
     static final int LTE = 162;

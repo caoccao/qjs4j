@@ -104,5 +104,14 @@ public final class JSSet extends JSKeyedCollection {
         private IterationCursor(OrderedHashTable.Cursor<JSValue> cursor) {
             this.cursor = cursor;
         }
+
+        /** Read the next values without moving. */
+        int peek(JSValue[] values) {
+            return cursor.peek(values, null);
+        }
+
+        void skip(int count) {
+            cursor.skip(count);
+        }
     }
 }

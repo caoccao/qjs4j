@@ -24,18 +24,31 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
  * or {@code while}. Both are steps like those of the body. The path that leaves the loop ends in an exit, and the
  * interpreter repeats the test that fails and goes on after the loop.
  * <p>
+ * A {@code for...of} loop over a built-in collection reads the values of a batch ahead. No step can change the
+ * collection, so they are the ones that the iterator would give. The iterator moves past those of the completed
+ * iterations at the end, and the interpreter takes the step that finds no further value.
+ * <p>
  * The operations are the ones of a {@link BranchingValueLoop}. They have a loop of their own here, because C2 compiles
  * such a loop for all the plans that run in it.
  */
 final class GeneralValueLoop extends ValueLoop {
+    /** The next value of the iterator, or the first element of a pair. */
+    static final int NEXT = 33;
+    /** The second element of a pair. */
+    static final int NEXT_SECOND = 34;
     /** Steps with the same result in every iteration, which a batch runs once before the first one. */
     final Step[] invariants;
+    /** Whether each iteration takes a value from the iterator whose record is on top of the stack. */
+    private final boolean iterates;
     private Outcome outcome = Outcome.PAUSED;
+    /** The values to read ahead. A loop that keeps leaving the plan would read most of them again. */
+    private int window = Interpreter.BACKWARD_JUMPS_PER_POLL;
 
     GeneralValueLoop(int stackSpace, int handlerCost, int calls, double[] numbers, JSValue[] literals, Input[] inputs,
-            Step[] invariants, Step[] steps, Output[] outputs) {
+            Step[] invariants, Step[] steps, Output[] outputs, boolean iterates) {
         super(null, stackSpace, handlerCost, calls, false, numbers, literals, inputs, steps, new Move[0], outputs);
         this.invariants = invariants;
+        this.iterates = iterates;
     }
 
     /** Run the steps that stay the same for a batch. Return false when a guard fails. */
@@ -58,22 +71,7 @@ final class GeneralValueLoop extends ValueLoop {
                 numbers[step.output()] = result instanceof JSNumber number ? number.value() : 0;
                 values[step.output()] = result;
             } else {
-                double left = numbers[step.left()];
-                double right = numbers[step.right()];
-                numbers[step.output()] = switch (op) {
-                    case ADD -> left + right;
-                    case AND -> Interpreter.int32(left) & Interpreter.int32(right);
-                    case DIV -> left / right;
-                    case INT32 -> Interpreter.int32(left);
-                    case MOD -> left % right;
-                    case MUL -> left * right;
-                    case OR -> Interpreter.int32(left) | Interpreter.int32(right);
-                    case SAR -> Interpreter.int32(left) >> Interpreter.int32(right);
-                    case SHL -> Interpreter.int32(left) << Interpreter.int32(right);
-                    case SUB -> left - right;
-                    case XOR -> Interpreter.int32(left) ^ Interpreter.int32(right);
-                    default -> throw new AssertionError(op);
-                };
+                numbers[step.output()] = compute(op, numbers[step.left()], numbers[step.right()]);
             }
         }
         return true;
@@ -106,13 +104,21 @@ final class GeneralValueLoop extends ValueLoop {
             skip = RETRY_INTERVALS;
             return 0;
         }
+        JSIterator iterator = null;
+        JSIterator.Ahead next = null;
+        int limit = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        if (iterates) {
+            iterator = (JSIterator) frame.stack()[sp - NumericLoop.Iteration.RECORD_SIZE];
+            next = iterator.peek(window);
+            limit = next.count();
+        }
         JSNativeCallback.Pure[] targets = new JSNativeCallback.Pure[calls];
         Step[] steps = this.steps;
         int count = 0;
         int position = 0;
         int budget = vm.interruptCounter;
         try {
-            iteration : while (count < Interpreter.BACKWARD_JUMPS_PER_POLL) {
+            iteration : while (count < limit) {
                 budget = vm.interruptCounter;
                 for (position = 0; position < steps.length; position++) {
                     Step step = steps[position];
@@ -272,6 +278,12 @@ final class GeneralValueLoop extends ValueLoop {
                         case COMPUTED :
                             result = computed(values[step.left()], values[step.right()]);
                             break;
+                        case NEXT :
+                            result = next.values()[count];
+                            break;
+                        case NEXT_SECOND :
+                            result = next.seconds()[count];
+                            break;
                         case BranchingValueLoop.TYPEOF :
                             result = OpcodeHandler.typeofString(JSTypeChecking.typeof(values[step.left()]));
                             break;
@@ -293,7 +305,15 @@ final class GeneralValueLoop extends ValueLoop {
                 }
                 count++;
             }
-            if (count < Interpreter.BACKWARD_JUMPS_PER_POLL) {
+            if (count == limit) {
+                if (iterates && limit < window) {
+                    // Without another value the loop is over, unless the next one takes script to read.
+                    outcome = Outcome.FINISHED;
+                } else if (limit < Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                    outcome = Outcome.LEFT;
+                    window = Math.min(2 * window, Interpreter.BACKWARD_JUMPS_PER_POLL);
+                }
+            } else {
                 // The interpreter repeats this iteration and charges all of it.
                 vm.interruptCounter = budget;
                 if (steps[position].op() == BranchingValueLoop.EXIT && steps[position].expected()) {
@@ -302,6 +322,7 @@ final class GeneralValueLoop extends ValueLoop {
                     skip = RETRY_INTERVALS;
                 } else {
                     outcome = Outcome.LEFT;
+                    window = Math.min(2 * count, Interpreter.BACKWARD_JUMPS_PER_POLL);
                 }
             }
         } catch (JSTerminationException e) {
@@ -312,6 +333,9 @@ final class GeneralValueLoop extends ValueLoop {
             if (count != 0) {
                 for (Output output : outputs) {
                     output.publish(frame, numbers, values);
+                }
+                if (iterator != null) {
+                    iterator.skip(count);
                 }
                 vm.interruptCounter -= count * handlerCost;
             }
@@ -333,7 +357,7 @@ final class GeneralValueLoop extends ValueLoop {
     private enum Outcome {
         /** The loop is over. */
         FINISHED,
-        /** One iteration needs the interpreter. */
+        /** One iteration needs the interpreter, or the values that were read ahead have run out. */
         LEFT,
         /** The interval is over, or the plan did not start. */
         PAUSED

@@ -244,6 +244,32 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Copy consecutive elements, up to the first hole and the first element that the array keeps in its shape.
+     *
+     * @param start
+     *            the index of the first element
+     * @param target
+     *            receives the elements, from its start
+     * @return the number of elements copied, zero when the array has none from there on
+     */
+    int copyDense(long start, JSValue[] target) {
+        long available = Math.min(length, denseCapacity()) - start;
+        if (available <= 0 || shape.hasIndexProperties()) {
+            return 0;
+        }
+        int count = (int) Math.min(target.length, available);
+        int first = (int) start;
+        for (int i = 0; i < count; i++) {
+            JSValue element = denseValue(first + i);
+            if (element == null) {
+                return i;
+            }
+            target[i] = element;
+        }
+        return count;
+    }
+
+    /**
      * {@code Array.prototype.copyWithin} on dense storage, after its arguments have been converted.
      *
      * @param expectedLength
@@ -1098,6 +1124,44 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Append the elements of another array, up to its first hole and the first element that it keeps in its shape. What
+     * a spread does with an array whose iteration runs no script.
+     *
+     * @param source
+     *            the array to read
+     * @return the number of elements appended, zero when this array cannot take them in bulk
+     */
+    public int pushDense(JSArray source) {
+        int count = (int) Math.min(source.length, source.denseCapacity());
+        long newLength = length + count;
+        if (count == 0 || source.shape.hasIndexProperties() || newLength > MAX_DENSE_CAPACITY || !hasFastElements()) {
+            return 0;
+        }
+        int start = (int) length;
+        if (start == 0 && doubleArray != null && !(source.denseValue(0) instanceof JSNumber)) {
+            // The elements need storage for references from the first one on.
+            boxDenseStorage(count);
+        }
+        ensureDenseCapacity((int) newLength);
+        int copied = 0;
+        if (doubleArray != null && source.doubleArray != null) {
+            double[] from = source.doubleArray;
+            double[] to = doubleArray;
+            while (copied < count && Double.doubleToRawLongBits(from[copied]) != HOLE_BITS) {
+                to[start + copied] = from[copied];
+                copied++;
+            }
+        } else {
+            for (JSValue element; copied < count && (element = source.denseValue(copied)) != null; copied++) {
+                setDenseValue(start + copied, element);
+            }
+        }
+        length = start + copied;
+        updateLengthProperty();
+        return copied;
+    }
+
+    /**
      * {@code Array.prototype.push} on dense storage.
      *
      * @param values
@@ -1106,6 +1170,30 @@ public final class JSArray extends JSObject {
      */
     public boolean pushDense(JSValue[] values) {
         return pushDenseAndGetLength(values) != null;
+    }
+
+    /**
+     * Append values that an iterator gave ahead, as {@link #pushDense(JSValue[])} appends arguments.
+     *
+     * @param values
+     *            the array that starts with the values
+     * @param count
+     *            the number of values to append
+     * @return true when the values were appended, false when the caller must append them one at a time
+     */
+    public boolean pushDense(JSValue[] values, int count) {
+        long newLength = length + count;
+        if (newLength > MAX_DENSE_CAPACITY || !hasFastElements()) {
+            return false;
+        }
+        ensureDenseCapacity((int) newLength);
+        int start = (int) length;
+        for (int i = 0; i < count; i++) {
+            setDenseValue(start + i, values[i]);
+        }
+        length = newLength;
+        updateLengthProperty();
+        return true;
     }
 
     /** Return the updated length property itself, or null if push must use the generic algorithm. */

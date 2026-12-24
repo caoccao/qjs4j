@@ -1435,18 +1435,16 @@ public class ValueLoopTest extends BaseJavetTest {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((f, n) => {
                   let s = 0;
-                  for (let i = 0; i < n; i++) { try { s = f(s, 1); } catch (e) { s = -1; } }
+                  for (let i = 0; i < n; i++) { try { s = f(s, 10); } catch (e) { s = -1; } }
                   return s;
                 })
                 """);
-        JSValue script = context.eval("((a, b) => (a + b) | 0)");
-        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, script, JSNumber.of(20000)), 20000);
-        CallLoop calls = null;
-        for (int i = 0; i <= ValueLoop.RETRY_INTERVALS && calls == null; i++) {
-            calls = callLoop(loop);
-        }
-        // The plan expects a built-in function. Each failure gives the interpreter the next intervals to itself.
+        JSValue builtIn = context.eval("parseInt");
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, builtIn, JSNumber.of(20000)), 0);
+        CallLoop calls = callLoop(loop);
         assertThat(calls).isNotNull();
+        // The plan expects a built-in function. Each failure gives the interpreter the next intervals to itself.
+        JSValue script = context.eval("((a, b) => (a + b) | 0)");
         StackFrame frame = frame(context.getVirtualMachine(), loop, script, JSNumber.of(20000));
         assertThat(calls.execute(frame, 0)).isEqualTo(INTERVAL);
         assertNumberValue(frame.locals[3], 0);

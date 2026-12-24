@@ -92,7 +92,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
     private Expression parseExpressionElement() {
         if (tokens.match(TokenType.ELLIPSIS)) {
             SourceLocation location = tokens.consumeLocation();
-            return new SpreadElement(parserContext.expressions.parseAssignmentExpression(), location);
+            return new SpreadElement(parseSpreadArgument(), location);
         }
         return parserContext.expressions.parseAssignmentExpression();
     }
@@ -107,7 +107,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
             // Spread property: {...expr}
             if (tokens.match(TokenType.ELLIPSIS)) {
                 tokens.advance();
-                Expression argument = parserContext.expressions.parseAssignmentExpression();
+                Expression argument = parseSpreadArgument();
                 properties.add(new ObjectExpressionProperty(null, argument, "spread", false, false, false));
                 if (!tokens.consumeIf(TokenType.COMMA)) {
                     break;
@@ -149,7 +149,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 String name = tokens.current().value();
                 if ((JSKeyword.GET.equals(name) || JSKeyword.SET.equals(name)) && !tokens.nextIs(TokenType.COLON)
                         && !tokens.nextIs(TokenType.COMMA) && !tokens.nextIs(TokenType.LPAREN)
-                        && !tokens.nextIs(TokenType.RBRACE)) {
+                        && !tokens.nextIs(TokenType.RBRACE) && !tokens.nextIs(TokenType.ASSIGN)) {
                     String kind = name;
                     tokens.advance(); // consume 'get' or 'set'
 
@@ -307,6 +307,15 @@ final class ObjectAndArrayParser extends GrammarProduction {
         } else {
             return parserContext.parseIdentifier();
         }
+    }
+
+    /** A literal may have a comma after a spread, but a pattern may not have one after its rest element. */
+    private Expression parseSpreadArgument() {
+        Expression argument = parserContext.expressions.parseAssignmentExpression();
+        if (tokens.match(TokenType.COMMA)) {
+            parserContext.markSpreadBeforeComma(argument);
+        }
+        return argument;
     }
 
     private void validateObjectPatternShorthandIdentifier(Identifier identifier, Token propertyNameToken) {

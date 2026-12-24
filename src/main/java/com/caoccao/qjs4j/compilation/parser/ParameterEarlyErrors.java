@@ -47,20 +47,12 @@ final class ParameterEarlyErrors {
     }
 
     static void validateArrow(ParserContext parserContext, FunctionParams functionParams, ASTNode body) {
-        List<Expression> defaults = functionParams.defaults();
-        // ES2024 14.2.1 Static Semantics: Early Errors
-        // ArrowFunction : ArrowParameters => ConciseBody
-        // It is a Syntax Error if ArrowParameters Contains YieldExpression is true.
-        // It is a Syntax Error if ArrowParameters Contains AwaitExpression is true.
-        if (defaults != null) {
-            for (Expression defaultExpression : defaults) {
-                if (defaultExpression != null && defaultExpression.containsYield()) {
-                    throw new JSSyntaxErrorException("Yield expression not allowed in arrow function parameters");
-                }
-                if (defaultExpression != null && defaultExpression.containsAwait()) {
-                    throw new JSSyntaxErrorException("Await expression not allowed in arrow function parameters");
-                }
-            }
+        // ES2024 15.3.1: the parameters contain neither a YieldExpression nor an AwaitExpression.
+        if (functionParams.contains(ASTNode::containsYield)) {
+            throw new JSSyntaxErrorException("Yield expression not allowed in formal parameter");
+        }
+        if (functionParams.contains(ASTNode::containsAwait)) {
+            throw new JSSyntaxErrorException("Illegal await-expression in formal parameters of async function");
         }
         boolean bodyHasUseStrict = body instanceof BlockStatement blockBody && blockBody.hasUseStrictDirective();
         boolean strictParameters = parserContext.strictMode || bodyHasUseStrict;

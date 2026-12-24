@@ -26,6 +26,13 @@ final class ForLoopCompiler {
     private ForLoopCompiler() {
     }
 
+    /** Each iteration's binding is fresh. Only a closure can keep the previous one alive. */
+    private static void closeIterationBindings(CompilerContext context, ForEachStatement loop, Pattern pattern) {
+        if (loop.containsClosure()) {
+            PatternCompiler.emitCloseLocForPattern(context, pattern);
+        }
+    }
+
     /**
      * Give the next iteration fresh copies of the loop head's lexical bindings (CreatePerIterationEnvironment). Only a
      * closure, or a direct eval that can create one, can keep an iteration's binding alive, so a loop that contains
@@ -81,6 +88,8 @@ final class ForLoopCompiler {
             if (immutable) {
                 PatternCompiler.markPatternConstBindings(compilerContext, pattern);
             }
+            // The last iteration can have ended with a jump out of the loop. Its closures keep that binding.
+            closeIterationBindings(compilerContext, statement, pattern);
         }
         if (statement instanceof ForInStatement && declaration != null) {
             compileForInInitializer(compilerContext, pattern, declaration.getDeclarations().get(0).getInit());
@@ -138,9 +147,9 @@ final class ForLoopCompiler {
 
         StatementCompiler.compileNestedStatement(compilerContext, forStmt.getBody());
 
+        // A continue ends the iteration here as well.
+        int iterationEnd = compilerContext.emitter.currentOffset();
         closeIterationBindings(compilerContext, forStmt);
-
-        int updateStart = compilerContext.emitter.currentOffset();
 
         if (forStmt.getUpdate() != null) {
             ExpressionCompiler.compileForEffect(compilerContext, forStmt.getUpdate());
@@ -154,7 +163,7 @@ final class ForLoopCompiler {
             compilerContext.emitter.patchJump(jumpToEnd, loopEnd);
         }
 
-        compilerContext.emitter.patchJumps(loop.continuePositions, updateStart);
+        compilerContext.emitter.patchJumps(loop.continuePositions, iterationEnd);
 
         compilerContext.loopManager.popLoop();
 
@@ -168,7 +177,12 @@ final class ForLoopCompiler {
         compilerContext.scopeManager.exitScope();
     }
 
-    private static void compileBody(CompilerContext compilerContext, ForEachStatement statement, Pattern pattern,
+    /**
+     * Compile one iteration.
+     *
+     * @return where a {@code continue} goes on, in front of the instructions that end the iteration's bindings
+     */
+    private static int compileBody(CompilerContext compilerContext, ForEachStatement statement, Pattern pattern,
             boolean lexical) {
         if (statement.getLeft() instanceof Expression expression) {
             ExpressionDestructuringAssignmentCompiler.compileIterationTarget(compilerContext, expression);
@@ -176,10 +190,11 @@ final class ForLoopCompiler {
             PatternCompiler.compileForOfValueAssignment(compilerContext, pattern, !lexical);
         }
         StatementCompiler.compileNestedStatement(compilerContext, statement.getBody());
-        // Each iteration's binding is fresh; only a closure can keep the previous one alive.
-        if (lexical && statement.containsClosure()) {
-            PatternCompiler.emitCloseLocForPattern(compilerContext, pattern);
+        int iterationEnd = compilerContext.emitter.currentOffset();
+        if (lexical) {
+            closeIterationBindings(compilerContext, statement, pattern);
         }
+        return iterationEnd;
     }
 
     private static void compileForInInitializer(CompilerContext compilerContext, Pattern pattern,
@@ -210,14 +225,14 @@ final class ForLoopCompiler {
         int jumpToEnd = emitter.emitJump(Opcode.IF_TRUE);
         StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
 
-        compileBody(compilerContext, forInStmt, pattern, lexical);
+        int iterationEnd = compileBody(compilerContext, forInStmt, pattern, lexical);
 
         emitter.emitGoto(loopStart);
 
         emitter.patchJumpToHere(jumpToEnd);
         emitter.emitOpcode(Opcode.DROP);
 
-        loop.patchJumps(emitter, emitter.currentOffset(), loopStart);
+        loop.patchJumps(emitter, emitter.currentOffset(), iterationEnd);
 
         emitter.emitOpcode(Opcode.DROP);
 
@@ -304,10 +319,8 @@ final class ForLoopCompiler {
                     argument);
         }
 
-        compileBody(compilerContext, forOfStmt, pattern, lexical);
-
-        // A continue ends the iteration here, so its resource is disposed as at the end of the body.
-        int iterationEnd = emitter.currentOffset();
+        // A continue ends the iteration there, so its resource is disposed as at the end of the body.
+        int iterationEnd = compileBody(compilerContext, forOfStmt, pattern, lexical);
         if (isUsingForOf) {
             emitter.emitOpcode(Opcode.UNDEFINED);
             emitter.emitOpcode(Opcode.NIP_CATCH);

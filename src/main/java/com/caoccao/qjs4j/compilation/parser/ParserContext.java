@@ -74,6 +74,7 @@ final class ParserContext {
     boolean parsingClassWithSuper;
     final ExpressionPrimaryParser primary;
     final Deque<int[]> savedFunctionNestingStack = new ArrayDeque<>();
+    private Set<Expression> spreadsBeforeComma;
     int statementNesting;
     final StatementParser statements;
     boolean strictMode;
@@ -296,6 +297,11 @@ final class ParserContext {
         return isEval && evalPrivateNames.contains(privateName);
     }
 
+    /** Whether a comma follows the spread of {@code argument}, so that it cannot become a rest element. */
+    boolean isSpreadBeforeComma(Expression argument) {
+        return spreadsBeforeComma != null && spreadsBeforeComma.contains(argument);
+    }
+
     boolean isStrictReservedIdentifier(String name) {
         return isStrictReservedIdentifierName(name);
     }
@@ -324,6 +330,13 @@ final class ParserContext {
             }
             parenthesizedExpressions.add(expression);
         }
+    }
+
+    void markSpreadBeforeComma(Expression argument) {
+        if (spreadsBeforeComma == null) {
+            spreadsBeforeComma = Collections.newSetFromMap(new IdentityHashMap<>());
+        }
+        spreadsBeforeComma.add(argument);
     }
 
     ModuleDeclarationParser modules() {

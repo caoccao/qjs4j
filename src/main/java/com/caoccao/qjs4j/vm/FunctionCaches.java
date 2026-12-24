@@ -99,7 +99,7 @@ public final class FunctionCaches {
 
     /** A failed numeric guard can be temporary. Avoid trying the same plan at every poll in a non-numeric loop. */
     void deferLoop(int jump) {
-        if (siteData[jump] instanceof LoopFeedback feedback) {
+        if (siteData != null && siteData[jump] instanceof LoopFeedback feedback) {
             feedback.missed = true;
             feedback.skip = LoopFeedback.RETRY_SAMPLES;
         }
@@ -139,9 +139,8 @@ public final class FunctionCaches {
         if (feedback.plan != null && !feedback.missed) {
             return null;
         }
-        if (!feedback.decodedCalls
-                || feedback.doubts.addFrom(this, feedback.calls == null ? null : feedback.calls.values)) {
-            feedback.calls = CallLoop.decode(bytecode, header, jump, this, feedback.doubts);
+        if (!feedback.decodedCalls) {
+            feedback.calls = CallLoop.decode(bytecode, header, jump, this, new ValueLoop.Doubts());
             feedback.decodedCalls = true;
         }
         return feedback.calls == null || feedback.calls.waits() ? null : feedback.calls;
@@ -433,21 +432,21 @@ public final class FunctionCaches {
 
     /** A sampled loop of any form. Unlike site data, it takes no space for the rest of the function's code. */
     private static final class GeneralLoop {
-        private boolean decoded;
         private final int jump;
         private final GeneralLoop next;
-        private NumericLoop.General plan;
+        private NumericLoop plan;
 
         GeneralLoop(int jump, GeneralLoop next) {
             this.jump = jump;
             this.next = next;
         }
 
-        /** Decode the plan at the second sample. A null plan remembers a loop that the plans do not cover. */
+        /** Create the plan at the second sample. It decodes the body as it runs for the first time. */
         NumericLoop sample(FunctionCaches caches, int header) {
-            if (!decoded) {
-                plan = NumericLoop.General.decode(caches.bytecode, header, jump, caches);
-                decoded = true;
+            if (plan == null) {
+                plan = caches.bytecode.readOpcode(header) == OpcodeCodes.FOR_OF_NEXT
+                        ? NumericLoop.Iteration.of(caches.bytecode, header, jump)
+                        : NumericLoop.General.of(caches.bytecode, header, jump);
             }
             return plan;
         }
@@ -461,7 +460,6 @@ public final class FunctionCaches {
         static final Object WARM = new Object();
         CallLoop calls;
         boolean decodedCalls;
-        final ValueLoop.Doubts doubts = new ValueLoop.Doubts();
         boolean missed;
         final NumericLoop plan;
         int skip;

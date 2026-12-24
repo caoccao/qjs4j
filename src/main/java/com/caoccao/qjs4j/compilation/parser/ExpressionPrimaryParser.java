@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.compilation.parser;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.ast.UnaryExpression.UnaryOperator;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
+import com.caoccao.qjs4j.compilation.lexer.Token;
 import com.caoccao.qjs4j.compilation.lexer.TokenType;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.regexp.RegExpLiteralValue;
@@ -137,6 +138,12 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             case LBRACE -> parserContext.objectAndArray.parseObjectExpression();
             default -> parserContext.parseIdentifier();
         };
+        if (tokens.match(TokenType.ASSIGN)) {
+            throw new JSSyntaxErrorException("Rest parameter may not have a default initializer");
+        }
+        if (tokens.match(TokenType.COMMA)) {
+            throw new JSSyntaxErrorException("Rest parameter must be last formal parameter");
+        }
         return new SpreadElement(argument, location);
     }
 
@@ -318,97 +325,43 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return createMemberExpression(base, parseMemberPropertyName(), false, true, location);
     }
 
-    /** A parenthesized expression, or an arrow function's parameter list, which it covers. */
+    /**
+     * A parenthesized expression, or an arrow function's parameter list, which it covers. Both are read the same way
+     * whatever they start with, because only {@code =>} tells them apart.
+     *
+     * @return the expression, or before {@code =>} a sequence of the parameters, even if there is only one or none
+     */
     private Expression parseParenthesized(SourceLocation location) {
         tokens.advance();
-
-        if (tokens.consumeIf(TokenType.RPAREN)) {
-            // `()` is only an arrow function's empty parameter list; as an expression it is an error.
-            requireArrowAfterCoverParameters("Unexpected token ')'");
-            return new ArrayExpression(new ArrayList<>(), location);
-        }
-
-        if (tokens.match(TokenType.IDENTIFIER) || tokens.match(TokenType.ELLIPSIS)) {
+        List<Expression> elements = new ArrayList<>();
+        // `()`, `(a,)` and `(a, ...b)` are parameter lists and nothing else. This is the token that makes them one.
+        Token parametersOnly = null;
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
+        do {
+            if (tokens.match(TokenType.RPAREN)) {
+                parametersOnly = tokens.current();
+                break;
+            }
             if (tokens.match(TokenType.ELLIPSIS)) {
-                SpreadElement rest = parseCoverRestElement();
-                tokens.expect(TokenType.RPAREN);
-                requireArrowAfterCoverParameters("Unexpected token '...'");
-                return new ArrayExpression(List.of(rest), location);
+                parametersOnly = tokens.current();
+                elements.add(parseCoverRestElement());
+                break;
             }
+            elements.add(parserContext.expressions.parseAssignmentExpression());
+        } while (tokens.consumeIf(TokenType.COMMA));
+        parserContext.inOperatorAllowed = savedIn;
+        tokens.expect(TokenType.RPAREN);
 
-            {
-                boolean savedIn = parserContext.inOperatorAllowed;
-                parserContext.inOperatorAllowed = true;
-                Expression firstExpr = parserContext.expressions.parseAssignmentExpression();
-
-                if (!tokens.match(TokenType.COMMA)) {
-                    // Single expression in parens
-                    parserContext.inOperatorAllowed = savedIn;
-                    tokens.expect(TokenType.RPAREN);
-                    // An expression that starts with an identifier is never itself parenthesized, so
-                    // ((a)) => 1 is caught below, where the inner parentheses are parsed.
-                    parserContext.markParenthesizedExpression(firstExpr);
-                    return firstExpr;
-                }
-
-                // Multiple expressions - may contain rest element for arrow params
-                List<Expression> elements = new ArrayList<>();
-                elements.add(firstExpr);
-                boolean trailingComma = false;
-
-                while (tokens.consumeIf(TokenType.COMMA)) {
-
-                    if (tokens.match(TokenType.RPAREN)) {
-                        // Trailing comma
-                        trailingComma = true;
-                        break;
-                    }
-
-                    if (tokens.match(TokenType.ELLIPSIS)) {
-                        // Rest/spread: (expr, ...rest) for arrow params
-                        SpreadElement rest = parseCoverRestElement();
-                        elements.add(rest);
-                        break;
-                    }
-
-                    elements.add(parserContext.expressions.parseAssignmentExpression());
-                }
-
-                parserContext.inOperatorAllowed = savedIn;
-                tokens.expect(TokenType.RPAREN);
-
-                // A rest element or a trailing comma makes this an arrow parameter list and nothing else.
-                boolean hasSpread = elements.get(elements.size() - 1) instanceof SpreadElement;
-                if (hasSpread) {
-                    requireArrowAfterCoverParameters("Unexpected token '...'");
-                } else if (trailingComma) {
-                    requireArrowAfterCoverParameters("Unexpected token ')'");
-                }
-
-                if (elements.size() == 1) {
-                    return elements.get(0);
-                }
-
-                if (hasSpread) {
-                    return new ArrayExpression(elements, location);
-                }
-
-                // Otherwise, regular sequence expression
-                return new SequenceExpression(elements, location);
-            }
-        } else {
-            boolean savedIn = parserContext.inOperatorAllowed;
-            parserContext.inOperatorAllowed = true;
-            Expression expr = parserContext.expressions.parseExpression();
-            parserContext.inOperatorAllowed = savedIn;
-            tokens.expect(TokenType.RPAREN);
-            if (parserContext.isParenthesizedExpression(expr) && tokens.match(TokenType.ARROW)) {
-                // ((a)) => 1: a parameter cannot be parenthesized.
-                throw new JSSyntaxErrorException("Invalid destructuring assignment target");
-            }
-            parserContext.markParenthesizedExpression(expr);
-            return expr;
+        if (tokens.match(TokenType.ARROW)) {
+            return new SequenceExpression(elements, location);
         }
+        if (parametersOnly != null) {
+            throw tokens.unexpectedToken(parametersOnly);
+        }
+        Expression expression = elements.size() == 1 ? elements.get(0) : new SequenceExpression(elements, location);
+        parserContext.markParenthesizedExpression(expression);
+        return expression;
     }
 
     Expression parsePostfixExpression() {
@@ -659,22 +612,6 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             return ParserContext.undeclaredPrivateName(fieldName);
         }
         return new JSSyntaxErrorException("Unexpected identifier '" + name + "'");
-    }
-
-    /**
-     * The parenthesized form just read can only be an arrow function's parameter list, so {@code =>} must follow on the
-     * same line.
-     *
-     * @param message
-     *            V8's message for the token that makes it a parameter list
-     */
-    private void requireArrowAfterCoverParameters(String message) {
-        if (!tokens.match(TokenType.ARROW)) {
-            throw new JSSyntaxErrorException(message);
-        }
-        if (tokens.hasNewlineBefore()) {
-            throw new JSSyntaxErrorException("Unexpected token '=>'");
-        }
     }
 
     private static boolean isPrivateDeleteTarget(Expression expression) {

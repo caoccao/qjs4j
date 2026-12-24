@@ -30,6 +30,7 @@ import com.caoccao.qjs4j.core.module.ImportBindingInstaller;
 import com.caoccao.qjs4j.core.module.ModuleLinker;
 import com.caoccao.qjs4j.core.module.ModuleLoader;
 import com.caoccao.qjs4j.core.module.ModuleSourceTransformer;
+import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.realm.RealmIntrinsics;
@@ -934,6 +935,15 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * What tells whether iterating an array of this realm runs only the engine's own code.
+     *
+     * @return the guard, or null before the realm has finished initializing
+     */
+    public ArrayIterationGuard getArrayIterationGuard() {
+        return realmIntrinsics.getArrayIterationGuard();
+    }
+
+    /**
      * The arrays whose {@code join} or {@code toLocaleString} is running in this realm. A join that meets an array
      * already on it renders that array as the empty string, as V8 does, instead of recursing until the stack overflows.
      *
@@ -1482,6 +1492,12 @@ public final class JSContext implements AutoCloseable {
 
     public boolean isActiveGlobalFunctionBindingConfigurable() {
         return globalLexicalScope.isActiveFunctionBindingConfigurable();
+    }
+
+    /** Whether iterating an ordinary array of this realm runs only the engine's own code. */
+    public boolean isArrayIterationIntact() {
+        ArrayIterationGuard guard = getArrayIterationGuard();
+        return guard != null && guard.isIntact();
     }
 
     /**

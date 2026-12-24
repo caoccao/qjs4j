@@ -679,7 +679,7 @@ public final class GlobalObjectInitializer {
 
         // Create shared iterator-type-specific prototypes inheriting from Iterator.prototype
         // Each has its own 'next' (writable, configurable) and Symbol.toStringTag per ES2024 spec
-        for (String tag : new String[]{"Array Iterator", "Map Iterator", "Set Iterator", "String Iterator"}) {
+        for (String tag : new String[]{JSIterator.ARRAY_ITERATOR, "Map Iterator", "Set Iterator", "String Iterator"}) {
             JSObject proto = new JSObject(context);
             proto.setPrototype(iteratorPrototype);
             defineMethod(proto, "next", 0, IteratorPrototype.nextOfKind(tag));

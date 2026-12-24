@@ -112,12 +112,28 @@ public final class VarRef {
     }
 
     /**
+     * The slot that this VarRef points to.
+     *
+     * @param slots
+     *            the locals of a frame
+     * @return the index of the slot, or -1 when the VarRef holds something else than one of these locals
+     */
+    int indexIn(JSValue[] slots) {
+        return storage == slots ? index : -1;
+    }
+
+    /**
      * Whether this VarRef still points into shared storage.
      *
      * @return true until {@link #close()} runs
      */
     public boolean isOpen() {
         return storage != null;
+    }
+
+    /** Whether a write through one VarRef shows in the other. */
+    boolean isSameBinding(VarRef other) {
+        return this == other || storage != null && storage == other.storage && index == other.index;
     }
 
     /**

@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -39,7 +40,8 @@ import java.util.Set;
  * often each kind of step has run, so the bodies of arithmetic, reads and method calls here need one apart from the
  * others.
  * <p>
- * The closures of a function share the plan. It holds no object of the running script.
+ * A script function that the loop calls becomes a part of the body; see {@link InlinedFunction}. The closures of a
+ * function share the plan. It holds no object of the running script.
  */
 class ValueLoop {
     static final int ADD = 0;
@@ -68,7 +70,10 @@ class ValueLoop {
     /** Calls, whose resolved targets one batch can keep. */
     final int calls;
     final boolean counterValue;
-    /** The most handler dispatches the interpreter would charge for one iteration, whichever path it takes. */
+    /**
+     * The most handler dispatches the interpreter would charge for one iteration, whichever path it takes. An array
+     * pattern counts as one, although it can take more.
+     */
     final int handlerCost;
     final Input[] inputs;
     final JSValue[] literals;
@@ -267,6 +272,16 @@ class ValueLoop {
         return count;
     }
 
+    /**
+     * Poll for an interrupt ahead of time if the counter does not cover another batch. Ordinary dispatch would have to
+     * run the loop up to the next poll otherwise.
+     */
+    final void pollEarly(VirtualMachine vm) {
+        if (skip == 0 && vm.interruptCounter <= handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+            vm.chargeExecutionInterrupt(vm.interruptCounter);
+        }
+    }
+
     /** Whether the plan stopped at one iteration that it leaves to the interpreter and can continue after it. */
     boolean returnsSoon() {
         return false;
@@ -277,6 +292,24 @@ class ValueLoop {
         Mismatch reported = mismatch;
         mismatch = null;
         return reported;
+    }
+
+    /** The result of an arithmetic operation outside of the loops, whose steps have it inline. */
+    static double compute(int op, double left, double right) {
+        return switch (op) {
+            case ADD -> left + right;
+            case AND -> Interpreter.int32(left) & Interpreter.int32(right);
+            case DIV -> left / right;
+            case INT32 -> Interpreter.int32(left);
+            case MOD -> left % right;
+            case MUL -> left * right;
+            case OR -> Interpreter.int32(left) | Interpreter.int32(right);
+            case SAR -> Interpreter.int32(left) >> Interpreter.int32(right);
+            case SHL -> Interpreter.int32(left) << Interpreter.int32(right);
+            case SUB -> left - right;
+            case XOR -> Interpreter.int32(left) ^ Interpreter.int32(right);
+            default -> throw new AssertionError(op);
+        };
     }
 
     /** An element named by a number, or an own data property named by a string or a symbol. */
@@ -310,12 +343,23 @@ class ValueLoop {
 
     /** The variables that a loop cannot count on, as the plans it had so far have shown. */
     static final class Doubts {
-        /** The additions of the function that had concatenated strings when a plan was last decoded. */
+        private static final int MAX_PATIENCE = 1 << 20;
+        private static final int MIN_PATIENCE = 16;
+        /** Intervals since the last one in which the plan made no progress. */
+        private int busy;
+        /** The additions of the functions that had concatenated strings when a plan was last decoded. */
         private int concatenations;
         /** Variables that a path has to test before it uses them. */
         private Set<Variable> doubtful = Set.of();
+        /** The caches of the functions whose code the plan contains. */
+        private List<FunctionCaches> functions = List.of();
+        /** Intervals since the last one in which the plan made progress. */
+        private int idle;
+        /** The intervals without progress after which a new plan is worth its cost. */
+        private int patience = MIN_PATIENCE;
         /** Variables that did not exist or could not change when the body was about to assign them. */
         private Set<Variable> rejecting = Set.of();
+        private boolean stale;
         private Mismatch suspect;
 
         /**
@@ -323,14 +367,20 @@ class ValueLoop {
          * the same variable has stopped the plan twice. Once can be a variable that has no value yet. The next plan
          * makes no assumption about it and loads it where a path reads it.
          */
-        boolean addFrom(FunctionCaches caches, ValueLoop plan) {
-            if (concatenations != caches.countConcatenations()) {
-                observe(caches);
+        boolean addFrom(ValueLoop plan) {
+            if (stale || concatenations != countConcatenations()) {
+                stale = false;
+                observe(functions);
                 return true;
             }
             Mismatch mismatch = plan == null ? null : plan.takeMismatch();
             if (mismatch == null || !mismatch.equals(suspect)) {
                 suspect = mismatch == null ? suspect : mismatch;
+                return false;
+            }
+            if (mismatch.variable.source.isCall()) {
+                // The next plan contains the function that the loop calls then.
+                suspect = null;
                 return false;
             }
             Set<Variable> known = mismatch.rejects ? rejecting : doubtful;
@@ -347,6 +397,14 @@ class ValueLoop {
             return true;
         }
 
+        private int countConcatenations() {
+            int count = 0;
+            for (FunctionCaches caches : functions) {
+                count += caches.countConcatenations();
+            }
+            return count;
+        }
+
         boolean isDoubtful(Variable variable) {
             return doubtful.contains(variable) || rejecting.contains(variable);
         }
@@ -356,9 +414,32 @@ class ValueLoop {
             return rejecting.contains(variable);
         }
 
-        /** Note what the function has done so far. A plan that is about to be decoded builds on it. */
-        void observe(FunctionCaches caches) {
-            concatenations = caches.countConcatenations();
+        /**
+         * Note whether the plan ran in an interval of the loop. What the loop calls and reads can be of another kind
+         * than before. If it has not used its plan for a while, or has none, it is time for a new one. The wait doubles
+         * each time, so a loop that no plan covers does not keep paying, and starts over once a plan has done well.
+         */
+        void observe(boolean progress) {
+            if (progress) {
+                idle = 0;
+                if (++busy == patience) {
+                    busy = 0;
+                    patience = MIN_PATIENCE;
+                }
+                return;
+            }
+            busy = 0;
+            if (++idle >= patience) {
+                idle = 0;
+                patience = Math.min(2 * patience, MAX_PATIENCE);
+                stale = true;
+            }
+        }
+
+        /** Note what the functions have done so far. The plan with their code builds on it. */
+        void observe(List<FunctionCaches> functions) {
+            this.functions = functions;
+            concatenations = countConcatenations();
         }
     }
 
@@ -371,43 +452,45 @@ class ValueLoop {
      * @param assigned
      *            whether a path of the plan assigns a variable from outside of the function. One that rejects the
      *            assignment, as a constant does, counts as missing.
+     * @param origin
+     *            what loads a value that the function with the loop does not name itself, or null
      */
-    record Input(Source source, int index, int register, boolean number, boolean value, boolean required,
-            boolean assigned) {
+    record Input(Variable variable, int register, boolean number, boolean value, boolean required, boolean assigned,
+            Origin origin) {
         /** Why the plan did not start with this value, or null when that says nothing about the variable. */
         Mismatch explain(StackFrame frame) {
             boolean rejects = false;
-            if (source == Source.GLOBAL) {
+            int index = variable.index;
+            if (variable.source == Source.ARRAY_ITERATION) {
+                // A script has changed how arrays iterate. It can undo that, and until then the plan does not start.
+                return null;
+            }
+            if (variable.source == Source.GLOBAL) {
                 JSContext context = frame.virtualMachine.context;
-                GlobalVariableCache cache = frame.caches.getGlobalVariableCache(index);
+                GlobalVariableCache cache = origin instanceof InlinedFunction.Global global
+                        ? global.cache()
+                        : frame.caches.getGlobalVariableCache(index);
                 if (cache.isForeign(context)) {
                     // Another realm that runs the same code uses the plan. This one never can.
                     return null;
                 }
                 rejects = assigned && !cache.isAssignable(context);
-            } else if (source == Source.CAPTURE) {
+            } else if (variable.source == Source.CAPTURE && origin == null) {
                 JSValue current = NumericLoop.receiver(frame, ~index);
                 rejects = assigned && (current == null || current == VirtualMachine.UNINITIALIZED_MARKER);
             }
-            return new Mismatch(new Variable(source, index), rejects);
+            return new Mismatch(variable, rejects);
         }
 
-        /** The global object, unless a read by the name in {@code index} can find its properties by inheritance. */
-        private JSValue findGlobalObject(StackFrame frame) {
-            JSObject object = frame.virtualMachine.context.getGlobalObject();
-            return index >= 0 && frame.caches.getFieldReadCache(index).inheritsFrom(object) ? null : object;
+        /** What the variable holds, or null when a plan cannot use it. */
+        JSValue find(StackFrame frame, JSValue[] values) {
+            JSValue current = origin != null ? origin.load(this, frame, values) : loadOwn(frame);
+            return current == VirtualMachine.UNINITIALIZED_MARKER ? null : current;
         }
 
         boolean load(StackFrame frame, double[] numbers, JSValue[] values) {
-            JSValue current = switch (source) {
-                case CAPTURE -> NumericLoop.receiver(frame, ~index);
-                case GLOBAL -> frame.resolvesFreeNamesGlobally() && !frame.hasDynamicVarBindings()
-                        ? loadGlobal(frame.caches.getGlobalVariableCache(index), frame.virtualMachine.context)
-                        : null;
-                case GLOBAL_OBJECT -> findGlobalObject(frame);
-                case LOCAL -> frame.locals[index];
-            };
-            if (current == null || current == VirtualMachine.UNINITIALIZED_MARKER) {
+            JSValue current = find(frame, values);
+            if (current == null) {
                 return false;
             }
             if (number) {
@@ -422,7 +505,7 @@ class ValueLoop {
             return true;
         }
 
-        private JSValue loadGlobal(GlobalVariableCache cache, JSContext context) {
+        JSValue loadGlobal(GlobalVariableCache cache, JSContext context) {
             JSValue current = cache.get(context);
             if (!assigned) {
                 return current;
@@ -430,6 +513,28 @@ class ValueLoop {
             // The initializer of a var is a store that ordinary dispatch does not teach the cache about.
             current = current != null ? current : cache.record(context);
             return cache.isAssignable(context) ? current : null;
+        }
+
+        private JSValue loadOwn(StackFrame frame) {
+            int index = variable.index;
+            return switch (variable.source) {
+                case ARRAY_ITERATION ->
+                    frame.virtualMachine.context.isArrayIterationIntact() ? JSUndefined.INSTANCE : null;
+                case CAPTURE -> NumericLoop.receiver(frame, ~index);
+                case GLOBAL -> frame.resolvesFreeNamesGlobally() && !frame.hasDynamicVarBindings()
+                        ? loadGlobal(frame.caches.getGlobalVariableCache(index), frame.virtualMachine.context)
+                        : null;
+                case GLOBAL_OBJECT -> loadGlobalObject(frame.caches, frame.virtualMachine.context);
+                case LOCAL -> frame.locals[index];
+                case THIS -> frame.thisArg;
+                default -> throw new AssertionError(variable);
+            };
+        }
+
+        /** The global object, unless a read by the name in the index can find its properties by inheritance. */
+        JSValue loadGlobalObject(FunctionCaches caches, JSContext context) {
+            JSObject object = context.getGlobalObject();
+            return variable.index >= 0 && caches.getFieldReadCache(variable.index).inheritsFrom(object) ? null : object;
         }
     }
 
@@ -459,6 +564,26 @@ class ValueLoop {
             if (value) {
                 values[target] = values[source];
             }
+        }
+    }
+
+    /** Loads what a function that the loop calls brings along; see {@link InlinedFunction}. */
+    interface Origin {
+        /**
+         * @param values
+         *            the registers, which hold the inputs in front of this one
+         * @return null when the plan cannot use the value
+         */
+        JSValue load(Input input, StackFrame frame, JSValue[] values);
+
+        /** The register that decides about the value and must not change during a batch, or -1. */
+        default int source() {
+            return ValueLoopGraph.UNASSIGNED;
+        }
+
+        /** Give a variable the value that it has after a batch. */
+        default void store(StackFrame frame, JSValue[] values, JSValue value) {
+            throw new AssertionError(this);
         }
     }
 
@@ -512,11 +637,25 @@ class ValueLoop {
     }
 
     enum Source {
+        /** No value, but the condition that an array pattern on an array runs no script. */
+        ARRAY_ITERATION,
         CAPTURE,
+        /** No value, but the condition that the closures share exactly the variables that they shared before. */
+        CLOSURES,
+        /** A function whose code the plan contains. */
+        FUNCTION,
         GLOBAL,
         /** The object that has the globals as properties. */
         GLOBAL_OBJECT,
-        LOCAL
+        LOCAL,
+        /** What a call finds as a method of an object that stays the same. */
+        METHOD,
+        THIS;
+
+        /** Whether the value depends on the targets of the calls rather than on a variable. */
+        boolean isCall() {
+            return this == CLOSURES || this == FUNCTION || this == METHOD;
+        }
     }
 
     /**
@@ -591,7 +730,18 @@ class ValueLoop {
         }
     }
 
-    /** A variable from outside of the loop body. */
-    record Variable(Source source, int index) {
+    /**
+     * A variable from outside of the loop body. Its name means the same in the next plan of the loop.
+     *
+     * @param index
+     *            the number of the local or the capture, or the atom of the global
+     * @param owner
+     *            null if the function with the loop has such a variable. Otherwise the name of a global, or the
+     *            {@link InlinedFunction.Key} of a function that the loop calls.
+     */
+    record Variable(Source source, int index, Object owner) {
+        Variable(Source source, int index) {
+            this(source, index, null);
+        }
     }
 }

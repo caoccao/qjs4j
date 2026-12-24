@@ -111,7 +111,9 @@ final class ArrayFrom {
             if (iterator == null) {
                 return context.getPendingException();
             }
-            long k = 0;
+            long k = mapFn == null && targetArray instanceof JSArray list && list.getLength() == 0
+                    ? iterator.appendTo(list)
+                    : 0;
             while (true) {
                 context.checkExecutionInterrupt();
                 if (!iterator.advance(context)) {
