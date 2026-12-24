@@ -19,11 +19,11 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.core.*;
 
 /**
- * A numeric array callback with no observable effects. Closures share only the decoded expression. The caller owns the
- * working registers for one traversal, including when a getter or a coercion re-enters the same callback.
+ * A numeric callback with no observable effects. Closures share the decoded expression and profiling feedback. Working
+ * registers belong to one traversal, including when a getter or coercion re-enters the same callback.
  */
 public final class NumericCallback {
-    /** Collect one interpreter loop interval of inputs before executing the decoded callback. */
+    /** Give C2 one interpreter loop interval of ordinary calls for an unfamiliar callback. */
     public static final int WARMUP_COUNT = Interpreter.BACKWARD_JUMPS_PER_POLL;
     private final JSBytecodeFunction function;
     private final Plan plan;
@@ -98,19 +98,15 @@ public final class NumericCallback {
 
     /** A sort only needs the sign of a numeric difference. Leave the final subtraction out of the arithmetic loop. */
     public static Difference prepareComparator(JSContext context, JSValue callback, int length) {
-        // Binary insertion needs at most three comparisons for three elements, all within the sample budget.
+        // At most three comparisons for three elements do not warrant per-sort registers.
         if (length < 4 || !(callback instanceof JSBytecodeFunction function) || !canCall(context, function, 2)) {
             return null;
         }
         Plan plan = function.getTemplate().caches.getNumericCallback();
-        if (plan == null || plan.parameters != 2 || plan.comparison >= 0 || plan.operations.length == 0) {
+        if (plan == null || plan.parameters != 2 || plan.result == null || plan.result.opcode() != OpcodeCodes.SUB) {
             return null;
         }
-        NumericLoop.Binary last = plan.operations[plan.operations.length - 1];
-        if (last.opcode() != OpcodeCodes.SUB || last.output() != plan.left) {
-            return null;
-        }
-        return new Difference(context.getVirtualMachine(), function, plan, last, length);
+        return new Difference(context.getVirtualMachine(), function, plan, length);
     }
 
     /** Keep ordinary calls and result definitions together until C2 has profiled the shared VM paths. */
@@ -122,31 +118,51 @@ public final class NumericCallback {
         return prepare(context, function, thisArg);
     }
 
-    /** Per-sort registers and feedback. The function template retains only the decoded arithmetic. */
+    /** Publish only after ordinary calls have supplied the samples. A getter can throw or re-enter the traversal. */
+    public static void recordWarmup(JSValue callback) {
+        if (callback instanceof JSBytecodeFunction function) {
+            function.getTemplate().numericCallbackProfiled = true;
+        }
+    }
+
+    /**
+     * The first long traversal supplies the ordinary calls that profile the interpreter. Later traversals, even through
+     * another closure, can use the decoded expression from the first element. Only the decision to sample is shared.
+     * Each invocation still checks the current function, arguments and VM state.
+     */
+    public static int warmupCount(JSValue callback) {
+        return callback instanceof JSBytecodeFunction function && function.getTemplate().numericCallbackProfiled
+                ? 0
+                : WARMUP_COUNT;
+    }
+
+    /** Per-sort registers and comparison count. */
     public static final class Difference {
-        private final NumericLoop.Binary difference;
+        private int comparisons;
         private final JSBytecodeFunction function;
         private final Plan plan;
         private final double[] registers;
-        private int samples;
         private final VirtualMachine vm;
+        private final int warmup;
 
-        private Difference(VirtualMachine vm, JSBytecodeFunction function, Plan plan, NumericLoop.Binary difference,
-                int length) {
+        private Difference(VirtualMachine vm, JSBytecodeFunction function, Plan plan, int length) {
             this.vm = vm;
             this.function = function;
             this.plan = plan;
-            this.difference = difference;
             registers = plan.initial.clone();
-            // Give C2 ordinary callback samples, capped at one comparison per element for small arrays.
-            samples = Math.min(length, 1024);
+            // A small sort may run out of work before it supplies an entire sample window.
+            warmup = Math.min(length, warmupCount(function));
         }
 
         /** Return the sign or null when the sort must make the ordinary call. */
         public Integer tryCompare(JSValue left, JSValue right) {
-            if (samples > 0) {
-                samples--;
-                return null;
+            if (warmup > 0 && comparisons <= warmup) {
+                if (comparisons++ < warmup) {
+                    return null;
+                }
+                if (warmup == WARMUP_COUNT) {
+                    recordWarmup(function);
+                }
             }
             // Coercion can run script and change the function before the next comparison.
             if (!(left instanceof JSNumber x) || !(right instanceof JSNumber y)
@@ -157,32 +173,50 @@ public final class NumericCallback {
             vm.interruptCounter -= plan.charge;
             registers[0] = x.value();
             registers[1] = y.value();
-            for (int i = 0; i < plan.operations.length - 1; i++) {
-                NumericLoop.Binary op = plan.operations[i];
-                registers[op.output()] = op.apply(registers[op.left()], registers[op.right()]);
-            }
+            plan.evaluatePrefix(registers);
             // CompareArrayElements treats NaN and both signed zeros as equal.
-            double a = registers[difference.left()];
-            double b = registers[difference.right()];
+            double a = registers[plan.result.left()];
+            double b = registers[plan.result.right()];
             return a < b ? -1 : a > b ? 1 : 0;
         }
     }
 
     record Plan(int parameters, int stackSpace, int charge, double[] initial, NumericLoop.Binary[] operations, int left,
-            int comparison, int right) {
+            int comparison, int right, NumericLoop.Binary result) {
+        // Keep all operations for inlining into a caller. A standalone evaluation can forward the final
+        // arithmetic result to the return or the sort comparison without storing and reloading a temporary.
+        Plan(int parameters, int stackSpace, int charge, double[] initial, NumericLoop.Binary[] operations, int left,
+                int comparison, int right) {
+            this(parameters, stackSpace, charge, initial, operations, left, comparison, right,
+                    comparison < 0 && operations.length > 0 && operations[operations.length - 1].output() == left
+                            ? operations[operations.length - 1]
+                            : null);
+        }
+
         JSValue evaluate(double[] registers) {
+            if (result != null) {
+                evaluatePrefix(registers);
+                return JSNumber.of(result.apply(registers[result.left()], registers[result.right()]));
+            }
             NumericLoop.Binary.execute(operations, registers);
             double x = registers[left];
             if (comparison < 0) {
                 return JSNumber.of(x);
             }
             double y = registers[right];
-            boolean result = switch (comparison) {
+            boolean matches = switch (comparison) {
                 case OpcodeCodes.STRICT_EQ -> x == y;
                 case OpcodeCodes.STRICT_NEQ -> x != y;
                 default -> Interpreter.compare(comparison, x, y);
             };
-            return result ? JSBoolean.TRUE : JSBoolean.FALSE;
+            return matches ? JSBoolean.TRUE : JSBoolean.FALSE;
+        }
+
+        private void evaluatePrefix(double[] registers) {
+            for (int i = 0; i < operations.length - 1; i++) {
+                NumericLoop.Binary op = operations[i];
+                registers[op.output()] = op.apply(registers[op.left()], registers[op.right()]);
+            }
         }
     }
 }

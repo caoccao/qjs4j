@@ -61,7 +61,8 @@ public class InstanceLayoutTest extends BaseJavetTest {
         // Another prototype with the same properties and the same parent shapes gives the same instances.
         assertThat(layout.matches((JSObject) context.eval("parent"))).isFalse();
         assertThat(layout.matches((JSObject) context.eval("parent.added = 1; prototype"))).isFalse();
-        assertThat(layout.matches((JSObject) context.eval("delete parent.added; prototype"))).isFalse();
+        // Without the property the parent has the shape that it had before.
+        assertThat(layout.matches((JSObject) context.eval("delete parent.added; prototype"))).isTrue();
         assertThat(layout.matches((JSObject) context.eval("Object.setPrototypeOf(parent, null); prototype"))).isFalse();
     }
 

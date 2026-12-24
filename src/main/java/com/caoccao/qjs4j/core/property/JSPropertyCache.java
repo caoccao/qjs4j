@@ -58,10 +58,10 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * another thread sees each one whole.
  * <p>
  * Only objects whose named properties are ordinary are cached ({@link JSObject#hasOrdinaryNamedProperties()}): plain
- * objects, arrays, maps, sets, functions, regular expressions and the primitive wrappers, for a name that is not an
- * array index, {@code length}, {@code caller} or {@code arguments}, each of which some of them answer for themselves.
- * Only data properties are cached; a read that would run a getter, or anything else the cache does not know, goes to
- * the interpreter's general path.
+ * objects, arrays, maps, sets, functions, dates, regular expressions and the primitive wrappers, for a name that is not
+ * an array index, {@code length}, {@code caller} or {@code arguments}, each of which some of them answer for
+ * themselves. Only data properties are cached; a read that would run a getter, or anything else the cache does not
+ * know, goes to the interpreter's general path.
  */
 public final class JSPropertyCache {
     /**
@@ -227,6 +227,27 @@ public final class JSPropertyCache {
     /** Bind a cached own read to one shared shape. An uncached GET_FIELD can still owe a handler poll. */
     public JSObject.OwnProperty findOwnData(JSContext context, JSObject receiver) {
         return get(context, receiver) != null ? JSObject.OwnProperty.find(context, receiver, key) : null;
+    }
+
+    /**
+     * Where an object has the property, if {@link #put} would only replace its value. Such an assignment changes no
+     * layout, so it does not decide about another one.
+     *
+     * @param object
+     *            the receiver
+     * @return -1 when the assignment would add the property, or when the general assignment must run
+     */
+    public int findReplaced(JSObject object) {
+        if (operation != Operation.PUT || megamorphic || object.getClass() != JSObject.class) {
+            return -1;
+        }
+        JSShape shape = PROPERTY_LAYOUT.shape(object);
+        for (Entry entry : entries) {
+            if (entry != null && entry.shape == shape && shape.getVersion() == entry.version) {
+                return entry.newShape == null ? entry.offset : -1;
+            }
+        }
+        return -1;
     }
 
     /**
@@ -479,6 +500,13 @@ public final class JSPropertyCache {
         }
         countMiss();
         return false;
+    }
+
+    /**
+     * Assign a property that the object has, once {@link #findReplaced} has found it. No layout may have changed since.
+     */
+    public void replace(JSObject object, int slot, JSValue value) {
+        PROPERTY_LAYOUT.write(object, slot, value);
     }
 
     /**

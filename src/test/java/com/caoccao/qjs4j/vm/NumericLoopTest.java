@@ -1245,6 +1245,108 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testGuardedStoresRebindAfterBranch() {
+        assertStringWithJavet("""
+                function run(n) {
+                  const a = [], b = new Set();
+                  let target = a;
+                  a.put = Array.prototype.push;
+                  b.put = Set.prototype.add;
+                  for (let i = 0; i < n; i++) {
+                    if ((i & 511) === 0) target = target === a ? b : a;
+                    target.put(i * 2);
+                  }
+                  return [a.length, a[0], a[a.length - 1], b.size, b.has(4096)].join();
+                }
+                [run(4097), run(5000)].join()
+                """, """
+                function run(n) {
+                  const a = [];
+                  let calls = 0;
+                  for (let i = 0; i < n; i++) {
+                    if ((i ^ 1536) === 0) a.push = function(v) { calls++; this[0] = v; };
+                    a.push(i);
+                  }
+                  return [a.length, a[0], a[1535], calls].join();
+                }
+                run(4096)
+                """);
+    }
+
+    @Test
+    public void testGuardedStoresResumeAfterOneIteration() {
+        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
+                ((m, n) => {
+                  for (let i = 0; i < n; i++) {
+                    if ((i & 511) === 0) m.clear();
+                    m.set(i, i + 1);
+                  }
+                  return m.size;
+                })
+                """);
+        JSMap map = (JSMap) context.eval("new Map()");
+        JSValue[] args = {map, JSNumber.of(2049)};
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 1);
+        Bytecode code = loop.getBytecode();
+        int jump = find(code, Opcode.GOTO);
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        NumericLoop plan = loop.getTemplate().caches.sampleLoop(header, jump);
+        assertThat(plan).isInstanceOf(NumericLoop.MethodCalls.class);
+        VirtualMachine vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
+        frame.activate(vm, null, 0, 0, false);
+        frame.locals[2] = JSNumber.of(512 - interval);
+        try {
+            vm.interruptCounter = 10000;
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval);
+            assertNumberValue(frame.locals[2], 512);
+            int budget = vm.interruptCounter;
+            // The guard fails on the first step of a batch. Only the next jump needs ordinary dispatch.
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval - 1);
+            assertThat(vm.interruptCounter).isEqualTo(budget);
+            assertNumberValue(frame.locals[2], 512);
+            assertThat(Byte.toUnsignedInt(frame.unspentJumps)).isEqualTo(interval - 1);
+            // Model the next back edge. A second miss without progress must back off.
+            vm.interruptCounter -= interval;
+            assertThat(plan.execute(frame, 0)).isZero();
+            assertThat(frame.unspentJumps).isZero();
+            assertThat(vm.interruptCounter).isEqualTo(budget - 1);
+            frame.locals[2] = JSNumber.of(400);
+            assertThat(plan.execute(frame, 0)).isEqualTo(interval - 1);
+            assertNumberValue(frame.locals[2], 512);
+            assertThat(Byte.toUnsignedInt(frame.unspentJumps)).isEqualTo(interval - 1 - 112);
+            assertThat(vm.interruptCounter).isEqualTo(budget - 1 - 112 * plan.handlerCost);
+        } finally {
+            vm.interruptCounter = saved;
+        }
+    }
+
+    @Test
+    public void testIndependentOperandsAndSharedInputs() {
+        assertStringWithJavet("""
+                function run(s, n) {
+                  for (let i = 0; i < n; ++i) s = (((s + 1) * 3) - (i ^ 7)) | 0;
+                  return s;
+                }
+                [run(0, 4097), run(0x7fffffff, 1537)].join()
+                """, """
+                function run(s, n) {
+                  for (let i = 0; i < n; ++i) s = (s * 0.125) - (i * 0.25);
+                  return s;
+                }
+                [run(-0, 3001), run(Infinity, 1234), run(NaN, 2048)].join()
+                """, """
+                function run(f, s, n) {
+                  for (let i = 0; i < n; ++i) s = f(s + 1, i) | 0;
+                  return s;
+                }
+                [run((x, y) => x - (x * y), 5, 262145), run((x, y) => x - (y * x), 9, 2049)].join()
+                """);
+    }
+
+    @Test
     public void testIndexedFieldWriteBatchAndInterrupt() {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((a, n) => { for (let i = 0; i < n; i++) a[i].x = i; })

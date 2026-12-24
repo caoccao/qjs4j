@@ -109,8 +109,9 @@ abstract sealed class NumericLoop {
     }
 
     /**
-     * Execute at most one poll interval. Return the number of completed iterations, or -1 on a failed guard before any
-     * visible change. The interpreter resumes at the loop header with the corresponding interrupt budget.
+     * Execute at most one poll interval. Return the number of back edges to charge, or -1 on a failed guard before any
+     * visible change. A plan can count extra jumps to schedule an early poll (see {@link StackFrame#pollAfter}). The
+     * interpreter resumes at the loop header with the published locals.
      */
     final int execute(StackFrame frame, int sp) {
         if (frame.stack().length - sp < stackSpace
@@ -144,6 +145,15 @@ abstract sealed class NumericLoop {
             }
         }
 
+        /** A binary update can take its accumulator and next input directly from JVM locals. */
+        static Binary reduction(Binary[] operations, Result result, int accumulator, int input) {
+            if (operations.length != 1) {
+                return null;
+            }
+            Binary op = operations[0];
+            return op.output == result.register && op.left == accumulator && op.right == input ? op : null;
+        }
+
         double apply(double x, double y) {
             return switch (opcode) {
                 case OpcodeCodes.ADD -> x + y;
@@ -156,6 +166,10 @@ abstract sealed class NumericLoop {
                 case OpcodeCodes.SAR -> Interpreter.int32(x) >> Interpreter.int32(y);
                 default -> throw new AssertionError(opcode);
             };
+        }
+
+        double evaluate(double[] registers) {
+            return apply(registers[left], registers[right]);
         }
     }
 
@@ -451,6 +465,7 @@ abstract sealed class NumericLoop {
         private final int comparison;
         private final int counter;
         private final int increment;
+        private final boolean independentOperands;
         private final int limit;
         private final IndexedRead read;
         private final boolean reduction;
@@ -464,8 +479,35 @@ abstract sealed class NumericLoop {
             this.comparison = comparison;
             this.increment = increment;
             this.read = read;
-            reduction = read == null && operations.length == 1 && finalOperation != null
-                    && finalOperation.left == destination && finalOperation.right == counter;
+            // The decoder gives each intermediate result a fresh register. If the two last producers
+            // feed the final operation independently, neither temporary needs to reach the register file.
+            int last = operations.length - 1;
+            independentOperands = read == null && last >= 2 && finalOperation != null
+                    && operations[last - 2].output == finalOperation.left
+                    && operations[last - 1].output == finalOperation.right
+                    && operations[last - 1].left != finalOperation.left
+                    && operations[last - 1].right != finalOperation.left;
+            reduction = read == null && Binary.reduction(operations, result, destination, counter) != null;
+        }
+
+        /** Evaluate the two operands in source order without reassociating floating-point operations. */
+        private int combine(double[] registers) {
+            int prefix = operations.length - 3;
+            Binary left = operations[prefix];
+            Binary right = operations[prefix + 1];
+            double bound = registers[limit];
+            int count = 0;
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                    && Interpreter.compare(comparison, registers[counter], bound)) {
+                if (prefix != 0) {
+                    evaluate(registers, 0, prefix);
+                }
+                double value = finalOperation.apply(left.evaluate(registers), right.evaluate(registers));
+                registers[destination] = result.truncate ? Interpreter.int32(value) : value;
+                registers[counter] += increment;
+                count++;
+            }
+            return count;
         }
 
         @Override
@@ -501,6 +543,8 @@ abstract sealed class NumericLoop {
             int count;
             if (reduction) {
                 count = reduce(registers);
+            } else if (independentOperands) {
+                count = combine(registers);
             } else {
                 count = 0;
                 while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
@@ -1121,8 +1165,7 @@ abstract sealed class NumericLoop {
          */
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            frame.virtualMachine.interruptCounter += Byte.toUnsignedInt(frame.unspentJumps);
-            frame.unspentJumps = 0;
+            frame.refundJumps();
             GeneralValueLoop values = this.values;
             if (!decoded || doubts.addFrom(values)) {
                 values = decodeValues(frame, sp, doubts);
@@ -1141,31 +1184,17 @@ abstract sealed class NumericLoop {
             previous = count;
             if (values.returnsSoon()) {
                 // One iteration needs the interpreter.
-                return pollAfter(1, count, frame);
+                return frame.pollAfter(1, count);
             }
             if (values.isFinished() && recent >= ValueLoop.MIN_PROGRESS) {
                 // An outer loop is likely to start this one again, right after a jump of its own.
-                return pollAfter(2, count, frame);
+                return frame.pollAfter(2, count);
             }
             return count;
         }
 
         static NumericLoop of(Bytecode code, int header, int jump) {
             return new General(header, NumericLoopDecoder.findLastJump(code, header, jump), null);
-        }
-
-        /**
-         * Have the interpreter poll after a few jumps. That poll charges a whole interval, so the frame keeps what the
-         * loop has not used of it. A function that returns first pays for the interval as any other loop does.
-         */
-        private static int pollAfter(int jumps, int count, StackFrame frame) {
-            int completed = Interpreter.BACKWARD_JUMPS_PER_POLL - jumps;
-            if (completed < count) {
-                frame.virtualMachine.interruptCounter -= count - completed;
-            } else {
-                frame.unspentJumps = (byte) (completed - count);
-            }
-            return completed;
         }
     }
 
@@ -1777,6 +1806,8 @@ abstract sealed class NumericLoop {
         final IndexedRead keys;
         private final int limit;
         private final boolean present;
+        /** A cold branch can coincide with the start of a batch. */
+        private boolean previousFull;
         private final Method read;
         final Method write;
 
@@ -1836,7 +1867,13 @@ abstract sealed class NumericLoop {
                 writer = binding;
             }
             if (read == null) {
-                return executeWrites(frame, target, writer);
+                if (guard == null) {
+                    return executeWrites(frame, target, writer);
+                }
+                frame.refundJumps();
+                int count = executeWrites(frame, target, writer);
+                previousFull = count == Interpreter.BACKWARD_JUMPS_PER_POLL;
+                return count;
             }
             if (read.input < 0) {
                 JSNativeFunction function = read.function(frame, target);
@@ -1847,7 +1884,7 @@ abstract sealed class NumericLoop {
                         || !function.canCallDirect(frame.virtualMachine.context, inverse)) {
                     return -1;
                 }
-                return executeWrites(frame, target, writer);
+                return executeInverse(frame, target, writer);
             }
             if (writer != null && !writer.keyed() || !(read.bind(frame, target) instanceof JSNativeCallback.Read reader)
                     || !reader.type().isInstance(target) || reader.predicate() != conditional) {
@@ -1865,6 +1902,40 @@ abstract sealed class NumericLoop {
                 return -1;
             }
             return executeReads(frame, target, array, reader);
+        }
+
+        /** A reversible write and its inverse have no net effect unless interrupted between calls. */
+        private int executeInverse(StackFrame frame, JSValue target, JSNativeCallback.Write writer) {
+            double[] registers = registers(frame);
+            if (registers == null) {
+                return -1;
+            }
+            VirtualMachine vm = frame.virtualMachine;
+            double bound = registers[limit];
+            int count = 0;
+            try {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
+                        && Interpreter.compare(comparison, registers[counter], bound)) {
+                    if (write.position > 0) {
+                        evaluate(registers, 0, write.position);
+                    }
+                    double value = registers[write.input];
+                    if (Double.isNaN(value)) {
+                        return count == 0 ? -1 : count;
+                    }
+                    write.checkEntry(vm);
+                    checkInverse(vm, target, writer, value);
+                    registers[read.output] = value;
+                    registers[destination] = write.position == operations.length
+                            ? result.value(registers)
+                            : evaluateResult(registers, write.position);
+                    registers[counter] += increment;
+                    count++;
+                }
+            } finally {
+                publish(frame, registers, count);
+            }
+            return count;
         }
 
         /**
@@ -1969,31 +2040,20 @@ abstract sealed class NumericLoop {
                         evaluate(registers, 0, guard.position);
                         double test = registers[guard.input];
                         if ((test != 0 && !Double.isNaN(test)) != guard.truthy) {
-                            break;
+                            // Interpret the uncovered branch once, then rebind the receiver and arguments.
+                            // Frequent misses leave the rest of the interval to ordinary dispatch.
+                            return previousFull || count >= ValueLoop.MIN_PROGRESS ? frame.pollAfter(1, count) : count;
                         }
                         start = guard.position;
                     }
                     if (start < write.position) {
                         evaluate(registers, start, write.position);
                     }
-                    double value = registers[write.input];
-                    if (read == null) {
-                        JSNumber first = JSNumber.of(value);
-                        write.checkEntry(vm);
-                        if (writer.store().put(null, target, first,
-                                write.second < 0 ? first : JSNumber.of(registers[write.second])) == null) {
-                            return count == 0 ? -1 : count;
-                        }
-                    } else {
-                        if (Double.isNaN(value)) {
-                            return count == 0 ? -1 : count;
-                        }
-                        write.checkEntry(vm);
-                        checkInverse(vm, target, writer, value);
-                        registers[read.output] = value;
-                        registers[destination] = write.position == operations.length
-                                ? result.value(registers)
-                                : evaluateResult(registers, write.position);
+                    JSNumber first = JSNumber.of(registers[write.input]);
+                    write.checkEntry(vm);
+                    if (writer.store().put(null, target, first,
+                            write.second < 0 ? first : JSNumber.of(registers[write.second])) == null) {
+                        return count == 0 ? -1 : count;
                     }
                     registers[counter] += increment;
                     count++;

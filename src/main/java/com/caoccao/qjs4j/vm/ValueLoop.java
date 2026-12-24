@@ -30,15 +30,15 @@ import java.util.Set;
  * or a binding needs is a reference in {@code values}. The decoder decides which of the two each register keeps, so a
  * block-scoped binding or an intermediate string costs no operand stack traffic.
  * <p>
- * Each step is pure: it runs no script and has no visible effect. A failed guard drops the registers of the unfinished
- * iteration and publishes the ones before it. The interpreter then repeats that iteration from the loop header, where
- * it runs any conversion, getter or exception in the ordinary way.
+ * No step runs script, and none has a visible effect before the last guard of its iteration. A failed guard drops the
+ * registers of the unfinished iteration and publishes the ones before it. The interpreter then repeats that iteration
+ * from the loop header, where it runs any conversion, getter or exception in the ordinary way.
  * <p>
  * A {@code try} block adds no step, because a step that would throw fails its guard instead. A body with conditions,
  * concatenations or calls of functions runs in a {@link BranchingValueLoop}, and a loop with a test or a step of
- * another form in a {@link GeneralValueLoop}. The steps of each class have a loop of their own. C2 arranges it by how
- * often each kind of step has run, so the bodies of arithmetic, reads and method calls here need one apart from the
- * others.
+ * another form, or one that creates objects or stores into them, in a {@link GeneralValueLoop}. The steps of each class
+ * have a loop of their own. C2 arranges it by how often each kind of step has run, so the bodies of arithmetic, reads
+ * and method calls here need one apart from the others.
  * <p>
  * A script function that the loop calls becomes a part of the body; see {@link InlinedFunction}. The closures of a
  * function share the plan. It holds no object of the running script.
@@ -461,8 +461,9 @@ class ValueLoop {
         Mismatch explain(StackFrame frame) {
             boolean rejects = false;
             int index = variable.index;
-            if (variable.source == Source.ARRAY_ITERATION) {
-                // A script has changed how arrays iterate. It can undo that, and until then the plan does not start.
+            if (variable.source == Source.ARRAY_ITERATION || variable.source == Source.OBJECT_PROTOTYPE) {
+                // A script has changed how arrays iterate or what objects inherit. It can undo that, and until then the
+                // plan does not start.
                 return null;
             }
             if (variable.source == Source.GLOBAL) {
@@ -650,6 +651,8 @@ class ValueLoop {
         LOCAL,
         /** What a call finds as a method of an object that stays the same. */
         METHOD,
+        /** No value, but the condition that a new object inherits nothing under the names that the plan assigns. */
+        OBJECT_PROTOTYPE,
         THIS;
 
         /** Whether the value depends on the targets of the calls rather than on a variable. */

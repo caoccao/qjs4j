@@ -82,6 +82,51 @@ public class DatePrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDateGettersAcrossBoundaries() {
+        assertStringWithJavet("""
+                (() => {
+                  const d = new Date(0);
+                  const fields = [];
+                  for (const ms of [-8640000000000000, -62167219200000, Date.UTC(1900, 2, 1), -86400001,
+                                    -86400000, -3600001, -60001, -1001, -1, 0, 1, Date.UTC(2000, 1, 29),
+                                    Date.UTC(2100, 2, 1), 8640000000000000, NaN, 86399999]) {
+                    d.setTime(ms);
+                    fields.push(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCDay(),
+                                d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
+                  }
+                  return fields.join();
+                })()""", """
+                (() => {
+                  const fields = [];
+                  for (const ms of [-86400001, -1, 0, Date.UTC(2024, 2, 31, 1), Date.UTC(2024, 9, 27, 1), NaN]) {
+                    const d = new Date(ms);
+                    fields.push(d.getYear(), d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(),
+                                d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds());
+                  }
+                  return fields.join();
+                })()""");
+    }
+
+    @Test
+    public void testDateMethodLookupAfterPrototypeChanges() {
+        assertStringWithJavet("""
+                (() => {
+                  class Clock extends Date {}
+                  const read = d => d.getSeconds();
+                  const d = new Clock(1234);
+                  const results = [read(d)];
+                  Clock.prototype.getSeconds = () => 42;
+                  results.push(read(d));
+                  let calls = 0;
+                  Object.defineProperty(Clock.prototype, 'getSeconds', {
+                    get() { calls++; return function () { return this.getTime(); }; }
+                  });
+                  results.push(read(d), read(d), calls);
+                  return results.join();
+                })()""");
+    }
+
+    @Test
     public void testDateToStringConsistency() {
         // Multiple calls should return consistent format
         JSDate date = new JSDate(context, 1704067200000L); // 2024-01-01 00:00:00 UTC

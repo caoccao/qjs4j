@@ -131,6 +131,25 @@ public class JSArrayStorageTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBatchesOfMixedValues() {
+        assertStringWithJavet(
+                """
+                        const lists = [[], [1, 2, 3], [1, 'x', 2], ['x', 1], [NaN, -0, Infinity], [undefined, null, 1], [1, undefined, { a: 1 }]];
+                        const out = [];
+                        for (const start of lists) {
+                          for (const list of lists) {
+                            const pushed = [...start], spread = [...start, ...new Set(list)], from = Array.from(new Set(list));
+                            out.push(pushed.push(...list), pushed, spread, from, spread.length, Object.is(from[1], -0));
+                            pushed[pushed.length] = 'end';
+                            from.push(4);
+                            out.push(pushed, from);
+                          }
+                        }
+                        JSON.stringify(out) + out.map((v) => String(v)).join('|')
+                        """);
+    }
+
+    @Test
     public void testDenseChunkBoundsDoNotOverflowNearTheMaximumCapacity() {
         // 32,767 chunks of 65,536 reach 2,147,418,112; adding one more interval would wrap an int negative.
         int start = 2_147_418_112;

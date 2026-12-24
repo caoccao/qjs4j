@@ -45,18 +45,25 @@ final class ArrayLikeElements {
     JSValue forEach(JSValue[] args) {
         JSValue callback = args[0];
         JSValue callbackThis = JSValue.argumentOrUndefined(args, 1);
-        NumericAccumulator accumulator = length > NumericCallback.WARMUP_COUNT
-                ? NumericAccumulator.prepare(context, callback, callbackThis)
-                : null;
+        int warmup = NumericCallback.warmupCount(callback);
+        NumericAccumulator accumulator = null;
+        long calls = 0;
         for (long i = 0; i < length; i++) {
             context.checkExecutionInterrupt();
             JSValue element = getPresent(i);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            // Leave the first interpreter loop interval on the ordinary path for C2's callback profiles.
-            if (element == null
-                    || accumulator != null && i >= NumericCallback.WARMUP_COUNT && accumulator.tryUpdate(element, i)) {
+            if (element == null) {
+                continue;
+            }
+            if (calls++ == warmup) {
+                accumulator = NumericAccumulator.prepare(context, callback, callbackThis);
+                if (accumulator != null && warmup > 0) {
+                    NumericCallback.recordWarmup(callback);
+                }
+            }
+            if (accumulator != null && accumulator.tryUpdate(element, i)) {
                 continue;
             }
             callElement(context, callback, callbackThis, element, i, object);
@@ -90,10 +97,9 @@ final class ArrayLikeElements {
     JSValue reduce(JSValue[] args, boolean reverse) {
         JSValue callback = args[0];
         JSValue accumulator = args.length >= 2 ? args[1] : null;
-        NumericCallback numeric = length > NumericCallback.WARMUP_COUNT
-                ? NumericCallback.prepare(context, callback, JSUndefined.INSTANCE)
-                : null;
+        int warmup = NumericCallback.warmupCount(callback);
         long calls = 0;
+        NumericCallback numeric = null;
         long step = reverse ? -1 : 1;
         long end = reverse ? -1 : length;
         for (long i = reverse ? length - 1 : 0; i != end; i += step) {
@@ -108,7 +114,13 @@ final class ArrayLikeElements {
             if (accumulator == null) {
                 accumulator = element;
             } else {
-                if (numeric != null && ++calls > NumericCallback.WARMUP_COUNT) {
+                if (calls++ == warmup) {
+                    numeric = NumericCallback.prepare(context, callback, JSUndefined.INSTANCE);
+                    if (numeric != null && warmup > 0) {
+                        NumericCallback.recordWarmup(callback);
+                    }
+                }
+                if (numeric != null) {
                     JSValue result = numeric.tryReduce(accumulator, element);
                     if (result != null) {
                         accumulator = result;

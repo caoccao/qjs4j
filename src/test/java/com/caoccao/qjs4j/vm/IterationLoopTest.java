@@ -387,7 +387,7 @@ public class IterationLoopTest extends BaseJavetTest {
                 ValueLoop.ADD);
         plan = plan(run("(c, n) => { let last; for (const e of c) last = e; return last; }",
                 "new Set(Array.from({ length: 1000 }, (_, i) => i)).entries()"), true);
-        assertThat(intrinsics(plan)).containsExactly(ArrayOperation.CREATE);
+        assertThat(plan.steps).extracting(ValueLoop.Step::op).contains(GeneralValueLoop.CREATE);
         // The assignment to a global goes through a reference. The literal is not created either.
         context.eval("var x = 1, y = 2;");
         JSBytecodeFunction swap = run("(c, n) => { for (let i = 0; i < n; i++) [x, y] = [y, x]; }", "null");
@@ -401,8 +401,8 @@ public class IterationLoopTest extends BaseJavetTest {
                 JSNumber.of(775));
         assertThat(plan(find, false).isFinished()).isTrue();
         assertThat(plan(find, false).skip).isZero();
-        // A loop that writes to an object needs the interpreter, which stops asking at every poll.
-        assertThat(loop(run("(c, n) => { const o = {}; for (const [v] of c) o.last = v; return o; }",
+        // A loop that deletes a property needs the interpreter, which stops asking at every poll.
+        assertThat(loop(run("(c, n) => { const o = {}; for (const [v] of c) delete o.last; return o; }",
                 "Array.from({ length: 1000 }, (_, i) => [i])"))).isNull();
     }
 

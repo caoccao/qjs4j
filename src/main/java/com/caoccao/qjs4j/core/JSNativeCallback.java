@@ -258,10 +258,10 @@ public interface JSNativeCallback {
     }
 
     /**
-     * A keyed store accepts undefined for missing arguments and ignores excess ones. The store may change only the
-     * underlying storage, without throwing, changing method bindings or reentering the VM. The optional pure lookup
-     * returns the exact callback that reads back the assigned value, or a nullary inverse that restores the receiver
-     * and returns its non-NaN input unchanged. Returning null disables forwarding.
+     * A keyed store accepts undefined for missing arguments, ignores excess ones and returns the receiver. The store
+     * may change only the underlying storage, without throwing, changing method bindings or reentering the VM. The
+     * optional pure lookup returns the exact callback that reads back the assigned value, or a nullary inverse that
+     * restores the receiver and returns its non-NaN input unchanged. Returning null disables forwarding.
      */
     record Write(JSNativeCallback callback, Class<? extends JSValue> type, int arity, Effect effect, Store store,
             Function<JSValue, JSNativeCallback> readBack) implements Direct {
@@ -275,6 +275,16 @@ public interface JSNativeCallback {
                     || effect == Effect.INSERT && arity != 1) {
                 throw new IllegalArgumentException("Invalid native write contract");
             }
+        }
+
+        /**
+         * Whether the store takes place with these operands. A store into another object, or another one into this
+         * object, does not change that.
+         */
+        public boolean accepts(JSValue receiver, JSValue first) {
+            return type.isInstance(receiver) && (keyed()
+                    ? !(first instanceof JSBigInt)
+                    : !(receiver instanceof JSArray array) || array.canAppendDense());
         }
 
         public JSNativeCallback forwardTo(JSValue receiver) {

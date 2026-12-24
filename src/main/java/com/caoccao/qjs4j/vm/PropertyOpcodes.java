@@ -294,8 +294,7 @@ final class PropertyOpcodes {
             frame.finishStackOpcode(op);
             return;
         }
-        JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, property);
-        boolean result = targetObject.delete(key);
+        boolean result = targetObject.deleteComputedProperty(frame.virtualMachine.context, property);
         if (frame.virtualMachine.context.hasPendingException()) {
             frame.virtualMachine.pendingException = frame.virtualMachine.context.getPendingException();
         }

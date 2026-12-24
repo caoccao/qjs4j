@@ -68,7 +68,7 @@ final class RegExpMatcher {
     private int skippedSteps;
     private int[] stack;
     private int stackTop;
-    /** The slots of the {@link RegExpProgram}. Within a pattern, {@link #store} changes them. */
+    /** The backtracking interpreter uses {@link #store} to preserve slots it may need to restore. */
     private final int[] state;
     /** Whether a surrogate pair is one character. */
     private final boolean unicode;
@@ -140,7 +140,9 @@ final class RegExpMatcher {
 
     /** The start and the end of each capture, or -1 twice when it took no part in the match. */
     private int[] createOffsets() {
-        int[] offsets = Arrays.copyOf(state, program.captureCount() * 2);
+        // This matcher belongs to one search. Transfer its state when it holds only capture offsets.
+        int slots = program.captureCount() * 2;
+        int[] offsets = state.length == slots ? state : Arrays.copyOf(state, slots);
         for (int i = 0; i < offsets.length; i += 2) {
             if (offsets[i] < 0 || offsets[i + 1] < 0) {
                 offsets[i] = -1;
@@ -384,13 +386,7 @@ final class RegExpMatcher {
     }
 
     private void poll(int work) {
-        interruptCountdown -= work;
-        if (interruptCountdown <= 0) {
-            interruptCountdown = INTERRUPT_POLL_INTERVAL;
-            if (interruptProbe != null) {
-                interruptProbe.run();
-            }
-        }
+        interruptCountdown = poll(interruptProbe, interruptCountdown, work);
     }
 
     /** The start of the character before a position. */
@@ -445,22 +441,9 @@ final class RegExpMatcher {
      *            whether the characters are in the set
      */
     private int scan(RegExpCharacterSet set, int from, int maximum, boolean member) {
-        int pos = from;
-        if (!unicode) {
-            int limit = maximum < inputLength - from ? from + maximum : inputLength;
-            while (pos < limit && set.contains(input.charAt(pos)) == member) {
-                pos++;
-            }
-            return pos;
-        }
-        for (int left = maximum; left > 0 && pos < inputLength; left--) {
-            int ch = input.codePointAt(pos);
-            if (set.contains(ch) != member) {
-                break;
-            }
-            pos += Character.charCount(ch);
-        }
-        return pos;
+        return unicode
+                ? scanCodePoints(input, set, from, maximum, member)
+                : scanUnits(input, set, from, maximum, member);
     }
 
     /** The position a number of characters further on, or a position after {@code limit} when that comes first. */
@@ -482,9 +465,7 @@ final class RegExpMatcher {
 
     private void spend(long steps) {
         backtrackSteps += steps;
-        if (backtrackLimit > 0 && backtrackSteps > backtrackLimit) {
-            throw new JSRangeErrorException("regular expression execution exceeded the backtracking limit");
-        }
+        checkBacktrackLimit(backtrackLimit, backtrackSteps);
     }
 
     /**
@@ -498,6 +479,12 @@ final class RegExpMatcher {
         state[slot] = value;
     }
 
+    private static void checkBacktrackLimit(long limit, long steps) {
+        if (limit > 0 && steps > limit) {
+            throw new JSRangeErrorException("regular expression execution exceeded the backtracking limit");
+        }
+    }
+
     /**
      * Search for the first match.
      *
@@ -505,6 +492,9 @@ final class RegExpMatcher {
      */
     static int[] find(RegExpProgram program, String input, int startIndex, long backtrackLimit,
             Runnable interruptProbe) {
+        if (program.sequence()) {
+            return findSequence(program, input, startIndex, backtrackLimit, interruptProbe);
+        }
         RegExpMatcher matcher = new RegExpMatcher(program, input, backtrackLimit, interruptProbe);
         // A search that would start inside a character starts at it.
         int pos = matcher.isInsidePair(startIndex) ? startIndex - 1 : startIndex;
@@ -531,5 +521,144 @@ final class RegExpMatcher {
             }
             pos = matcher.skip(pos, 1, last);
         }
+    }
+
+    /**
+     * A successful sequence writes every offset. A retry preserves the prefix and rewrites every offset touched by the
+     * suffix, so the result array needs no snapshot. Keep both budgets local so that eliminating the matcher allocation
+     * does not depend on C2 inlining the search and the dispatch loop together.
+     */
+    private static int[] findSequence(RegExpProgram program, String input, int start, long backtrackLimit,
+            Runnable interruptProbe) {
+        if (program.anchored() && start > 0) {
+            return null;
+        }
+        int[] code = program.code();
+        RegExpCharacterSet[] sets = program.sets();
+        int[] offsets = new int[program.stateSize()];
+        int length = input.length();
+        int last = program.sticky() || program.anchored() ? start : length;
+        long countdown = INTERRUPT_POLL_INTERVAL;
+        long steps = 0;
+        while (true) {
+            if (program.first() != null && start < last) {
+                int candidate = scanUnits(input, program.first(), start, Integer.MAX_VALUE, false);
+                countdown = poll(interruptProbe, countdown, candidate - start);
+                start = candidate;
+            }
+            countdown = poll(interruptProbe, countdown, 1);
+            int skipped = 0;
+            int prefixSkipped = 0;
+            int resume = 0;
+            int minimum = 0;
+            int end = 0;
+            int pos = start;
+            int pc = 0;
+            while (true) {
+                // Adjacent captures can start or end at the same position. Save them all in one dispatch.
+                int operation = code[pc++];
+                while (operation == RegExpProgram.SAVE) {
+                    offsets[code[pc++]] = pos;
+                    operation = code[pc++];
+                }
+                switch (operation) {
+                    case RegExpProgram.CHAR -> {
+                        if (pos < length && input.charAt(pos) == code[pc]) {
+                            pos++;
+                            pc++;
+                            continue;
+                        }
+                    }
+                    case RegExpProgram.SET -> {
+                        if (pos < length && sets[code[pc]].contains(input.charAt(pos))) {
+                            pos++;
+                            pc++;
+                            continue;
+                        }
+                    }
+                    case RegExpProgram.RUN -> {
+                        int next = scanUnits(input, sets[code[pc]], pos, code[pc + 2], true);
+                        countdown = poll(interruptProbe, countdown, next - pos);
+                        int extra = next - pos - code[pc + 1];
+                        if (extra >= 0) {
+                            if (extra > 0 && code[pc + 3] == 0) {
+                                resume = pc + 4;
+                                minimum = next - extra;
+                                end = next;
+                                prefixSkipped = skipped;
+                                skipped = 0;
+                            } else {
+                                skipped += extra;
+                            }
+                            pos = next;
+                            pc += 4;
+                            continue;
+                        }
+                    }
+                    case RegExpProgram.LINE_START -> {
+                        if (pos == 0) {
+                            continue;
+                        }
+                    }
+                    case RegExpProgram.LINE_END -> {
+                        if (pos == length) {
+                            continue;
+                        }
+                    }
+                    case RegExpProgram.MATCH -> {
+                        return offsets;
+                    }
+                    default -> throw new AssertionError();
+                }
+                // As in backtrack, charge the suffix on each failure but the prefix only if every retry fails.
+                steps += skipped;
+                if (end == minimum) {
+                    checkBacktrackLimit(backtrackLimit, steps);
+                    break;
+                }
+                steps++;
+                checkBacktrackLimit(backtrackLimit, steps);
+                countdown = poll(interruptProbe, countdown, 1);
+                pos = --end;
+                pc = resume;
+                skipped = end == minimum ? prefixSkipped : 0;
+            }
+            if (program.leadingRun() != null) {
+                start = scanUnits(input, program.leadingRun(), start, Integer.MAX_VALUE, true);
+            }
+            if (start >= last) {
+                return null;
+            }
+            start++;
+        }
+    }
+
+    private static long poll(Runnable interruptProbe, long countdown, int work) {
+        if (countdown > work) {
+            return countdown - work;
+        }
+        if (interruptProbe != null) {
+            interruptProbe.run();
+        }
+        return INTERRUPT_POLL_INTERVAL;
+    }
+
+    private static int scanCodePoints(String input, RegExpCharacterSet set, int pos, int maximum, boolean member) {
+        for (int left = maximum; left > 0 && pos < input.length(); left--) {
+            int ch = input.codePointAt(pos);
+            if (set.contains(ch) != member) {
+                break;
+            }
+            pos += Character.charCount(ch);
+        }
+        return pos;
+    }
+
+    private static int scanUnits(String input, RegExpCharacterSet set, int pos, int maximum, boolean member) {
+        int limit = pos + Math.min(maximum, input.length() - pos);
+        while (pos < limit && set.contains(input.charAt(pos)) == member) {
+            pos++;
+        }
+        return pos;
     }
 }

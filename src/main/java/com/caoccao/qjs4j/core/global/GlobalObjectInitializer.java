@@ -414,9 +414,10 @@ public final class GlobalObjectInitializer {
         JSNativeFunction functionPrototype = new JSNativeFunction(context, null, 0,
                 (ctx, thisObj, args) -> JSUndefined.INSTANCE);
         // Remove the auto-created properties - Function.prototype has custom property descriptors
-        functionPrototype.delete(JSPropertyKey.LENGTH);
-        functionPrototype.delete(JSPropertyKey.NAME);
+        // From the last one, which leads back through the shapes that the object has had.
         functionPrototype.delete(JSPropertyKey.PROTOTYPE);
+        functionPrototype.delete(JSPropertyKey.NAME);
+        functionPrototype.delete(JSPropertyKey.LENGTH);
 
         IntrinsicFunctions.FUNCTION_PROTOTYPE.install(functionPrototype);
         markCallerTransparent(functionPrototype, "apply");

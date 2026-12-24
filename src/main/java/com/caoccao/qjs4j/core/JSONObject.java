@@ -210,6 +210,16 @@ public final class JSONObject {
      */
     public static List<String> getEnumerableStringKeys(JSContext context, JSObject obj) {
         List<String> keys = new ArrayList<>();
+        if (obj.getClass() == JSObject.class) {
+            // The shape of a plain object has the answer for all keys, and asking runs no script.
+            for (JSPropertyKey key : obj.enumerableKeys()) {
+                context.checkExecutionInterrupt();
+                if (!key.isSymbol()) {
+                    keys.add(key.toPropertyString());
+                }
+            }
+            return keys;
+        }
         List<JSPropertyKey> ownKeys = obj.getOwnPropertyKeys();
         for (JSPropertyKey key : ownKeys) {
             context.checkExecutionInterrupt();

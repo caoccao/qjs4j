@@ -575,17 +575,17 @@ public class ValueLoopTest extends BaseJavetTest {
             JSNumber limit = JSNumber.of(20000);
             assertThat(plan.execute(frame(context.getVirtualMachine(), loop, limit), 0)).as(source).isEqualTo(INTERVAL);
         }
-        // The interpreter keeps an effect on every path and a closure.
+        // The interpreter keeps an instance on every path and a closure.
         String[] rejected = {"""
                 (function (n) {
                   const a = [];
-                  for (let i = 0; i < n; i++) { const k = i & 7; a[k] = k; }
+                  for (let i = 0; i < n; i++) { const k = i & 7; a[k] = new Date(k); }
                   return a.length;
                 })
                 """, """
                 (function (n) {
                   const a = [];
-                  for (let i = 0; i < n; i++) { if (i & 1) a[0] = i; else a[1] = i; }
+                  for (let i = 0; i < n; i++) { if (i & 1) a[0] = new Set(); else delete a[1]; }
                   return a.length;
                 })
                 """, """
@@ -671,32 +671,32 @@ public class ValueLoopTest extends BaseJavetTest {
     @Test
     public void testExitReturnsAfterOneIteration() {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
-                ((out, n) => {
+                ((Out, n) => {
                   let s = 0;
                   for (let i = 0; i < n; i++) {
                     s = (s + i) | 0;
-                    if (i % 100 === 99) out[0] = i;
+                    if (i % 100 === 99) new Out(i);
                   }
                   return s;
                 })
                 """);
-        JSArray out = (JSArray) context.eval("[-1]");
+        JSValue out = context.eval("var last = -1; (function (i) { last = i; })");
         assertNumberValue(loop.call(context, JSUndefined.INSTANCE, out, JSNumber.of(20000)), 199990000);
-        assertNumberValue(out.get(0), 19999);
+        assertNumberValue(context.eval("last"), 19999);
         CallLoop calls = callLoop(loop);
         VirtualMachine vm = context.getVirtualMachine();
         int saved = vm.interruptCounter;
         try {
             StackFrame frame = frame(vm, loop, out, JSNumber.of(20000));
             vm.interruptCounter = 30000;
-            // The store waits for the interpreter, which owes a poll as soon as it completes the iteration.
+            // The construction waits for the interpreter, which owes a poll as soon as it completes the iteration.
             assertThat(calls.execute(frame, 0)).isOne();
             assertNumberValue(frame.locals[3], 99);
             assertNumberValue(frame.locals[2], 98 * 99 / 2);
-            assertNumberValue(out.get(0), 19999);
             // One remainder for each iteration, and the poll will charge 156 jumps that nobody made.
             assertThat(calls.values.handlerCost).isOne();
             assertThat(vm.interruptCounter).isEqualTo(30000 - 99 + INTERVAL - 100);
+            assertNumberValue(context.eval("last"), 19999);
             // A plan that stops too soon to pay for itself leaves the rest of the interval alone.
             frame.locals[3] = JSNumber.of(90);
             vm.interruptCounter = 30000;

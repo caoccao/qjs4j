@@ -111,13 +111,7 @@ public final class DatePrototype {
             return context.getPendingException();
         }
 
-        double[] fields = new double[9];
-        int result = JSDate.getDateFields(date.getTimeValue(), fields, isLocal, false);
-        if (result == 0) {
-            return JSNumber.of(Double.NaN);
-        }
-
-        double value = fields[fieldIndex];
+        double value = date.getDateField(fieldIndex, isLocal);
         if (getYearLegacy) {
             value -= 1900;
         }

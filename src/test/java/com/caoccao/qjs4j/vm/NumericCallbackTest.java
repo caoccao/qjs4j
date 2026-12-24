@@ -72,6 +72,29 @@ public class NumericCallbackTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCallbackWarmupBelongsToTemplate() {
+        JSFunction factory = (JSFunction) context.eval("() => (v, i) => v > i");
+        JSValue first = factory.call(context, JSUndefined.INSTANCE);
+        JSValue second = factory.call(context, JSUndefined.INSTANCE);
+        context.getGlobalObject().set("predicate", first);
+        assertThat(NumericCallback.warmupCount(first)).isEqualTo(NumericCallback.WARMUP_COUNT);
+        assertEvalNumber("""
+                (() => {
+                  const input = Array(512);
+                  input[511] = 900;
+                  const count = input.filter(predicate).length;
+                  Object.defineProperty(input, 1, {get() { throw 42; }});
+                  try { input.filter(predicate); } catch (e) { return count + e; }
+                })()
+                """, 43);
+        assertThat(NumericCallback.warmupCount(second)).isEqualTo(NumericCallback.WARMUP_COUNT);
+        assertEvalNumber("Array(512).fill(400).filter(predicate).length", 400);
+        assertThat(NumericCallback.warmupCount(second)).isZero();
+        assertThat(NumericCallback.warmupCount(context.eval("(v, i) => v > i")))
+                .isEqualTo(NumericCallback.WARMUP_COUNT);
+    }
+
+    @Test
     public void testCallDepth() {
         context.getGlobalObject().set("limit", new JSNativeFunction(context, "limit", 0, (cx, receiver, args) -> {
             cx.setMaxCallDepth(1);
@@ -104,6 +127,41 @@ public class NumericCallbackTest extends BaseJavetTest {
                   const kept = values.filter(f);
                   try { [0, 1n, 2].filter(f); } catch (e) { log.push(e.name); }
                   return [kept[1] === values[1], kept.join(), ...log].join('|');
+                })()
+                """);
+    }
+
+    @Test
+    public void testComparatorRequiresFullSampleWindow() {
+        JSValue subtract = context.eval("(a, b) => a - b");
+        JSNumber x = JSNumber.of(1), y = JSNumber.of(2);
+        NumericCallback.Difference small = NumericCallback.prepareComparator(context, subtract, 100);
+        for (int i = 0; i <= NumericCallback.WARMUP_COUNT; i++) {
+            small.tryCompare(x, y);
+        }
+        assertThat(NumericCallback.warmupCount(subtract)).isEqualTo(NumericCallback.WARMUP_COUNT);
+        NumericCallback.Difference large = NumericCallback.prepareComparator(context, subtract, 512);
+        for (int i = 0; i < NumericCallback.WARMUP_COUNT; i++) {
+            assertThat(large.tryCompare(x, y)).isNull();
+        }
+        assertThat(NumericCallback.warmupCount(subtract)).isEqualTo(NumericCallback.WARMUP_COUNT);
+        assertThat(large.tryCompare(x, y)).isNegative();
+        assertThat(NumericCallback.prepareComparator(context, subtract, 512).tryCompare(x, y)).isNegative();
+    }
+
+    @Test
+    public void testComparatorWarmupAndFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  const compare = (a, b) => a - b;
+                  const values = Array.from({length: 512}, (_, i) => (i * 13) % 512);
+                  values.sort(compare);
+                  const log = [];
+                  const object = {valueOf() { log.push('coerce'); return 3; }};
+                  const sorted = [5, object, -1, 0].sort(compare);
+                  log.push(sorted[0], sorted[1], sorted[2] === object, sorted[3]);
+                  try { [1, 2n, 3, 4].sort(compare); } catch (e) { log.push(e.name); }
+                  return log.join('|');
                 })()
                 """);
     }
@@ -375,6 +433,59 @@ public class NumericCallbackTest extends BaseJavetTest {
                         })()
                         """
                         .formatted(NumericCallback.WARMUP_COUNT));
+    }
+
+    @Test
+    public void testRepeatedTraversalsObserveEarlyChanges() {
+        assertStringWithJavet("""
+                (() => {
+                  const input = Array(512).fill(1), log = [];
+                  const test = (v, i) => v > i;
+                  input.filter(test);
+                  input[0] = {valueOf() {
+                    delete input[1];
+                    input[2] = 5;
+                    log.push(input.slice(2).filter(test).length);
+                    return 2;
+                  }};
+                  const selected = input.filter(test);
+                  const groups = Map.groupBy([1, 0, '5', 2], test);
+                  return [selected[0] === input[0], selected.length, selected[1],
+                          groups.get(true), groups.get(false), ...log].join('|');
+                })()
+                """, """
+                (() => {
+                  function make(sum) {
+                    return [(v, i) => { sum = sum + v - i; }, () => sum];
+                  }
+                  const [add, first] = make(0), [other, second] = make(10);
+                  const input = Array(512).fill(1);
+                  input.forEach(add);
+                  const log = [];
+                  Object.defineProperty(input, 1, {get() {
+                    log.push(second());
+                    new Uint8Array([5, 6]).forEach(other);
+                    delete input[2];
+                    return 3;
+                  }});
+                  input.forEach(other);
+                  return [first(), second(), ...log].join('|');
+                })()
+                """, """
+                (() => {
+                  const subtract = (a, v) => a - v;
+                  const input = Array(512).fill(1), log = [input.reduce(subtract, 1000)];
+                  input[510] = {valueOf() {
+                    delete input[509];
+                    log.push(new Uint8Array([2, 3]).reduceRight(subtract, 7));
+                    return 4;
+                  }};
+                  log.push(input.reduceRight(subtract));
+                  input[0] = 1n;
+                  try { input.reduce(subtract, 0); } catch (e) { log.push(e.name); }
+                  return log.join('|');
+                })()
+                """);
     }
 
     @Test

@@ -151,10 +151,11 @@ final class RegExpProgramDecoder {
         steps = 0;
         boolean known = collectFirst(0, first);
         steps = 0;
-        return new RegExpProgram(code, sets.toArray(RegExpCharacterSet[]::new), captureCount,
-                captureCount * 2 + program.registerCount(), program.groupNames(), unicode, program.isSticky(),
-                isAnchored(0), known ? RegExpCharacterSet.union(first) : null,
-                leadingRun < 0 ? null : sets.get(leadingRun));
+        boolean sequence = isSequence();
+        int stateSize = captureCount * 2 + (sequence ? 0 : program.registerCount());
+        return new RegExpProgram(code, sets.toArray(RegExpCharacterSet[]::new), captureCount, stateSize,
+                program.groupNames(), unicode, program.isSticky(), isAnchored(0), sequence,
+                known ? RegExpCharacterSet.union(first) : null, leadingRun < 0 ? null : sets.get(leadingRun));
     }
 
     private int decodeInstruction(int pc) {
@@ -315,6 +316,51 @@ final class RegExpProgramDecoder {
             }
         }
         return true;
+    }
+
+    /**
+     * The sequence matcher reads UTF-16 code units and has room for one run that can give characters back. It never
+     * reads a saved value. Every path to MATCH must write all slots, and a retry always repeats the same suffix.
+     */
+    private boolean isSequence() {
+        if (unicode) {
+            return false;
+        }
+        boolean hasChoice = false;
+        boolean[] saved = new boolean[captureCount * 2];
+        int remaining = saved.length;
+        for (int pc = 0; pc < size; pc += RegExpProgram.length(code[pc])) {
+            switch (code[pc]) {
+                case RegExpProgram.CHAR, RegExpProgram.SET, RegExpProgram.LINE_START, RegExpProgram.LINE_END -> {
+                    // Advance one code unit or assert a position.
+                }
+                case RegExpProgram.SAVE -> {
+                    int slot = code[pc + 1];
+                    if (slot >= saved.length) {
+                        return false;
+                    }
+                    if (!saved[slot]) {
+                        saved[slot] = true;
+                        remaining--;
+                    }
+                }
+                case RegExpProgram.RUN -> {
+                    if (code[pc + 4] == 0 && code[pc + 2] != code[pc + 3]) {
+                        if (hasChoice) {
+                            return false;
+                        }
+                        hasChoice = true;
+                    }
+                }
+                case RegExpProgram.MATCH -> {
+                    return remaining == 0;
+                }
+                default -> {
+                    return false;
+                }
+            }
+        }
+        return false;
     }
 
     /** Whether the instructions from {@code pc} always match. */

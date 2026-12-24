@@ -40,6 +40,8 @@ package com.caoccao.qjs4j.regexp;
  *            whether a match has to start where the search does
  * @param anchored
  *            whether a match has to start at the beginning of the subject
+ * @param sequence
+ *            whether a sequence of character matches and saves writes every offset and has at most one retry point
  * @param first
  *            the characters a match can start with, unless it starts at the end of the subject; null when unknown
  * @param leadingRun
@@ -47,7 +49,8 @@ package com.caoccao.qjs4j.regexp;
  *            means a failure at the rest of it; otherwise null
  */
 record RegExpProgram(int[] code, RegExpCharacterSet[] sets, int captureCount, int stateSize, String[] groupNames,
-        boolean unicode, boolean sticky, boolean anchored, RegExpCharacterSet first, RegExpCharacterSet leadingRun) {
+        boolean unicode, boolean sticky, boolean anchored, boolean sequence, RegExpCharacterSet first,
+        RegExpCharacterSet leadingRun) {
     /** Match the text of a capture again. Operands: group, ignore case, backward. */
     static final int BACK_REFERENCE = 0;
     /** Match one given character. Operand: the character. */

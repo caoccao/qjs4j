@@ -136,8 +136,7 @@ final class ArraySpecies {
 
     private static JSValue filterNumeric(JSContext context, ArrayLikeElements elements, JSValue callback,
             JSValue callbackThis, JSObject result, NumericCallback numeric) {
-        // Keep the initial calls visible to the interpreter before specializing a long numeric traversal.
-        int samples = NumericCallback.WARMUP_COUNT;
+        int samples = NumericCallback.warmupCount(callback);
         long to = 0;
         for (long i = 0; i < elements.length; i++) {
             context.checkExecutionInterrupt();
@@ -154,8 +153,8 @@ final class ArraySpecies {
                 if (context.hasPendingException()) {
                     return context.getPendingException();
                 }
-                if (samples > 0 && element instanceof JSNumber) {
-                    samples--;
+                if (samples > 0 && element instanceof JSNumber && --samples == 0) {
+                    NumericCallback.recordWarmup(callback);
                 }
             }
             if (JSTypeChecking.isTruthy(selected)) {

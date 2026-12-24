@@ -28,8 +28,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Shared shapes: objects built the same way share one, and an object that deletes, reconfigures or keeps adding
- * properties moves to a shape of its own.
+ * Shared shapes: objects built the same way share one, also after a deletion, and an object that reconfigures, keeps
+ * adding or keeps deleting properties moves to a shape of its own.
  */
 public class JSShapeTest extends BaseJavetTest {
     @Test
@@ -68,6 +68,81 @@ public class JSShapeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDeletionLeadsToTheShapeWithoutTheProperty() {
+        JSShape root = JSShape.createRoot();
+        JSShape ab = root.addProperty(key("a"), JSShape.DEFAULT_DATA).addProperty(key("b"), JSShape.ACCESSOR);
+        JSShape abc = ab.addProperty(key("c"), JSShape.ENUMERABLE);
+        // Without the last property the object has the shape that it had before.
+        assertThat(abc.withoutProperty(2)).isSameAs(ab);
+        assertThat(root.addProperty(key("a"), JSShape.DEFAULT_DATA).withoutProperty(0)).isSameAs(root);
+        JSShape bc = abc.withoutProperty(0);
+        assertThat(bc.isShared()).isTrue();
+        assertThat(bc.getPropertyKeys()).extracting(JSPropertyKey::asString).containsExactly("b", "c");
+        assertThat(bc.getFlagsAt(0)).isEqualTo(JSShape.ACCESSOR);
+        assertThat(bc.getFlagsAt(1)).isEqualTo(JSShape.ENUMERABLE);
+        assertThat(abc.withoutProperty(0)).isSameAs(bc);
+        // An object that never had the property has the same shape.
+        assertThat(root.addProperty(key("b"), JSShape.ACCESSOR).addProperty(key("c"), JSShape.ENUMERABLE)).isSameAs(bc);
+        // The property comes back at the end, and removing it again closes the circle.
+        assertThat(bc.addProperty(key("a"), JSShape.DEFAULT_DATA).withoutProperty(2)).isSameAs(bc);
+        assertThat(abc.toString()).isEqualTo("JSShape{properties=[a, b, c], total=3, deleted=0, shared=true}");
+        assertThat(abc.changeFlags(0, 0).withoutProperty(0)).isNull();
+    }
+
+    @Test
+    public void testDeletionsDoNotGrowTheTreeWithoutBound() {
+        // A window of names that moves on never comes back to a shape.
+        JSShape shape = JSShape.createRoot();
+        for (int i = 0; i < 9; i++) {
+            shape = shape.addProperty(key("k" + i), JSShape.DEFAULT_DATA);
+        }
+        int deletions = 0;
+        for (JSShape next = shape.withoutProperty(0); next != null; next = shape.withoutProperty(0)) {
+            shape = next.addProperty(key("k" + (9 + deletions++)), JSShape.DEFAULT_DATA);
+        }
+        assertThat(deletions).isEqualTo(JSShape.MAX_READDED_PROPERTY_COUNT / 9);
+        assertThat(shape.isShared()).isTrue();
+        // The last property costs nothing.
+        assertThat(shape.withoutProperty(8)).isNotNull();
+        assertThat(shape.removeProperty(0).isShared()).isFalse();
+    }
+
+    @Test
+    public void testDictionary() {
+        assertStringWithJavet("""
+                const d = {}, live = new Map();
+                let check = 0;
+                for (let i = 0; i < 6000; i++) {
+                  const k = 'key' + ((i * 7919) % 1000), size = i < 3000 ? 700 : 5;
+                  d[k] = i;
+                  live.delete(k) ? 0 : 0;
+                  live.set(k, i);
+                  while (live.size > size) {
+                    const [old] = live.keys();
+                    live.delete(old);
+                    if (!delete d[old] || old in d) check++;
+                  }
+                  if (d['key' + (i % 1000)] !== live.get('key' + (i % 1000))) check++;
+                }
+                const same = Object.entries(d).sort().join() === [...live].sort().join();
+                [check, same, Object.keys(d).length, JSON.stringify(d)].join(' ')
+                """,
+                """
+                        // Names whose hash codes are the same, and symbols.
+                        const d = {}, names = [], symbols = [];
+                        for (let i = 0; i < 64; i++) names.push([...i.toString(2).padStart(6, '0')].map((b) => b === '1' ? 'Aa' : 'BB').join(''));
+                        for (let i = 0; i < 20; i++) symbols.push(Symbol(i));
+                        [...names, ...symbols].forEach((k, i) => { d[k] = i; });
+                        const out = [];
+                        names.forEach((k, i) => { if (i % 3) out.push(delete d[k], k in d); });
+                        symbols.forEach((k, i) => { if (i % 2) out.push(delete d[k], d[k]); });
+                        names.forEach((k) => out.push(d[k]));
+                        symbols.forEach((k) => out.push(d[k]));
+                        [out, Object.keys(d), Object.getOwnPropertySymbols(d).length].join(' ')
+                        """);
+    }
+
+    @Test
     public void testLiveShapeKeepsItsPathFromTheRoot() throws InterruptedException {
         // Only the {x, y} shape refers to the {x} shape it was added to, and that keeps the transition through it.
         JSShape root = JSShape.createRoot();
@@ -76,6 +151,36 @@ public class JSShapeTest extends BaseJavetTest {
         assertThat(ReclamationCheck.isReclaimed(x)).as("the {x} shape under a live {x, y} shape").isFalse();
         assertThat(root.addProperty(key("x"), JSShape.DEFAULT_DATA).addProperty(key("y"), JSShape.DEFAULT_DATA))
                 .isSameAs(xy);
+    }
+
+    @Test
+    public void testNewPropertiesReplaceWhatIsThere() {
+        assertStringWithJavet(
+                """
+                        const out = [Object.fromEntries([['a', 1], ['b', 2], ['a', 3], ['1', 4], ['__proto__', 5], [Symbol.iterator, 6]])];
+                        out.push({ get a() { return 1; }, b: 2, ...{ b: 3, a: 4 } }, { ...{ a: 1 }, get a() { return 2; } });
+                        out.push(JSON.parse('{ "a": 1, "b": { "a": 2, "0": 3 }, "a": [4], "__proto__": 5 }'));
+                        const { a, ...rest } = { a: 1, get b() { return 2; }, 3: 4 };
+                        out.push(rest, Object.assign({ get c() { return 1; }, d: 1 }, { d: 2 }));
+                        out.map((o) => Reflect.ownKeys(o).map((k) => String(k) + JSON.stringify(Object.getOwnPropertyDescriptor(o, k)))).join(' | ')
+                        """,
+                """
+                        const names = [(a, b) => 1, function f(a) {}, class C {}, async () => 1, function* g(a, b, c) {}, { m() {} }.m, (() => {}).bind(null)];
+                        names.map((f) => Object.getOwnPropertyNames(f).map((k) => {
+                          const d = Object.getOwnPropertyDescriptor(f, k);
+                          return [k, k === 'prototype' ? '' : d.value, d.writable, d.enumerable, d.configurable];
+                        })).join(' | ')
+                        """,
+                """
+                        const log = [];
+                        for (const o of [Object.freeze({ a: 1 }), Object.preventExtensions({ a: 1 }), Object.seal({ a: 1 })]) {
+                          for (const k of ['a', 'b']) {
+                            log.push(Reflect.defineProperty(o, k, { value: 2, writable: true, enumerable: true, configurable: true }), o[k]);
+                            log.push(Reflect.set({ __proto__: null }, k, 3, o), o[k], Reflect.set(o, k, 4), o[k]);
+                          }
+                        }
+                        log.join()
+                        """);
     }
 
     @Test
@@ -138,6 +243,51 @@ public class JSShapeTest extends BaseJavetTest {
         assertThat(dictionary.addProperty(key("more"), JSShape.DEFAULT_DATA)).isSameAs(dictionary);
         assertThat(dictionary.getPropertyOffset(key("more"))).isEqualTo(JSShape.MAX_SHARED_PROPERTY_COUNT + 1);
         assertThat(children).hasSize(JSShape.MAX_TRANSITIONS + 1);
+    }
+
+    @Test
+    public void testValuesFollowTheirProperties() {
+        assertStringWithJavet(
+                """
+                        const out = [];
+                        const make = () => ({ a: 1, get b() { return this.c + 'b'; }, c: 3, set d(v) { this.a = v; }, e: 5, [Symbol.iterator]: 6 });
+                        for (const first of ['a', 'b', 'c', 'd', 'e', Symbol.iterator]) {
+                          for (const second of ['a', 'b', 'c', 'd', 'e', 'none']) {
+                            const o = make();
+                            out.push(delete o[first], delete o[second], first in o, second in o);
+                            o.d = 7;
+                            o.b = 8;
+                            out.push(Object.entries(o), o[Symbol.iterator], Object.getOwnPropertyNames(o));
+                            o[first] = 'back';
+                            out.push(JSON.stringify(o), Object.keys({ ...o }));
+                          }
+                        }
+                        out.join(' ')
+                        """,
+                """
+                        // A class instance, a function, an array, a map and a sealed object.
+                        class P { constructor() { this.x = 1; this.y = 2; this.z = 3; } get sum() { return this.x + this.y + this.z; } }
+                        const p = new P(), f = Object.assign(function f(a, b) {}, { u: 1, v: 2 }), a = Object.assign([1, 2, 3], { u: 1, v: 2 }), m = Object.assign(new Map(), { u: 1, v: 2 }), s = Object.seal({ x: 1 });
+                        const out = [delete p.x, p.sum, Object.keys(p), delete p.z, delete p.y, Object.keys(p), p.sum];
+                        for (const o of [f, a, m]) out.push(delete o.u, o.u, o.v, Object.keys(o), delete o.v, Object.keys(o));
+                        out.push(delete f.name, f.name, f.length, delete a[1], 1 in a, a.length, Reflect.deleteProperty(s, 'x'), s.x);
+                        for (const k of ['length', 'x']) { try { (() => { 'use strict'; delete (k === 'x' ? s : a)[k]; })(); } catch (e) { out.push(e.message); } }
+                        out.join(' ')
+                        """,
+                """
+                        // Another getter under a name that comes back, through a read site that has seen the first one.
+                        const read = (o) => o.g;
+                        const o = { x: 1, get g() { return 'first'; } }, out = [];
+                        for (let i = 0; i < 100; i++) read(o);
+                        delete o.g;
+                        out.push(read(o));
+                        Object.defineProperty(o, 'g', { get() { return 'second'; }, enumerable: true, configurable: true });
+                        out.push(read(o));
+                        delete o.g;
+                        o.g = 3;
+                        out.push(read(o), Object.keys(o));
+                        out.join()
+                        """);
     }
 
     private static JSPropertyKey key(String name) {

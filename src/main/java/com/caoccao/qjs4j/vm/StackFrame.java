@@ -121,7 +121,7 @@ public final class StackFrame {
     private JSArguments unmappedArgumentsObject;
     /**
      * Backward jumps that an early poll will charge although the loop has not made them, as an unsigned byte. The next
-     * general loop plan of this activation returns them. See {@link NumericLoop.General}.
+     * plan that schedules early polls in this activation returns them. See {@link #pollAfter}.
      */
     byte unspentJumps;
     final VarRef[] varRefs;
@@ -687,6 +687,20 @@ public final class StackFrame {
         return (JSValue) stack()[sp - 1 - offset];
     }
 
+    /**
+     * Have the interpreter poll after a few jumps. That poll charges a whole interval, so the frame keeps what the loop
+     * has not used of it. A function that returns first pays for the interval as any other loop does.
+     */
+    int pollAfter(int jumps, int count) {
+        int completed = Interpreter.BACKWARD_JUMPS_PER_POLL - jumps;
+        if (completed < count) {
+            virtualMachine.interruptCounter -= count - completed;
+        } else {
+            unspentJumps = (byte) (completed - count);
+        }
+        return completed;
+    }
+
     JSValue pop() {
         return (JSValue) stack()[--sp];
     }
@@ -716,6 +730,12 @@ public final class StackFrame {
 
     void raiseTypeError(String message) {
         setErrorAsPending(virtualMachine.context.throwTypeError(message));
+    }
+
+    /** Return the part of the last poll interval that the frame did not use. */
+    void refundJumps() {
+        virtualMachine.interruptCounter += Byte.toUnsignedInt(unspentJumps);
+        unspentJumps = 0;
     }
 
     public boolean removeDynamicVarBinding(String name) {

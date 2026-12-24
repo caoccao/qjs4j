@@ -25,13 +25,13 @@ import com.caoccao.qjs4j.vm.NumericCallback;
 
 /**
  * The callback of a built-in that steps an iterator and passes each element with its index. The number of elements is
- * not known in advance, so the callback is offered to {@link NumericCallback}, which can evaluate some numeric
- * functions without an activation, once it has been called as often as the array methods call theirs first.
+ * unknown. Wait for the first sample window only for callbacks that have not already supplied one.
  */
 public final class ElementCallback {
     private final JSValue callback;
     private final JSContext context;
     private NumericCallback numeric;
+    private final int warmup;
 
     /**
      * @param context
@@ -42,6 +42,7 @@ public final class ElementCallback {
     public ElementCallback(JSContext context, JSValue callback) {
         this.context = context;
         this.callback = callback;
+        warmup = NumericCallback.warmupCount(callback);
     }
 
     /**
@@ -55,8 +56,11 @@ public final class ElementCallback {
      * @return the result
      */
     public JSValue call(JSValue element, long index) {
-        if (index == NumericCallback.WARMUP_COUNT) {
+        if (index == warmup) {
             numeric = NumericCallback.prepare(context, callback, JSUndefined.INSTANCE);
+            if (numeric != null && warmup > 0) {
+                NumericCallback.recordWarmup(callback);
+            }
         }
         JSValue result = numeric == null ? null : numeric.tryCall(element, index);
         return result != null

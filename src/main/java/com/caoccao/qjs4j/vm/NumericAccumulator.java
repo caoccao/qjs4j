@@ -25,6 +25,7 @@ import com.caoccao.qjs4j.core.*;
 public final class NumericAccumulator {
     private final JSBytecodeFunction function;
     private final Plan plan;
+    private final NumericLoop.Binary reduction;
     private final double[] registers;
     private final JSValue thisArg;
     private final VirtualMachine vm;
@@ -34,7 +35,8 @@ public final class NumericAccumulator {
         this.function = function;
         this.thisArg = thisArg;
         this.plan = plan;
-        registers = plan.initial.clone();
+        reduction = NumericLoop.Binary.reduction(plan.operations, plan.result, plan.accumulator, 0);
+        registers = reduction == null ? plan.initial.clone() : null;
     }
 
     /** A miss leaves all call state and the binding untouched, so the caller can invoke the original callback. */
@@ -52,13 +54,18 @@ public final class NumericAccumulator {
         if (!(ref.get() instanceof JSNumber current)) {
             return false;
         }
+        vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
+        vm.interruptCounter -= plan.charge;
+        if (reduction != null) {
+            double value = reduction.apply(current.value(), number.value());
+            ref.set(JSNumber.of(plan.result.truncate() ? Interpreter.int32(value) : value));
+            return true;
+        }
         registers[0] = number.value();
         if (plan.parameters == 2) {
             registers[1] = index;
         }
         registers[plan.accumulator] = current.value();
-        vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
-        vm.interruptCounter -= plan.charge;
         NumericLoop.Binary.execute(plan.operations, registers);
         ref.set(JSNumber.of(plan.result.value(registers)));
         return true;

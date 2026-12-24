@@ -93,6 +93,18 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Create an array of numbers from values that are not boxed. Takes ownership of the storage.
+     */
+    JSArray(JSContext context, double[] ownedNumbers) {
+        super(context);
+        initializeArray(ownedNumbers.length);
+        for (int i = 0; i < ownedNumbers.length; i++) {
+            ownedNumbers[i] = toStoredDouble(ownedNumbers[i]);
+        }
+        doubleArray = ownedNumbers;
+    }
+
+    /**
      * Create an array that starts with other named properties than {@code length}. Takes ownership of both arrays.
      *
      * @param context
@@ -200,6 +212,17 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Whether {@link #setDenseElement} stores a value at an index now. Storing another element, there or in another
+     * array, does not change that.
+     */
+    public boolean acceptsDenseElement(int index) {
+        if ((objectFlags & FROZEN) != 0 || shape.hasIndexProperties()) {
+            return false;
+        }
+        return index < length ? hasDenseValue(index) : index == length && canAppendDense();
+    }
+
+    /**
      * Turn dense storage into references for good, the first time a value other than a number is stored.
      */
     private void boxDenseStorage(int capacity) {
@@ -213,6 +236,11 @@ public final class JSArray extends JSObject {
         }
         denseArray = values;
         doubleArray = null;
+    }
+
+    /** Whether {@link #tryAppendDense} appends an element now. */
+    public boolean canAppendDense() {
+        return length <= denseCapacity() && length < MAX_DENSE_CAPACITY && fastElementLengthOffset() >= 0;
     }
 
     /**
@@ -1187,10 +1215,7 @@ public final class JSArray extends JSObject {
             return false;
         }
         ensureDenseCapacity((int) newLength);
-        int start = (int) length;
-        for (int i = 0; i < count; i++) {
-            setDenseValue(start + i, values[i]);
-        }
+        setDenseValues((int) length, values, count);
         length = newLength;
         updateLengthProperty();
         return true;
@@ -1206,10 +1231,7 @@ public final class JSArray extends JSObject {
             return JSNumber.of(length);
         }
         ensureDenseCapacity((int) newLength);
-        int index = (int) length;
-        for (JSValue value : values) {
-            setDenseValue(index++, value);
-        }
+        setDenseValues((int) length, values, values.length);
         length = newLength;
         return updateLengthProperty();
     }
@@ -1469,6 +1491,20 @@ public final class JSArray extends JSObject {
             boxDenseStorage(doubleArray.length);
         }
         denseArray[index] = value;
+    }
+
+    /** Store consecutive dense elements. Numbers go into unboxed storage without a look at the storage for each one. */
+    private void setDenseValues(int start, JSValue[] values, int count) {
+        double[] numbers = doubleArray;
+        int stored = 0;
+        if (numbers != null) {
+            while (stored < count && values[stored] instanceof JSNumber number) {
+                numbers[start + stored++] = toStoredDouble(number.value());
+            }
+        }
+        for (; stored < count; stored++) {
+            setDenseValue(start + stored, values[stored]);
+        }
     }
 
     /**
