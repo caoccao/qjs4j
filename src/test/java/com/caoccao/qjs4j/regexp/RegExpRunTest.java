@@ -89,6 +89,22 @@ public class RegExpRunTest extends RegExpTestBase {
     }
 
     @Test
+    public void testReturnedOffsetsBelongToOneMatch() {
+        RegExpCompiler compiler = new RegExpCompiler(context.getUnicodePropertyResolver());
+        RegExpEngine engine = new RegExpEngine(compiler.compile("(a+)|(b+)", ""));
+        int[] first = engine.match("aa", 0, null);
+        int[] second = engine.match("bb", 0, null);
+        assertThat(first).containsExactly(0, 2, 0, 2, -1, -1);
+        assertThat(second).containsExactly(0, 2, -1, -1, 0, 2);
+        // A loop counter in the matcher's state must stay out of the result.
+        RegExpBytecode code = compiler.compile("(ab){10000}", "");
+        RegExpProgram program = RegExpProgramDecoder.decode(code);
+        assertThat(program.stateSize()).isGreaterThan(program.captureCount() * 2);
+        RegExpEngine counted = new RegExpEngine(code);
+        assertThat(counted.match("ab".repeat(10000), 0, null)).containsExactly(0, 20000, 19998, 20000);
+    }
+
+    @Test
     public void testRunsGiveCharactersBackOneAtATime() {
         assertStringWithJavet(
                 """
@@ -115,6 +131,61 @@ public class RegExpRunTest extends RegExpTestBase {
         assertThat(engine.test("a".repeat(900) + "3")).isTrue();
         assertThat(engine.test("a".repeat(900) + "4")).isFalse();
         assertThatThrownBy(() -> engine.test("a".repeat(1100) + "4")).isInstanceOf(JSRangeErrorException.class);
+    }
+
+    @Test
+    public void testSequenceCapturesAfterFailedAttempts() {
+        assertStringWithJavet("""
+                const matches = [...'a1! aa02: b9! c3:'.matchAll(/(([a-z]+)(\\d*)):()/dg)];
+                JSON.stringify(matches.map(m => [m, m.indices, m.index]))""", """
+                const re = /([a-z]){2}(\\d*)/dy;
+                re.lastIndex = 1;
+                const m = re.exec('Xab42cd');
+                const first = [re.lastIndex, RegExp.$1, RegExp.$2];
+                re.test('Xab42cd');
+                JSON.stringify([m, m.indices, first, re.lastIndex, RegExp.$1, RegExp.$2])""",
+                "JSON.stringify('13cm 42mm 8cm'.replace(/(\\d+)cm/g, '<$1>'))");
+    }
+
+    @Test
+    public void testSequenceRetries() {
+        assertStringWithJavet("""
+                JSON.stringify([/^(a+)(a+)$/d, /(.*)(\\.)([^.]+)$/d, /^(x+)(a*)(a)(b*)$/d, /(\\w+)(\\d{2})/d]
+                    .map(re => ['aaaa', 'xxaaabbb', 'xa', 'doc.txt.bak', 'q1 abc123', ''].map(s => {
+                        const m = re.exec(s);
+                        return m && [m, m.index, m.indices];
+                    })))""");
+        // The atomic prefix keeps two extra x's. Each of three retries gives back one a.
+        RegExpCompiler compiler = new RegExpCompiler(context.getUnicodePropertyResolver());
+        RegExpBytecode code = compiler.compile("^x+(a*)aab*$", "");
+        assertThat(new RegExpEngine(code, 2).test("xxxaaa")).isTrue();
+        // On failure the suffix also gives back two b's, once, for a total of seven steps.
+        assertThat(new RegExpEngine(code, 7).test("xxxaaabb!")).isFalse();
+        assertThatThrownBy(() -> new RegExpEngine(code, 6).test("xxxaaabb!")).isInstanceOf(JSRangeErrorException.class);
+    }
+
+    @Test
+    public void testSequenceRunBudgets() {
+        RegExpCompiler compiler = new RegExpCompiler(context.getUnicodePropertyResolver());
+        RegExpBytecode anchored = compiler.compile("^a+b*$", "");
+        // The extra two a's and three b's cost five steps only if the final assertion fails.
+        RegExpEngine engine = new RegExpEngine(anchored, 4);
+        assertThat(engine.test("aaabbb")).isTrue();
+        assertThatThrownBy(() -> engine.test("aaabbb!")).isInstanceOf(JSRangeErrorException.class);
+        assertThat(new RegExpEngine(anchored, 5).test("aaabbb!")).isFalse();
+        // Attempts at consecutive positions share the same search budget.
+        RegExpEngine search = new RegExpEngine(compiler.compile("(a+)b", ""), 2);
+        assertThatThrownBy(() -> search.test("aaa!")).isInstanceOf(JSRangeErrorException.class);
+        int[] polls = {0};
+        int length = RegExpEngine.INTERRUPT_POLL_INTERVAL - 1;
+        assertThat(engine.match("a".repeat(length), 0, () -> polls[0]++)).containsExactly(0, length);
+        assertThat(polls[0]).isEqualTo(1);
+        // The start and the scan leave one unit of work. Giving back the last a triggers the poll.
+        RegExpEngine retry = new RegExpEngine(compiler.compile("^a*a$", ""), 1);
+        polls[0] = 0;
+        int runLength = RegExpEngine.INTERRUPT_POLL_INTERVAL - 2;
+        assertThat(retry.match("a".repeat(runLength), 0, () -> polls[0]++)).containsExactly(0, runLength);
+        assertThat(polls[0]).isEqualTo(1);
     }
 
     /** A match has to end the run at the same place wherever in it the search starts. V8 takes quadratic time here. */

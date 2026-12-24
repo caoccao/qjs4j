@@ -119,4 +119,21 @@ public class RegExpProgramDecoderTest extends RegExpTestBase {
         assertRuns("[\\u2000-\\u3000]+[\\u3001-\\u4000]", "", ATOMIC);
         assertRuns("[\\u2000-\\u3000]+[^\\u2000-\\u2fff]", "", RETRIED);
     }
+
+    @Test
+    public void testSequencePrograms() {
+        for (String pattern : new String[]{"", "a+a", "^(ab){2}$", "(a*)(b+)", "(\\d{4})-(\\d{2})", "a?b*", "[^,]+,",
+                "a{9999}a"}) {
+            RegExpProgram program = decode(pattern, "");
+            assertThat(program.sequence()).as(pattern).isTrue();
+            assertThat(program.stateSize()).as(pattern).isEqualTo(program.captureCount() * 2);
+        }
+        for (String pattern : new String[]{"a+a+a", "a|b", "(a)?", "(a){0}(b){2}", "(?=a)a", "(a)\\1", "(?:ab)*",
+                "a+?"}) {
+            assertThat(decode(pattern, "").sequence()).as(pattern).isFalse();
+        }
+        assertThat(decode("^a+$", "m").sequence()).isFalse();
+        assertThat(decode(".+", "u").sequence()).isFalse();
+        assertThat(decode(".+", "v").sequence()).isFalse();
+    }
 }
