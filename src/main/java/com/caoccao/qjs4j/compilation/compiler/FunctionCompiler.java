@@ -27,6 +27,8 @@ import java.util.*;
 
 /** Compiles the shared function environment, parameter initialization, body and closure. */
 final class FunctionCompiler {
+    private static final FunctionParams NO_PARAMETERS = new FunctionParams(List.of(), null, null);
+
     private FunctionCompiler() {
     }
 
@@ -200,8 +202,8 @@ final class FunctionCompiler {
 
     /**
      * Compile a class body expression ensuring it executes in strict mode. If the enclosing function is sloppy and not
-     * a generator/async, wraps the expression in a strict-mode wrapper function called inline. Otherwise, compiles
-     * inline with compile-time strict mode set.
+     * a generator/async, wraps the expression in a strict arrow function called inline. Otherwise, compiles inline with
+     * compile-time strict mode set.
      */
     static void emitStrictClassBodyExpression(CompilerContext compilerContext, Expression expression) {
         if (canUseStrictWrapper(compilerContext)) {
@@ -217,30 +219,26 @@ final class FunctionCompiler {
         }
     }
 
+    /**
+     * Run an expression as the body of an arrow function that is called right away. The arrow function is strict and
+     * has the {@code this}, {@code super}, {@code arguments} and {@code new.target} of the code around the class.
+     */
     private static void emitStrictExpressionCall(CompilerContext compilerContext, Expression expression) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        CompilerContext wrapperContext = compilerContext.newNestedContext(true, compilerContext.privateSymbols);
-        inheritVisibleWithObjectBindings(compilerContext, wrapperContext);
-        wrapperContext.scopeManager.enterScope();
-        wrapperContext.inGlobalScope = false;
+        // An expression's location has no end, so it cannot tell whether there is a direct eval in the expression.
+        CompilerContext arrowContext = ArrowFunctionExpressionCompiler.enterFunction(compilerContext, null, false);
+        arrowContext.strictMode = true;
+        Set<String> enclosingParameterScopeFunctionNames = inheritFunctionCaptures(compilerContext, arrowContext,
+                NO_PARAMETERS);
 
-        wrapperContext.compileExpression(expression);
-        wrapperContext.emitter.emitOpcode(Opcode.RETURN);
+        arrowContext.compileExpression(expression);
+        arrowContext.emitter.emitOpcode(Opcode.RETURN);
 
-        int localCount = wrapperContext.scopeManager.isEmpty()
-                ? wrapperContext.scopeManager.getMaxLocalCount()
-                : wrapperContext.scopeManager.currentScope().getLocalCount();
-        String[] localVarNames = wrapperContext.scopeManager.getLocalVarNames();
-        Bytecode bytecode = wrapperContext.emitter.build(localCount, localVarNames);
-
-        JSBytecodeFunction wrapperFunction = new JSBytecodeFunction(
-                compilerContext.requireRealm("A function", expression), bytecode, "", 0, JSValue.NO_ARGS, null, false,
-                false, false, false, true, null);
-        wrapperContext.captureResolver.initializeTemplate(wrapperFunction);
-
-        compilerContext.emitClosure(wrapperFunction);
-        emitter.emitOpcode(Opcode.UNDEFINED);
-        emitter.emitIntOperand(Opcode.CALL, 0);
+        JSBytecodeFunction arrowFunction = new JSBytecodeFunction(
+                compilerContext.requireRealm("A function", expression), arrowContext.finishFunctionScope(), "", 0,
+                JSValue.NO_ARGS, null, false, false, false, true, true, null);
+        publish(compilerContext, arrowContext, arrowFunction, enclosingParameterScopeFunctionNames);
+        compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
+        compilerContext.emitter.emitIntOperand(Opcode.CALL, 0);
     }
 
     static void inheritClassInnerNameCapture(CompilerContext compilerContext, CompilerContext targetContext) {

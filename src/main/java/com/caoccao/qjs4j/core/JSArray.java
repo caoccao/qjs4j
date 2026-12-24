@@ -814,6 +814,9 @@ public final class JSArray extends JSObject {
                 }
                 continue;
             }
+            if (isPrivateSymbolKey(key)) {
+                continue;
+            }
             if (key.isSymbol()) {
                 if (!enumerableOnly) {
                     if (seenPropertyKeys.add(key)) {

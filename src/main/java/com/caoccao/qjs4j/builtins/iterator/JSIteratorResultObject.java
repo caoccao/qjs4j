@@ -37,6 +37,12 @@ final class JSIteratorResultObject extends JSObject {
     }
 
     @Override
+    public void definePrivatePropertyDirect(JSPropertyKey key, JSPropertyDescriptor descriptor) {
+        materialize();
+        super.definePrivatePropertyDirect(key, descriptor);
+    }
+
+    @Override
     public boolean defineProperty(JSPropertyKey key, JSPropertyDescriptor descriptor) {
         materialize();
         return super.defineProperty(key, descriptor);

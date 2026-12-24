@@ -12,6 +12,10 @@
 
 - Calling `function g(a) { var x; return x; }` as `g(1, 'extra')` now returns `undefined`. Extra arguments remain available through `arguments` and rest parameters.
 - With `setProperTailCalls(true)`, a function called in tail position resolves globals in its own realm. Non-strict callees also use their own realm when boxing `this`. Arrow functions called in tail position retain their captured `new.target`.
+- In non-strict code, a computed class key or an `extends` expression now has the `this` and `super` of the code around the class. Before, `this` was `undefined` there.
+- A class can add private fields, methods and accessors to an object that is not extensible, for example a frozen object that its base class returns, as in V8. `JSRuntimeOptions.setNonExtensibleAppliesToPrivate(true)` makes this a `TypeError`, as the TC39 proposal "Non-extensible Applies to Private" has it.
+- `Reflect.ownKeys()` and similar functions no longer list the private names of an array, and freezing an array no longer makes its private fields read-only.
+- `Date.prototype.toString()` and `toTimeString()` always print the full time zone name, for example `(Central European Standard Time)`. Before, scripts without a file name got the abbreviation.
 - A caller that catches a `RangeError` at the maximum call depth retains its own strict mode. A write to a read-only property still throws `TypeError` in a strict caller and is ignored in a non-strict caller.
 
 ## 0.2.0

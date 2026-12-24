@@ -314,6 +314,15 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * Add a private field, method or accessor to this object, or the missing half of a private accessor. Private
+     * elements are not properties: an object that is not extensible gets them too, and neither a proxy's traps nor the
+     * {@code [[DefineOwnProperty]]} of an exotic object sees them.
+     */
+    public void definePrivatePropertyDirect(JSPropertyKey key, JSPropertyDescriptor descriptor) {
+        definePropertyInternal(key, descriptor);
+    }
+
+    /**
      * Define an accessor property with a getter and a setter.
      */
     public boolean defineProperty(JSPropertyKey key, JSFunction getter, JSFunction setter,
@@ -1559,13 +1568,6 @@ public non-sealed class JSObject extends JSValue {
         return descriptor != null && descriptor.isEnumerable();
     }
 
-    private boolean isPrivateSymbolKey(JSPropertyKey key) {
-        if (key == null || !key.isSymbol()) {
-            return false;
-        }
-        return key.asSymbol().isPrivateName();
-    }
-
     /** Returns the enumerability of the first matching own or inherited property. */
     public final boolean isPropertyEnumerable(JSPropertyKey key) {
         JSObject currentObject = this;
@@ -2354,6 +2356,14 @@ public non-sealed class JSObject extends JSValue {
                     && !bytecodeFunction.isAsync() && !bytecodeFunction.isGenerator();
         }
         return false;
+    }
+
+    /** Whether a key is a private name, which no list of an object's properties contains. */
+    static boolean isPrivateSymbolKey(JSPropertyKey key) {
+        if (key == null || !key.isSymbol()) {
+            return false;
+        }
+        return key.asSymbol().isPrivateName();
     }
 
     /** ECMAScript SameValue, including NaN equality and distinct signed zeroes. */

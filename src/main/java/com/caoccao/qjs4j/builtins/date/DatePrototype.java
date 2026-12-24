@@ -198,10 +198,7 @@ public final class DatePrototype {
                     appendPadded(builder, magnitude / 60, 2);
                     appendPadded(builder, magnitude % 60, 2);
                     // The zone's name follows the offset in toTimeString() as in toString(), as V8 prints it.
-                    JSStackFrame frame = context.getCurrentStackFrame();
-                    boolean useLongName = frame != null && !"<eval>".equals(frame.filename());
-                    builder.append(" (").append(JSDate.getTimezoneName((long) date.getTimeValue(), useLongName))
-                            .append(')');
+                    builder.append(" (").append(JSDate.getTimezoneName((long) date.getTimeValue(), true)).append(')');
                 }
                 case FORMAT_ISO -> {
                     builder.append('.');

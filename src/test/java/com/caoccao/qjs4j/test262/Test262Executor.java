@@ -254,11 +254,14 @@ public class Test262Executor {
         // any one of the runtimes that share it: the main runtime would otherwise close it —
         // cancelling every agent's wait — while the agents were still being shut down below.
         AtomicsObject clusterAtomics = new AtomicsObject();
-        // Proper tail calls and decorators are off by default, as in V8; the tail-call-optimization and decorators
-        // tests require them.
-        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setAtomicsObject(clusterAtomics)
-                .setModuleLoader(new JSFileSystemModuleLoader()).setDecoratorsEnabled(true).setProperTailCalls(true)
-                .setShadowRealmEnabled(true).setTemporalEnabled(true))) {
+        // Proper tail calls, decorators and the rule that an object which is not extensible refuses private elements
+        // are
+        // off by default, as in V8; the tail-call-optimization, decorators and nonextensible-applies-to-private tests
+        // require them.
+        try (JSRuntime runtime = new JSRuntime(
+                new JSRuntimeOptions().setAtomicsObject(clusterAtomics).setModuleLoader(new JSFileSystemModuleLoader())
+                        .setDecoratorsEnabled(true).setNonExtensibleAppliesToPrivate(true).setProperTailCalls(true)
+                        .setShadowRealmEnabled(true).setTemporalEnabled(true))) {
             try (JSContext context = runtime.createContext()) {
                 agentHost.setSharedAtomicsObject(clusterAtomics);
                 context.setWaitable(!test.hasFlag("CanBlockIsFalse"));

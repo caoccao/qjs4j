@@ -100,6 +100,11 @@ public class JSRuntimeOptions {
     protected int maxOperandStackSize;
     protected IJSModuleLoader moduleLoader;
     /**
+     * Whether an object that is not extensible refuses private elements too. See
+     * {@link #setNonExtensibleAppliesToPrivate(boolean)}.
+     */
+    protected boolean nonExtensibleAppliesToPrivate;
+    /**
      * Whether strict-mode calls in tail position replace the caller's frame (ES2015 proper tail calls). See
      * {@link #setProperTailCalls(boolean)}.
      */
@@ -115,6 +120,7 @@ public class JSRuntimeOptions {
         maxDataBlockBytes = DEFAULT_MAX_DATA_BLOCK_BYTES;
         maxOperandStackSize = DEFAULT_MAX_OPERAND_STACK_SIZE;
         moduleLoader = null;
+        nonExtensibleAppliesToPrivate = false;
         properTailCalls = false;
         regExpBacktrackLimit = DEFAULT_REGEXP_BACKTRACK_LIMIT;
         shadowRealmEnabled = false;
@@ -241,6 +247,16 @@ public class JSRuntimeOptions {
      */
     public boolean isDecoratorsEnabled() {
         return decoratorsEnabled;
+    }
+
+    /**
+     * Whether an object that is not extensible refuses private elements too.
+     *
+     * @return true when adding a private element to such an object is a {@code TypeError}; false (the default) when the
+     *         object gets it, as in V8
+     */
+    public boolean isNonExtensibleAppliesToPrivate() {
+        return nonExtensibleAppliesToPrivate;
     }
 
     /**
@@ -427,6 +443,25 @@ public class JSRuntimeOptions {
      */
     public JSRuntimeOptions setModuleLoader(IJSModuleLoader moduleLoader) {
         this.moduleLoader = moduleLoader;
+        return this;
+    }
+
+    /**
+     * Choose whether {@code Object.preventExtensions}, {@code seal} and {@code freeze} also keep private fields,
+     * methods and accessors from being added to an object, as the TC39 proposal "Non-extensible Applies to Private" has
+     * it.
+     * <p>
+     * Off by default, as in V8 and QuickJS: private elements are not properties, so a class adds them to a frozen
+     * object that its base class returns. Test262's {@code nonextensible-applies-to-private} tests require the
+     * proposal. Either way an object keeps the private elements it has, and their values can change. The setting takes
+     * effect immediately.
+     *
+     * @param nonExtensibleAppliesToPrivate
+     *            true to throw a {@code TypeError} when a private element is added to an object that is not extensible
+     * @return this
+     */
+    public JSRuntimeOptions setNonExtensibleAppliesToPrivate(boolean nonExtensibleAppliesToPrivate) {
+        this.nonExtensibleAppliesToPrivate = nonExtensibleAppliesToPrivate;
         return this;
     }
 

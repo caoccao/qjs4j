@@ -170,13 +170,6 @@ public final class JSProxy extends JSObject {
     }
 
     /**
-     * Private field operations must bypass proxy traps and operate on the proxy object itself.
-     */
-    public void definePrivatePropertyDirect(JSPropertyKey key, JSPropertyDescriptor descriptor) {
-        super.defineProperty(key, descriptor);
-    }
-
-    /**
      * Override defineProperty to route through proxy trap mechanism. ES2020 9.5.6 [[DefineOwnProperty]]
      */
     @Override

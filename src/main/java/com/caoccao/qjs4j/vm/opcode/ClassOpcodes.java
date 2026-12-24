@@ -172,6 +172,11 @@ final class ClassOpcodes {
                 }
             }
 
+            if (isPrivateSymbolKey
+                    && ClassPropertyOpcodes.rejectsPrivateElements(frame.virtualMachine.context, object)) {
+                frame.raiseTypeError(ClassPropertyOpcodes.notExtensible(key));
+                return;
+            }
             JSProxy privateProxy = isProxyPrivateTarget ? (JSProxy) object : null;
             JSPropertyDescriptor descriptor;
             if (methodKind == 0) {
@@ -212,8 +217,8 @@ final class ClassOpcodes {
             } else {
                 throw new JSEngineInvariantException("DEFINE_METHOD_COMPUTED: unsupported method flags " + methodFlags);
             }
-            if (privateProxy != null) {
-                privateProxy.definePrivatePropertyDirect(key, descriptor);
+            if (isPrivateSymbolKey) {
+                object.definePrivatePropertyDirect(key, descriptor);
             } else if (!object.defineProperty(key, descriptor)) {
                 String keyName = key != null ? key.toPropertyString() : "property";
                 frame.raiseTypeError("Cannot redefine property: " + keyName);
