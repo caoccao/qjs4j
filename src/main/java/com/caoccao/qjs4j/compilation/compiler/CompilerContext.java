@@ -29,9 +29,9 @@ import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
-import com.caoccao.qjs4j.vm.Bytecode;
-import com.caoccao.qjs4j.vm.BytecodeOperands;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.*;
 

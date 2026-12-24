@@ -21,6 +21,18 @@ import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.function.FunctionCaches;
+import com.caoccao.qjs4j.vm.loop.CallLoop;
+import com.caoccao.qjs4j.vm.numeric.NumericLoop;
+import com.caoccao.qjs4j.vm.numeric.NumericRecursion;
+import com.caoccao.qjs4j.vm.numeric.YieldLoop;
+import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
+import com.caoccao.qjs4j.vm.opcode.NumericOpcodes;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
+import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
+import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
+import com.caoccao.qjs4j.vm.opcode.PropertyOpcodes;
 
 /**
  * The interpreter loop: the dispatch of QuickJS {@code JS_CallInternal}.
@@ -57,19 +69,19 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
  * An engine defect in an inline case leaves the frame's program counter and operand stack depth at the instruction it
  * escaped from, which the VM reports.
  */
-final class Interpreter {
+public final class Interpreter {
     /**
      * Backward jumps an activation takes between decrements of the VM's interrupt counter, each by this amount, so a
      * loop polls at the cadence it would by decrementing the counter on every jump, without a memory write per jump.
      */
-    static final int BACKWARD_JUMPS_PER_POLL = 256;
+    public static final int BACKWARD_JUMPS_PER_POLL = 256;
     /** GET_LOC, GET_LOC, a one-byte binary operator and RETURN. */
-    static final int BINARY_RETURN_BYTES = 2 * OpcodeCodes.SIZE_U16 + 2;
+    public static final int BINARY_RETURN_BYTES = 2 * OpcodeCodes.SIZE_U16 + 2;
     /**
      * Bytes of an activation's code that count as one decrement of the interrupt counter as the activation starts:
      * about one instruction.
      */
-    static final int CODE_BYTES_PER_COUNT = 4;
+    public static final int CODE_BYTES_PER_COUNT = 4;
     /** Bound how much of a field expression can be replayed when a later operation needs a frame. */
     private static final int MAX_FIELD_METHOD_BYTES = 32;
 
@@ -132,7 +144,7 @@ final class Interpreter {
                 calleeSlot);
     }
 
-    void captureHandlerException(StackFrame frame, RuntimeException e) {
+    public void captureHandlerException(StackFrame frame, RuntimeException e) {
         // Single error channel: an engine error raised as a Java exception from inside an opcode handler becomes a
         // pending exception so the loop can offer it to the script's own catch handlers. The operand stack stays
         // where the handler left it: the catch-offset markers pushed by TRY live below it, and unwinding discards
@@ -332,7 +344,7 @@ final class Interpreter {
      * @return the activation's result: its return value, the value it yielded or awaited, or what an uncaught exception
      *         left as the frame's return value
      */
-    JSValue run(StackFrame frame) {
+    public JSValue run(StackFrame frame) {
         final byte[] code = frame.instructions;
         final JSValue[] locals = frame.locals;
         JSStackValue[] stack = valueStack.stack;
@@ -1087,7 +1099,7 @@ final class Interpreter {
     }
 
     /** a b -> a op b for two numbers, or null for an operator left to the regular dispatch loop. */
-    static JSNumber binaryNumber(int opcode, double x, double y) {
+    public static JSNumber binaryNumber(int opcode, double x, double y) {
         if (opcode == OpcodeCodes.ADD || opcode == OpcodeCodes.SUB) {
             return number(opcode == OpcodeCodes.ADD ? x + y : x - y);
         }
@@ -1138,7 +1150,7 @@ final class Interpreter {
     }
 
     /** The relational operators on two numbers. */
-    static boolean compare(int opcode, double x, double y) {
+    public static boolean compare(int opcode, double x, double y) {
         return switch (opcode) {
             case OpcodeCodes.LT -> x < y;
             case OpcodeCodes.LTE -> x <= y;
@@ -1227,7 +1239,7 @@ final class Interpreter {
     }
 
     /** ToInt32 of a number, without a call when it already holds an int32. */
-    static int int32(double value) {
+    public static int int32(double value) {
         int intValue = (int) value;
         return intValue == value ? intValue : JSTypeConversions.toInt32(value);
     }
@@ -1254,7 +1266,7 @@ final class Interpreter {
     }
 
     /** Box a number, through the small-integer cache without a call when it holds a nonzero int. */
-    static JSNumber number(double value) {
+    public static JSNumber number(double value) {
         int intValue = (int) value;
         return intValue == value && intValue != 0 ? JSNumber.of(intValue) : JSNumber.of(value);
     }
@@ -1345,7 +1357,7 @@ final class Interpreter {
     }
 
     /** IsStrictlyEqual, answering two numbers and the same value without a call. */
-    static boolean strictEquals(JSStackValue left, JSStackValue right) {
+    public static boolean strictEquals(JSStackValue left, JSStackValue right) {
         JSNumber a = asNumber(left);
         JSNumber b = asNumber(right);
         if (a != null && b != null) {
@@ -1356,7 +1368,7 @@ final class Interpreter {
     }
 
     /** ToBoolean, answering a comparison's result without a call: most conditions are one. */
-    static boolean truthy(JSStackValue value) {
+    public static boolean truthy(JSStackValue value) {
         if (value == JSBoolean.TRUE) {
             return true;
         }
@@ -1368,7 +1380,7 @@ final class Interpreter {
      * checked that the body is exactly {@link #BINARY_RETURN_BYTES} bytes. The two popped call slots cover both loads.
      * Any coercion, depth error or due interrupt needs the real call.
      */
-    static JSNumber tryBinaryReturn(StackFrame caller, JSBytecodeFunction function, JSValue receiver,
+    public static JSNumber tryBinaryReturn(StackFrame caller, JSBytecodeFunction function, JSValue receiver,
             int firstArgument) {
         Bytecode body = function.getBytecode();
         int operator = 2 * OpcodeCodes.SIZE_U16;
@@ -1426,7 +1438,7 @@ final class Interpreter {
      * Try an ordinary directly callable method without constructing a frame. Leave depth errors, interrupt polls and
      * special receiver bindings to the normal activation. A null result requests that activation.
      */
-    static JSValue tryFieldMethod(StackFrame caller, JSBytecodeFunction function, JSObject receiver,
+    public static JSValue tryFieldMethod(StackFrame caller, JSBytecodeFunction function, JSObject receiver,
             int firstArgument) {
         byte[] code = function.getBytecode().getInstructions();
         if (code.length < 2 || code.length > MAX_FIELD_METHOD_BYTES || code[0] != OpcodeCodes.PUSH_THIS
@@ -1449,7 +1461,7 @@ final class Interpreter {
     }
 
     /** The binary operation has freed the slot needed to push the mask. */
-    static JSNumber tryMask(byte[] code, int pc, double value) {
+    public static JSNumber tryMask(byte[] code, int pc, double value) {
         int next = pc + OpcodeCodes.SIZE_I32;
         if (next >= code.length) {
             return null;
@@ -1468,7 +1480,7 @@ final class Interpreter {
      * unboxed until the first non-number or unsupported operator. Only the operators that run inline without a handler
      * or interrupt poll can be consumed here.
      */
-    static int tryNumericChain(byte[] code, int pc, JSStackValue[] stack, int sp, double immediate, int base) {
+    public static int tryNumericChain(byte[] code, int pc, JSStackValue[] stack, int sp, double immediate, int base) {
         int count = 0;
         double right = immediate;
         operators : while (count < sp - base && count < code.length - pc) {

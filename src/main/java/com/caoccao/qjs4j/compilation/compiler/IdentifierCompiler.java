@@ -18,8 +18,8 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
-import com.caoccao.qjs4j.vm.BytecodeOperands;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 /**
  * Handles compilation of identifier expressions and with-scope-aware identifier resolution for reads, calls, and

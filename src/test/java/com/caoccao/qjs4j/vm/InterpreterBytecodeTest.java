@@ -20,12 +20,16 @@ import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSBigInt;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSNativeFunction;
+import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
-import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSUndefined;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeAnalysis;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
+import com.caoccao.qjs4j.vm.opcode.OpcodeTest;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

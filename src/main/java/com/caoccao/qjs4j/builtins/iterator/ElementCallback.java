@@ -21,7 +21,7 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.vm.NumericCallback;
+import com.caoccao.qjs4j.vm.numeric.NumericCallback;
 
 /**
  * The callback of a built-in that steps an iterator and passes each element with its index. The number of elements is

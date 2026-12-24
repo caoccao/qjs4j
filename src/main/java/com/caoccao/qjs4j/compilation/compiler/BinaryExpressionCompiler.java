@@ -20,7 +20,7 @@ import com.caoccao.qjs4j.compilation.ast.BinaryExpression;
 import com.caoccao.qjs4j.compilation.ast.BinaryOperator;
 import com.caoccao.qjs4j.compilation.ast.Expression;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.ArrayList;
 

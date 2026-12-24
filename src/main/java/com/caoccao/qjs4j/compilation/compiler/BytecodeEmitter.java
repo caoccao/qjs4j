@@ -20,11 +20,11 @@ import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
-import com.caoccao.qjs4j.vm.Bytecode;
-import com.caoccao.qjs4j.vm.BytecodeMetadata;
-import com.caoccao.qjs4j.vm.BytecodeOperands;
-import com.caoccao.qjs4j.vm.DirectEvalScope;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeMetadata;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.io.ByteArrayOutputStream;
 import java.util.*;

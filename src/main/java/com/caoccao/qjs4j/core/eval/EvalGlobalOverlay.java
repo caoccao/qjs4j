@@ -19,14 +19,14 @@ package com.caoccao.qjs4j.core.eval;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSPropertyDescriptor;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.JSPropertyDescriptor;
-import com.caoccao.qjs4j.core.JSPropertyKey;
-import com.caoccao.qjs4j.vm.DirectEvalScope;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
+import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
 
 import java.util.*;
 

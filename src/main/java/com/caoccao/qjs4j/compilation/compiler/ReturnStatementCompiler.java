@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.CallExpression;
 import com.caoccao.qjs4j.compilation.ast.ReturnStatement;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 /**
  * Compiles return-statement AST nodes into bytecode.

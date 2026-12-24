@@ -1,0 +1,568 @@
+/*
+ * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.caoccao.qjs4j.vm.codegen;
+
+import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.loop.CallLoop;
+import com.caoccao.qjs4j.vm.loop.InlinedFunctionTest;
+import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
+import com.caoccao.qjs4j.vm.loop.LoopFormTest;
+import com.caoccao.qjs4j.vm.loop.ObjectLoopTest;
+import com.caoccao.qjs4j.vm.loop.OuterVariableLoopTest;
+import com.caoccao.qjs4j.vm.loop.StringLoopTest;
+import com.caoccao.qjs4j.vm.loop.ValueLoop;
+import com.caoccao.qjs4j.vm.loop.ValueLoopTest;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
+import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** Loops whose plans get generated code at the first opportunity. Compared with V8. */
+public class CompiledLoopTest extends BaseJavetTest {
+    @Override
+    protected JSRuntime createRuntime() {
+        return createCompilingRuntime(0);
+    }
+
+    /** The counter is an int in the generated code. A counter that is none has to stay in the interpreter. */
+    @Test
+    public void testCounters() {
+        assertStringWithJavet(
+                """
+                        const run = (start, end) => { let s = 0, c = 0; for (let i = start; i < end; i++) { s = (s + i) | 0; c += 'a'.length; } return s + ':' + c; };
+                        [run(0, 3000), run(-1500, 1500), run(0.5, 2000), run(0, 1999.5), run(-0, 700), run(NaN, 5), run(0, NaN),
+                          run(2147481000, 2147484000), run(-2147484000, -2147481000), run(1073741000, 1073743000), run(5, 5), run(7, 3)].join()
+                        """,
+                """
+                        const run = (start, end) => { let s = 0, c = 0; for (let i = start; i <= end; i++) { s = (s + i) | 0; c += 'a'.length; } return s + ':' + c; };
+                        [run(0, 3000), run(-3, 1999.5), run(-1999.5, 0), run(2147481000, 2147484000), run(4, 4), run(5, 4)].join()
+                        """,
+                """
+                        const run = (start, end) => { let s = 0, c = 0; for (let i = start; i > end; i--) { s = (s + i) | 0; c += 'a'.length; } return s + ':' + c; };
+                        [run(3000, 0), run(1500, -1500.5), run(0, -1999.5), run(-2147481000, -2147484000), run(3, 3), run(2000, -Infinity === 0 ? 1 : -1)].join()
+                        """,
+                """
+                        const run = (start, end) => { let s = 0, c = 0; for (let i = start; i >= end; i--) { s = (s + i) | 0; c += 'a'.length; } return s + ':' + c; };
+                        [run(3000, 0), run(1500, -1500.5), run(-0, -1999), run(3, 3), run(2, 3)].join()
+                        """,
+                """
+                        let steps = 0;
+                        for (let i = 0; i < 10; i--) { steps += 'a'.length; if (i < -3000) break; }
+                        String(steps)
+                        """);
+    }
+
+    /** An operation that computes a sum itself has to find the terms as they were. */
+    @Test
+    public void testDeferredSums() {
+        assertStringWithJavet(
+                """
+                        const run = (list) => { let s = 1, r = 0; for (let i = 0; i < 3000; i++) { const x = list[i & 3].v, t = s + x; s = (x ^ i) & 1023; r = t ^ r; } return [s, r].join(); };
+                        [run([{ v: 1 }, { v: 20 }, { v: 300 }, { v: 4000 }]), run([{ v: 1.5 }, { v: 20 }, { v: NaN }, { v: 1e12 }])].join('|')
+                        """,
+                """
+                        const run = (list) => { let a = 5, r = 0; for (let i = 0; i < 3000; i++) { const x = list[i & 3].v; const t = a - x + i; a = (x + i) & 255; const u = t - x; r = (r + u) | 0; } return [a, r].join(); };
+                        [run([{ v: 1 }, { v: 20 }, { v: 300 }, { v: 4000 }]), run([{ v: 1.5 }, { v: -0 }, { v: Infinity }, { v: 2 ** 40 + 1 }])].join('|')
+                        """,
+                """
+                        const run = (list) => { let r = 0; for (let i = 0; i < 3000; i++) { const x = list[i & 3].v, t = i & 8 ? x : x + i; r = (r ^ t) | 0; } return r; };
+                        [run([{ v: 1 }, { v: 20 }, { v: 300 }, { v: 4000 }]), run([{ v: 0.5 }, { v: -0.5 }, { v: 1e20 }, { v: 7 }])].join('|')
+                        """,
+                """
+                        const run = (list) => { let r = 0; for (let i = 0; i < 3000; i++) { const x = list[i & 3].v; r = (x - (r - (x - i)) + x) | 0; } return r; };
+                        const many = (list) => { let r = 0; for (let i = 0; i < 3000; i++) { const x = list[i & 3].v; r = (r + x + x + x + x + x + x + x + x + x + i) | 0; } return r; };
+                        [many([{ v: 1 }, { v: 20 }, { v: 300 }, { v: 0.75 }]), run([{ v: 1 }, { v: 20 }, { v: 300 }, { v: 4000 }]), run([{ v: 2147483647 }, { v: -2147483648 }, { v: 3 }, { v: 1.25 }])].join('|')
+                        """);
+    }
+
+    @Test
+    public void testDisabledCompilation() {
+        String source = "(n) => { let s = 0; for (let i = 0; i < n; i++) { s += 'abc'.length; } return s; }";
+        assertThat(plan(context, source, 3, 2000).compiled).isNotNull();
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setLoopCompilationThreshold(-1));
+                JSContext context = runtime.createContext()) {
+            assertThat(plan(context, source, 3, 200_000).compiled).isNull();
+        }
+        try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
+            assertThat(plan(context, source, 3, 2000).compiled).isNull();
+            assertThat(plan(context, source, 3, 200_000).compiled).isNotNull();
+        }
+        assertThat(new JSRuntimeOptions().getLoopCompilationThreshold())
+                .isEqualTo(JSRuntimeOptions.DEFAULT_LOOP_COMPILATION_THRESHOLD);
+    }
+
+    /** An array can hold something else than the numbers that it had so far. */
+    @Test
+    public void testElements() {
+        // This NaN looks like a hole in the storage of an array.
+        JSValue list = context.eval("new Float64Array(new BigUint64Array(8).fill(0x7FFC0DEADBEEF001n).buffer)");
+        String count = "(n, list) => { let s = 0; for (let i = 0; i < n; i++) { if (!(list[i & 7] > 0)) s += 'a'.length; } return s; }";
+        ValueLoop plan = plan(context, count, 2, 3000, list);
+        assertThat(plan.compiled).isNotNull();
+        assertThat(plan.skip).isZero();
+        assertStringWithJavet(
+                """
+                        const run = (list) => { let s = 0; for (let i = 0; i < 3000; i++) { s = (s * 3 + (list[i % 700 > 690 ? 1 : 0] - 1) * 'a'.length) | 0; } return s; };
+                        [run([5, 6]), run([5, '7']), run([5, null]), run([5, , 3]), run([1.5, true]), run([5, { valueOf: () => 8 }]), run([5, [9]]), run([5]), run('56'),
+                          run(new Float32Array([5, 0.1])), run(new Uint16Array([5])), run(Object.freeze([5, 6]))].join()
+                        """,
+                """
+                        const run = (list) => { let s = 0; for (let i = 0; i < 3000; i++) { const [a, b] = list[i % 700 > 690 ? 1 : 0]; s = (s * 3 + (a - 1) * (b - 2) * 'a'.length) | 0; } return s; };
+                        [run([[5, 6], [7, 8]]), run([[5, 6], ['7', '8']]), run([[5, 6], [7]]), run([[5, 6], [, 8]]), run([[5, 6], '78']), run([[5, 6], [null, true]])].join()
+                        """,
+                """
+                        const run = (list, step) => { let s = 0; for (let i = 0; i < 3000; i++) { s = (s * 3 + (list[(i & 3) * step] - 1) * 'a'.length) | 0; } return s; };
+                        [run([1, 2, 3, 4], 1), run([1, 2, 3, 4], 0.5), run([1, 2, 3, 4], -1), run([1, 2, 3, 4], 1e9), run([1, 2, 3, 4], NaN)].join()
+                        """);
+    }
+
+    /** A script can use up its stack while a plan gets its code. That is worth no other error than the usual one. */
+    @Test
+    public void testEndOfTheStack() throws Exception {
+        List<String> results = new ArrayList<>();
+        int[] withoutCode = new int[1];
+        for (int size = 200_000; size < 240_000; size += 9_777) {
+            Thread thread = new Thread(null, () -> {
+                try (JSRuntime runtime = createCompilingRuntime(0); JSContext context = runtime.createContext()) {
+                    // Each level of the recursion runs a loop that has not run before.
+                    results.add(context
+                            .eval("""
+                                    const list = ['x', [1, 2], 'yz', [3]], loops = [];
+                                    for (let k = 0; k < 2000; k++) loops.push(new Function('n', 'a', 'let s = ' + k + '; for (let i = 0; i < n; i++) { s = (s + a[i & 3].length) | 0; } return s;'));
+                                    const run = (level) => loops[level](600, list) + run(level + 1);
+                                    let name = '';
+                                    try { run(0); } catch (e) { name = e.name; }
+                                    name
+                                    """)
+                            .toString());
+                    JSArray loops = (JSArray) context.eval("loops");
+                    int compiled = 0;
+                    for (int i = 0; i < 2000; i++) {
+                        CallLoop loop = callLoop((JSBytecodeFunction) loops.get(i));
+                        if (loop != null && loop.values != null) {
+                            compiled += loop.values.compiled != null ? 1 : 0;
+                            withoutCode[0] += loop.values.compiled == null ? 1 : 0;
+                        }
+                    }
+                    assertThat(compiled).isPositive();
+                    // The next loop that has room for it gets its code again.
+                    assertThat(plan((JSBytecodeFunction) loops.get(1999), 1, 600, context.eval("list")).compiled)
+                            .isNotNull();
+                } catch (Throwable e) {
+                    results.add(e.toString());
+                }
+            }, "end of the stack", size);
+            thread.start();
+            thread.join();
+        }
+        assertThat(results).hasSize(5).containsOnly("RangeError");
+        assertThat(withoutCode[0]).isPositive();
+    }
+
+    /** An iteration that the plan cannot finish must leave its variables alone. */
+    @Test
+    public void testFailedGuards() {
+        assertStringWithJavet(
+                """
+                        const values = ['ab', [1, 2, 3], 'c', { length: 7 }, 'defg'];
+                        let s = 0, last = 0;
+                        for (let i = 0; i < 4000; i++) { last = values[i % 997 === 996 ? 3 : i & 1].length; s = (s * 3 + last) | 0; }
+                        [s, last].join()
+                        """,
+                """
+                        const list = [1, 2, 3, , 5, 'x', 7, 8];
+                        let s = 0, x = 0;
+                        for (let i = 0; i < 4000; i++) { x = list[i % 1013 > 1000 ? i & 7 : i & 1]; s = (s + (x === undefined ? 100 : +x || 9)) | 0; }
+                        [s, x].join()
+                        """,
+                """
+                        const list = [[1, 2], [3], [4, 5, 6], [, 7], [8, 'y']];
+                        let s = '';
+                        let t = 0;
+                        for (let i = 0; i < 3000; i++) { const [a, b] = list[i % 701 > 690 ? i % 5 : 2]; t = (t + a * b) | 0; if (i % 701 > 690) s += a + ':' + b + ';'; }
+                        [t, s].join()
+                        """,
+                """
+                        const out = [];
+                        let total = 0;
+                        for (let i = 0; i < 3000; i++) {
+                          const value = i % 503 === 502 ? 10n : i;
+                          if (value === 10n) out.push(i); else total = (total + value) | 0;
+                        }
+                        [total, out.length].join()
+                        """,
+                """
+                        let sum = 0, thrown = 0;
+                        for (let i = 0; i < 3000; i++) { try { if (i % 700 === 699) null.x; sum = (sum + i) | 0; } catch (e) { thrown += e instanceof TypeError ? 1 : 0; } }
+                        [sum, thrown].join()
+                        """);
+    }
+
+    /** Sums that stay integers, leave the range of an int, or meet other numbers than integers. */
+    @Test
+    public void testIntegers() {
+        assertStringWithJavet(
+                """
+                        const run = (s, x) => { for (let i = 0; i < 2000; i++) { s = (s + x + 'a'.length) | 0; } return s; };
+                        [run(0, 1), run(2147483647, 1), run(-2147483648, -2147483648), run(0.5, 1), run(undefined, 1), run('5', 1), run(-0, 0),
+                          run(0, 0.25), run(0, NaN), run(0, Infinity), run(0, 1e300), run(0, 4294967296.5), run(1e15, 3), run(null, true)].join()
+                        """,
+                """
+                        const run = (a, b) => { let s = 0; for (let i = 0; i < 2000; i++) { s = (s - (a - b) + (i - a) - 'ab'.length) | 0; } return s; };
+                        [run(3, 7), run(0.5, 0.25), run(2147483647, -2147483648), run(-2147483648, 2147483647), run(1e10, 1), run(NaN, 1)].join()
+                        """,
+                """
+                        let a = 0, b = 0, c = 0, d = 0;
+                        for (let i = -1500; i < 1500; i++) {
+                          a = ((i * 31) ^ (i >> 3)) + 'x'.length;
+                          b = (b + (i << 20) * 1000) | 0;
+                          c = (c ^ (i & 255) * (i & 1023)) | 0;
+                          d += (i | 1) * 'xy'.length;
+                        }
+                        [a, b, c, d].join()
+                        """,
+                """
+                        const zeros = [];
+                        for (let i = -600; i < 600; i++) { const p = i * 0, q = (i & 3) * -5, r = (i & 1) - (i & 1), t = 'x'.length; if (i % 300 === 0) zeros.push(1 / p, 1 / q, 1 / r, t); }
+                        zeros.join()
+                        """,
+                """
+                        const run = (m) => { let s = 0; for (let i = -1200; i < 1200; i++) { s = (s * 5 + i % m + 'a'.length) | 0; } return s; };
+                        [run(7), run(-7), run(2.5), run(0), run(1), run(1e10), run(Infinity)].join()
+                        """,
+                """
+                        const signs = [];
+                        for (let i = -600; i < 600; i++) { const r = i % 3, t = 'x'.length; if (i % 299 === 0) signs.push(1 / r, t); }
+                        signs.join()
+                        """,
+                """
+                        let x = 1, y = 1, s = 0;
+                        for (let i = 0; i < 3000; i++) { const t = x + y; x = y; y = t & 0xFFFFFF; s = (s + t + 'a'.length) | 0; }
+                        [x, y, s].join()
+                        """,
+                """
+                        let big = 1, s = 0;
+                        for (let i = 0; i < 2000; i++) { big = big + big; if (big > 1e18) big = 1; s = (s + big + 'a'.length) | 0; }
+                        [big, s].join()
+                        """,
+                """
+                        let s = 0, less = 0;
+                        const limits = [0, 1.5, -0, 2147483648, NaN];
+                        for (let i = 0; i < 3000; i++) { const k = i & 7, l = limits[i % 5]; if (k < l) less++; if (k <= l) less += 2; if (k === l) less += 4; if (k - 4) s = (s + k) | 0; }
+                        [s, less].join()
+                        """);
+    }
+
+    /** Different shapes, functions and element kinds reach the same generated code. */
+    @Test
+    public void testKinds() {
+        assertStringWithJavet(
+                """
+                        const run = (list, key) => { let s = ''; for (let i = 0; i < 1500; i++) { const v = list[i & 3][key]; s = (s + v).slice(-40); } return s; };
+                        [run([{ a: 1 }, { b: 2, a: 'x' }, { a: null }, { get a() { return 5; } }], 'a'), run([[1, 2], ['p', 'q'], 'rs', new Uint8Array([8, 9])], 1),
+                          run([{ 1: 'k' }, [0, , 2], '', [undefined, true]], 1)].join('|')
+                        """,
+                """
+                        const run = (list) => { let s = 0; for (let i = 0; i < 1500; i++) { s = (s * 3 + list[i & 3] + list.length) | 0; } return s; };
+                        [run([1, 2, 3, 4]), run([1.5, 2, NaN, 4]), run(new Float64Array([1, 2.5, -0, 1e9])), run(new Int8Array([-1, 2, 3, 4])),
+                          run([1, '2', 3, 4]), run([1, , 3, 4]), run('1234'), run([1n, 2, 3, 4].map(Number))].join()
+                        """,
+                """
+                        const run = (f, v) => { let s = ''; for (let i = 0; i < 1500; i++) { const r = f(v, i); s = (r + s).slice(0, 30); } return s; };
+                        [run((v, i) => v + i, 1), run((v, i) => v + i, 'a'), run((v, i) => typeof v + (v ? 1 : 0), 0), run((v) => v ?? 'none', undefined), run((v, i) => v && i, 'x')].join('|')
+                        """,
+                """
+                        const text = 'The quick brown fox';
+                        let s = 0;
+                        for (let i = 0; i < 3000; i++) { s = (s + text.charCodeAt(i & 15) + text.slice(i & 7, 12).length + parseInt('1' + (i & 7), 10) + (i * 0.37).toFixed(1).length) | 0; }
+                        String(s)
+                        """);
+    }
+
+    /** HotSpot does not compile a method with more than 8,000 bytes. A plan that needs one runs without it. */
+    @Test
+    public void testLargeBodies() {
+        String add = "s = (s + words[i & 3].charCodeAt(0)) | 0; ";
+        String function = "(s, words, i) => { " + add.repeat(11) + "return s; }";
+        String small = "(n, words, add) => { let s = 0; for (let i = 0; i < n; i++) { s = add(s, words, i); } return s; }";
+        String large = "(n, words, add) => { let s = 0; for (let i = 0; i < n; i++) { " + add.repeat(22)
+                + "s = add(add(s, words, i), words, i); } return s; }";
+        JSValue words = context.eval("['a', 'b', 'c', 'd']");
+        assertThat(plan(context, small, 1, 3000, words, context.eval(function)).compiled).isNotNull();
+        ValueLoop plan = plan(context, large, 1, 3000, words, context.eval(function));
+        assertThat(plan.skip).isZero();
+        assertThat(plan.compiled).isNull();
+        assertThat(context.eval("(" + large + ")(3000, ['a', 'b', 'c', 'd'], " + function + ")"))
+                .hasToString(Integer.toString(750 * 44 * ('a' + 'b' + 'c' + 'd')));
+    }
+
+    /** A misspelled member would only fail when its instruction runs. */
+    @Test
+    public void testMembers() throws Exception {
+        List<String> checked = new ArrayList<>();
+        for (Field field : LoopCompiler.class.getDeclaredFields()) {
+            if (field.getType() != JvmClass.Member.class) {
+                continue;
+            }
+            field.setAccessible(true);
+            JvmClass.Member member = (JvmClass.Member) field.get(null);
+            Class<?> type;
+            int modifiers;
+            if (member.isConstructor()) {
+                Constructor<?> constructor = member.owner().getDeclaredConstructor(member.parameters());
+                type = void.class;
+                modifiers = constructor.getModifiers();
+            } else if (member.parameters() == null) {
+                Field target = member.owner().getDeclaredField(member.name());
+                type = target.getType();
+                modifiers = target.getModifiers();
+            } else {
+                Method target = member.owner().getDeclaredMethod(member.name(), member.parameters());
+                type = target.getReturnType();
+                modifiers = target.getModifiers();
+            }
+            assertThat(type).as(field.getName()).isEqualTo(member.type());
+            assertThat(Modifier.isStatic(modifiers)).as(field.getName()).isEqualTo(member.isStatic());
+            assertThat(Modifier.isPrivate(modifiers)).as(field.getName()).isFalse();
+            assertThat(member.owner().getPackage() == LoopCompiler.class.getPackage()
+                    || Modifier.isPublic(member.owner().getModifiers()) && Modifier.isPublic(modifiers))
+                    .as(field.getName()).isTrue();
+            checked.add(field.getName());
+        }
+        assertThat(checked).contains("ELEMENT", "INTERRUPT_COUNTER", "CONSTRUCTOR").hasSizeGreaterThan(50);
+    }
+
+    /** Code that expects integers gives way to another one if a variable keeps holding something else. */
+    @Test
+    public void testMismatches() {
+        String source = "(n, s) => { for (let i = 0; i < n; i++) { if (i > 1e6) { s = (s + 'a'.length) | 0; } } return s; }";
+        JSBytecodeFunction function = (JSBytecodeFunction) context.eval("(" + source + ")");
+        ValueLoop plan = plan(function, 1, 2000, JSNumber.of(0.5));
+        CompiledLoop first = plan.compiled;
+        assertThat(first).isNotNull();
+        assertThat(plan(function, 1, 20_000, JSNumber.of(5)).compiled).isSameAs(first);
+        CompiledLoop second = plan(function, 1, 20_000, JSNumber.of(0.5)).compiled;
+        assertThat(second).isNotNull().isNotSameAs(first);
+        assertThat(plan(function, 3, 20_000, JSNumber.of(0.5)).compiled).isSameAs(second);
+        assertStringWithJavet(
+                """
+                        const run = (n, s) => { for (let i = 0; i < n; i++) { if (i > 1e6) { s = (s + 'a'.length) | 0; } } return s; };
+                        [run(20000, 0.5), run(20000, -0), run(20000, 7), run(20000, 1e10), run(20000, NaN)].map((v) => Object.is(v, -0) ? '-0' : v).join()
+                        """,
+                """
+                        const run = (s) => { for (let i = 0; i < 600; i++) { s = (s + 'a'.length) | 0; } return s; };
+                        const all = [];
+                        for (let k = 0; k < 40; k++) all.push(run(k + 0.5));
+                        all.join()
+                        """);
+    }
+
+    /** Integers have no negative zero, so an operation that can give one needs doubles. */
+    @Test
+    public void testNegativeZeros() {
+        assertStringWithJavet(
+                """
+                        const run = (n, k) => { let s = 0; for (let i = -n; i < n; i++) { s = (s * 3 + (1 / ((i & 3) * k) < 0 ? 'a'.length : 0)) | 0; } return s; };
+                        const five = (n) => { let s = 0; for (let i = -n; i < n; i++) { s = (s * 3 + (1 / ((i & 3) * -5) < 0 ? 'a'.length : 0)) | 0; } return s; };
+                        const none = (n) => { let s = 0; for (let i = -n; i < n; i++) { s = (s * 3 + (1 / (i * 0) < 0 ? 'a'.length : 0)) | 0; } return s; };
+                        const both = (n) => { let s = 0; for (let i = -n; i < n; i++) { s = (s * 3 + (1 / ((i | 0) * (i >> 9)) < 0 ? 'a'.length : 0)) | 0; } return s; };
+                        [run(1500, -5), run(1500, 5), run(1500, 0), five(1500), none(1500), both(1500)].join()
+                        """,
+                """
+                        const run = (n, m) => { let s = 0; for (let i = -n; i < n; i++) { s = (s * 3 + (1 / (i % m) < 0 ? 'a'.length : 0)) | 0; } return s; };
+                        [run(1500, 3), run(1500, -3), run(1500, 1), run(1500, 2.5), run(1500, 0)].join()
+                        """,
+                """
+                        const keep = (n, s) => { for (let i = 0; i < n; i++) { if (i > 1e6) s = (s + 'a'.length) | 0; } return s; };
+                        [Object.is(keep(5000, -0), -0), Object.is(keep(5000, 0), 0), keep(5000, 7)].join()
+                        """);
+    }
+
+    /** What one path has found out about an object does not hold for another path. */
+    @Test
+    public void testPaths() {
+        assertStringWithJavet(
+                """
+                        const run = (list) => { let s = 0; for (let i = 0; i < 3000; i++) { const p = list[i % 500 === 499 ? 1 : 0]; if (i % 500 !== 499) { const [a] = p; s = (s + a) | 0; } const [b] = p; s = (s * 3 + b) | 0; } return s; };
+                        [run([[1, 2], new Set([7])]), run([[1, 2], [3]]), run([[5], { [Symbol.iterator]: () => [9][Symbol.iterator]() }])].join()
+                        """,
+                """
+                        const a = new Map([[1, 5]]), b = new Map([[1, 7]]);
+                        b.get = Map.prototype.has;
+                        const run = (list) => { let s = 0; for (let i = 0; i < 3000; i++) { s = (s * 3 + (list[i & 1].get(1) === true ? 100 : 1)) | 0; } return s; };
+                        [run([a, b]), run([b, a]), run([a, a])].join()
+                        """,
+                """
+                        const run = (list) => { let s = ''; for (let i = 0; i < 1500; i++) { s = (list[i & 3].toString() + s).slice(0, 25); } return s; };
+                        [run(['ab', 5, 'c', 1.5]), run(['ab', [1, 2], true, 'd'])].join('|')
+                        """);
+    }
+
+    /** The stores of an iteration depend on the way that it takes, and take place in their order. */
+    @Test
+    public void testStores() {
+        assertStringWithJavet("""
+                const o = { x: 0, y: 0, z: 0 }, a = [0, 0, 0, 0], log = [];
+                for (let i = 0; i < 3000; i++) {
+                  if (i & 1) o.x = i;
+                  if (i & 2) { a[i & 3] = o.x; o.y += 1; } else if (i & 4) o.z = 'z' + i;
+                  a[(i >> 2) & 3] = i * 0.5;
+                  if (i % 1000 === 999) log.push(JSON.stringify(o), a.join('/'));
+                }
+                log.join('|')
+                """, """
+                const m = new Map(), u = new Set(), p = [];
+                for (let i = 0; i < 3000; i++) {
+                  m.set(i % 5, (m.get(i % 5) || 0) + i);
+                  if (i % 3 === 0) u.add(i % 11);
+                  if (i % 7 === 0) p.push({ i, twice: [i, i * 2] });
+                }
+                [[...m], [...u], p.length, JSON.stringify(p[400])].join('|')
+                """,
+                """
+                        const rows = Array.from({ length: 8 }, (_, i) => ({ n: i, tags: [i] }));
+                        for (let i = 0; i < 3000; i++) { const r = rows[i & 7]; r.n = (r.n * 3 + i) | 0; r.tags = [r.n, r.tags[0]]; }
+                        JSON.stringify(rows)
+                        """);
+    }
+
+    /** The first counted loop in a function, or null if it has not run often enough. */
+    private static CallLoop callLoop(JSBytecodeFunction function) {
+        Bytecode code = function.getBytecode();
+        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
+            if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
+                return function.getTemplate().getCaches().getCallLoop(pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1),
+                        pc);
+            }
+        }
+        throw new AssertionError("No loop");
+    }
+
+    /**
+     * @param threshold
+     *            0 to run all iterations in generated code after the first batch of a plan. With 1, that code runs the
+     *            first iterations of each batch and the steps of the plan run the others, as before HotSpot has
+     *            compiled it.
+     */
+    private static JSRuntime createCompilingRuntime(long threshold) {
+        return new JSRuntime(new JSRuntimeOptions().setModuleLoader(new JSFileSystemModuleLoader())
+                .setTemporalEnabled(true).setLoopCompilationThreshold(threshold));
+    }
+
+    /** The plan of the first counted loop in a function after calls with a number of iterations each. */
+    private static ValueLoop plan(JSBytecodeFunction function, int calls, int iterations, JSValue... arguments) {
+        JSValue[] values = new JSValue[arguments.length + 1];
+        values[0] = JSNumber.of(iterations);
+        System.arraycopy(arguments, 0, values, 1, arguments.length);
+        for (int i = 0; i < calls; i++) {
+            function.call(function.getHomeContext(), JSUndefined.INSTANCE, values);
+        }
+        return callLoop(function).values;
+    }
+
+    private static ValueLoop plan(JSContext context, String source, int calls, int iterations, JSValue... arguments) {
+        return plan((JSBytecodeFunction) context.eval("(" + source + ")"), calls, iterations, arguments);
+    }
+
+    /** The loop tests of the plans, with all of their plans in generated code. */
+    static final class InlinedFunctions extends InlinedFunctionTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class Iterations extends IterationLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class LoopForms extends LoopFormTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class Objects extends ObjectLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class OuterVariables extends OuterVariableLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class Strings extends StringLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class Values extends ValueLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    /** The same with generated code for a part of each batch. */
+    static final class WarmUpOfIterations extends IterationLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
+        }
+    }
+
+    static final class WarmUpOfLoopForms extends LoopFormTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
+        }
+    }
+
+    static final class WarmUpOfObjects extends ObjectLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
+        }
+    }
+
+    static final class WarmUpOfValues extends ValueLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
+        }
+    }
+}

@@ -20,8 +20,8 @@ import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
-import com.caoccao.qjs4j.vm.YieldLoop;
 import com.caoccao.qjs4j.vm.YieldResult;
+import com.caoccao.qjs4j.vm.numeric.YieldLoop;
 
 /**
  * Represents a JavaScript Generator object. Based on QuickJS JS_CLASS_GENERATOR and JSGeneratorData.

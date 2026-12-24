@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 /**
  * Delegate compiler for pattern matching and destructuring assignment compilation. Handles assignment targets, pattern

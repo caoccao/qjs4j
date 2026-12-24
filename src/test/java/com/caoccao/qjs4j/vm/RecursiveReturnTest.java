@@ -24,6 +24,8 @@ import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSPromise;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

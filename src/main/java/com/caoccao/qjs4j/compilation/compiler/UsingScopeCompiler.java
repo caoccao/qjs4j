@@ -18,8 +18,8 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
-import com.caoccao.qjs4j.vm.BytecodeOperands;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.List;
 

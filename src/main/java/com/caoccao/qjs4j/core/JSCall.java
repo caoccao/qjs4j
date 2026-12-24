@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.vm.InstancePlan;
+import com.caoccao.qjs4j.vm.function.InstancePlan;
 
 /** The ECMAScript Call operation, including callable proxies. */
 public final class JSCall {

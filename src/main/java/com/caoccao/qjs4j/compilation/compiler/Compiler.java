@@ -31,7 +31,7 @@ import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
-import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 
 import java.util.Map;
 import java.util.Objects;

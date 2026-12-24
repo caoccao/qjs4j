@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.vm.NumericAccumulator;
-import com.caoccao.qjs4j.vm.NumericCallback;
+import com.caoccao.qjs4j.vm.numeric.NumericAccumulator;
+import com.caoccao.qjs4j.vm.numeric.NumericCallback;
 
 /** Indexed reads shared by Array and TypedArray methods, using the length captured on entry. */
 final class ArrayLikeElements {

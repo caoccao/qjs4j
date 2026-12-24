@@ -19,7 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.ContinueStatement;
 import com.caoccao.qjs4j.compilation.ast.JumpStatement;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 final class JumpStatementCompiler {
     private JumpStatementCompiler() {

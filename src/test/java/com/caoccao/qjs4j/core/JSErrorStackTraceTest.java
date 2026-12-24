@@ -19,7 +19,8 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.javet.exceptions.JavetException;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
-import com.caoccao.qjs4j.vm.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

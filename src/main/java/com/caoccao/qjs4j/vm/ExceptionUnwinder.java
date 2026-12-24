@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.*;
 import com.caoccao.qjs4j.vm.VirtualMachine.PendingExceptionAction;
+import com.caoccao.qjs4j.vm.opcode.IteratorOpcodes;
 
 import static com.caoccao.qjs4j.vm.VirtualMachine.GENERATOR_RETURN_SIGNAL;
 

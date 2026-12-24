@@ -404,7 +404,6 @@ val packageCoverageFloors = mapOf(
     "com/caoccao/qjs4j/compilation/compiler" to ("0.82" to "0.73"),
     "com/caoccao/qjs4j/regexp" to ("0.74" to "0.62"),
     "com/caoccao/qjs4j/compilation/parser" to ("0.75" to "0.63"),
-    "com/caoccao/qjs4j/vm" to ("0.70" to "0.58"),
     "com/caoccao/qjs4j/unicode" to ("0.67" to "0.57"),
     // Calibrated to the *lowest* figure across supported JDKs, not to the toolchain's: on JDK 25
     // the lock-free half of ByteArrayAtomics is unreachable by construction, and on 17 and 21 the
@@ -480,12 +479,13 @@ val criticalClassBranchFloors = mapOf(
     "com/caoccao/qjs4j/core/realm/RealmIntrinsics" to "0.55",
 )
 
-// Keep the original core and built-in coverage floors across their new subpackages.
+// One floor each for the core, the built-ins and the virtual machine, across all of their subpackages.
 // Core coverage includes the Temporal value types and the JavaScript keyword constants.
 // The Temporal helpers are outside the subsystem floors.
 val subsystemCoverageChecks = mapOf(
     "core" to ("0.68" to "0.53"),
     "builtins" to ("0.60" to "0.53"),
+    "vm" to ("0.70" to "0.58"),
 ).map { (subsystem, floors) ->
     tasks.register<JacocoCoverageVerification>("jacoco${subsystem.replaceFirstChar { it.uppercase() }}CoverageVerification") {
         dependsOn(tasks.named("jacocoTestReport"))

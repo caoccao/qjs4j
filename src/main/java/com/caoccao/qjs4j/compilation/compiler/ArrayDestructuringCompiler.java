@@ -17,7 +17,8 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
+
 import java.util.List;
 
 /** Iterator destructuring shared by binding patterns and assignment expressions. */

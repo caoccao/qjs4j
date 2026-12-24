@@ -41,8 +41,9 @@ public final class CallStack {
      * frame-depth limit raises.
      */
     private final int maxStackSize;
-    JSStackValue[] stack; // package-private for direct access from VirtualMachine
-    int stackTop; // package-private for direct access from VirtualMachine
+    /** The slots. The interpreter and the opcode handlers access this array and {@link #stackTop} directly. */
+    public JSStackValue[] stack;
+    public int stackTop;
 
     public CallStack() {
         this(JSRuntimeOptions.DEFAULT_MAX_OPERAND_STACK_SIZE);
@@ -190,7 +191,7 @@ public final class CallStack {
      *            the number of free slots needed
      * @return whether the slots are free. The array may have been replaced.
      */
-    boolean reserve(int slots) {
+    public boolean reserve(int slots) {
         if (stack.length - stackTop < slots) {
             if (maxStackSize - stackTop < slots) {
                 return false;

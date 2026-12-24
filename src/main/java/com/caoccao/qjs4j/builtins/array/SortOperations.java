@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSException;
-import com.caoccao.qjs4j.vm.NumericCallback;
+import com.caoccao.qjs4j.vm.numeric.NumericCallback;
 
 import java.util.*;
 

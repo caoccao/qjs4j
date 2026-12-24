@@ -26,7 +26,7 @@ import com.caoccao.qjs4j.compilation.ast.IfStatement;
 import com.caoccao.qjs4j.compilation.ast.Literal;
 import com.caoccao.qjs4j.compilation.ast.Statement;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
-import com.caoccao.qjs4j.vm.Opcode;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.math.BigInteger;
 
