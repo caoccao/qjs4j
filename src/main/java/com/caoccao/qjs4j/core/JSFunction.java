@@ -27,20 +27,24 @@ import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
 public abstract sealed class JSFunction extends JSObject implements JSNativeCallback
         permits JSBytecodeFunction, JSNativeFunction, JSBoundFunction {
     public static final String NAME = "Function";
-    /** The direct eval whose lexical environment this function belongs to; null outside eval code. */
-    private JSEvalEnvironment evalEnvironment;
-    /**
-     * For code that came from {@code eval}, where it was evaluated, in V8's stack-trace form:
-     * {@code eval at outer (file.js:1:27)}. Null for code that did not come from eval.
-     */
-    private String evalOrigin;
     private JSContext homeContext;
     private JSObject homeObject;
-    private String importMetaFilename;
-    private JSModuleEnvironment moduleEnvironment;
+    /** Where the code of the function comes from, which the functions it creates share. */
+    private Origin origin = Origin.UNKNOWN;
 
     protected JSFunction(JSContext context) {
         super(context);
+    }
+
+    /**
+     * Create a function with its first own properties.
+     *
+     * @param homeContext
+     *            the realm the function runs in
+     */
+    JSFunction(JSContext context, JSContext homeContext, JSObject prototype, JSShape shape, JSValue[] propertyValues) {
+        super(context, prototype, shape, propertyValues);
+        this.homeContext = homeContext;
     }
 
     /**
@@ -49,12 +53,17 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     @Override
     public abstract JSValue call(JSContext context, JSValue thisArg, JSValue... args);
 
+    /** The direct eval whose lexical environment this function belongs to; null outside eval code. */
     public JSEvalEnvironment getEvalEnvironment() {
-        return evalEnvironment;
+        return origin.evalEnvironment;
     }
 
+    /**
+     * For code that came from {@code eval}, where it was evaluated, in V8's stack-trace form:
+     * {@code eval at outer (file.js:1:27)}. Null for code that did not come from eval.
+     */
     public String getEvalOrigin() {
-        return evalOrigin;
+        return origin.evalOrigin;
     }
 
     public JSContext getHomeContext() {
@@ -66,7 +75,7 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     }
 
     public String getImportMetaFilename() {
-        return importMetaFilename;
+        return origin.importMetaFilename;
     }
 
     /**
@@ -75,7 +84,7 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     public abstract int getLength();
 
     public JSModuleEnvironment getModuleEnvironment() {
-        return moduleEnvironment;
+        return origin.moduleEnvironment;
     }
 
     /**
@@ -88,10 +97,10 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     }
 
     /** Installs the initial own properties, in ECMAScript order, on a newly allocated function. */
-    final void initializeNameAndLength(String functionName, JSNumber functionLength) {
+    final void initializeNameAndLength(JSString functionName, JSNumber functionLength) {
         // The function has no property yet.
         addOwnDataProperty(JSPropertyKey.LENGTH, functionLength, JSShape.CONFIGURABLE);
-        addOwnDataProperty(JSPropertyKey.NAME, new JSString(functionName), JSShape.CONFIGURABLE);
+        addOwnDataProperty(JSPropertyKey.NAME, functionName, JSShape.CONFIGURABLE);
     }
 
     /**
@@ -161,12 +170,17 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
         }
     }
 
+    /** Take the code of this function to come from where the code of another one does, which has created it. */
+    final void setCreator(JSFunction creator) {
+        origin = creator.origin;
+    }
+
     public void setEvalEnvironment(JSEvalEnvironment evalEnvironment) {
-        this.evalEnvironment = evalEnvironment;
+        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.moduleEnvironment);
     }
 
     public void setEvalOrigin(String evalOrigin) {
-        this.evalOrigin = evalOrigin;
+        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename, origin.moduleEnvironment);
     }
 
     public void setHomeObject(JSObject homeObject) {
@@ -174,15 +188,24 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     }
 
     public void setImportMetaFilename(String importMetaFilename) {
-        this.importMetaFilename = importMetaFilename;
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename, origin.moduleEnvironment);
     }
 
     public void setModuleEnvironment(JSModuleEnvironment moduleEnvironment) {
-        this.moduleEnvironment = moduleEnvironment;
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, moduleEnvironment);
     }
 
     @Override
     public Object toJavaObject() {
         return null;
+    }
+
+    /**
+     * Where code comes from. Code that a function creates comes from the same place, so nearly all functions of a
+     * script share one of these.
+     */
+    private record Origin(JSEvalEnvironment evalEnvironment, String evalOrigin, String importMetaFilename,
+            JSModuleEnvironment moduleEnvironment) {
+        static final Origin UNKNOWN = new Origin(null, null, null, null);
     }
 }

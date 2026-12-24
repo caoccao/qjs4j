@@ -52,7 +52,7 @@ public final class JSNativeFunction extends JSFunction {
         this.isConstructor = isConstructor;
         this.requiresNew = requiresNew;
 
-        initializeNameAndLength(name == null ? "" : name, JSNumber.of(length));
+        initializeNameAndLength(new JSString(name == null ? "" : name), JSNumber.of(length));
 
         // Native functions have a prototype property only if they are constructors
         if (isConstructor) {

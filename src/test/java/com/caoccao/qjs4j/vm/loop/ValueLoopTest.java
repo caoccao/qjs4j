@@ -582,7 +582,7 @@ public class ValueLoopTest extends BaseJavetTest {
             JSNumber limit = JSNumber.of(20000);
             assertThat(plan.execute(frame(context.getVirtualMachine(), loop, limit), 0)).as(source).isEqualTo(INTERVAL);
         }
-        // The interpreter keeps an instance on every path and a closure.
+        // The interpreter keeps an instance on every path and a generator function.
         String[] rejected = {"""
                 (function (n) {
                   const a = [];
@@ -598,8 +598,8 @@ public class ValueLoopTest extends BaseJavetTest {
                 """, """
                 (function (n) {
                   const f = [];
-                  for (let i = 0; i < n; i++) { const k = i & 7; f[0] = () => k; }
-                  return f[0]();
+                  for (let i = 0; i < n; i++) { const k = i & 7; f[0] = function* () { yield k; }; }
+                  return f.length;
                 })
                 """};
         for (String source : rejected) {

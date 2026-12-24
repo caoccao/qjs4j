@@ -24,7 +24,7 @@ import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.ArrayOperation;
 import com.caoccao.qjs4j.vm.loop.BranchingValueLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
-import com.caoccao.qjs4j.vm.loop.LiteralCreation;
+import com.caoccao.qjs4j.vm.loop.Creation;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.numeric.NumericLoopDecoder;
 import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
@@ -69,10 +69,10 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member CONTEXT = JvmClass.Member.field(VirtualMachine.class, "context",
             JSContext.class);
     private static final JvmClass.Member COUNT = JvmClass.Member.field(ValueLoop.Batch.class, "count", int.class);
-    private static final JvmClass.Member CREATE_NUMBERS = JvmClass.Member.method(LiteralCreation.class, "create",
+    private static final JvmClass.Member CREATE_NUMBERS = JvmClass.Member.method(Creation.class, "create",
             JSValue.class, JSContext.class, double[].class);
-    private static final JvmClass.Member CREATE_VALUES = JvmClass.Member.method(LiteralCreation.class, "create",
-            JSValue.class, JSContext.class, JSValue[].class);
+    private static final JvmClass.Member CREATE_VALUES = JvmClass.Member.method(Creation.class, "create", JSValue.class,
+            JSContext.class, JSValue[].class);
     private static final JvmClass.Member ELEMENT = JvmClass.Member.staticMethod(ValueLoop.class, "element",
             JSValue.class, JSValue.class, double.class);
     private static final JvmClass.Member ELEMENT_AT = JvmClass.Member.staticMethod(ValueLoop.class, "element",
@@ -409,10 +409,10 @@ final class LoopCompiler implements StepOperands {
     }
 
     private void create(ValueLoop.Step step) {
-        LiteralCreation creation = general().creations[step.site()];
+        Creation creation = general().creations[step.site()];
         int[] sources = creation.sources();
         Class<?> element = step.unboxed() ? double.class : JSValue.class;
-        constant(creation, LiteralCreation.class).load(JSContext.class, context).array(element, sources.length);
+        constant(creation, Creation.class).load(JSContext.class, context).array(element, sources.length);
         for (int i = 0; i < sources.length; i++) {
             code.op(JvmCode.DUP).push(i);
             if (step.unboxed()) {

@@ -615,9 +615,10 @@ public class ValueLoop {
         Mismatch explain(StackFrame frame) {
             boolean rejects = false;
             int index = variable.index;
-            if (variable.source == Source.ARRAY_ITERATION || variable.source == Source.OBJECT_PROTOTYPE) {
-                // A script has changed how arrays iterate or what objects inherit. It can undo that, and until then the
-                // plan does not start.
+            if (variable.source == Source.ARRAY_ITERATION || variable.source == Source.OBJECT_PROTOTYPE
+                    || variable.source == Source.UNSHARED) {
+                // A script has changed how arrays iterate or what objects inherit, or has captured a variable. It can
+                // undo that, or the next iteration closes the variable. Until then the plan does not start.
                 return null;
             }
             if (variable.source == Source.GLOBAL) {
@@ -682,6 +683,7 @@ public class ValueLoop {
                 case GLOBAL_OBJECT -> loadGlobalObject(frame.caches, frame.virtualMachine.context);
                 case LOCAL -> frame.locals[index];
                 case THIS -> frame.thisArg;
+                case UNSHARED -> frame.isCaptured(index) ? null : JSUndefined.INSTANCE;
                 default -> throw new AssertionError(variable);
             };
         }
@@ -795,6 +797,8 @@ public class ValueLoop {
         /** No value, but the condition that an array pattern on an array runs no script. */
         ARRAY_ITERATION,
         CAPTURE,
+        /** What the closures that the plan creates in one place have in common. */
+        CLOSURE,
         /** No value, but the condition that the closures share exactly the variables that they shared before. */
         CLOSURES,
         /** A function whose code the plan contains. */
@@ -807,11 +811,13 @@ public class ValueLoop {
         METHOD,
         /** No value, but the condition that a new object inherits nothing under the names that the plan assigns. */
         OBJECT_PROTOTYPE,
-        THIS;
+        THIS,
+        /** No value, but the condition that no closure has captured the variable that the first iteration closes. */
+        UNSHARED;
 
-        /** Whether the value depends on the targets of the calls rather than on a variable. */
+        /** Whether the value depends on functions rather than on a variable. */
         boolean isCall() {
-            return this == CLOSURES || this == FUNCTION || this == METHOD;
+            return this == CLOSURE || this == CLOSURES || this == FUNCTION || this == METHOD;
         }
     }
 

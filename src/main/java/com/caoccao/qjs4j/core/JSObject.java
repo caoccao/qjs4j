@@ -169,7 +169,8 @@ public non-sealed class JSObject extends JSValue {
         this.prototype = prototype;
     }
 
-    private JSObject(JSContext context, JSObject prototype, JSShape shape, JSValue[] propertyValues) {
+    /** Create an object with its first own properties, whose values it takes over. */
+    JSObject(JSContext context, JSObject prototype, JSShape shape, JSValue[] propertyValues) {
         this.context = context;
         this.prototype = prototype;
         this.shape = shape;

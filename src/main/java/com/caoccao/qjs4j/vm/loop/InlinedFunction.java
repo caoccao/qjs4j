@@ -56,7 +56,8 @@ final class InlinedFunction implements ValueLoop.Origin {
         this.depth = depth;
     }
 
-    private JSBytecodeFunction find(JSValue[] values) {
+    /** The function that the register holds, or null when it has other code. */
+    JSBytecodeFunction find(JSValue[] values) {
         return values[register] instanceof JSBytecodeFunction function && function.getTemplate() == key.template
                 ? function
                 : null;

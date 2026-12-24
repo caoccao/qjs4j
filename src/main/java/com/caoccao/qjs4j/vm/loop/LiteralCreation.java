@@ -21,47 +21,25 @@ import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.property.InstanceLayout;
 import com.caoccao.qjs4j.core.property.JSShape;
 
-/**
- * An object or an array that a {@link GeneralValueLoop} creates from registers, in one step. It gets its final layout
- * and storage of exactly the right size. V8 folds the allocations of an object that is still being built in the same
- * way.
- */
-public final class LiteralCreation {
+/** Creates an object or an array with its final layout and storage of exactly the right size. */
+final class LiteralCreation extends Creation {
     /** The layout of an object, or null for an array. */
     private final InstanceLayout layout;
     /** The root of the shapes of the realm whose objects get the layout, or null for an array. */
     private final JSShape root;
-    /** The registers of the elements, or of the property values in the order of the slots. */
-    private final int[] sources;
-
-    private LiteralCreation(JSShape root, InstanceLayout layout, int[] sources) {
-        this.root = root;
-        this.layout = layout;
-        this.sources = sources;
-    }
 
     /**
-     * @param unboxed
-     *            whether to take the elements from the unboxed numbers
-     * @return null for the code of another realm
+     * @param sources
+     *            the registers of the elements, or of the property values in the order of the slots
      */
-    JSValue create(JSContext context, boolean unboxed, double[] numbers, JSValue[] values) {
-        int[] sources = this.sources;
-        if (unboxed) {
-            double[] elements = new double[sources.length];
-            for (int i = 0; i < elements.length; i++) {
-                elements[i] = numbers[sources[i]];
-            }
-            return create(context, elements);
-        }
-        JSValue[] elements = new JSValue[sources.length];
-        for (int i = 0; i < elements.length; i++) {
-            elements[i] = values[sources[i]];
-        }
-        return create(context, elements);
+    private LiteralCreation(JSShape root, InstanceLayout layout, int[] sources) {
+        super(sources);
+        this.root = root;
+        this.layout = layout;
     }
 
     /** Create the array of these numbers, which becomes its storage. */
+    @Override
     public JSValue create(JSContext context, double[] elements) {
         return context.createJSArray(elements);
     }
@@ -71,6 +49,7 @@ public final class LiteralCreation {
      *
      * @return null for the code of another realm
      */
+    @Override
     public JSValue create(JSContext context, JSValue[] elements) {
         if (layout == null) {
             return context.createJSArray(elements, true);
@@ -78,17 +57,13 @@ public final class LiteralCreation {
         return root == context.getRootShape() ? layout.create(context, context.getObjectPrototype(), elements) : null;
     }
 
-    /** The same creation with the registers that the plan has for the values in the end. */
+    @Override
     LiteralCreation from(int[] sources) {
         return new LiteralCreation(root, layout, sources);
     }
 
-    /** The register of each value. */
-    public int[] sources() {
-        return sources;
-    }
-
-    /** Whether the elements can be unboxed numbers. Properties hold references. */
+    /** Properties hold references. */
+    @Override
     boolean takesNumbers() {
         return layout == null;
     }

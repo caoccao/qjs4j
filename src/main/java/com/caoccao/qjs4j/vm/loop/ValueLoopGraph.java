@@ -56,8 +56,8 @@ final class ValueLoopGraph {
             / Interpreter.BACKWARD_JUMPS_PER_POLL;
     static final int UNASSIGNED = -1;
 
-    /** What the steps that create an object or an array need. */
-    private final ArrayList<LiteralCreation> creations = new ArrayList<>();
+    /** What the steps that create an object need. */
+    private final ArrayList<Creation> creations = new ArrayList<>();
     /** Variables that have stopped a plan of this loop before. */
     private final ValueLoop.Doubts doubts;
     private final Merge end = new Merge();
@@ -646,7 +646,7 @@ final class ValueLoopGraph {
         if (loop == null) {
             return new GeneralValueLoop(space, cost, calls, numbers, literals, loads,
                     prologue.toArray(ValueLoop.Step[]::new), steps, results, iterates,
-                    creations.toArray(LiteralCreation[]::new), writes.toArray(JSNativeCallback.Write[]::new));
+                    creations.toArray(Creation[]::new), writes.toArray(JSNativeCallback.Write[]::new));
         }
         boolean counterValue = get(loop.counter()).value;
         int straight = steps.length;
@@ -905,7 +905,7 @@ final class ValueLoopGraph {
         int callee = UNASSIGNED;
         private final int cost;
         /** What the operation creates, or null. */
-        LiteralCreation creation;
+        Creation creation;
         /** Where a jump or a branch leads. */
         Edge edge;
         /** The object that a read must not have as its receiver, or -1. */

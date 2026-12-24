@@ -19,6 +19,7 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.loop.CallLoop;
+import com.caoccao.qjs4j.vm.loop.ClosureLoopTest;
 import com.caoccao.qjs4j.vm.loop.InlinedFunctionTest;
 import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
 import com.caoccao.qjs4j.vm.loop.LoopFormTest;
@@ -488,6 +489,13 @@ public class CompiledLoopTest extends BaseJavetTest {
     }
 
     /** The loop tests of the plans, with all of their plans in generated code. */
+    static final class Closures extends ClosureLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
     static final class InlinedFunctions extends InlinedFunctionTest {
         @Override
         protected JSRuntime createRuntime() {

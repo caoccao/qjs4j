@@ -72,6 +72,8 @@ public final class JSContext implements AutoCloseable {
     // Temporarily holds new.target during native constructor calls
     // so native constructors can check if called directly vs from subclass
     private JSValue constructorNewTarget;
+    /** The first layout of a function that is a constructor. */
+    private final JSShape constructorShape;
     private JSValue currentThis;
     // Builds error values and their stack traces; see JSErrorReporter
     private final JSErrorReporter errorReporter;
@@ -92,6 +94,10 @@ public final class JSContext implements AutoCloseable {
      */
     private int failedModuleBodyEvaluationCount;
     private final List<JSFinalizationRegistry> finalizationRegistries;
+    /** The layout of the object that a constructor starts with as its {@code prototype}. */
+    private final JSShape functionPrototypeShape;
+    /** The first layout of any other function. */
+    private final JSShape functionShape;
     // Global declaration tracking for cross-script collision detection
     // Following QuickJS global_var_obj pattern (GlobalDeclarationInstantiation)
     private final GlobalLexicalScope globalLexicalScope;
@@ -164,6 +170,11 @@ public final class JSContext implements AutoCloseable {
         this.regExpResultShape = initialArrayShape.addProperty(JSPropertyKey.INDEX, JSShape.DEFAULT_DATA)
                 .addProperty(JSPropertyKey.INPUT, JSShape.DEFAULT_DATA)
                 .addProperty(JSPropertyKey.GROUPS, JSShape.DEFAULT_DATA);
+        this.functionShape = rootShape.addProperty(JSPropertyKey.LENGTH, JSShape.CONFIGURABLE)
+                .addProperty(JSPropertyKey.NAME, JSShape.CONFIGURABLE);
+        this.constructorShape = functionShape.addProperty(JSPropertyKey.PROTOTYPE, JSShape.WRITABLE);
+        this.functionPrototypeShape = rootShape.addProperty(JSPropertyKey.CONSTRUCTOR,
+                JSShape.WRITABLE | JSShape.CONFIGURABLE);
         this.callStack = new ArrayDeque<>();
         this.arrayJoinStack = Collections.newSetFromMap(new IdentityHashMap<>());
         this.errorReporter = new JSErrorReporter(this);
@@ -1045,8 +1056,25 @@ public final class JSContext implements AutoCloseable {
         return errorReporter.getErrorStackTrace();
     }
 
+    /** {@code %Function.prototype%}, or null until the realm has finished initializing. */
+    public JSObject getFunctionPrototype() {
+        return realmIntrinsics.getFunctionPrototype();
+    }
+
+    /** The layout of the object that a constructor starts with as its {@code prototype}. */
+    JSShape getFunctionPrototypeShape() {
+        return functionPrototypeShape;
+    }
+
     public JSContext getFunctionRealm(JSObject constructor) {
         return realmIntrinsics.getFunctionRealm(constructor);
+    }
+
+    /**
+     * The shared layout of a function with its first properties: the length, the name and a constructor's prototype.
+     */
+    JSShape getFunctionShape(boolean constructor) {
+        return constructor ? constructorShape : functionShape;
     }
 
     public JSObject getGeneratorFunctionPrototype() {

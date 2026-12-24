@@ -122,7 +122,7 @@ com.caoccao.qjs4j/
 │   ├── opcode/            Opcode, OpcodeCodes and the handlers of the opcodes (*Opcodes)
 │   ├── function/          FunctionTemplate, FunctionCaches, InstancePlan: what closures and instances share
 │   ├── numeric/           Loops, callbacks and recursion that run on unboxed numbers
-│   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions
+│   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions, new objects
 │   └── codegen/           JVM bytecode generated for register plans (LoopCompiler)
 ├── builtins/              ← Constructor + Prototype pairs (ArrayConstructor/ArrayPrototype, etc.)
 ├── exceptions/            ← JSCompilerException, JSSyntaxErrorException, JSTypeErrorException,
@@ -204,7 +204,7 @@ internals. A type or member is `public` only where another package uses it, whic
 - **CallStack**: Value stack for operand manipulation
 - **Bytecode** holds the encoded instructions and operand pools. **BytecodeMetadata** describes local slots, source positions, call names and direct eval scopes.
 - **BytecodeAnalysis** scans instructions and nested captures for direct eval and closure variable usage.
-- **FunctionTemplate** shares the bytecode, analysis, creation scope and **FunctionCaches** across closures. Independent functions can execute the same bytecode with separate name caches and stack markers.
+- **FunctionTemplate** has everything that the closures of a function share, like V8's SharedFunctionInfo: the bytecode and its analysis, the name and the flags that the compiler sets, the creation scope and **FunctionCaches**. A closure (`JSBytecodeFunction`) adds its captures, its `this` and its own properties. Independent functions can execute the same bytecode with separate name caches and stack markers.
 - Critical opcodes: `RETURN_ASYNC` (async return), `FOR_OF_START/NEXT` (sync iteration), `FOR_AWAIT_OF_START/NEXT` (async iteration), `CALL`, `NEW`, `GET_FIELD`, `SET_FIELD`
 
 #### Shapes and inline caches (core/)

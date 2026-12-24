@@ -648,6 +648,11 @@ public final class StackFrame {
         }
     }
 
+    /** Whether a closure shares the variable that a local holds now. */
+    public boolean isCaptured(int local) {
+        return localVarRefs != null && localVarRefs[local] != null;
+    }
+
     public boolean isDefiningPrivateNameClass() {
         return definingPrivateNameClass;
     }

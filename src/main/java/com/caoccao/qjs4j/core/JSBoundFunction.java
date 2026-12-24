@@ -49,7 +49,7 @@ public final class JSBoundFunction extends JSFunction {
         } else {
             lengthValue = JSNumber.of((int) this.computedLength);
         }
-        initializeNameAndLength(this.computedName, lengthValue);
+        initializeNameAndLength(new JSString(this.computedName), lengthValue);
     }
 
     public JSBoundFunction(JSFunction target, JSValue boundThis, JSValue[] boundArgs) {
