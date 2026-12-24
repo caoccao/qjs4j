@@ -45,6 +45,21 @@ public class NumericAccumulatorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBinaryReductionsRespectOperandOrder() {
+        assertStringWithJavet("""
+                function run(values) {
+                  let a = 1.5, b = 1.5, c = 7, d = 0;
+                  values.forEach(v => { a = a - v; });
+                  values.forEach(v => { b = v - b; });
+                  values.forEach(v => { c = (c * v) | 0; });
+                  values.forEach((v, i) => { d = d ^ i; });
+                  return [a, b, c, d].join();
+                }
+                run(Array(256).fill(1).concat([3, -1.5, 0.125, 2147483648, 17]))
+                """);
+    }
+
+    @Test
     public void testBindingAndInterruptBudget() {
         JSBytecodeFunction callback = (JSBytecodeFunction) context.eval("""
                 (() => {

@@ -664,6 +664,130 @@ public class ObjectLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testSpreadFromRegisters() {
+        // Read the latest write to each index, including those before an unrelated write.
+        assertThat(operations("""
+                (n, a, f) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    a[2] = s; a[0] = i; a[1] = 4;
+                    s = f(...a) | 0;
+                  }
+                  return s;
+                }
+                """, "[0, 0, 0]", "(x, y, z) => x + y + z"))
+                .contains(GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.COMMIT)
+                .doesNotContain(GeneralValueLoop.CREATE, ValueLoop.ELEMENT);
+        assertThat(operations("""
+                (n, a) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    a[1] = i; a[0] = i + 1;
+                    s += a[1] + a[0];
+                  }
+                  return s;
+                }
+                """, "[1, 2]")).doesNotContain(ValueLoop.ELEMENT);
+        assertStringWithJavet("""
+                function sum(w, x, y, z) { return w + x + y + z; }
+                function run(a, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    a[1] = i; a[0] = i + 1; a[1] = i - 1;
+                    s += sum(1, ...a);
+                  }
+                  return [s, a].join();
+                }
+                [run([1, 2, 3], 5000), run([1, 2, 3, 4], 5000)].join()
+                """, """
+                function run(a, b) {
+                  let s = 0;
+                  for (let i = 0; i < 5000; i++) {
+                    a[0] = i; b[1] = i + 2;
+                    const copy = [...a, ...b];
+                    s += copy[0] + copy[1] + copy[2] + copy[3];
+                  }
+                  return [s, a, b].join();
+                }
+                const a = [1, 2];
+                [run(a, [3, 4]), run(a, a)].join()
+                """, """
+                const list = [1, 2];
+                let s = 0;
+                for (let i = 0; i < 5000; i++) {
+                  const before = [...list];
+                  list[0] = i;
+                  const after = [...list];
+                  s += before[0] + after[0];
+                }
+                [s, list].join()
+                """);
+    }
+
+    @Test
+    public void testSpreadGuards() {
+        assertStringWithJavet("""
+                function combine(x, y) { return x * 3 + y; }
+                function run(a) {
+                  let s = 0;
+                  for (let i = 0; i < 4096; i++) {
+                    a[0] = i; a[1] = i + 1;
+                    s += combine(...a);
+                  }
+                  return [s, a[0], a[1]].join();
+                }
+                const a = [1, 2], first = run(a);
+                let calls = 0;
+                a[Symbol.iterator] = function* () { calls++; yield this[1]; yield this[0]; };
+                [first, run(a), calls].join()
+                """, """
+                function count(...args) { return args.length; }
+                function run(a) {
+                  let s = 0;
+                  for (let i = 0; i < 4096; i++) s += count(...a);
+                  return s;
+                }
+                let gets = 0;
+                const a = [1, 2, 3];
+                const first = run(a);
+                Object.defineProperty(a, 2, { get() { gets++; return 42; } });
+                [first, run(a), gets, run([]), run([4]), run(new Array(40))].join()
+                """, """
+                function count(...args) { return args.length; }
+                function run(a) {
+                  let s = 0;
+                  for (let i = 0; i < 4096; i++) {
+                    a[2] = i;
+                    s += count(...a);
+                  }
+                  return [s, a.length].join();
+                }
+                [run([1, 2, 3]), run([1, 2])].join()
+                """, """
+                function add(x, y) { return x + y; }
+                const proto = Object.create(Array.prototype);
+                let reads = 0;
+                Object.defineProperty(proto, 1, {get() { return ++reads; }});
+                const a = Object.setPrototypeOf([1, ,], proto);
+                let sum = 0;
+                for (let i = 0; i < 4096; i++) sum += add(...a);
+                [sum, reads].join()
+                """, """
+                function run(a, n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const x = [...a, ...a];
+                    const y = [...x, ...x];
+                    const z = [...y, ...y];
+                    s += [...z, ...z].length;
+                  }
+                  return String(s);
+                }
+                run(Array(17).fill(1), 1024)
+                """);
+    }
+
+    @Test
     public void testStoresOfTheCounter() {
         // What an iteration stores is what the variables held before the next one changes them.
         assertStringWithJavet("""

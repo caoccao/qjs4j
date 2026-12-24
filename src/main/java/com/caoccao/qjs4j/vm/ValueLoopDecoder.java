@@ -278,13 +278,24 @@ final class ValueLoopDecoder {
         }
         int[] added;
         if (spread) {
-            if (!isLiteral(stack[sp - 1]) || ((Literal) deferred.get(~stack[sp - 1])).arguments) {
+            int source = stack[sp - 1];
+            if (isLiteral(source) && !((Literal) deferred.get(~source)).arguments) {
+                added = elements(source);
+            } else if (source >= 0 && sample(source) instanceof JSArray array && array.getLength() <= MAX_CREATED) {
+                added = unpack(source, (int) array.getLength());
+                if (added == null) {
+                    return false;
+                }
+            } else {
                 return false;
             }
             requireArrayIteration();
-            added = ((Literal) deferred.get(~stack[sp - 1])).elements;
         } else {
             added = new int[]{stack[sp - 1]};
+        }
+        // Spreading a virtual array twice can double the register list at each successive literal.
+        if (added.length > MAX_OPERATIONS - elements.length) {
+            return false;
         }
         int[] all = Arrays.copyOf(elements, elements.length + added.length);
         System.arraycopy(added, 0, all, elements.length, added.length);
@@ -2025,15 +2036,22 @@ final class ValueLoopDecoder {
             }
             indexed = true;
         }
+        // Walk back to the last store that could have supplied this element. A different register can
+        // still hold the same key. Only distinct numeric constants prove that the indices differ.
         List<ValueLoopGraph.Stores.Store> elements = stores.elements();
-        if (!elements.isEmpty()) {
-            ValueLoopGraph.Stores.Store last = elements.get(elements.size() - 1);
-            if (last.receiver() == receiver && last.key() == key) {
-                return push(last.value());
+        for (int i = elements.size() - 1; i >= 0; i--) {
+            ValueLoopGraph.Stores.Store store = elements.get(i);
+            if (store.key() >= 0 && graph.get(store.key()).literal instanceof JSNumber written
+                    && graph.get(key).literal instanceof JSNumber read && written.value() != read.value()) {
+                continue;
+            }
+            if (store.receiver() == receiver && store.key() == key) {
+                return push(store.value());
             }
             if (!separate(receiver)) {
                 return false;
             }
+            break;
         }
         ValueLoopGraph.Operation read = emit(indexed ? ValueLoop.ELEMENT : ValueLoop.COMPUTED, receiver, key,
                 ValueLoopGraph.Kind.ANY);
@@ -2496,6 +2514,33 @@ final class ValueLoopDecoder {
             input(local);
         }
         return true;
+    }
+
+    /**
+     * Read a short array into registers at the spread, before later operands can change it. A guard checks the observed
+     * length and iterator even when every read forwards a store. A pending append could change the length that the
+     * guard sees, so accept only overwrites at known indices.
+     */
+    private int[] unpack(int source, int length) {
+        if (graph.size() + length + 1 > MAX_OPERATIONS) {
+            return null;
+        }
+        for (ValueLoopGraph.Stores.Store store : stores.elements()) {
+            if (store.key() < 0 || !(graph.get(store.key()).literal instanceof JSNumber key) || key.value() >= length) {
+                return null;
+            }
+        }
+        int expected = graph.literal(JSNumber.of(length));
+        emitCall(source, ValueLoopGraph.Kind.OTHER, expected).intrinsic = ArrayOperation.CHECK_LENGTH;
+        sp--;
+        int[] registers = new int[length];
+        for (int i = 0; i < length; i++) {
+            if (!readElement(source, graph.literal(JSNumber.of(i)))) {
+                return null;
+            }
+            registers[i] = stack[--sp];
+        }
+        return registers;
     }
 
     /** Change an argument, which is not the parameter. A missing one stays undefined. */

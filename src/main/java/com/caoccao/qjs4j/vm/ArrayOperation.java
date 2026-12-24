@@ -24,6 +24,8 @@ import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
  * runs a call of a built-in.
  */
 enum ArrayOperation implements JSNativeCallback.Pure {
+    /** An array of the expected length using the intrinsic iterator, before reading its elements. */
+    CHECK_LENGTH,
     /** A new array with the receiver and the arguments as its elements. */
     CREATE,
     /**
@@ -42,30 +44,33 @@ enum ArrayOperation implements JSNativeCallback.Pure {
                 JSValue.argumentOrUndefined(arguments, 1));
     }
 
+    private JSValue checkOrRead(JSContext context, JSValue receiver, int index) {
+        ArrayIterationGuard guard = context.getArrayIterationGuard();
+        if (guard == null || !(receiver instanceof JSArray array) || !guard.inheritsValues(array)) {
+            return null;
+        }
+        if (this == CHECK_LENGTH) {
+            return array.getLength() == index ? array : null;
+        }
+        return index < array.getLength() ? array.getDenseElement(index) : JSUndefined.INSTANCE;
+    }
+
     @Override
     public JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
-        return this == ITEM
-                ? item(context, receiver, (int) first)
+        return this != CREATE
+                ? checkOrRead(context, receiver, (int) first)
                 : JSNativeCallback.Pure.super.evaluate(context, receiver, arity, first, second);
     }
 
     @Override
     public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
-        if (this == ITEM) {
-            return first instanceof JSNumber index ? item(context, receiver, (int) index.value()) : null;
+        if (this != CREATE) {
+            return first instanceof JSNumber index ? checkOrRead(context, receiver, (int) index.value()) : null;
         }
         return context.createJSArray(switch (arity) {
             case 0 -> new JSValue[]{receiver};
             case 1 -> new JSValue[]{receiver, first};
             default -> new JSValue[]{receiver, first, second};
         }, true);
-    }
-
-    private static JSValue item(JSContext context, JSValue receiver, int index) {
-        ArrayIterationGuard guard = context.getArrayIterationGuard();
-        if (guard == null || !(receiver instanceof JSArray array) || !guard.inheritsValues(array)) {
-            return null;
-        }
-        return index < array.getLength() ? array.getDenseElement(index) : JSUndefined.INSTANCE;
     }
 }
