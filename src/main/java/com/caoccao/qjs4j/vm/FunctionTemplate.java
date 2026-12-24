@@ -28,6 +28,7 @@ public final class FunctionTemplate {
     final FunctionCaches caches;
     private DirectEvalScope creationScope = DirectEvalScope.NONE;
     private short mapCalls;
+    boolean numericCallbackProfiled;
     private boolean staticInitializer;
 
     public FunctionTemplate(Bytecode bytecode) {
