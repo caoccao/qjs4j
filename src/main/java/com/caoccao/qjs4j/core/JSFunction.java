@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
+import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
 
 /**
@@ -88,11 +89,9 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
 
     /** Installs the initial own properties, in ECMAScript order, on a newly allocated function. */
     final void initializeNameAndLength(String functionName, JSNumber functionLength) {
-        // Both descriptors are already complete and these slots have no existing attributes to merge.
-        definePropertyInternal(JSPropertyKey.LENGTH,
-                JSPropertyDescriptor.dataDescriptor(functionLength, JSPropertyDescriptor.DataState.Configurable));
-        definePropertyInternal(JSPropertyKey.NAME, JSPropertyDescriptor.dataDescriptor(new JSString(functionName),
-                JSPropertyDescriptor.DataState.Configurable));
+        // The function has no property yet.
+        addOwnDataProperty(JSPropertyKey.LENGTH, functionLength, JSShape.CONFIGURABLE);
+        addOwnDataProperty(JSPropertyKey.NAME, new JSString(functionName), JSShape.CONFIGURABLE);
     }
 
     /**

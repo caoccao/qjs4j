@@ -35,8 +35,9 @@ import java.util.*;
  * <p>
  * Following QuickJS approach: - The {@link JSShape} holds the own property keys and their attributes, and objects built
  * the same way share it - Property values stored in parallel array indexed by offset, and the getter and setter of each
- * accessor property beside them - An object that deletes or reconfigures a property moves to a shape of its own, and
- * property deletion compacts it when a threshold is reached - Sparse properties (numeric indices) stored separately
+ * accessor property beside them - An object that deletes a property gets the shape of one built without it - An object
+ * that reconfigures a property or keeps deleting them moves to a shape of its own, which property deletion compacts
+ * when a threshold is reached - Sparse properties (numeric indices) stored separately
  */
 public non-sealed class JSObject extends JSValue {
     /** {@link #objectFlags} bit: an Array exotic object, as QuickJS {@code class_id == JS_CLASS_ARRAY}. */
@@ -281,32 +282,29 @@ public non-sealed class JSObject extends JSValue {
             return; // Nothing to compact
         }
 
-        // Collect values for non-deleted properties before compacting the shape.
-        // Deleted properties have null descriptors (shape key set to null).
+        // Move the values before compacting the shape, whose key of a deleted property is null.
         int propCount = shape.getPropertyCount();
-        int kept = propCount - shape.getDeletedPropCount();
-        // Leave headroom. Sizing exactly to `kept` meant the next definePropertyInternal
-        // immediately triggered ensurePropertyValueCapacity and reallocated again, which is the
-        // common delete-then-add pattern.
-        JSValue[] newValues = new JSValue[Math.max(kept * 2, INITIAL_PROPERTY_VALUE_CAPACITY)];
-        JSFunction[] newAccessorFunctions = accessorFunctions != null ? new JSFunction[newValues.length * 2] : null;
-        int j = 0;
+        int kept = 0;
         for (int i = 0; i < propCount; i++) {
             if (shape.getPropertyKeyAt(i) != null) {
-                newValues[j] = propertyValues[i];
-                if (newAccessorFunctions != null && i * 2 + 1 < accessorFunctions.length) {
-                    newAccessorFunctions[j * 2] = accessorFunctions[i * 2];
-                    newAccessorFunctions[j * 2 + 1] = accessorFunctions[i * 2 + 1];
+                propertyValues[kept] = propertyValues[i];
+                if (accessorFunctions != null) {
+                    moveAccessorFunctions(i, kept);
                 }
-                j++;
+                kept++;
             }
         }
-
         // Now compact the shape to match. Only an owned shape has deleted properties.
         shape.compact();
-
-        this.propertyValues = newValues;
-        this.accessorFunctions = newAccessorFunctions;
+        // Adding properties after deleting some is common, so keep the space unless most of it is unused.
+        if (JSShape.isOversized(propertyValues.length, kept)) {
+            propertyValues = Arrays.copyOf(propertyValues, 2 * kept);
+        } else {
+            Arrays.fill(propertyValues, kept, propCount, null);
+        }
+        for (int i = kept; i < propCount; i++) {
+            clearAccessorFunctionsAt(i);
+        }
     }
 
     /** CreateDataProperty defines an own, writable, enumerable and configurable data property. */
@@ -415,10 +413,30 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
-     * [[DefineOwnProperty]] for a data descriptor, delegating to the full spec-compliant overload. Equivalent to
-     * defineProperty(key, JSPropertyDescriptor.dataDescriptor(value, state)).
+     * [[DefineOwnProperty]] for a data descriptor. Equivalent to defineProperty(key,
+     * JSPropertyDescriptor.dataDescriptor(value, state)). A plain object needs no descriptor for a property like those
+     * of an object literal that it does not have yet, or has with the same attributes. An array index can have a value
+     * elsewhere.
      */
     public boolean defineProperty(JSPropertyKey key, JSValue value, JSPropertyDescriptor.DataState state) {
+        if (state == JSPropertyDescriptor.DataState.All && getClass() == JSObject.class && value != null
+                && key.toArrayIndex() < 0) {
+            boolean extensible = (objectFlags & NOT_EXTENSIBLE) == 0;
+            JSShape next = extensible ? shape.findTransition(key, JSShape.DEFAULT_DATA) : null;
+            if (next != null) {
+                addOwnDataProperty(next, value);
+                return true;
+            }
+            int offset = getOwnPropertyOffset(key);
+            if (offset >= 0 && shape.getFlagsAt(offset) == JSShape.DEFAULT_DATA) {
+                propertyValues[offset] = value;
+                return true;
+            }
+            if (offset < 0 && extensible) {
+                addOwnDataProperty(key, value, JSShape.DEFAULT_DATA);
+                return true;
+            }
+        }
         return defineProperty(key, JSPropertyDescriptor.dataDescriptor(value, state));
     }
 
@@ -539,6 +557,30 @@ public non-sealed class JSObject extends JSValue {
      */
     public boolean delete(String propertyName) {
         return delete(JSPropertyKey.fromString(propertyName));
+    }
+
+    /**
+     * The {@code delete} operator can search the shape of a plain object by string or symbol directly, as
+     * {@link #getComputedProperty} does. With no indexed properties or sparse storage, no integer key can alias the
+     * string. A deletion that fails and every other object need the general algorithm.
+     */
+    public final boolean deleteComputedProperty(JSContext caller, JSValue key) {
+        if (getClass() == JSObject.class && sparseProperties == null && (objectFlags & (SEALED | FROZEN)) == 0
+                && !shape.hasIndexProperties() && (key instanceof JSString || key instanceof JSSymbol)) {
+            // Avoid caching missing keys in the shared empty shape.
+            if (shape.getPropertyCount() == 0) {
+                return true;
+            }
+            int offset = shape.getPropertyOffsetByRawKey(key instanceof JSString string ? string.value() : key);
+            if (offset < 0) {
+                return true;
+            }
+            if ((shape.getFlagsAt(offset) & JSShape.CONFIGURABLE) != 0) {
+                removeShapePropertyAt(offset);
+                return true;
+            }
+        }
+        return delete(JSPropertyKey.fromValue(caller, key));
     }
 
     /**
@@ -1656,6 +1698,16 @@ public non-sealed class JSObject extends JSValue {
         return getClass() != JSObject.class || shape.hasIndexProperties();
     }
 
+    /** Move the functions of a property to a lower offset. The array can end before the values do. */
+    private void moveAccessorFunctions(int from, int to) {
+        if (from * 2 + 1 < accessorFunctions.length) {
+            accessorFunctions[to * 2] = accessorFunctions[from * 2];
+            accessorFunctions[to * 2 + 1] = accessorFunctions[from * 2 + 1];
+        } else {
+            clearAccessorFunctionsAt(to);
+        }
+    }
+
     /**
      * Get all own property keys.
      */
@@ -1730,14 +1782,41 @@ public non-sealed class JSObject extends JSValue {
         prototype = null;
     }
 
+    /** Close the gap that a deleted property leaves in the accessor functions, which can end before the values do. */
+    private void removeAccessorFunctionsAt(int offset) {
+        int start = offset * 2;
+        int moved = accessorFunctions.length - start - 2;
+        if (moved >= 0) {
+            System.arraycopy(accessorFunctions, start + 2, accessorFunctions, start, moved);
+            accessorFunctions[start + moved] = null;
+            accessorFunctions[start + moved + 1] = null;
+        }
+    }
+
     /**
-     * Remove the own property at an offset of the shape regardless of its attributes, and compact the shape once enough
-     * properties have been removed (QuickJS: deleted &gt;= 8 and &gt;= prop_count / 2).
+     * Remove the own property at an offset of the shape regardless of its attributes. With a shared shape, the later
+     * values move down by one, as if the property had never been added. An object with a shape of its own keeps the
+     * slot until enough properties have been removed to compact the shape (QuickJS: deleted &gt;= 8 and &gt;=
+     * prop_count / 2).
      *
      * @param offset
      *            the offset of a live property
      */
     protected final void removeShapePropertyAt(int offset) {
+        JSShape newShape = shape.withoutProperty(offset);
+        if (newShape != null) {
+            int last = newShape.getPropertyCount();
+            JSValue[] values = propertyValues;
+            for (int i = offset; i < last; i++) {
+                values[i] = values[i + 1];
+            }
+            values[last] = null;
+            if (accessorFunctions != null) {
+                removeAccessorFunctionsAt(offset);
+            }
+            shape = newShape;
+            return;
+        }
         shape = shape.removeProperty(offset);
         // Set value to undefined (QuickJS does this)
         propertyValues[offset] = JSUndefined.INSTANCE;
@@ -1962,12 +2041,13 @@ public non-sealed class JSObject extends JSValue {
         }
         // An ordinary object storing a new named property on itself: setInternal has already found no own
         // property, and only an array index could live outside the shape, so step 2c's descriptor lookup can only
-        // answer "none". Go straight to CreateDataProperty.
+        // answer "none". CreateDataProperty adds the property then.
         if (receiver == this && getClass() == JSObject.class && key.toArrayIndex() < 0) {
             if ((objectFlags & NOT_EXTENSIBLE) != 0) {
                 return failAddProperty(key, throwOnFailure);
             }
-            return defineProperty(key, value, JSPropertyDescriptor.DataState.All);
+            addOwnDataProperty(key, value, JSShape.DEFAULT_DATA);
+            return true;
         }
 
         // ES2024 OrdinarySetWithOwnDescriptor steps 2c-2e:

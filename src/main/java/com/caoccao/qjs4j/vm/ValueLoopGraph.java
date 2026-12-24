@@ -18,13 +18,17 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.JSNativeCallback;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.IntConsumer;
 
@@ -38,12 +42,17 @@ import java.util.function.IntConsumer;
  * variables, so the moves into it commit the iteration.
  * <p>
  * What reads a register decides whether it keeps an unboxed number, a reference or both.
+ * <p>
+ * A store into an object is an operation that only checks whether the store will take place. Each path into the end
+ * makes its stores right after its last guard. Until then it replaces no variable that one of them reads.
  */
 final class ValueLoopGraph {
     private static final int MAX_COST = (VirtualMachine.INTERRUPT_CHECK_INTERVAL - 1)
             / Interpreter.BACKWARD_JUMPS_PER_POLL;
     static final int UNASSIGNED = -1;
 
+    /** What the steps that create an object or an array need. */
+    private final ArrayList<LiteralCreation> creations = new ArrayList<>();
     /** Variables that have stopped a plan of this loop before. */
     private final ValueLoop.Doubts doubts;
     private final Merge end = new Merge();
@@ -61,6 +70,10 @@ final class ValueLoopGraph {
     private final ArrayList<Operation> operations = new ArrayList<>();
     private int operationsBefore;
     private final ArrayList<Register> registers = new ArrayList<>();
+    /** Whether an operation is a store. */
+    private boolean stores;
+    /** The stores of built-in functions that the loop calls. */
+    private final ArrayList<JSNativeCallback.Write> writes = new ArrayList<>();
 
     /**
      * @param others
@@ -85,6 +98,12 @@ final class ValueLoopGraph {
         input(new ValueLoop.Variable(ValueLoop.Source.LOCAL, loop.limit()), loop.limit(), true, null, true);
         get(loop.counter()).number = true;
         get(loop.limit()).number = true;
+    }
+
+    /** The number of a store by a built-in function, which its operation has as its site. */
+    int add(JSNativeCallback.Write write) {
+        writes.add(write);
+        return writes.size() - 1;
     }
 
     Operation add(Operation operation) {
@@ -143,7 +162,9 @@ final class ValueLoopGraph {
         for (int i = 0; i < operations.size(); i++) {
             Operation operation = operations.get(i);
             if (operation.op == BranchingValueLoop.JUMP && operation.edge.merge == end) {
-                while (commitEarly(operation.edge, i)) {
+                int stored = placeStores(operation.edge, i);
+                i += stored < 0 ? 0 : 1;
+                while (commitEarly(operation.edge, i, stored)) {
                     // Each store that needs no move can free the variable that another one waits for.
                 }
             }
@@ -153,8 +174,11 @@ final class ValueLoopGraph {
     /**
      * Let an operation in front of an unconditional end write its variable. Nothing after it can fail, so the iteration
      * is certain to complete, and nothing after it reads the value the variable started with.
+     *
+     * @param stored
+     *            where the path makes its stores into objects, or -1 when it does so at its end or has none
      */
-    private boolean commitEarly(Edge edge, int jump) {
+    private boolean commitEarly(Edge edge, int jump, int stored) {
         for (Move move : edge.moves) {
             int index = jump - 1;
             boolean free = !move.unbox;
@@ -168,6 +192,10 @@ final class ValueLoopGraph {
             }
             for (Move other : edge.moves) {
                 free &= other == move || other.source != move.target && !other.unbox;
+            }
+            if (index < stored || stored < 0) {
+                // The stores take place after this operation, whichever of them comes first.
+                free &= operations.stream().noneMatch(store -> store.isStore() && store.reads(move.target));
             }
             if (free) {
                 int source = move.source;
@@ -215,6 +243,9 @@ final class ValueLoopGraph {
                 move.number = move.source;
             }
         }
+        if (stores(edge) && !edge.stored) {
+            steps.add(ValueLoop.Step.move(GeneralValueLoop.COMMIT, 0, 0, cost));
+        }
         ArrayList<Move> pending = new ArrayList<>(edge.moves);
         while (!pending.isEmpty()) {
             Move next = null;
@@ -248,7 +279,25 @@ final class ValueLoopGraph {
 
     /** Box the result of arithmetic in a step of its own, and only where something needs the reference. */
     private void emitOperation(Operation operation, BitSet carried, int undefined, ArrayList<ValueLoop.Step> steps) {
+        if (operation.op == GeneralValueLoop.DISTINCT) {
+            steps.add(operation.branch(false, 0));
+            return;
+        }
+        if (operation.op == GeneralValueLoop.COMMIT) {
+            steps.add(ValueLoop.Step.move(operation.op, 0, 0, operation.cost));
+            return;
+        }
+        if (operation.isStore()) {
+            steps.add(emitStore(operation, undefined));
+            return;
+        }
         Register result = get(operation.result);
+        if (operation.op == GeneralValueLoop.CREATE) {
+            steps.add(new ValueLoop.Step(operation.op, 0, 0, 0, operation.output, UNASSIGNED, 0, creations.size(),
+                    false, operation.unboxed, false, false, true, null, null, operation.cost));
+            creations.add(operation.creation.from(operation.arguments));
+            return;
+        }
         if (operation.takesNext() && !result.number && !result.value) {
             return;
         }
@@ -303,11 +352,11 @@ final class ValueLoopGraph {
                     targets.add(edge.merge);
                     steps.add(ValueLoop.Step.jump(BranchingValueLoop.JUMP, 0, 0, false, 0, operation.cost));
                 }
-            } else if (edge.moves.isEmpty() && !edge.exits()) {
+            } else if (edge.moves.isEmpty() && !edge.exits() && !stores(edge)) {
                 // A branch over a plain jump is the opposite branch to where the jump leads.
                 Edge jump = i + 1 < operations.size() && operations.get(i + 1).op == BranchingValueLoop.JUMP
                         && isNext(i + 1, edge) ? operations.get(i + 1).edge : null;
-                boolean invert = jump != null && jump.moves.isEmpty() && !jump.exits();
+                boolean invert = jump != null && jump.moves.isEmpty() && !jump.exits() && !stores(jump);
                 jumps.add(steps.size());
                 targets.add(invert ? jump.merge : edge.merge);
                 steps.add(operation.branch(operation.expected != invert, 0));
@@ -335,6 +384,24 @@ final class ValueLoopGraph {
             steps.set(jump, steps.get(jump).to(targets.get(i).position));
         }
         return steps.toArray(ValueLoop.Step[]::new);
+    }
+
+    /** The step that checks a store and has the end of the iteration make it. */
+    private ValueLoop.Step emitStore(Operation store, int undefined) {
+        int[] arguments = store.arguments;
+        int first = arguments.length > 0 ? arguments[0] : undefined;
+        int second = arguments.length > 1 ? arguments[1] : undefined;
+        if (store.op == GeneralValueLoop.PUT_ELEMENT) {
+            second = first;
+            first = store.right;
+        }
+        JSPropertyCache field = switch (store.op) {
+            case GeneralValueLoop.PUT_ITEM -> store.caches.getFieldReadCache(store.atom);
+            case GeneralValueLoop.PUT_VALUE -> store.caches.getFieldWriteCache(store.atom);
+            default -> null;
+        };
+        return new ValueLoop.Step(store.op, store.left, first, second, 0, UNASSIGNED, arguments.length, store.site,
+                false, store.unboxed, false, false, false, field, null, store.cost);
     }
 
     Merge end() {
@@ -441,6 +508,26 @@ final class ValueLoopGraph {
                 || isInput(register) && !carried.get(register) && (loop == null || register != loop.counter());
     }
 
+    /** Whether a store of the plan can change what an operation reads from an object. */
+    private boolean isStored(Operation read) {
+        if (!read.readsObject()) {
+            return false;
+        }
+        JSPropertyKey name = read.op == ValueLoop.FIELD ? read.caches.getPropertyKey(read.atom) : null;
+        for (Operation store : operations) {
+            boolean stored = switch (store.op) {
+                case GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.PUT_ITEM -> name == null;
+                case GeneralValueLoop.PUT_VALUE -> read.op == ValueLoop.COMPUTED
+                        || name != null && name.equals(store.caches.getPropertyKey(store.atom));
+                default -> false;
+            };
+            if (stored) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Load a variable that a path leaves alone, because another one replaces it. One that belongs to an inlined
      * function need not exist: only the paths that call the function can tell the difference.
@@ -477,11 +564,12 @@ final class ValueLoopGraph {
             operation.markOperands(this);
         }
         propagateForms();
-        // The other readers have settled which registers hold numbers. Tests and keys that work in either form follow
-        // them.
+        // The other readers have settled which registers hold numbers. Tests, keys and stores that work in either form
+        // follow them.
         for (Operation operation : operations) {
             operation.settleTest(this);
             operation.settleKey(this);
+            operation.settleValues(this);
         }
         propagateForms();
         for (Phi phi : end.phis) {
@@ -511,6 +599,7 @@ final class ValueLoopGraph {
         }
         // A path need not test a value without which the plan does not start.
         operations.removeIf(operation -> operation.op == BranchingValueLoop.REQUIRE && isRequired(operation.left));
+        stores = operations.stream().anyMatch(Operation::isStore);
         coalesce();
         ArrayList<Operation> invariants = takeInvariants(carried);
         ArrayList<ValueLoop.Output> outputs = new ArrayList<>();
@@ -548,10 +637,11 @@ final class ValueLoopGraph {
         // A batch never owes more than the counter can hold.
         cost = Math.min(cost, MAX_COST);
         ValueLoop.Input[] loads = inputs.toArray(ValueLoop.Input[]::new);
-        ValueLoop.Output[] stores = outputs.toArray(ValueLoop.Output[]::new);
+        ValueLoop.Output[] results = outputs.toArray(ValueLoop.Output[]::new);
         if (loop == null) {
             return new GeneralValueLoop(space, cost, calls, numbers, literals, loads,
-                    prologue.toArray(ValueLoop.Step[]::new), steps, stores, iterates);
+                    prologue.toArray(ValueLoop.Step[]::new), steps, results, iterates,
+                    creations.toArray(LiteralCreation[]::new), writes.toArray(JSNativeCallback.Write[]::new));
         }
         boolean counterValue = get(loop.counter()).value;
         int straight = steps.length;
@@ -561,13 +651,13 @@ final class ValueLoopGraph {
         for (int i = 0; i < straight; i++) {
             if (steps[i].op() > ValueLoop.XOR || steps[i].callsFunction()) {
                 return new BranchingValueLoop(loop, space, cost, calls, counterValue, numbers, literals, loads, steps,
-                        stores);
+                        results);
             }
         }
         ValueLoop.Move[] moves = Arrays.stream(steps, straight, steps.length).map(ValueLoop.Move::of)
                 .toArray(ValueLoop.Move[]::new);
         return new ValueLoop(loop, space, cost, calls, counterValue, numbers, literals, loads,
-                Arrays.copyOf(steps, straight), moves, stores);
+                Arrays.copyOf(steps, straight), moves, results);
     }
 
     /** The register of a constant. Equal constants share one, so paths that agree on a value need no merge for it. */
@@ -587,6 +677,27 @@ final class ValueLoopGraph {
         Merge merge = new Merge();
         merges.add(merge);
         return merge;
+    }
+
+    /**
+     * Have a path into the end make its stores right after the last operation that can fail.
+     *
+     * @return the position of the new operation, or -1 when the path leaves the plan, has a guard at its very end or
+     *         has nothing to store
+     */
+    private int placeStores(Edge edge, int jump) {
+        if (!stores(edge) || edge.exits() || edge.moves.stream().anyMatch(move -> move.unbox)) {
+            return UNASSIGNED;
+        }
+        int position = jump;
+        while (position > 0 && operations.get(position - 1).block == edge.block
+                && operations.get(position - 1).op != Operation.LABEL && !operations.get(position - 1).canFail()) {
+            position--;
+        }
+        operations.add(position,
+                new Operation(GeneralValueLoop.COMMIT, UNASSIGNED, UNASSIGNED, UNASSIGNED, edge.block, edge.cost));
+        edge.stored = true;
+        return position;
     }
 
     /**
@@ -628,10 +739,15 @@ final class ValueLoopGraph {
         return operations.size();
     }
 
+    /** Whether a path makes the stores of the iteration before it ends. */
+    private boolean stores(Edge edge) {
+        return stores && edge.merge == end;
+    }
+
     /**
      * Take out the operations that give the same result in every iteration, which a batch runs once before the first
-     * one. The length of an array that a loop test reads is one. Nothing in the body can change it, since no step has
-     * an effect on an object. Only the operations before the first condition run in every iteration.
+     * one. The length of an array that a loop test reads is one, unless the body stores elements. Only the operations
+     * before the first condition run in every iteration.
      * <p>
      * Only the plan of a loop that is not counted does this. The others need no step for the loop test.
      */
@@ -646,8 +762,8 @@ final class ValueLoopGraph {
         }
         for (Operation operation : operations) {
             // An operation that writes a merged register stands for the move into it.
-            if (operation.block == 0 && operation.isRepeatable() && operation.output == operation.result
-                    && constant.get(operation.left)
+            if (operation.block == 0 && operation.isRepeatable() && !isStored(operation)
+                    && operation.output == operation.result && constant.get(operation.left)
                     && constant.get(operation.right != UNASSIGNED ? operation.right : operation.left)) {
                 invariants.add(operation);
                 constant.set(operation.output);
@@ -687,13 +803,19 @@ final class ValueLoopGraph {
         final Merge merge;
         private final ArrayList<Move> moves = new ArrayList<>();
         final int[] stack;
+        /** Whether an operation in front of the jump makes the stores. */
+        private boolean stored;
+        /** The stores that wait for the end of the iteration. */
+        final Stores stores;
 
-        Edge(Merge merge, boolean ends, boolean conditional, int[] stack, int[] bindings, int block, int cost) {
+        Edge(Merge merge, boolean ends, boolean conditional, int[] stack, int[] bindings, Stores stores, int block,
+                int cost) {
             this.merge = merge;
             this.ends = ends;
             this.conditional = conditional;
             this.stack = stack;
             this.bindings = bindings;
+            this.stores = stores;
             this.block = block;
             this.cost = cost;
         }
@@ -777,6 +899,8 @@ final class ValueLoopGraph {
         FunctionCaches caches;
         int callee = UNASSIGNED;
         private final int cost;
+        /** What the operation creates, or null. */
+        LiteralCreation creation;
         /** Where a jump or a branch leads. */
         Edge edge;
         /** The object that a read must not have as its receiver, or -1. */
@@ -815,15 +939,16 @@ final class ValueLoopGraph {
         private boolean canFail() {
             return switch (op) {
                 case ValueLoop.CALL, ValueLoop.COMPUTED, ValueLoop.ELEMENT, ValueLoop.FIELD, ValueLoop.LENGTH,
-                        BranchingValueLoop.REQUIRE, BranchingValueLoop.UNBOX, GeneralValueLoop.NEXT,
-                        GeneralValueLoop.NEXT_SECOND ->
+                        BranchingValueLoop.REQUIRE, BranchingValueLoop.UNBOX, GeneralValueLoop.CREATE,
+                        GeneralValueLoop.DISTINCT, GeneralValueLoop.NEXT, GeneralValueLoop.NEXT_SECOND,
+                        GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.PUT_ITEM, GeneralValueLoop.PUT_VALUE ->
                     true;
                 default -> isSettledLater();
             };
         }
 
         private boolean hasOperands() {
-            return op != LABEL && op != BranchingValueLoop.JUMP && !takesNext();
+            return op != LABEL && op != BranchingValueLoop.JUMP && op != GeneralValueLoop.COMMIT && !takesNext();
         }
 
         /** Whether the operation is one step that only reads its operands and the objects they refer to. */
@@ -837,11 +962,29 @@ final class ValueLoopGraph {
             return test == BranchingValueLoop.SAME || test == BranchingValueLoop.TRUTHY;
         }
 
+        /** Whether the operation is a store into an object, which the end of the iteration makes. */
+        private boolean isStore() {
+            return op == GeneralValueLoop.PUT_ELEMENT || op == GeneralValueLoop.PUT_ITEM
+                    || op == GeneralValueLoop.PUT_VALUE;
+        }
+
+        /** Take all arguments as numbers if that is possible and all of them are, and as references otherwise. */
+        private void markArguments(ValueLoopGraph graph, boolean numbers) {
+            unboxed = numbers && arguments.length > 0;
+            for (int argument : arguments) {
+                unboxed &= graph.get(argument).unboxed;
+            }
+            for (int argument : arguments) {
+                graph.get(argument).number |= unboxed;
+                graph.get(argument).value |= !unboxed;
+            }
+        }
+
         private void markOperands(ValueLoopGraph graph) {
             if (!hasOperands() || op == BranchingValueLoop.REQUIRE || isSettledLater()) {
                 return;
             }
-            Register first = graph.get(left);
+            Register first = left == UNASSIGNED ? null : graph.get(left);
             if (excluded != UNASSIGNED) {
                 graph.get(excluded).value = true;
             }
@@ -851,15 +994,24 @@ final class ValueLoopGraph {
                     if (callee != UNASSIGNED) {
                         graph.get(callee).value = true;
                     }
-                    unboxed = arguments.length > 0;
-                    for (int argument : arguments) {
-                        unboxed &= graph.get(argument).unboxed;
-                    }
-                    for (int argument : arguments) {
-                        graph.get(argument).number |= unboxed;
-                        graph.get(argument).value |= !unboxed;
-                    }
+                    markArguments(graph, true);
                 }
+                case GeneralValueLoop.CREATE -> {
+                    // The arguments follow the other readers.
+                }
+                case GeneralValueLoop.DISTINCT -> {
+                    first.value = true;
+                    graph.get(right).value = true;
+                }
+                case GeneralValueLoop.PUT_ELEMENT -> {
+                    first.value = true;
+                    graph.get(right).number = true;
+                }
+                case GeneralValueLoop.PUT_ITEM -> {
+                    first.value = true;
+                    markArguments(graph, false);
+                }
+                case GeneralValueLoop.PUT_VALUE -> first.value = true;
                 case ValueLoop.FIELD, ValueLoop.LENGTH, BranchingValueLoop.NULLISH, BranchingValueLoop.TYPEOF,
                         BranchingValueLoop.UNBOX, BranchingValueLoop.UNDETECTABLE ->
                     first.value = true;
@@ -887,7 +1039,9 @@ final class ValueLoopGraph {
             if (!hasOperands()) {
                 return;
             }
-            consumer.accept(left);
+            if (left != UNASSIGNED) {
+                consumer.accept(left);
+            }
             if (right != UNASSIGNED) {
                 consumer.accept(right);
             }
@@ -905,6 +1059,12 @@ final class ValueLoopGraph {
             boolean[] found = new boolean[1];
             operands(operand -> found[0] |= operand == register);
             return found[0];
+        }
+
+        /** Whether the result depends on what an object has, rather than on the operands alone. */
+        private boolean readsObject() {
+            return op == ValueLoop.COMPUTED || op == ValueLoop.ELEMENT || op == ValueLoop.FIELD
+                    || op == ValueLoop.LENGTH;
         }
 
         private void replace(int from, int to) {
@@ -947,6 +1107,24 @@ final class ValueLoopGraph {
                     site = test;
                 } else {
                     op = test;
+                }
+            }
+        }
+
+        /**
+         * Store or collect unboxed numbers where all of the values exist in that form anyway, and references otherwise.
+         */
+        private void settleValues(ValueLoopGraph graph) {
+            if (op == GeneralValueLoop.PUT_ELEMENT || op == GeneralValueLoop.PUT_VALUE
+                    || op == GeneralValueLoop.CREATE) {
+                boolean numbers = op != GeneralValueLoop.CREATE || creation.takesNumbers();
+                for (int argument : arguments) {
+                    numbers &= graph.get(argument).unboxed || graph.get(argument).number;
+                }
+                unboxed = numbers && arguments.length > 0;
+                for (int argument : arguments) {
+                    graph.get(argument).number |= unboxed;
+                    graph.get(argument).value |= !unboxed;
                 }
             }
         }
@@ -999,6 +1177,60 @@ final class ValueLoopGraph {
         /** Whether the register can only hold a number or a string. */
         boolean isPrimitive() {
             return kind == Kind.NUMBER || kind == Kind.STRING;
+        }
+    }
+
+    /**
+     * What the stores of a path will change. Until the end of the iteration, a step reads the state before them.
+     *
+     * @param elements
+     *            the stores into the elements of arrays, the last one at the end
+     * @param values
+     *            the last store under each property name
+     * @param items
+     *            whether a map or a set gets an entry
+     */
+    record Stores(List<Store> elements, Map<String, Store> values, boolean items) {
+        static final Stores NONE = new Stores(List.of(), Map.of(), false);
+
+        /** The stores that one of two paths makes. Nothing is known then about the last one. */
+        Stores merge(Stores other) {
+            if (equals(other)) {
+                return this;
+            }
+            ArrayList<Store> elements = new ArrayList<>(this.elements);
+            elements.addAll(other.elements);
+            elements.replaceAll(store -> new Store(store.receiver, UNASSIGNED, UNASSIGNED));
+            HashMap<String, Store> values = new HashMap<>(this.values);
+            other.values.forEach((name, store) -> values.merge(name, store,
+                    (first, second) -> first.equals(second) ? first : Store.UNKNOWN));
+            values.replaceAll(
+                    (name, store) -> store.equals(this.values.get(name)) && store.equals(other.values.get(name))
+                            ? store
+                            : Store.UNKNOWN);
+            return new Stores(List.copyOf(elements), Map.copyOf(values), items || other.items);
+        }
+
+        /** With a store into an array. An append has no key, because it also changes the length. */
+        Stores withElement(int array, int key, int value) {
+            ArrayList<Store> elements = new ArrayList<>(this.elements);
+            elements.add(new Store(array, key, value));
+            return new Stores(List.copyOf(elements), values, items);
+        }
+
+        Stores withItem() {
+            return new Stores(elements, values, true);
+        }
+
+        Stores withValue(String name, int object, int value) {
+            HashMap<String, Store> values = new HashMap<>(this.values);
+            values.put(name, new Store(object, UNASSIGNED, value));
+            return new Stores(elements, Map.copyOf(values), items);
+        }
+
+        /** A store, with the registers of its operands, or -1 for one that differs from path to path. */
+        record Store(int receiver, int key, int value) {
+            static final Store UNKNOWN = new Store(UNASSIGNED, UNASSIGNED, UNASSIGNED);
         }
     }
 }

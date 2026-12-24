@@ -135,7 +135,12 @@ public class LoopFormTest extends BaseJavetTest {
         assertThat(plan.invariants).isEmpty();
         plan = plan(loop("(a, n) => { let i = 0; while (i < 9000) i++; return i; }"));
         assertThat(plan.outputs).extracting(output -> output.variable.index()).containsExactly(2);
-        assertThat(plan(loop("(a, n) => { let i = 0; while (i < 9000) { i++; a.first = i; } }"))).isNull();
+        assertThat(plan(loop("(a, n) => { let i = 0; while (i < 9000) { i++; delete a.first; } }"))).isNull();
+        // A store can change what the loop test reads.
+        plan = plan(loop("(a, n) => { let s = 0; for (let i = 0; i < a.length; i++) { a[i] = 0; s += n; } }"));
+        assertThat(plan.invariants).isEmpty();
+        plan = plan(loop("(a, n) => { let s = { v: 1 }; for (let i = 0; i < a.length; i++) { s.v = a[i]; } }"));
+        assertThat(plan.invariants).extracting(ValueLoop.Step::op).containsExactly(ValueLoop.LENGTH);
         assertThat(plan(loop("(a, n) => { for (const k in a) n = k; }"))).isNull();
     }
 

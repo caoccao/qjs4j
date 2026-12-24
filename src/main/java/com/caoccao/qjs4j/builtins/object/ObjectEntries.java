@@ -49,7 +49,7 @@ final class ObjectEntries {
                 return false;
             }
             // CreateDataPropertyOrThrow, not Set
-            result.defineProperty(key, JSPropertyDescriptor.defaultData(entryValue));
+            result.createDataProperty(key, entryValue);
             return true;
         } catch (RuntimeException exception) {
             // A script error that left a bytecode getter or toString as a Java exception; an engine defect is rethrown.

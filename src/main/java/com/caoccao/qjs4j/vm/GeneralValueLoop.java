@@ -28,27 +28,103 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
  * collection, so they are the ones that the iterator would give. The iterator moves past those of the completed
  * iterations at the end, and the interpreter takes the step that finds no further value.
  * <p>
- * The operations are the ones of a {@link BranchingValueLoop}. They have a loop of their own here, because C2 compiles
- * such a loop for all the plans that run in it.
+ * A loop that creates objects or stores into them runs here, too, also if it is a counted one. A store only checks that
+ * it will succeed. The stores of an iteration take place together after its last guard, so an iteration that the
+ * interpreter has to repeat has changed nothing.
+ * <p>
+ * The other operations are the ones of a {@link BranchingValueLoop}. They have a loop of their own here, because C2
+ * compiles such a loop for all the plans that run in it.
  */
 final class GeneralValueLoop extends ValueLoop {
+    /** Make the stores of the iteration, whose guards have all passed. */
+    static final int COMMIT = 35;
+    /** Create an object or an array; see {@link LiteralCreation}. */
+    static final int CREATE = 36;
+    /** Leave an iteration in which two registers hold the same object. */
+    static final int DISTINCT = 37;
     /** The next value of the iterator, or the first element of a pair. */
     static final int NEXT = 33;
     /** The second element of a pair. */
     static final int NEXT_SECOND = 34;
+    /** Store an element of an array. */
+    static final int PUT_ELEMENT = 38;
+    /** Store into a collection with a built-in method. */
+    static final int PUT_ITEM = 39;
+    /** Store the value of a property that an object has. */
+    static final int PUT_VALUE = 40;
+    private final LiteralCreation[] creations;
     /** Steps with the same result in every iteration, which a batch runs once before the first one. */
     final Step[] invariants;
     /** Whether each iteration takes a value from the iterator whose record is on top of the stack. */
     private final boolean iterates;
     private Outcome outcome = Outcome.PAUSED;
+    /** The most stores that an iteration makes. */
+    private final int stores;
     /** The values to read ahead. A loop that keeps leaving the plan would read most of them again. */
     private int window = Interpreter.BACKWARD_JUMPS_PER_POLL;
+    private final JSNativeCallback.Write[] writes;
 
     GeneralValueLoop(int stackSpace, int handlerCost, int calls, double[] numbers, JSValue[] literals, Input[] inputs,
-            Step[] invariants, Step[] steps, Output[] outputs, boolean iterates) {
+            Step[] invariants, Step[] steps, Output[] outputs, boolean iterates, LiteralCreation[] creations,
+            JSNativeCallback.Write[] writes) {
         super(null, stackSpace, handlerCost, calls, false, numbers, literals, inputs, steps, new Move[0], outputs);
         this.invariants = invariants;
         this.iterates = iterates;
+        this.creations = creations;
+        this.writes = writes;
+        int stores = 0;
+        for (Step step : steps) {
+            stores += step.op() >= PUT_ELEMENT ? 1 : 0;
+        }
+        this.stores = stores;
+    }
+
+    /** Whether a call still runs the store that the plan has for it, and the collection takes the item. */
+    private boolean acceptsItem(JSContext context, Step step, JSValue[] values) {
+        JSNativeCallback.Write write = writes[step.site()];
+        JSValue receiver = values[step.left()];
+        return step.field().get(context, receiver) instanceof JSNativeFunction function
+                && function.canCallDirect(context, write) && write.accepts(receiver, values[step.right()]);
+    }
+
+    /**
+     * Make the stores of an iteration in their order. Each one has passed its check. An earlier one can only have moved
+     * it off the direct path, as an element of {@code Array.prototype} does. The ordinary operation has the same result
+     * then, and meets no setter.
+     *
+     * @param slots
+     *            where the object of each store has the property
+     */
+    private void commit(JSContext context, Step[] stores, int[] slots, int count, double[] numbers, JSValue[] values) {
+        for (int i = 0; i < count; i++) {
+            Step store = stores[i];
+            JSObject receiver = (JSObject) values[store.left()];
+            switch (store.op()) {
+                case PUT_ELEMENT -> {
+                    JSArray array = (JSArray) receiver;
+                    int index = (int) numbers[store.right()];
+                    if (store.unboxed()) {
+                        double number = numbers[store.second()];
+                        if (array.setDenseNumber(index, number) || array.setDenseElement(index, JSNumber.of(number))) {
+                            continue;
+                        }
+                        array.set(index, JSNumber.of(number));
+                    } else if (!array.setDenseElement(index, values[store.second()])) {
+                        array.set(index, values[store.second()]);
+                    }
+                }
+                case PUT_VALUE -> store.field().replace(receiver, slots[i],
+                        store.unboxed() ? JSNumber.of(numbers[store.right()]) : values[store.right()]);
+                default -> {
+                    JSNativeCallback.Write write = writes[store.site()];
+                    JSValue first = values[store.right()];
+                    JSValue second = values[store.second()];
+                    if (write.store().put(null, receiver, first, second) == null) {
+                        write.call(context, receiver, first);
+                    }
+                }
+            }
+        }
     }
 
     /** Run the steps that stay the same for a batch. Return false when a guard fails. */
@@ -113,6 +189,11 @@ final class GeneralValueLoop extends ValueLoop {
             limit = next.count();
         }
         JSNativeCallback.Pure[] targets = new JSNativeCallback.Pure[calls];
+        JSObject global = context.getGlobalObject();
+        JSObject source = iterates ? iterator.getSource() : null;
+        Step[] stores = new Step[this.stores];
+        int[] slots = new int[this.stores];
+        int pending = 0;
         Step[] steps = this.steps;
         int count = 0;
         int position = 0;
@@ -243,12 +324,14 @@ final class GeneralValueLoop extends ValueLoop {
                             break;
                         case CALL : {
                             JSValue receiver = values[step.left()];
-                            // See ValueLoop: the target stays the same for a batch in these cases.
+                            // The target stays the same for a batch in these cases, because no step can change a
+                            // binding, and the decoder allows no store under the name of a method that the plan calls.
                             boolean stable = step.stable() || receiver instanceof JSString;
                             JSNativeCallback.Pure target = stable ? targets[step.site()] : null;
                             if (target == null) {
                                 target = step.resolve(context, receiver, values);
-                                if (target == null) {
+                                if (target == null || step.expected() && target instanceof JSNativeCallback.Read) {
+                                    // A store into a collection that this iteration has not made yet can matter.
                                     break iteration;
                                 }
                                 if (stable) {
@@ -287,6 +370,47 @@ final class GeneralValueLoop extends ValueLoop {
                         case BranchingValueLoop.TYPEOF :
                             result = OpcodeHandler.typeofString(JSTypeChecking.typeof(values[step.left()]));
                             break;
+                        case CREATE :
+                            result = creations[step.site()].create(context, step.unboxed(), numbers, values);
+                            break;
+                        case DISTINCT :
+                            if (values[step.left()] == values[step.right()]) {
+                                break iteration;
+                            }
+                            continue;
+                        case PUT_ELEMENT : {
+                            double key = numbers[step.right()];
+                            int index = (int) key;
+                            if (index != key || index < 0 || !(values[step.left()] instanceof JSArray array)
+                                    || array == source || !array.acceptsDenseElement(index)) {
+                                break iteration;
+                            }
+                            stores[pending++] = step;
+                            continue;
+                        }
+                        case PUT_ITEM :
+                            if (values[step.left()] == source || !acceptsItem(context, step, values)) {
+                                break iteration;
+                            }
+                            vm.checkExecutionInterrupt();
+                            stores[pending++] = step;
+                            continue;
+                        case PUT_VALUE : {
+                            // A global can have a register.
+                            int slot = values[step.left()] instanceof JSObject object && object != global
+                                    ? step.field().findReplaced(object)
+                                    : -1;
+                            if (slot < 0) {
+                                break iteration;
+                            }
+                            slots[pending] = slot;
+                            stores[pending++] = step;
+                            continue;
+                        }
+                        case COMMIT :
+                            commit(context, stores, slots, pending, numbers, values);
+                            pending = 0;
+                            continue;
                         default :
                             throw new AssertionError(step.op());
                     }

@@ -18,16 +18,19 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
+import com.caoccao.qjs4j.core.property.InstanceLayout;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.IntStream;
 
 /**
  * Interpret a loop body once, in the order of its bytecode, on registers instead of values. A store to a local only
@@ -42,14 +45,23 @@ import java.util.TreeMap;
  * loop gets from an iterator. An array pattern reads the elements without an iterator. A swap of two variables only
  * moves values between registers then, as it does in V8 after escape analysis.
  * <p>
+ * An object that the loop creates is a list of registers, too, each with a name. Assigning or deleting one of its
+ * properties makes another list. The object comes into being where something needs it, such as a store into an array,
+ * with the properties that it has by then. An object that never leaves the iteration is not created at all. V8 gets
+ * there by escape analysis.
+ * <p>
+ * A store into any other object waits for the end of the iteration, after its last guard. The steps in between still
+ * find what was there before. So a read that a waiting store can change either takes the stored value from its register
+ * or ends the path. What a batch reads only once, such as a method, must not have a name that the loop assigns.
+ * <p>
  * A call of a script function continues in the code of the function, whose parameters are names for the registers of
  * the arguments. The values that the variables of the loop have at the time tell what it calls. The array of a rest
  * parameter is another list of registers. A condition on constants is settled here, and with it a loop over arguments,
  * which only repeats its body.
  * <p>
- * A {@code try} block needs no work of its own. Every step is pure, and one that would throw fails its guard instead,
- * so no path of the plan leads to a handler. An instruction the plan does not cover ends its path in the same way: the
- * interpreter runs the iterations that get there.
+ * A {@code try} block needs no work of its own. No step throws. One that would fails its guard instead, so no path of
+ * the plan leads to a handler. An instruction the plan does not cover ends its path in the same way: the interpreter
+ * runs the iterations that get there.
  */
 final class ValueLoopDecoder {
     private static final int MAX_ARGUMENTS = 2;
@@ -58,6 +70,8 @@ final class ValueLoopDecoder {
     /** The code of an inlined function in bytes, and of all of them together, as in V8. */
     private static final int MAX_CALLEE_BYTES = 460;
     private static final int MAX_CALLEE_BYTES_IN_TOTAL = 920;
+    /** The elements of an array and the properties of an object that the plan creates. */
+    private static final int MAX_CREATED = 32;
     /** Inlined calls that are inside of one another. */
     private static final int MAX_DEPTH = 6;
     /** Jumps to follow from one instruction. An empty endless loop leads back to itself. */
@@ -94,7 +108,11 @@ final class ValueLoopDecoder {
     private boolean certain = true;
     /** Whether every such iteration enters the finally block that is being decoded, or true outside of one. */
     private boolean certainEntry = true;
+    /** Whether the body creates objects or stores into them, which takes a {@link GeneralValueLoop}. */
+    private boolean changesObjects;
     private Bytecode code;
+    /** Whether the plan assigns a property under a name that a batch looks up only once. */
+    private boolean conflicts;
     /** The most that any path to this point owes the interrupt counter. */
     private int cost;
     /** Whether the loop test and the step are not part of the body. */
@@ -119,6 +137,8 @@ final class ValueLoopDecoder {
     /** The locals, then the captures and globals that the body assigns. The first registers belong to them. */
     private final ArrayList<ValueLoop.Variable> homes = new ArrayList<>();
     private int locals;
+    /** The names of the methods that a batch can look up once for all of its iterations. */
+    private final Set<String> looked = new HashSet<>();
     private TreeMap<Integer, ValueLoopGraph.Merge> merges = new TreeMap<>();
     private final ArrayList<InlinedFunction.Method> methods = new ArrayList<>();
     /** The next value of the iterator, or null when the loop is not a {@code for...of} loop. */
@@ -141,6 +161,11 @@ final class ValueLoopDecoder {
     private int sp;
     private int space = 2;
     private int[] stack;
+    /** The property names that the plan assigns on objects that exist. */
+    private final Set<String> stored = new HashSet<>();
+    /** The stores of this path that wait for the end of the iteration. */
+    private ValueLoopGraph.Stores stores = ValueLoopGraph.Stores.NONE;
+    private final boolean storesValues;
     /**
      * The first variable that an inlined function assigns, although the plan has no register of its own for it or takes
      * it for one that stays the same, or null.
@@ -160,12 +185,15 @@ final class ValueLoopDecoder {
      *            the next value of the iterator, or null
      * @param assignments
      *            the variables that inlined functions assign, as far as earlier attempts have found any
+     * @param storesValues
+     *            whether the plan may assign properties, or leaves the paths that do to the interpreter
      */
     private ValueLoopDecoder(StackFrame frame, NumericLoopDecoder.Header loop, Values values, JSIterator.Ahead next,
-            int body, int end, ValueLoop.Doubts doubts, List<Assignment> assignments) {
+            int body, int end, ValueLoop.Doubts doubts, List<Assignment> assignments, boolean storesValues) {
         this.frame = frame;
         this.values = values;
         this.next = next;
+        this.storesValues = storesValues;
         code = frame.bytecode;
         caches = frame.caches;
         this.body = body;
@@ -237,8 +265,7 @@ final class ValueLoopDecoder {
      * literal that is still growing.
      */
     private boolean append(boolean spread) {
-        // Creating an array for the value can change the literal, which must not have its elements read before.
-        if (!spread && !hasValues(1)) {
+        if (!spread && !hasElements(1)) {
             return false;
         }
         if (sp < 3 || !isLiteral(stack[sp - 3]) || stack[sp - 2] < 0
@@ -340,6 +367,13 @@ final class ValueLoopDecoder {
             condition = new Condition(BranchingValueLoop.TRUTHY, top, top, true);
         } else if (deferred.get(~top) instanceof Condition pending) {
             condition = pending;
+        } else if (isVirtual(top)) {
+            // An object is truthy.
+            settled++;
+            if (whenTrue) {
+                jump(target);
+            }
+            return true;
         } else {
             return false;
         }
@@ -388,39 +422,76 @@ final class ValueLoopDecoder {
                 : push(graph.literal(JSBoolean.valueOf(outcome == expected)));
     }
 
-    /** Replace an array literal by the array, because something needs the object. */
-    private boolean createArray(int slot) {
-        int item = stack[slot];
-        if (!(deferred.get(~item) instanceof Literal literal) || literal.arguments || literal.elements.length == 0
-                || literal.elements.length > ArrayOperation.MAX_ELEMENTS) {
+    /** Replace a literal by the array or the object, because something needs it. */
+    private boolean create(int slot) {
+        if (!isVirtual(stack[slot])) {
             return false;
         }
-        int[] elements = literal.elements;
-        for (int element : elements) {
-            if (element < 0) {
+        while (true) {
+            int[] elements = elements(stack[slot]);
+            int nested = 0;
+            while (nested < elements.length && elements[nested] >= 0) {
+                nested++;
+            }
+            if (nested == elements.length) {
+                break;
+            }
+            // What the literal contains comes first. That makes the literal another one.
+            push(elements[nested]);
+            boolean created = create(sp - 1);
+            sp--;
+            if (!created) {
                 return false;
             }
         }
-        ValueLoopGraph.Operation creation = emitCall(elements[0], ValueLoopGraph.Kind.OTHER,
-                Arrays.copyOfRange(elements, 1, elements.length));
-        creation.intrinsic = ArrayOperation.CREATE;
-        int array = stack[--sp];
-        // Every copy is the same object, and so is an element of another literal.
-        HashMap<Integer, Integer> replaced = new HashMap<>();
-        replaced.put(item, array);
-        for (int i = 0; i < sp; i++) {
-            stack[i] = replace(stack[i], replaced);
+        int item = stack[slot];
+        int[] elements = elements(item);
+        ObjectLiteral object = deferred.get(~item) instanceof ObjectLiteral literal ? literal : null;
+        if (object == null && (((Literal) deferred.get(~item)).arguments || elements.length > MAX_CREATED)) {
+            return false;
         }
-        for (int i = 0; i < bindings.length; i++) {
-            bindings[i] = replace(bindings[i], replaced);
+        if (counted) {
+            if (object != null || elements.length == 0 || elements.length > ArrayOperation.MAX_ELEMENTS) {
+                return needGeneralPlan();
+            }
+            emitCall(elements[0], ValueLoopGraph.Kind.OTHER,
+                    Arrays.copyOfRange(elements, 1, elements.length)).intrinsic = ArrayOperation.CREATE;
+        } else {
+            LiteralCreation creation = object == null ? LiteralCreation.ofArray(elements) : createLayout(object);
+            if (creation == null) {
+                return false;
+            }
+            ValueLoopGraph.Operation operation = emit(GeneralValueLoop.CREATE, UNASSIGNED, UNASSIGNED,
+                    ValueLoopGraph.Kind.OTHER);
+            operation.arguments = elements;
+            operation.creation = creation;
         }
+        int created = stack[--sp];
+        replaceAll(item, created);
         return true;
+    }
+
+    /** How to create the object of a literal, or null when no layout can be shared for it. */
+    private LiteralCreation createLayout(ObjectLiteral literal) {
+        JSContext context = frame.virtualMachine.context;
+        InstanceLayout.Builder builder = new InstanceLayout.Builder(context, context.getObjectPrototype());
+        for (String name : literal.names) {
+            // An assignment has made sure that it adds a property.
+            if (builder.define(JSPropertyKey.fromString(name)) < 0) {
+                return null;
+            }
+        }
+        return LiteralCreation.ofObject(context, builder.build(), literal.values);
     }
 
     private ValueLoop decode(ValueLoop.Doubts doubts) {
         decodeUntil(end);
         if (reachable) {
             jump(end);
+        }
+        if (!Collections.disjoint(looked, stored)) {
+            conflicts = true;
+            return null;
         }
         LinkedHashSet<FunctionCaches> observed = new LinkedHashSet<>();
         observed.add(caches);
@@ -480,7 +551,9 @@ final class ValueLoopDecoder {
             }
             method = pending;
         }
-        if (receiver < 0 || method != null && method.receiver != receiver) {
+        if (receiver < 0 || method != null && (method.receiver != receiver
+                // The store can come after the look-up, as in o.f(o.f = g).
+                || stores.values().containsKey(code.getAtom(method.atom)))) {
             return false;
         }
         JSValue callee = method == null ? sample(target) : sampleField(receiver, method.atom);
@@ -494,8 +567,16 @@ final class ValueLoopDecoder {
         }
         cost++;
         int[] arguments = Arrays.copyOfRange(stack, base + 2, sp);
+        if (method != null) {
+            looked.add(code.getAtom(method.atom));
+            if (callee instanceof JSNativeFunction function && function
+                    .getDirectCallback(frame.virtualMachine.context) instanceof JSNativeCallback.Write write) {
+                return putItem(method, write, base, arguments);
+            }
+        }
         sp = base;
         ValueLoopGraph.Operation call = emitCall(receiver, ValueLoopGraph.Kind.ANY, arguments);
+        call.expected = stores.items();
         call.atom = method != null ? method.atom : UNASSIGNED;
         call.callee = method != null ? UNASSIGNED : target;
         return true;
@@ -544,11 +625,8 @@ final class ValueLoopDecoder {
                 || !InlinedFunction.canInline(function, frame.virtualMachine.context)) {
             return false;
         }
-        for (int i = base + 2; i < sp; i++) {
-            materialize(i);
-            if (stack[i] < 0 && !isLiteral(stack[i])) {
-                return false;
-            }
+        if (!hasElements(count)) {
+            return false;
         }
         cost++;
         calleeBytes += callee.getLength();
@@ -651,8 +729,8 @@ final class ValueLoopDecoder {
             case PUT_LOC, PUT_LOC_CHECK, SET_LOC, SET_LOC_CHECK -> {
                 int local = code.readU16(operand);
                 boolean checks = op == Opcode.PUT_LOC_CHECK || op == Opcode.SET_LOC_CHECK;
-                // A variable from outside of the body needs the array itself. Any other local can keep the literal.
-                boolean literal = sp > 0 && isLiteral(stack[sp - 1]) && (call != null || fresh.get(local));
+                // A variable from outside of the body needs the object itself. Any other local can keep the literal.
+                boolean literal = sp > 0 && isVirtual(stack[sp - 1]) && (call != null || fresh.get(local));
                 if (!literal && !hasValues(1) || checks && !testLocal(local) || !writeLocal(local, stack[sp - 1])) {
                     return false;
                 }
@@ -712,6 +790,10 @@ final class ValueLoopDecoder {
                 // Stack: reference value -> value reference value, or reference old new -> old reference new.
                 boolean insert = op == Opcode.INSERT3;
                 cost++;
+                if (!insert && sp > 3 && !isReference(2)) {
+                    // Stack: array index old new -> old array index new.
+                    return rotate(sp - 4, sp - 2);
+                }
                 if (!hasValues(insert ? 1 : 2) || !isReference(insert ? 1 : 2)) {
                     return false;
                 }
@@ -743,7 +825,8 @@ final class ValueLoopDecoder {
                 // Stack: value reference -> reference value. The reference of a global takes two slots.
                 cost++;
                 if (!isReference(0)) {
-                    return false;
+                    // Stack: object old new -> old new object.
+                    return sp > 2 && rotate(sp - 3, sp - 2) && rotate(sp - 2, sp - 1);
                 }
                 int reference = stack[--sp];
                 if (!hasValues(1)) {
@@ -862,6 +945,11 @@ final class ValueLoopDecoder {
                 return hasValues(2) && decodeLooseEquality(op == Opcode.EQ);
             }
             case IS_UNDEFINED -> {
+                if (sp > 0 && isVirtual(stack[sp - 1])) {
+                    cost++;
+                    stack[sp - 1] = graph.literal(JSBoolean.FALSE);
+                    return true;
+                }
                 if (!hasValues(1)) {
                     return false;
                 }
@@ -869,6 +957,11 @@ final class ValueLoopDecoder {
                 return compare(BranchingValueLoop.SAME, stack[--sp], graph.literal(JSUndefined.INSTANCE), true);
             }
             case IS_UNDEFINED_OR_NULL -> {
+                if (sp > 0 && isVirtual(stack[sp - 1])) {
+                    cost++;
+                    stack[sp - 1] = graph.literal(JSBoolean.FALSE);
+                    return true;
+                }
                 if (!hasValues(1)) {
                     return false;
                 }
@@ -940,22 +1033,71 @@ final class ValueLoopDecoder {
                     cost++;
                     return push(graph.literal(JSNumber.of(((Literal) deferred.get(~stack[--sp])).elements.length)));
                 }
+                int property = findProperty(code.getAtom(atom));
+                if (property != UNASSIGNED) {
+                    stack[sp - 1] = property;
+                    return true;
+                }
                 if (!hasValues(1)) {
                     return false;
                 }
                 int receiver = stack[--sp];
                 if ("length".equals(code.getAtom(atom))) {
                     cost++;
+                    if (!separate(receiver)) {
+                        return false;
+                    }
                     emit(ValueLoop.LENGTH, receiver, UNASSIGNED, ValueLoopGraph.Kind.ANY);
                     return true;
                 }
                 return readField(receiver, atom) != UNASSIGNED;
             }
             case GET_FIELD2 -> {
-                // Look the method up at the call. No step can change it before then.
                 int atom = code.readI32(operand);
+                if (pc >= end || code.readOpcode(pc) != OpcodeCodes.SWAP) {
+                    // Stack: object -> object value. An assignment reads the property first, and an optional call tests
+                    // it.
+                    int property = findProperty(code.getAtom(atom));
+                    return property != UNASSIGNED
+                            ? push(property)
+                            : hasValues(1) && !"length".equals(code.getAtom(atom))
+                                    && readField(stack[sp - 1], atom) != UNASSIGNED;
+                }
+                // Look the method up at the call, which ends the path if a store under the name has come before it.
                 return hasValues(1) && !assignedGlobals.contains(code.getAtom(atom))
                         && defer(new Lookup(stack[sp - 1], atom));
+            }
+            case PUT_FIELD -> {
+                return storeValue(code.readI32(operand));
+            }
+            case DEFINE_FIELD -> {
+                // Stack: object value -> object.
+                if (sp < 2 || !isObjectLiteral(stack[sp - 2])
+                        || !define(sp - 2, code.getAtom(code.readI32(operand)), sp - 1)) {
+                    return false;
+                }
+                sp--;
+                return true;
+            }
+            case OBJECT -> {
+                cost++;
+                return defer(new ObjectLiteral(new String[0], new int[0]));
+            }
+            case DELETE -> {
+                cost++;
+                return delete();
+            }
+            case PUT_ARRAY_EL -> {
+                cost++;
+                return hasValues(3) && storeElement();
+            }
+            case GET_ARRAY_EL3 -> {
+                // Stack: array index -> array index value.
+                if (!hasValues(2)) {
+                    return false;
+                }
+                cost++;
+                return readElement(stack[sp - 2], stack[sp - 1]);
             }
             case GET_ARRAY_EL -> {
                 if (sp > 1 && isLiteral(stack[sp - 2])) {
@@ -971,12 +1113,7 @@ final class ValueLoopDecoder {
                 }
                 cost++;
                 int key = stack[--sp];
-                int receiver = stack[--sp];
-                boolean indexed = graph.get(key).unboxed;
-                ValueLoopGraph.Operation read = emit(indexed ? ValueLoop.ELEMENT : ValueLoop.COMPUTED, receiver, key,
-                        ValueLoopGraph.Kind.ANY);
-                sampleElement(receiver, key);
-                return indexed || assignedGlobals.isEmpty() || excludeGlobalObject(read, UNASSIGNED);
+                return readElement(stack[--sp], key);
             }
             case TO_PROPKEY -> {
                 // A template literal converts a value before it concatenates it, which only matters for an object.
@@ -993,7 +1130,7 @@ final class ValueLoopDecoder {
             case ARRAY_FROM -> {
                 int count = code.readU16(operand);
                 cost++;
-                if (!hasValues(count)) {
+                if (!hasElements(count)) {
                     return false;
                 }
                 sp -= count;
@@ -1005,6 +1142,9 @@ final class ValueLoopDecoder {
             }
             case TO_OBJECT -> {
                 cost++;
+                if (sp > 0 && isObjectLiteral(stack[sp - 1])) {
+                    return true;
+                }
                 if (!hasValues(1) || graph.get(stack[sp - 1]).isPrimitive()) {
                     return false;
                 }
@@ -1027,14 +1167,9 @@ final class ValueLoopDecoder {
                 // a step has not found out whether its source is an array.
                 sp -= NumericLoop.Iteration.RECORD_SIZE;
                 return isPattern(sp) && deferred.get(~stack[sp]) instanceof Pattern pattern
-                        && (pattern.literal != null || pattern.index > 0);
+                        && (isLiteral(pattern.source) || pattern.index != 0);
             }
             case DUP -> {
-                if (sp > 0 && stack[sp - 1] < 0 && deferred.get(~stack[sp - 1]) instanceof Lookup method) {
-                    // An optional call tests the method before it calls it.
-                    sp--;
-                    return pushKnown(readField(method.receiver, method.atom));
-                }
                 return sp > 0 && isCopyable(stack[sp - 1]) && push(stack[sp - 1]);
             }
             case DROP -> {
@@ -1114,6 +1249,59 @@ final class ValueLoopDecoder {
         return push(~(deferred.size() - 1));
     }
 
+    /** Give an object literal a property, or replace the value of one. */
+    private boolean define(int object, String name, int value) {
+        materialize(value);
+        int slot = stack[value];
+        ObjectLiteral literal = (ObjectLiteral) deferred.get(~stack[object]);
+        // Lists of registers cannot contain one another. An index would come before the other properties.
+        if (slot < 0 && !isVirtual(slot) || names(slot, stack[object])
+                || JSPropertyKey.fromString(name).toArrayIndex() >= 0) {
+            return false;
+        }
+        int index = literal.find(name);
+        String[] names = literal.names;
+        int[] values;
+        if (index >= 0) {
+            values = literal.values.clone();
+        } else {
+            index = names.length;
+            if (index == MAX_CREATED) {
+                return false;
+            }
+            names = Arrays.copyOf(names, index + 1);
+            names[index] = name;
+            values = Arrays.copyOf(literal.values, index + 1);
+        }
+        values[index] = slot;
+        deferred.add(new ObjectLiteral(names, values));
+        replaceAll(stack[object], ~(deferred.size() - 1));
+        return true;
+    }
+
+    /** Stack: object key -> true. Only an object that does not exist yet can lose a property here. */
+    private boolean delete() {
+        if (sp < 2 || !isObjectLiteral(stack[sp - 2]) || stack[sp - 1] < 0
+                || !(graph.get(stack[sp - 1]).literal instanceof JSString name)) {
+            return false;
+        }
+        int object = stack[sp - 2];
+        ObjectLiteral literal = (ObjectLiteral) deferred.get(~object);
+        int index = literal.find(name.value());
+        if (index >= 0) {
+            String[] names = new String[literal.names.length - 1];
+            int[] values = new int[names.length];
+            for (int i = 0; i < names.length; i++) {
+                names[i] = literal.names[i < index ? i : i + 1];
+                values[i] = literal.values[i < index ? i : i + 1];
+            }
+            deferred.add(new ObjectLiteral(names, values));
+            replaceAll(object, ~(deferred.size() - 1));
+        }
+        sp -= 2;
+        return push(graph.literal(JSBoolean.TRUE));
+    }
+
     /**
      * Record that a path leads from here to an instruction. Follow it as far as the outcome is certain, so a chain of
      * conditions needs no merge where one path only passes through a test that it has already settled.
@@ -1171,11 +1359,21 @@ final class ValueLoopDecoder {
         }
         boolean ends = call == null && (target > end || target < body);
         ValueLoopGraph.Edge edge = new ValueLoopGraph.Edge(merge, ends, conditional, Arrays.copyOf(stack, depth),
-                bindings.clone(), block, cost);
+                bindings.clone(), stores, block, cost);
         if (merge != null) {
             merge.edges.add(edge);
         }
         return edge;
+    }
+
+    /** What a literal consists of. A pattern has its source. Anything else has no elements. */
+    private int[] elements(int slot) {
+        Object item = slot < UNASSIGNED ? deferred.get(~slot) : null;
+        return item instanceof ObjectLiteral object
+                ? object.values
+                : item instanceof Literal literal
+                        ? literal.elements
+                        : item instanceof Pattern pattern ? new int[]{pattern.source} : new int[0];
     }
 
     /** Push the result of a new operation. */
@@ -1216,7 +1414,9 @@ final class ValueLoopDecoder {
         System.arraycopy(first.stack, 0, stack, 0, sp);
         bindings = first.bindings.clone();
         cost = first.cost;
+        stores = first.stores;
         for (ValueLoopGraph.Edge edge : merge.edges) {
+            stores = stores.merge(edge.stores);
             cost = Math.max(cost, edge.cost);
             merge.exit |= edge.stack.length != sp;
         }
@@ -1322,6 +1522,21 @@ final class ValueLoopDecoder {
                         : UNASSIGNED;
     }
 
+    /**
+     * What holds a property of the object literal on top of the stack, or -1 when there is no such literal or the
+     * property comes from its prototype.
+     */
+    private int findProperty(String name) {
+        if (sp == 0 || !isObjectLiteral(stack[sp - 1])) {
+            return UNASSIGNED;
+        }
+        ObjectLiteral literal = (ObjectLiteral) deferred.get(~stack[sp - 1]);
+        int index = literal.find(name);
+        return index >= 0
+                ? literal.values[index]
+                : inheritsNothing(name) ? graph.literal(JSUndefined.INSTANCE) : UNASSIGNED;
+    }
+
     /** The end of the finally block that starts at an instruction, past the ones nested in it. */
     private int findReturn(int start) {
         BitSet nested = new BitSet();
@@ -1341,6 +1556,20 @@ final class ValueLoopDecoder {
         return -1;
     }
 
+    /** Whether the top of the stack holds what a literal can contain: registers and other literals. */
+    private boolean hasElements(int count) {
+        if (sp < count) {
+            return false;
+        }
+        for (int i = sp - count; i < sp; i++) {
+            materialize(i);
+            if (stack[i] < 0 && !isVirtual(stack[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Whether the stack holds the record of an array pattern. */
     private boolean hasPattern() {
         for (int slot = 0; slot <= sp - NumericLoop.Iteration.RECORD_SIZE; slot++) {
@@ -1352,8 +1581,8 @@ final class ValueLoopDecoder {
     }
 
     /**
-     * Whether the top of the stack holds registers. A condition or an array literal becomes one where something needs
-     * its value.
+     * Whether the top of the stack holds registers. A condition or a literal becomes one where something needs its
+     * value.
      */
     private boolean hasValues(int count) {
         if (sp < count) {
@@ -1361,7 +1590,7 @@ final class ValueLoopDecoder {
         }
         for (int i = sp - count; i < sp; i++) {
             materialize(i);
-            if (stack[i] < 0 && !createArray(i)) {
+            if (stack[i] < 0 && !create(i)) {
                 return false;
             }
         }
@@ -1375,6 +1604,21 @@ final class ValueLoopDecoder {
         }
         int home = homes.subList(ownLocals, homes.size()).indexOf(variable);
         return home < 0 ? UNASSIGNED : ownLocals + home;
+    }
+
+    /**
+     * Whether a new object inherits no property of a name. The assignment of one adds a property then, and reading it
+     * gives undefined. Each batch checks that the prototype still has the layout that it has now.
+     */
+    private boolean inheritsNothing(String name) {
+        JSContext context = frame.virtualMachine.context;
+        InstanceLayout.Builder builder = new InstanceLayout.Builder(context, context.getObjectPrototype());
+        if (builder.assign(JSPropertyKey.fromString(name)) < 0) {
+            return false;
+        }
+        graph.input(new ValueLoop.Variable(ValueLoop.Source.OBJECT_PROTOTYPE, 0), UNASSIGNED, true,
+                new Prototype(builder.build()), true);
+        return true;
     }
 
     /** The register of a local as the iteration finds it. */
@@ -1405,6 +1649,7 @@ final class ValueLoopDecoder {
 
     /** The register of what a call finds as a method of an object that stays the same. */
     private int inputMethod(InlinedFunction.Method method) {
+        looked.add(code.getAtom(method.atom()));
         int index = methods.indexOf(method);
         if (index < 0) {
             index = methods.size();
@@ -1427,9 +1672,10 @@ final class ValueLoopDecoder {
 
     /** Whether a stack slot holds something that can be there twice, or not at all. */
     private boolean isCopyable(int slot) {
-        return slot >= 0 || deferred.get(~slot) instanceof Condition || deferred.get(~slot) instanceof Literal;
+        return slot >= 0 || deferred.get(~slot) instanceof Condition || isVirtual(slot);
     }
 
+    /** Whether a stack slot holds an array that does not exist yet. */
     private boolean isLiteral(int slot) {
         return slot < 0 && deferred.get(~slot) instanceof Literal;
     }
@@ -1442,6 +1688,10 @@ final class ValueLoopDecoder {
     private boolean isNullish(int register) {
         JSValue literal = graph.get(register).literal;
         return literal == JSUndefined.INSTANCE || literal == JSNull.INSTANCE;
+    }
+
+    private boolean isObjectLiteral(int slot) {
+        return slot < 0 && deferred.get(~slot) instanceof ObjectLiteral;
     }
 
     /** Whether the record of an array pattern starts at a stack slot. */
@@ -1484,6 +1734,11 @@ final class ValueLoopDecoder {
         return slot >= 0 && graph.get(slot).kind == ValueLoopGraph.Kind.STRING;
     }
 
+    /** Whether a stack slot holds an array or an object that does not exist yet. */
+    private boolean isVirtual(int slot) {
+        return isLiteral(slot) || isObjectLiteral(slot);
+    }
+
     /** The register for a value that arrives by several paths, each with a register of its own. */
     private int join(ValueLoopGraph.Merge merge, int home, int[] sources) {
         boolean unboxed = true;
@@ -1515,8 +1770,12 @@ final class ValueLoopDecoder {
             int[] sources = sources(merge, false, i);
             if (sources != null) {
                 int home = i < homes.size() ? i : UNASSIGNED;
-                // A path that has not entered the scope of a binding leaves it with the slot's old value. Different
-                // array literals have no common register.
+                // A path that has not entered the scope of a binding leaves it with the slot's old value. A literal has
+                // no register in common with anything else.
+                if (Arrays.stream(sources).allMatch(this::isVirtual)) {
+                    bindings[i] = joinLiterals(merge, sources);
+                    continue;
+                }
                 boolean unknown = Arrays.stream(sources).anyMatch(source -> source < 0)
                         || home != UNASSIGNED && fresh.get(home) && contains(sources, home);
                 bindings[i] = unknown ? UNASSIGNED : join(merge, home, sources);
@@ -1525,25 +1784,30 @@ final class ValueLoopDecoder {
     }
 
     /**
-     * An array literal in place of one from each path. They need the same length, and no path may know its literal by
-     * another name, which would still mean the same object.
+     * A literal in place of one from each path. They need elements or properties of the same number and names, and no
+     * path may know its literal by another name, which would still mean the same object.
      *
-     * @return whether the slot has a common state now
+     * @return what the paths have in common, or -1 when they have no common state
      */
-    private boolean joinLiterals(ValueLoopGraph.Merge merge, int slot, int[] sources) {
+    private int joinLiterals(ValueLoopGraph.Merge merge, int[] sources) {
         int[][] elements = new int[sources.length][];
+        String[] names = sources[0] < 0 && deferred.get(~sources[0]) instanceof ObjectLiteral first
+                ? first.names
+                : null;
         for (int i = 0; i < sources.length; i++) {
             ValueLoopGraph.Edge edge = merge.edges.get(i);
             int source = sources[i];
-            if (!isLiteral(source) || Arrays.stream(edge.bindings).anyMatch(other -> names(other, source))
-                    || Arrays.stream(edge.stack).filter(other -> names(other, source)).count() != 1) {
-                return false;
+            if (!isVirtual(source) || isObjectLiteral(source) != (names != null)
+                    || IntStream.concat(Arrays.stream(edge.bindings), Arrays.stream(edge.stack))
+                            .filter(other -> names(other, source)).count() != 1) {
+                return UNASSIGNED;
             }
-            Literal literal = (Literal) deferred.get(~source);
-            elements[i] = literal.elements;
-            if (literal.arguments || elements[i].length != elements[0].length
-                    || Arrays.stream(elements[i]).anyMatch(element -> element < 0)) {
-                return false;
+            elements[i] = elements(source);
+            boolean differs = names != null
+                    ? !Arrays.equals(names, ((ObjectLiteral) deferred.get(~source)).names)
+                    : ((Literal) deferred.get(~source)).arguments || elements[i].length != elements[0].length;
+            if (differs || Arrays.stream(elements[i]).anyMatch(element -> element < 0)) {
+                return UNASSIGNED;
             }
         }
         int[] joined = new int[elements[0].length];
@@ -1554,20 +1818,18 @@ final class ValueLoopDecoder {
                     ? registers[0]
                     : join(merge, UNASSIGNED, registers);
         }
-        deferred.add(new Literal(joined, false));
-        stack[slot] = ~(deferred.size() - 1);
-        return true;
+        deferred.add(names != null ? new ObjectLiteral(names, joined) : new Literal(joined, false));
+        return ~(deferred.size() - 1);
     }
 
     /** Several paths out of a loop over an array literal only close its iterator, wherever they left it. */
     private boolean joinPatterns(int slot, int[] sources) {
         for (int source : sources) {
-            if (source >= 0 || !(deferred.get(~source) instanceof Pattern pattern) || pattern.literal == null) {
+            if (source >= 0 || !(deferred.get(~source) instanceof Pattern pattern) || !isLiteral(pattern.source)) {
                 return false;
             }
         }
-        Pattern first = (Pattern) deferred.get(~sources[0]);
-        deferred.add(new Pattern(first.source, first.literal, UNASSIGNED));
+        deferred.add(new Pattern(((Pattern) deferred.get(~sources[0])).source, UNASSIGNED));
         stack[slot] = ~(deferred.size() - 1);
         return true;
     }
@@ -1580,7 +1842,12 @@ final class ValueLoopDecoder {
             }
             if (Arrays.stream(sources).allMatch(source -> source >= 0)) {
                 stack[slot] = join(merge, UNASSIGNED, sources);
-            } else if (!joinLiterals(merge, slot, sources) && !joinPatterns(slot, sources)) {
+                continue;
+            }
+            int literal = joinLiterals(merge, sources);
+            if (literal != UNASSIGNED) {
+                stack[slot] = literal;
+            } else if (!joinPatterns(slot, sources)) {
                 // Paths that hold different handlers or methods have no common state.
                 merge.exit = true;
                 return;
@@ -1614,7 +1881,7 @@ final class ValueLoopDecoder {
         shared.subList(sharedBefore, shared.size()).clear();
         ValueLoopGraph.Operation exit = new ValueLoopGraph.Operation(BranchingValueLoop.JUMP, UNASSIGNED, UNASSIGNED,
                 UNASSIGNED, block, cost);
-        exit.edge = new ValueLoopGraph.Edge(null, ends, false, new int[0], bindings, block, cost);
+        exit.edge = new ValueLoopGraph.Edge(null, ends, false, new int[0], bindings, stores, block, cost);
         graph.add(exit);
         reachable = false;
     }
@@ -1629,16 +1896,26 @@ final class ValueLoopDecoder {
         }
     }
 
-    /** Whether a slot holds an array literal, or something that contains it. */
+    /** Whether a slot holds a literal, or something that contains it. */
     private boolean names(int slot, int literal) {
-        if (slot == literal || slot >= UNASSIGNED) {
+        return names(slot, literal, new HashSet<>());
+    }
+
+    /**
+     * @param visited
+     *            what cannot contain the literal. Two literals can share a part, so there can be many ways to each one.
+     */
+    private boolean names(int slot, int literal, Set<Integer> visited) {
+        if (slot == literal || slot >= UNASSIGNED || !visited.add(slot)) {
             return slot == literal;
         }
-        Object item = deferred.get(~slot);
-        int[] elements = item instanceof Literal list
-                ? list.elements
-                : item instanceof Pattern pattern && pattern.literal != null ? pattern.literal.elements : new int[0];
-        return Arrays.stream(elements).anyMatch(element -> names(element, literal));
+        return Arrays.stream(elements(slot)).anyMatch(element -> names(element, literal, visited));
+    }
+
+    /** End this path. A loop that is not counted has a plan that goes on here. */
+    private boolean needGeneralPlan() {
+        changesObjects = true;
+        return false;
     }
 
     /**
@@ -1692,6 +1969,26 @@ final class ValueLoopDecoder {
         return slot != UNASSIGNED && push(slot);
     }
 
+    /**
+     * Stack: callee receiver argument... -> result. A built-in method stores into its receiver, which is what it
+     * returns, except that an array returns its new length.
+     */
+    private boolean putItem(Lookup method, JSNativeCallback.Write write, int base, int[] arguments) {
+        if (counted) {
+            return needGeneralPlan();
+        }
+        // The next instruction drops the length.
+        if (!write.keyed() && (arguments.length != 1 || pc >= end || code.readOpcode(pc) != OpcodeCodes.DROP)) {
+            return false;
+        }
+        ValueLoopGraph.Operation store = store(GeneralValueLoop.PUT_ITEM, method.receiver, UNASSIGNED, arguments);
+        store.atom = method.atom;
+        store.site = graph.add(write);
+        stores = write.keyed() ? stores.withItem() : stores.withElement(method.receiver, UNASSIGNED, UNASSIGNED);
+        sp = base;
+        return push(write.keyed() ? method.receiver : graph.literal(JSUndefined.INSTANCE));
+    }
+
     /** What holds a capture or a global at this point, or -1. */
     private int read(ValueLoop.Source source, int index) {
         Outer outer = resolve(source, index);
@@ -1717,12 +2014,44 @@ final class ValueLoopDecoder {
         return index < call.argumentCount ? bindings[call.firstArgument + index] : graph.literal(JSUndefined.INSTANCE);
     }
 
+    /** Stack: empty -> value. A key that is not a number can be the name of a property. */
+    private boolean readElement(int receiver, int key) {
+        boolean indexed = graph.get(key).unboxed;
+        if (!indexed && !stores.values().isEmpty()) {
+            // Make sure that the key does not name a property that waits for its value.
+            key = sample(key) instanceof JSNumber ? number(key) : UNASSIGNED;
+            if (key == UNASSIGNED) {
+                return false;
+            }
+            indexed = true;
+        }
+        List<ValueLoopGraph.Stores.Store> elements = stores.elements();
+        if (!elements.isEmpty()) {
+            ValueLoopGraph.Stores.Store last = elements.get(elements.size() - 1);
+            if (last.receiver() == receiver && last.key() == key) {
+                return push(last.value());
+            }
+            if (!separate(receiver)) {
+                return false;
+            }
+        }
+        ValueLoopGraph.Operation read = emit(indexed ? ValueLoop.ELEMENT : ValueLoop.COMPUTED, receiver, key,
+                ValueLoopGraph.Kind.ANY);
+        sampleElement(receiver, key);
+        return indexed || assignedGlobals.isEmpty() || excludeGlobalObject(read, UNASSIGNED);
+    }
+
     /**
      * Stack: empty -> value.
      *
      * @return the register of the value, or -1 when the plan cannot read the field
      */
     private int readField(int receiver, int atom) {
+        ValueLoopGraph.Stores.Store store = stores.values().get(code.getAtom(atom));
+        if (store != null) {
+            // The property of another object can be the same one by inheritance.
+            return store.receiver() == receiver && push(store.value()) ? store.value() : UNASSIGNED;
+        }
         ValueLoopGraph.Operation read = emit(ValueLoop.FIELD, receiver, UNASSIGNED, ValueLoopGraph.Kind.ANY);
         read.atom = atom;
         int register = stack[sp - 1];
@@ -1780,8 +2109,8 @@ final class ValueLoopDecoder {
     }
 
     /**
-     * What a slot holds after a literal has become an array. A literal or a pattern that contains it becomes a new one,
-     * because other paths still know the old one.
+     * What a slot holds after a literal has become an object or another literal. A literal or a pattern that contains
+     * it becomes a new one, because other paths still know the old one.
      *
      * @param replaced
      *            the replacements so far, which keep what is the same object the same
@@ -1796,21 +2125,35 @@ final class ValueLoopDecoder {
         }
         int result = slot;
         Object item = deferred.get(~slot);
-        Literal literal = item instanceof Pattern pattern ? pattern.literal : item instanceof Literal own ? own : null;
-        if (literal != null) {
-            int[] elements = Arrays.stream(literal.elements).map(element -> replace(element, replaced)).toArray();
-            if (!Arrays.equals(elements, literal.elements)) {
-                Literal copy = new Literal(elements, literal.arguments);
-                deferred.add(item instanceof Pattern pattern ? new Pattern(pattern.source, copy, pattern.index) : copy);
-                result = ~(deferred.size() - 1);
-            }
+        int[] own = elements(slot);
+        int[] elements = Arrays.stream(own).map(element -> replace(element, replaced)).toArray();
+        if (!Arrays.equals(elements, own)) {
+            deferred.add(item instanceof ObjectLiteral object
+                    ? new ObjectLiteral(object.names, elements)
+                    : item instanceof Pattern pattern
+                            ? new Pattern(elements[0], pattern.index)
+                            : new Literal(elements, ((Literal) item).arguments));
+            result = ~(deferred.size() - 1);
         }
         replaced.put(slot, result);
         return result;
     }
 
+    /** Let every name of a literal mean what it has become. An element of another literal is one, too. */
+    private void replaceAll(int literal, int result) {
+        HashMap<Integer, Integer> replaced = new HashMap<>();
+        replaced.put(literal, result);
+        for (int i = 0; i < sp; i++) {
+            stack[i] = replace(stack[i], replaced);
+        }
+        for (int i = 0; i < bindings.length; i++) {
+            bindings[i] = replace(bindings[i], replaced);
+        }
+    }
+
     /** The plan only starts while iterating an array runs no script. */
     private void requireArrayIteration() {
+        looked.add("next");
         graph.input(new ValueLoop.Variable(ValueLoop.Source.ARRAY_ITERATION, 0), UNASSIGNED, true, null, true);
     }
 
@@ -1921,10 +2264,23 @@ final class ValueLoopDecoder {
         ValueLoopGraph.Operation jump = new ValueLoopGraph.Operation(BranchingValueLoop.JUMP, UNASSIGNED, UNASSIGNED,
                 UNASSIGNED, block, cost);
         jump.edge = new ValueLoopGraph.Edge(call.result, false, false, Arrays.copyOf(stack, sp),
-                Arrays.copyOf(bindings, call.bindings), block, cost);
+                Arrays.copyOf(bindings, call.bindings), stores, block, cost);
         call.result.edges.add(jump.edge);
         graph.add(jump);
         reachable = false;
+        return true;
+    }
+
+    /** Move the top of a part of the stack below the rest of it. */
+    private boolean rotate(int from, int to) {
+        int top = stack[to];
+        for (int i = from; i <= to; i++) {
+            if (!isMovable(stack[i])) {
+                return false;
+            }
+        }
+        System.arraycopy(stack, from, stack, from + 1, to - from);
+        stack[from] = top;
         return true;
     }
 
@@ -1955,6 +2311,21 @@ final class ValueLoopDecoder {
         JSPropertyCache cache = caches.getFieldReadCache(atom);
         JSValue value = cache.get(context, known);
         return value != null ? value : cache.recordGet(context, known);
+    }
+
+    /**
+     * Make sure that a read of an array does not depend on a store that waits for the end of the iteration. Iterations
+     * in which the array is one that gets an element need the interpreter.
+     */
+    private boolean separate(int array) {
+        int[] others = stores.elements().stream().mapToInt(ValueLoopGraph.Stores.Store::receiver).distinct().toArray();
+        if (contains(others, array)) {
+            return false;
+        }
+        for (int other : others) {
+            graph.add(new ValueLoopGraph.Operation(GeneralValueLoop.DISTINCT, array, other, UNASSIGNED, block, cost));
+        }
+        return true;
     }
 
     private void setSample(int register, JSValue value) {
@@ -1999,19 +2370,12 @@ final class ValueLoopDecoder {
             return false;
         }
         int source = stack[--sp];
-        Literal literal = null;
-        if (source < 0) {
-            if (!(deferred.get(~source) instanceof Literal pending)) {
-                return false;
-            }
-            literal = pending;
-        }
-        if (literal != null && literal.arguments) {
-            // The object has an iterator method of its own.
+        if (source < 0 && (!isLiteral(source) || ((Literal) deferred.get(~source)).arguments)) {
+            // An arguments object has an iterator method of its own.
             return false;
         }
         requireArrayIteration();
-        return defer(new Pattern(source, literal, 0)) && defer(Marker.RECORD) && defer(Marker.RECORD);
+        return defer(new Pattern(source, 0)) && defer(Marker.RECORD) && defer(Marker.RECORD);
     }
 
     /** Compute a condition as a value: a boolean, or the number it converts to. */
@@ -2025,6 +2389,57 @@ final class ValueLoopDecoder {
         return output;
     }
 
+    /** Have the end of the iteration store into an object that exists. */
+    private ValueLoopGraph.Operation store(int op, int receiver, int key, int... arguments) {
+        ValueLoopGraph.Operation store = new ValueLoopGraph.Operation(op, receiver, key, UNASSIGNED, block, cost);
+        store.arguments = arguments;
+        store.caches = caches;
+        return graph.add(store);
+    }
+
+    /** Stack: array index value -> value. */
+    private boolean storeElement() {
+        if (counted) {
+            return needGeneralPlan();
+        }
+        int value = stack[sp - 1];
+        int key = number(stack[sp - 2]);
+        int array = stack[sp - 3];
+        if (key == UNASSIGNED) {
+            return false;
+        }
+        store(GeneralValueLoop.PUT_ELEMENT, array, key, value);
+        stores = stores.withElement(array, stack[sp - 2], value);
+        sp -= 3;
+        return push(value);
+    }
+
+    /** Stack: value object -> value. */
+    private boolean storeValue(int atom) {
+        String name = code.getAtom(atom);
+        if (sp > 1 && isObjectLiteral(stack[sp - 1])) {
+            // The name of an inherited property could belong to a setter.
+            if (((ObjectLiteral) deferred.get(~stack[sp - 1])).find(name) < 0 && !inheritsNothing(name)
+                    || !define(sp - 1, name, sp - 2)) {
+                return false;
+            }
+            sp--;
+            return true;
+        }
+        if (!storesValues || !hasValues(2)) {
+            return false;
+        }
+        if (counted) {
+            return needGeneralPlan();
+        }
+        int object = stack[--sp];
+        int value = stack[sp - 1];
+        store(GeneralValueLoop.PUT_VALUE, object, UNASSIGNED, value).atom = atom;
+        stores = stores.withValue(name, object, value);
+        stored.add(name);
+        return true;
+    }
+
     /** Stack: iterator next close [operands] -> iterator next close [operands] value done, for an array pattern. */
     private boolean takeItem(int depth) {
         int slot = sp - depth - NumericLoop.Iteration.RECORD_SIZE;
@@ -2036,15 +2451,18 @@ final class ValueLoopDecoder {
         if (index == UNASSIGNED) {
             return false;
         }
-        defer(new Pattern(pattern.source, pattern.literal, index + 1));
+        defer(new Pattern(pattern.source, index + 1));
         stack[slot] = stack[--sp];
-        if (pattern.literal != null) {
-            int[] elements = pattern.literal.elements;
+        if (isLiteral(pattern.source)) {
+            int[] elements = elements(pattern.source);
             boolean done = index >= elements.length;
             push(done ? graph.literal(JSUndefined.INSTANCE) : elements[index]);
             return push(graph.literal(JSBoolean.valueOf(done)));
         }
         int key = graph.literal(JSNumber.of(index));
+        if (!separate(pattern.source)) {
+            return false;
+        }
         emitCall(pattern.source, ValueLoopGraph.Kind.ANY, key).intrinsic = ArrayOperation.ITEM;
         sampleElement(pattern.source, key);
         return defer(Marker.DONE);
@@ -2053,6 +2471,7 @@ final class ValueLoopDecoder {
     /** Stack: empty -> value done, above the iterator of the loop. An iteration only starts when there is a value. */
     private boolean takeNext() {
         cost++;
+        looked.add("next");
         emit(GeneralValueLoop.NEXT, UNASSIGNED, UNASSIGNED, ValueLoopGraph.Kind.ANY);
         setSample(stack[sp - 1], next.count() == 0 ? null : next.values()[0]);
         if (values == Values.PAIRS) {
@@ -2129,9 +2548,24 @@ final class ValueLoopDecoder {
     private static ValueLoop decode(StackFrame frame, NumericLoopDecoder.Header loop, Values values,
             JSIterator.Ahead next, int body, int end, ValueLoop.Doubts doubts) {
         ArrayList<Assignment> assignments = new ArrayList<>();
+        boolean general = loop == null;
+        boolean storesValues = true;
         while (true) {
-            ValueLoopDecoder decoder = new ValueLoopDecoder(frame, loop, values, next, body, end, doubts, assignments);
+            ValueLoopDecoder decoder = new ValueLoopDecoder(frame, loop, values, next, body, end, doubts, assignments,
+                    storesValues);
             ValueLoop plan = decoder.decode(doubts);
+            if (decoder.conflicts) {
+                storesValues = false;
+                continue;
+            }
+            if (decoder.changesObjects && !general) {
+                general = true;
+                ValueLoop complete = decodeGeneral(frame, body - NumericLoopDecoder.HEADER_SIZE,
+                        end + OpcodeCodes.SIZE_U8, doubts);
+                if (complete != null) {
+                    return complete;
+                }
+            }
             if (decoder.unassigned == null || assignments.size() == MAX_ASSIGNED_BY_CALLS) {
                 return plan;
             }
@@ -2266,6 +2700,19 @@ final class ValueLoopDecoder {
     }
 
     /**
+     * An object that does not exist yet, with the prototype of a literal and only writable, enumerable and configurable
+     * properties.
+     *
+     * @param names
+     *            the property names in order, none of them an array index
+     */
+    private record ObjectLiteral(String[] names, int[] values) {
+        int find(String name) {
+            return Arrays.asList(names).indexOf(name);
+        }
+    }
+
+    /**
      * A variable from outside of the code that is being decoded.
      *
      * @param origin
@@ -2278,13 +2725,20 @@ final class ValueLoopDecoder {
      * What an array pattern takes apart.
      *
      * @param source
-     *            the register that holds the array
-     * @param literal
-     *            the literal in place of an array, or null
+     *            the register that holds the array, or the array literal. A store between two steps can turn the
+     *            literal into an array.
      * @param index
      *            the element that the next step reads, or -1 when there is no next step
      */
-    private record Pattern(int source, Literal literal, int index) {
+    private record Pattern(int source, int index) {
+    }
+
+    /** The condition that the prototype of a literal has the layout for which the plan was made. */
+    private record Prototype(InstanceLayout layout) implements ValueLoop.Origin {
+        @Override
+        public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
+            return layout.matches(frame.virtualMachine.context.getObjectPrototype()) ? JSUndefined.INSTANCE : null;
+        }
     }
 
     /** The target of an assignment to a global. */

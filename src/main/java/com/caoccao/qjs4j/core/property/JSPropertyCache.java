@@ -230,6 +230,27 @@ public final class JSPropertyCache {
     }
 
     /**
+     * Where an object has the property, if {@link #put} would only replace its value. Such an assignment changes no
+     * layout, so it does not decide about another one.
+     *
+     * @param object
+     *            the receiver
+     * @return -1 when the assignment would add the property, or when the general assignment must run
+     */
+    public int findReplaced(JSObject object) {
+        if (operation != Operation.PUT || megamorphic || object.getClass() != JSObject.class) {
+            return -1;
+        }
+        JSShape shape = PROPERTY_LAYOUT.shape(object);
+        for (Entry entry : entries) {
+            if (entry != null && entry.shape == shape && shape.getVersion() == entry.version) {
+                return entry.newShape == null ? entry.offset : -1;
+            }
+        }
+        return -1;
+    }
+
+    /**
      * Read the property, when the cache knows where it is.
      *
      * @param context
@@ -479,6 +500,13 @@ public final class JSPropertyCache {
         }
         countMiss();
         return false;
+    }
+
+    /**
+     * Assign a property that the object has, once {@link #findReplaced} has found it. No layout may have changed since.
+     */
+    public void replace(JSObject object, int slot, JSValue value) {
+        PROPERTY_LAYOUT.write(object, slot, value);
     }
 
     /**

@@ -27,7 +27,7 @@ import java.util.ArrayList;
  * iteration. A call may run script, mutate any binding, replace the stack or throw. Keep operands on the real stack and
  * publish the exact call position, so a failed guard resumes at the first unexecuted instruction.
  * <p>
- * A body without effects runs on registers first. Its {@link ValueLoop} is reached from here rather than from the
+ * A body that a register plan covers runs on registers first. Its {@link ValueLoop} is reached from here, not from the
  * interpreter. C2 inlines the interpreter's own loop helpers into the dispatch loop, where a larger helper uses up the
  * budget that the opcodes after it need.
  */
@@ -39,7 +39,7 @@ final class CallLoop {
     private final NumericLoopDecoder.Header loop;
     private final int space;
     private final int stepPc;
-    /** The register plan of a body without effects, or null. */
+    /** The register plan of the body, or null. */
     ValueLoop values;
 
     private CallLoop(NumericLoopDecoder.Header loop, Step[] body, int space, int stepPc, ValueLoop.Doubts doubts) {

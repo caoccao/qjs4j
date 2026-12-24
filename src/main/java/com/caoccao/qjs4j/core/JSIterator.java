@@ -97,6 +97,11 @@ public final class JSIterator extends JSObject {
         return iteratorFunction instanceof Lookahead ahead && ahead.canPeek();
     }
 
+    /** The collection whose values {@link #peek} reads, or null for a string. */
+    public JSObject getSource() {
+        return ((Lookahead) iteratorFunction).source();
+    }
+
     /**
      * The kind this iterator was created with: its {@code Symbol.toStringTag}, or null for a generic iterator.
      *
@@ -342,6 +347,11 @@ public final class JSIterator extends JSObject {
         public void skip(int count) {
             index += count;
         }
+
+        @Override
+        public JSObject source() {
+            return array;
+        }
     }
 
     /**
@@ -465,6 +475,11 @@ public final class JSIterator extends JSObject {
         public void skip(int count) {
             index += count;
         }
+
+        @Override
+        public JSObject source() {
+            return source;
+        }
     }
 
     /**
@@ -520,6 +535,9 @@ public final class JSIterator extends JSObject {
         Ahead peek(int limit);
 
         void skip(int count);
+
+        /** The object whose changes would make the values that have been read ahead wrong, or null. */
+        JSObject source();
     }
 
     private static final class MapValues extends CollectionValues implements Lookahead {
@@ -570,6 +588,11 @@ public final class JSIterator extends JSObject {
         public void skip(int count) {
             cursor.skip(count);
         }
+
+        @Override
+        public JSObject source() {
+            return map;
+        }
     }
 
     private static final class SetValues extends CollectionValues implements Lookahead {
@@ -613,6 +636,11 @@ public final class JSIterator extends JSObject {
         public void skip(int count) {
             cursor.skip(count);
         }
+
+        @Override
+        public JSObject source() {
+            return set;
+        }
     }
 
     /** The code points of a string. */
@@ -654,6 +682,11 @@ public final class JSIterator extends JSObject {
             for (int i = 0; i < count; i++) {
                 index += lengthAt(text, index);
             }
+        }
+
+        @Override
+        public JSObject source() {
+            return null;
         }
 
         private static JSString characterAt(String text, int position) {

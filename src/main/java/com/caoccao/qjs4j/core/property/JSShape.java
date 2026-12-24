@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.JSPropertyKey;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,15 +40,20 @@ import java.util.Objects;
  * its parent, so the path from the root to a shape in use stays in the tree and building the same layout again reaches
  * the same shape.
  * <p>
- * An object leaves the shared tree for a shape of its own, which it then changes in place, when it deletes a property,
- * changes a property's attributes, or grows past {@link #MAX_SHARED_PROPERTY_COUNT} properties, and when a shape has
- * already recorded {@link #MAX_TRANSITIONS} transitions: an object used as a dictionary does not grow the tree without
- * bound. Each change to such an owned shape advances its {@linkplain #getVersion() version}, so a cache keyed on the
- * shape object and its version notices it. An owned shape marks a deleted property by clearing its key, and is
- * compacted when enough have been deleted, as QuickJS does.
+ * An object that deletes a property gets the shape it would have if the property had never been added, so it is no
+ * different from an object built without it. For the last property that is the shape's parent. For another one the
+ * later properties are added again to the shape before it, and the shape records the result for the next object.
  * <p>
- * A shape with more than {@link #OFFSET_MAP_THRESHOLD} properties keeps a {@code HashMap} from key to offset, built on
- * its first lookup, instead of scanning its key array linearly.
+ * An object leaves the shared tree for a shape of its own, which it then changes in place, when it changes a property's
+ * attributes, grows past {@link #MAX_SHARED_PROPERTY_COUNT} properties or keeps deleting other properties
+ * ({@link #MAX_READDED_PROPERTY_COUNT}), and when a shape has already recorded {@link #MAX_TRANSITIONS} transitions: an
+ * object used as a dictionary does not grow the tree without bound. Each change to such an owned shape advances its
+ * {@linkplain #getVersion() version}, so a cache keyed on the shape object and its version notices it. An owned shape
+ * marks a deleted property by clearing its key, and is compacted when enough have been deleted, as QuickJS does.
+ * <p>
+ * A shape with more than {@link #OFFSET_TABLE_THRESHOLD} properties that is looked up often finds a key by its hash
+ * instead of scanning its key array. The table holds nothing but offsets, as in QuickJS, so it costs neither an object
+ * for each property nor work for a deleted one.
  * <p>
  * Shapes are confined to the thread of the realm whose root they descend from, like every other object of that realm:
  * the transition table and the single-entry lookup memo are unsynchronised.
@@ -63,25 +69,33 @@ public final class JSShape {
     private static final JSPropertyKey[] EMPTY_KEYS = new JSPropertyKey[0];
     /** The property is enumerable. */
     public static final int ENUMERABLE = 1 << 1;
+    /** 2^32 divided by the golden ratio, which keeps the multiples of nearby numbers apart. */
+    private static final int HASH_MULTIPLIER = 0x9E3779B9;
     private static final int INITIAL_CAPACITY = 4;
     /**
-     * Lookups by key a shape with more than {@link #OFFSET_MAP_THRESHOLD} properties answers by scanning its keys
-     * before it builds {@link #offsetByKey}. A shape on a transition chain is looked up about once, while its object is
-     * built, and the map would be its largest part: a chain of N shapes indexed at every step holds about N squared
-     * over two map entries, which is most of a realm's footprint, for its built-in objects are built one property at a
-     * time. A shape that keeps being looked up gets its map after a few scans.
+     * Lookups by key a shape with more than {@link #OFFSET_TABLE_THRESHOLD} properties answers by scanning its keys
+     * before it builds {@link #offsetTable}. A shape on a transition chain is looked up about once, while its object is
+     * built, and a table for every step of the chain would be a large part of a realm's footprint, for its built-in
+     * objects are built one property at a time. A shape that keeps being looked up gets its table after a few scans.
      */
-    private static final int LOOKUPS_BEFORE_OFFSET_MAP = 8;
+    private static final int LOOKUPS_BEFORE_OFFSET_TABLE = 8;
+    /**
+     * The most that the deletions on the way to a shape of the tree may {@linkplain #readdedPropertyCount cost}. An
+     * object that would need more gets a shape of its own. The first deletions of a small object cost little and its
+     * next ones usually lead back to a shape in use. An object used as a dictionary reaches the limit soon, with no
+     * more work than it took to build a large object.
+     */
+    static final int MAX_READDED_PROPERTY_COUNT = 64;
     /** The most properties a shared shape has; an object that adds more gets a shape of its own. */
     static final int MAX_SHARED_PROPERTY_COUNT = 64;
     /** The most transitions a shared shape records; an object taking another one gets a shape of its own. */
     static final int MAX_TRANSITIONS = 64;
     /**
-     * Property count above which a shape that is looked up often keeps a {@code HashMap} from key to offset instead of
-     * scanning its key array. Below it, a linear scan over a handful of keys beats hashing, and the map's own footprint
-     * would dominate: most objects in a real program never reach this many properties.
+     * Property count above which a shape that is looked up often finds keys by their hash instead of scanning its key
+     * array. Below it, a linear scan over a handful of keys beats hashing. Most objects in a real program never reach
+     * this many properties.
      */
-    private static final int OFFSET_MAP_THRESHOLD = 6;
+    private static final int OFFSET_TABLE_THRESHOLD = 6;
     /** The data property is writable. */
     public static final int WRITABLE = 1;
     /**
@@ -94,8 +108,14 @@ public final class JSShape {
     // Single-entry lookup memo. Deliberately unsynchronised: a shape is confined to its realm's thread.
     private Object lastLookupRawKey;
     private int lastLookupVersion;
-    /** The offset of each key's property, by the key's raw value, once the shape is looked up often enough. */
-    private Map<Object, Integer> offsetByKey;
+    /**
+     * The properties by the hash of their keys. The low bits of the hash name a place. If that is taken, the entry is
+     * some {@linkplain #step(int) steps} further on. The low bits of an entry are one more than the offset of the
+     * property. The others are those of the hash, so few lookups compare a wrong key. Zero is a free place, and at
+     * least half of them are free. The entry of a deleted property stays and leads to no key. Null until the shape is
+     * looked up often enough.
+     */
+    private int[] offsetTable;
     /**
      * The shape this one was added to, kept so that its transition to this shape lives as long as this shape: null for
      * a root and for an owned shape.
@@ -104,6 +124,10 @@ public final class JSShape {
     private int propertyCount;
     private int[] propertyFlags;
     private JSPropertyKey[] propertyKeys;
+    /** What the deletions on the way to this shape have cost: one for each, and one for each property added again. */
+    private final int readdedPropertyCount;
+    /** The shapes that deleting each property but the last leads to, by its offset, or null before the first one. */
+    private WeakReference<JSShape>[] removals;
     private final boolean shared;
     /** The first transition recorded: the only one most shapes ever have. */
     private int transitionFlags;
@@ -111,18 +135,19 @@ public final class JSShape {
     /** The transitions recorded beyond the first, or null. */
     private Map<Transition, WeakReference<JSShape>> transitions;
     private WeakReference<JSShape> transitionShape;
-    /** Lookups answered by a scan, while {@link #offsetByKey} has not been built. */
+    /** Lookups answered by a scan, while {@link #offsetTable} has not been built. */
     private int unmappedLookups;
     private int version;
 
     private JSShape(JSShape parent, JSPropertyKey[] propertyKeys, int[] propertyFlags, int propertyCount,
-            int deletedPropCount, int arrayIndexKeyCount, boolean shared) {
+            int deletedPropCount, int arrayIndexKeyCount, int readdedPropertyCount, boolean shared) {
         this.parent = parent;
         this.propertyKeys = propertyKeys;
         this.propertyFlags = propertyFlags;
         this.propertyCount = propertyCount;
         this.deletedPropCount = deletedPropCount;
         this.arrayIndexKeyCount = arrayIndexKeyCount;
+        this.readdedPropertyCount = readdedPropertyCount;
         this.shared = shared;
         this.lastLookupVersion = -1;
     }
@@ -144,14 +169,39 @@ public final class JSShape {
             appendInPlace(key, flags);
             return this;
         }
-        Object rawKey = key.getValue();
-        if (transitionShape != null && transitionFlags == flags
-                && (transitionKey == rawKey || transitionKey.equals(rawKey))) {
-            JSShape child = transitionShape.get();
-            if (child != null) {
-                return child;
+        return addSharedProperty(key, flags, readdedPropertyCount);
+    }
+
+    private JSShape addSharedProperty(JSPropertyKey key, int flags, int readded) {
+        JSShape child = findTransition(key, flags);
+        return child != null ? child : branch(key, flags, readded);
+    }
+
+    private void appendInPlace(JSPropertyKey key, int flags) {
+        ensureCapacity(propertyCount + 1);
+        appendSlot(key, flags);
+        if (offsetTable != null) {
+            if (2 * propertyCount > offsetTable.length) {
+                buildOffsetTable();
+            } else {
+                enterOffset(propertyCount - 1);
             }
         }
+        onMutated();
+    }
+
+    private void appendSlot(JSPropertyKey key, int flags) {
+        propertyKeys[propertyCount] = key;
+        propertyFlags[propertyCount] = flags;
+        if (key.toArrayIndex() >= 0) {
+            arrayIndexKeyCount++;
+        }
+        propertyCount++;
+    }
+
+    /** Take another transition than the first one, or make a new one for the key. */
+    private JSShape branch(JSPropertyKey key, int flags, int readded) {
+        Object rawKey = key.getValue();
         Transition transition = null;
         if (transitions != null) {
             transition = new Transition(rawKey, flags);
@@ -166,7 +216,7 @@ public final class JSShape {
             owned.appendInPlace(key, flags);
             return owned;
         }
-        JSShape child = new JSShape(this, EMPTY_KEYS, EMPTY_FLAGS, 0, 0, arrayIndexKeyCount, true);
+        JSShape child = new JSShape(this, EMPTY_KEYS, EMPTY_FLAGS, 0, 0, arrayIndexKeyCount, readded, true);
         child.propertyKeys = new JSPropertyKey[propertyCount + 1];
         child.propertyFlags = new int[propertyCount + 1];
         System.arraycopy(propertyKeys, 0, child.propertyKeys, 0, propertyCount);
@@ -180,30 +230,12 @@ public final class JSShape {
         return child;
     }
 
-    private void appendInPlace(JSPropertyKey key, int flags) {
-        ensureCapacity(propertyCount + 1);
-        appendSlot(key, flags);
-        if (offsetByKey != null) {
-            offsetByKey.put(key.getValue(), propertyCount - 1);
-        }
-        onMutated();
-    }
-
-    private void appendSlot(JSPropertyKey key, int flags) {
-        propertyKeys[propertyCount] = key;
-        propertyFlags[propertyCount] = flags;
-        if (key.toArrayIndex() >= 0) {
-            arrayIndexKeyCount++;
-        }
-        propertyCount++;
-    }
-
-    private void buildOffsetMap() {
-        // Sized so the default load factor of 0.75 never makes the map rehash while it is being filled.
-        offsetByKey = new HashMap<>(propertyCount * 4 / 3 + 1);
+    private void buildOffsetTable() {
+        // Twice the space that the properties need, so an object that grows does not build a table for each of them.
+        offsetTable = new int[Integer.highestOneBit(propertyCount) << (shared ? 2 : 3)];
         for (int i = 0; i < propertyCount; i++) {
             if (propertyKeys[i] != null) {
-                offsetByKey.put(propertyKeys[i].getValue(), i);
+                enterOffset(i);
             }
         }
     }
@@ -235,22 +267,35 @@ public final class JSShape {
         if (deletedPropCount == 0) {
             return;
         }
-        int keptPropertyCount = propertyCount - deletedPropCount;
-        JSPropertyKey[] compactedKeys = new JSPropertyKey[keptPropertyCount];
-        int[] compactedFlags = new int[keptPropertyCount];
         int newOffset = 0;
         for (int i = 0; i < propertyCount; i++) {
             if (propertyKeys[i] != null) {
-                compactedKeys[newOffset] = propertyKeys[i];
-                compactedFlags[newOffset] = propertyFlags[i];
+                propertyKeys[newOffset] = propertyKeys[i];
+                propertyFlags[newOffset] = propertyFlags[i];
                 newOffset++;
             }
         }
-        propertyKeys = compactedKeys;
-        propertyFlags = compactedFlags;
-        propertyCount = keptPropertyCount;
+        // An object that goes on adding and deleting properties needs the space again.
+        if (isOversized(propertyKeys.length, newOffset)) {
+            propertyKeys = Arrays.copyOf(propertyKeys, 2 * newOffset);
+            propertyFlags = Arrays.copyOf(propertyFlags, 2 * newOffset);
+        } else {
+            Arrays.fill(propertyKeys, newOffset, propertyCount, null);
+        }
+        propertyCount = newOffset;
         deletedPropCount = 0;
-        offsetByKey = null;
+        if (offsetTable != null) {
+            if (propertyCount <= OFFSET_TABLE_THRESHOLD) {
+                offsetTable = null;
+            } else if (isOversized(offsetTable.length, 4 * propertyCount)) {
+                buildOffsetTable();
+            } else {
+                Arrays.fill(offsetTable, 0);
+                for (int i = 0; i < propertyCount; i++) {
+                    enterOffset(i);
+                }
+            }
+        }
         onMutated();
     }
 
@@ -269,6 +314,60 @@ public final class JSShape {
         System.arraycopy(propertyFlags, 0, newFlags, 0, propertyCount);
         propertyKeys = newKeys;
         propertyFlags = newFlags;
+    }
+
+    /** Add the property at an offset to the table, which has room for it. */
+    private void enterOffset(int offset) {
+        int[] table = offsetTable;
+        int mask = table.length - 1;
+        int hash = hash(propertyKeys[offset].getValue());
+        int place = hash & mask;
+        while (table[place] != 0) {
+            place = place + step(hash) & mask;
+        }
+        table[place] = hash & ~mask | offset + 1;
+    }
+
+    private int findByHash(Object rawKey) {
+        int[] table = offsetTable;
+        int mask = table.length - 1;
+        int hash = hash(rawKey);
+        int place = hash & mask;
+        for (int entry = table[place]; entry != 0; entry = table[place]) {
+            if (((entry ^ hash) & ~mask) == 0) {
+                int offset = (entry & mask) - 1;
+                JSPropertyKey key = propertyKeys[offset];
+                if (key != null && (key.getValue() == rawKey || key.getValue().equals(rawKey))) {
+                    return offset;
+                }
+            }
+            place = place + step(hash) & mask;
+        }
+        return -1;
+    }
+
+    /** Find a key by its hash, once enough lookups have paid for the table. */
+    private int findInLargeShape(Object rawKey) {
+        if (offsetTable == null) {
+            if (++unmappedLookups <= LOOKUPS_BEFORE_OFFSET_TABLE) {
+                return scan(rawKey);
+            }
+            buildOffsetTable();
+        }
+        return findByHash(rawKey);
+    }
+
+    /**
+     * The shape that adding a property leads to, if this is the step that the shape has at hand. Most shapes only ever
+     * have one. No object with this shape has the property then, so there is no need to look for it.
+     *
+     * @return null when that does not tell whether an object with this shape has the property
+     */
+    public JSShape findTransition(JSPropertyKey key, int flags) {
+        WeakReference<JSShape> reference = transitionShape;
+        Object rawKey = key.getValue();
+        return reference != null && transitionFlags == flags
+                && (transitionKey == rawKey || transitionKey.equals(rawKey)) ? reference.get() : null;
     }
 
     /**
@@ -321,8 +420,8 @@ public final class JSShape {
 
     /**
      * Get the offset of a property in the property array. Returns -1 if property not found or deleted. A shape with
-     * more than {@link #OFFSET_MAP_THRESHOLD} properties answers from its offset map once it has been looked up often
-     * enough to build one.
+     * more than {@link #OFFSET_TABLE_THRESHOLD} properties answers from its offset table once it has been looked up
+     * often enough to build one.
      */
     public int getPropertyOffset(JSPropertyKey key) {
         if (key == null) {
@@ -342,28 +441,7 @@ public final class JSShape {
         if (lastLookupVersion == version && lastLookupRawKey == rawKey) {
             return lastLookupOffset;
         }
-        int offset;
-        if (offsetByKey == null && propertyCount > OFFSET_MAP_THRESHOLD
-                && ++unmappedLookups > LOOKUPS_BEFORE_OFFSET_MAP) {
-            buildOffsetMap();
-        }
-        if (offsetByKey != null) {
-            Integer cachedOffset = offsetByKey.get(rawKey);
-            offset = cachedOffset != null ? cachedOffset : -1;
-        } else {
-            offset = -1;
-            for (int i = 0; i < propertyCount; i++) {
-                JSPropertyKey propertyKey = propertyKeys[i];
-                if (propertyKey == null) {
-                    continue;
-                }
-                Object propertyValue = propertyKey.getValue();
-                if (propertyValue == rawKey || propertyValue.equals(rawKey)) {
-                    offset = i;
-                    break;
-                }
-            }
-        }
+        int offset = propertyCount > OFFSET_TABLE_THRESHOLD ? findInLargeShape(rawKey) : scan(rawKey);
         lastLookupVersion = version;
         lastLookupRawKey = rawKey;
         lastLookupOffset = offset;
@@ -409,6 +487,37 @@ public final class JSShape {
         lastLookupRawKey = null;
     }
 
+    /**
+     * Find the shape without the property at an offset by adding the later properties to the shape before it.
+     *
+     * @param offset
+     *            the offset of a property that is not the last one
+     * @return the shape, or null when the tree may not grow for it
+     */
+    private JSShape readdLaterProperties(int offset) {
+        int readded = readdedPropertyCount + propertyCount - offset;
+        if (readded > MAX_READDED_PROPERTY_COUNT) {
+            return null;
+        }
+        JSShape shape = parent;
+        for (int i = propertyCount - 1; i > offset; i--) {
+            shape = shape.parent;
+        }
+        for (int i = offset + 1; i < propertyCount; i++) {
+            shape = shape.addSharedProperty(propertyKeys[i], propertyFlags[i], readded);
+            if (!shape.shared) {
+                return null;
+            }
+        }
+        if (removals == null) {
+            @SuppressWarnings("unchecked")
+            WeakReference<JSShape>[] references = (WeakReference<JSShape>[]) new WeakReference<?>[propertyCount - 1];
+            removals = references;
+        }
+        removals[offset] = new WeakReference<>(shape);
+        return shape;
+    }
+
     private boolean recordTransition(Object rawKey, int flags, Transition transition, JSShape child) {
         if (transitionShape == null || transitionShape.get() == null) {
             transitionKey = rawKey;
@@ -431,8 +540,8 @@ public final class JSShape {
     }
 
     /**
-     * Remove the property at an offset, following QuickJS delete_property(): the key is cleared and the offset stays
-     * taken until the shape is {@linkplain #compact() compacted}.
+     * Remove the property at an offset in a shape of the object's own, following QuickJS delete_property(): the key is
+     * cleared and the offset stays taken until the shape is {@linkplain #compact() compacted}.
      *
      * @param offset
      *            the offset of a live property
@@ -444,14 +553,39 @@ public final class JSShape {
         if (key.toArrayIndex() >= 0) {
             owned.arrayIndexKeyCount--;
         }
-        if (owned.offsetByKey != null) {
-            owned.offsetByKey.remove(key.getValue());
-        }
         owned.propertyKeys[offset] = null;
         owned.propertyFlags[offset] = 0;
         owned.deletedPropCount++;
         owned.onMutated();
         return owned;
+    }
+
+    private int scan(Object rawKey) {
+        if (rawKey instanceof String name) {
+            return scanForName(name);
+        }
+        JSPropertyKey[] keys = propertyKeys;
+        for (int i = 0; i < propertyCount; i++) {
+            JSPropertyKey key = keys[i];
+            if (key != null && (key.getValue() == rawKey || key.getValue().equals(rawKey))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Strings keep their hash codes, which tell most names apart without a look at the characters. */
+    private int scanForName(String name) {
+        JSPropertyKey[] keys = propertyKeys;
+        int hash = name.hashCode();
+        for (int i = 0; i < propertyCount; i++) {
+            JSPropertyKey key = keys[i];
+            if (key != null && key.getValue() instanceof String other
+                    && (other == name || other.hashCode() == hash && other.equals(name))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /**
@@ -473,7 +607,7 @@ public final class JSShape {
         int[] flags = new int[capacity];
         System.arraycopy(propertyKeys, 0, keys, 0, propertyCount);
         System.arraycopy(propertyFlags, 0, flags, 0, propertyCount);
-        return new JSShape(null, keys, flags, propertyCount, deletedPropCount, arrayIndexKeyCount, false);
+        return new JSShape(null, keys, flags, propertyCount, deletedPropCount, arrayIndexKeyCount, 0, false);
     }
 
     @Override
@@ -498,12 +632,34 @@ public final class JSShape {
     }
 
     /**
+     * The shared shape an object has after deleting a property: the one of an object built without it. The offsets of
+     * the later properties are one lower there, and the object moves its values to match.
+     *
+     * @param offset
+     *            the offset of the property
+     * @return the shape, or null when the object needs a shape of its own to {@linkplain #removeProperty(int) remove}
+     *         the property from
+     */
+    public JSShape withoutProperty(int offset) {
+        if (!shared) {
+            return null;
+        }
+        if (offset == propertyCount - 1) {
+            return parent;
+        }
+        WeakReference<JSShape>[] recorded = removals;
+        WeakReference<JSShape> reference = recorded != null ? recorded[offset] : null;
+        JSShape shape = reference != null ? reference.get() : null;
+        return shape != null ? shape : readdLaterProperties(offset);
+    }
+
+    /**
      * Create the empty shape a realm's objects start from.
      *
      * @return a shared shape with no properties
      */
     public static JSShape createRoot() {
-        return new JSShape(null, EMPTY_KEYS, EMPTY_FLAGS, 0, 0, 0, true);
+        return new JSShape(null, EMPTY_KEYS, EMPTY_FLAGS, 0, 0, 0, 0, true);
     }
 
     /**
@@ -528,6 +684,27 @@ public final class JSShape {
             flags |= CONFIGURABLE;
         }
         return flags;
+    }
+
+    /** The hash code of a key, whose high bits count in a small table, too. */
+    private static int hash(Object rawKey) {
+        // Most keys are strings, and C2 can then see which method it is.
+        int hash = rawKey instanceof String name ? name.hashCode() : rawKey.hashCode();
+        return hash ^ hash >>> 16;
+    }
+
+    /** Whether an array is so much larger than what it holds that a smaller one is worth the copy. */
+    public static boolean isOversized(int capacity, int count) {
+        return capacity > 16 && capacity / 4 > count;
+    }
+
+    /**
+     * How far to go on from a place that is taken. Names such as key1 and key2 have hash codes in sequence. They get
+     * places in a row without a collision, and the steps of other keys lead out of there at once. Any odd number
+     * reaches every place.
+     */
+    private static int step(int hash) {
+        return hash * HASH_MULTIPLIER >>> 16 | 1;
     }
 
     private record Transition(Object rawKey, int flags) {

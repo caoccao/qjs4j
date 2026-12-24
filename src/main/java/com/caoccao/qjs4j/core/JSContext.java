@@ -367,6 +367,13 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * Create a new JSArray of numbers, taking ownership of a freshly allocated array of them.
+     */
+    public JSArray createJSArray(double[] ownedNumbers) {
+        return valueFactory.initializeArray(new JSArray(this, ownedNumbers));
+    }
+
+    /**
      * Create a new JSArray from consecutive values of a larger array, such as the operand stack or a call's arguments,
      * with the proper prototype chain.
      *
