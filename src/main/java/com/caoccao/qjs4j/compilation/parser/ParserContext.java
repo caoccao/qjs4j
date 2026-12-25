@@ -402,63 +402,41 @@ final class ParserContext {
     }
 
     /**
-     * Parse directives at the beginning of a program or function. Returns true if "use strict" directive was found.
-     * Directive strings are also valid expression statements per the ES spec, so they are added to the provided body
-     * list if non-null.
-     */
-    boolean parseDirectives() {
-        return parseDirectives(null);
-    }
-
-    /**
-     * Parse directives at the beginning of a program or function. Returns true if "use strict" directive was found.
-     * Directive strings are also valid expression statements per the ES spec, so they are added to the provided body
-     * list if non-null.
+     * Read the directives at the start of a program or function body, and switch to strict mode at a
+     * {@code "use strict"} directive.
+     * <p>
+     * A directive is a statement that consists of a string literal. As in V8, the whole statement is read to find that
+     * out: after a line break, {@code !} and <code>{</code> start the next statement, while {@code +} and {@code (}
+     * continue this one.
+     *
+     * @param body
+     *            the list for the statements that are read, the last of which can be one that only starts with a string
+     * @return whether there is a {@code "use strict"} directive
      */
     boolean parseDirectives(List<Statement> body) {
         boolean hasUseStrict = false;
-        List<Token> prologueTokens = new ArrayList<>();
-
+        Token invalidInStrictMode = null;
         while (tokens.match(TokenType.STRING)) {
-            Token directiveToken = tokens.current();
-            String stringValue = tokens.current().value();
-            int stringLine = tokens.current().line();
-            SourceLocation directiveLocation = tokens.getLocation();
-
-            Token next = tokens.next();
-            TokenType nextType = next.type();
-            boolean hasSemi = nextType == TokenType.SEMICOLON || nextType == TokenType.RBRACE
-                    || nextType == TokenType.EOF || next.line() > stringLine && TokenCursor.isASIToken(nextType);
-            if (!hasSemi) {
+            Token string = tokens.current();
+            if (string.strictModeError() != null) {
+                invalidInStrictMode = string;
+            }
+            Statement statement = statements.parseStatementListItem();
+            body.add(statement);
+            if (!(statement instanceof ExpressionStatement expression)
+                    || !(expression.getExpression() instanceof Literal)) {
                 break;
             }
-
-            prologueTokens.add(directiveToken);
-            tokens.advance();
-            tokens.consumeIf(TokenType.SEMICOLON);
-
-            // Directive strings are also expression statements per ES spec.
-            // This is important for eval() which returns the completion value.
-            if (body != null) {
-                Expression literal = new Literal(stringValue, directiveLocation);
-                body.add(new ExpressionStatement(literal, directiveLocation));
-            }
-
-            if (tokens.isRawUseStrictDirective(directiveToken)) {
+            if (tokens.isRawUseStrictDirective(string)) {
                 hasUseStrict = true;
+                setStrictMode(true);
             }
         }
-
-        // Retroactively check: if "use strict" was found, any preceding directive
-        // string with legacy octal/non-octal escapes is a SyntaxError.
-        if (hasUseStrict) {
-            for (Token token : prologueTokens) {
-                if (token.hasOctalEscape()) {
-                    throw new JSSyntaxErrorException("Octal escape sequences are not allowed in strict mode");
-                }
-            }
+        // The lexer accepts a string that it reads before it knows that the code is strict.
+        if (strictMode && invalidInStrictMode != null) {
+            throw new JSSyntaxErrorException(invalidInStrictMode.strictModeError(), new SourceLocation(
+                    invalidInStrictMode.line(), invalidInStrictMode.column(), invalidInStrictMode.offset()));
         }
-
         return hasUseStrict;
     }
 

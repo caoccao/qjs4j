@@ -59,6 +59,8 @@
 - A comma without an argument, as in `f(,)`, is a syntax error. The `in` operator is allowed inside brackets in the head of a `for` loop, as in `for (let x = f('a' in object); ;)`. Before, this was a syntax error.
 - Declarations need all their names and initializers: `var , b;`, `var a, , b;`, `let {};` and `for (let [a]; ;)` are syntax errors. A line break can follow `let`, so `let` and `x = 5` on two lines declare `x`. Before, this threw a `ReferenceError` in non-strict code.
 - In the head of a `for` loop, declaring a name twice with `let`, `const` or `using`, as in `for (let a, a; ;)`, is a syntax error. So are `await using` outside async code, and a line break in place of the first semicolon. `for (using of list)` assigns to a variable that is named `using`. Before, this was a syntax error.
+- `'use strict'` without a semicolon takes effect if the next line starts a new statement, whatever that statement begins with, for example `!function () { … }()`, `{` or `async`. Before, such code ran in non-strict mode. Octal escapes such as `'\01'` are now a syntax error in every string of strict code, also in the first one of a module or of `eval` code in a strict function.
+- Line breaks inside a string or a template literal no longer end the statement. A new statement or class field that follows such a literal on its last line, without a semicolon in between, is a syntax error.
 - `super()` in an arrow function, in direct `eval` or in a default parameter value now adds the fields and private methods of the class to the instance.
 - Field initializers no longer see the parameters and variables of the constructor. In `const a = 1; class C { x = a; constructor(a) {} }`, `x` is always `1`.
 - `yield` can be followed directly by a template literal.

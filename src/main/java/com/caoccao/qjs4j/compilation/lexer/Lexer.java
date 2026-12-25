@@ -30,6 +30,8 @@ import com.caoccao.qjs4j.unicode.UnicodeData;
  * multi-line) - Template literals (basic support)
  */
 public final class Lexer {
+    private static final String EIGHT_OR_NINE_ESCAPE_ERROR = "\\8 and \\9 are not allowed in strict mode.";
+    private static final String OCTAL_ESCAPE_ERROR = "Octal escape sequences are not allowed in strict mode.";
     int column;
     /**
      * Whether the {@code default} keyword just produced was a property name — {@code x.default} — rather than the
@@ -224,6 +226,18 @@ public final class Lexer {
     }
 
     /**
+     * Reject an escape that strict mode code cannot have.
+     *
+     * @return the message, for a directive after the string can make the code strict
+     */
+    private String rejectInStrictMode(String message) {
+        if (strictMode) {
+            throw new JSSyntaxErrorException(message);
+        }
+        return message;
+    }
+
+    /**
      * Re-scan a DIV or DIV_ASSIGN token as a regex literal. Called by the parser when it encounters '/' or '/=' in
      * expression position (e.g. after a block statement's closing brace) where the lexer incorrectly tokenized it as
      * division. Mirrors QuickJS's js_parse_regexp() re-scan.
@@ -368,7 +382,7 @@ public final class Lexer {
         // Escaped reserved words stay identifiers until the parser checks their context.
         TokenType type = hasEscape ? TokenType.IDENTIFIER : TokenType.keywordOrIdentifier(value);
         return new Token(type, value, startLine, startColumn, startPos + sourceOffset, position + sourceOffset,
-                hasEscape, false);
+                startLine, hasEscape, null);
     }
 
     private Token scanNumber(int startPos, int startLine, int startColumn) {
@@ -548,7 +562,7 @@ public final class Lexer {
 
     private Token scanString(char quote, int startPos, int startLine, int startColumn) {
         StringBuilder value = new StringBuilder();
-        boolean hasOctalEscape = false;
+        String strictModeError = null;
 
         while (!isAtEnd() && peek() != quote) {
             if (peek() == '\n' || peek() == '\r') {
@@ -564,11 +578,7 @@ public final class Lexer {
                 switch (escaped) {
                     case '0' -> {
                         if (!isAtEnd() && peek() >= '0' && peek() <= '9') {
-                            if (strictMode) {
-                                throw new JSSyntaxErrorException(
-                                        "Octal escape sequences are not allowed in strict mode");
-                            }
-                            hasOctalEscape = true;
+                            strictModeError = rejectInStrictMode(OCTAL_ESCAPE_ERROR);
                             if (peek() <= '7') {
                                 value.append(parseLegacyOctalEscape(escaped));
                             } else {
@@ -613,17 +623,10 @@ public final class Lexer {
                     }
                     default -> {
                         if (escaped >= '1' && escaped <= '7') {
-                            if (strictMode) {
-                                throw new JSSyntaxErrorException(
-                                        "Octal escape sequences are not allowed in strict mode");
-                            }
-                            hasOctalEscape = true;
+                            strictModeError = rejectInStrictMode(OCTAL_ESCAPE_ERROR);
                             value.append(parseLegacyOctalEscape(escaped));
                         } else if (escaped == '8' || escaped == '9') {
-                            if (strictMode) {
-                                throw new JSSyntaxErrorException("\\8 and \\9 are not allowed in strict mode");
-                            }
-                            hasOctalEscape = true;
+                            strictModeError = rejectInStrictMode(EIGHT_OR_NINE_ESCAPE_ERROR);
                             value.append(escaped);
                         } else {
                             value.append(StringEscapes.character(escaped));
@@ -641,7 +644,7 @@ public final class Lexer {
         advance(); // consume closing quote
 
         return new Token(TokenType.STRING, value.toString(), startLine, startColumn, startPos + sourceOffset,
-                position + sourceOffset, false, hasOctalEscape);
+                position + sourceOffset, line, false, strictModeError);
     }
 
     private Token scanTemplate(int startPos, int startLine, int startColumn) {
@@ -652,7 +655,7 @@ public final class Lexer {
         column = after.column();
         position = end + 1;
         return new Token(TokenType.TEMPLATE, value, startLine, startColumn, startPos + sourceOffset,
-                position + sourceOffset);
+                position + sourceOffset, line, false, null);
     }
 
     private Token scanToken() {

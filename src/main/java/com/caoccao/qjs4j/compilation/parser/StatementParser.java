@@ -124,13 +124,9 @@ final class StatementParser extends GrammarProduction {
         tokens.expect(TokenType.LBRACE);
 
         List<Statement> body = new ArrayList<>();
-        boolean hasUseStrict = parserContext.parseDirectives(body);
-
         // A directive makes the body strict mode code, functions nested in it included.
         boolean savedStrictMode = parserContext.strictMode;
-        if (hasUseStrict) {
-            parserContext.setStrictMode(true);
-        }
+        boolean hasUseStrict = parserContext.parseDirectives(body);
         parserContext.hoisting.enterVarScope(parserContext.strictMode);
         parseFunctionStatements(body);
         HoistedDeclarations hoistedDeclarations = parserContext.hoisting.exitVarScope(body);

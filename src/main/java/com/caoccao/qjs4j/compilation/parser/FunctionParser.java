@@ -78,12 +78,6 @@ final class FunctionParser extends GrammarProduction {
         // Parse directives (like "use strict") at the beginning of the function body
         boolean hasUseStrict = parserContext.parseDirectives(body);
 
-        // If "use strict" directive found, retroactively validate parameters
-        // Following QuickJS js_parse_function_check_names
-        if (hasUseStrict) {
-            parserContext.setStrictMode(true);
-        }
-
         // Validate parameters when in strict mode (either from outer context or "use strict" directive)
         if (hasUseStrict || savedStrictMode) {
             ParameterEarlyErrors.validateStrict(parserContext, funcParams, funcName);

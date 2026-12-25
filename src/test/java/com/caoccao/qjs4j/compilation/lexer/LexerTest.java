@@ -50,7 +50,17 @@ class LexerTest {
         // The constructors without an end offset are for tokens whose source text is their value.
         assertThat(new Token(TokenType.IDENTIFIER, "abc", 1, 1, 4).endOffset()).isEqualTo(7);
         assertThat(new Token(TokenType.IDENTIFIER, "abc", 1, 1, 4, true).endOffset()).isEqualTo(7);
-        assertThat(new Token(TokenType.STRING, "abc", 1, 1, 4, false, true).hasOctalEscape()).isTrue();
+    }
+
+    @Test
+    void testATokenEndsOnTheLineOfItsLastCharacter() {
+        String source = "a 'b\\\nc' `d\r\n${1}\ne` '\\\n\\\r\\\u2028' 'f\u2028g'\n#h 1n";
+        Lexer lexer = new Lexer(source);
+        List<String> lines = new ArrayList<>();
+        for (Token token = lexer.nextToken(); token.type() != TokenType.EOF; token = lexer.nextToken()) {
+            lines.add(token.line() + "-" + token.endLine());
+        }
+        assertThat(lines).containsExactly("1-1", "1-2", "2-4", "4-7", "7-7", "8-8", "8-8");
     }
 
     @Test

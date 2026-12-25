@@ -77,6 +77,8 @@ final class ClassParser extends GrammarProduction {
                 parserContext.parsingClassWithSuper = savedParsingClassWithSuper;
             }
 
+            // This reads the token after the class, which strict mode does not apply to.
+            parserContext.setStrictMode(savedStrictMode);
             tokens.expect(TokenType.RBRACE);
 
             SourceLocation location = startLocation.withEndOffset(tokens.previousEnd());
@@ -136,8 +138,7 @@ final class ClassParser extends GrammarProduction {
 
         if (parserContext.decoratorsEnabled && tokens.identifier("accessor")) {
             TokenType nextType = tokens.next().type();
-            boolean hasNoLineTerminatorAfterAccessor = tokens.next().line() == tokens.current().line();
-            if (hasNoLineTerminatorAfterAccessor && nextType != TokenType.LPAREN && nextType != TokenType.ASSIGN
+            if (tokens.nextOnSameLine() && nextType != TokenType.LPAREN && nextType != TokenType.ASSIGN
                     && nextType != TokenType.SEMICOLON && nextType != TokenType.COMMA && nextType != TokenType.RBRACE) {
                 tokens.advance(); // consume "accessor"
                 boolean computed = tokens.match(TokenType.LBRACKET);

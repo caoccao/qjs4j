@@ -42,8 +42,8 @@ final class TokenCursor {
     private Lexer lexer;
     /** The token after {@link #currentToken}, or null when it has not been read yet. */
     private Token nextToken;
+    private int previousTokenEndLine;
     private int previousTokenEndOffset;
-    private int previousTokenLine;
 
     TokenCursor(Lexer lexer, boolean moduleMode, Function<Token, String> describeUnexpectedToken) {
         this.lexer = lexer;
@@ -53,7 +53,7 @@ final class TokenCursor {
     }
 
     void advance() {
-        previousTokenLine = currentToken.line();
+        previousTokenEndLine = currentToken.endLine();
         previousTokenEndOffset = currentToken.endOffset();
         currentToken = nextToken != null ? nextToken : lexer.nextToken();
         nextToken = null;
@@ -124,7 +124,7 @@ final class TokenCursor {
     }
 
     boolean hasNewlineBefore() {
-        return currentToken.line() > previousTokenLine;
+        return currentToken.line() > previousTokenEndLine;
     }
 
     boolean identifier(String name) {
@@ -136,13 +136,13 @@ final class TokenCursor {
             return false;
         }
         // [no LineTerminator here] between 'await' and 'using'
-        if (nextToken.line() != currentToken.line()) {
+        if (nextToken.line() != currentToken.endLine()) {
             return false;
         }
         // [no LineTerminator here] between 'using' and BindingIdentifier
         // Also verify the next token is a valid BindingIdentifier start.
         Token afterUsing = lexer.peekToken();
-        return isBindingIdentifierStartToken(afterUsing) && afterUsing.line() == nextToken.line();
+        return isBindingIdentifierStartToken(afterUsing) && afterUsing.line() == nextToken.endLine();
     }
 
     private boolean isBindingIdentifierStartToken(Token token) {
@@ -202,7 +202,7 @@ final class TokenCursor {
     }
 
     boolean nextOnSameLine() {
-        return next().line() == currentToken.line();
+        return next().line() == currentToken.endLine();
     }
 
     boolean nextOnSameLine(TokenType type) {
@@ -229,13 +229,13 @@ final class TokenCursor {
         lexer = position.lexer();
         currentToken = position.current();
         nextToken = position.next();
-        previousTokenLine = position.previousLine();
+        previousTokenEndLine = position.previousEndLine();
         previousTokenEndOffset = position.previousEnd();
         lexer.restoreState(position.lexerState());
     }
 
     TokenPosition saveTokenPosition() {
-        return new TokenPosition(currentToken, nextToken, previousTokenLine, previousTokenEndOffset, lexer,
+        return new TokenPosition(currentToken, nextToken, previousTokenEndLine, previousTokenEndOffset, lexer,
                 lexer.saveState());
     }
 
@@ -252,15 +252,7 @@ final class TokenCursor {
         return new JSSyntaxErrorException(describeUnexpectedToken.apply(token));
     }
 
-    static boolean isASIToken(TokenType type) {
-        return switch (type) {
-            case NUMBER, STRING, IDENTIFIER, INC, DEC, NULL, FALSE, TRUE, IF, RETURN, VAR, THIS, DELETE, TYPEOF, NEW,
-                    DO, WHILE, FOR, SWITCH, THROW, TRY, FUNCTION, CLASS, CONST, LET ->
-                true;
-            default -> false;
-        };
-    }
-    record TokenPosition(Token current, Token next, int previousLine, int previousEnd, Lexer lexer,
+    record TokenPosition(Token current, Token next, int previousEndLine, int previousEnd, Lexer lexer,
             LexerState lexerState) {
     }
 }
