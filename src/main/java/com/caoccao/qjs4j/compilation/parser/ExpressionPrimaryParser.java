@@ -662,6 +662,10 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         if (radix == 10) {
             return new Literal(parseDecimalOrLegacyOctal(digits), location);
         }
+        // Fewer than 16 digits fit in a signed long even in base 16.
+        if (digits.length() >= 16) {
+            return new Literal(new BigInteger(digits, radix).doubleValue(), location);
+        }
         return new Literal((double) Long.parseLong(digits, radix), location);
     }
 }
