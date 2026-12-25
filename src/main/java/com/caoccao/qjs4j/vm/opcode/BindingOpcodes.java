@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.vm.opcode;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
 import com.caoccao.qjs4j.core.eval.JSEvalBinding;
-import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
@@ -68,15 +67,8 @@ final class BindingOpcodes {
         JSContext context = frame.virtualMachine.context;
         JSEvalBinding evalBinding = findEvalBinding(frame, variableName);
         if (evalBinding != null) {
-            // Inside the eval, the caller's binding comes before the module's imports, in the order reads resolve
-            // them: a local that shadows an import takes the assignment instead of the import rejecting it.
             evalBinding.set(context, value);
             frame.capturePendingException();
-            return;
-        }
-        JSModuleEnvironment moduleEnvironment = frame.getFunction().getModuleEnvironment();
-        if (moduleEnvironment != null && moduleEnvironment.has(variableName)) {
-            frame.virtualMachine.pendingException = context.throwTypeError("Assignment to constant variable.");
             return;
         }
         if (context.lookupGlobalLexicalBinding(variableName) != null) {
@@ -331,12 +323,8 @@ final class BindingOpcodes {
         JSContext context = frame.virtualMachine.context;
         JSPropertyKey key = JSPropertyKey.fromString(atomName);
         JSValue baseObject;
-        JSModuleEnvironment moduleEnvironment = frame.getFunction().getModuleEnvironment();
         if (findDynamicVarBindingFrame(frame, atomName) != null || findEvalBinding(frame, atomName) != null) {
-            // A caller's binding shadows an import of the same name, as it does for reads.
             baseObject = VARIABLE;
-        } else if (moduleEnvironment != null && moduleEnvironment.has(atomName)) {
-            baseObject = moduleEnvironment.imports();
         } else if (context.hasGlobalLexicalBinding(atomName) || context.getGlobalObject().has(key)) {
             // Eval code can declare a variable of the name before the assignment, which V8 looks up again.
             baseObject = frame.resolvesFreeNamesGlobally() ? context.getGlobalObject() : VARIABLE;
@@ -719,10 +707,6 @@ final class BindingOpcodes {
             return readEvalBinding(frame, evalBinding);
         }
         JSContext context = frame.virtualMachine.context;
-        JSModuleEnvironment moduleEnvironment = frame.getFunction().getModuleEnvironment();
-        if (moduleEnvironment != null && moduleEnvironment.has(variableName)) {
-            return moduleEnvironment.get(variableName);
-        }
         JSValue lexicalValue = context.lookupGlobalLexicalBinding(variableName);
         if (lexicalValue != null) {
             return JSContext.isUninitializedGlobalLexicalBinding(lexicalValue)

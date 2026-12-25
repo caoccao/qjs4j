@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.ASTNode;
 import com.caoccao.qjs4j.compilation.ast.Expression;
 import com.caoccao.qjs4j.compilation.ast.FunctionNode;
+import com.caoccao.qjs4j.compilation.ast.ModuleEntries;
 import com.caoccao.qjs4j.compilation.ast.Pattern;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
 import com.caoccao.qjs4j.compilation.ast.Program;
@@ -71,8 +72,6 @@ final class CompilerContext {
     boolean classFieldEvalContext;
     String classInnerNameToCapture;
     JSContext context;
-    /** See {@link Compiler#setDefaultExportFunctionName(String)}. */
-    String defaultExportFunctionName;
     /** See {@link Program#getDirectEvalCallOffsets()}. */
     int[] directEvalCallOffsets;
     boolean emitTailCalls;
@@ -111,6 +110,8 @@ final class CompilerContext {
      * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
      */
     boolean mayContainDirectEval;
+    /** The variables of a module's top level, by name, once the module is compiled; null for other code. */
+    Map<String, Integer> moduleVariables;
     /**
      * What gives the value of the object pattern about to be compiled, for V8's TypeError when the value is null or
      * undefined: the initializer or right-hand side, as {@link CallPrinter} names it; {@link #PARAMETER_PATTERN_SOURCE}
@@ -209,6 +210,11 @@ final class CompilerContext {
         scopeObjectManager.inherit(surroundings.scopeObjects());
         scopeManager.withLevel = surroundings.scopeObjects().size();
         outerWithLevel = scopeManager.withLevel;
+    }
+
+    /** The context of a module, which captures its imports. */
+    CompilerContext(ModuleEntries moduleEntries) {
+        this(false, new CaptureResolver(null, new ImportBindingLookup(moduleEntries.importedNames())), null);
     }
 
     /** Capture the hidden locals around this function that a direct eval in it has to find in its frame. */
@@ -457,7 +463,6 @@ final class CompilerContext {
     CompilerContext newNestedContext(boolean strict, Map<String, JSSymbol> symbols) {
         CompilerContext child = new CompilerContext(strict, captureResolver, context);
         child.sourceCode = sourceCode;
-        child.defaultExportFunctionName = defaultExportFunctionName;
         child.directEvalCallOffsets = directEvalCallOffsets;
         child.mayContainDirectEval = mayContainDirectEval;
         child.privateSymbols = symbols;

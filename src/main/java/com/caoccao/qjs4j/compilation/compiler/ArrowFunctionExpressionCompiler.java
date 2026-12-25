@@ -56,10 +56,11 @@ final class ArrowFunctionExpressionCompiler {
                 functionContext, arrowExpr.getFunctionParams());
         boolean hasArgumentsParameterBinding = arrowExpr.getFunctionParams().bindsName(JSArguments.NAME);
 
-        FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, arrowExpr.getParams());
+        FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
+                arrowExpr.getFunctionParams());
         functionContext.declareEvalVariables(arrowExpr, arrowExpr.getBody(), false);
 
-        parameters.initialize(arrowExpr, false);
+        parameters.initialize(false);
 
         if (arrowExpr.getBody() instanceof BlockStatement block) {
             FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block);

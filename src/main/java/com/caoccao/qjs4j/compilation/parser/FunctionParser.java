@@ -30,19 +30,14 @@ final class FunctionParser extends GrammarProduction {
     }
 
     /**
-     * Parse export default async function declaration with optional name.
-     */
-    FunctionDeclaration parseExportDefaultAsyncFunctionDeclaration() {
-        tokens.advance(); // consume 'async'
-        return parseExportDefaultFunctionDeclaration(true);
-    }
-
-    /**
      * Parse export default function declaration with optional name. Per ES spec, export default HoistableDeclaration
      * allows anonymous functions.
      */
     FunctionDeclaration parseExportDefaultFunctionDeclaration(boolean isAsync) {
         SourceLocation location = tokens.getLocation();
+        if (isAsync) {
+            tokens.expect(TokenType.ASYNC);
+        }
         tokens.expect(TokenType.FUNCTION);
 
         boolean isGenerator = tokens.consumeIf(TokenType.MUL);

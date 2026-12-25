@@ -21,7 +21,6 @@ import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSObject;
-import com.caoccao.qjs4j.core.JSPromise;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSStackFrame;
@@ -31,10 +30,7 @@ import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.global.GlobalFunctionBindings;
 import com.caoccao.qjs4j.core.global.GlobalLexicalScope;
-import com.caoccao.qjs4j.core.module.JSDynamicImportModule;
-import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
-import com.caoccao.qjs4j.core.module.ModuleImportDeclaration;
-import com.caoccao.qjs4j.core.module.ModuleSourceTransformer;
+import com.caoccao.qjs4j.core.module.ModuleLoader;
 import com.caoccao.qjs4j.exceptions.*;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
@@ -60,12 +56,10 @@ public final class EvalRunner {
     private int evaluationDepth;
     private final GlobalLexicalScope globalLexicalScope;
     private int pendingDirectEvalCalls;
-    private final ModuleSourceTransformer transformer;
 
-    public EvalRunner(JSContext context, ModuleSourceTransformer transformer, GlobalLexicalScope globalLexicalScope) {
+    public EvalRunner(JSContext context, GlobalLexicalScope globalLexicalScope) {
         this.globalLexicalScope = globalLexicalScope;
         this.context = context;
-        this.transformer = transformer;
         this.pendingDirectEvalCalls = 0;
     }
 
@@ -77,15 +71,7 @@ public final class EvalRunner {
         return false;
     }
 
-    public JSValue eval(String code, String filename, boolean isModule, boolean isDirectEval,
-            boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking) {
-        EvalCode.Kind kind = isDirectEval
-                ? EvalCode.Kind.INDIRECT_EVAL
-                : predeclareProgramLexicalsAsLocals ? EvalCode.Kind.LOCAL_SCRIPT : EvalCode.Kind.PROGRAM;
-        return eval(code, filename, new EvalActivation(code, filename, isModule, kind, skipGlobalDeclarationTracking));
-    }
-
-    private JSValue eval(String code, String filename, EvalActivation activation) {
+    private JSValue eval(String code, String filename, Activation activation) {
         // The single gateway every public eval overload funnels through, so the lifecycle check
         // belongs here. Duplicating it in selected overloads left eval(code, filename, isModule,
         // isDirectEval) unguarded: a closed context ran the source, mutated the realm, and only
@@ -131,8 +117,27 @@ public final class EvalRunner {
             return null;
         } finally {
             evaluationDepth--;
-            activation.release();
+            context.popStackFrame();
+            // Clear ALL possible dirty state to ensure clean slate for next eval(). What the context holds afterwards
+            // is exactly the error this eval is reporting and nothing a nested one left over.
+            context.clearTransientEvalState();
+            context.clearPendingException();
+            context.clearErrorStackTrace();
+            if (activation.evalError != null) {
+                context.setPendingException(activation.evalError);
+            }
         }
+    }
+
+    public JSValue eval(String code, String filename, boolean isModule, boolean isDirectEval,
+            boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking) {
+        if (isModule) {
+            return eval(code, filename, new ModuleActivation(code, filename));
+        }
+        EvalCode.Kind kind = isDirectEval
+                ? EvalCode.Kind.INDIRECT_EVAL
+                : predeclareProgramLexicalsAsLocals ? EvalCode.Kind.LOCAL_SCRIPT : EvalCode.Kind.PROGRAM;
+        return eval(code, filename, new EvalActivation(code, filename, kind, skipGlobalDeclarationTracking));
     }
 
     /**
@@ -169,70 +174,21 @@ public final class EvalRunner {
     }
 
     /**
-     * Process all module imports in source order, handling side-effect, namespace, and binding imports together. This
-     * ensures deferred modules' async dependencies are pre-evaluated in the correct position relative to other imports.
-     */
-    JSModuleEnvironment evaluateModuleImportsInOrder(String code, String filename) {
-        List<ModuleImportDeclaration> imports = ModuleImportDeclaration.scan(transformer, code);
-        JSModuleEnvironment environment = new JSModuleEnvironment(context);
-        boolean previouslySuppressed = context.isSuppressingEvalMicrotasks();
-        context.setSuppressingEvalMicrotasks(true);
-        try {
-            for (ModuleImportDeclaration declaration : imports) {
-                declaration.load(context, transformer, environment.imports(), filename);
-            }
-        } finally {
-            context.setSuppressingEvalMicrotasks(previouslySuppressed);
-        }
-        for (ModuleImportDeclaration declaration : imports) {
-            declaration.validateBindings(context, filename);
-        }
-        // Settle top-level await before inspecting the loaded modules' evaluation errors.
-        if (evaluationDepth == 1 && context.getVirtualMachine().getCurrentFrame() == null
-                && !context.isSuppressingEvalMicrotasks()) {
-            context.processMicrotasks();
-        }
-        for (ModuleImportDeclaration declaration : imports) {
-            declaration.propagateEvaluationError(context, filename);
-        }
-        return environment;
-    }
-
-    /** Generated locals remain addressable by bytecode slots but are absent from eval's name environment. */
-    private void hideGeneratedBindings(JSBytecodeFunction function, String prefix) {
-        String[] locals = function.getBytecode().getLocalVarNames();
-        if (locals != null) {
-            for (int index = 0; index < locals.length; index++) {
-                if (locals[index] != null && locals[index].startsWith(prefix)) {
-                    locals[index] = "#" + locals[index];
-                }
-            }
-        }
-        String[] captures = function.getCapturedVarNames();
-        if (captures != null) {
-            for (int index = 0; index < captures.length; index++) {
-                if (captures[index] != null && captures[index].startsWith(prefix)) {
-                    captures[index] = "#" + captures[index];
-                }
-            }
-            function.setCapturedVarNames(captures);
-        }
-        for (JSValue constant : function.getBytecode().getConstants()) {
-            if (constant instanceof JSBytecodeFunction nested) {
-                hideGeneratedBindings(nested, prefix);
-            }
-        }
-    }
-
-    /**
      * Take the source of an eval call to {@link #evalPrepared}, for {@link GlobalEval}.
      *
      * @param direct
      *            whether the eval is a direct one, called by the running frame
      */
     EvalCode prepare(String code, String filename, boolean direct) {
-        return new EvalCode(context, code, filename, false,
-                direct ? EvalCode.Kind.DIRECT_EVAL : EvalCode.Kind.INDIRECT_EVAL, false);
+        return new EvalCode(context, code, filename, direct ? EvalCode.Kind.DIRECT_EVAL : EvalCode.Kind.INDIRECT_EVAL,
+                false);
+    }
+
+    /** Process all pending microtasks, unless code that is running will. */
+    private void processMicrotasks() {
+        if (evaluationDepth == 1 && context.getVirtualMachine().getCurrentFrame() == null) {
+            context.processMicrotasks();
+        }
     }
 
     public void scheduleDirectEvalCall() {
@@ -270,52 +226,42 @@ public final class EvalRunner {
         return privateSymbolsByName;
     }
 
+    /** One evaluation of a source. An activation is used once. */
+    private abstract static class Activation {
+        /** The error that decides what the context is left holding, or null. */
+        JSValue evalError;
+
+        /**
+         * Run the pipeline.
+         *
+         * @return the completion value, or null when the eval failed and {@code evalError} says how
+         */
+        abstract JSValue run();
+    }
+
     /**
      * One run of the eval pipeline, from source text to completion value.
      * <p>
      * A class rather than one long method because the pipeline is a sequence of phases that share a great deal of
-     * state: the source (which module normalisation rewrites) and the code it becomes, the module records registered on
-     * the way in and unwound on the way out, and the error that decides what the context is left holding. Each phase
-     * below is one of the stages ECMAScript names — early errors, linking, GlobalDeclarationInstantiation /
-     * EvalDeclarationInstantiation, evaluation — in the order they must happen.
-     * <p>
-     * An activation is used once. It runs after the stack frame is pushed and is released in {@code eval}'s
-     * {@code finally}, so every record it registered is unwound whether the body completed, threw, or left a pending
-     * exception behind.
+     * state: the source and the code it becomes, and what is around it. Each phase below is one of the stages
+     * ECMAScript names — early errors, GlobalDeclarationInstantiation / EvalDeclarationInstantiation, evaluation — in
+     * the order they must happen. A module's are different ones: see {@link ModuleActivation}.
      */
-    private final class EvalActivation {
+    private final class EvalActivation extends Activation {
         private final Set<String> blockedAnnexBFunctionNames;
-        private String code;
+        private final String code;
         private CompiledCode compiledCode;
-        /** The generated name of the module's default export when that is an anonymous function, or null. */
-        private String defaultExportFunctionName;
         private StackFrame directEvalCallerFrame;
-        private JSDynamicImportModule dynamicImportEvalModuleRecord;
         private final JSEvalEnvironment environment;
         private EvalCode evalCode;
-        private JSValue evalError;
         private JSValue evalNewTarget;
         private JSValue evalThisArg;
-        private boolean evaluatingRawDynamicImportModule;
         private final String filename;
         private JSBytecodeFunction func;
         private Set<String> globalEvalFunctionNames;
         private Set<String> globalScriptFunctionNames;
         private final boolean isDirectEval;
-        private final boolean isModule;
         private final EvalCode.Kind kind;
-        /**
-         * The completion of a module body with a top-level await, which runs as an async activation; null for any other
-         * code.
-         */
-        private JSPromise moduleBodyPromise;
-        private JSModuleEnvironment moduleEnvironment;
-        private boolean removeSelfModuleRecordAfterEval;
-        private JSDynamicImportModule.Status selfModulePreviousStatus;
-        private JSDynamicImportModule selfModuleRecord;
-        private boolean shouldEvaluateRawModuleThroughTransformedSource;
-        private boolean shouldEvaluateRawTopLevelAwaitModule;
-        private boolean skipEvaluatedDynamicImportModule;
         private final boolean skipGlobalDeclarationTracking;
         private final Set<String> variableObjectFunctionNames;
 
@@ -329,18 +275,16 @@ public final class EvalRunner {
             filename = evalCode.getFilename();
             kind = evalCode.getKind();
             isDirectEval = true;
-            isModule = false;
             skipGlobalDeclarationTracking = false;
         }
 
-        private EvalActivation(String code, String filename, boolean isModule, EvalCode.Kind kind,
+        private EvalActivation(String code, String filename, EvalCode.Kind kind,
                 boolean skipGlobalDeclarationTracking) {
             blockedAnnexBFunctionNames = Set.of();
             variableObjectFunctionNames = Set.of();
             environment = null;
             this.code = code;
             this.filename = filename;
-            this.isModule = isModule;
             this.kind = kind;
             isDirectEval = kind == EvalCode.Kind.DIRECT_EVAL || kind == EvalCode.Kind.INDIRECT_EVAL;
             this.skipGlobalDeclarationTracking = skipGlobalDeclarationTracking;
@@ -356,87 +300,12 @@ public final class EvalRunner {
                             || directEvalCallerFrame.getVariableEnvironmentFrame().isProgram());
         }
 
-        /**
-         * Evaluate a tracked module through its own record rather than as plain source.
-         * <p>
-         * A module with exports, or one whose imports have to be pulled in first, runs from the transformed source held
-         * on its record; the record then carries whether it finished, is still awaiting, or failed.
-         *
-         * @return the completion value, or null when the module's evaluation failed
-         */
-        private JSValue evaluateThroughModuleRecord() {
-            JSValue evalResult = context.moduleLoader().evaluateDynamicImportModule(dynamicImportEvalModuleRecord);
-            if (dynamicImportEvalModuleRecord.hasTLA() && evalResult instanceof JSPromise asyncPromise) {
-                context.moduleLoader().awaitModuleEvaluation(dynamicImportEvalModuleRecord, asyncPromise);
-            } else {
-                if (dynamicImportEvalModuleRecord.hasExportSyntax()) {
-                    context.moduleLinker().resolveDynamicImportReExports(dynamicImportEvalModuleRecord,
-                            new HashSet<>());
-                    dynamicImportEvalModuleRecord.namespace().finalizeNamespace();
-                }
-                dynamicImportEvalModuleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
-            }
-            if (evaluationDepth == 1 && context.getVirtualMachine().getCurrentFrame() == null
-                    && !context.isSuppressingEvalMicrotasks()) {
-                context.processMicrotasks();
-            }
-            if (dynamicImportEvalModuleRecord.status() == JSDynamicImportModule.Status.EVALUATED_ERROR) {
-                evalError = dynamicImportEvalModuleRecord.evaluationError();
-                return null;
-            }
-            return JSUndefined.INSTANCE;
-        }
-
-        /**
-         * Run the compiled body on the virtual machine.
-         * <p>
-         * The module-body counters move here, and only here: crossing this line is the observable boundary between a
-         * graph that failed to link and one that linked and then threw. See
-         * {@link JSContext#getModuleBodyEvaluationCount()}.
-         *
-         * @return the body's completion value, or null when it left a pending exception
-         */
+        /** Run the compiled body on the virtual machine. */
         private JSValue executeBody() {
-            JSValue result;
-            boolean evaluatingModuleBody = isModule && !isDirectEval;
-            if (evaluatingModuleBody) {
-                // Everything a module needs linked is linked by now — imports were resolved and
-                // the modules behind them were pulled in above. Crossing this line is the
-                // observable boundary between the two phases a negative module test distinguishes.
-                context.recordModuleBodyEvaluation();
-            }
             try {
-                if (evaluatingModuleBody && evalCode.containsAwait()) {
-                    // A top-level await suspends the body until what it awaits settles, which can be after this eval
-                    // returns: a timer's promise settles only when the host runs the timer.
-                    moduleBodyPromise = func.callAsyncBody(context, evalThisArg);
-                    return moduleBodyPromise;
-                }
-                result = context.getVirtualMachine().execute(func, evalThisArg, JSValue.NO_ARGS, evalNewTarget);
-                if (evaluatingModuleBody && result == null) {
-                    // A pending exception rather than a thrown one, but the body still did not
-                    // finish.
-                    context.recordFailedModuleBodyEvaluation();
-                }
-            } catch (RuntimeException | Error moduleBodyFailure) {
-                if (evaluatingModuleBody) {
-                    context.recordFailedModuleBodyEvaluation();
-                }
-                throw moduleBodyFailure;
+                return context.getVirtualMachine().execute(func, evalThisArg, JSValue.NO_ARGS, evalNewTarget);
             } finally {
                 context.setGlobalFunctionBindingInitializations(null, false);
-            }
-            return result;
-        }
-
-        /**
-         * Mark a tracked module as evaluated once its body has run to completion.
-         */
-        private void finalizeDynamicImportModuleRecord() {
-            if (evaluatingRawDynamicImportModule
-                    && dynamicImportEvalModuleRecord.status() == JSDynamicImportModule.Status.LOADING) {
-                dynamicImportEvalModuleRecord.namespace().finalizeNamespace();
-                dynamicImportEvalModuleRecord.setStatus(JSDynamicImportModule.Status.EVALUATED);
             }
         }
 
@@ -488,7 +357,7 @@ public final class EvalRunner {
          * non-configurable properties, so they exist from the first statement onwards.
          */
         private void instantiateScriptGlobalDeclarations() {
-            if (isModule || isDirectEval || skipGlobalDeclarationTracking) {
+            if (isDirectEval || skipGlobalDeclarationTracking) {
                 return;
             }
             // Top-level script: check GlobalDeclarationInstantiation per ES2024 16.1.7
@@ -557,7 +426,7 @@ public final class EvalRunner {
         private void parseAndCompile() {
             compiledCode = evalCode.compile(blockedAnnexBFunctionNames, variableObjectFunctionNames);
             func = evalCode.createFunction(compiledCode);
-            func.setDirectEvalCode(directEvalCallerFrame != null);
+            func.setDirectEvalCaller(directEvalCallerFrame);
         }
 
         /**
@@ -565,20 +434,13 @@ public final class EvalRunner {
          * <p>
          * ES2024 PerformEval: a direct eval sees its caller's {@code this}, and — where the caller allows it — its
          * {@code new.target}, its home object, and the shared {@code this} binding a derived constructor's
-         * {@code super()} initialises. A module's top-level {@code this} is {@code undefined} (16.2.1.6.4).
+         * {@code super()} initialises.
          */
         private void prepareExecutionEnvironment() {
             // For direct eval, inherit the caller's 'this' binding per ES2024 PerformEval.
             // In strict mode functions called without receiver, 'this' is undefined, and
             // eval('this') must see that same undefined value, not the global object.
-            // ES2024 16.2.1.6.4: Module top-level 'this' is undefined.
-            if (directEvalCallerFrame != null) {
-                StackFrame caller = directEvalCallerFrame;
-                if (caller != null && caller.getFunction().getModuleEnvironment() != null) {
-                    func.setModuleEnvironment(caller.getFunction().getModuleEnvironment().forDirectEval());
-                }
-            }
-            evalThisArg = isModule && !isDirectEval ? JSUndefined.INSTANCE : context.getGlobalObject();
+            evalThisArg = context.getGlobalObject();
             evalNewTarget = JSUndefined.INSTANCE;
             if (isDirectEval && directEvalCallerFrame != null) {
                 evalThisArg = directEvalCallerFrame.getThisArg();
@@ -593,9 +455,6 @@ public final class EvalRunner {
                     // Set up new.target for super() calls: inherit from caller
                     // (including arrows that capture new.target from the constructor)
                     JSFunction callerFunction = directEvalCallerFrame.getFunction();
-                    if (callerFunction.getModuleEnvironment() != null) {
-                        func.setModuleEnvironment(callerFunction.getModuleEnvironment().forDirectEval());
-                    }
                     if (JSTypeChecking.isUndefinedOrMissing(evalNewTarget)) {
                         if (callerFunction instanceof JSBytecodeFunction callerBf && callerBf.isArrow()) {
                             JSValue capturedNewTarget = callerBf.getCapturedNewTarget();
@@ -658,7 +517,7 @@ public final class EvalRunner {
         private void prepareGlobalFunctionBindingInitializations() {
             Set<String> globalFunctionBindingInitializations = null;
             boolean globalFunctionBindingsConfigurable = false;
-            if (!isModule && !isDirectEval && globalScriptFunctionNames != null) {
+            if (!isDirectEval && globalScriptFunctionNames != null) {
                 globalFunctionBindingInitializations = new HashSet<>(globalScriptFunctionNames);
             }
             if (globalEvalFunctionNames != null) {
@@ -669,148 +528,18 @@ public final class EvalRunner {
                     globalFunctionBindingsConfigurable);
         }
 
-        /**
-         * Raise the source's early errors, link the graph it names, and put its declarations on their own lines — in
-         * that order, and all before anything is evaluated.
-         */
-        private void prepareModuleSource() {
-            if (!isModule || isDirectEval) {
-                return;
-            }
-            // Every early error the source has is raised here, against the text the caller
-            // passed, before a single character of it is rewritten. Downstream the source is
-            // split onto more lines and then wrapped in generated module code, and neither
-            // keeps the caller's coordinate system: a duplicate `__proto__` at offset 44 of a
-            // 60-character module was reported at offset 119, which names no character of the
-            // input at all. See requireModuleSourceCompiles.
-            transformer.requireModuleSourceCompiles(code);
-            // Link before evaluating: a name this graph imports and nothing exports is a
-            // failure of the whole graph, and must be raised before any of it runs. See
-            // requireModuleGraphLinks. It runs on the source as written, not on the normalised
-            // copy below, because a position it reports has to be a position in the text the
-            // caller passed — inserting line breaks first would shift them.
-            //
-            // Not on a module's own transformed source, though: that text is generated, its
-            // `export` declarations have already been rewritten away, and linking it would ask
-            // the graph what a module with no exports left provides.
-            JSDynamicImportModule transformedModule = context.moduleLoader().findTransformedModule(code, filename);
-            if (transformedModule != null) {
-                defaultExportFunctionName = transformedModule.defaultExportFunctionName();
-            } else {
-                context.moduleLinker().requireModuleGraphLinks(code, filename);
-            }
-            // Put every top-level import/export declaration on its own lines before anything
-            // downstream classifies module source by line. The compile above has already
-            // accepted the source as written, so the split cannot silently repair it.
-            code = transformer.normalizeModuleDeclarationLines(code, false);
-        }
-
-        /**
-         * Register this module in the cache as EVALUATING, then evaluate its imports.
-         * <p>
-         * The record goes in before the imports are processed, because that is what lets a module importing itself —
-         * {@code import defer * as self from './thisFile.js'} — see the re-entrancy and fail instead of recursing.
-         */
-        private void registerSelfModuleAndEvaluateImports() {
-            if (!isModule || isDirectEval || filename == null || filename.isEmpty() || filename.startsWith("<")) {
-                return;
-            }
-            // Register the current module as EVALUATING in the cache so that
-            // self-imports (import defer * as self from './thisFile.js')
-            // can detect re-entrancy and throw TypeError instead of recursing.
-            // Loader keys are opaque: a virtual key may use forward slashes on Windows, contain "..", or not be a
-            // valid filesystem path at all. Reuse its exact cache entry before normalizing a host-supplied filename.
-            String moduleKey = filename;
-            JSDynamicImportModule existingRecord = context.moduleLoader().cachedModule(moduleKey);
-            if (existingRecord == null) {
-                moduleKey = context.moduleLoader().normalizeModuleSpecifier(filename);
-                existingRecord = context.moduleLoader().cachedModule(moduleKey);
-            }
-            if (existingRecord != null) {
-                // Module already in cache (e.g. from loadJSDynamicImportModule).
-                // Mark it as EVALUATING so self-imports detect the re-entrancy.
-                selfModulePreviousStatus = existingRecord.status();
-                existingRecord.setStatus(JSDynamicImportModule.Status.EVALUATING);
-                selfModuleRecord = existingRecord;
-            } else {
-                selfModuleRecord = new JSDynamicImportModule(moduleKey,
-                        context.moduleLoader().createModuleNamespaceObject());
-                selfModuleRecord.setStatus(JSDynamicImportModule.Status.EVALUATING);
-                selfModuleRecord.setRawSource(code);
-                context.moduleLoader().cacheModule(moduleKey, selfModuleRecord);
-                removeSelfModuleRecordAfterEval = true;
-            }
-            context.importBindingInstaller().initializeHoistedFunctionExportBindings(selfModuleRecord);
-            moduleEnvironment = evaluateModuleImportsInOrder(code, filename);
-            func.setModuleEnvironment(moduleEnvironment);
-            if (selfModuleRecord.exportBindingName() != null) {
-                moduleEnvironment.putPrivate(selfModuleRecord.exportBindingName(), selfModuleRecord.namespace());
-                hideGeneratedBindings(func, transformer.scan(selfModuleRecord.rawSource()).generatedModuleNamePrefix());
-            }
-        }
-
-        /**
-         * Unwind everything this activation registered, and leave the context in a clean state.
-         * <p>
-         * Runs whether the body completed, threw, or left a pending exception behind: a module record registered for an
-         * evaluation that did not finish is evicted and the stack frame is popped. The pending exception is cleared and
-         * then re-set from {@code evalError}, so what the context holds afterwards is exactly the error this eval is
-         * reporting and nothing a nested one left over.
-         */
-        private void release() {
-            if (evalError != null && dynamicImportEvalModuleRecord != null
-                    && dynamicImportEvalModuleRecord.status() == JSDynamicImportModule.Status.LOADING) {
-                context.moduleLoader().removeCachedModule(dynamicImportEvalModuleRecord.resolvedSpecifier());
-            }
-            if (selfModuleRecord != null) {
-                if (removeSelfModuleRecordAfterEval) {
-                    if (context.moduleLoader().cachedModule(selfModuleRecord.resolvedSpecifier()) == selfModuleRecord
-                            && selfModuleRecord.status() == JSDynamicImportModule.Status.EVALUATING) {
-                        context.moduleLoader().removeCachedModule(selfModuleRecord.resolvedSpecifier());
-                    }
-                } else if (selfModuleRecord.status() == JSDynamicImportModule.Status.EVALUATING
-                        && selfModulePreviousStatus != null) {
-                    selfModuleRecord.setStatus(selfModulePreviousStatus);
-                }
-            }
-            context.popStackFrame();
-            // Clear ALL possible dirty state to ensure clean slate for next eval()
-            context.clearTransientEvalState();
-            context.clearPendingException();
-            context.clearErrorStackTrace();
-            if (evalError != null) {
-                context.setPendingException(evalError);
-            }
-        }
-
-        /**
-         * Run the pipeline.
-         *
-         * @return the completion value, or null when the eval failed and {@code evalError} says how
-         */
-        private JSValue run() {
-            prepareModuleSource();
-            trackDynamicImportModule();
+        @Override
+        JSValue run() {
             if (evalCode == null) {
-                evalCode = new EvalCode(context, code, filename, isModule, kind, false);
-                evalCode.setDefaultExportFunctionName(defaultExportFunctionName);
+                evalCode = new EvalCode(context, code, filename, kind, false);
             }
             // Only syntactic direct eval should inherit caller frame semantics.
             directEvalCallerFrame = evalCode.getCallerFrame();
-            if (skipEvaluatedDynamicImportModule) {
-                context.processMicrotasks();
-                return JSUndefined.INSTANCE;
-            }
-            if (evaluatingRawDynamicImportModule && (dynamicImportEvalModuleRecord.hasExportSyntax()
-                    || shouldEvaluateRawModuleThroughTransformedSource || shouldEvaluateRawTopLevelAwaitModule)) {
-                return evaluateThroughModuleRecord();
-            }
 
             parseAndCompile();
             instantiateScriptGlobalDeclarations();
             instantiateEvalGlobalDeclarations();
             prepareFunction();
-            registerSelfModuleAndEvaluateImports();
             prepareGlobalFunctionBindingInitializations();
             prepareExecutionEnvironment();
 
@@ -822,106 +551,24 @@ public final class EvalRunner {
                 return null;
             }
 
-            // Process all pending microtasks before returning
-            if (evaluationDepth == 1 && context.getVirtualMachine().getCurrentFrame() == null
-                    && !context.isSuppressingEvalMicrotasks()) {
-                context.processMicrotasks();
-            }
-
-            if (moduleBodyPromise != null) {
-                result = settleModuleBody();
-                if (result == null) {
-                    return null;
-                }
-            }
-
-            finalizeDynamicImportModuleRecord();
-
+            processMicrotasks();
             return result != null ? result : JSUndefined.INSTANCE;
         }
+    }
 
-        /**
-         * The result of a module body with a top-level await once the jobs have run: its completion value when it has
-         * finished, as for a body without one; its error, as {@code evalError}, when it has failed; or, while it is
-         * still waiting, such as on a timer, the promise of its completion, which settles as the host runs its timers
-         * and jobs.
-         *
-         * @return the value to return, or null when the body failed
-         */
-        private JSValue settleModuleBody() {
-            switch (moduleBodyPromise.getState()) {
-                case FULFILLED -> {
-                    return moduleBodyPromise.getResult();
-                }
-                case REJECTED -> {
-                    // The error is this eval's, so the promise does not report it as an unhandled rejection.
-                    moduleBodyPromise.markHandled();
-                    context.recordFailedModuleBodyEvaluation();
-                    evalError = moduleBodyPromise.getResult();
-                    return null;
-                }
-                default -> {
-                    return moduleBodyPromise;
-                }
-            }
+    /** The evaluation of a module that the host has the source of, which {@link ModuleLoader} does. */
+    private final class ModuleActivation extends Activation {
+        private final String code;
+        private final String filename;
+
+        private ModuleActivation(String code, String filename) {
+            this.code = code;
+            this.filename = filename;
         }
 
-        /**
-         * Decide whether this source is a module the realm should track a record for, and register or reuse that
-         * record.
-         * <p>
-         * Only a module loaded under a real file name is tracked: a record is what lets a later {@code import} of the
-         * same file find it rather than evaluate it a second time, and source handed straight to {@code eval} has no
-         * identity to key one on.
-         */
-        private void trackDynamicImportModule() {
-            boolean shouldTrackDynamicImportModule = isModule && !isDirectEval && filename != null
-                    && !filename.isEmpty() && !filename.startsWith("<")
-                    && (code.contains("import(") || code.contains("import.defer(")
-                            || transformer.hasModuleExportSyntax(code) || transformer.hasModuleStaticImportSyntax(code)
-                            || transformer.hasModuleTopLevelAwaitSyntax(code));
-            if (shouldTrackDynamicImportModule) {
-                String resolvedModuleSpecifier;
-                try {
-                    resolvedModuleSpecifier = context.moduleLoader().resolveDynamicImportSpecifier(filename, null,
-                            filename);
-                } catch (JSException jsException) {
-                    // A filename that does not resolve to a module on disk is normal here — the
-                    // source was handed to eval() directly. Clear the pending exception the
-                    // matching throwTypeError left on the context: catching the Java exception
-                    // alone leaves the context in an exception state, and the next activation
-                    // reports that stale error as its own failure.
-                    context.clearPendingException();
-                    resolvedModuleSpecifier = context.moduleLoader().normalizeModuleSpecifier(filename);
-                }
-                JSDynamicImportModule existingRecord = context.moduleLoader().cachedModule(resolvedModuleSpecifier);
-                boolean executingTransformedModuleSource = existingRecord != null
-                        && !Objects.equals(existingRecord.rawSource(), code)
-                        && Objects.equals(existingRecord.transformedSource(), code);
-                if (!executingTransformedModuleSource) {
-                    dynamicImportEvalModuleRecord = existingRecord;
-                    if (dynamicImportEvalModuleRecord == null) {
-                        dynamicImportEvalModuleRecord = new JSDynamicImportModule(resolvedModuleSpecifier,
-                                context.moduleLoader().createModuleNamespaceObject());
-                        dynamicImportEvalModuleRecord.setStatus(JSDynamicImportModule.Status.LOADING);
-                        dynamicImportEvalModuleRecord.setRawSource(code);
-                        // Early errors were already raised above, against the caller's own text
-                        // rather than this normalised copy of it.
-                        transformer.parseDynamicImportModuleSource(dynamicImportEvalModuleRecord);
-                        context.moduleLoader().cacheModule(resolvedModuleSpecifier, dynamicImportEvalModuleRecord);
-                    } else if (dynamicImportEvalModuleRecord.status() == JSDynamicImportModule.Status.EVALUATED) {
-                        skipEvaluatedDynamicImportModule = true;
-                    }
-                }
-            }
-            evaluatingRawDynamicImportModule = dynamicImportEvalModuleRecord != null
-                    && Objects.equals(dynamicImportEvalModuleRecord.rawSource(), code);
-            shouldEvaluateRawModuleThroughTransformedSource = evaluatingRawDynamicImportModule
-                    && !dynamicImportEvalModuleRecord.hasExportSyntax() && !dynamicImportEvalModuleRecord.hasTLA()
-                    && transformer.hasModuleStaticImportSyntax(code) && code.contains("import(");
-            shouldEvaluateRawTopLevelAwaitModule = evaluatingRawDynamicImportModule
-                    && !dynamicImportEvalModuleRecord.hasExportSyntax() && dynamicImportEvalModuleRecord.hasTLA()
-                    && !transformer.hasModuleStaticImportSyntax(code);
+        @Override
+        JSValue run() {
+            return context.moduleLoader().evaluate(code, filename, EvalRunner.this::processMicrotasks);
         }
     }
 }

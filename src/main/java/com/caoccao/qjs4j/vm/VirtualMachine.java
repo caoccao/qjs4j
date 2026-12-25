@@ -115,9 +115,9 @@ public final class VirtualMachine {
      * Begin an activation of a frame: set its program counter and operand stack, and, for a resumed generator, put back
      * the operands it was suspended with and deliver the value it is resumed with.
      */
-    void activateFrame(StackFrame frame, StackFrame previousFrame, int frameStackBase, int restoreStackTop,
+    void activateFrame(StackFrame frame, StackFrame caller, int frameStackBase, int restoreStackTop,
             boolean savedStrictMode, JSGeneratorState generatorStateForExecution, boolean resumeGeneratorExecution) {
-        frame.activate(this, previousFrame, frameStackBase, restoreStackTop, savedStrictMode);
+        frame.activate(this, caller, frameStackBase, restoreStackTop, savedStrictMode);
         if (resumeGeneratorExecution) {
             if (frame.isStrictCode()) {
                 context.enterStrictMode();
@@ -469,6 +469,10 @@ public final class VirtualMachine {
             }
             JSPropertyDescriptor descriptor = sourceObject.getOwnPropertyDescriptor(key);
             if (descriptor == null || !descriptor.isEnumerable()) {
+                if (context.hasPendingException()) {
+                    pendingException = context.takePendingException();
+                    return;
+                }
                 continue;
             }
             JSValue propertyValue = sourceObject.get(key);
@@ -739,7 +743,6 @@ public final class VirtualMachine {
                     // A fresh frame already has the initial pc and return state. Its operands start at the
                     // caller's stack top, which is also the depth to restore on return.
                     frame.virtualMachine = this;
-                    frame.previousFrame = currentFrame;
                     frame.frameStackBase = callerStackTop;
                     frame.restoreStackTop = callerStackTop;
                     frame.sp = callerStackTop;
@@ -787,11 +790,13 @@ public final class VirtualMachine {
                 } catch (JSVirtualMachineException | JSTerminationException e) {
                     // Restore stack and strict mode on exception
                     frame.closeVarRefsOnExit();
+                    frame.leave();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     throw e;
                 } catch (JSException e) {
                     // Preserve thrown JS values so callers can keep the original error type and realm.
                     frame.closeVarRefsOnExit();
+                    frame.leave();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     JSValue errorValue = e.getErrorValue();
                     if (errorValue instanceof JSError jsError) {
@@ -801,6 +806,7 @@ public final class VirtualMachine {
                 } catch (StackOverflowError stackOverflow) {
                     // Convert JVM StackOverflowError to JS RangeError
                     frame.closeVarRefsOnExit();
+                    frame.leave();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     JSValue rangeError = context.throwRangeError("Maximum call stack size exceeded");
                     context.clearPendingException();
@@ -809,6 +815,7 @@ public final class VirtualMachine {
                     // A spec-defined error raised outside an opcode handler (for example while
                     // building the frame). Keep its type instead of flattening it to "VM error".
                     frame.closeVarRefsOnExit();
+                    frame.leave();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     JSValue errorValue = context.throwError(e);
                     context.clearPendingException();
@@ -822,6 +829,7 @@ public final class VirtualMachine {
                     // the caller frame's opcode handler turned that into a pending exception, so the
                     // script could catch an engine bug and the Java cause was dropped.
                     frame.closeVarRefsOnExit();
+                    frame.leave();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
                     throw new JSTerminationException(describeInternalFailure(function, frame, e), e);
                 }
@@ -984,7 +992,7 @@ public final class VirtualMachine {
      */
     public void finalizeExecuteReturn(StackFrame frame) {
         frame.closeVarRefsOnExit();
-        restoreExecuteCallerState(frame.restoreStackTop, frame.previousFrame, frame.savedStrictMode);
+        restoreExecuteCallerState(frame.restoreStackTop, frame.leave(), frame.savedStrictMode);
     }
 
     public JSValue getArgumentValue(int index) {
@@ -1258,7 +1266,7 @@ public final class VirtualMachine {
     }
 
     public void requestOpcodeReturnFromExecute(StackFrame frame, JSValue returnValue) {
-        restoreExecuteCallerState(frame.restoreStackTop, frame.previousFrame, frame.savedStrictMode);
+        restoreExecuteCallerState(frame.restoreStackTop, frame.leave(), frame.savedStrictMode);
         frame.returnValue = returnValue;
         frame.opcodeRequestedReturn = true;
     }
@@ -1330,9 +1338,11 @@ public final class VirtualMachine {
                 generatorReturnValue = pendingResumeRecord.value();
                 pendingException = GENERATOR_RETURN_SIGNAL;
                 context.setPendingException(GENERATOR_RETURN_SIGNAL);
-            } else if (yieldType != YieldResult.Type.INITIAL_YIELD) {
+            } else if (yieldType == YieldResult.Type.INITIAL_YIELD) {
                 // INITIAL_YIELD starts the body with no input (QuickJS exec_no_arg). Only a yield expression
                 // or an await consumes the value supplied on resumption.
+                generatorStateForExecution.setLastYieldResult(null);
+            } else {
                 frame.push(pendingResumeRecord.value());
             }
         }

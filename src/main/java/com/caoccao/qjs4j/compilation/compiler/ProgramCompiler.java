@@ -19,10 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
-import java.util.HashSet;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 
 final class ProgramCompiler {
     private ProgramCompiler() {
@@ -44,44 +41,32 @@ final class ProgramCompiler {
         compilerContext.scopeManager.enterScope();
 
         List<Statement> body = program.getBody();
+        CompilerScope scope = compilerContext.scopeManager.currentScope();
 
-        Set<String> hoistedFunctionNames = new HashSet<>();
-        Set<String> hoistedVarNames = new HashSet<>();
+        // A module's function runs in three steps, each ending where the next begins: creating its variables,
+        // instantiating its functions, and evaluating its statements. Other modules can have a variable once it
+        // exists, and every function of a graph of modules exists before the first statement of any runs (ES2024
+        // 16.2.1.7.3 InitializeEnvironment).
         for (Statement statement : body) {
-            if (statement instanceof ClassDeclaration classDeclaration && classDeclaration.getId() != null) {
+            if (statement instanceof ClassDeclaration classDeclaration) {
+                // Class declarations in modules create let-like bindings (mutable), not const-like.
                 String className = classDeclaration.getId().getName();
-                if (compilerContext.scopeManager.currentScope().getLocal(className) == null) {
-                    int localIndex = compilerContext.scopeManager.currentScope().declareLocal(className);
-                    emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
-                }
-                // ES2024: Class declarations in modules create let-like bindings (mutable),
-                // not const-like. Do NOT call markConstLocal here.
+                emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, scope.declareLocal(className));
                 compilerContext.tdzLocals.add(className);
-                continue;
-            }
-            if (statement instanceof VariableDeclaration variableDeclaration) {
-                if (variableDeclaration.getKind() != VariableKind.VAR) {
-                    declareLexicals(compilerContext, variableDeclaration, true);
-                }
-                continue;
-            }
-            FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
-            if (functionDeclaration != null && functionDeclaration.getId() != null) {
-                hoistedFunctionNames.add(functionDeclaration.getId().getName());
-                FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
+            } else if (statement instanceof VariableDeclaration variableDeclaration
+                    && variableDeclaration.getKind() != VariableKind.VAR) {
+                declareLexicals(compilerContext, variableDeclaration, true);
             }
         }
-        CompilerAnalysis.collectVarNames(program.getHoistedDeclarations(), hoistedVarNames);
-
-        for (String variableName : hoistedVarNames) {
-            if (hoistedFunctionNames.contains(variableName)) {
-                continue;
-            }
-            if (compilerContext.scopeManager.currentScope().getLocal(variableName) == null) {
-                int localIndex = compilerContext.scopeManager.currentScope().declareLocal(variableName);
-                emitter.emitUndefinedLocal(localIndex);
-            }
-        }
+        Set<String> varNames = new LinkedHashSet<>();
+        CompilerAnalysis.collectVarNames(program.getHoistedDeclarations(), varNames);
+        varNames.forEach(scope::declareLocal);
+        List<FunctionDeclaration> functions = body.stream().map(Statement::unwrapLabeledFunctionDeclaration)
+                .filter(Objects::nonNull).toList();
+        functions.forEach(function -> scope.declareLocal(function.getId().getName()));
+        emitter.emitOpcode(Opcode.INITIAL_YIELD);
+        functions.forEach(function -> FunctionDeclarationCompiler.compile(compilerContext, function));
+        emitter.emitOpcode(Opcode.INITIAL_YIELD);
 
         int effectiveLastIndex = -1;
         for (int statementIndex = body.size() - 1; statementIndex >= 0; statementIndex--) {
@@ -113,6 +98,7 @@ final class ProgramCompiler {
         }
         UsingScopeCompiler.finishUsingScope(compilerContext, usingCatch, true);
 
+        compilerContext.moduleVariables = Map.copyOf(scope.getLocals());
         finishProgram(compilerContext);
     }
 

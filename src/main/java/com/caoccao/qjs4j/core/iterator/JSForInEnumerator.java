@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.iterator;
 
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
@@ -28,11 +29,14 @@ import java.util.*;
  * Enumerator for for-in loops. Iterates over enumerable properties of an object.
  */
 public class JSForInEnumerator {
+    private final JSContext context;
     private int index;
     private final List<String> keys;
     private final JSObject rootObject;
 
-    public JSForInEnumerator(JSValue obj) {
+    /** Collect the keys of a value; what script that this runs throws is left pending in the context. */
+    public JSForInEnumerator(JSContext context, JSValue obj) {
+        this.context = context;
         this.keys = new ArrayList<>();
         this.index = 0;
         this.rootObject = obj instanceof JSObject jsObject ? jsObject : null;
@@ -59,6 +63,9 @@ public class JSForInEnumerator {
                 continue;
             }
             boolean enumerable = obj.isOwnPropertyEnumerable(key);
+            if (context.hasPendingException()) {
+                return;
+            }
             String propertyName = key.toPropertyString();
             if (!seenPropertyNames.add(propertyName)) {
                 continue;
@@ -68,9 +75,12 @@ public class JSForInEnumerator {
             }
         }
 
+        if (context.hasPendingException()) {
+            return;
+        }
         // Walk up the prototype chain
         JSObject prototype = obj.getPrototype();
-        if (prototype != null) {
+        if (prototype != null && !context.hasPendingException()) {
             collectKeys(prototype, visitedObjects, seenPropertyNames);
         }
     }
@@ -81,7 +91,8 @@ public class JSForInEnumerator {
     public JSValue next() {
         while (index < keys.size()) {
             String key = keys.get(index++);
-            if (rootObject == null || rootObject.isPropertyEnumerable(JSPropertyKey.fromString(key))) {
+            if (rootObject == null || rootObject.isPropertyEnumerable(JSPropertyKey.fromString(key))
+                    || context.hasPendingException()) {
                 return new JSString(key);
             }
         }

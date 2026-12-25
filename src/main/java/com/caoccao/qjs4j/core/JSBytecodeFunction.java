@@ -30,6 +30,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Represents a JavaScript function compiled to bytecode. Based on QuickJS JSFunctionBytecode structure.
@@ -148,21 +149,19 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     /**
-     * Run this function's body the way an async function's runs, as the body of a module with a top-level await does:
-     * each await suspends it until the awaited promise settles, in a later job, rather than draining the job queue in
-     * place.
+     * Run the rest of this function's body the way an async function's runs, as the statements of a module with a
+     * top-level await do: each await suspends it until the awaited promise settles, in a later job.
      *
-     * @param context
-     *            the context the module is evaluated in
-     * @param thisArg
-     *            the body's {@code this}
-     * @return the promise of the body's completion: fulfilled with its value, or rejected with its error
+     * @param state
+     *            where the function is suspended
+     * @param completion
+     *            takes the value the body completes with
+     * @return the promise of the completion, which is fulfilled without the value or rejected with the body's error
      */
-    public JSPromise callAsyncBody(JSContext context, JSValue thisArg) {
-        JSContext functionRealm = getHomeContext() != null ? getHomeContext() : context;
-        JSPromise promise = functionRealm.createJSPromise();
-        new AsyncFunctionActivation(functionRealm, new JSGeneratorState(this, thisArg, JSValue.NO_ARGS), promise)
-                .resume();
+    public JSPromise callAsyncBody(JSGeneratorState state, Consumer<JSValue> completion) {
+        JSPromise promise = getHomeContext().createJSPromise();
+        state.setPendingResumeRecord(JSGeneratorState.ResumeKind.NEXT, JSUndefined.INSTANCE);
+        new AsyncFunctionActivation(getHomeContext(), state, promise, completion).resume();
         return promise;
     }
 
@@ -213,7 +212,8 @@ public final class JSBytecodeFunction extends JSFunction {
         // An async function's promise and body belong to its own realm, as a generator's do.
         if (template.async) {
             JSPromise promise = functionRealm.createJSPromise();
-            new AsyncFunctionActivation(functionRealm, new JSGeneratorState(this, thisArg, args), promise).resume();
+            new AsyncFunctionActivation(functionRealm, new JSGeneratorState(this, thisArg, args), promise, null)
+                    .resume();
             return promise;
         }
 
@@ -322,6 +322,23 @@ public final class JSBytecodeFunction extends JSFunction {
             closure.newTargetAllowed = outer != null && outer.newTargetAllowed;
         }
         return closure;
+    }
+
+    /**
+     * The {@code arguments} of this function while it runs: as in V8, a new object each time, with the values that the
+     * parameters have now. One that a closure or an arguments object shares has the value that the caller passed.
+     */
+    private JSArguments createLegacyArguments(StackFrame frame) {
+        JSValue[] values = frame.getArguments().clone();
+        int parameterCount = Math.min(values.length, StackFrame.positionalParameterCount(this));
+        for (int i = 0; i < parameterCount; i++) {
+            if (!frame.isCaptured(i)) {
+                values[i] = frame.locals[i];
+            }
+        }
+        JSArguments legacyArguments = new JSArguments(context, values, false, this);
+        context.transferPrototype(legacyArguments, JSObject.NAME);
+        return legacyArguments;
     }
 
     public boolean displaysAsArgumentsObjectInToString() {
@@ -457,6 +474,12 @@ public final class JSBytecodeFunction extends JSFunction {
         return template.getCreationScope();
     }
 
+    /**
+     * The frame of the code around this function, where it looks up by name what it did not capture; see
+     * {@link #getEvalDynamicScope()}.
+     *
+     * @return the frame that created the function, or called eval, or null when the function sees none by name
+     */
     public StackFrame getEvalDynamicScopeFrame() {
         return evalDynamicScopeFrame;
     }
@@ -746,16 +769,7 @@ public final class JSBytecodeFunction extends JSFunction {
             if (JSKeyword.ARGUMENTS.equals(propertyName)) {
                 JSContext propertyAccessContext = this.context;
                 StackFrame thisFrame = findInnermostFrameForFunction(propertyAccessContext, this);
-                if (thisFrame == null) {
-                    return JSNull.INSTANCE;
-                }
-                JSArguments argumentsObject = thisFrame.getArgumentsObject(false);
-                if (argumentsObject == null) {
-                    argumentsObject = new JSArguments(propertyAccessContext, thisFrame.getArguments(), true, null);
-                    propertyAccessContext.transferPrototype(argumentsObject, JSObject.NAME);
-                    thisFrame.setArgumentsObject(false, argumentsObject);
-                }
-                return argumentsObject;
+                return thisFrame == null ? JSNull.INSTANCE : createLegacyArguments(thisFrame);
             }
             if ("caller".equals(propertyName)) {
                 JSContext propertyAccessContext = this.context;
@@ -792,15 +806,13 @@ public final class JSBytecodeFunction extends JSFunction {
 
     /**
      * Whether this function's code resolves a name it neither declares nor captures in the realm's global scope alone:
-     * it is not direct-eval code, no direct eval gave it a scope to look names up in, and it is not module code, whose
-     * imports come first. Each of these is fixed before the function first runs, so a {@link GlobalVariableCache} may
-     * answer for such code.
+     * it is not direct-eval code, and no direct eval gave it a scope to look names up in. Both are fixed before the
+     * function first runs, so a {@link GlobalVariableCache} may answer for such code.
      *
      * @return true when the global scope is the only place a free name can be
      */
     public boolean resolvesFreeNamesGlobally() {
-        return !directEvalCode && !evalDynamicScopeLookupEnabled && getModuleEnvironment() == null
-                && getEvalEnvironment() == null;
+        return !directEvalCode && !evalDynamicScopeLookupEnabled && getEvalEnvironment() == null;
     }
 
     /**
@@ -871,8 +883,15 @@ public final class JSBytecodeFunction extends JSFunction {
         this.derivedConstructor = derivedConstructor;
     }
 
-    public void setDirectEvalCode(boolean directEvalCode) {
-        this.directEvalCode = directEvalCode;
+    /**
+     * Set the frame that called eval, whose bindings direct-eval code sees.
+     *
+     * @param callerFrame
+     *            the frame, or null when this function is not direct-eval code
+     */
+    public void setDirectEvalCaller(StackFrame callerFrame) {
+        directEvalCode = callerFrame != null;
+        evalDynamicScopeFrame = callerFrame;
     }
 
     public void setDisplaysAsArgumentsObjectInToString(boolean displaysAsArgumentsObjectInToString) {
@@ -1043,13 +1062,17 @@ public final class JSBytecodeFunction extends JSFunction {
      * The reactions capture only the call, so every await of the call shares the same two.
      */
     private static final class AsyncFunctionActivation {
+        /** Takes the value of the body, which does not settle the promise then; null for a function. */
+        private final Consumer<JSValue> completion;
         private final JSContext context;
         private JSPromise.ReactionRecord onAwaitFulfilled;
         private JSPromise.ReactionRecord onAwaitRejected;
         private final JSPromise outerPromise;
         private final JSGeneratorState state;
 
-        private AsyncFunctionActivation(JSContext context, JSGeneratorState state, JSPromise outerPromise) {
+        private AsyncFunctionActivation(JSContext context, JSGeneratorState state, JSPromise outerPromise,
+                Consumer<JSValue> completion) {
+            this.completion = completion;
             this.context = context;
             this.state = state;
             this.outerPromise = outerPromise;
@@ -1080,6 +1103,10 @@ public final class JSBytecodeFunction extends JSFunction {
                 state.clearSuspendedExecutionState();
                 if (outerPromise.rejectPendingException(context)) {
                     return;
+                }
+                if (completion != null) {
+                    completion.accept(result);
+                    result = JSUndefined.INSTANCE;
                 }
                 outerPromise.resolve(context, result);
             } catch (RuntimeException e) {

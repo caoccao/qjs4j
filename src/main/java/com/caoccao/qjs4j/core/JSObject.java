@@ -2004,6 +2004,9 @@ public non-sealed class JSObject extends JSValue {
             }
 
             propertyValues[offset] = value;
+            if (this instanceof JSArguments arguments) {
+                arguments.storeParameter(key, value);
+            }
             return true;
         }
         if (this instanceof JSStringObject string && string.isCharacterIndex(key)) {
@@ -2021,6 +2024,9 @@ public non-sealed class JSObject extends JSValue {
             }
             if (proto instanceof JSStringObject string && string.isCharacterIndex(key)) {
                 return failSet(key, throwOnFailure);
+            }
+            if (proto instanceof JSModuleNamespace namespace) {
+                return throwOnFailure && namespace.setWithReceiverAndException(key, value, receiver);
             }
             // TypedArray has exotic [[Set]] for canonical numeric index keys
             if (proto instanceof JSTypedArray typedArray) {
@@ -2048,8 +2054,8 @@ public non-sealed class JSObject extends JSValue {
     }
 
     private boolean setOnReceiver(JSPropertyKey key, JSValue value, JSObject receiver, boolean throwOnFailure) {
-        if (receiver instanceof JSModuleNamespace) {
-            return failSet(key, throwOnFailure);
+        if (receiver instanceof JSModuleNamespace namespace) {
+            return throwOnFailure && namespace.setWithReceiverAndException(key, value, namespace);
         }
         // An ordinary object storing a new named property on itself: setInternal has already found no own
         // property, and only an array index could live outside the shape, so step 2c's descriptor lookup can only

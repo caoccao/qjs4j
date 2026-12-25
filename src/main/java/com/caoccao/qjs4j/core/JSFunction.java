@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
 import com.caoccao.qjs4j.core.property.JSShape;
-import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
 
 /**
  * Abstract base class for JavaScript function types. In JavaScript, functions are objects, so JSFunction extends
@@ -82,10 +81,6 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
      * Get the number of formal parameters.
      */
     public abstract int getLength();
-
-    public JSModuleEnvironment getModuleEnvironment() {
-        return origin.moduleEnvironment;
-    }
 
     /**
      * Get the function name.
@@ -176,11 +171,11 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     }
 
     public void setEvalEnvironment(JSEvalEnvironment evalEnvironment) {
-        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.moduleEnvironment);
+        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename);
     }
 
     public void setEvalOrigin(String evalOrigin) {
-        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename, origin.moduleEnvironment);
+        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename);
     }
 
     public void setHomeObject(JSObject homeObject) {
@@ -188,11 +183,7 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     }
 
     public void setImportMetaFilename(String importMetaFilename) {
-        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename, origin.moduleEnvironment);
-    }
-
-    public void setModuleEnvironment(JSModuleEnvironment moduleEnvironment) {
-        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, moduleEnvironment);
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename);
     }
 
     @Override
@@ -204,8 +195,7 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
      * Where code comes from. Code that a function creates comes from the same place, so nearly all functions of a
      * script share one of these.
      */
-    private record Origin(JSEvalEnvironment evalEnvironment, String evalOrigin, String importMetaFilename,
-            JSModuleEnvironment moduleEnvironment) {
-        static final Origin UNKNOWN = new Origin(null, null, null, null);
+    private record Origin(JSEvalEnvironment evalEnvironment, String evalOrigin, String importMetaFilename) {
+        static final Origin UNKNOWN = new Origin(null, null, null);
     }
 }

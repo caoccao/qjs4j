@@ -21,16 +21,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Where an {@code export default} expression ends is a grammar question.
- * <p>
- * The line-oriented module transformer answered it by counting brackets, braces and parentheses and taking lines while
- * they were unbalanced. Balanced delimiters do not mark the end of an AssignmentExpression — {@code export default 1 +}
- * is balanced and incomplete — so a valid module became {@code let X = (0, 1 +);} and failed to parse at a position in
- * text the author never wrote. The count also had no notion of a regular expression literal, so {@code /\(/} opened a
- * depth that swallowed the statement after it, and the lexer read the {@code /} after {@code default} as division, so
- * such a module did not tokenise at all.
- * <p>
- * The parser decides it now, and V8 is the arbiter of what it should have decided.
+ * Where an {@code export default} expression ends is a grammar question, which neither balanced brackets nor the end of
+ * a line answers: {@code export default 1 +} goes on in the next line, and the parenthesis in {@code /\(/} opens
+ * nothing.
  */
 public class JSModuleDefaultExportExtentTest extends BaseJavetTest {
     @BeforeEach

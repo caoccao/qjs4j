@@ -128,7 +128,7 @@ final class ClassElementCompiler {
         }
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
-                functionExpression.getParams());
+                functionExpression.getFunctionParams());
         if (method.getValue().needsArguments()) {
             FunctionParametersCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
         }
@@ -146,7 +146,7 @@ final class ClassElementCompiler {
             functionContext.emitter.emitOpcode(Opcode.DROP);
         }
 
-        parameters.initialize(functionExpression, functionExpression.isGenerator());
+        parameters.initialize(functionExpression.isGenerator());
 
         FunctionBodyCompiler.METHOD.compile(functionContext, functionExpression, functionExpression.getBody());
 

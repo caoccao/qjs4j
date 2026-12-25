@@ -52,7 +52,11 @@ public final class StackFrame {
     /** The function's bytecode and shared execution caches, both null for a native call. */
     public final Bytecode bytecode;
     public final FunctionCaches caches;
-    private final StackFrame caller;
+    /**
+     * The frame below, from which the current activation began and which becomes current again when it ends; null while
+     * the frame is not running. A closure or a generator can keep a frame, but never those that happened to call it.
+     */
+    private StackFrame caller;
     private VarRef[] closedVarRefs;
     /**
      * Whether this frame has started defining a class with private names. Only then can its operand stack hold the
@@ -96,8 +100,6 @@ public final class StackFrame {
     private Map<String, JSValue> parameterVarBindings;
     /** The program counter of the instruction this frame is executing, or executed last. */
     public int pc;
-    /** The frame that was current when the current activation began, which becomes current again when it ends. */
-    StackFrame previousFrame;
     /**
      * Whether the code reads a closure variable by an index past this frame's own, which reaches a local
      * {@code CLOSE_LOC} closed (see {@link #getVarRef(int)}). Compiled code never does, and closing a local no closure
@@ -188,7 +190,7 @@ public final class StackFrame {
      *
      * @param virtualMachine
      *            the VM running the activation
-     * @param previousFrame
+     * @param caller
      *            the frame current when the activation begins
      * @param frameStackBase
      *            the operand stack depth at which the activation's operands start
@@ -197,10 +199,10 @@ public final class StackFrame {
      * @param savedStrictMode
      *            the caller's strict mode, restored when the activation ends
      */
-    public void activate(VirtualMachine virtualMachine, StackFrame previousFrame, int frameStackBase,
-            int restoreStackTop, boolean savedStrictMode) {
+    public void activate(VirtualMachine virtualMachine, StackFrame caller, int frameStackBase, int restoreStackTop,
+            boolean savedStrictMode) {
         this.virtualMachine = virtualMachine;
-        this.previousFrame = previousFrame;
+        this.caller = caller;
         this.frameStackBase = frameStackBase;
         this.restoreStackTop = restoreStackTop;
         this.savedStrictMode = savedStrictMode;
@@ -441,6 +443,11 @@ public final class StackFrame {
         return mapped ? mappedArgumentsObject : unmappedArgumentsObject;
     }
 
+    /**
+     * The frame below on the call stack: that of the code that called this frame's function or resumed its generator.
+     *
+     * @return the frame, or null for the first one and for a frame that is not running
+     */
     public StackFrame getCaller() {
         return caller;
     }
@@ -498,11 +505,7 @@ public final class StackFrame {
      * @return the frame, or null
      */
     public StackFrame getLexicalParentFrame() {
-        JSBytecodeFunction bytecodeFunction = (JSBytecodeFunction) function;
-        if (bytecodeFunction.isDirectEvalCode()) {
-            return caller;
-        }
-        return bytecodeFunction.isEvalDynamicScopeLookupEnabled() ? bytecodeFunction.getEvalDynamicScopeFrame() : null;
+        return ((JSBytecodeFunction) function).getEvalDynamicScopeFrame();
     }
 
     /**
@@ -566,10 +569,10 @@ public final class StackFrame {
      */
     public StackFrame getVariableEnvironmentFrame() {
         StackFrame frame = this;
-        // Direct-eval code runs in a frame of its own, called by the bytecode frame that called eval.
+        // Direct-eval code runs in a frame of its own.
         while (((JSBytecodeFunction) frame.function).isDirectEvalCode()
                 && !((JSBytecodeFunction) frame.function).isStrict()) {
-            frame = frame.caller;
+            frame = frame.getLexicalParentFrame();
         }
         return frame;
     }
@@ -680,6 +683,17 @@ public final class StackFrame {
      */
     boolean isStrictCode() {
         return strictCode;
+    }
+
+    /**
+     * End the current activation of this frame, for good or, for a generator, until it is resumed.
+     *
+     * @return the frame below, which becomes current again
+     */
+    StackFrame leave() {
+        StackFrame below = caller;
+        caller = null;
+        return below;
     }
 
     public void markDefiningPrivateNameClass() {

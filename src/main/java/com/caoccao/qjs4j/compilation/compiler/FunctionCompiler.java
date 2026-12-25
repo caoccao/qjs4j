@@ -47,7 +47,8 @@ final class FunctionCompiler {
             functionContext.strictMode = true;
         }
 
-        FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, node.getParams());
+        FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
+                node.getFunctionParams());
         boolean bindsOwnName = !declaration && node.getId() != null
                 && !node.getFunctionParams().bindsName(node.getId().getName());
         functionContext.declareEvalVariables(node, node.getBody(), bindsOwnName);
@@ -97,7 +98,7 @@ final class FunctionCompiler {
                     node.getId().getName());
         }
 
-        parameters.initialize(node, node.isGenerator());
+        parameters.initialize(node.isGenerator());
 
         // The parameter environment is fully built by now, so anything the body declares under the
         // function's own name takes over that name in a slot of its own. Bytecode emitted above for
@@ -130,13 +131,6 @@ final class FunctionCompiler {
             Integer index = functionContext.captureResolver.findCapturedBindingIndex(functionName);
             if (index != null) {
                 selfCaptureIndex = index;
-            }
-            if (functionName.equals(compilerContext.defaultExportFunctionName)) {
-                // The generated name and the space before it are no part of the source.
-                int nameIndex = node.getId().getLocation().offset() - node.getLocation().offset();
-                functionSource = functionSource.substring(0, nameIndex - 1)
-                        + functionSource.substring(nameIndex + functionName.length());
-                functionName = JSKeyword.DEFAULT;
             }
         }
         boolean constructable = !forceNonConstructor && !node.isAsync() && !node.isGenerator();

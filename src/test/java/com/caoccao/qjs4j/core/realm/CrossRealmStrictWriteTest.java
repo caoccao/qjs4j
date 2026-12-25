@@ -23,6 +23,8 @@ import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.module.JSImportNamespaceObject;
 import org.junit.jupiter.api.Test;
 
+import java.util.TreeMap;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -47,7 +49,7 @@ public class CrossRealmStrictWriteTest extends BaseTest {
         global.set(JSPropertyKey.fromString("frozenArrayB"), b.eval("Object.freeze([1, 2])"));
         global.set(JSPropertyKey.fromString("getterB"), b.eval("({ get g() { return 1; } })"));
         global.set(JSPropertyKey.fromString("sealedB"), b.eval("Object.seal({ s: 1 })"));
-        global.set(JSPropertyKey.fromString("namespaceB"), new JSImportNamespaceObject(b));
+        global.set(JSPropertyKey.fromString("namespaceB"), new JSImportNamespaceObject(b, new TreeMap<>()));
         return new JSContext[]{a, b};
     }
 

@@ -360,6 +360,31 @@ public class JSModuleLoaderHookTest extends ModuleFileTest {
         }
     }
 
+    @Test
+    public void testShadowRealmImportValueWaitsForATopLevelAwait() throws IOException {
+        Path module = moduleDirectory.resolve("waits.mjs");
+        Files.writeString(module,
+                "export const answer = await new Promise((resolve, reject) => { globalThis.settle = { resolve, reject }; });");
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setShadowRealmEnabled(true)
+                .setModuleLoader(new JSFileSystemModuleLoader(moduleDirectory)));
+                JSContext realmContext = runtime.createContext()) {
+            realmContext.getGlobalObject().set("modulePath", new JSString(module.toString()));
+            assertThat(evalAndSettle(realmContext, """
+                    globalThis.result = [];
+                    globalThis.realms = [new ShadowRealm(), new ShadowRealm()];
+                    for (const realm of realms) {
+                      realm.importValue(modulePath, 'answer').then(v => result.push(v), e => result.push(e.name));
+                    }
+                    """, "main.mjs")).isEqualTo("[]");
+            assertThat(evalAndSettle(realmContext, """
+                    realms[0].evaluate("settle.resolve(42); 0");
+                    realms[1].evaluate("settle.reject(new Error('no')); 0");
+                    await null;
+                    globalThis.result = result.join();
+                    """, "settle.mjs")).isEqualTo("42,TypeError");
+        }
+    }
+
     private static String evalAndSettle(JSContext moduleContext, String source, String filename) {
         moduleContext.eval(source, filename, true);
         moduleContext.processMicrotasks();

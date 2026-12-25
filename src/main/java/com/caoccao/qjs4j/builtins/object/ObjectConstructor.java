@@ -63,6 +63,9 @@ public final class ObjectConstructor {
             for (JSPropertyKey key : keys) {
                 // Step 4c.i / 4c.iii: enumerable own property? Only that bit is needed.
                 if (!sourceObj.isOwnPropertyEnumerable(key)) {
+                    if (context.hasPendingException()) {
+                        return JSUndefined.INSTANCE;
+                    }
                     continue;
                 }
 

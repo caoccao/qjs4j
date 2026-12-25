@@ -7,6 +7,8 @@
 - After the host clears an interrupt, the next `JSContext.eval()` can use the full configured call depth again, even if the interrupted script was deep in recursion. If a host callback handles termination of a nested evaluation, the outer script resumes in its original strict mode.
 - A loop that keeps running gets JVM bytecode of its own, which HotSpot compiles to machine code. `JSRuntimeOptions.setLoopCompilationThreshold(long)` sets how much work a loop does before that. Pass a negative number if the host cannot define classes at run time, for example in a GraalVM native image.
 - Most types of the `com.caoccao.qjs4j.vm` package are now in child packages, for example `vm.bytecode.Bytecode` and `vm.opcode.Opcode`. They are engine internals. If an application imports them, update its imports.
+- `JSContext.eval()` runs a module again if its name is the same but its source has changed. Before, it did nothing. A module that fails can be evaluated again.
+- `JSContext` no longer has `moduleLinker()`, `importBindingInstaller()` and the other internals of the former module loading. To import a module from Java, use `loadDynamicImportModule(specifier, referrerFilename)`.
 
 ### JavaScript behavior
 
@@ -40,7 +42,19 @@
 - `class A extends undefined {}` throws a `TypeError`.
 - A shorthand property with an initializer, as in `{ a = 1 }`, is a syntax error everywhere except in a destructuring pattern, for example in `f([{ a = 1 }])`. So are `class {}` as a statement, a pattern after `...` in an object pattern, and a literal on the left of a compound assignment, as in `[a] += 1`.
 - Classes and functions can be named `async`, `of`, `as` or `from`, and `let` can declare variables with these names.
-- Exported functions can have destructured parameters, and there can be comments and line breaks between the keywords of an export. Before, modules with code such as `export function f({ a }) { return a; }` were rejected with a syntax error. `String()` of an anonymous `export default function () {}` returns its source text. Before, it showed an internal name.
+- The parameters of a function are initialized in order. Default values can use the names of earlier destructured parameters, as in `function f({ a, b }, c = a + b) {}`. Before, `c` was `NaN`. Reading a parameter that comes later, a rest parameter included, throws a `ReferenceError`.
+- In a non-strict function, `arguments[0]` always has the current value of the first parameter, and the other way round. Before, it could return an old value, and `Reflect.set`, `Object.assign` and array methods on `arguments` did not change the parameters. The legacy `f.arguments` also has the current values, unless a closure uses the parameter, and is a new object each time it is read, as in V8.
+- Functions that contain `eval` or that `eval` code creates, and suspended generators and async functions, no longer keep the variables of all their callers in memory.
+- Import and export declarations can have any white space, comments and line breaks between their parts, or none, as in the minified `import{q}from'./b.mjs'`. Default imports can be named `from`, `as`, `of` or `async`. Several declarations can share a line, and a module can start with `#!`.
+- In import cycles, a module can call the functions of a module that has not run yet, also through a namespace. Reading a `let`, `const` or class of such a module throws a `ReferenceError`. Before, all of them were `undefined`.
+- `import()` in code from `eval` or `new Function` finds modules relative to the module or script that contains the call. Before, a function called from another module looked in that module's directory.
+- `ShadowRealm.prototype.importValue` waits for modules that have a top-level `await`.
+- `for...in` over a proxy that is revoked, or whose traps return something invalid, throws at the loop, so a `try` around the loop catches the error. Before, the loop went on and the error came later.
+- Stack traces of modules that export something have the line numbers of the source file.
+- `import { if } from './a.mjs'`, `import eval from './a.mjs'`, and an import with the same name as a `let`, `const`, class or function of the module are syntax errors.
+- A payload imported with `type: 'json'` is parsed as JSON whatever the name of its file is. Before, only files ending in `.json` were.
+- Modules load about ten times faster, and reading an import takes as long as reading any other variable.
+- Exported functions can have destructured parameters. Before, modules with code such as `export function f({ a }) { return a; }` were rejected with a syntax error. `String()` of an anonymous `export default function () {}` returns its source text. Before, it showed an internal name.
 - A comma without an argument, as in `f(,)`, is a syntax error. The `in` operator is allowed inside brackets in the head of a `for` loop, as in `for (let x = f('a' in object); ;)`. Before, this was a syntax error.
 - `super()` in an arrow function, in direct `eval` or in a default parameter value now adds the fields and private methods of the class to the instance.
 - Field initializers no longer see the parameters and variables of the constructor. In `const a = 1; class C { x = a; constructor(a) {} }`, `x` is always `1`.

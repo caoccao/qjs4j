@@ -48,7 +48,6 @@ public final class Compiler {
     private Set<String> blockedAnnexBFunctionNames;
     private boolean classFieldEval;
     private JSContext context;
-    private String defaultExportFunctionName;
     private boolean evalAllowNewTarget;
     private boolean evalAllowSuperCall;
     private boolean evalAllowSuperProperty;
@@ -114,10 +113,11 @@ public final class Compiler {
         boolean isModule = ast.isModule();
         try {
             validateTopLevelUsingDeclarations(ast, isModule);
-            BytecodeCompiler compiler = new BytecodeCompiler(evalSurroundings);
+            BytecodeCompiler compiler = isModule
+                    ? new BytecodeCompiler(ast.getModuleEntries())
+                    : new BytecodeCompiler(evalSurroundings);
             compiler.setContext(context);
             compiler.setSourceCode(source);
-            compiler.setDefaultExportFunctionName(defaultExportFunctionName);
             compiler.setPredeclareProgramLexicalsAsLocals(predeclareProgramLexicalsAsLocals);
             if (isEval) {
                 compiler.setEvalMode(true);
@@ -140,7 +140,7 @@ public final class Compiler {
             if (!isModule && !isEval) {
                 func.setScriptLexicalNames(ast.getGlobalDeclarations().lexicalDeclarations());
             }
-            return new CompileResult(func, ast);
+            return new CompileResult(func, ast, compiler.getModuleVariables());
         } catch (JSCompilerException | JSErrorException e) {
             throw e;
         } catch (StackOverflowError e) {
@@ -219,19 +219,6 @@ public final class Compiler {
 
     public Compiler setContext(JSContext context) {
         this.context = context;
-        return this;
-    }
-
-    /**
-     * Set the generated name that a module's source declares its default export under when that is an anonymous
-     * function. The function's name is {@code default}, and its source text does not have the generated one.
-     *
-     * @param defaultExportFunctionName
-     *            the name, or null for none
-     * @return this compiler for chaining
-     */
-    public Compiler setDefaultExportFunctionName(String defaultExportFunctionName) {
-        this.defaultExportFunctionName = defaultExportFunctionName;
         return this;
     }
 
@@ -345,6 +332,15 @@ public final class Compiler {
         }
     }
 
-    public record CompileResult(JSBytecodeFunction function, Program ast) {
+    /**
+     * @param function
+     *            the function that runs the program
+     * @param ast
+     *            the program
+     * @param moduleVariables
+     *            the slots of the variables of a module's top level in the function's frame, by name; null for a
+     *            program that is no module
+     */
+    public record CompileResult(JSBytecodeFunction function, Program ast, Map<String, Integer> moduleVariables) {
     }
 }

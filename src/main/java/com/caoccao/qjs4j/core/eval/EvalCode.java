@@ -51,7 +51,6 @@ final class EvalCode {
     private final String filename;
     private final Compiler.CacheKey key;
     private final Kind kind;
-    private final boolean module;
     private final boolean newTargetAllowed;
     private Program program;
     private final String source;
@@ -65,19 +64,15 @@ final class EvalCode {
      *            the source
      * @param filename
      *            the name the code gives as its own
-     * @param module
-     *            whether the source is a module
      * @param kind
      *            what the code is evaluated as
      * @param inheritedStrictMode
      *            whether the caller of a direct eval is strict
      */
-    EvalCode(JSContext context, String source, String filename, boolean module, Kind kind,
-            boolean inheritedStrictMode) {
+    EvalCode(JSContext context, String source, String filename, Kind kind, boolean inheritedStrictMode) {
         this.context = context;
         this.source = source;
         this.filename = filename;
-        this.module = module;
         this.kind = kind;
         compiler = new Compiler(source, filename).setContext(context);
         callerFrame = kind == Kind.DIRECT_EVAL ? context.getVirtualMachine().getCurrentFrame() : null;
@@ -121,7 +116,7 @@ final class EvalCode {
         newTargetAllowed = newTarget;
         superCallAllowed = superCall;
         superPropertyAllowed = superProperty;
-        key = module ? null : compiler.getCacheKey(scope);
+        key = compiler.getCacheKey(scope);
     }
 
     /**
@@ -164,7 +159,7 @@ final class EvalCode {
         }
         compiler.setBlockedAnnexBFunctionNames(blockedAnnexBFunctionNames);
         compiler.setVariableObjectFunctionNames(variableObjectFunctionNames);
-        Compiler.CompileResult result = program == null ? compiler.compile(module) : compiler.compile(program);
+        Compiler.CompileResult result = program == null ? compiler.compile(false) : compiler.compile(program);
         program = result.ast();
         CompiledCode code = new CompiledCode(result);
         if (creationScope != null) {
@@ -175,11 +170,6 @@ final class EvalCode {
             context.getCompilationCache().add(key, code);
         }
         return code;
-    }
-
-    /** Whether a module, which {@link #compile(Set, Set)} has compiled, has a top-level await. */
-    boolean containsAwait() {
-        return program.containsAwait();
     }
 
     /**
@@ -221,7 +211,7 @@ final class EvalCode {
         }
         if (program == null) {
             try {
-                program = compiler.parse(module);
+                program = compiler.parse(false);
             } catch (JSCompilerException | JSErrorException ignored) {
                 return null;
             }
@@ -258,11 +248,6 @@ final class EvalCode {
         return superPropertyAllowed;
     }
 
-    /** Set the name that the code declares an anonymous default export function under, or null for none. */
-    void setDefaultExportFunctionName(String name) {
-        compiler.setDefaultExportFunctionName(name);
-    }
-
     /** Whether the call of a direct eval is in a class field initializer or a static block, as its instruction says. */
     private static boolean isInClassInitializer(Bytecode code, int pc) {
         int flags = switch (Opcode.decode(code.getInstructions()[pc])) {
@@ -281,7 +266,7 @@ final class EvalCode {
         INDIRECT_EVAL,
         /** A script whose top-level lexical bindings are its own. */
         LOCAL_SCRIPT,
-        /** Any other script, or a module. */
+        /** Any other script. */
         PROGRAM
     }
 }

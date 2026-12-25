@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.utils;
 
-/** Escape grammar shared by JavaScript string literals, module names and template segments. */
+/** Escape grammar shared by JavaScript string literals and template segments. */
 public final class StringEscapes {
     private StringEscapes() {
     }
@@ -34,7 +34,8 @@ public final class StringEscapes {
         };
     }
 
-    private static String decode(String text, boolean template) {
+    /** Cook a template segment. An invalid escape gives a tagged template an undefined cooked value. */
+    public static String template(String text) {
         int slash = text == null ? -1 : text.indexOf('\\');
         if (slash < 0) {
             return text;
@@ -45,41 +46,31 @@ public final class StringEscapes {
             result.append(text, start, slash);
             int next = slash + 1;
             if (next == text.length()) {
-                return template ? null : result.append('\\').toString();
+                return null;
             }
             char ch = text.charAt(next++);
             switch (ch) {
                 case 'x' -> {
                     int value = AsciiHex.read(text, next, 2);
-                    if (value >= 0) {
-                        result.append((char) value);
-                        next += 2;
-                    } else if (template) {
+                    if (value < 0) {
                         return null;
-                    } else {
-                        result.append(ch);
                     }
+                    result.append((char) value);
+                    next += 2;
                 }
                 case 'u' -> {
                     UnicodeEscape escape = unicode(text, next);
-                    if (escape != null) {
-                        result.appendCodePoint(escape.value());
-                        next = escape.end();
-                    } else if (template) {
+                    if (escape == null) {
                         return null;
-                    } else {
-                        result.append(ch);
                     }
+                    result.appendCodePoint(escape.value());
+                    next = escape.end();
                 }
                 case '0' -> {
                     if (next < text.length() && text.charAt(next) >= '0' && text.charAt(next) <= '9') {
-                        if (template) {
-                            return null;
-                        }
-                        result.append('\\').append(ch);
-                    } else {
-                        result.append('\0');
+                        return null;
                     }
+                    result.append('\0');
                 }
                 case '\r' -> {
                     if (next < text.length() && text.charAt(next) == '\n') {
@@ -90,7 +81,7 @@ public final class StringEscapes {
                     // Line continuations contribute no character.
                 }
                 default -> {
-                    if (template && ch >= '1' && ch <= '9') {
+                    if (ch >= '1' && ch <= '9') {
                         return null;
                     }
                     result.append(character(ch));
@@ -100,16 +91,6 @@ public final class StringEscapes {
             slash = text.indexOf('\\', start);
         }
         return result.append(text, start, text.length()).toString();
-    }
-
-    /** Decode a module string that the parser already validated, preserving legacy octal spelling. */
-    public static String moduleString(String text) {
-        return decode(text, false);
-    }
-
-    /** Cook a template segment. An invalid escape gives a tagged template an undefined cooked value. */
-    public static String template(String text) {
-        return decode(text, true);
     }
 
     /** Read the four-digit or braced form starting immediately after the letter u. */
