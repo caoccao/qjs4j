@@ -224,13 +224,16 @@ final class ClassParser extends GrammarProduction {
             return null;
         }
         boolean savedSuperPropertyAllowed = parserContext.superPropertyAllowed;
+        boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
         parserContext.superPropertyAllowed = true;
+        parserContext.inOperatorAllowed = true;
         parserContext.enterClassInitializer(false);
         try {
             return parserContext.expressions.parseAssignmentExpression();
         } finally {
             parserContext.exitFunctionContext();
             parserContext.superPropertyAllowed = savedSuperPropertyAllowed;
+            parserContext.inOperatorAllowed = savedInOperatorAllowed;
         }
     }
 
@@ -321,7 +324,9 @@ final class ClassParser extends GrammarProduction {
      */
     private StaticBlock parseStaticBlock() {
         boolean savedSuperPropertyAllowed = parserContext.superPropertyAllowed;
+        boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
         parserContext.superPropertyAllowed = true;
+        parserContext.inOperatorAllowed = true;
         parserContext.enterClassInitializer(true);
         Deque<Set<String>> enclosingLabels = parserContext.enterFunctionLabelScope();
         try {
@@ -331,6 +336,7 @@ final class ClassParser extends GrammarProduction {
             parserContext.exitFunctionLabelScope(enclosingLabels);
             parserContext.exitFunctionContext();
             parserContext.superPropertyAllowed = savedSuperPropertyAllowed;
+            parserContext.inOperatorAllowed = savedInOperatorAllowed;
         }
     }
 

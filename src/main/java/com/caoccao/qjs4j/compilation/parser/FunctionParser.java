@@ -149,7 +149,11 @@ final class FunctionParser extends GrammarProduction {
 
     private <T extends ASTNode> T parseFunctionDefinition(Identifier id, SourceLocation location, boolean isAsync,
             boolean isGenerator, String methodKind, FunctionFactory<T> factory) {
+        boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
         parserContext.enterFunctionContext(isAsync, isGenerator);
+        // Function parameters and bodies are parsed with [+In], even when the function expression occurs in a for
+        // head whose initializer is parsed with [-In].
+        parserContext.inOperatorAllowed = true;
         boolean savedInFunctionBody = parserContext.inFunctionBody;
         try {
             // A declaration's name was read in its enclosing scope. An expression binds its name here.
@@ -182,6 +186,7 @@ final class FunctionParser extends GrammarProduction {
         } finally {
             parserContext.inFunctionBody = savedInFunctionBody;
             parserContext.exitFunctionContext();
+            parserContext.inOperatorAllowed = savedInOperatorAllowed;
         }
     }
 

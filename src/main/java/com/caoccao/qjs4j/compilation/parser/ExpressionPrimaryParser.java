@@ -667,7 +667,9 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         if (radix == 10) {
             return new Literal(parseDecimalOrLegacyOctal(digits), location);
         }
-        return new Literal((double) Long.parseLong(digits, radix), location);
+        // Numeric literals are Numbers even when their integer value does not fit in a long. BigInteger's conversion
+        // performs the same correctly rounded conversion to binary64 for both the signed and unsigned ranges.
+        return new Literal(new BigInteger(digits, radix).doubleValue(), location);
     }
 
     /**

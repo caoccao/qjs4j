@@ -121,7 +121,7 @@ final class TokenCursor {
 
     boolean hasFunctionName() {
         return switch (currentToken.type()) {
-            case IDENTIFIER, AWAIT, YIELD, LET -> true;
+            case AS, ASYNC, FROM, IDENTIFIER, OF, AWAIT, YIELD, LET -> true;
             default -> false;
         };
     }

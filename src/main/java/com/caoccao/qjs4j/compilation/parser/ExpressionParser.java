@@ -43,6 +43,10 @@ final class ExpressionParser extends GrammarProduction {
     private ArrowFunctionExpression parseArrowBody(FunctionParams params, boolean async, SourceLocation location) {
         int enclosingAsyncNesting = parserContext.enterArrowFunction(async);
         boolean enclosingStaticInit = parserContext.inClassStaticInit;
+        boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
+        if (tokens.match(TokenType.LBRACE)) {
+            parserContext.inOperatorAllowed = true;
+        }
         parserContext.inClassStaticInit = false;
         ASTNode body;
         try {
@@ -50,6 +54,7 @@ final class ExpressionParser extends GrammarProduction {
         } finally {
             parserContext.inClassStaticInit = enclosingStaticInit;
             parserContext.exitArrowFunction(enclosingAsyncNesting);
+            parserContext.inOperatorAllowed = savedInOperatorAllowed;
         }
         return finishArrow(params, body, async, location);
     }
@@ -96,16 +101,23 @@ final class ExpressionParser extends GrammarProduction {
                 if (tokens.match(TokenType.LPAREN) && peekPastParensIsArrow()) {
                     int enclosingAsyncNesting = parserContext.enterArrowFunction(true);
                     boolean savedInClassStaticInit = parserContext.inClassStaticInit;
+                    boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
+                    parserContext.inOperatorAllowed = true;
                     parserContext.inClassStaticInit = false;
                     try {
                         tokens.advance();
                         FunctionParams funcParams = parserContext.functions.parseFunctionParameters();
                         tokens.advance();
+                        parserContext.inOperatorAllowed = savedInOperatorAllowed;
+                        if (tokens.match(TokenType.LBRACE)) {
+                            parserContext.inOperatorAllowed = true;
+                        }
 
                         return finishArrow(funcParams, readArrowBody(), true, location);
                     } finally {
                         parserContext.inClassStaticInit = savedInClassStaticInit;
                         parserContext.exitArrowFunction(enclosingAsyncNesting);
+                        parserContext.inOperatorAllowed = savedInOperatorAllowed;
                     }
                 }
             }
