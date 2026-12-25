@@ -93,6 +93,8 @@ public final class RealmIntrinsics {
     private JSObject cachedArrayPrototype;
     private JSObject cachedDatePrototype;
     private JSObject cachedErrorConstructor;
+    // Cached Function.prototype for fast closure creation
+    private JSObject cachedFunctionPrototype;
     // Cached Object.prototype for fast internal object creation
     private JSObject cachedObjectPrototype;
     private JSObject cachedPromiseConstructor;
@@ -195,8 +197,9 @@ public final class RealmIntrinsics {
         // Array.prototype and its @@iterator, %Array.prototype.values%, exist once the realm is initialized.
         cachedArrayPrototype = intrinsicPrototypes.get(JSArray.NAME);
         arrayPrototypeValues = (JSObject) cachedArrayPrototype.get(JSPropertyKey.SYMBOL_ITERATOR);
+        cachedFunctionPrototype = intrinsicPrototypes.get(JSFunction.NAME);
         errorPrototypeToString = intrinsicPrototypes.get(JSError.NAME).get(JSPropertyKey.TO_STRING);
-        functionPrototypeCall = intrinsicPrototypes.get(JSFunction.NAME).get("call");
+        functionPrototypeCall = cachedFunctionPrototype.get("call");
         objectPrototypeToString = intrinsicPrototypes.get(JSObject.NAME).get(JSPropertyKey.TO_STRING);
         regExpPrototypeExec = cachedRegExpPrototype == null
                 ? null
@@ -304,6 +307,10 @@ public final class RealmIntrinsics {
             disposeCapabilityPrototype = JSDisposeCapability.createPrototype(context);
         }
         return disposeCapabilityPrototype;
+    }
+
+    public JSObject getFunctionPrototype() {
+        return cachedFunctionPrototype;
     }
 
     public JSContext getFunctionRealm(JSObject constructor) {
@@ -578,6 +585,7 @@ public final class RealmIntrinsics {
         cachedArrayPrototype = null;
         cachedDatePrototype = null;
         cachedErrorConstructor = null;
+        cachedFunctionPrototype = null;
         cachedObjectPrototype = null;
         cachedPromiseConstructor = null;
         cachedPromisePrototype = null;

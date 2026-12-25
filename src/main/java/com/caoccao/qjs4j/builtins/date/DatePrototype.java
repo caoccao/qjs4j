@@ -100,10 +100,6 @@ public final class DatePrototype {
         return getDateString(context, thisArg, FORMAT_LOCALE, PART_ALL);
     }
 
-    public static JSValue getDate(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_DATE, true, false);
-    }
-
     private static JSValue getDateField(JSContext context, JSValue thisArg, int fieldIndex, boolean isLocal,
             boolean getYearLegacy) {
         JSDate date = requireDate(context, thisArg, "get");
@@ -202,10 +198,7 @@ public final class DatePrototype {
                     appendPadded(builder, magnitude / 60, 2);
                     appendPadded(builder, magnitude % 60, 2);
                     // The zone's name follows the offset in toTimeString() as in toString(), as V8 prints it.
-                    JSStackFrame frame = context.getCurrentStackFrame();
-                    boolean useLongName = frame != null && !"<eval>".equals(frame.filename());
-                    builder.append(" (").append(JSDate.getTimezoneName((long) date.getTimeValue(), useLongName))
-                            .append(')');
+                    builder.append(" (").append(JSDate.getTimezoneName((long) date.getTimeValue(), true)).append(')');
                 }
                 case FORMAT_ISO -> {
                     builder.append('.');
@@ -216,34 +209,6 @@ public final class DatePrototype {
             }
         }
         return new JSString(builder.toString());
-    }
-
-    public static JSValue getDay(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_DAY, true, false);
-    }
-
-    public static JSValue getFullYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_YEAR, true, false);
-    }
-
-    public static JSValue getHours(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_HOURS, true, false);
-    }
-
-    public static JSValue getMilliseconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_MILLISECONDS, true, false);
-    }
-
-    public static JSValue getMinutes(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_MINUTES, true, false);
-    }
-
-    public static JSValue getMonth(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_MONTH, true, false);
-    }
-
-    public static JSValue getSeconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_SECONDS, true, false);
     }
 
     public static JSValue getTime(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -264,38 +229,6 @@ public final class DatePrototype {
             return JSNumber.of(Double.NaN);
         }
         return JSNumber.of(JSDate.getTimezoneOffsetMinutes((long) JSDate.trunc(value)));
-    }
-
-    public static JSValue getUTCDate(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_DATE, false, false);
-    }
-
-    public static JSValue getUTCDay(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_DAY, false, false);
-    }
-
-    public static JSValue getUTCFullYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_YEAR, false, false);
-    }
-
-    public static JSValue getUTCHours(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_HOURS, false, false);
-    }
-
-    public static JSValue getUTCMilliseconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_MILLISECONDS, false, false);
-    }
-
-    public static JSValue getUTCMinutes(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_MINUTES, false, false);
-    }
-
-    public static JSValue getUTCMonth(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_MONTH, false, false);
-    }
-
-    public static JSValue getUTCSeconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_SECONDS, false, false);
     }
 
     public static JSValue getYear(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -573,5 +506,43 @@ public final class DatePrototype {
 
     public static JSValue valueOf(JSContext context, JSValue thisArg, JSValue[] args) {
         return getTime(context, thisArg, args);
+    }
+
+    /** The getters of one component. They read the date alone. */
+    public enum Component implements JSNativeCallback.Pure {
+        DATE(FIELD_DATE, true),
+        DAY(FIELD_DAY, true),
+        FULL_YEAR(FIELD_YEAR, true),
+        HOURS(FIELD_HOURS, true),
+        MILLISECONDS(FIELD_MILLISECONDS, true),
+        MINUTES(FIELD_MINUTES, true),
+        MONTH(FIELD_MONTH, true),
+        SECONDS(FIELD_SECONDS, true),
+        UTC_DATE(FIELD_DATE, false),
+        UTC_DAY(FIELD_DAY, false),
+        UTC_FULL_YEAR(FIELD_YEAR, false),
+        UTC_HOURS(FIELD_HOURS, false),
+        UTC_MILLISECONDS(FIELD_MILLISECONDS, false),
+        UTC_MINUTES(FIELD_MINUTES, false),
+        UTC_MONTH(FIELD_MONTH, false),
+        UTC_SECONDS(FIELD_SECONDS, false);
+
+        private final int field;
+        private final boolean local;
+
+        Component(int field, boolean local) {
+            this.field = field;
+            this.local = local;
+        }
+
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+            return getDateField(context, receiver, field, local, false);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return receiver instanceof JSDate date ? JSNumber.of(date.getDateField(field, local)) : null;
+        }
     }
 }

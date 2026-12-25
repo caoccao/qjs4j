@@ -169,7 +169,8 @@ public non-sealed class JSObject extends JSValue {
         this.prototype = prototype;
     }
 
-    private JSObject(JSContext context, JSObject prototype, JSShape shape, JSValue[] propertyValues) {
+    /** Create an object with its first own properties, whose values it takes over. */
+    JSObject(JSContext context, JSObject prototype, JSShape shape, JSValue[] propertyValues) {
         this.context = context;
         this.prototype = prototype;
         this.shape = shape;
@@ -310,6 +311,15 @@ public non-sealed class JSObject extends JSValue {
     /** CreateDataProperty defines an own, writable, enumerable and configurable data property. */
     public boolean createDataProperty(JSPropertyKey key, JSValue value) {
         return defineProperty(key, value, JSPropertyDescriptor.DataState.All);
+    }
+
+    /**
+     * Add a private field, method or accessor to this object, or the missing half of a private accessor. Private
+     * elements are not properties: an object that is not extensible gets them too, and neither a proxy's traps nor the
+     * {@code [[DefineOwnProperty]]} of an exotic object sees them.
+     */
+    public void definePrivatePropertyDirect(JSPropertyKey key, JSPropertyDescriptor descriptor) {
+        definePropertyInternal(key, descriptor);
     }
 
     /**
@@ -1115,6 +1125,14 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * A private element of this object itself, or null when it has none with the name: a proxy's traps, the prototypes
+     * and the {@code [[GetOwnProperty]]} of an exotic object have no part in it.
+     */
+    public final JSPropertyDescriptor getOwnPrivatePropertyDescriptorDirect(JSPropertyKey key) {
+        return readOwnPropertyFromStorage(key);
+    }
+
+    /**
      * Get the property descriptor for a property.
      * <p>
      * The returned descriptor is the caller's own: a plain object makes it from its storage for the call, and any other
@@ -1357,6 +1375,11 @@ public non-sealed class JSObject extends JSValue {
         return getClass() == JSObject.class;
     }
 
+    /** Whether this object itself has a private element; see {@link #getOwnPrivatePropertyDescriptorDirect}. */
+    public final boolean hasOwnPrivatePropertyDirect(JSPropertyKey key) {
+        return getOwnPropertyOffset(key) >= 0;
+    }
+
     /**
      * Check if object has an own property by key.
      */
@@ -1558,13 +1581,6 @@ public non-sealed class JSObject extends JSValue {
         return descriptor != null && descriptor.isEnumerable();
     }
 
-    private boolean isPrivateSymbolKey(JSPropertyKey key) {
-        if (key == null || !key.isSymbol()) {
-            return false;
-        }
-        return key.asSymbol().isPrivateName();
-    }
-
     /** Returns the enumerability of the first matching own or inherited property. */
     public final boolean isPropertyEnumerable(JSPropertyKey key) {
         JSObject currentObject = this;
@@ -1709,10 +1725,10 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
-     * Get all own property keys.
+     * {@link #getOwnPropertyKeys()}, which subclasses override, as an array.
      */
     public JSPropertyKey[] ownPropertyKeys() {
-        return getOrderedOwnKeys(false).toArray(new JSPropertyKey[0]);
+        return getOwnPropertyKeys().toArray(new JSPropertyKey[0]);
     }
 
     /**
@@ -2000,6 +2016,9 @@ public non-sealed class JSObject extends JSValue {
             propertyValues[offset] = value;
             return true;
         }
+        if (this instanceof JSStringObject string && string.isCharacterIndex(key)) {
+            return failSet(key, throwOnFailure);
+        }
 
         // Property doesn't exist on own object - walk prototype chain for setters/writability checks.
         // Per ES spec 9.1.9.1 OrdinarySet, if a prototype is an exotic object, delegate to its [[Set]].
@@ -2009,6 +2028,9 @@ public non-sealed class JSObject extends JSValue {
         while (proto != null) {
             if (proto instanceof JSProxy proxy) {
                 return proxy.setWithResult(key, value, receiver);
+            }
+            if (proto instanceof JSStringObject string && string.isCharacterIndex(key)) {
+                return failSet(key, throwOnFailure);
             }
             // TypedArray has exotic [[Set]] for canonical numeric index keys
             if (proto instanceof JSTypedArray typedArray) {
@@ -2353,6 +2375,14 @@ public non-sealed class JSObject extends JSValue {
                     && !bytecodeFunction.isAsync() && !bytecodeFunction.isGenerator();
         }
         return false;
+    }
+
+    /** Whether a key is a private name, which no list of an object's properties contains. */
+    static boolean isPrivateSymbolKey(JSPropertyKey key) {
+        if (key == null || !key.isSymbol()) {
+            return false;
+        }
+        return key.asSymbol().isPrivateName();
     }
 
     /** ECMAScript SameValue, including NaN equality and distinct signed zeroes. */

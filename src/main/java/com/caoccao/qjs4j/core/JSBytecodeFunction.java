@@ -51,66 +51,28 @@ public final class JSBytecodeFunction extends JSFunction {
 
     public static final String NAME = JSFunction.NAME;
 
-    /**
-     * The prefix of the local that holds the object of a {@code with} statement, followed by the number of with objects
-     * visible where the statement is, in the function and the functions enclosing it.
-     */
-    public static final String WITH_OBJECT_LOCAL_PREFIX = "#withObject";
-    /**
-     * The local slot a named function expression sets on entering its body, or -1.
-     * <p>
-     * See {@link #getParameterScopeFunctionName()} for what it is for.
-     */
-    private int bodyScopeEnteredLocalIndex = -1;
     private JSFunction capturedActiveFunction;
     private VarRef capturedDerivedThisRef;
     private JSValue capturedNewTarget;
     private JSValue capturedThisArg;
-    private String[] capturedVarNames;
-    private int[] captureSourceInfos;
     private boolean classConstructor;
     private IdentityHashMap<JSSymbol, JSSymbol> classPrivateSymbolRemap;
-    private Set<JSSymbol> classPrivateSymbols;
     private final JSValue[] closureVars;
     private boolean derivedConstructor;
     private boolean directEvalCode;
-    private boolean displaysAsArgumentsObjectInToString;
     private StackFrame evalDynamicScopeFrame;
     private boolean evalDynamicScopeLookupEnabled;
     private boolean evalSuperCallAllowed;
-    private boolean hasArgumentsParameterBinding;
-    private boolean hasParameterExpressions;
-    /**
-     * The named-function-expression bindings this function captured from enclosing parameter environments. Never null.
-     * <p>
-     * See {@link #getInheritedParameterScopeFunctionNames()}.
-     */
-    private Set<String> inheritedParameterScopeFunctionNames = Set.of();
-    private final boolean isArrow;
-    private final boolean isAsync;
-    private final boolean isConstructor;
-    private final boolean isGenerator;
-    private final int length;
-    private final String name;
     private boolean newTargetAllowed;
-    /**
-     * The name of this named function expression when its body redeclares it, else null.
-     * <p>
-     * See {@link #getActiveParameterScopeFunctionName(StackFrame)}.
-     */
-    private String parameterScopeFunctionName;
     /**
      * Whether this is the function a script, module or eval body was compiled into, rather than a function the source
      * declared. A stack trace prints such a frame by its position alone, as V8 does.
      */
     private boolean program;
-    private final JSObject prototype;
-    private final int selfCaptureIndex;
-    private int selfLocalIndex;
-    private String sourceCode;
-    private final boolean strict;
+    /** The code and everything else that all closures of it have in common. */
     private final FunctionTemplate template;
     private VarRef[] varRefs;
+
     /**
      * Create a bytecode function with full configuration.
      */
@@ -127,29 +89,13 @@ public final class JSBytecodeFunction extends JSFunction {
     public JSBytecodeFunction(JSContext context, Bytecode bytecode, String name, int length, JSValue[] closureVars,
             JSObject prototype, boolean isConstructor, boolean isAsync, boolean isGenerator, boolean isArrow,
             boolean strict, String sourceCode, int selfCaptureIndex) {
-        this(context, new FunctionTemplate(bytecode), name, length, closureVars, prototype, isConstructor, isAsync,
-                isGenerator, isArrow, strict, sourceCode, selfCaptureIndex);
-    }
-
-    private JSBytecodeFunction(JSContext context, FunctionTemplate template, String name, int length,
-            JSValue[] closureVars, JSObject prototype, boolean isConstructor, boolean isAsync, boolean isGenerator,
-            boolean isArrow, boolean strict, String sourceCode, int selfCaptureIndex) {
         super(context);
-        this.template = template;
-        this.name = name != null ? name : "";
-        this.length = length;
+        template = new FunctionTemplate(bytecode, name != null ? name : "", length, isConstructor, isAsync, isGenerator,
+                isArrow, strict, selfCaptureIndex);
+        template.sourceCode = sourceCode;
         this.closureVars = closureVars != null ? closureVars : JSValue.NO_ARGS;
-        this.prototype = prototype;
-        this.isConstructor = isConstructor;
-        this.isAsync = isAsync;
-        this.isGenerator = isGenerator;
-        this.isArrow = isArrow;
-        this.strict = strict;
-        this.sourceCode = sourceCode;
-        this.selfCaptureIndex = selfCaptureIndex;
-        selfLocalIndex = -1;
 
-        initializeNameAndLength(this.name, JSNumber.of(length));
+        initializeNameAndLength(template.nameValue, template.lengthValue);
 
         // Every function (except arrow functions) has a prototype property
         if (prototype != null) {
@@ -158,6 +104,34 @@ public final class JSBytecodeFunction extends JSFunction {
         } else if (isConstructor) {
             // User-defined function constructor: prototype is {writable: true, enumerable: false, configurable: false}
             initializeConstructorPrototype(JSPropertyDescriptor.DataState.Writable);
+        }
+    }
+
+    /**
+     * Create a closure of the code, in one step with the first properties that each of them has.
+     *
+     * @param context
+     *            the realm of the object
+     * @param homeContext
+     *            the realm that the function runs in, or null when it is not known yet
+     * @param prototype
+     *            the function's own prototype, or null
+     * @param instancePrototype
+     *            what the first {@code prototype} object of a constructor inherits from, or null
+     */
+    private JSBytecodeFunction(JSContext context, FunctionTemplate template, JSContext homeContext, JSObject prototype,
+            JSObject instancePrototype, JSValue[] closureVars, VarRef[] varRefs) {
+        super(context, homeContext, prototype, context.getFunctionShape(template.constructor),
+                new JSValue[template.constructor ? 3 : 2]);
+        this.template = template;
+        this.closureVars = closureVars;
+        this.varRefs = varRefs;
+        JSValue[] values = propertyValues;
+        values[0] = template.lengthValue;
+        values[1] = template.nameValue;
+        if (template.constructor) {
+            values[2] = new JSObject(context, instancePrototype, context.getFunctionPrototypeShape(),
+                    new JSValue[]{this});
         }
     }
 
@@ -173,7 +147,7 @@ public final class JSBytecodeFunction extends JSFunction {
     public JSValue call(JSContext context, JSValue thisArg, JSValue[] args, int argCount) {
         // For generators and async functions that persist args in JSGeneratorState,
         // ensure we own a right-sized copy so the shared buffer can be reused.
-        if ((isGenerator || isAsync) && args.length != argCount) {
+        if ((template.generator || template.async) && args.length != argCount) {
             JSValue[] owned = new JSValue[argCount];
             System.arraycopy(args, 0, owned, 0, argCount);
             return call(context, thisArg, owned);
@@ -240,12 +214,12 @@ public final class JSBytecodeFunction extends JSFunction {
 
         thisArg = getCallReceiver(functionRealm, thisArg);
 
-        if (isGenerator) {
+        if (template.generator) {
             return startGenerator(functionRealm, thisArg, args);
         }
 
         // An async function's promise and body belong to its own realm, as a generator's do.
-        if (isAsync) {
+        if (template.async) {
             JSPromise promise = functionRealm.createJSPromise();
             new AsyncFunctionActivation(functionRealm, new JSGeneratorState(this, thisArg, args), promise).resume();
             return promise;
@@ -255,14 +229,45 @@ public final class JSBytecodeFunction extends JSFunction {
         return functionRealm.getVirtualMachine().execute(this, thisArg, args, argCount, getCallNewTarget());
     }
 
+    /** Create a function that belongs to no realm yet; see {@link #initializePrototypeChain}. */
+    private JSBytecodeFunction copy(FunctionTemplate template, JSValue[] captures, VarRef[] variables) {
+        return new JSBytecodeFunction(context, template, null, null, null, captures, variables);
+    }
+
+    /**
+     * Create a closure like this one, which has not run yet, with variables of its own.
+     *
+     * @param variables
+     *            the variables that the closure captures, or null
+     * @param thisArg
+     *            what an arrow function captures as {@code this}
+     * @return the closure
+     */
+    public JSBytecodeFunction copyClosure(VarRef[] variables, JSValue thisArg) {
+        JSObject instancePrototype = template.constructor ? getInstancePrototype().getPrototype() : null;
+        JSBytecodeFunction closure = new JSBytecodeFunction(context, template, getHomeContext(), prototype,
+                instancePrototype, closureVars, variables);
+        closure.propertyValues[1] = propertyValues[1];
+        closure.setCreator(this);
+        closure.setHomeObject(getHomeObject());
+        closure.newTargetAllowed = newTargetAllowed;
+        closure.capturedActiveFunction = capturedActiveFunction;
+        closure.capturedDerivedThisRef = capturedDerivedThisRef;
+        closure.capturedNewTarget = capturedNewTarget;
+        closure.capturedThisArg = thisArg;
+        return closure;
+    }
+
     /**
      * A function for another evaluation of the program this one was compiled for. It shares the code and its execution
      * caches and nothing else, so what an evaluation sets on its function stays there.
      *
+     * @param variables
+     *            the variables that eval code captures, or null
      * @return the function
      */
-    public JSBytecodeFunction copyProgram() {
-        JSBytecodeFunction target = copyWithTemplate(template, JSValue.NO_ARGS);
+    public JSBytecodeFunction copyProgram(VarRef[] variables) {
+        JSBytecodeFunction target = copy(template, JSValue.NO_ARGS, variables);
         target.program = true;
         return target;
     }
@@ -274,44 +279,61 @@ public final class JSBytecodeFunction extends JSFunction {
         return internalCopyTemplateWithRemappedPrivateSymbols(symbolRemap, new IdentityHashMap<>());
     }
 
-    public JSBytecodeFunction copyWithClosureVars(JSValue[] capturedClosureVars) {
-        return copyWithTemplate(template, capturedClosureVars);
-    }
-
-    private JSBytecodeFunction copyWithTemplate(FunctionTemplate functionTemplate, JSValue[] captures) {
-        JSBytecodeFunction target = new JSBytecodeFunction(context, functionTemplate, name, length, captures, prototype,
-                isConstructor, isAsync, isGenerator, isArrow, strict, sourceCode, selfCaptureIndex);
-        target.hasParameterExpressions = hasParameterExpressions;
-        target.hasArgumentsParameterBinding = hasArgumentsParameterBinding;
-        target.selfLocalIndex = selfLocalIndex;
-        target.parameterScopeFunctionName = parameterScopeFunctionName;
-        target.bodyScopeEnteredLocalIndex = bodyScopeEnteredLocalIndex;
-        target.inheritedParameterScopeFunctionNames = inheritedParameterScopeFunctionNames;
-        target.capturedActiveFunction = capturedActiveFunction;
-        target.capturedDerivedThisRef = capturedDerivedThisRef;
-        target.capturedThisArg = capturedThisArg;
-        target.capturedNewTarget = capturedNewTarget;
-        target.capturedVarNames = capturedVarNames;
-        target.classPrivateSymbols = classPrivateSymbols;
-        target.classPrivateSymbolRemap = classPrivateSymbolRemap;
-        target.displaysAsArgumentsObjectInToString = displaysAsArgumentsObjectInToString;
-        target.evalDynamicScopeFrame = evalDynamicScopeFrame;
-        target.evalDynamicScopeLookupEnabled = evalDynamicScopeLookupEnabled;
-        return target;
-    }
-
     /**
-     * Create a copy of this function with the given VarRef array for closure variables. Used by FCLOSURE when creating
-     * closures with reference-based capture.
+     * Create the closure that the code of another function makes from this one, which it has as a constant.
+     *
+     * @param realm
+     *            the realm of the running code
+     * @param creator
+     *            the function whose code is running
+     * @param thisArg
+     *            the {@code this} of that function, which an arrow function shares
+     * @param newTarget
+     *            the {@code new.target} of that function
+     * @param derivedThis
+     *            the binding of {@code this} in a derived constructor, or null
+     * @param captures
+     *            the values that the closure captures, none for compiled code
+     * @param variables
+     *            the variables that the closure captures, or null
+     * @return the closure
      */
-    public JSBytecodeFunction copyWithVarRefs(VarRef[] capturedVarRefs) {
-        JSBytecodeFunction copiedFunction = copyWithTemplate(template, JSValue.NO_ARGS);
-        copiedFunction.varRefs = capturedVarRefs;
-        return copiedFunction;
+    public JSBytecodeFunction createClosure(JSContext realm, JSFunction creator, JSValue thisArg, JSValue newTarget,
+            VarRef derivedThis, JSValue[] captures, VarRef[] variables) {
+        JSObject functionPrototype = template.async || template.generator ? null : realm.getFunctionPrototype();
+        JSBytecodeFunction closure = new JSBytecodeFunction(context, template, realm, functionPrototype,
+                realm.getObjectPrototype(), captures, variables);
+        if (functionPrototype == null) {
+            closure.initializePrototypeChain(realm);
+        }
+        // A function defined by eval code is located in that eval in a stack trace, and it belongs to the eval's
+        // lexical environment.
+        closure.setCreator(creator);
+        // A regular function always allows new.target. An arrow function has what the function around it has, for eval
+        // to check.
+        closure.newTargetAllowed = true;
+        if (template.arrow) {
+            JSBytecodeFunction outer = creator instanceof JSBytecodeFunction function ? function : null;
+            closure.capturedThisArg = thisArg;
+            closure.capturedDerivedThisRef = derivedThis;
+            if (outer != null && (outer.template.arrow || outer.evalSuperCallAllowed)) {
+                // Pass on what the arrow function or the eval code around it has captured.
+                closure.capturedNewTarget = outer.capturedNewTarget;
+                closure.capturedActiveFunction = outer.capturedActiveFunction;
+            } else {
+                closure.capturedNewTarget = newTarget;
+                closure.capturedActiveFunction = creator;
+            }
+            if (creator.getHomeObject() != null) {
+                closure.setHomeObject(creator.getHomeObject());
+            }
+            closure.newTargetAllowed = outer != null && outer.newTargetAllowed;
+        }
+        return closure;
     }
 
     public boolean displaysAsArgumentsObjectInToString() {
-        return displaysAsArgumentsObjectInToString;
+        return template.displaysAsArgumentsObjectInToString;
     }
 
     /**
@@ -327,7 +349,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * @return the name, or null when the frame is not in that phase
      */
     public String getActiveParameterScopeFunctionName(StackFrame frame) {
-        return isOwnParameterScopeActive(frame) ? parameterScopeFunctionName : null;
+        return isOwnParameterScopeActive(frame) ? template.parameterScopeFunctionName : null;
     }
 
     /**
@@ -337,14 +359,14 @@ public final class JSBytecodeFunction extends JSFunction {
      * @see #getParameterScopeFunctionName()
      */
     public int getBodyScopeEnteredLocalIndex() {
-        return bodyScopeEnteredLocalIndex;
+        return template.bodyScopeEnteredLocalIndex;
     }
 
     /**
      * Get the bytecode for this function.
      */
     public Bytecode getBytecode() {
-        return template.getBytecode();
+        return template.bytecode;
     }
 
     /**
@@ -353,7 +375,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * @return the value
      */
     public JSValue getCallNewTarget() {
-        return isArrow && capturedNewTarget != null ? capturedNewTarget : JSUndefined.INSTANCE;
+        return template.arrow && capturedNewTarget != null ? capturedNewTarget : JSUndefined.INSTANCE;
     }
 
     /**
@@ -369,11 +391,11 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public JSValue getCallReceiver(JSContext functionRealm, JSValue thisArg) {
         // Arrow functions use the lexically captured this, ignoring the provided thisArg
-        if (isArrow && capturedThisArg != null) {
+        if (template.arrow && capturedThisArg != null) {
             thisArg = capturedThisArg;
         }
         // OrdinaryCallBindThis: in non-strict mode, coerce this value
-        if (!strict && !(thisArg instanceof JSObject)) {
+        if (!template.strict && !(thisArg instanceof JSObject)) {
             if (JSTypeChecking.isNullish(thisArg)) {
                 return functionRealm.getGlobalObject();
             }
@@ -411,23 +433,24 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     public String getCapturedVarName(int captureSlot) {
-        if (capturedVarNames == null || captureSlot < 0 || captureSlot >= capturedVarNames.length) {
+        String[] names = template.capturedVarNames;
+        if (names == null || captureSlot < 0 || captureSlot >= names.length) {
             return null;
         }
-        return capturedVarNames[captureSlot];
+        return names[captureSlot];
     }
 
     public String[] getCapturedVarNames() {
-        return capturedVarNames;
+        return template.capturedVarNames;
     }
 
     /**
-     * Get the capture source info array for template functions. Each entry encodes the source of a closure capture: -
-     * {@code value >= 0}: LOCAL capture at that local slot index - {@code value < 0}: VAR_REF capture at
-     * {@code -(value + 1)} Returns null for non-template (instantiated) functions.
+     * Where a closure finds its captures in the frame that creates it: in the local of that number, or, for a negative
+     * number, in the capture {@code -(value + 1)} of the function that runs there. Null when the function captures
+     * nothing.
      */
     public int[] getCaptureSourceInfos() {
-        return captureSourceInfos;
+        return template.captureSourceInfos;
     }
 
     public IdentityHashMap<JSSymbol, JSSymbol> getClassPrivateSymbolRemap() {
@@ -435,7 +458,7 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     public Set<JSSymbol> getClassPrivateSymbols() {
-        return classPrivateSymbols;
+        return template.classPrivateSymbols;
     }
 
     /**
@@ -476,7 +499,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * @return the inherited bindings; empty when there are none
      */
     public Set<String> getInheritedParameterScopeFunctionNames() {
-        return inheritedParameterScopeFunctionNames;
+        return template.inheritedParameterScopeFunctionNames;
     }
 
     /**
@@ -491,12 +514,12 @@ public final class JSBytecodeFunction extends JSFunction {
 
     @Override
     public int getLength() {
-        return length;
+        return template.length;
     }
 
     @Override
     public String getName() {
-        return name;
+        return template.name;
     }
 
     /**
@@ -517,7 +540,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * @return the shadowed function-expression name, or null when this function has none
      */
     public String getParameterScopeFunctionName() {
-        return parameterScopeFunctionName;
+        return template.parameterScopeFunctionName;
     }
 
     /**
@@ -526,18 +549,18 @@ public final class JSBytecodeFunction extends JSFunction {
      * after creation.
      */
     public int getSelfCaptureIndex() {
-        return selfCaptureIndex;
+        return template.selfCaptureIndex;
     }
 
     public int getSelfLocalIndex() {
-        return selfLocalIndex;
+        return template.selfLocalIndex;
     }
 
     /**
      * Get the source code for this function.
      */
     public String getSourceCode() {
-        return sourceCode;
+        return template.sourceCode;
     }
 
     /** The compiled template shared by closures created from this function. */
@@ -554,7 +577,7 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     public boolean hasArgumentsParameterBinding() {
-        return hasArgumentsParameterBinding;
+        return template.hasArgumentsParameterBinding;
     }
 
     @Override
@@ -568,7 +591,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * arguments binding.
      */
     public boolean hasParameterExpressions() {
-        return hasParameterExpressions;
+        return template.hasParameterExpressions;
     }
 
     private Bytecode internalCopyBytecodeWithRemappedPrivateSymbols(IdentityHashMap<JSSymbol, JSSymbol> symbolRemap,
@@ -611,12 +634,10 @@ public final class JSBytecodeFunction extends JSFunction {
             return memoizedFunction;
         }
         Bytecode remappedBytecode = internalCopyBytecodeWithRemappedPrivateSymbols(symbolRemap, functionMemo);
-        JSBytecodeFunction copiedFunction = copyWithTemplate(template.withBytecode(remappedBytecode), closureVars);
+        JSBytecodeFunction copiedFunction = copy(template.withBytecode(remappedBytecode), closureVars, varRefs);
         functionMemo.put(this, copiedFunction);
-        copiedFunction.captureSourceInfos = captureSourceInfos;
         copiedFunction.classConstructor = classConstructor;
         copiedFunction.derivedConstructor = derivedConstructor;
-        copiedFunction.varRefs = varRefs;
         return copiedFunction;
     }
 
@@ -624,14 +645,14 @@ public final class JSBytecodeFunction extends JSFunction {
      * Check if this is an arrow function.
      */
     public boolean isArrow() {
-        return isArrow;
+        return template.arrow;
     }
 
     /**
      * Check if this is an async function.
      */
     public boolean isAsync() {
-        return isAsync;
+        return template.async;
     }
 
     /**
@@ -645,7 +666,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * Check if this function can be used as a constructor.
      */
     public boolean isConstructor() {
-        return isConstructor;
+        return template.constructor;
     }
 
     /**
@@ -676,7 +697,7 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public boolean isDirectlyCallable(JSContext context) {
         JSContext home = getHomeContext();
-        return !classConstructor && !isGenerator && !isAsync && (home == null || home == context)
+        return !classConstructor && !template.generator && !template.async && (home == null || home == context)
                 && !template.isStaticInitializer();
     }
 
@@ -692,7 +713,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * Check if this is a generator function.
      */
     public boolean isGenerator() {
-        return isGenerator;
+        return template.generator;
     }
 
     public boolean isNewTargetAllowed() {
@@ -708,12 +729,12 @@ public final class JSBytecodeFunction extends JSFunction {
      * @return true while the parameter environment, not the body, is what the name resolves through
      */
     public boolean isOwnParameterScopeActive(StackFrame frame) {
-        if (parameterScopeFunctionName == null || bodyScopeEnteredLocalIndex < 0) {
+        int entered = template.bodyScopeEnteredLocalIndex;
+        if (template.parameterScopeFunctionName == null || entered < 0) {
             return false;
         }
         JSValue[] locals = frame == null ? null : frame.getLocals();
-        return locals != null && bodyScopeEnteredLocalIndex < locals.length
-                && locals[bodyScopeEnteredLocalIndex] != JSBoolean.TRUE;
+        return locals != null && entered < locals.length && locals[entered] != JSBoolean.TRUE;
     }
 
     public boolean isProgram() {
@@ -724,7 +745,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * Check if this function is in strict mode. Following QuickJS {@code js_mode & JS_MODE_STRICT}.
      */
     public boolean isStrict() {
-        return strict;
+        return template.strict;
     }
 
     /**
@@ -829,7 +850,7 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     public void setCapturedVarNames(String[] capturedVarNames) {
-        this.capturedVarNames = capturedVarNames;
+        template.capturedVarNames = capturedVarNames;
     }
 
     /**
@@ -837,7 +858,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * variable comes from.
      */
     public void setCaptureSourceInfos(int[] captureSourceInfos) {
-        this.captureSourceInfos = captureSourceInfos;
+        template.captureSourceInfos = captureSourceInfos;
     }
 
     /**
@@ -853,12 +874,12 @@ public final class JSBytecodeFunction extends JSFunction {
 
     public void setClassPrivateSymbols(Collection<JSSymbol> classPrivateSymbols) {
         if (classPrivateSymbols == null || classPrivateSymbols.isEmpty()) {
-            this.classPrivateSymbols = Set.of();
+            template.classPrivateSymbols = Set.of();
             return;
         }
         Set<JSSymbol> symbolSet = Collections.newSetFromMap(new IdentityHashMap<>());
         symbolSet.addAll(classPrivateSymbols);
-        this.classPrivateSymbols = symbolSet;
+        template.classPrivateSymbols = symbolSet;
     }
 
     /**
@@ -874,7 +895,7 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     public void setDisplaysAsArgumentsObjectInToString(boolean displaysAsArgumentsObjectInToString) {
-        this.displaysAsArgumentsObjectInToString = displaysAsArgumentsObjectInToString;
+        template.displaysAsArgumentsObjectInToString = displaysAsArgumentsObjectInToString;
     }
 
     public void setEvalDynamicScopeFrame(StackFrame evalDynamicScopeFrame) {
@@ -890,14 +911,14 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     public void setHasArgumentsParameterBinding(boolean hasArgumentsParameterBinding) {
-        this.hasArgumentsParameterBinding = hasArgumentsParameterBinding;
+        template.hasArgumentsParameterBinding = hasArgumentsParameterBinding;
     }
 
     /**
      * Set whether this function has parameter expressions.
      */
     public void setHasParameterExpressions(boolean hasParameterExpressions) {
-        this.hasParameterExpressions = hasParameterExpressions;
+        template.hasParameterExpressions = hasParameterExpressions;
     }
 
     /**
@@ -909,7 +930,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * @see #getInheritedParameterScopeFunctionNames()
      */
     public void setInheritedParameterScopeFunctionNames(Set<String> inheritedParameterScopeFunctionNames) {
-        this.inheritedParameterScopeFunctionNames = inheritedParameterScopeFunctionNames == null
+        template.inheritedParameterScopeFunctionNames = inheritedParameterScopeFunctionNames == null
                 ? Set.of()
                 : inheritedParameterScopeFunctionNames;
     }
@@ -928,8 +949,8 @@ public final class JSBytecodeFunction extends JSFunction {
      * @see #getActiveParameterScopeFunctionName(StackFrame)
      */
     public void setOwnParameterScopeFunctionName(String parameterScopeFunctionName, int bodyScopeEnteredLocalIndex) {
-        this.parameterScopeFunctionName = parameterScopeFunctionName;
-        this.bodyScopeEnteredLocalIndex = bodyScopeEnteredLocalIndex;
+        template.parameterScopeFunctionName = parameterScopeFunctionName;
+        template.bodyScopeEnteredLocalIndex = bodyScopeEnteredLocalIndex;
     }
 
     public void setProgram(boolean program) {
@@ -937,14 +958,14 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     public void setSelfLocalIndex(int selfLocalIndex) {
-        this.selfLocalIndex = selfLocalIndex;
+        template.selfLocalIndex = selfLocalIndex;
     }
 
     /**
      * Set the source code for this function. Used to override the default toString() representation.
      */
     public void setSourceCode(String sourceCode) {
-        this.sourceCode = sourceCode;
+        template.sourceCode = sourceCode;
     }
 
     private JSObject startGenerator(JSContext functionRealm, JSValue thisArg, JSValue[] args) {
@@ -952,14 +973,14 @@ public final class JSBytecodeFunction extends JSFunction {
         JSGeneratorState state = new JSGeneratorState(this, thisArg, args);
         functionRealm.getVirtualMachine().executeGenerator(state);
         JSGenerator driver = new JSGenerator(functionRealm, state);
-        JSObject generator = isAsync ? AsyncGeneratorExecution.create(functionRealm, state, driver) : driver;
+        JSObject generator = template.async ? AsyncGeneratorExecution.create(functionRealm, state, driver) : driver;
         JSValue prototype = get(JSPropertyKey.PROTOTYPE);
         if (prototype instanceof JSObject object) {
             generator.setPrototype(object);
-        } else if (isAsync && functionRealm.getAsyncGeneratorPrototype() != null) {
+        } else if (template.async && functionRealm.getAsyncGeneratorPrototype() != null) {
             generator.setPrototype(functionRealm.getAsyncGeneratorPrototype());
         } else {
-            JSObject functionPrototype = isAsync
+            JSObject functionPrototype = template.async
                     ? functionRealm.getAsyncGeneratorFunctionPrototype()
                     : functionRealm.getGeneratorFunctionPrototype();
             if (functionPrototype != null
@@ -978,23 +999,22 @@ public final class JSBytecodeFunction extends JSFunction {
     @Override
     public String toString() {
         // If source code is available, return it (QuickJS: b->debug.source)
-        if (sourceCode != null) {
-            return sourceCode;
+        if (template.sourceCode != null) {
+            return template.sourceCode;
         }
 
         // QuickJS format: "[prefix]name() {\n [native code]\n}"
         String prefix;
-        if (isAsync && isGenerator) {
+        if (template.async && template.generator) {
             prefix = "async function *";
-        } else if (isAsync) {
+        } else if (template.async) {
             prefix = "async function ";
-        } else if (isGenerator) {
+        } else if (template.generator) {
             prefix = "function *";
         } else {
             prefix = "function ";
         }
-        String displayName = name != null ? name : "";
-        return prefix + displayName + "() {\n    [native code]\n}";
+        return prefix + template.name + "() {\n    [native code]\n}";
     }
 
     @Override

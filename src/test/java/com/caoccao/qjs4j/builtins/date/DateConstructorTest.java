@@ -134,12 +134,12 @@ public class DateConstructorTest extends BaseJavetTest {
 
     @Test
     public void testGetDate() {
-        assertLocalDateField(DatePrototype::getDate, 1.0, 31.0, new JSNumber(123));
+        assertLocalDateField(DatePrototype.Component.DATE, 1.0, 31.0, new JSNumber(123));
     }
 
     @Test
     public void testGetDay() {
-        assertLocalDateField(DatePrototype::getDay, 0.0, 6.0, JSNull.INSTANCE);
+        assertLocalDateField(DatePrototype.Component.DAY, 0.0, 6.0, JSNull.INSTANCE);
     }
 
     @Test
@@ -147,7 +147,7 @@ public class DateConstructorTest extends BaseJavetTest {
         // Normal case: 2025-06-15
         JSDate date = new JSDate(context, 1750000000000L); // Approximately 2025-06-15
 
-        var getFullYear = nativeMethod(DatePrototype::getFullYear);
+        var getFullYear = nativeMethod(DatePrototype.Component.FULL_YEAR);
         JSValue result = getFullYear.call(date);
         // We don't assert exact year as it depends on timezone
         assertThat(result).isInstanceOf(JSNumber.class);
@@ -158,14 +158,14 @@ public class DateConstructorTest extends BaseJavetTest {
 
     @Test
     public void testGetHours() {
-        assertLocalDateField(DatePrototype::getHours, 0.0, 23.0, new JSArray(context));
+        assertLocalDateField(DatePrototype.Component.HOURS, 0.0, 23.0, new JSArray(context));
     }
 
     @Test
     public void testGetMilliseconds() {
         JSDate date = new JSDate(context, 1750000000123L); // 123 milliseconds
 
-        var getMilliseconds = nativeMethod(DatePrototype::getMilliseconds);
+        var getMilliseconds = nativeMethod(DatePrototype.Component.MILLISECONDS);
         assertThat(getMilliseconds.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
             assertThat(jsNum.value()).isBetween(0.0, 999.0);
         });
@@ -176,17 +176,17 @@ public class DateConstructorTest extends BaseJavetTest {
 
     @Test
     public void testGetMinutes() {
-        assertLocalDateField(DatePrototype::getMinutes, 0.0, 59.0, new JSString("not date"));
+        assertLocalDateField(DatePrototype.Component.MINUTES, 0.0, 59.0, new JSString("not date"));
     }
 
     @Test
     public void testGetMonth() {
-        assertLocalDateField(DatePrototype::getMonth, 0.0, 11.0, JSUndefined.INSTANCE);
+        assertLocalDateField(DatePrototype.Component.MONTH, 0.0, 11.0, JSUndefined.INSTANCE);
     }
 
     @Test
     public void testGetSeconds() {
-        assertLocalDateField(DatePrototype::getSeconds, 0.0, 59.0, JSBoolean.TRUE);
+        assertLocalDateField(DatePrototype.Component.SECONDS, 0.0, 59.0, JSBoolean.TRUE);
     }
 
     @Test
@@ -207,7 +207,7 @@ public class DateConstructorTest extends BaseJavetTest {
         // Known timestamp: 2025-01-01T00:00:00.000Z
         JSDate date = new JSDate(context, 1735689600000L);
 
-        var getUTCDate = nativeMethod(DatePrototype::getUTCDate);
+        var getUTCDate = nativeMethod(DatePrototype.Component.UTC_DATE);
         assertNumberValue(getUTCDate.call(date), 1.0);
 
         // Edge case: called on non-Date
@@ -219,7 +219,7 @@ public class DateConstructorTest extends BaseJavetTest {
         // Known timestamp: 2025-01-01T00:00:00.000Z = 1735689600000
         JSDate date = new JSDate(context, 1735689600000L);
 
-        var getUTCFullYear = nativeMethod(DatePrototype::getUTCFullYear);
+        var getUTCFullYear = nativeMethod(DatePrototype.Component.UTC_FULL_YEAR);
         assertNumberValue(getUTCFullYear.call(date), 2025.0);
 
         // Edge case: called on non-Date
@@ -231,7 +231,7 @@ public class DateConstructorTest extends BaseJavetTest {
         // Known timestamp: 2025-01-01T00:00:00.000Z
         JSDate date = new JSDate(context, 1735689600000L);
 
-        var getUTCHours = nativeMethod(DatePrototype::getUTCHours);
+        var getUTCHours = nativeMethod(DatePrototype.Component.UTC_HOURS);
         assertNumberValue(getUTCHours.call(date), 0.0);
 
         // Edge case: called on non-Date
@@ -243,7 +243,7 @@ public class DateConstructorTest extends BaseJavetTest {
         // Known timestamp: 2025-01-01T00:00:00.000Z
         JSDate date = new JSDate(context, 1735689600000L);
 
-        var getUTCMonth = nativeMethod(DatePrototype::getUTCMonth);
+        var getUTCMonth = nativeMethod(DatePrototype.Component.UTC_MONTH);
         assertNumberValue(getUTCMonth.call(date), 0.0); // January
         // =
         // 0

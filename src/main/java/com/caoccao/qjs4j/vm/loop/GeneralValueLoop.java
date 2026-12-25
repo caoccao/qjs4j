@@ -43,7 +43,7 @@ import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
 public final class GeneralValueLoop extends ValueLoop {
     /** Make the stores of the iteration, whose guards have all passed. */
     public static final int COMMIT = 35;
-    /** Create an object or an array; see {@link LiteralCreation}. */
+    /** Create an object, an array or a function; see {@link Creation}. */
     public static final int CREATE = 36;
     /** Leave an iteration in which two registers hold the same object. */
     public static final int DISTINCT = 37;
@@ -57,7 +57,7 @@ public final class GeneralValueLoop extends ValueLoop {
     public static final int PUT_ITEM = 39;
     /** Store the value of a property that an object has. */
     public static final int PUT_VALUE = 40;
-    public final LiteralCreation[] creations;
+    public final Creation[] creations;
     /** Steps with the same result in every iteration, which a batch runs once before the first one. */
     public final Step[] invariants;
     /** Whether each iteration takes a value from the iterator whose record is on top of the stack. */
@@ -69,7 +69,7 @@ public final class GeneralValueLoop extends ValueLoop {
     public final JSNativeCallback.Write[] writes;
 
     GeneralValueLoop(int stackSpace, int handlerCost, int calls, double[] numbers, JSValue[] literals, Input[] inputs,
-            Step[] invariants, Step[] steps, Output[] outputs, boolean iterates, LiteralCreation[] creations,
+            Step[] invariants, Step[] steps, Output[] outputs, boolean iterates, Creation[] creations,
             JSNativeCallback.Write[] writes) {
         super(null, stackSpace, handlerCost, calls, false, numbers, literals, inputs, steps, new Move[0], outputs);
         this.invariants = invariants;
@@ -339,7 +339,8 @@ public final class GeneralValueLoop extends ValueLoop {
                             result = OpcodeHandler.typeofString(JSTypeChecking.typeof(values[step.left()]));
                             break;
                         case CREATE :
-                            result = creations[step.site()].create(context, step.unboxed(), numbers, values);
+                            result = creations[step.site()].create(context, step.left(), step.unboxed(), numbers,
+                                    values);
                             break;
                         case DISTINCT :
                             if (values[step.left()] == values[step.right()]) {

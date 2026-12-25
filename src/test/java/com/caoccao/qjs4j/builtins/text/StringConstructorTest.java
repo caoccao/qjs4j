@@ -51,6 +51,33 @@ public class StringConstructorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testOwnKeysOfStringObjects() {
+        assertStringWithJavet(
+                """
+                        const string = Object.assign(new String('ab'), { z: 1, 5: 2, 1.5: 3, [Symbol('s')]: 4 });
+                        [Reflect.ownKeys(string).map(String), Object.getOwnPropertyNames(string), Object.keys(string),
+                          JSON.stringify({ ...string }), Reflect.ownKeys(new String('')), Reflect.ownKeys(new Proxy(new String('xy'), {})),
+                          Reflect.ownKeys(new (class extends String { field = 1; })('q'))].join('|')""",
+                """
+                        const results = [];
+                        for (const change of [Object.seal, Object.freeze, Object.preventExtensions]) {
+                          const string = change(Object.assign(new String('ab'), { z: 1 }));
+                          const inLoop = [];
+                          for (const key in string) inLoop.push(key);
+                          results.push(Reflect.ownKeys(string), Object.keys(string), Object.values(string), Object.entries(string), inLoop,
+                            Object.isSealed(string), Object.isFrozen(string));
+                        }
+                        results.join('|')""",
+                """
+                        const string = new String('ab');
+                        [Reflect.defineProperty(string, '0', { value: 'a' }), Reflect.defineProperty(string, '0', { value: 'x' }),
+                          Reflect.defineProperty(string, '1', { enumerable: true, writable: false }),
+                          Reflect.defineProperty(string, '1', { enumerable: false }), Reflect.defineProperty(string, '2', { value: 'c' }),
+                          Reflect.ownKeys(string), Object.keys(string), string[0], string[2],
+                          JSON.stringify(Object.getOwnPropertyDescriptors(string))].join('|')""");
+    }
+
+    @Test
     public void testStringConstructorWithDifferentValues() {
         // Test with simple string
         JSValue result1 = context.eval("new String('test');");
@@ -305,5 +332,55 @@ public class StringConstructorTest extends BaseJavetTest {
         assertEvalString("`line1\\nline2`", "line1\nline2");
 
         assertStringWithJavet("`Hello ${'World'}!`");
+    }
+
+    @Test
+    public void testWritingToTheCharactersOfAStringObject() {
+        assertStringWithJavet("""
+                (function () {
+                  const s = new String('abc');
+                  s[0] = 'x'; s[1] += 'y'; s[2]++; [s[0]] = ['z']; s.length = 1; s[3] = 'd'; s['00'] = 'e';
+                  return [s, s.length, s[0], s[1], s[2], s[3], s['00'], Object.keys(s)].join('|');
+                })()""", """
+                (function () {
+                  const s = Object.create(new String('abc'));
+                  s[0] = 'x'; s[5] = 'f'; s.length = 9;
+                  return [s[0], s[5], s.length, Object.keys(s)].join('|');
+                })()""", """
+                (function () {
+                  const a = [];
+                  Object.setPrototypeOf(a, new String('abc'));
+                  a[0] = 'x'; a[4] = 'e';
+                  return [a[0], a[4], a.length, Object.keys(a)].join('|');
+                })()""",
+                """
+                        (function () {
+                          'use strict';
+                          class Text extends String { constructor() { super('abc'); } }
+                          const results = [];
+                          for (const s of [new String('abc'), new Text(), Object.freeze(new String('abc'))]) {
+                            for (const write of [() => { s[0] = 'x'; }, () => { s[0] += 'x'; }, () => { s[2]++; }, () => { s.length = 1; }]) {
+                              try { write(); results.push(s[0]); } catch (e) { results.push(e.message); }
+                            }
+                          }
+                          return results.join('|');
+                        })()""",
+                """
+                        (function () {
+                          const s = new String('abc');
+                          return [Reflect.set(s, 0, 'x'), Reflect.set(s, '2', 'x'), Reflect.set(s, 3, 'd'), Reflect.set(s, 'length', 1),
+                            Reflect.set(s, 0, 'x', {}), Reflect.set({}, 0, 'x', s), Reflect.set(Object.create(s), 0, 'x'), s, s[3]].join();
+                        })()""",
+                """
+                        (function () {
+                          'use strict';
+                          const results = [];
+                          for (const write of [() => { 'abc'[0] = 'x'; }, () => { 'abc'.length = 1; }, () => { 'abc'[3] = 'x'; },
+                            () => { 'abc'[Symbol('s')] = 'x'; }, () => { ''[0] = 'x'; }, () => { (5)[0] = 'x'; }, () => { null[0] = 1; },
+                            () => { undefined.x = 1; }, () => { null[{ toString() { throw 'converted'; } }] = 1; }]) {
+                            try { write(); } catch (e) { results.push(e.message); }
+                          }
+                          return results.join('|');
+                        })()""");
     }
 }

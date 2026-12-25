@@ -37,6 +37,12 @@ final class JSIteratorResultObject extends JSObject {
     }
 
     @Override
+    public void definePrivatePropertyDirect(JSPropertyKey key, JSPropertyDescriptor descriptor) {
+        materialize();
+        super.definePrivatePropertyDirect(key, descriptor);
+    }
+
+    @Override
     public boolean defineProperty(JSPropertyKey key, JSPropertyDescriptor descriptor) {
         materialize();
         return super.defineProperty(key, descriptor);
@@ -117,14 +123,6 @@ final class JSIteratorResultObject extends JSObject {
         pristine = false;
         valueValue = JSUndefined.INSTANCE;
         doneValue = JSUndefined.INSTANCE;
-    }
-
-    @Override
-    public JSPropertyKey[] ownPropertyKeys() {
-        if (pristine) {
-            return ITERATOR_RESULT_KEYS.clone();
-        }
-        return super.ownPropertyKeys();
     }
 
     private JSValue pristineValue(JSPropertyKey key) {

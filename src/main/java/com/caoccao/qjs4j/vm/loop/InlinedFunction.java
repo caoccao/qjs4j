@@ -34,13 +34,16 @@ import java.util.BitSet;
  * The plan has the code of the function, not the function itself, because a closure belongs to the running script. Each
  * batch checks that the variable or the method still leads to a function with this code. Its captures come from that
  * function. If each iteration can call another function, a {@link Check} in front of the inlined code makes sure that
- * it is one with the same code. Such a function must not use captures.
+ * it is one with the same code. Such a function must not use captures. If the objects inherit it as a method, each
+ * iteration makes sure instead that it is {@linkplain Same the function} that the batch has found first. That one can.
  * <p>
  * If a plan cannot load what belongs to a function that only some iterations call, those iterations go to the
  * interpreter, and the others run on registers. The exception is a variable that the other iterations read, too, by way
  * of another closure.
  */
 final class InlinedFunction implements ValueLoop.Origin {
+    /** Whether the loop creates an object with the function, by {@code new} or as the parent of such a constructor. */
+    private final boolean constructs;
     /** The functions that run at the same time, up to and including this one, besides the one with the loop. */
     private final int depth;
     /** Whether each iteration finds the function anew. */
@@ -49,21 +52,24 @@ final class InlinedFunction implements ValueLoop.Origin {
     /** The register that holds the function. */
     private final int register;
 
-    InlinedFunction(Key key, int register, boolean dynamic, int depth) {
+    InlinedFunction(Key key, int register, boolean constructs, boolean dynamic, int depth) {
         this.key = key;
         this.register = register;
+        this.constructs = constructs;
         this.dynamic = dynamic;
         this.depth = depth;
     }
 
-    private JSBytecodeFunction find(JSValue[] values) {
+    /** The function that the register holds, or null when it has other code. */
+    JSBytecodeFunction find(JSValue[] values) {
         return values[register] instanceof JSBytecodeFunction function && function.getTemplate() == key.template
                 ? function
                 : null;
     }
 
-    boolean isSame(FunctionTemplate template, int register, boolean dynamic, int depth) {
-        return key.template == template && this.register == register && this.dynamic == dynamic && this.depth == depth;
+    boolean isSame(FunctionTemplate template, int register, boolean constructs, boolean dynamic, int depth) {
+        return key.template == template && this.register == register && this.constructs == constructs
+                && this.dynamic == dynamic && this.depth == depth;
     }
 
     /** Whether the calls of the plan run the function, with room for as many frames as there would be. */
@@ -72,7 +78,9 @@ final class InlinedFunction implements ValueLoop.Origin {
         JSContext context = frame.virtualMachine.context;
         JSBytecodeFunction function = find(values);
         return frame.getFrameDepth() + depth <= context.getMaxCallDepth()
-                && (dynamic || function != null && canInline(function, context)) ? JSUndefined.INSTANCE : null;
+                && (dynamic || function != null && canInline(function, constructs, context))
+                        ? JSUndefined.INSTANCE
+                        : null;
     }
 
     @Override
@@ -83,9 +91,14 @@ final class InlinedFunction implements ValueLoop.Origin {
     /**
      * Whether a call of a function does no more than run its code with a new frame. The conditions concern the closure
      * and not only its code.
+     *
+     * @param constructs
+     *            whether the function creates an object. A derived constructor only runs in this way.
      */
-    static boolean canInline(JSBytecodeFunction function, JSContext context) {
-        return function.isDirectlyCallable(context) && !function.isDerivedConstructor()
+    static boolean canInline(JSBytecodeFunction function, boolean constructs, JSContext context) {
+        return (constructs
+                ? function.isConstructor() && function.getRealmContext() == context
+                : function.isDirectlyCallable(context) && !function.isDerivedConstructor())
                 && function.getCapturedDerivedThisRef() == null && function.resolvesFreeNamesGlobally();
     }
 
@@ -128,7 +141,7 @@ final class InlinedFunction implements ValueLoop.Origin {
             boolean passes = template == null
                     ? receiver instanceof JSObject
                     : receiver instanceof JSBytecodeFunction function && function.getTemplate() == template
-                            && canInline(function, context);
+                            && canInline(function, false, context);
             return passes ? receiver : null;
         }
     }
@@ -185,6 +198,14 @@ final class InlinedFunction implements ValueLoop.Origin {
         }
     }
 
+    /** A method like {@link Method}, but of the object that a variable of the loop has at the start of a batch. */
+    record FirstMethod(int variable, int atom, FunctionCaches caches) implements ValueLoop.Origin {
+        @Override
+        public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
+            return new Method(variable, atom, caches).load(input, frame, values);
+        }
+    }
+
     /** A global that only inlined functions name. They resolve it as any code of the realm does. */
     record Global(GlobalVariableCache cache) implements ValueLoop.Origin {
         @Override
@@ -205,6 +226,19 @@ final class InlinedFunction implements ValueLoop.Origin {
         @Override
         public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
             return input.loadGlobalObject(caches, frame.virtualMachine.context);
+        }
+    }
+
+    /** The object that all instances of a class inherit from. A batch reads it once. */
+    record InstancePrototype(int constructor) implements ValueLoop.Origin {
+        @Override
+        public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
+            return values[constructor] instanceof JSBytecodeFunction function ? function.getInstancePrototype() : null;
+        }
+
+        @Override
+        public int source() {
+            return constructor;
         }
     }
 
@@ -258,12 +292,41 @@ final class InlinedFunction implements ValueLoop.Origin {
         }
     }
 
+    /** The constructor that {@code super()} runs, if it is a script function, too. */
+    record Parent(int constructor) implements ValueLoop.Origin {
+        @Override
+        public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
+            return values[constructor] instanceof JSBytecodeFunction function
+                    && function.getPrototype() instanceof JSBytecodeFunction parent ? parent : null;
+        }
+
+        @Override
+        public int source() {
+            return constructor;
+        }
+    }
+
     /** What an inlined function that depends on nothing but itself has as {@code this}. */
     record Receiver(InlinedFunction function) implements ValueLoop.Origin {
         @Override
         public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
             JSBytecodeFunction target = function.find(values);
             return target == null ? null : target.getCallReceiver(frame.virtualMachine.context, JSUndefined.INSTANCE);
+        }
+    }
+
+    /** Checks in an iteration, in the form of a pure callback, that a call finds the function of the first one. */
+    enum Same implements JSNativeCallback.Pure {
+        FUNCTION;
+
+        @Override
+        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+            return evaluate(context, receiver, arguments.length, arguments[0], JSUndefined.INSTANCE);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return receiver == first ? receiver : null;
         }
     }
 

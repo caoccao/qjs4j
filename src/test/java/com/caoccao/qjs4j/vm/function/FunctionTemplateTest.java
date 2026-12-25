@@ -19,9 +19,7 @@ package com.caoccao.qjs4j.vm.function;
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
-import com.caoccao.qjs4j.core.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.JSSymbol;
-import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
@@ -30,6 +28,7 @@ import com.caoccao.qjs4j.vm.opcode.Opcode;
 import org.junit.jupiter.api.Test;
 
 import java.util.IdentityHashMap;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -69,14 +68,61 @@ public class FunctionTemplateTest extends BaseTest {
         FunctionCaches caches = template.getCaches();
         assertThat(caches.findFieldReadCache(0)).isNull();
         assertThat(caches.findFieldWriteCache(0)).isNull();
-        assertThat(originalFunction.copyWithClosureVars(JSValue.NO_ARGS).getTemplate()).isSameAs(template);
-        assertThat(originalFunction.copyWithVarRefs(new VarRef[0]).getTemplate()).isSameAs(template);
+        assertThat(originalFunction.copyProgram(null).getTemplate()).isSameAs(template);
+        assertThat(originalFunction.createClosure(context, independent, JSUndefined.INSTANCE, JSUndefined.INSTANCE,
+                null, JSValue.NO_ARGS, new VarRef[0]).getTemplate()).isSameAs(template);
         assertThat(template.getAnalysis()).isSameAs(template.getAnalysis());
         assertThat(caches.getFieldReadCache(0)).isSameAs(caches.findFieldReadCache(0));
         assertThat(caches.getFieldWriteCache(0)).isNotSameAs(caches.getFieldReadCache(0))
                 .isNotSameAs(caches.getFieldDefinitionCache(0));
         assertThat(caches.findFieldWriteCache(0)).isSameAs(caches.getFieldWriteCache(0));
         assertThat(independent.getTemplate().getCaches().findFieldReadCache(0)).isNull();
+    }
+
+    @Test
+    public void testClosuresShareTheDescriptionButNoProperties() {
+        JSArray functions = (JSArray) context.eval("""
+                const make = (k) => function named(a, b = 1) { return k; };
+                [make(1), make(2)]
+                """);
+        JSBytecodeFunction first = (JSBytecodeFunction) functions.get(0);
+        JSBytecodeFunction second = (JSBytecodeFunction) functions.get(1);
+        assertThat(first.getTemplate()).isSameAs(second.getTemplate());
+        assertThat(first.getSourceCode()).isEqualTo("function named(a, b = 1) { return k; }");
+        assertThat(first.get(JSPropertyKey.PROTOTYPE)).isNotSameAs(second.get(JSPropertyKey.PROTOTYPE));
+        first.defineProperty(JSPropertyKey.NAME, new JSString("other"), JSPropertyDescriptor.DataState.Configurable);
+        first.set("extra", JSNumber.of(1));
+        assertThat(first.get(JSPropertyKey.NAME).toString()).isEqualTo("other");
+        assertThat(second.get(JSPropertyKey.NAME).toString()).isEqualTo("named");
+        assertThat(second.get(JSPropertyKey.LENGTH).toString()).isEqualTo("1");
+        assertThat(second.get("extra")).isSameAs(JSUndefined.INSTANCE);
+        assertThat(second.getName()).isEqualTo("named");
+    }
+
+    @Test
+    public void testDescriptionSurvivesOtherBytecode() {
+        Bytecode code = new BytecodeEmitter().build(0);
+        FunctionTemplate template = new FunctionTemplate(code, "f", 2, true, false, true, false, false, 3);
+        template.bodyScopeEnteredLocalIndex = 4;
+        template.capturedVarNames = new String[]{"a"};
+        template.captureSourceInfos = new int[]{-1};
+        template.classPrivateSymbols = Set.of(new JSSymbol("#x"));
+        template.displaysAsArgumentsObjectInToString = true;
+        template.hasArgumentsParameterBinding = true;
+        template.hasParameterExpressions = true;
+        template.inheritedParameterScopeFunctionNames = Set.of("g");
+        template.numericCallbackProfiled = true;
+        template.parameterScopeFunctionName = "h";
+        template.selfLocalIndex = 5;
+        template.sourceCode = "source";
+        template.setCreationScope(DirectEvalScope.allLocals(1));
+        template.markStaticInitializer();
+        FunctionTemplate copy = template.withBytecode(code.withConstants(new JSValue[]{JSNull.INSTANCE}));
+        assertThat(copy).usingRecursiveComparison()
+                .ignoringFields("analysis", "bytecode", "caches", "mapCalls", "numericCallbackProfiled")
+                .isEqualTo(template);
+        // The executions of the other code have shown nothing about this one.
+        assertThat(copy.numericCallbackProfiled).isFalse();
     }
 
     @Test

@@ -19,30 +19,32 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.bytecode.ScopeObject;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/** Emits the HasBinding checks for a with environment, including Symbol.unscopables. */
+/**
+ * Emits the lookup of a name on the scope objects that are nearer than its binding: the objects of {@code with}
+ * statements, whose {@code Symbol.unscopables} counts, and the variables of functions that call eval.
+ */
 enum WithBindingCompiler {
     CALL,
     DELETE,
     READ,
-    REFERENCE;
+    REFERENCE,
+    /** A read that gives undefined for a name that nothing binds. */
+    TYPEOF;
 
-    private void emitActive(CompilerContext ctx, String name, List<Integer> resolved) {
-        for (int local : ctx.withObjectManager.getActiveLocals()) {
-            ctx.emitter.emitGetLocal(local);
-            emitCandidate(ctx, name, resolved);
-        }
-    }
-
-    /** Each successful candidate branches past the remaining environments and the fallback. */
-    private void emitCandidate(CompilerContext ctx, String name, List<Integer> resolved) {
-        Fallback fallback = emitHasBinding(ctx, name);
+    /** A candidate that has the name branches past the remaining ones and the fallback. */
+    private void emitCandidate(CompilerContext ctx, ScopeObject object, String name, List<Integer> resolved) {
+        ctx.captureResolver.resolveSlot(object.binding()).emitRead(ctx.emitter, false);
+        Fallback fallback = object.kind() != ScopeObject.Kind.WITH
+                ? new Fallback(emitHasPropertyTest(ctx.emitter, name), -1)
+                : emitHasBinding(ctx, name);
         switch (this) {
-            case READ, CALL -> emitRead(ctx, name, this == CALL, resolved);
+            case READ, CALL, TYPEOF -> emitRead(ctx, name, object, resolved);
             case DELETE, REFERENCE -> {
                 ctx.emitter.emitPushConstant(new JSString(name));
                 if (this == DELETE) {
@@ -54,85 +56,83 @@ enum WithBindingCompiler {
         fallback.begin(ctx.emitter);
     }
 
-    private void emitDefaultReceiver(BytecodeEmitter emitter) {
-        if (this == CALL) {
-            emitter.emitOpcode(Opcode.UNDEFINED);
+    /**
+     * Check the scope objects that are nearer than the binding of the name, innermost first. The code after this runs
+     * when none of them has it.
+     *
+     * @return the jumps taken when one has it, to patch
+     */
+    List<Integer> emitCandidates(CompilerContext ctx, String name) {
+        List<Integer> resolved = new ArrayList<>();
+        int bindingLevel = ctx.captureResolver.findBindingWithLevel(name);
+        int level = ctx.scopeManager.withLevel;
+        for (ScopeObject object : ctx.scopeObjectManager.getObjects()) {
+            if (--level < bindingLevel) {
+                break;
+            }
+            emitCandidate(ctx, object, name, resolved);
         }
+        return resolved;
+    }
+
+    /** Read the name. Stack: -> value, or, for a call, -> value receiver */
+    void emitLookup(CompilerContext ctx, String name) {
+        List<Integer> resolved = emitCandidates(ctx, name);
+        IdentifierCompiler.emitBindingRead(ctx, name, this);
+        if (this == CALL) {
+            ctx.emitter.emitOpcode(Opcode.UNDEFINED);
+        }
+        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
     }
 
     /**
-     * Check the with objects of enclosing functions that are nearer than the binding of the name: those of the
-     * functions from the one that binds it inwards. A function's arguments binding, say, comes before the with objects
-     * around the function.
+     * Read the name from the scope object that has it. For the object of a with statement, GetBindingValue repeats
+     * HasProperty because the unscopables lookup can remove the property.
      */
-    private void emitInherited(CompilerContext ctx, String name, List<Integer> resolved) {
-        int bindingLevel = ctx.captureResolver.findBindingWithLevel(name);
-        for (String binding : ctx.withObjectManager.getInheritedBindingNames()) {
-            if (WithObjectManager.levelOf(binding) < bindingLevel) {
-                continue;
+    private void emitRead(CompilerContext compilerContext, String name, ScopeObject object, List<Integer> resolved) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        if (object.kind() != ScopeObject.Kind.WITH) {
+            // Finding a variable runs no code that could delete it, and a call gets no receiver.
+            emitter.emitOpcodeAtom(Opcode.GET_FIELD, name);
+            if (this == CALL) {
+                emitter.emitOpcode(Opcode.UNDEFINED);
             }
-            if (emitInheritedWithObject(ctx, binding)) {
-                emitCandidate(ctx, name, resolved);
-            }
-        }
-    }
-
-    void emitInheritedLookup(CompilerContext ctx, String name) {
-        List<Integer> resolved = new ArrayList<>();
-        emitInherited(ctx, name, resolved);
-        IdentifierCompiler.emitCapturedOrGlobalIdentifierLookup(ctx, name, Opcode.GET_VAR);
-        emitDefaultReceiver(ctx.emitter);
-        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
-    }
-
-    void emitLookup(CompilerContext ctx, String name) {
-        if (!ctx.withObjectManager.hasActiveWithObject()) {
-            emitInheritedLookup(ctx, name);
             return;
         }
-        List<Integer> resolved = new ArrayList<>();
-        emitActive(ctx, name, resolved);
-        if (this == CALL && !ctx.withObjectManager.getInheritedBindingNames().isEmpty()
-                && !IdentifierCompiler.resolvesInFunction(ctx, name)) {
-            // An enclosing function's with object is the receiver too when the name resolves on it.
-            emitInherited(ctx, name, resolved);
-            IdentifierCompiler.emitCapturedOrGlobalIdentifierLookup(ctx, name, Opcode.GET_VAR);
-        } else {
-            IdentifierCompiler.emitIdentifierLookupWithoutWith(ctx, name);
+        int jumpToMissingBinding = emitHasPropertyTest(emitter, name);
+        emitter.emitOpcodeAtom(this == CALL ? Opcode.GET_FIELD2 : Opcode.GET_FIELD, name);
+        if (this == CALL) {
+            emitter.emitOpcode(Opcode.SWAP);
         }
-        emitDefaultReceiver(ctx.emitter);
-        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
-    }
+        resolved.add(emitter.emitJump(Opcode.GOTO));
 
-    void emitReference(CompilerContext ctx, String name) {
-        List<Integer> resolved = new ArrayList<>();
-        emitActive(ctx, name, resolved);
-        emitInherited(ctx, name, resolved);
-        AssignmentExpressionCompiler.emitDirectIdentifierReference(ctx, name);
-        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
+        emitter.patchJumpToHere(jumpToMissingBinding);
+        if (this == CALL && !compilerContext.strictMode) {
+            // Stack: withObject -> undefined, withObject (preserve the call receiver).
+            emitter.emitOpcode(Opcode.UNDEFINED);
+            emitter.emitOpcode(Opcode.SWAP);
+        } else {
+            emitter.emitOpcode(Opcode.DROP);
+            // V8 has typeof give undefined in strict code too.
+            if (compilerContext.strictMode && this != TYPEOF) {
+                emitter.emitThrowError(name + " is not defined", BytecodeOperands.THROW_ERROR_REFERENCE);
+            } else {
+                emitter.emitOpcode(Opcode.UNDEFINED);
+            }
+        }
     }
 
     static void emitDelete(CompilerContext ctx, String name, boolean nonDeletable) {
-        if (!ctx.withObjectManager.hasVisibleWithObject()) {
-            emitDeleteFallback(ctx.emitter, name, nonDeletable);
-            return;
-        }
-        List<Integer> resolved = new ArrayList<>();
-        if (ctx.withObjectManager.hasActiveWithObject()) {
-            DELETE.emitActive(ctx, name, resolved);
-        } else {
-            DELETE.emitInherited(ctx, name, resolved);
-        }
-        emitDeleteFallback(ctx.emitter, name, nonDeletable);
-        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
-    }
-
-    private static void emitDeleteFallback(BytecodeEmitter emitter, String name, boolean nonDeletable) {
+        // A name that no function binds has its variables of eval code deleted by DELETE_VAR.
+        List<Integer> resolved = nonDeletable || hasNearerObject(ctx, name)
+                ? DELETE.emitCandidates(ctx, name)
+                : List.of();
         if (nonDeletable) {
-            emitter.emitOpcode(Opcode.PUSH_FALSE);
+            ctx.emitter.emitOpcode(Opcode.PUSH_FALSE);
         } else {
-            emitter.emitOpcodeAtom(Opcode.DELETE_VAR, name);
+            ctx.emitter.emitOpcodeAtom(Opcode.DELETE_VAR, name);
         }
+        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
     }
 
     /** On success, the with-object remains on the stack. Both failure paths enter the same fallback. */
@@ -167,47 +167,6 @@ enum WithBindingCompiler {
         return emitter.emitJump(Opcode.IF_FALSE);
     }
 
-    private static boolean emitInheritedWithObject(CompilerContext compilerContext, String bindingName) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(bindingName);
-        if (localIndex != null) {
-            emitter.emitGetLocal(localIndex);
-            return true;
-        }
-        Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(bindingName);
-        if (capturedIndex != null) {
-            emitter.emitIntOperand(Opcode.GET_VAR_REF, capturedIndex);
-            return true;
-        }
-        return false;
-    }
-
-    /** GetBindingValue repeats HasProperty because the unscopables lookup can remove the property. */
-    private static void emitRead(CompilerContext compilerContext, String name, boolean forCall,
-            List<Integer> resolved) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        int jumpToMissingBinding = emitHasPropertyTest(emitter, name);
-        emitter.emitOpcodeAtom(forCall ? Opcode.GET_FIELD2 : Opcode.GET_FIELD, name);
-        if (forCall) {
-            emitter.emitOpcode(Opcode.SWAP);
-        }
-        resolved.add(emitter.emitJump(Opcode.GOTO));
-
-        emitter.patchJumpToHere(jumpToMissingBinding);
-        if (forCall && !compilerContext.strictMode) {
-            // Stack: withObject -> undefined, withObject (preserve the call receiver).
-            emitter.emitOpcode(Opcode.UNDEFINED);
-            emitter.emitOpcode(Opcode.SWAP);
-        } else {
-            emitter.emitOpcode(Opcode.DROP);
-            if (compilerContext.strictMode) {
-                emitter.emitThrowError(name + " is not defined", BytecodeOperands.THROW_ERROR_REFERENCE);
-            } else {
-                emitter.emitOpcode(Opcode.UNDEFINED);
-            }
-        }
-    }
-
     private static int[] emitWithUnscopablesSkipJumps(CompilerContext compilerContext) {
         compilerContext.emitter.emitOpcode(Opcode.DUP);
         compilerContext.emitter.emitOpcode(Opcode.IS_UNDEFINED_OR_NULL);
@@ -229,10 +188,44 @@ enum WithBindingCompiler {
         return new int[]{jumpToResolveWithoutUnscopablesOnNullish, jumpToResolveWithoutUnscopablesOnPrimitive};
     }
 
+    /**
+     * Whether a scope object is nearer than the binding of a name, so that the name has to be looked up on it.
+     * <p>
+     * The variables of eval code do not always count. The lookup of a name that is no captured variable finds them
+     * itself, except those of a parameter list, and so do the instructions that name a captured variable for those of
+     * the running function. They do count for a binding that cannot change, as it is known when the code is compiled
+     * that a write to it fails.
+     */
+    static boolean hasNearerObject(CompilerContext ctx, String name) {
+        int level = ctx.scopeManager.withLevel;
+        if (level == 0) {
+            return false;
+        }
+        int bindingLevel = ctx.captureResolver.findBindingWithLevel(name);
+        for (ScopeObject object : ctx.scopeObjectManager.getObjects()) {
+            if (--level < bindingLevel) {
+                return false;
+            }
+            boolean ownVariables = object.kind() != ScopeObject.Kind.WITH && level >= ctx.outerWithLevel;
+            if (object.kind() == ScopeObject.Kind.WITH
+                    || object.kind() == ScopeObject.Kind.PARAMETER_VARIABLES && !ownVariables) {
+                return true;
+            }
+            CaptureResolver.CaptureSource slot = ctx.captureResolver.resolveSlot(name);
+            if (slot != null && (!ownVariables || slot.immutable() || slot.functionName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The jumps taken when an object does not have a name, the second one -1 when unscopables do not matter. */
     record Fallback(int missingProperty, int blockedByUnscopables) {
         void begin(BytecodeEmitter emitter) {
             emitter.patchJumpToHere(missingProperty);
-            emitter.patchJumpToHere(blockedByUnscopables);
+            if (blockedByUnscopables >= 0) {
+                emitter.patchJumpToHere(blockedByUnscopables);
+            }
             emitter.emitOpcode(Opcode.DROP);
         }
     }

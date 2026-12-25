@@ -23,8 +23,13 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.VarRef;
+import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
+import java.util.Arrays;
 import java.util.Set;
 
 /**
@@ -64,13 +69,11 @@ final class EvalCode {
      *            whether the source is a module
      * @param kind
      *            what the code is evaluated as
-     * @param classFieldInitializer
-     *            whether a direct eval is in a class field initializer
      * @param inheritedStrictMode
      *            whether the caller of a direct eval is strict
      */
     EvalCode(JSContext context, String source, String filename, boolean module, Kind kind,
-            boolean classFieldInitializer, boolean inheritedStrictMode) {
+            boolean inheritedStrictMode) {
         this.context = context;
         this.source = source;
         this.filename = filename;
@@ -92,6 +95,7 @@ final class EvalCode {
         DirectEvalScope scope = null;
         if (callerFrame != null) {
             JSBytecodeFunction caller = (JSBytecodeFunction) callerFrame.getFunction();
+            boolean classInitializer = isInClassInitializer(caller.getBytecode(), callerFrame.getProgramCounter());
             newTarget = caller.isNewTargetAllowed();
             // Arrow functions inherit super binding from their enclosing method.
             // Following QuickJS: eval inherits super_allowed from the calling function
@@ -101,14 +105,15 @@ final class EvalCode {
             // This is true for derived constructors, arrows inside derived constructors,
             // and nested eval that already has super call allowed. Eval in a class field initializer applies the
             // "outside constructor" rules (ES2024 19.2.1.1), so super() is a SyntaxError there.
-            superCall = !classFieldInitializer && (caller.isDerivedConstructor()
+            superCall = !classInitializer && (caller.isDerivedConstructor()
                     || caller.isArrow() && callerFrame.getDerivedThisRef() != null || caller.isEvalSuperCallAllowed());
             compiler.setEvalPrivateSymbols(EvalRunner.collectEvalPrivateSymbols(caller));
             compiler.setInheritedStrictMode(inheritedStrictMode || caller.isStrict() || context.isStrictMode());
+            compiler.setClassFieldEval(classInitializer);
             scope = caller.getBytecode().getMetadata().getDirectEvalScope(callerFrame.getProgramCounter());
+            compiler.setEvalSurroundings(scope.getSurroundings());
         }
         if (kind == Kind.DIRECT_EVAL) {
-            compiler.setClassFieldEval(classFieldInitializer);
             compiler.setEvalContextFlags(superProperty, newTarget, superCall);
         }
         creationScope = scope;
@@ -116,6 +121,26 @@ final class EvalCode {
         superCallAllowed = superCall;
         superPropertyAllowed = superProperty;
         key = module ? null : compiler.getCacheKey(scope);
+    }
+
+    /**
+     * The variable that a hidden local around the call of a direct eval is, which the caller has or has captured.
+     *
+     * @param name
+     *            the name of the local
+     * @return the variable
+     */
+    private VarRef captureVariable(String name) {
+        JSBytecodeFunction caller = (JSBytecodeFunction) callerFrame.getFunction();
+        String[] localNames = caller.getBytecode().getLocalVarNames();
+        for (int local : creationScope.getLocalIndexes()) {
+            if (name.equals(localNames[local])) {
+                return creationScope.isInParameterList()
+                        ? callerFrame.getOrCreateParameterVarRef(local)
+                        : callerFrame.getOrCreateLocalVarRef(local);
+            }
+        }
+        return caller.getVarRefs()[Arrays.asList(caller.getCapturedVarNames()).indexOf(name)];
     }
 
     /**
@@ -156,6 +181,23 @@ final class EvalCode {
     /** Whether a module, which {@link #compile(Set, Set)} has compiled, has a top-level await. */
     boolean containsAwait() {
         return program.containsAwait();
+    }
+
+    /**
+     * The function that runs the code once.
+     *
+     * @param code
+     *            what {@link #compile(Set, Set)} returned
+     * @return the function, with the variables around the call that the code captures
+     */
+    JSBytecodeFunction createFunction(CompiledCode code) {
+        String[] captures = code.getCapturedNames();
+        if (captures == null) {
+            return code.createFunction();
+        }
+        VarRef[] variables = new VarRef[captures.length];
+        Arrays.setAll(variables, i -> captureVariable(captures[i]));
+        return code.createFunction(variables);
     }
 
     private void find() {
@@ -215,6 +257,16 @@ final class EvalCode {
 
     boolean isSuperPropertyAllowed() {
         return superPropertyAllowed;
+    }
+
+    /** Whether the call of a direct eval is in a class field initializer or a static block, as its instruction says. */
+    private static boolean isInClassInitializer(Bytecode code, int pc) {
+        int flags = switch (Opcode.decode(code.getInstructions()[pc])) {
+            case APPLY_EVAL -> code.readU16(pc + 1);
+            case EVAL -> code.readU16(pc + 3);
+            default -> 0;
+        };
+        return (flags & BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER) != 0;
     }
 
     /** What a source is evaluated as. */

@@ -29,49 +29,33 @@ import java.util.*;
 
 /** Compiles a class's methods and initializers against the same private and computed names. */
 final class ClassElementCompiler {
+    private static final FunctionParams NO_PARAMETERS = new FunctionParams(List.of(), null, null);
     private final IdentityHashMap<PropertyDefinition, JSSymbol> autoAccessorBackingSymbols;
-    private final IdentityHashMap<PropertyDefinition, JSSymbol> computedFieldSymbols;
+    /** The local that holds the key of each computed field, once the class definition has evaluated it. */
+    private final IdentityHashMap<PropertyDefinition, String> computedKeyBindings;
+    /** See {@link #declareInstanceInitializer}; null when the constructor has the code itself. */
+    private String instanceInitializer;
     private final Map<String, JSSymbol> privateSymbols;
 
     ClassElementCompiler(Map<String, JSSymbol> privateSymbols,
-            IdentityHashMap<PropertyDefinition, JSSymbol> computedFieldSymbols,
+            IdentityHashMap<PropertyDefinition, String> computedKeyBindings,
             IdentityHashMap<PropertyDefinition, JSSymbol> autoAccessorBackingSymbols) {
         this.privateSymbols = privateSymbols;
-        this.computedFieldSymbols = computedFieldSymbols;
+        this.computedKeyBindings = computedKeyBindings;
         this.autoAccessorBackingSymbols = autoAccessorBackingSymbols;
     }
 
     /**
-     * Evaluate and cache a computed class field name on the constructor object once. Expects stack before/after to be:
-     * constructor proto.
+     * Evaluate the key of a computed field, once for the class, and store it in its local. The functions that define
+     * the field capture the local.
+     * <p>
+     * Stack: unchanged
      */
-    void compileComputedFieldNameCache(CompilerContext compilerContext, PropertyDefinition field) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        JSSymbol computedFieldSymbol = computedFieldSymbols.get(field);
-        if (computedFieldSymbol == null) {
-            throw new JSCompilerException("Computed field key symbol not found", field);
-        }
-
-        compilerContext.pushState();
-        compilerContext.privateSymbols = privateSymbols;
-
-        // Stack: ctor proto -> proto ctor -> proto ctor symbol key -> proto ctor -> ctor proto.
-        // DEFINE_METHOD_COMPUTED keeps its object, so the constructor is not duplicated first: a copy would
-        // outlive the class expression and displace the receiver and arguments of a call it is passed to.
-        emitter.emitOpcode(Opcode.SWAP);
-        emitter.emitPushConstant(computedFieldSymbol);
-        try {
-            if (compilerContext.inClassBody) {
-                FunctionCompiler.emitStrictClassBodyExpression(compilerContext, field.getKey());
-            } else {
-                compilerContext.compileExpression(field.getKey());
-            }
-            emitter.emitOpcode(Opcode.TO_PROPKEY);
-            emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, BytecodeOperands.DEFINE_VALUE);
-            emitter.emitOpcode(Opcode.SWAP);
-        } finally {
-            compilerContext.popState();
-        }
+    void compileComputedKey(CompilerContext compilerContext, PropertyDefinition field) {
+        compilerContext.compileExpression(field.getKey());
+        compilerContext.emitter.emitOpcode(Opcode.TO_PROPKEY);
+        compilerContext.emitter
+                .emitPutLocal(compilerContext.scopeManager.currentScope().getLocal(computedKeyBindings.get(field)));
     }
 
     /**
@@ -91,15 +75,42 @@ final class ClassElementCompiler {
     }
 
     /**
-     * Compile a method definition as a function. For constructors, instanceFields contains fields to initialize.
-     * privateSymbols contains JSSymbol instances for private fields (passed as closure variables).
+     * Compile the function that {@link #declareInstanceInitializer} declared a local for. It is called with the
+     * instance as {@code this}.
+     */
+    JSBytecodeFunction compileInstanceInitializer(CompilerContext compilerContext,
+            List<PrivateMethodEntry> privateInstanceMethodFunctions, List<PropertyDefinition> instanceFields,
+            String className, SourceLocation classLocation) {
+        CompilerContext initCtx = newInitializerContext(compilerContext, classLocation);
+        // Direct eval in a field initializer can reference the class's inner binding.
+        captureClassName(initCtx, className);
+        initializeInstanceElements(initCtx, privateInstanceMethodFunctions, instanceFields);
+        initCtx.emitter.emitOpcode(Opcode.UNDEFINED);
+        initCtx.emitter.emitOpcode(Opcode.RETURN);
+        JSBytecodeFunction initializer = finishInitializer(compilerContext, initCtx, initCtx.finishFunctionScope(),
+                "<instance members initializer>", "class { [initializer] }");
+        initializer.getTemplate().markInstanceInitializer();
+        return initializer;
+    }
+
+    JSBytecodeFunction compileMethod(CompilerContext compilerContext, MethodDefinition method, String methodName) {
+        return compileMethodAsFunction(compilerContext, method, methodName, false, List.of(), List.of(), false);
+    }
+
+    /**
+     * Compile a method or a constructor.
+     *
+     * @param instanceFields
+     *            the fields that a constructor initializes
      */
     JSBytecodeFunction compileMethodAsFunction(CompilerContext compilerContext, MethodDefinition method,
             String methodName, boolean isDerivedConstructor, List<PropertyDefinition> instanceFields,
             List<PrivateMethodEntry> privateInstanceMethodFunctions, boolean isConstructor) {
         // Pass parent captureResolver so class methods can capture outer scope variables (closures)
-        CompilerContext functionContext = compilerContext.newNestedContext(true, privateSymbols);
-        FunctionCompiler.inheritVisibleWithObjectBindings(compilerContext, functionContext);
+        CompilerContext functionContext = newFunctionContext(compilerContext);
+        if (isConstructor) {
+            functionContext.instanceInitializer = instanceInitializer;
+        }
 
         FunctionExpression functionExpression = method.getValue();
 
@@ -123,19 +134,20 @@ final class ClassElementCompiler {
             FunctionParametersCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
         }
 
-        // For base constructors, instance private methods/fields are initialized before
-        // parameter default evaluation so defaults can access private members on `this`.
-        if (isConstructor && !isDerivedConstructor) {
+        // The instance of a derived class gets its private methods and fields when super() returns (ES2024 13.3.7.1),
+        // that of a base class before the parameters are initialized, whose default values can use them.
+        if (isConstructor && isDerivedConstructor && instanceInitializer == null) {
+            functionContext.instanceInitialization = () -> initializeInstanceElements(functionContext,
+                    privateInstanceMethodFunctions, instanceFields);
+        } else if (isConstructor && !isDerivedConstructor && instanceInitializer == null) {
             initializeInstanceElements(functionContext, privateInstanceMethodFunctions, instanceFields);
+        } else if (isConstructor && !isDerivedConstructor) {
+            functionContext.emitter.emitOpcode(Opcode.PUSH_THIS);
+            InvocationCompiler.emitInstanceInitialization(functionContext);
+            functionContext.emitter.emitOpcode(Opcode.DROP);
         }
 
         parameters.initialize(functionExpression, functionExpression.isGenerator());
-
-        // For derived constructors, defer until after super() (INIT_CTOR) per ES spec 14.6.13 step 11.
-        if (isConstructor && isDerivedConstructor) {
-            functionContext.pendingPostSuperInitialization = () -> initializeInstanceElements(functionContext,
-                    privateInstanceMethodFunctions, instanceFields);
-        }
 
         FunctionBodyCompiler.METHOD.compile(functionContext, functionExpression, functionExpression.getBody());
 
@@ -173,8 +185,7 @@ final class ClassElementCompiler {
         List<PrivateMethodEntry> privateMethodEntries = new ArrayList<>();
         for (MethodDefinition method : privateMethods) {
             String methodName = method.getSimpleName();
-            JSBytecodeFunction methodFunc = compileMethodAsFunction(compilerContext, method, methodName, false,
-                    List.of(), List.of(), false);
+            JSBytecodeFunction methodFunc = compileMethod(compilerContext, method, methodName);
             String bindingName = "#private_method_" + method.getLocation().offset();
             if (!method.isStatic()) {
                 compilerContext.scopeManager.currentScope().declareConstLocal(bindingName);
@@ -197,7 +208,8 @@ final class ClassElementCompiler {
             emitter.emitPushConstant(symbol);
             int capture = compilerContext.captureResolver.resolveCapturedBindingIndex(entry.bindingName());
             emitter.emitIntOperand(Opcode.GET_VAR_REF, capture);
-            emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, entry.definitionFlags());
+            emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED,
+                    entry.definitionFlags() | BytecodeOperands.DEFINE_KEEPS_FUNCTION);
             emitter.emitOpcode(Opcode.DROP);
         }
     }
@@ -210,8 +222,9 @@ final class ClassElementCompiler {
      * declarations are bound before its first statement runs, so a closure or a {@code var} read ahead of a declaration
      * sees the block's binding rather than an outer one.
      */
-    JSBytecodeFunction compileStaticBlock(CompilerContext compilerContext, StaticBlock staticBlock, String className) {
-        CompilerContext blockCtx = newStaticInitializer(compilerContext, className);
+    JSBytecodeFunction compileStaticBlock(CompilerContext compilerContext, StaticBlock staticBlock, String className,
+            SourceLocation classLocation) {
+        CompilerContext blockCtx = newStaticInitializer(compilerContext, className, classLocation);
 
         List<Statement> statements = staticBlock.getBody();
         CompilerAnalysis.hoistAllDeclarationsAsLocals(blockCtx, statements, staticBlock.getHoistedDeclarations());
@@ -244,8 +257,8 @@ final class ClassElementCompiler {
      * `this`.
      */
     JSBytecodeFunction compileStaticFieldInitializer(CompilerContext compilerContext, PropertyDefinition field,
-            String className) {
-        CompilerContext initCtx = newStaticInitializer(compilerContext, className);
+            String className, SourceLocation classLocation) {
+        CompilerContext initCtx = newStaticInitializer(compilerContext, className, classLocation);
 
         // Stack: this
         initCtx.emitter.emitOpcode(Opcode.PUSH_THIS);
@@ -257,7 +270,7 @@ final class ClassElementCompiler {
         initCtx.emitter.emitOpcode(Opcode.UNDEFINED);
         initCtx.emitter.emitOpcode(Opcode.RETURN);
 
-        return finishStaticInitializer(compilerContext, initCtx, initCtx.finishInitializerScope(),
+        return finishStaticInitializer(compilerContext, initCtx, initCtx.finishFunctionScope(),
                 "<static field initializer>", "static field initializer for " + className);
     }
 
@@ -268,10 +281,7 @@ final class ClassElementCompiler {
             List<PropertyDefinition> instanceFields, List<PrivateMethodEntry> privateInstanceMethodFunctions,
             SourceLocation classLocation) {
         // Pass parent captureResolver so default constructors can capture outer scope variables
-        CompilerContext ctorCtx = compilerContext.newNestedContext(true, privateSymbols);
-
-        ctorCtx.scopeManager.enterScope();
-        ctorCtx.inGlobalScope = false;
+        CompilerContext ctorCtx = newInitializerContext(compilerContext, classLocation);
 
         // Force-capture the class inner name binding so eval() inside the
         // default constructor can resolve it at runtime.
@@ -295,7 +305,7 @@ final class ClassElementCompiler {
         ctorCtx.emitter.emitOpcode(hasSuper ? Opcode.PUSH_THIS : Opcode.UNDEFINED);
         ctorCtx.emitter.emitOpcode(Opcode.RETURN);
 
-        Bytecode constructorBytecode = ctorCtx.finishInitializerScope();
+        Bytecode constructorBytecode = ctorCtx.finishFunctionScope();
 
         JSBytecodeFunction ctorFunc = new JSBytecodeFunction(compilerContext.requireRealm("A class", null),
                 constructorBytecode, className, 0, // no
@@ -316,6 +326,36 @@ final class ClassElementCompiler {
     }
 
     /**
+     * Decide where the code is that adds the fields and private methods to an instance. Usually the constructor
+     * contains it. It is a function of its own, which the constructor calls, when an arrow function or eval code in the
+     * constructor may call {@code super()}, as each of those calls needs it too, and when eval code in a field's
+     * initializer could see the constructor's variables. A local of the class scope holds the function, and the
+     * constructor and the arrow functions capture it.
+     *
+     * @param constructor
+     *            the declared constructor of a class with fields or private methods
+     * @param derived
+     *            whether the class has a parent class
+     * @param classLocation
+     *            the source range of the class
+     * @return the name of the local, or null when there is no such function
+     */
+    String declareInstanceInitializer(CompilerContext compilerContext, MethodDefinition constructor, boolean derived,
+            SourceLocation classLocation) {
+        FunctionExpression function = constructor.getValue();
+        int evalCalls = compilerContext.countDirectEvalCalls(function.getLocation());
+        boolean callsSuperElsewhere = derived
+                && (evalCalls > 0 || function.getFunctionParams().contains(ASTNode::containsSuperCallInArrowFunction)
+                        || function.getBody().containsSuperCallInArrowFunction());
+        // The fields have no source ranges of their own.
+        if (callsSuperElsewhere || compilerContext.countDirectEvalCalls(classLocation) > evalCalls) {
+            instanceInitializer = "#instance_initializer_" + classLocation.offset();
+            compilerContext.scopeManager.currentScope().declareConstLocal(instanceInitializer);
+        }
+        return instanceInitializer;
+    }
+
+    /**
      * Emit the correct opcode sequence for a class method definition. Class methods always use DEFINE_METHOD_COMPUTED
      * so attributes and DefinePropertyOrThrow semantics match ECMAScript class semantics. Stack before: ... obj Stack
      * after: ... obj (method added to obj)
@@ -328,12 +368,7 @@ final class ClassElementCompiler {
         // Class definitions must create fresh function objects per evaluation.
 
         if (isComputedKey) {
-            // Per ES2024 10.2.1, all parts of a class are strict mode code.
-            if (compilerContext.inClassBody) {
-                FunctionCompiler.emitStrictClassBodyExpression(compilerContext, method.getKey());
-            } else {
-                compilerContext.compileExpression(method.getKey());
-            }
+            compilerContext.compileExpression(method.getKey());
         } else if (method.getKey() instanceof Identifier) {
             emitter.emitPushConstant(new JSString(methodName));
         } else {
@@ -390,20 +425,8 @@ final class ClassElementCompiler {
             return;
         }
         if (field.isComputed()) {
-            JSSymbol symbol = computedFieldSymbols.get(field);
-            if (symbol == null) {
-                throw new JSCompilerException(
-                        field.isStatic() ? "Computed static field key not found" : "Computed field key not found",
-                        field);
-            }
-            // Static initializers find the saved key on this, instance initializers on their constructor.
-            if (field.isStatic()) {
-                ctx.emitter.emitOpcode(Opcode.PUSH_THIS);
-            } else {
-                ctx.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC);
-            }
-            ctx.emitter.emitPushConstant(symbol);
-            ctx.emitter.emitOpcode(Opcode.GET_ARRAY_EL);
+            int capture = ctx.captureResolver.resolveCapturedBindingIndex(computedKeyBindings.get(field));
+            ctx.emitter.emitIntOperand(Opcode.GET_VAR_REF, capture);
         } else {
             String name = getFieldName(field.getKey());
             if (name != null) {
@@ -429,7 +452,10 @@ final class ClassElementCompiler {
         if (!privateMethods.isEmpty()) {
             compilePrivateMethodInitialization(compilerContext, privateMethods);
         }
+        // The initializers see the bindings around the class, not those of the constructor that has their code.
+        int hiddenDepth = compilerContext.scopeManager.hideOpenScopes();
         compileFieldInitialization(compilerContext, fields);
+        compilerContext.scopeManager.showScopes(hiddenDepth);
     }
 
     void installPrivateStaticMethods(CompilerContext compilerContext,
@@ -452,10 +478,31 @@ final class ClassElementCompiler {
         }
     }
 
-    private CompilerContext newStaticInitializer(CompilerContext compilerContext, String className) {
+    /** The context of a function of the class, which sees the with objects around the class. */
+    private CompilerContext newFunctionContext(CompilerContext compilerContext) {
         CompilerContext ctx = compilerContext.newNestedContext(true, privateSymbols);
+        FunctionCompiler.inheritScopeObjects(compilerContext, ctx);
+        return ctx;
+    }
+
+    /**
+     * The context of a function without parameters that runs initializers of the class. A direct eval in one can name
+     * any binding around the class.
+     */
+    private CompilerContext newInitializerContext(CompilerContext compilerContext, SourceLocation classLocation) {
+        CompilerContext ctx = newFunctionContext(compilerContext);
         ctx.scopeManager.enterScope();
         ctx.inGlobalScope = false;
+        FunctionCompiler.inheritVisibleLexicalCapturesForDirectEvalInBody(compilerContext, ctx,
+                compilerContext.mayContainDirectEval && compilerContext.mayContainDirectEvalCall(classLocation),
+                NO_PARAMETERS);
+        return ctx;
+    }
+
+    private CompilerContext newStaticInitializer(CompilerContext compilerContext, String className,
+            SourceLocation classLocation) {
+        CompilerContext ctx = newInitializerContext(compilerContext, classLocation);
+        ctx.classFieldEvalContext = true;
         // Direct eval in a static initializer can reference the class's inner binding.
         captureClassName(ctx, className);
         return ctx;
@@ -496,12 +543,18 @@ final class ClassElementCompiler {
         throw new JSCompilerException("Invalid non-computed field key", key);
     }
 
-    private static JSBytecodeFunction finishStaticInitializer(CompilerContext compilerContext, CompilerContext ctx,
+    private static JSBytecodeFunction finishInitializer(CompilerContext compilerContext, CompilerContext ctx,
             Bytecode bytecode, String name, String source) {
         JSBytecodeFunction initializer = new JSBytecodeFunction(compilerContext.requireRealm("A class", null), bytecode,
                 name, 0, JSValue.NO_ARGS, null, false, false, false, false, true, source);
-        initializer.getTemplate().markStaticInitializer();
         ctx.captureResolver.initializeTemplate(initializer);
+        return initializer;
+    }
+
+    private static JSBytecodeFunction finishStaticInitializer(CompilerContext compilerContext, CompilerContext ctx,
+            Bytecode bytecode, String name, String source) {
+        JSBytecodeFunction initializer = finishInitializer(compilerContext, ctx, bytecode, name, source);
+        initializer.getTemplate().markStaticInitializer();
         return initializer;
     }
 
@@ -536,6 +589,12 @@ final class ClassElementCompiler {
                 return 1;
             }
             return JSKeyword.SET.equals(kind) ? 2 : 8; // A regular private method is non-writable.
+        }
+
+        /** The name property of the function: V8 names an accessor's functions {@code get #x} and {@code set #x}. */
+        String functionName() {
+            String prefix = JSKeyword.GET.equals(kind) || JSKeyword.SET.equals(kind) ? kind + " " : "";
+            return prefix + "#" + name;
         }
     }
 }

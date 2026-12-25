@@ -132,8 +132,18 @@ final class AssignmentExpressionCompiler {
         BytecodeEmitter emitter = compilerContext.emitter;
         String name = identifier.getName();
         AssignmentOperator operator = assignExpr.getOperator();
+        WithReference reference = WithReference.find(compilerContext, name);
+        if (reference != null) {
+            reference.emit();
+            if (operator != AssignmentOperator.ASSIGN) {
+                reference.emitRead();
+            }
+            compileAssignmentValue(compilerContext, assignExpr, name);
+            reference.emitWrite(keepValue);
+            return;
+        }
         var slot = compilerContext.captureResolver.resolveSlot(name);
-        if (slot != null && slot.functionName() && !compilerContext.withObjectManager.hasVisibleWithObject()) {
+        if (slot != null && slot.functionName()) {
             if (operator != AssignmentOperator.ASSIGN) {
                 slot.emitRead(emitter, false);
             }
@@ -153,8 +163,7 @@ final class AssignmentExpressionCompiler {
             slot.emitConstError(emitter, name);
             return;
         }
-        if (slot != null && !compilerContext.mayContainDirectEval
-                && !compilerContext.withObjectManager.hasVisibleWithObject()) {
+        if (slot != null && !compilerContext.mayContainDirectEval) {
             compileDirectBindingAssignment(compilerContext, assignExpr, name, slot, keepValue);
             return;
         }
@@ -177,17 +186,19 @@ final class AssignmentExpressionCompiler {
         Expression left = assignExpr.getLeft();
         AssignmentOperator operator = assignExpr.getOperator();
         boolean privateMemberAssignment = false;
+        WithReference reference = left instanceof Identifier id
+                ? WithReference.find(compilerContext, id.getName())
+                : null;
 
         int depthLvalue;
-        if (left instanceof Identifier id) {
+        if (reference != null) {
+            depthLvalue = 2;
+            reference.emit();
+            reference.emitRead();
+        } else if (left instanceof Identifier id) {
             depthLvalue = 0;
             String name = id.getName();
-            Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
-            if (localIndex != null) {
-                IdentifierCompiler.emitLocalRead(compilerContext, name, localIndex);
-            } else {
-                IdentifierCompiler.emitCapturedOrGlobalIdentifierLookup(compilerContext, name, Opcode.GET_VAR);
-            }
+            IdentifierCompiler.emitBindingRead(compilerContext, name, WithBindingCompiler.READ);
         } else if (left instanceof MemberExpression member) {
             depthLvalue = MemberReferenceCompiler.readForAssignment(compilerContext, member, true);
             privateMemberAssignment = !member.getObject().isSuperIdentifier() && !member.isComputed()
@@ -222,7 +233,9 @@ final class AssignmentExpressionCompiler {
             emitter.emitOpcode(Opcode.SWAP);
         }
 
-        if (left instanceof Identifier id) {
+        if (reference != null) {
+            reference.emitWrite(true);
+        } else if (left instanceof Identifier id) {
             String name = id.getName();
             var slot = compilerContext.captureResolver.resolveSlot(name);
             if (slot == null) {
@@ -301,57 +314,6 @@ final class AssignmentExpressionCompiler {
         compilerContext.emitter.emitOpcode(operator.getOpcode());
     }
 
-    static void emitDirectIdentifierReference(CompilerContext compilerContext, String name) {
-        var slot = compilerContext.captureResolver.resolveSlot(name);
-        if (slot != null && slot.functionName()) {
-            emitFunctionNameReference(compilerContext, slot, name);
-            return;
-        }
-        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
-        if (localIndex != null) {
-            emitScopedReference(compilerContext, Opcode.MAKE_LOC_REF, name, localIndex);
-            return;
-        }
-
-        Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(name);
-        if (capturedIndex != null) {
-            emitScopedReference(compilerContext, Opcode.MAKE_VAR_REF_REF, name, capturedIndex);
-            return;
-        }
-
-        compilerContext.emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF, name);
-    }
-
-    /**
-     * A reference to a sloppy named function expression's own name, as QuickJS's {@code scope_make_ref} makes for its
-     * function variable: an object holding the function under the name, so a write through it leaves the binding alone.
-     * Once a var of eval code has taken the name over, which the function's marker local says, it is a reference to
-     * that var.
-     * <p>
-     * Stack: -> object name
-     */
-    private static void emitFunctionNameReference(CompilerContext compilerContext, CaptureResolver.CaptureSource slot,
-            String name) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        int jumpToEnd = -1;
-        if (slot.varMarker()) {
-            compilerContext.captureResolver.resolveSlot(JSBytecodeFunction.FUNCTION_NAME_VAR_LOCAL_PREFIX + name)
-                    .emitRead(emitter, false);
-            int jumpToImmutable = emitter.emitJump(Opcode.IF_FALSE);
-            emitScopedReference(compilerContext, slot.isLocal() ? Opcode.MAKE_LOC_REF : Opcode.MAKE_VAR_REF_REF, name,
-                    slot.index());
-            jumpToEnd = emitter.emitJump(Opcode.GOTO);
-            emitter.patchJumpToHere(jumpToImmutable);
-        }
-        emitter.emitOpcode(Opcode.OBJECT);
-        slot.emitRead(emitter, false);
-        emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, name);
-        emitter.emitOpcodeAtom(Opcode.PUSH_ATOM_VALUE, name);
-        if (jumpToEnd >= 0) {
-            emitter.patchJumpToHere(jumpToEnd);
-        }
-    }
-
     /**
      * Store the value into a sloppy named function expression's own name, an immutable binding (ES2024 15.2.5): a write
      * leaves it alone, or throws a TypeError in strict code, which may be a function nested in a sloppy one. Once a var
@@ -381,12 +343,25 @@ final class AssignmentExpressionCompiler {
         }
     }
 
+    /**
+     * A reference to the binding of a name that can change, or to a global variable, which can be missing.
+     * <p>
+     * Stack: -> object name
+     */
     static void emitIdentifierReference(CompilerContext compilerContext, String name) {
-        if (compilerContext.withObjectManager.hasVisibleWithObject()) {
-            WithBindingCompiler.REFERENCE.emitReference(compilerContext, name);
-        } else {
-            emitDirectIdentifierReference(compilerContext, name);
+        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
+        if (localIndex != null) {
+            emitScopedReference(compilerContext, Opcode.MAKE_LOC_REF, name, localIndex);
+            return;
         }
+
+        Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(name);
+        if (capturedIndex != null) {
+            emitScopedReference(compilerContext, Opcode.MAKE_VAR_REF_REF, name, capturedIndex);
+            return;
+        }
+
+        compilerContext.emitter.emitOpcodeAtom(Opcode.MAKE_VAR_REF, name);
     }
 
     private static void emitScopedReference(CompilerContext compilerContext, Opcode makeReferenceOpcode, String name,

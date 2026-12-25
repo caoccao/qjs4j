@@ -119,4 +119,31 @@ public class LoopBodyBindingTest extends BaseJavetTest {
                         fs.map((f) => f()).join()
                         """);
     }
+
+    @Test
+    public void testVarOfALoopHeadIsTheFunctionsVariable() {
+        assertStringWithJavet("""
+                (function () { { for (var a of [1, 2]); } return String(a); })()""", """
+                (function () { if (true) { for (var a in { key: 1 }); } return a; })()""",
+                """
+                        (function () { try { for (var [a, { b }] of [[1, { b: 2 }]]); } finally { a++; } return [a, b].join(); })()""",
+                """
+                        (function () { for (var i of [1, 2]) { for (var j of [i * 10]); } return [i, j].join(); })()""",
+                """
+                        (function () { for (let i of [1, 2]) { for (var j in [i]); } return j; })()""", """
+                        (function () { switch (1) { case 1: for (var a of ['case']); } return a; })()""",
+                """
+                        (function () { let f; { for (var a of [1, 2]) { f = () => a++; } } f(); return String(a); })()""",
+                """
+                        (function (a) { { for (var a of ['set']); } return a + arguments[0]; })('argument')""", """
+                        (function (a = 'default', f = () => a) { { for (var a of ['set']); } return a + f(); })()""",
+                """
+                        (function () { try { throw 'caught'; } catch (a) { for (var a in { key: 1 }); return a; } })()""",
+                """
+                        (function (x = 1) { try { throw 'caught'; } catch (a) { var a = 'set'; var inner = a; } return inner + a; })()""",
+                """
+                        (() => { { for (var a = 'initial' in {}); } return a; })()""", """
+                        (function* () { { for (var a of [1]) { yield a; } } yield a + 1; })().toArray().join()""");
+        assertStringWithJavet("{ for (var loopVariable of ['script']); } loopVariable");
+    }
 }

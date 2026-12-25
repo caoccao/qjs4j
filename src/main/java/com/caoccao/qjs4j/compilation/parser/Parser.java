@@ -141,7 +141,7 @@ public final class Parser {
 
     public void setClassFieldEval(boolean classFieldEval) {
         if (classFieldEval) {
-            parserContext.inClassFieldInitializer = true;
+            parserContext.inClassInitializer = true;
         }
     }
 

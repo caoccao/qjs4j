@@ -53,6 +53,20 @@ public abstract sealed class ASTNode
         return SyntaxQuery.CLOSURE.in(this);
     }
 
+    /** Whether this code calls eval directly, outside the functions in it. */
+    public final boolean containsDirectEvalCall() {
+        return SyntaxQuery.DIRECT_EVAL_CALL.in(this);
+    }
+
+    /**
+     * Whether an arrow function in this code of a derived constructor calls {@code super()}.
+     *
+     * @return true when {@code super()} can return elsewhere than in the constructor's own code
+     */
+    public final boolean containsSuperCallInArrowFunction() {
+        return SyntaxQuery.ARROW_SUPER_CALL.in(this);
+    }
+
     /**
      * Whether this node contains what the query asks for. Leaves and function boundaries do not suspend the enclosing
      * evaluation; a function boundary is itself a closure.
@@ -70,6 +84,8 @@ public abstract sealed class ASTNode
     }
 
     enum SyntaxQuery {
+        /** A super call in an arrow function, which can run apart from the code around it. */
+        ARROW_SUPER_CALL(1024),
         /** An await expression, a for-await-of loop or an await using declaration. */
         AWAIT(1),
         /** A call, a constructor invocation or a tagged template. */
@@ -79,8 +95,12 @@ public abstract sealed class ASTNode
          * any of them.
          */
         CLOSURE(64),
+        /** A direct eval call, which can declare variables in the function around it. */
+        DIRECT_EVAL_CALL(16384),
         /** Direct eval that can introduce a var arguments binding. */
         DIRECT_EVAL_VAR_ARGUMENTS(16),
+        /** A super call, also in an arrow function. */
+        SUPER_CALL(4096),
         /** A yield expression. */
         YIELD(4);
 

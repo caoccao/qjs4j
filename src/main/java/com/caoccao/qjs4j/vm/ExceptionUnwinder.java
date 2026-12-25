@@ -171,6 +171,10 @@ final class ExceptionUnwinder {
                 vm.valueStack.pushStackValue(exception);
                 frame.pc = catchOffset.offset();
                 foundHandler = true;
+                if (frame.isStrictCode()) {
+                    // Strict code of a sloppy function is part of an expression, which has no handlers.
+                    frame.setStrictCode(false);
+                }
                 vm.context.clearPendingException();
                 break;
             }

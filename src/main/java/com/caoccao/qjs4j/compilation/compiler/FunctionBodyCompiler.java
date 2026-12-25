@@ -35,9 +35,8 @@ enum FunctionBodyCompiler {
         // V8 gives the body's vars a scope of their own for any non-simple parameter list, which only an eval in the
         // body can tell from a single scope when the parameters contain no expression.
         boolean ownVarScope = function.getFunctionParams().hasNonSimpleParameters();
-        CompilerScope savedVarDeclarationScopeOverride = context.varDeclarationScopeOverride;
         if (ownVarScope) {
-            enterVarScope(context, statements, block.getHoistedDeclarations());
+            enterVarScope(context, block, statements, block.getHoistedDeclarations());
         }
         // Declare all var slots, the Annex B ones included, before compiling the functions that may capture them.
         CompilerAnalysis.hoistAllDeclarationsAsLocals(context, statements, block.getHoistedDeclarations());
@@ -81,7 +80,20 @@ enum FunctionBodyCompiler {
             context.emitter.patchJumpToHere(end);
         }
         if (ownVarScope) {
-            context.varDeclarationScopeOverride = savedVarDeclarationScopeOverride;
+            context.scopeManager.exitScope();
+        }
+    }
+
+    /** Compile the expression that is an arrow function's body, whose value the function returns. */
+    static void compile(CompilerContext context, ArrowFunctionExpression function, Expression body) {
+        // The expression declares nothing. Only eval code can tell that it has a variable scope of its own.
+        boolean ownVarScope = context.mayContainDirectEval && function.getFunctionParams().hasNonSimpleParameters();
+        if (ownVarScope) {
+            enterVarScope(context, body, List.of(), HoistedDeclarations.EMPTY);
+        }
+        context.compileExpression(body);
+        context.emitter.emitOpcode(function.isAsync() ? Opcode.RETURN_ASYNC : Opcode.RETURN);
+        if (ownVarScope) {
             context.scopeManager.exitScope();
         }
     }
@@ -92,14 +104,16 @@ enum FunctionBodyCompiler {
      * closure created in the parameter list does not see, and a var named like a parameter starts with the parameter's
      * value.
      */
-    private static void enterVarScope(CompilerContext context, List<Statement> statements,
+    private static void enterVarScope(CompilerContext context, ASTNode body, List<Statement> statements,
             HoistedDeclarations declarations) {
         CompilerScope parameterScope = context.scopeManager.currentScope();
         parameterScope.markParameterScope();
         context.scopeManager.enterScope();
         CompilerScope varScope = context.scopeManager.currentScope();
         varScope.markVarScope();
-        context.varDeclarationScopeOverride = varScope;
+        if (context.mayContainDirectEval && body.containsDirectEvalCall()) {
+            context.declareEvalVariables(false);
+        }
         Set<String> functionNames = new HashSet<>();
         for (Statement statement : statements) {
             FunctionDeclaration declaration = statement.unwrapLabeledFunctionDeclaration();

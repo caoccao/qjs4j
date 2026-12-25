@@ -139,16 +139,9 @@ final class ClassOpcodes {
             JSPropertyKey key = JSPropertyKey.fromValue(frame.virtualMachine.context, propertyKeyValue);
             JSString computedName = frame.virtualMachine.getComputedNameString(propertyKeyValue);
             boolean isPrivateSymbolKey = key != null && key.isSymbol() && key.asSymbol().isPrivateName();
-            boolean isProxyPrivateTarget = isPrivateSymbolKey && object instanceof JSProxy;
-            if (methodFlags != BytecodeOperands.DEFINE_VALUE && methodValue instanceof JSFunction methodFunction) {
-                JSObject homeObject = object;
-                if (isPrivateSymbolKey && !(object instanceof JSFunction)) {
-                    JSObject prototypeObject = object.getPrototype();
-                    if (prototypeObject != null) {
-                        homeObject = prototypeObject;
-                    }
-                }
-                methodFunction.setHomeObject(homeObject);
+            if ((methodFlags & BytecodeOperands.DEFINE_KEEPS_FUNCTION) == 0
+                    && methodValue instanceof JSFunction methodFunction) {
+                methodFunction.setHomeObject(object);
                 String namePrefix;
                 if (methodKind == 1) {
                     namePrefix = "get ";
@@ -172,12 +165,14 @@ final class ClassOpcodes {
                 }
             }
 
-            JSProxy privateProxy = isProxyPrivateTarget ? (JSProxy) object : null;
+            if (isPrivateSymbolKey
+                    && ClassPropertyOpcodes.rejectsPrivateElements(frame.virtualMachine.context, object)) {
+                frame.raiseTypeError(ClassPropertyOpcodes.notExtensible(key));
+                return;
+            }
             JSPropertyDescriptor descriptor;
             if (methodKind == 0) {
-                if (isPrivateSymbolKey && (privateProxy == null
-                        ? object.hasOwnProperty(key)
-                        : privateProxy.hasOwnPrivatePropertyDirect(key))) {
+                if (isPrivateSymbolKey && object.hasOwnPrivatePropertyDirect(key)) {
                     frame.raiseTypeError("Cannot initialize the same private elements twice on an object");
                     return;
                 }
@@ -194,9 +189,9 @@ final class ClassOpcodes {
                 descriptor = JSPropertyDescriptor.dataDescriptor(methodValue, state);
             } else if (methodKind == 1 || methodKind == 2) {
                 boolean isGetter = methodKind == 1;
-                JSPropertyDescriptor previous = privateProxy == null
-                        ? object.getOwnPropertyDescriptor(key)
-                        : privateProxy.getOwnPrivatePropertyDescriptorDirect(key);
+                JSPropertyDescriptor previous = isPrivateSymbolKey
+                        ? object.getOwnPrivatePropertyDescriptorDirect(key)
+                        : object.getOwnPropertyDescriptor(key);
                 if (isPrivateSymbolKey && previous != null && (previous.isDataDescriptor()
                         || (isGetter ? previous.getGetter() : previous.getSetter()) != null)) {
                     frame.raiseTypeError("Cannot initialize the same private elements twice on an object");
@@ -212,8 +207,8 @@ final class ClassOpcodes {
             } else {
                 throw new JSEngineInvariantException("DEFINE_METHOD_COMPUTED: unsupported method flags " + methodFlags);
             }
-            if (privateProxy != null) {
-                privateProxy.definePrivatePropertyDirect(key, descriptor);
+            if (isPrivateSymbolKey) {
+                object.definePrivatePropertyDirect(key, descriptor);
             } else if (!object.defineProperty(key, descriptor)) {
                 String keyName = key != null ? key.toPropertyString() : "property";
                 frame.raiseTypeError("Cannot redefine property: " + keyName);

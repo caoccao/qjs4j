@@ -34,7 +34,7 @@ final class VariableDeclarationCompiler {
         boolean isUsingDeclaration = varDecl.getKind().isUsing();
         boolean isAwaitUsingDeclaration = varDecl.getKind() == VariableKind.AWAIT_USING;
         if ((varDecl.getKind() == VariableKind.CONST || varDecl.getKind() == VariableKind.LET || isUsingDeclaration)
-                && !compilerContext.inGlobalScope && !compilerContext.varInGlobalProgram) {
+                && !compilerContext.inGlobalScope) {
             for (VariableDeclarator declarator : varDecl.getDeclarations()) {
                 Set<String> bindingNames = new HashSet<>();
                 declarator.collectBoundNames(bindingNames);
@@ -47,14 +47,10 @@ final class VariableDeclarationCompiler {
                 }
             }
         }
-        // Track whether this is a var declaration in global program scope
-        // so compilePatternAssignment can use PUT_VAR for global-scoped vars.
-        compilerContext.pushState();
-        if (compilerContext.isGlobalProgram && varDecl.getKind() == VariableKind.VAR) {
-            compilerContext.varInGlobalProgram = true;
-        }
+        boolean global = compilerContext.inGlobalScope
+                || compilerContext.isGlobalProgram && varDecl.getKind() == VariableKind.VAR;
         for (VariableDeclarator declarator : varDecl.getDeclarations()) {
-            if ((compilerContext.inGlobalScope || compilerContext.varInGlobalProgram) && !compilerContext.evalMode) {
+            if (global && !compilerContext.evalMode) {
                 declarator.collectBoundNames(compilerContext.nonDeletableGlobalBindings);
             }
             if (isUsingDeclaration) {
@@ -89,18 +85,15 @@ final class VariableDeclarationCompiler {
                 continue;
             }
 
-            if (varDecl.getKind() == VariableKind.VAR && declarator.getId() instanceof Identifier identifier
-                    && declarator.getInit() != null && compilerContext.withObjectManager.hasActiveWithObject()) {
-                // Resolve binding before evaluating initializer (ES VariableDeclaration semantics).
-                AssignmentExpressionCompiler.emitIdentifierReference(compilerContext, identifier.getName());
-                int preResolvedPropertyLocalIndex = compilerContext.storeTemporary("#preResolvedVarProperty_");
-                int preResolvedObjectLocalIndex = compilerContext.storeTemporary("#preResolvedVarObject_");
-
-                ExpressionCompiler.compileNamed(compilerContext, declarator.getInit(), identifier.getName());
-                compilerContext.emitter.emitGetLocal(preResolvedObjectLocalIndex);
-                compilerContext.emitter.emitGetLocal(preResolvedPropertyLocalIndex);
-                compilerContext.emitter.emitStoreValueBelowReference();
-                continue;
+            if (varDecl.getKind() == VariableKind.VAR && declarator.getId() instanceof Identifier identifier) {
+                WithReference reference = WithReference.find(compilerContext, identifier.getName());
+                if (reference != null) {
+                    // Resolve binding before evaluating initializer (ES VariableDeclaration semantics).
+                    reference.emit();
+                    compileInitializer(compilerContext, declarator);
+                    reference.emitWrite(false);
+                    continue;
+                }
             }
 
             // Compile initializer or push undefined
@@ -123,7 +116,6 @@ final class VariableDeclarationCompiler {
                 compilerContext.compilePattern(declarator.getId());
             }
         }
-        compilerContext.popState();
     }
 
     private static void compileInitializer(CompilerContext compilerContext, VariableDeclarator declarator) {

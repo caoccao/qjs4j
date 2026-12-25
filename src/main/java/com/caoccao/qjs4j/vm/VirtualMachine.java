@@ -119,6 +119,9 @@ public final class VirtualMachine {
             boolean savedStrictMode, JSGeneratorState generatorStateForExecution, boolean resumeGeneratorExecution) {
         frame.activate(this, previousFrame, frameStackBase, restoreStackTop, savedStrictMode);
         if (resumeGeneratorExecution) {
+            if (frame.isStrictCode()) {
+                context.enterStrictMode();
+            }
             restoreGeneratorFrame(frame, frameStackBase, generatorStateForExecution);
         } else {
             frame.sp = valueStack.stackTop;
@@ -589,6 +592,17 @@ public final class VirtualMachine {
 
             case BytecodeOperands.SPECIAL_OBJECT_DISPOSE_CAPABILITY :
                 return context.createJSDisposeCapability();
+
+            case BytecodeOperands.SPECIAL_OBJECT_EVAL_VARIABLES :
+                return new EvalVariables(context, currentFrame, false);
+
+            case BytecodeOperands.SPECIAL_OBJECT_PARAMETER_EVAL_VARIABLES :
+                return new EvalVariables(context, currentFrame, true);
+
+            case BytecodeOperands.SPECIAL_OBJECT_STRICT_CODE :
+            case BytecodeOperands.SPECIAL_OBJECT_STRICT_CODE_END :
+                currentFrame.setStrictCode(objectType == BytecodeOperands.SPECIAL_OBJECT_STRICT_CODE);
+                return JSUndefined.INSTANCE;
 
             case BytecodeOperands.SPECIAL_OBJECT_VAR_OBJECT :
                 // Only direct eval code asks for it, for the functions whose var bindings a catch parameter hides.
@@ -1236,7 +1250,9 @@ public final class VirtualMachine {
             }
         }
         if (isUninitialized(referenceValue)) {
-            throwVariableUninitializedReferenceError();
+            throwVariableUninitializedReferenceError(makeRefOpcode == Opcode.MAKE_VAR_REF_REF
+                    ? capturedVariableName(frame, refIndex)
+                    : localVariableName(frame, refIndex));
         }
         return referenceValue;
     }
@@ -1466,10 +1482,6 @@ public final class VirtualMachine {
         return JSUndefined.INSTANCE;
     }
 
-    public void throwVariableUninitializedReferenceError() {
-        throwVariableUninitializedReferenceError(null);
-    }
-
     /**
      * Raise the temporal-dead-zone ReferenceError, naming the variable when it is known.
      * <p>
@@ -1573,13 +1585,28 @@ public final class VirtualMachine {
             }
             case MAKE_VAR_REF_REF -> {
                 if (isUninitialized(frame.getVarRef(refIndex))) {
-                    throwVariableUninitializedReferenceError();
+                    throwVariableUninitializedReferenceError(capturedVariableName(frame, refIndex));
                 }
                 frame.setVarRef(refIndex, value);
             }
             default -> {
             }
         }
+    }
+
+    /**
+     * The name of a variable that the running function captured.
+     *
+     * @param frame
+     *            the active stack frame
+     * @param captureIndex
+     *            the index among the function's captures
+     * @return the declared name, or {@code null} when it is unavailable
+     */
+    public static String capturedVariableName(StackFrame frame, int captureIndex) {
+        return frame.getFunction() instanceof JSBytecodeFunction function
+                ? function.getCapturedVarName(captureIndex)
+                : null;
     }
 
     /**

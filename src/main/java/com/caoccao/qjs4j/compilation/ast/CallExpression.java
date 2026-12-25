@@ -58,13 +58,13 @@ public final class CallExpression extends InvocationExpression {
     @Override
     boolean containsSuspension(SyntaxQuery kind) {
         // A direct eval can declare a function or class that captures the caller's bindings.
-        return kind == SyntaxQuery.CLOSURE && isDirectEvalCall() || super.containsSuspension(kind);
+        return (kind == SyntaxQuery.CLOSURE || kind == SyntaxQuery.DIRECT_EVAL_CALL) && isDirectEvalCall()
+                || kind == SyntaxQuery.SUPER_CALL && isSuperCall() || super.containsSuspension(kind);
     }
 
     @Override
     public boolean hasTailCallInTailPosition() {
-        return getArguments().stream().noneMatch(arg -> arg instanceof SpreadElement)
-                && !(getCallee() instanceof Identifier id && JSKeyword.SUPER.equals(id.getName()));
+        return getArguments().stream().noneMatch(arg -> arg instanceof SpreadElement) && !isSuperCall();
     }
 
     public boolean isDirectEvalCall() {
@@ -84,5 +84,10 @@ public final class CallExpression extends InvocationExpression {
     @Override
     public boolean isPartOfOptionalChain() {
         return partOfOptionalChain;
+    }
+
+    /** Whether this is {@code super(...)}, the call of the parent's constructor. */
+    public boolean isSuperCall() {
+        return getCallee() instanceof Identifier callee && JSKeyword.SUPER.equals(callee.getName());
     }
 }

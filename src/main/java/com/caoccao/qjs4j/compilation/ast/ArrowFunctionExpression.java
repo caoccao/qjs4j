@@ -34,8 +34,14 @@ public final class ArrowFunctionExpression extends Expression implements Functio
 
     @Override
     boolean containsSuspension(SyntaxQuery kind) {
-        // A function suspends nothing around it, and is itself a closure.
-        return kind == SyntaxQuery.CLOSURE;
+        // A function suspends nothing around it, and is itself a closure. The constructor around it has its super
+        // calls.
+        return switch (kind) {
+            case ARROW_SUPER_CALL, SUPER_CALL ->
+                functionParams.contains(SyntaxQuery.SUPER_CALL::in) || SyntaxQuery.SUPER_CALL.in(body);
+            case CLOSURE -> true;
+            default -> false;
+        };
     }
 
     public ASTNode getBody() {

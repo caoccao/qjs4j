@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.builtins.date;
 
+import com.caoccao.javet.exceptions.JavetException;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import org.junit.jupiter.api.Test;
@@ -43,7 +44,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         assertThat(toStringResult).isInstanceOf(JSString.class);
 
         // Both should match V8 format pattern
-        String pattern = "^\\w{3} \\w{3} \\d{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT[+-]\\d{4} \\([A-Z]{3,4}\\)$";
+        String pattern = "^\\w{3} \\w{3} \\d{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT[+-]\\d{4} \\([^()]{5,}\\)$";
         assertThat(((JSString) toStringResult).value()).matches(pattern);
     }
 
@@ -70,7 +71,7 @@ public class DatePrototypeTest extends BaseJavetTest {
 
         // Should follow V8 format
         assertThat(str).matches(
-                "^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT[+-]\\d{4} \\([A-Z]{3,4}\\)$");
+                "^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT[+-]\\d{4} \\([^()]{5,}\\)$");
     }
 
     @ParameterizedTest(name = "{0}")
@@ -167,7 +168,7 @@ public class DatePrototypeTest extends BaseJavetTest {
 
         String str = ((JSString) result).value();
 
-        // V8 format: "EEE MMM dd yyyy HH:mm:ss 'GMT'Z (z)"
+        // V8 format: "EEE MMM dd yyyy HH:mm:ss 'GMT'Z (zzzz)"
         // Should contain:
         // - Day name (Mon, Tue, Wed, etc.)
         assertThat(str).matches("^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) .*");
@@ -187,8 +188,8 @@ public class DatePrototypeTest extends BaseJavetTest {
         // - Timezone offset (+xxxx or -xxxx)
         assertThat(str).matches(".*GMT[+-]\\d{4}.*");
 
-        // - Timezone abbreviation in parentheses
-        assertThat(str).matches(".*\\([A-Z]{3,4}\\)$");
+        // - Full time zone name in parentheses
+        assertThat(str).matches(".*\\([^()]{5,}\\)$");
     }
 
     @Test
@@ -201,6 +202,28 @@ public class DatePrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDateToStringPrintsTheFullZoneNameWhateverTheCaller() throws JavetException {
+        // Skip on Windows due to timezone format differences
+        assumeFalse(isWindows(), "Skipping on Windows - timezone format differences with V8");
+
+        String winter = v8Runtime.getExecutor("new Date(1735689600000).toString()").executeString();
+        String summer = v8Runtime.getExecutor("new Date(1750000000000).toString()").executeString();
+        // A script without a file name, a script with one, and a call from Java.
+        for (String fileName : new String[]{"<eval>", FILE_NAME}) {
+            assertThat(context.eval("new Date(1735689600000).toString()", fileName, false).toString())
+                    .isEqualTo(winter);
+            assertThat(context.eval("(() => new Date(1750000000000).toString())()", fileName, false).toString())
+                    .isEqualTo(summer);
+            assertThat(context.eval("new Date(1750000000000).toTimeString()", fileName, false).toString())
+                    .isEqualTo(summer.substring(16));
+        }
+        assertThat(context.eval("String(new Date(1735689600000))").toString()).isEqualTo(winter);
+        assertStringValue(callBuiltin(DatePrototype::toStringMethod, new JSDate(context, 1735689600000L)), winter);
+        assertStringValue(callBuiltin(DatePrototype::toTimeString, new JSDate(context, 1750000000000L)),
+                summer.substring(16));
+    }
+
+    @Test
     public void testDateToStringPrototypeMethod() {
         // Test via prototype method call
         context.eval("var d = new Date(1735689600000);");
@@ -210,7 +233,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         String str = ((JSString) result).value();
 
         // Should match V8 format pattern
-        assertThat(str).matches("^\\w{3} \\w{3} \\d{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT[+-]\\d{4} \\([A-Z]{3,4}\\)$");
+        assertThat(str).matches("^\\w{3} \\w{3} \\d{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT[+-]\\d{4} \\([^()]{5,}\\)$");
     }
 
     @Test
@@ -227,8 +250,8 @@ public class DatePrototypeTest extends BaseJavetTest {
         // V8 format should have "GMT" before offset
         assertThat(v8Format).contains("GMT");
 
-        // V8 format should have timezone abbreviation in parentheses at the end
-        assertThat(v8Format).matches(".*\\([A-Z]{3,4}\\)$");
+        // V8 format should have the full time zone name in parentheses at the end
+        assertThat(v8Format).matches(".*\\([^()]{5,}\\)$");
     }
 
     @Test
@@ -268,7 +291,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         // Test with 2024-01-01 00:00:00 UTC
         JSDate date = new JSDate(context, 1704067200000L);
 
-        var getDay = nativeMethod(DatePrototype::getDay);
+        var getDay = nativeMethod(DatePrototype.Component.DAY);
         assertThat(getDay.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
             assertThat(jsNum.value()).isBetween(0.0, 6.0);
         });
@@ -282,7 +305,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         // Test with 2024-01-01 00:00:00 UTC
         JSDate date = new JSDate(context, 1704067200000L);
 
-        var getHours = nativeMethod(DatePrototype::getHours);
+        var getHours = nativeMethod(DatePrototype.Component.HOURS);
         assertThat(getHours.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
             assertThat(jsNum.value()).isBetween(0.0, 23.0);
         });
@@ -395,17 +418,15 @@ public class DatePrototypeTest extends BaseJavetTest {
     }
 
     private static Stream<Arguments> dateGetters() {
-        return Stream.of(Arguments.of("new Date(1704067200000).getDate();", (JSNativeCallback) DatePrototype::getDate),
-                Arguments.of("new Date(1704067200000).getFullYear();", (JSNativeCallback) DatePrototype::getFullYear),
-                Arguments.of("new Date(1704067200000).getMilliseconds();",
-                        (JSNativeCallback) DatePrototype::getMilliseconds),
-                Arguments.of("new Date(1704067200000).getMinutes();", (JSNativeCallback) DatePrototype::getMinutes),
-                Arguments.of("new Date(1704067200000).getMonth();", (JSNativeCallback) DatePrototype::getMonth),
-                Arguments.of("new Date(1704067200000).getSeconds();", (JSNativeCallback) DatePrototype::getSeconds),
-                Arguments.of("new Date(1704067200000).getUTCDate();", (JSNativeCallback) DatePrototype::getUTCDate),
-                Arguments.of("new Date(1704067200000).getUTCFullYear();",
-                        (JSNativeCallback) DatePrototype::getUTCFullYear),
-                Arguments.of("new Date(1704067200000).getUTCHours();", (JSNativeCallback) DatePrototype::getUTCHours),
-                Arguments.of("new Date(1704067200000).getUTCMonth();", (JSNativeCallback) DatePrototype::getUTCMonth));
+        return Stream.of(Arguments.of("new Date(1704067200000).getDate();", DatePrototype.Component.DATE),
+                Arguments.of("new Date(1704067200000).getFullYear();", DatePrototype.Component.FULL_YEAR),
+                Arguments.of("new Date(1704067200000).getMilliseconds();", DatePrototype.Component.MILLISECONDS),
+                Arguments.of("new Date(1704067200000).getMinutes();", DatePrototype.Component.MINUTES),
+                Arguments.of("new Date(1704067200000).getMonth();", DatePrototype.Component.MONTH),
+                Arguments.of("new Date(1704067200000).getSeconds();", DatePrototype.Component.SECONDS),
+                Arguments.of("new Date(1704067200000).getUTCDate();", DatePrototype.Component.UTC_DATE),
+                Arguments.of("new Date(1704067200000).getUTCFullYear();", DatePrototype.Component.UTC_FULL_YEAR),
+                Arguments.of("new Date(1704067200000).getUTCHours();", DatePrototype.Component.UTC_HOURS),
+                Arguments.of("new Date(1704067200000).getUTCMonth();", DatePrototype.Component.UTC_MONTH));
     }
 }

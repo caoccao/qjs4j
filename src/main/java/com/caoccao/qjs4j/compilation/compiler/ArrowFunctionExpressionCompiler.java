@@ -41,6 +41,7 @@ final class ArrowFunctionExpressionCompiler {
         // Enter function scope and add parameters as locals
         functionContext.enterFunctionScope(arrowExpr.isAsync(), false);
         functionContext.isInArrowFunction = true; // Arrow functions don't have their own arguments
+        functionContext.instanceInitializer = compilerContext.instanceInitializer;
         // Arrow functions inherit class field eval context (new.target resolves to undefined,
         // eval('arguments') should throw SyntaxError)
         functionContext.classFieldEvalContext = compilerContext.classFieldEvalContext
@@ -72,6 +73,7 @@ final class ArrowFunctionExpressionCompiler {
                 && !hasArgumentsParameterBinding;
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, arrowExpr.getParams());
+        functionContext.declareEvalVariables(arrowExpr, arrowExpr.getBody());
 
         // For top-level arrows with parameter expressions, keep a local slot for dynamically
         // declared `arguments` from direct eval in parameter initializers.
@@ -85,25 +87,16 @@ final class ArrowFunctionExpressionCompiler {
         parameters.initialize(arrowExpr, false);
 
         boolean enteredBodyScope = false;
-        CompilerScope savedVarDeclarationScopeOverride = functionContext.varDeclarationScopeOverride;
         if (arrowExpr.getBody() instanceof BlockStatement block) {
             if (needsSyntheticEvalArgumentsBinding) {
+                functionContext.scopeManager.currentScope().markParameterScope();
                 functionContext.scopeManager.enterScope();
                 enteredBodyScope = true;
-                functionContext.varDeclarationScopeOverride = functionContext.scopeManager.currentScope();
             }
 
-            try {
-                FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block);
-            } finally {
-                if (enteredBodyScope) {
-                    functionContext.varDeclarationScopeOverride = savedVarDeclarationScopeOverride;
-                }
-            }
+            FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block);
         } else if (arrowExpr.getBody() instanceof Expression expr) {
-            // Expression body - implicitly returns the expression value
-            functionContext.compileExpression(expr);
-            functionContext.emitter.emitOpcode(arrowExpr.isAsync() ? Opcode.RETURN_ASYNC : Opcode.RETURN);
+            FunctionBodyCompiler.compile(functionContext, arrowExpr, expr);
         }
 
         Bytecode functionBytecode = functionContext.finishFunctionScope();

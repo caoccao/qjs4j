@@ -476,6 +476,9 @@ public final class JSErrorReporter {
             // V8 runs static blocks and static field initializers as one `<static_initializer>`.
             return "<static_initializer>";
         }
+        if (function.getTemplate().isInstanceInitializer()) {
+            return "<instance_members_initializer>";
+        }
         if (!function.isArrow() && frame.getThisArg() instanceof JSObject receiver && receiver != globalObject
                 && !functionName.startsWith("get ") && !functionName.startsWith("set ")) {
             return getReceiverTypeName(receiver) + "." + (functionName.isEmpty() ? "<anonymous>" : functionName);

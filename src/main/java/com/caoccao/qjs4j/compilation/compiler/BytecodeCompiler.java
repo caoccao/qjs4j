@@ -18,11 +18,13 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.ASTNode;
 import com.caoccao.qjs4j.compilation.ast.Program;
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
 
 import java.util.Map;
 import java.util.Set;
@@ -45,7 +47,15 @@ public final class BytecodeCompiler {
     private final CompilerContext compilerContext;
 
     public BytecodeCompiler() {
-        compilerContext = new CompilerContext(false, null, null);
+        this(EvalSurroundings.NONE);
+    }
+
+    /**
+     * @param surroundings
+     *            what is around the call of the direct eval whose code this compiles
+     */
+    BytecodeCompiler(EvalSurroundings surroundings) {
+        compilerContext = new CompilerContext(surroundings);
     }
 
     /**
@@ -60,6 +70,9 @@ public final class BytecodeCompiler {
             compilerContext.directEvalCallOffsets = program.getDirectEvalCallOffsets();
             compilerContext.mayContainDirectEval = compilerContext.directEvalCallOffsets == null
                     || compilerContext.directEvalCallOffsets.length > 0;
+            if (compilerContext.mayContainDirectEval) {
+                compilerContext.captureForDirectEval();
+            }
             ProgramCompiler.compile(compilerContext, program);
         } else {
             throw new JSCompilerException("Expected Program node", ast);
@@ -73,6 +86,16 @@ public final class BytecodeCompiler {
         }
         String[] localVarNames = compilerContext.scopeManager.getLocalVarNames();
         return compilerContext.emitter.build(localCount, localVarNames);
+    }
+
+    /**
+     * Give the function of eval code the hidden locals of its caller that the code captures.
+     *
+     * @param function
+     *            the function made of the bytecode that {@link #compile(ASTNode)} returned
+     */
+    void initializeCaptures(JSBytecodeFunction function) {
+        compilerContext.captureResolver.initializeTemplate(function);
     }
 
     /**

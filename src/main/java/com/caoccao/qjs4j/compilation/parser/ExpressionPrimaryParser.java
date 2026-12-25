@@ -215,8 +215,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 if (tokens.next().escaped()) {
                     throw new JSSyntaxErrorException("'new.target' must not contain escaped characters");
                 }
-                if (parserContext.newTargetNesting == 0 && !parserContext.inClassFieldInitializer
-                        && !parserContext.inClassStaticInit) {
+                if (parserContext.newTargetNesting == 0 && !parserContext.inClassInitializer) {
                     if (parserContext.isEval) {
                         if (!parserContext.allowNewTargetInEval) {
                             throw new JSSyntaxErrorException("new.target expression is not allowed here");

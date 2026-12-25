@@ -157,6 +157,99 @@ class ClassEvaluationTest extends BaseJavetTest {
     }
 
     @Test
+    public void testComputedKeysAndHeritageHaveTheFunctionAroundTheClass() {
+        // Class bodies are strict, but this, super, arguments and new.target are those of the code around the class.
+        assertStringWithJavet(
+                """
+                        (function () {
+                          class C {
+                            [this.k + 1]() { return 1; }
+                            get [this.k + 2]() { return 2; }
+                            static [this.k + 3]() { return 3; }
+                            [this.k + 4] = 4;
+                            static [this.k + 5] = 5;
+                            [(() => this.k + 6)()]() { return 6; }
+                            [class { static [this.k] = 'nested'; }[this.k]]() { return 7; }
+                          }
+                          return JSON.stringify([Object.getOwnPropertyNames(C.prototype), Object.getOwnPropertyNames(C), new C()]);
+                        }).call({ k: 'key' })""",
+                """
+                        (function () {
+                          class C extends this.mix(this.Base) {}
+                          return [Object.getPrototypeOf(C).name, new C().value, new C() instanceof this.Base].join();
+                        }).call({ Base: class { value = 1; }, mix(base) { return class Mixed extends base {}; } })""",
+                """
+                        var key = 'global';
+                        var Base = class {};
+                        class C extends (this === undefined ? Base : this.Base) { [this === undefined ? key : this.key]() {} }
+                        Object.getOwnPropertyNames(C.prototype).join() + (Object.getPrototypeOf(C) === Base);""",
+                """
+                        const object = {
+                          __proto__: { key: 'inherited', mix() { return class Mixed {}; } },
+                          method() {
+                            class C extends super.mix() { [super.key]() {} }
+                            return Object.getPrototypeOf(C).name + Object.getOwnPropertyNames(C.prototype).join();
+                          }
+                        };
+                        object.method();""", """
+                        function F(a) {
+                          class C { [arguments[0]]() {} [(() => arguments.length)()]() {} [new.target === F]() {} }
+                          this.names = Object.getOwnPropertyNames(C.prototype).join();
+                        }
+                        const receiver = {};
+                        F.call(receiver, 'x', 'y');
+                        receiver.names + new F('z').names;""", """
+                        (function (a = class { [this.k]() {} }) {
+                          return Object.getOwnPropertyNames(a.prototype).join();
+                        }).call({ k: 'default' })""", """
+                        (function () {
+                          class C { [this.added = 'k']() {} }
+                          return this.added + Object.getOwnPropertyNames(C.prototype).join();
+                        }).call({})""");
+    }
+
+    @Test
+    public void testComputedKeysAreStrictWithTheSloppyReceiver() {
+        // The function around the class makes an object of a primitive receiver and the global object of none.
+        assertStringWithJavet("""
+                (function () {
+                  let receiver;
+                  class C { [receiver = this]() {} }
+                  return typeof receiver + (receiver === this);
+                }).call(5)""", """
+                (function () {
+                  let receiver;
+                  class C { [receiver = this]() {} }
+                  return String(receiver === globalThis);
+                })()""", """
+                (function () {
+                  class C { [(function () { return typeof this; })()]() {} }
+                  return Object.getOwnPropertyNames(C.prototype).join();
+                }).call({})""", """
+                (function () {
+                  try { class C { [undeclared = 5]() {} } } catch (e) { return e.name + typeof undeclared; }
+                })()""");
+    }
+
+    @Test
+    public void testDirectEvalInComputedKeysAndHeritage() {
+        assertStringWithJavet("""
+                (function () {
+                  let local = 'local';
+                  class C { [eval('this.k')]() {} [eval('local')]() {} [eval('arguments[0]')]() {} }
+                  return Object.getOwnPropertyNames(C.prototype).join();
+                }).call({ k: 'key' }, 'argument')""", """
+                (function () {
+                  let count = 1;
+                  class C extends eval('count++; this.Base') { [eval('count++; var hidden = 1; "k"')]() {} }
+                  return [count, typeof hidden, Object.getPrototypeOf(C) === this.Base].join();
+                }).call({ Base: class {} })""", """
+                (function () {
+                  try { class C { [eval('C')]() {} } } catch (e) { return e.name + ': ' + e.message; }
+                })()""");
+    }
+
+    @Test
     public void testFieldNames() {
         assertStringWithJavet(
                 """

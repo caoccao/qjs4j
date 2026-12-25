@@ -47,6 +47,10 @@ final class TaggedTemplateExpressionCompiler {
 
             // SWAP converts obj/func to func/obj for CallOpcodes.call and locks property chain
             emitter.emitOpcode(Opcode.SWAP);
+        } else if (taggedTemplate.getTag() instanceof Identifier tag
+                && WithBindingCompiler.hasNearerObject(compilerContext, tag.getName())) {
+            // Inside `with`, the receiver is the with object the name resolved on.
+            WithBindingCompiler.CALL.emitLookup(compilerContext, tag.getName());
         } else {
             // Regular function call: func`template`
             // Compile the tag function first (will be the callee)

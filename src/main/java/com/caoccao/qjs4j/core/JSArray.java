@@ -814,6 +814,9 @@ public final class JSArray extends JSObject {
                 }
                 continue;
             }
+            if (isPrivateSymbolKey(key)) {
+                continue;
+            }
             if (key.isSymbol()) {
                 if (!enumerableOnly) {
                     if (seenPropertyKeys.add(key)) {
@@ -1076,11 +1079,6 @@ public final class JSArray extends JSObject {
         } else {
             System.arraycopy(denseArray, from, denseArray, to, count);
         }
-    }
-
-    @Override
-    public JSPropertyKey[] ownPropertyKeys() {
-        return getOwnPropertyKeys().toArray(new JSPropertyKey[0]);
     }
 
     /**

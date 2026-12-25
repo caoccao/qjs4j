@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
@@ -114,23 +113,7 @@ final class UnaryExpressionCompiler {
 
         if (unaryExpr.getOperator() == UnaryExpression.UnaryOperator.TYPEOF
                 && unaryExpr.getOperand() instanceof Identifier id) {
-            String name = id.getName();
-            if ("import.meta".equals(name) || "new.target".equals(name)) {
-                compilerContext.compileExpression(unaryExpr.getOperand());
-                emitter.emitOpcode(Opcode.TYPEOF);
-                return;
-            }
-            if (JSKeyword.THIS.equals(name)) {
-                emitter.emitOpcode(Opcode.PUSH_THIS);
-            } else {
-                Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
-                if (localIndex != null) {
-                    IdentifierCompiler.emitLocalRead(compilerContext, name, localIndex);
-                } else {
-                    IdentifierCompiler.emitCapturedOrGlobalIdentifierLookup(compilerContext, name,
-                            Opcode.GET_VAR_UNDEF);
-                }
-            }
+            IdentifierCompiler.compile(compilerContext, id, WithBindingCompiler.TYPEOF);
             emitter.emitOpcode(Opcode.TYPEOF);
             return;
         }
@@ -191,7 +174,7 @@ final class UnaryExpressionCompiler {
         UnaryExpression.UnaryOperator operator = unaryExpr.getOperator();
         if (operator != UnaryExpression.UnaryOperator.INC && operator != UnaryExpression.UnaryOperator.DEC
                 || !(unaryExpr.getOperand() instanceof Identifier id)
-                || compilerContext.withObjectManager.hasVisibleWithObject()) {
+                || WithBindingCompiler.hasNearerObject(compilerContext, id.getName())) {
             return false;
         }
         var slot = compilerContext.captureResolver.resolveSlot(id.getName());
@@ -220,23 +203,38 @@ final class UnaryExpressionCompiler {
     private static void updateIdentifier(CompilerContext compilerContext, Identifier id, Opcode update,
             boolean isPrefix) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        if (!compilerContext.withObjectManager.hasVisibleWithObject()) {
-            var slot = compilerContext.captureResolver.resolveSlot(id.getName());
-            if (slot != null) {
-                compilerContext.compileExpression(id);
-                emitter.emitOpcode(update);
-                if (slot.functionName()) {
-                    AssignmentExpressionCompiler.emitFunctionNameStore(compilerContext, slot, id.getName(), isPrefix);
-                } else if (slot.immutable()) {
-                    slot.emitConstError(emitter, id.getName());
-                } else {
-                    Opcode store = slot.isLocal()
-                            ? (isPrefix ? Opcode.SET_LOC : Opcode.PUT_LOC)
-                            : (isPrefix ? Opcode.SET_VAR_REF : Opcode.PUT_VAR_REF);
-                    emitter.emitOpcodeU16(store, slot.index());
-                }
-                return;
+        WithReference reference = WithReference.find(compilerContext, id.getName());
+        if (reference != null) {
+            reference.emit();
+            reference.emitRead();
+            emitter.emitOpcode(update);
+            if (!isPrefix) {
+                // Stack: object name old new -> old object name new
+                emitter.emitOpcode(Opcode.PERM4);
             }
+            reference.emitWrite(isPrefix);
+            return;
+        }
+        var slot = compilerContext.captureResolver.resolveSlot(id.getName());
+        if (slot != null) {
+            compilerContext.compileExpression(id);
+            emitter.emitOpcode(update);
+            if (slot.functionName()) {
+                AssignmentExpressionCompiler.emitFunctionNameStore(compilerContext, slot, id.getName(), isPrefix);
+            } else if (slot.immutable()) {
+                slot.emitConstError(emitter, id.getName());
+            } else if (slot.isLocal()) {
+                emitter.emitOpcodeU16(isPrefix ? Opcode.SET_LOC : Opcode.PUT_LOC, slot.index());
+            } else if (isPrefix && !compilerContext.mayContainDirectEval) {
+                emitter.emitOpcodeU16(Opcode.SET_VAR_REF, slot.index());
+            } else {
+                // Unlike SET_VAR_REF, this finds a var that eval code declared under the name.
+                if (isPrefix) {
+                    emitter.emitOpcode(Opcode.DUP);
+                }
+                emitter.emitOpcodeU16(Opcode.PUT_VAR_REF, slot.index());
+            }
+            return;
         }
         // The reference determines the receiver before either reading or updating its value.
         AssignmentExpressionCompiler.emitIdentifierReference(compilerContext, id.getName());

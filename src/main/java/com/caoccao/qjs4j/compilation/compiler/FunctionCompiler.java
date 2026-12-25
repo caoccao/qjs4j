@@ -30,16 +30,6 @@ final class FunctionCompiler {
     private FunctionCompiler() {
     }
 
-    /**
-     * Returns true when a strict-mode wrapper function can safely be used around a class body expression. Wrapper
-     * functions introduce a new function boundary, which breaks yield/await semantics, so they must only be used when
-     * the enclosing context is a plain (non-generator, non-async) sloppy-mode function.
-     */
-    private static boolean canUseStrictWrapper(CompilerContext compilerContext) {
-        return !compilerContext.strictMode && !compilerContext.isInGeneratorFunction
-                && !compilerContext.isInAsyncFunction;
-    }
-
     static <T extends ASTNode & OrdinaryFunctionNode> JSBytecodeFunction compile(CompilerContext compilerContext,
             T node, boolean forceNonConstructor) {
         boolean declaration = node instanceof FunctionDeclaration;
@@ -58,6 +48,7 @@ final class FunctionCompiler {
         }
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, node.getParams());
+        functionContext.declareEvalVariables(node, node.getBody());
         if (node.needsArguments()) {
             FunctionParametersCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
         }
@@ -198,51 +189,6 @@ final class FunctionCompiler {
         return functionSource;
     }
 
-    /**
-     * Compile a class body expression ensuring it executes in strict mode. If the enclosing function is sloppy and not
-     * a generator/async, wraps the expression in a strict-mode wrapper function called inline. Otherwise, compiles
-     * inline with compile-time strict mode set.
-     */
-    static void emitStrictClassBodyExpression(CompilerContext compilerContext, Expression expression) {
-        if (canUseStrictWrapper(compilerContext)) {
-            emitStrictExpressionCall(compilerContext, expression);
-        } else {
-            compilerContext.pushState();
-            compilerContext.strictMode = true;
-            try {
-                compilerContext.compileExpression(expression);
-            } finally {
-                compilerContext.popState();
-            }
-        }
-    }
-
-    private static void emitStrictExpressionCall(CompilerContext compilerContext, Expression expression) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        CompilerContext wrapperContext = compilerContext.newNestedContext(true, compilerContext.privateSymbols);
-        inheritVisibleWithObjectBindings(compilerContext, wrapperContext);
-        wrapperContext.scopeManager.enterScope();
-        wrapperContext.inGlobalScope = false;
-
-        wrapperContext.compileExpression(expression);
-        wrapperContext.emitter.emitOpcode(Opcode.RETURN);
-
-        int localCount = wrapperContext.scopeManager.isEmpty()
-                ? wrapperContext.scopeManager.getMaxLocalCount()
-                : wrapperContext.scopeManager.currentScope().getLocalCount();
-        String[] localVarNames = wrapperContext.scopeManager.getLocalVarNames();
-        Bytecode bytecode = wrapperContext.emitter.build(localCount, localVarNames);
-
-        JSBytecodeFunction wrapperFunction = new JSBytecodeFunction(
-                compilerContext.requireRealm("A function", expression), bytecode, "", 0, JSValue.NO_ARGS, null, false,
-                false, false, false, true, null);
-        wrapperContext.captureResolver.initializeTemplate(wrapperFunction);
-
-        compilerContext.emitClosure(wrapperFunction);
-        emitter.emitOpcode(Opcode.UNDEFINED);
-        emitter.emitIntOperand(Opcode.CALL, 0);
-    }
-
     static void inheritClassInnerNameCapture(CompilerContext compilerContext, CompilerContext targetContext) {
         String classInnerName = compilerContext.classInnerNameToCapture;
         if (classInnerName != null) {
@@ -284,6 +230,12 @@ final class FunctionCompiler {
         return parameterScopeFunctionNames;
     }
 
+    static void inheritScopeObjects(CompilerContext compilerContext, CompilerContext functionContext) {
+        functionContext.scopeObjectManager.inherit(compilerContext.scopeObjectManager.getObjects());
+        functionContext.scopeManager.withLevel = compilerContext.scopeManager.withLevel;
+        functionContext.outerWithLevel = compilerContext.scopeManager.withLevel;
+    }
+
     /**
      * Capture every binding the enclosing code can see, for a function that may contain a direct eval, in its own body
      * or in a function nested in it: the eval can name any of them, read or write it, and only a captured binding is
@@ -321,17 +273,7 @@ final class FunctionCompiler {
                 targetContext.captureResolver.resolveCapturedBindingIndex(bindingName);
             }
         }
-        // The with objects in scope too, which the eval resolves names on.
-        for (String withObjectName : compilerContext.withObjectManager
-                .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager)) {
-            targetContext.captureResolver.resolveCapturedBindingIndex(withObjectName);
-        }
-    }
-
-    static void inheritVisibleWithObjectBindings(CompilerContext compilerContext, CompilerContext functionContext) {
-        functionContext.withObjectManager.addInheritedBindingNames(compilerContext.withObjectManager
-                .getVisibleBindingNamesForNestedFunction(compilerContext.scopeManager));
-        functionContext.captureResolver.withLevel = functionContext.withObjectManager.getInheritedBindingNames().size();
+        targetContext.captureForDirectEval();
     }
 
     static void publish(CompilerContext parent, CompilerContext child, JSBytecodeFunction function,

@@ -367,7 +367,8 @@ public final class GlobalObjectInitializer {
      */
     private void initializeDateConstructor() {
         JSObject datePrototype = context.createJSObject();
-        JSNativeFunction toUTCString = new JSNativeFunction(context, "toUTCString", 0, DatePrototype::toUTCString);
+        JSNativeFunction toUTCString = new JSNativeFunction(context, "toUTCString", 0,
+                new JSNativeCallback.Primitive(DatePrototype::toUTCString, JSDate.class));
         JSNativeFunction toPrimitive = new JSNativeFunction(context, "[Symbol.toPrimitive]", 1,
                 DatePrototype::symbolToPrimitive);
 
@@ -378,7 +379,7 @@ public final class GlobalObjectInitializer {
         if (context.getRuntime().getOptions().isTemporalEnabled()) {
             defineMethod(datePrototype, "toTemporalInstant", 0, DatePrototype::toTemporalInstant);
         }
-        defineMethod(datePrototype, "valueOf", 0, DatePrototype::valueOf);
+        defineMethod(datePrototype, "valueOf", 0, new JSNativeCallback.Primitive(DatePrototype::valueOf, JSDate.class));
         datePrototype.defineProperty(JSPropertyKey.SYMBOL_TO_PRIMITIVE, toPrimitive,
                 JSPropertyDescriptor.DataState.Configurable);
 

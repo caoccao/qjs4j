@@ -47,6 +47,12 @@ public final class StackFrame {
     private static final byte FREE_NAMES_SCOPED = 2;
     /** {@link #freeNameScope}: not worked out yet. */
     private static final byte FREE_NAMES_UNKNOWN = 0;
+    /**
+     * In front of the name of a var among {@link #dynamicVarBindings} that eval code in the parameter list declared.
+     * The entry has a value of its own once eval code in the body has declared a var of that name too, and null as long
+     * as the var is the only one.
+     */
+    private static final String PARAMETER_VAR_PREFIX = "#parameter_var_";
     /** The owned arguments, null while the only argument is held in {@link #singleArgument}. */
     private JSValue[] arguments;
     /** The function's bytecode and shared execution caches, both null for a native call. */
@@ -118,6 +124,8 @@ public final class StackFrame {
     /** The operand stack depth while a handler runs; the interpreter loop keeps it in a local in between. */
     public int sp;
     private final int stackBase;
+    /** Whether the frame runs strict code of a sloppy function; see {@link #setStrictCode(boolean)}. */
+    private boolean strictCode;
     /**
      * The value of {@code this}, or null where only {@link #getDerivedThisRef()} can tell: before {@code super()} has
      * returned in a derived constructor, and in the arrow functions and eval code that started inside one before that.
@@ -218,6 +226,16 @@ public final class StackFrame {
         pc += op.getSize();
     }
 
+    /** Assign a var that {@link #getParameterVar(String)} finds. */
+    void assignParameterVar(JSPropertyKey key, JSValue value) {
+        String parameterVar = PARAMETER_VAR_PREFIX + key.asString();
+        if (dynamicVarBindings.get(parameterVar) != null) {
+            dynamicVarBindings.put(parameterVar, value);
+        } else {
+            setDynamicVarBinding(key.asString(), value);
+        }
+    }
+
     public CallStack beginStackOpcode() {
         CallStack stack = virtualMachine.valueStack;
         stack.stackTop = sp;
@@ -312,6 +330,28 @@ public final class StackFrame {
             }
         }
         localVarRefs = null;
+    }
+
+    /**
+     * Delete a var that eval code declared in this frame's function, for the eval code running that sees it too. One
+     * that is a local of the function as well cannot be deleted.
+     *
+     * @param key
+     *            the name of the var
+     * @return true when there is no such var afterwards
+     */
+    public boolean deleteDynamicVarBinding(JSPropertyKey key) {
+        String name = key.asString();
+        if (hasDynamicVarBindingAlias(name) || dynamicVarBindings == null || dynamicVarBindings.remove(name) == null) {
+            return false;
+        }
+        virtualMachine.context.deleteEvalVar(name);
+        return true;
+    }
+
+    /** Delete a var that {@link #getParameterVar(String)} finds. */
+    boolean deleteParameterVar(JSPropertyKey key) {
+        return dynamicVarBindings.remove(PARAMETER_VAR_PREFIX + key.asString()) != null || deleteDynamicVarBinding(key);
     }
 
     /**
@@ -545,6 +585,15 @@ public final class StackFrame {
         return ref;
     }
 
+    /** The value of a var that eval code in the parameter list declared, or null when there is none of that name. */
+    public JSValue getParameterVar(String name) {
+        if (dynamicVarBindings == null || !dynamicVarBindings.containsKey(PARAMETER_VAR_PREFIX + name)) {
+            return null;
+        }
+        JSValue value = dynamicVarBindings.get(PARAMETER_VAR_PREFIX + name);
+        return value != null ? value : dynamicVarBindings.get(name);
+    }
+
     /**
      * The program counter of the instruction this frame is executing, or last executed.
      *
@@ -640,12 +689,25 @@ public final class StackFrame {
         return dynamicVarBindings != null || dynamicVarBindingLocalIndexes != null;
     }
 
+    /**
+     * Whether eval code in the parameter list declared a var of the name: one of its own, or the function's own name,
+     * which it takes over.
+     */
+    public boolean hasParameterVar(String name) {
+        return getParameterVar(name) != null || hasDynamicVarBindingAlias(name);
+    }
+
     /** Bind {@code this} once {@code super()} has returned, for everything that shares the binding. */
     public void initializeDerivedThis(JSObject value) {
         thisArg = value;
         if (derivedThisRef != null) {
             derivedThisRef.set(value);
         }
+    }
+
+    /** Whether a closure shares the variable that a local holds now. */
+    public boolean isCaptured(int local) {
+        return localVarRefs != null && localVarRefs[local] != null;
     }
 
     public boolean isDefiningPrivateNameClass() {
@@ -668,12 +730,31 @@ public final class StackFrame {
         return enteredThroughNative;
     }
 
+    /**
+     * Whether the frame has begun strict code of a sloppy function and not ended it. It stays so while a generator or
+     * an async function is suspended there.
+     */
+    boolean isStrictCode() {
+        return strictCode;
+    }
+
     public void markDefiningPrivateNameClass() {
         definingPrivateNameClass = true;
     }
 
     void markEnteredThroughNative() {
         enteredThroughNative = true;
+    }
+
+    /**
+     * Record that eval code in the parameter list declared a var, which the functions created there see. They do not
+     * see those that eval code in the body declares. The body sees both.
+     *
+     * @param name
+     *            the name of the var
+     */
+    public void markParameterVar(String name) {
+        dynamicVarBindings.put(PARAMETER_VAR_PREFIX + name, null);
     }
 
     public int operandI32() {
@@ -743,16 +824,6 @@ public final class StackFrame {
         unspentJumps = 0;
     }
 
-    public boolean removeDynamicVarBinding(String name) {
-        if (hasDynamicVarBindingAlias(name)) {
-            return false;
-        }
-        if (dynamicVarBindings == null) {
-            return false;
-        }
-        return dynamicVarBindings.remove(name) != null;
-    }
-
     /**
      * Whether the function's free names resolve in the global scope alone, which the global variable caches need: a
      * property of the function, worked out at the activation's first global access rather than when it starts, since
@@ -775,6 +846,21 @@ public final class StackFrame {
      */
     public void retainForEvalDynamicScope() {
         evalDynamicScopeRetained = true;
+    }
+
+    /**
+     * Have a var that eval code in the body declares not be the one that eval code in the parameter list declared under
+     * the same name.
+     *
+     * @param name
+     *            the name of the var
+     */
+    public void separateParameterVar(String name) {
+        JSValue value = getParameterVar(name);
+        if (value != null && dynamicVarBindings.get(PARAMETER_VAR_PREFIX + name) == null) {
+            dynamicVarBindings.put(PARAMETER_VAR_PREFIX + name, value);
+            dynamicVarBindings.put(name, JSUndefined.INSTANCE);
+        }
     }
 
     public void set(int offset, JSValue value) {
@@ -839,6 +925,16 @@ public final class StackFrame {
 
     public void setProgramCounter(int pc) {
         this.pc = pc;
+    }
+
+    /** Begin strict code of a sloppy function, as a class definition is, or end it. */
+    void setStrictCode(boolean strict) {
+        strictCode = strict;
+        if (strict) {
+            virtualMachine.context.enterStrictMode();
+        } else {
+            virtualMachine.context.exitStrictMode();
+        }
     }
 
     /**

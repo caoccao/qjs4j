@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
@@ -55,7 +54,7 @@ final class InvocationCompiler {
     private static void compileCall(CompilerContext compilerContext, CallExpression callExpr) {
         BytecodeEmitter emitter = compilerContext.emitter;
         boolean hasSpread = callExpr.hasSpreadArgument();
-        if (callExpr.getCallee() instanceof Identifier calleeId && JSKeyword.SUPER.equals(calleeId.getName())) {
+        if (callExpr.isSuperCall()) {
             compilerContext.emitTailCalls = false;
             // The array form holds new.target, parent, array, index and one argument. Keep the direct
             // form (parent, arguments and count) within the same five-slot operand stack budget.
@@ -75,7 +74,7 @@ final class InvocationCompiler {
                 emitter.emitIntOperand(Opcode.PUSH_I32, callExpr.getArguments().size());
             }
             emitter.emitOpcode(Opcode.INIT_CTOR);
-            emitPendingPostSuperInitialization(compilerContext);
+            emitInstanceInitialization(compilerContext);
             return;
         }
         boolean tail = compilerContext.emitTailCalls;
@@ -83,19 +82,18 @@ final class InvocationCompiler {
         if (callExpr.isDirectEvalCall()) {
             compilerContext.compileExpression(callExpr.getCallee());
             emitArguments(compilerContext, callExpr, hasSpread);
+            int flags = compilerContext.inClassFieldInitializer || compilerContext.classFieldEvalContext
+                    ? BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER
+                    : 0;
             if (hasSpread) {
-                emitter.emitDirectEvalScope(compilerContext.scopeManager);
-                emitter.emitIntOperand(Opcode.APPLY_EVAL, 0);
+                emitter.emitDirectEvalScope(compilerContext.scopeManager, compilerContext.getEvalSurroundings());
+                emitter.emitIntOperand(Opcode.APPLY_EVAL, flags);
             } else {
                 emitCallSourcePosition(compilerContext, callExpr);
-                emitter.emitDirectEvalScope(compilerContext.scopeManager);
+                emitter.emitDirectEvalScope(compilerContext.scopeManager, compilerContext.getEvalSurroundings());
                 emitter.emitOpcode(Opcode.EVAL);
                 emitter.emitU16(callExpr.getArguments().size());
-                int flags = tail ? BytecodeOperands.EVAL_FLAG_TAIL_CALL : 0;
-                if (compilerContext.inClassFieldInitializer || compilerContext.classFieldEvalContext) {
-                    flags |= BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER;
-                }
-                emitter.emitU16(flags);
+                emitter.emitU16(tail ? flags | BytecodeOperands.EVAL_FLAG_TAIL_CALL : flags);
             }
             return;
         }
@@ -140,7 +138,7 @@ final class InvocationCompiler {
     private static void emitCalleeWithReceiver(CompilerContext compilerContext, CallExpression callExpr) {
         BytecodeEmitter emitter = compilerContext.emitter;
         if (callExpr.getCallee() instanceof Identifier calleeId
-                && (compilerContext.withObjectManager.hasVisibleWithObject())) {
+                && WithBindingCompiler.hasNearerObject(compilerContext, calleeId.getName())) {
             // Inside `with`, the receiver is the with object the name resolved on.
             WithBindingCompiler.CALL.emitLookup(compilerContext, calleeId.getName());
             if (callExpr.isOptional()) {
@@ -178,6 +176,25 @@ final class InvocationCompiler {
     }
 
     /**
+     * Add the fields and private methods of the class to a new instance: with the code itself in a constructor that
+     * needs it nowhere else, or by calling the function that has it.
+     * <p>
+     * Stack: instance -> instance
+     */
+    static void emitInstanceInitialization(CompilerContext compilerContext) {
+        if (compilerContext.instanceInitialization != null) {
+            compilerContext.instanceInitialization.run();
+        } else if (compilerContext.instanceInitializer != null) {
+            BytecodeEmitter emitter = compilerContext.emitter;
+            emitter.emitOpcode(Opcode.DUP);
+            compilerContext.captureResolver.resolveSlot(compilerContext.instanceInitializer).emitRead(emitter, false);
+            emitter.emitOpcode(Opcode.SWAP);
+            emitter.emitIntOperand(Opcode.CALL, 0);
+            emitter.emitOpcode(Opcode.DROP);
+        }
+    }
+
+    /**
      * Emit a member expression being called, keeping its object as the receiver. Stack: -> receiver function
      * <p>
      * A callee that belongs to an optional chain the call does not belong to is one that parentheses ended:
@@ -201,12 +218,6 @@ final class InvocationCompiler {
                     () -> compilerContext.emitter.emitOpcode(Opcode.UNDEFINED));
         } else {
             MemberReferenceCompiler.compileLink(compilerContext, memberExpr, true);
-        }
-    }
-
-    private static void emitPendingPostSuperInitialization(CompilerContext compilerContext) {
-        if (compilerContext.pendingPostSuperInitialization != null) {
-            compilerContext.pendingPostSuperInitialization.run();
         }
     }
 }

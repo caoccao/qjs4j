@@ -34,7 +34,8 @@ import java.util.Map;
  */
 public final class DirectEvalScope {
     /** No local at all. */
-    public static final DirectEvalScope NONE = new DirectEvalScope(new int[0], null, null, null, null, false);
+    public static final DirectEvalScope NONE = new DirectEvalScope(new int[0], null, null, null, null, false,
+            EvalSurroundings.NONE);
     /**
      * For each visible simple catch parameter, the slot of the binding of its name in the variable environment, or -1
      * when it has none there; null when no catch parameter is visible.
@@ -45,6 +46,7 @@ public final class DirectEvalScope {
     private final BitSet lexicalLocalIndexes;
     private final int[] localIndexes;
     private final BitSet outerLocalIndexes;
+    private final EvalSurroundings surroundings;
 
     /**
      * @param localIndexes
@@ -63,15 +65,19 @@ public final class DirectEvalScope {
      * @param inParameterList
      *            whether the call is in the parameter list of a function whose parameter list is not simple, whose
      *            variable environment its vars are not part of
+     * @param surroundings
+     *            what the eval code has to know of the code around the call when it is compiled
      */
     public DirectEvalScope(int[] localIndexes, BitSet constantLocalIndexes, BitSet lexicalLocalIndexes,
-            BitSet outerLocalIndexes, Map<Integer, Integer> catchParameterVarLocalIndexes, boolean inParameterList) {
+            BitSet outerLocalIndexes, Map<Integer, Integer> catchParameterVarLocalIndexes, boolean inParameterList,
+            EvalSurroundings surroundings) {
         this.catchParameterVarLocalIndexes = catchParameterVarLocalIndexes;
         this.localIndexes = localIndexes;
         this.constantLocalIndexes = constantLocalIndexes;
         this.lexicalLocalIndexes = lexicalLocalIndexes;
         this.outerLocalIndexes = outerLocalIndexes;
         this.inParameterList = inParameterList;
+        this.surroundings = surroundings;
     }
 
     /**
@@ -93,6 +99,15 @@ public final class DirectEvalScope {
      */
     public int[] getLocalIndexes() {
         return localIndexes;
+    }
+
+    /**
+     * What the eval code has to know of the code around the call when it is compiled.
+     *
+     * @return the surroundings
+     */
+    public EvalSurroundings getSurroundings() {
+        return surroundings;
     }
 
     /**
@@ -162,6 +177,6 @@ public final class DirectEvalScope {
     public static DirectEvalScope allLocals(int localCount) {
         int[] localIndexes = new int[localCount];
         Arrays.setAll(localIndexes, index -> index);
-        return new DirectEvalScope(localIndexes, null, null, null, null, false);
+        return new DirectEvalScope(localIndexes, null, null, null, null, false, EvalSurroundings.NONE);
     }
 }

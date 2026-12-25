@@ -49,9 +49,7 @@ final class ClassPropertyOpcodes {
             return result;
         }
         JSPropertyKey key = JSPropertyKey.fromSymbol(symbol);
-        JSPropertyDescriptor descriptor = object instanceof JSProxy proxy
-                ? proxy.getOwnPrivatePropertyDescriptorDirect(key)
-                : object.getOwnPropertyDescriptor(key);
+        JSPropertyDescriptor descriptor = object.getOwnPrivatePropertyDescriptorDirect(key);
         if (descriptor != null) {
             if (descriptor.isAccessorDescriptor()) {
                 JSFunction accessor = write ? descriptor.getSetter() : descriptor.getGetter();
@@ -76,23 +74,17 @@ final class ClassPropertyOpcodes {
     }
 
     private static void definePrivateField(VirtualMachine vm, JSObject object, JSPropertyKey key, JSValue value) {
-        if (!object.isExtensible()) {
-            vm.pendingException = vm.context.throwTypeError("Cannot define private field on a non-extensible object");
+        if (rejectsPrivateElements(vm.context, object)) {
+            vm.pendingException = vm.context.throwTypeError(notExtensible(key));
             return;
         }
-        JSProxy proxy = object instanceof JSProxy p ? p : null;
-        if (proxy != null ? proxy.hasOwnPrivatePropertyDirect(key) : object.hasOwnProperty(key)) {
+        if (object.hasOwnPrivatePropertyDirect(key)) {
             vm.pendingException = vm.context
                     .throwTypeError("Cannot initialize the same private elements twice on an object");
             return;
         }
-        JSPropertyDescriptor descriptor = JSPropertyDescriptor.dataDescriptor(value,
-                JSPropertyDescriptor.DataState.ConfigurableWritable);
-        if (proxy != null) {
-            proxy.definePrivatePropertyDirect(key, descriptor);
-        } else {
-            object.defineProperty(key, descriptor);
-        }
+        object.definePrivatePropertyDirect(key,
+                JSPropertyDescriptor.dataDescriptor(value, JSPropertyDescriptor.DataState.ConfigurableWritable));
     }
 
     static void handleDefinePrivateField(Opcode op, StackFrame frame) {
@@ -158,6 +150,7 @@ final class ClassPropertyOpcodes {
         frame.finishWithResult(op, sp, result);
     }
 
+    /** Stack: object privateSymbol -> boolean. Only the object itself counts: no prototype and no proxy trap. */
     static void handlePrivateIn(Opcode op, StackFrame frame) {
         CallStack operandStack = frame.beginStackOpcode();
         JSValue privateField = operandStack.pop();
@@ -171,7 +164,7 @@ final class ClassPropertyOpcodes {
         }
         boolean result = false;
         if (privateField instanceof JSSymbol symbol) {
-            result = jsObj.has(JSPropertyKey.fromSymbol(symbol));
+            result = jsObj.hasOwnPrivatePropertyDirect(JSPropertyKey.fromSymbol(symbol));
         }
         operandStack.push(JSBoolean.valueOf(result));
         frame.finishStackOpcode(op);
@@ -210,6 +203,11 @@ final class ClassPropertyOpcodes {
             frame.raiseTypeError("super object expected");
         }
         frame.finishWithResult(op, sp, result);
+    }
+
+    /** The message for a private element that an object {@linkplain #rejectsPrivateElements rejects}. */
+    static String notExtensible(JSPropertyKey key) {
+        return "Cannot define property " + key.asSymbol().getDescription() + ", object is not extensible";
     }
 
     /** Only a terminal read or a terminal update of the same private data property can complete here. */
@@ -256,6 +254,16 @@ final class ClassPropertyOpcodes {
             object.setWithReceiverAndException(key, value, receiver);
         }
         vm.capturePendingExceptionFromContext(object.getContext());
+    }
+
+    /**
+     * Whether an object gets no private elements because it is not extensible. That is only so with
+     * {@link JSRuntimeOptions#setNonExtensibleAppliesToPrivate(boolean)}, and never for a proxy, which does not have
+     * the {@code [[Extensible]]} slot that the rule is about.
+     */
+    static boolean rejectsPrivateElements(JSContext context, JSObject object) {
+        return context.getRuntime().getOptions().isNonExtensibleAppliesToPrivate() && !(object instanceof JSProxy)
+                && !object.isExtensible();
     }
 
     /**

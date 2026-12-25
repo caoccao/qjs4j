@@ -60,9 +60,6 @@ final class ForLoopCompiler {
                 throw new JSCompilerException(loop + " loop must have exactly one variable", declaration);
             }
             pattern = declaration.getDeclarations().get(0).getId();
-            if (declaration.getKind() == VariableKind.VAR && !compilerContext.inGlobalScope) {
-                PatternCompiler.declarePatternVariables(compilerContext, pattern);
-            }
         }
         boolean lexical = declaration != null && declaration.getKind() != VariableKind.VAR;
         if (lexical) {
@@ -186,8 +183,10 @@ final class ForLoopCompiler {
             boolean lexical) {
         if (statement.getLeft() instanceof Expression expression) {
             ExpressionDestructuringAssignmentCompiler.compileIterationTarget(compilerContext, expression);
-        } else if (pattern != null) {
-            PatternCompiler.compileForOfValueAssignment(compilerContext, pattern, !lexical);
+        } else if (lexical) {
+            compilerContext.compilePattern(pattern);
+        } else {
+            PatternCompiler.compileVarPatternAssignment(compilerContext, pattern);
         }
         StatementCompiler.compileNestedStatement(compilerContext, statement.getBody());
         int iterationEnd = compilerContext.emitter.currentOffset();
@@ -210,7 +209,7 @@ final class ForLoopCompiler {
             compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, id.getName());
         }
         compilerContext.inferredClassName = null;
-        PatternCompiler.compileForOfValueAssignment(compilerContext, pattern, true);
+        PatternCompiler.compileVarPatternAssignment(compilerContext, pattern);
     }
 
     private static void compileForInLoop(CompilerContext compilerContext, ForEachStatement forInStmt, Pattern pattern,

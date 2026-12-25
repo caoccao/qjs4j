@@ -122,7 +122,7 @@ com.caoccao.qjs4j/
 │   ├── opcode/            Opcode, OpcodeCodes and the handlers of the opcodes (*Opcodes)
 │   ├── function/          FunctionTemplate, FunctionCaches, InstancePlan: what closures and instances share
 │   ├── numeric/           Loops, callbacks and recursion that run on unboxed numbers
-│   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions
+│   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions, new objects
 │   └── codegen/           JVM bytecode generated for register plans (LoopCompiler)
 ├── builtins/              ← Constructor + Prototype pairs (ArrayConstructor/ArrayPrototype, etc.)
 ├── exceptions/            ← JSCompilerException, JSSyntaxErrorException, JSTypeErrorException,
@@ -204,14 +204,14 @@ internals. A type or member is `public` only where another package uses it, whic
 - **CallStack**: Value stack for operand manipulation
 - **Bytecode** holds the encoded instructions and operand pools. **BytecodeMetadata** describes local slots, source positions, call names and direct eval scopes.
 - **BytecodeAnalysis** scans instructions and nested captures for direct eval and closure variable usage.
-- **FunctionTemplate** shares the bytecode, analysis, creation scope and **FunctionCaches** across closures. Independent functions can execute the same bytecode with separate name caches and stack markers.
+- **FunctionTemplate** has everything that the closures of a function share, like V8's SharedFunctionInfo: the bytecode and its analysis, the name and the flags that the compiler sets, the creation scope and **FunctionCaches**. A closure (`JSBytecodeFunction`) adds its captures, its `this` and its own properties. Independent functions can execute the same bytecode with separate name caches and stack markers.
 - Critical opcodes: `RETURN_ASYNC` (async return), `FOR_OF_START/NEXT` (sync iteration), `FOR_AWAIT_OF_START/NEXT` (async iteration), `CALL`, `NEW`, `GET_FIELD`, `SET_FIELD`
 
 #### Shapes and inline caches (core/)
 - **JSShape**: An object's property keys and attributes; values live in the object. Shapes are shared through a per-realm transition tree (`JSContext.getRootShape()`), an object that deletes a property gets the shape of one built without it, and an object moves to a shape of its own when it reconfigures a property, keeps deleting properties or grows large. An owned shape's `getVersion()` advances on each change
 - **JSPropertyCache**: Cache of a named property read, assignment or object literal definition, shared by the instructions of a code that use the name, keyed by receiver shape and the prototypes' shapes; it holds the prototypes weakly, and backs off rather than giving up after misses. Only the realm that first records into a cache records into it
 - **GlobalVariableCache**: Cache of a global name, shared by the instructions of a code that name it: a global lexical binding's slot, or a global object property's offset. Only the realm that first records into a cache records into it
-- **InstancePlan** (vm/function/): Creates the instances of a class without running its constructors when all of them, up to the base class, only store values. `ConstructorBody` decodes what one constructor's code stores, and `InstanceLayout` holds the final shape and the prototype chain that makes each assignment a plain addition. The plan belongs to the function that is `new.target`, as V8's initial map does; when a check fails, the constructors run
+- **InstancePlan** (vm/function/): Creates the instances of a class without running its constructors when all of them, up to the base class, only store values. `ConstructorBody` decodes what one constructor's code stores, and `InstanceLayout` holds the final shape and the prototype chain that makes each assignment a plain addition. The plan belongs to the function that is `new.target`, as V8's initial map does; when a check fails, the constructors run. A hot loop on registers inlines the constructors instead, with `this` as a list of registers (`ValueLoopDecoder`)
 
 #### Compiler (compilation/)
 - **Parser**: Recursive descent parser producing AST

@@ -477,11 +477,6 @@ public sealed abstract class JSTypedArray extends JSObject
     }
 
     @Override
-    public JSPropertyKey[] ownPropertyKeys() {
-        return getOwnPropertyKeys().toArray(new JSPropertyKey[0]);
-    }
-
-    @Override
     public boolean preventExtensionsWithResult() {
         if (buffer instanceof JSArrayBuffer arrayBuffer && arrayBuffer.isResizable()) {
             return false;

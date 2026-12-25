@@ -136,7 +136,8 @@ public interface JSNativeCallback {
     /**
      * A function of its operands alone. It runs no script and has no effect, so a caller can drop the result and repeat
      * the call. That lets a loop run a whole iteration ahead and give it back to ordinary dispatch when a later step
-     * fails. A callback that counts its calls, draws a random number or reads a clock is not pure.
+     * fails. A callback that counts its calls or draws a random number is not pure. One that reads the clock is,
+     * because no script can tell a repeated call from a slower one.
      */
     interface Pure extends Direct {
         /**

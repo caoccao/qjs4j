@@ -30,6 +30,17 @@ final class IdentifierCompiler {
     }
 
     static void compile(CompilerContext compilerContext, Identifier identifier) {
+        compile(compilerContext, identifier, WithBindingCompiler.READ);
+    }
+
+    /**
+     * Read an identifier.
+     *
+     * @param lookup
+     *            {@link WithBindingCompiler#READ}, or {@link WithBindingCompiler#TYPEOF} for the operand of
+     *            {@code typeof}
+     */
+    static void compile(CompilerContext compilerContext, Identifier identifier, WithBindingCompiler lookup) {
         BytecodeEmitter emitter = compilerContext.emitter;
         String name = identifier.getName();
         // Handle 'this' keyword
@@ -62,12 +73,11 @@ final class IdentifierCompiler {
             emitter.emitSourcePosition(identifier.getLocation());
         }
 
-        if (compilerContext.withObjectManager.hasActiveWithObject()) {
-            WithBindingCompiler.READ.emitLookup(compilerContext, name);
-            return;
+        if (WithBindingCompiler.hasNearerObject(compilerContext, name)) {
+            lookup.emitLookup(compilerContext, name);
+        } else {
+            emitBindingRead(compilerContext, name, lookup);
         }
-
-        emitIdentifierLookupWithoutWith(compilerContext, name);
     }
 
     /**
@@ -87,15 +97,23 @@ final class IdentifierCompiler {
         }
     }
 
-    static void emitCapturedOrGlobalIdentifierLookup(CompilerContext compilerContext, String name,
-            Opcode globalOpcode) {
-        BytecodeEmitter emitter = compilerContext.emitter;
+    /**
+     * Read the binding of a name: a local, a captured variable or, when no enclosing function binds it, a global
+     * variable. An arrow function resolves {@code arguments} as any other name, as in QuickJS.
+     */
+    static void emitBindingRead(CompilerContext compilerContext, String name, WithBindingCompiler lookup) {
+        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
+        if (localIndex != null) {
+            Opcode opcode = compilerContext.tdzLocals.contains(name) ? Opcode.GET_LOC_CHECK : Opcode.GET_LOC;
+            compilerContext.emitter.emitOpcodeU16(opcode, localIndex);
+            return;
+        }
         Integer capturedIndex = compilerContext.captureResolver.resolveCapturedBindingIndex(name);
         if (capturedIndex != null) {
-            emitter.emitIntOperand(Opcode.GET_VAR_REF_CHECK, capturedIndex);
+            compilerContext.emitter.emitIntOperand(Opcode.GET_VAR_REF_CHECK, capturedIndex);
         } else {
-            // Not found in local scopes, use global variable
-            emitter.emitOpcodeAtom(globalOpcode, name);
+            compilerContext.emitter
+                    .emitOpcodeAtom(lookup == WithBindingCompiler.TYPEOF ? Opcode.GET_VAR_UNDEF : Opcode.GET_VAR, name);
         }
     }
 
@@ -121,42 +139,5 @@ final class IdentifierCompiler {
             compilerContext.emitter.emitGetLocal(blockLocalIndex);
             emitAnnexBVarStore(compilerContext, functionName);
         }
-    }
-
-    static void emitIdentifierLookupWithoutWith(CompilerContext compilerContext, String name) {
-
-        // Always check local scopes first, even in global scope (for nested blocks/loops)
-        // This must happen BEFORE the 'arguments' special handling so that
-        // explicit `var arguments` or `let arguments` declarations take precedence.
-        // Following QuickJS: arguments is resolved through normal variable lookup first.
-        Integer localIndex = compilerContext.scopeManager.findLocalInScopes(name);
-
-        if (localIndex != null) {
-            emitLocalRead(compilerContext, name, localIndex);
-            return;
-        }
-
-        // An arrow function has no arguments binding of its own: like QuickJS, it resolves the name as any other, to a
-        // capture of the arguments binding of the function it is in, or by name where none is.
-
-        if (!compilerContext.withObjectManager.getInheritedBindingNames().isEmpty()) {
-            WithBindingCompiler.READ.emitInheritedLookup(compilerContext, name);
-            return;
-        }
-
-        emitCapturedOrGlobalIdentifierLookup(compilerContext, name, Opcode.GET_VAR);
-    }
-
-    static void emitLocalRead(CompilerContext compilerContext, String name, int index) {
-        Opcode opcode = compilerContext.tdzLocals.contains(name) ? Opcode.GET_LOC_CHECK : Opcode.GET_LOC;
-        compilerContext.emitter.emitOpcodeU16(opcode, index);
-    }
-
-    /**
-     * Whether {@link #emitIdentifierLookupWithoutWith} resolves the name in the function itself, as a local, before an
-     * enclosing function's with objects.
-     */
-    static boolean resolvesInFunction(CompilerContext compilerContext, String name) {
-        return compilerContext.scopeManager.findLocalInScopes(name) != null;
     }
 }

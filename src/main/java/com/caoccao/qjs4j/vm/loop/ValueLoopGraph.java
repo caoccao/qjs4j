@@ -56,8 +56,8 @@ final class ValueLoopGraph {
             / Interpreter.BACKWARD_JUMPS_PER_POLL;
     static final int UNASSIGNED = -1;
 
-    /** What the steps that create an object or an array need. */
-    private final ArrayList<LiteralCreation> creations = new ArrayList<>();
+    /** What the steps that create an object need. */
+    private final ArrayList<Creation> creations = new ArrayList<>();
     /** Variables that have stopped a plan of this loop before. */
     private final ValueLoop.Doubts doubts;
     private final Merge end = new Merge();
@@ -298,8 +298,8 @@ final class ValueLoopGraph {
         }
         Register result = get(operation.result);
         if (operation.op == GeneralValueLoop.CREATE) {
-            steps.add(new ValueLoop.Step(operation.op, 0, 0, 0, operation.output, UNASSIGNED, 0, creations.size(),
-                    false, operation.unboxed, false, false, true, null, null, operation.cost));
+            steps.add(new ValueLoop.Step(operation.op, operation.left, 0, 0, operation.output, UNASSIGNED, 0,
+                    creations.size(), false, operation.unboxed, false, false, true, null, null, operation.cost));
             creations.add(operation.creation.from(operation.arguments));
             return;
         }
@@ -316,7 +316,7 @@ final class ValueLoopGraph {
             second = arity > 1 ? operation.arguments[1] : undefined;
             // Every number reaches the same method through the realm's prototype.
             stable = operation.intrinsic != null || (operation.callee == UNASSIGNED
-                    ? isStable(operation.left, carried) || get(operation.left).unboxed
+                    ? isStable(operation.left, carried) || get(operation.left).unboxed || get(operation.left).uniform
                     : isStable(operation.callee, carried));
         }
         if (operation.excluded != UNASSIGNED && operation.op != ValueLoop.ELEMENT) {
@@ -646,7 +646,7 @@ final class ValueLoopGraph {
         if (loop == null) {
             return new GeneralValueLoop(space, cost, calls, numbers, literals, loads,
                     prologue.toArray(ValueLoop.Step[]::new), steps, results, iterates,
-                    creations.toArray(LiteralCreation[]::new), writes.toArray(JSNativeCallback.Write[]::new));
+                    creations.toArray(Creation[]::new), writes.toArray(JSNativeCallback.Write[]::new));
         }
         boolean counterValue = get(loop.counter()).value;
         int straight = steps.length;
@@ -682,6 +682,23 @@ final class ValueLoopGraph {
         Merge merge = new Merge();
         merges.add(merge);
         return merge;
+    }
+
+    /**
+     * Move the last operations in front of the jump that starts a path.
+     *
+     * @param first
+     *            the first of the operations to move
+     */
+    void moveBefore(Edge edge, int first) {
+        List<Operation> last = operations.subList(first, operations.size());
+        ArrayList<Operation> moved = new ArrayList<>(last);
+        last.clear();
+        int position = 0;
+        while (operations.get(position).edge != edge) {
+            position++;
+        }
+        operations.addAll(position, moved);
     }
 
     /**
@@ -905,7 +922,7 @@ final class ValueLoopGraph {
         int callee = UNASSIGNED;
         private final int cost;
         /** What the operation creates, or null. */
-        LiteralCreation creation;
+        Creation creation;
         /** Where a jump or a branch leads. */
         Edge edge;
         /** The object that a read must not have as its receiver, or -1. */
@@ -1003,6 +1020,9 @@ final class ValueLoopGraph {
                 }
                 case GeneralValueLoop.CREATE -> {
                     // The arguments follow the other readers.
+                    if (first != null) {
+                        first.value = true;
+                    }
                 }
                 case GeneralValueLoop.DISTINCT -> {
                     first.value = true;
@@ -1153,6 +1173,8 @@ final class ValueLoopGraph {
         boolean number;
         /** Whether the register is a number by construction rather than by a guard. */
         final boolean unboxed;
+        /** Whether all objects that the register ever holds have the same shape and the same prototype. */
+        boolean uniform;
         /** Whether something reads the reference. */
         boolean value;
 

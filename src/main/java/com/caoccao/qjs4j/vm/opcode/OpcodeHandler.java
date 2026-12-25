@@ -123,14 +123,24 @@ public final class OpcodeHandler {
      * list visit the n - 1 created before it. The search stops at the frame's stack base: below it are the callers'
      * operand stacks, and walking them would make creating a closure cost time in proportion to the call depth and
      * could pick up a remap from an unrelated class definition further up the stack.
+     * <p>
+     * The constructor of the class being defined is next to its prototype on the stack, which tells it from another
+     * class that a computed key works with. When the static initializers are created, it is there on its own.
+     *
+     * @param staticInitializer
+     *            whether the remap is for a static initializer of the class
      */
-    private static IdentityHashMap<JSSymbol, JSSymbol> getActivePrivateSymbolRemap(StackFrame frame, int sp) {
+    private static IdentityHashMap<JSSymbol, JSSymbol> getActivePrivateSymbolRemap(StackFrame frame, int sp,
+            boolean staticInitializer) {
         if (frame.isDefiningPrivateNameClass()) {
             JSStackValue[] stack = frame.stack();
             for (int i = sp - 1; i >= frame.frameStackBase; i--) {
                 if (stack[i] instanceof JSBytecodeFunction stackFunction) {
                     IdentityHashMap<JSSymbol, JSSymbol> stackRemap = stackFunction.getClassPrivateSymbolRemap();
-                    if (stackRemap != null && !stackRemap.isEmpty()) {
+                    JSObject prototype = stackFunction.getHomeObject();
+                    if (stackRemap != null && !stackRemap.isEmpty()
+                            && (staticInitializer || i + 1 < sp && stack[i + 1] == prototype
+                                    || i > frame.frameStackBase && stack[i - 1] == prototype)) {
                         return stackRemap;
                     }
                 }
@@ -786,79 +796,28 @@ public final class OpcodeHandler {
         throw invalidOpcode(frame);
     }
 
-    /**
-     * Attach lexical state and realm metadata shared by both closure opcodes. Stack: unchanged; the caller pushes the
-     * initialized closure.
-     */
-    private static void initializeClosure(StackFrame activeFrame, JSBytecodeFunction closureTemplate,
-            JSBytecodeFunction closureFunction, IdentityHashMap<JSSymbol, JSSymbol> symbolRemap) {
+    /** Complete a closure with what it has from the frame of its creator besides the function that runs there. */
+    private static void initializeClosure(StackFrame frame, JSBytecodeFunction closure,
+            IdentityHashMap<JSSymbol, JSSymbol> symbolRemap) {
         if (symbolRemap != null && !symbolRemap.isEmpty()) {
-            closureFunction.setClassPrivateSymbolRemap(symbolRemap);
+            closure.setClassPrivateSymbolRemap(symbolRemap);
         }
-        StackFrame evalDynamicScopeFrame = resolveEvalDynamicScopeFrame(activeFrame);
-        if (evalDynamicScopeFrame == null && closureTemplate.getTemplate().getAnalysis().hasDirectEvalCall()) {
-            evalDynamicScopeFrame = activeFrame;
+        StackFrame evalDynamicScopeFrame = resolveEvalDynamicScopeFrame(frame);
+        if (evalDynamicScopeFrame == null && closure.getTemplate().getAnalysis().hasDirectEvalCall()) {
+            evalDynamicScopeFrame = frame;
         }
         if (evalDynamicScopeFrame != null) {
-            closureFunction.setEvalDynamicScopeLookupEnabled(true);
-            closureFunction.setEvalDynamicScopeFrame(evalDynamicScopeFrame);
+            closure.setEvalDynamicScopeLookupEnabled(true);
+            closure.setEvalDynamicScopeFrame(evalDynamicScopeFrame);
             evalDynamicScopeFrame.retainForEvalDynamicScope();
         }
-        String importMetaFilename = null;
-        JSFunction enclosingFunction = activeFrame.getFunction();
-        if (enclosingFunction != null) {
-            importMetaFilename = enclosingFunction.getImportMetaFilename();
-            closureFunction.setModuleEnvironment(enclosingFunction.getModuleEnvironment());
-            // A function defined by eval code is located in that eval in a stack trace, and it belongs to the
-            // eval's lexical environment.
-            closureFunction.setEvalOrigin(enclosingFunction.getEvalOrigin());
-            closureFunction.setEvalEnvironment(enclosingFunction.getEvalEnvironment());
-        }
+        String importMetaFilename = closure.getImportMetaFilename();
         if (importMetaFilename == null || importMetaFilename.isEmpty()) {
-            JSStackFrame currentStackFrame = activeFrame.virtualMachine.context.getCurrentStackFrame();
+            JSStackFrame currentStackFrame = frame.virtualMachine.context.getCurrentStackFrame();
             if (currentStackFrame != null) {
-                importMetaFilename = currentStackFrame.filename();
+                closure.setImportMetaFilename(currentStackFrame.filename());
             }
         }
-        closureFunction.setImportMetaFilename(importMetaFilename);
-        // Arrow functions capture this, new.target, active function, and home object from the enclosing scope; the
-        // arguments binding of the function they are in is a capture like any other
-        if (closureFunction.isArrow()) {
-            VarRef derivedThisRef = activeFrame.getDerivedThisRef();
-            if (derivedThisRef != null) {
-                closureFunction.setCapturedDerivedThisRef(derivedThisRef);
-            }
-            closureFunction.setCapturedThisArg(activeFrame.getThisArg());
-            // Capture new.target and active function lexically from enclosing function
-            if (enclosingFunction instanceof JSBytecodeFunction enclosingBf
-                    && (enclosingBf.isArrow() || enclosingBf.isEvalSuperCallAllowed())) {
-                // Nested arrow or arrow inside eval: propagate captured values from parent
-                closureFunction.setCapturedNewTarget(enclosingBf.getCapturedNewTarget());
-                closureFunction.setCapturedActiveFunction(enclosingBf.getCapturedActiveFunction());
-                // Propagate home object for super access
-                if (enclosingBf.getHomeObject() != null) {
-                    closureFunction.setHomeObject(enclosingBf.getHomeObject());
-                }
-            } else {
-                // Direct arrow inside a regular function: capture from current frame, which always has a function
-                closureFunction.setCapturedNewTarget(activeFrame.getNewTarget());
-                closureFunction.setCapturedActiveFunction(enclosingFunction);
-                // Capture home object for super property access
-                if (enclosingFunction.getHomeObject() != null) {
-                    closureFunction.setHomeObject(enclosingFunction.getHomeObject());
-                }
-            }
-        }
-        // Set newTargetAllowed: regular functions always allow new.target,
-        // arrows inherit from enclosing function (for eval() to check).
-        if (closureFunction.isArrow()) {
-            if (enclosingFunction instanceof JSBytecodeFunction enclosingBf) {
-                closureFunction.setNewTargetAllowed(enclosingBf.isNewTargetAllowed());
-            }
-        } else {
-            closureFunction.setNewTargetAllowed(true);
-        }
-        closureFunction.initializePrototypeChain(activeFrame.virtualMachine.context);
     }
 
     /**
@@ -937,28 +896,29 @@ public final class OpcodeHandler {
                 closureTemplate = templateFunction.copyTemplateWithRemappedPrivateSymbols(symbolRemap);
             }
             int[] captureInfos = closureTemplate.getCaptureSourceInfos();
-            JSBytecodeFunction closureFunction;
+            JSValue[] captures = JSValue.NO_ARGS;
+            VarRef[] variables = null;
             if (captureInfos != null) {
-                VarRef[] capturedVarRefs = createVarRefsFromCaptures(captureInfos, frame,
+                variables = createVarRefsFromCaptures(captureInfos, frame,
                         closureTemplate.getEvalDynamicScope().isInParameterList());
-                closureFunction = closureTemplate.copyWithVarRefs(capturedVarRefs);
-                int selfIndex = bindSelf ? closureTemplate.getSelfCaptureIndex() : -1;
-                if (selfIndex >= 0 && selfIndex < capturedVarRefs.length) {
-                    capturedVarRefs[selfIndex].set(closureFunction);
-                }
-            } else {
-                int closureCount = closureTemplate.getClosureVars().length;
-                JSValue[] capturedClosureVars = new JSValue[closureCount];
-                for (int i = closureCount - 1; i >= 0; i--) {
-                    capturedClosureVars[i] = (JSValue) stack[--sp];
-                }
-                closureFunction = closureTemplate.copyWithClosureVars(capturedClosureVars);
-                int selfIndex = bindSelf ? closureTemplate.getSelfCaptureIndex() : -1;
-                if (selfIndex >= 0 && selfIndex < capturedClosureVars.length) {
-                    capturedClosureVars[selfIndex] = closureFunction;
+            } else if (closureTemplate.getClosureVars().length > 0) {
+                captures = new JSValue[closureTemplate.getClosureVars().length];
+                for (int i = captures.length - 1; i >= 0; i--) {
+                    captures[i] = (JSValue) stack[--sp];
                 }
             }
-            initializeClosure(frame, closureTemplate, closureFunction, symbolRemap);
+            JSBytecodeFunction closureFunction = closureTemplate.createClosure(frame.virtualMachine.context,
+                    frame.getFunction(), frame.getThisArg(), frame.getNewTarget(),
+                    closureTemplate.isArrow() ? frame.getDerivedThisRef() : null, captures, variables);
+            int selfIndex = bindSelf ? closureTemplate.getSelfCaptureIndex() : -1;
+            if (selfIndex >= 0) {
+                if (variables == null && selfIndex < captures.length) {
+                    captures[selfIndex] = closureFunction;
+                } else if (variables != null && selfIndex < variables.length) {
+                    variables[selfIndex].set(closureFunction);
+                }
+            }
+            initializeClosure(frame, closureFunction, symbolRemap);
             functionValue = closureFunction;
         } else {
             if (functionValue instanceof JSFunction function) {
@@ -974,7 +934,7 @@ public final class OpcodeHandler {
     private static void pushConstant(StackFrame frame, int constIndex, int nextPc) {
         JSValue constantValue = frame.bytecode.getConstants()[constIndex];
         if (constantValue instanceof JSSymbol symbol) {
-            IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = getActivePrivateSymbolRemap(frame, frame.sp);
+            IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = getActivePrivateSymbolRemap(frame, frame.sp, false);
             if (symbolRemap != null) {
                 JSSymbol remappedSymbol = symbolRemap.get(symbol);
                 if (remappedSymbol != null) {
@@ -1024,7 +984,8 @@ public final class OpcodeHandler {
 
     private static IdentityHashMap<JSSymbol, JSSymbol> resolvePrivateSymbolRemap(StackFrame frame,
             JSBytecodeFunction templateFunction, int pc, Opcode op, int sp) {
-        IdentityHashMap<JSSymbol, JSSymbol> activeRemap = getActivePrivateSymbolRemap(frame, sp);
+        IdentityHashMap<JSSymbol, JSSymbol> activeRemap = getActivePrivateSymbolRemap(frame, sp,
+                templateFunction.getTemplate().isStaticInitializer());
         Set<JSSymbol> classPrivateSymbols = templateFunction.getClassPrivateSymbols();
         if (classPrivateSymbols != null && !classPrivateSymbols.isEmpty() && startsClassDefinition(frame, pc, op)) {
             frame.markDefiningPrivateNameClass();
