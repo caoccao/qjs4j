@@ -37,6 +37,8 @@ final class ObjectAndArrayParser extends GrammarProduction {
             TokenType expectedAfterElement) {
         tokens.expect(TokenType.LBRACKET);
         List<T> elements = new ArrayList<>();
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
         while (!tokens.match(TokenType.RBRACKET) && !tokens.match(TokenType.EOF)) {
             if (tokens.consumeIf(TokenType.COMMA)) {
                 elements.add(null);
@@ -50,6 +52,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 }
             }
         }
+        parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RBRACKET);
         return elements;
     }
@@ -102,6 +105,8 @@ final class ObjectAndArrayParser extends GrammarProduction {
         tokens.expect(TokenType.LBRACE);
 
         List<ObjectExpressionProperty> properties = new ArrayList<>();
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
 
         while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
             // Spread property: {...expr}
@@ -214,7 +219,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 Expression value;
                 if (tokens.consumeIf(TokenType.ASSIGN)) {
                     Expression defaultValue = parserContext.expressions.parseAssignmentExpression();
-                    value = new AssignmentExpression(keyId, AssignmentOperator.ASSIGN, defaultValue,
+                    value = new AssignmentExpression(keyId, AssignmentOperator.ASSIGN, defaultValue, true,
                             keyId.getLocation());
                 } else {
                     value = keyId;
@@ -235,6 +240,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
             }
         }
 
+        parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RBRACE);
         return new ObjectExpression(properties, location);
     }
@@ -255,6 +261,8 @@ final class ObjectAndArrayParser extends GrammarProduction {
         tokens.expect(TokenType.LBRACE);
         List<ObjectPatternProperty> properties = new ArrayList<>();
         RestElement restElement = null;
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
         while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
             if (!properties.isEmpty() || restElement != null) {
                 tokens.expect(TokenType.COMMA);
@@ -291,6 +299,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
             }
             properties.add(new ObjectPatternProperty(key, parseBindingDefault(value), computed, shorthand));
         }
+        parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RBRACE);
         return new ObjectPattern(properties, restElement, location);
     }

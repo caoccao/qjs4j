@@ -35,14 +35,14 @@ final class ClassOpcodes {
 
     /**
      * Stack: [computedName,] superClass, constructor -> [computedName,] prototype, constructor. Computed definitions
-     * keep the name on the stack and carry an explicit heritage flag.
+     * keep the name on the stack.
      */
     private static void handleDefineClass(Opcode op, StackFrame frame, boolean computed) {
         int pc = frame.pc;
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         int classNameAtom = frame.bytecode.readU32(pc + 1);
-        int classFlags = computed ? frame.bytecode.readU8(pc + 5) : 0;
+        boolean hasHeritage = (frame.bytecode.readU8(pc + 5) & BytecodeOperands.DEFINE_CLASS_HAS_HERITAGE) != 0;
         String className = frame.bytecode.getAtom(classNameAtom);
         JSValue constructorValue = (JSValue) stack[--sp];
         JSValue superClassValue = (JSValue) stack[--sp];
@@ -54,7 +54,6 @@ final class ClassOpcodes {
         }
 
         JSObject prototypeObject = frame.virtualMachine.context.createJSObject();
-        boolean hasHeritage = computed ? (classFlags & 1) != 0 : superClassValue != JSUndefined.INSTANCE;
         boolean heritageSet = !hasHeritage || setHeritage(frame, constructorFunction, prototypeObject, superClassValue);
         // Reading the parent's prototype can run a getter, which can replace the backing array.
         stack = frame.stack();
@@ -362,7 +361,8 @@ final class ClassOpcodes {
         }
         VirtualMachine vm = frame.virtualMachine;
         if (!(parent instanceof JSObject parentObject) || !JSTypeChecking.isConstructor(parent)) {
-            vm.context.throwTypeError("parent class must be constructor");
+            vm.context.throwTypeError(
+                    "Class extends value " + JSCall.describeValue(parent) + " is not a constructor or null");
             vm.pendingException = vm.context.getPendingException();
             return false;
         }
@@ -375,7 +375,8 @@ final class ClassOpcodes {
         } else if (parentPrototype instanceof JSNull) {
             prototype.setPrototype(null);
         } else {
-            vm.context.throwTypeError("parent class prototype is not an object or null");
+            vm.context.throwTypeError("Class extends value does not have valid prototype property "
+                    + JSCall.describeValue(parentPrototype));
             vm.pendingException = vm.context.getPendingException();
             return false;
         }

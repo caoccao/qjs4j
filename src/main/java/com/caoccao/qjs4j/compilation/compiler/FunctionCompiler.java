@@ -48,7 +48,9 @@ final class FunctionCompiler {
         }
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, node.getParams());
-        functionContext.declareEvalVariables(node, node.getBody());
+        boolean bindsOwnName = !declaration && node.getId() != null
+                && !node.getFunctionParams().bindsName(node.getId().getName());
+        functionContext.declareEvalVariables(node, node.getBody(), bindsOwnName);
         if (node.needsArguments()) {
             FunctionParametersCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
         }
@@ -64,28 +66,21 @@ final class FunctionCompiler {
         // defaults see it, and the body declaration then takes over the name in a fresh slot.
         Integer selfNameLocalIndex = null;
         boolean selfNameShadowedByBodyDeclaration = false;
-        if (!declaration && node.getId() != null) {
+        if (bindsOwnName) {
             String selfName = node.getId().getName();
-            boolean conflictsWithParameter = node.getFunctionParams().bindsName(selfName);
-            if (!conflictsWithParameter) {
-                selfNameShadowedByBodyDeclaration = CompilerAnalysis.bodyDeclaresBinding(node.getBody(), selfName,
-                        functionContext.strictMode);
-                selfNameLocalIndex = functionContext.scopeManager.currentScope().declareLocal(selfName);
-                // Per ES2024 15.2.5: The BindingIdentifier in a named function expression
-                // is an immutable binding. Following QuickJS add_func_var:
-                // - In strict mode: mark as const so assignment throws TypeError
-                // - In non-strict mode: mark as function name so assignment is silently ignored
-                if (functionContext.strictMode) {
-                    functionContext.scopeManager.currentScope().markConstLocal(selfName);
-                } else {
-                    functionContext.scopeManager.currentScope().markFunctionNameLocal(selfName);
-                    if (functionContext.mayContainDirectEval) {
-                        // A var of eval code can take the name over (ES2024 EvalDeclarationInstantiation), which only
-                        // the eval knows: it sets this local, which the writes to the name test.
-                        functionContext.scopeManager.currentScope()
-                                .declareLocal(JSBytecodeFunction.FUNCTION_NAME_VAR_LOCAL_PREFIX + selfName);
-                    }
-                }
+            selfNameShadowedByBodyDeclaration = CompilerAnalysis.bodyDeclaresBinding(node.getBody(), selfName,
+                    functionContext.strictMode);
+            CompilerScope functionScope = functionContext.scopeManager.currentScope();
+            selfNameLocalIndex = functionScope.declareLocal(selfName);
+            // Per ES2024 15.2.5: The BindingIdentifier in a named function expression
+            // is an immutable binding. Following QuickJS add_func_var:
+            // - In strict mode: mark as const so assignment throws TypeError
+            // - In non-strict mode: mark as function name so assignment is silently ignored
+            if (functionContext.strictMode) {
+                functionScope.markConstLocal(selfName);
+            } else {
+                // A var that eval code declares in the function hides the name.
+                functionScope.markFunctionNameLocal(selfName, functionContext.outerWithLevel);
             }
         }
 

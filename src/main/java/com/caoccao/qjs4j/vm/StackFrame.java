@@ -47,12 +47,6 @@ public final class StackFrame {
     private static final byte FREE_NAMES_SCOPED = 2;
     /** {@link #freeNameScope}: not worked out yet. */
     private static final byte FREE_NAMES_UNKNOWN = 0;
-    /**
-     * In front of the name of a var among {@link #dynamicVarBindings} that eval code in the parameter list declared.
-     * The entry has a value of its own once eval code in the body has declared a var of that name too, and null as long
-     * as the var is the only one.
-     */
-    private static final String PARAMETER_VAR_PREFIX = "#parameter_var_";
     /** The owned arguments, null while the only argument is held in {@link #singleArgument}. */
     private JSValue[] arguments;
     /** The function's bytecode and shared execution caches, both null for a native call. */
@@ -69,6 +63,7 @@ public final class StackFrame {
     private boolean definingPrivateNameClass;
     private VarRef derivedThisRef;
     private Map<String, Integer> dynamicVarBindingLocalIndexes;
+    /** The vars that eval code declared in the function, except those of {@link #parameterVarBindings}. */
     private Map<String, JSValue> dynamicVarBindings;
     private boolean enteredThroughNative;
     /**
@@ -97,13 +92,8 @@ public final class StackFrame {
     private final JSValue newTarget;
     /** Set by an opcode that ends the activation: a return, a suspension or a tail call. */
     public boolean opcodeRequestedReturn;
-    /**
-     * The VarRefs through which the functions a parameter list creates capture this frame's locals, when the body might
-     * declare a var through eval that takes over a parameter or the function's own name; null otherwise. Each is open
-     * on the same slot as a VarRef of {@link #localVarRefs}, which the body's functions capture, so the two are one
-     * binding until such an eval parts them: {@link #detachParameterVarRef(int)}.
-     */
-    private VarRef[] parameterVarRefs;
+    /** The vars that eval code in the parameter list declared, by name. */
+    private Map<String, JSValue> parameterVarBindings;
     /** The program counter of the instruction this frame is executing, or executed last. */
     public int pc;
     /** The frame that was current when the current activation began, which becomes current again when it ends. */
@@ -228,12 +218,7 @@ public final class StackFrame {
 
     /** Assign a var that {@link #getParameterVar(String)} finds. */
     void assignParameterVar(JSPropertyKey key, JSValue value) {
-        String parameterVar = PARAMETER_VAR_PREFIX + key.asString();
-        if (dynamicVarBindings.get(parameterVar) != null) {
-            dynamicVarBindings.put(parameterVar, value);
-        } else {
-            setDynamicVarBinding(key.asString(), value);
-        }
+        parameterVarBindings.put(key.asString(), value);
     }
 
     public CallStack beginStackOpcode() {
@@ -311,25 +296,37 @@ public final class StackFrame {
         if (refs == null || evalDynamicScopeRetained || dynamicVarBindingLocalIndexes != null) {
             return;
         }
-        VarRef[] parameterRefs = parameterVarRefs;
-        if (parameterRefs != null) {
-            // Each one and its twin are still one binding: an eval that parted them would have made the frame alias the
-            // name, which returned above, and no scope closed the twin, since a parameter list opens none.
-            for (int i = 0; i < parameterRefs.length; i++) {
-                VarRef parameterRef = parameterRefs[i];
-                if (parameterRef != null) {
-                    parameterRef.closeWith(refs[i]);
-                    refs[i] = null;
-                }
-            }
-            parameterVarRefs = null;
-        }
         for (VarRef ref : refs) {
             if (ref != null) {
                 ref.close();
             }
         }
         localVarRefs = null;
+    }
+
+    /**
+     * Declare a var of eval code that is no local of the function, unless eval code has declared it before.
+     *
+     * @param name
+     *            the name of the var
+     * @param inParameterList
+     *            whether the eval code is in a parameter list that is not simple. Its functions do not see the vars
+     *            that eval code in the body declares, which are others although they have the same name. The body sees
+     *            both.
+     * @return the value of the var
+     */
+    public JSValue declareDynamicVar(String name, boolean inParameterList) {
+        Map<String, JSValue> bindings = inParameterList ? parameterVarBindings : dynamicVarBindings;
+        if (bindings == null) {
+            bindings = new HashMap<>();
+            if (inParameterList) {
+                parameterVarBindings = bindings;
+            } else {
+                dynamicVarBindings = bindings;
+            }
+        }
+        bindings.putIfAbsent(name, JSUndefined.INSTANCE);
+        return bindings.get(name);
     }
 
     /**
@@ -342,7 +339,8 @@ public final class StackFrame {
      */
     public boolean deleteDynamicVarBinding(JSPropertyKey key) {
         String name = key.asString();
-        if (hasDynamicVarBindingAlias(name) || dynamicVarBindings == null || dynamicVarBindings.remove(name) == null) {
+        if (hasDynamicVarBindingAlias(name) || (dynamicVarBindings == null || dynamicVarBindings.remove(name) == null)
+                && (parameterVarBindings == null || parameterVarBindings.remove(name) == null)) {
             return false;
         }
         virtualMachine.context.deleteEvalVar(name);
@@ -351,7 +349,12 @@ public final class StackFrame {
 
     /** Delete a var that {@link #getParameterVar(String)} finds. */
     boolean deleteParameterVar(JSPropertyKey key) {
-        return dynamicVarBindings.remove(PARAMETER_VAR_PREFIX + key.asString()) != null || deleteDynamicVarBinding(key);
+        String name = key.asString();
+        parameterVarBindings.remove(name);
+        if (!hasDynamicVarBinding(name)) {
+            virtualMachine.context.deleteEvalVar(name);
+        }
+        return true;
     }
 
     /**
@@ -374,24 +377,6 @@ public final class StackFrame {
             if (ref != null) {
                 ref.close();
                 localVarRefs[index] = null;
-            }
-        }
-    }
-
-    /**
-     * Part the parameter list's binding of a local from the body's, as eval code declares a var of the body that takes
-     * the local over: the functions the parameter list created keep the parameter, with its value, and the body's,
-     * those created before included, see the var in the local.
-     *
-     * @param index
-     *            the local slot index
-     */
-    public void detachParameterVarRef(int index) {
-        if (parameterVarRefs != null) {
-            VarRef ref = parameterVarRefs[index];
-            if (ref != null) {
-                ref.close();
-                parameterVarRefs[index] = null;
             }
         }
     }
@@ -490,10 +475,8 @@ public final class StackFrame {
                 return locals[localIndex];
             }
         }
-        if (dynamicVarBindings == null) {
-            return null;
-        }
-        return dynamicVarBindings.get(name);
+        JSValue value = dynamicVarBindings != null ? dynamicVarBindings.get(name) : null;
+        return value != null ? value : getParameterVar(name);
     }
 
     /**
@@ -508,8 +491,24 @@ public final class StackFrame {
         return localIndex != null ? localIndex : -1;
     }
 
-    public Map<String, JSValue> getDynamicVarBindings() {
-        return dynamicVarBindings;
+    /**
+     * The vars that eval code declared in the function and that are no local of it.
+     *
+     * @param inParameterList
+     *            whether to give only those that eval code in the parameter list declared, which are all that code
+     *            there sees
+     * @return the values by name, or null when there are none
+     */
+    public Map<String, JSValue> getDynamicVarBindings(boolean inParameterList) {
+        if (inParameterList || dynamicVarBindings == null) {
+            return parameterVarBindings;
+        }
+        if (parameterVarBindings == null) {
+            return dynamicVarBindings;
+        }
+        Map<String, JSValue> bindings = new HashMap<>(parameterVarBindings);
+        bindings.putAll(dynamicVarBindings);
+        return bindings;
     }
 
     public int getFrameDepth() {
@@ -566,32 +565,9 @@ public final class StackFrame {
         return localVarRefs[localIndex];
     }
 
-    /**
-     * Get or create the VarRef through which a function created by the parameter list captures a local, when the body
-     * might take the local over with a var that eval code declares. The body's functions capture the local through
-     * another VarRef open on the same slot, created with this one, so that the two can be parted:
-     * {@link #detachParameterVarRef(int)}.
-     */
-    public VarRef getOrCreateParameterVarRef(int localIndex) {
-        if (parameterVarRefs == null) {
-            parameterVarRefs = new VarRef[locals.length];
-        }
-        VarRef ref = parameterVarRefs[localIndex];
-        if (ref == null) {
-            ref = new VarRef(locals, localIndex);
-            parameterVarRefs[localIndex] = ref;
-            getOrCreateLocalVarRef(localIndex);
-        }
-        return ref;
-    }
-
     /** The value of a var that eval code in the parameter list declared, or null when there is none of that name. */
     public JSValue getParameterVar(String name) {
-        if (dynamicVarBindings == null || !dynamicVarBindings.containsKey(PARAMETER_VAR_PREFIX + name)) {
-            return null;
-        }
-        JSValue value = dynamicVarBindings.get(PARAMETER_VAR_PREFIX + name);
-        return value != null ? value : dynamicVarBindings.get(name);
+        return parameterVarBindings != null ? parameterVarBindings.get(name) : null;
     }
 
     /**
@@ -672,10 +648,10 @@ public final class StackFrame {
         if (dynamicVarBindingLocalIndexes != null && dynamicVarBindingLocalIndexes.containsKey(name)) {
             return true;
         }
-        return dynamicVarBindings != null && dynamicVarBindings.containsKey(name);
+        return dynamicVarBindings != null && dynamicVarBindings.containsKey(name) || getParameterVar(name) != null;
     }
 
-    public boolean hasDynamicVarBindingAlias(String name) {
+    private boolean hasDynamicVarBindingAlias(String name) {
         return dynamicVarBindingLocalIndexes != null && dynamicVarBindingLocalIndexes.containsKey(name);
     }
 
@@ -686,15 +662,7 @@ public final class StackFrame {
      * @return true when the frame has a dynamic var binding or an alias of one
      */
     public boolean hasDynamicVarBindings() {
-        return dynamicVarBindings != null || dynamicVarBindingLocalIndexes != null;
-    }
-
-    /**
-     * Whether eval code in the parameter list declared a var of the name: one of its own, or the function's own name,
-     * which it takes over.
-     */
-    public boolean hasParameterVar(String name) {
-        return getParameterVar(name) != null || hasDynamicVarBindingAlias(name);
+        return dynamicVarBindings != null || dynamicVarBindingLocalIndexes != null || parameterVarBindings != null;
     }
 
     /** Bind {@code this} once {@code super()} has returned, for everything that shares the binding. */
@@ -730,6 +698,11 @@ public final class StackFrame {
         return enteredThroughNative;
     }
 
+    /** Whether the frame runs a script, a module or eval code rather than a function. */
+    public boolean isProgram() {
+        return function instanceof JSBytecodeFunction bytecodeFunction && bytecodeFunction.isProgram();
+    }
+
     /**
      * Whether the frame has begun strict code of a sloppy function and not ended it. It stays so while a generator or
      * an async function is suspended there.
@@ -744,17 +717,6 @@ public final class StackFrame {
 
     void markEnteredThroughNative() {
         enteredThroughNative = true;
-    }
-
-    /**
-     * Record that eval code in the parameter list declared a var, which the functions created there see. They do not
-     * see those that eval code in the body declares. The body sees both.
-     *
-     * @param name
-     *            the name of the var
-     */
-    public void markParameterVar(String name) {
-        dynamicVarBindings.put(PARAMETER_VAR_PREFIX + name, null);
     }
 
     public int operandI32() {
@@ -848,21 +810,6 @@ public final class StackFrame {
         evalDynamicScopeRetained = true;
     }
 
-    /**
-     * Have a var that eval code in the body declares not be the one that eval code in the parameter list declared under
-     * the same name.
-     *
-     * @param name
-     *            the name of the var
-     */
-    public void separateParameterVar(String name) {
-        JSValue value = getParameterVar(name);
-        if (value != null && dynamicVarBindings.get(PARAMETER_VAR_PREFIX + name) == null) {
-            dynamicVarBindings.put(PARAMETER_VAR_PREFIX + name, value);
-            dynamicVarBindings.put(name, JSUndefined.INSTANCE);
-        }
-    }
-
     public void set(int offset, JSValue value) {
         virtualMachine.valueStack.stack[sp - 1 - offset] = value;
     }
@@ -894,6 +841,7 @@ public final class StackFrame {
         thisArg = derivedThisRef.get() instanceof JSObject object ? object : null;
     }
 
+    /** Assign a var that {@link #getDynamicVarBinding(String)} finds, or declare one in the function's body. */
     public void setDynamicVarBinding(String name, JSValue value) {
         if (dynamicVarBindingLocalIndexes != null) {
             Integer localIndex = dynamicVarBindingLocalIndexes.get(name);
@@ -901,6 +849,10 @@ public final class StackFrame {
                 locals[localIndex] = value;
                 return;
             }
+        }
+        if (getParameterVar(name) != null && (dynamicVarBindings == null || !dynamicVarBindings.containsKey(name))) {
+            parameterVarBindings.put(name, value);
+            return;
         }
         if (dynamicVarBindings == null) {
             dynamicVarBindings = new HashMap<>();

@@ -64,6 +64,22 @@ public final class JSEvalEnvironment {
     }
 
     /**
+     * The binding that {@link #getCallerBinding(String)} returns, or the one that a var of the eval code hid, for code
+     * that has found no such var any more: it was deleted.
+     *
+     * @param name
+     *            the name
+     * @return the binding, or null when the eval exposes none by the name, or only one that cannot change
+     */
+    public VarRef getCallerBindingBehindVar(String name) {
+        VarRef binding = callerBindings.get(name);
+        if (binding == null && (!immutableNames.contains(name) || constantCallerBindingNames.contains(name))) {
+            binding = hiddenCallerBindings.get(name);
+        }
+        return binding;
+    }
+
+    /**
      * The object the eval code puts the functions in whose var bindings a simple catch parameter of the caller's hides
      * from it (Annex B.3.4), for the eval to give them to the bindings once the code has run: QuickJS's variable
      * object, {@code OP_SPECIAL_OBJECT_VAR_OBJECT}, for those names only.
@@ -92,7 +108,8 @@ public final class JSEvalEnvironment {
      */
     boolean hasNearerCallerBinding(String name, JSEvalEnvironment outer) {
         for (JSEvalEnvironment environment = this; environment != outer; environment = environment.parent) {
-            if (environment.isBoundToCaller(name)) {
+            // A binding that a var hid counts too: the code has found no such var, so it was deleted.
+            if (environment.isBoundToCaller(name) || environment.hiddenCallerBindings.containsKey(name)) {
                 return true;
             }
         }
@@ -114,6 +131,12 @@ public final class JSEvalEnvironment {
      */
     public boolean isConstantCallerBinding(String name) {
         return constantCallerBindingNames.contains(name);
+    }
+
+    /** Whether the binding of the caller that the eval exposes under a name is a function expression's name. */
+    boolean isFunctionName(String name) {
+        return immutableNames.contains(name) && !constantCallerBindingNames.contains(name)
+                && !hiddenCallerBindings.containsKey(name);
     }
 
     /** Whether code in this environment sees the bindings of {@code other}: it is that environment or nested in it. */
@@ -140,7 +163,7 @@ public final class JSEvalEnvironment {
      */
     VarRef restoreCallerBinding(String name) {
         VarRef home = hiddenCallerBindings.remove(name);
-        if (home != null) {
+        if (home != null && !isFunctionName(name)) {
             callerBindings.put(name, home);
         }
         return home;

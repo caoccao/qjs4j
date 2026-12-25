@@ -166,13 +166,15 @@ public final class GlobalEval {
         // object so that eval code's GET_VAR/PUT_VAR can access them.
         StackFrame callerFrame = evalCode.getCallerFrame();
         JSBytecodeFunction callerFunction = (JSBytecodeFunction) callerFrame.getFunction();
-        // Eval is "inside a function" only if the callerFrame is NOT the top-level program.
-        boolean isEvalInFunction = callerFrame.getCaller() != null;
+        // Whether there are bindings around the code that calls eval, as a function has them, and eval code that sees
+        // its
+        // own caller's. A script has none, and neither has the code of an indirect eval.
+        boolean isEvalInFunction = !callerFrame.isProgram() || callerFunction.isDirectEvalCode();
         // The frame whose variable environment a var of sloppy eval code is in: the caller's, or the one the caller's
         // own vars are in when the caller is sloppy eval code too (ES2024 PerformEval step 16).
         StackFrame varFrame = isEvalInFunction ? callerFrame.getVariableEnvironmentFrame() : callerFrame;
         // Otherwise the global object is the variable environment: that of a script, or of eval code there.
-        boolean varsInFunction = isEvalInFunction && varFrame.getCaller() != null;
+        boolean varsInFunction = !varFrame.isProgram();
         JSObject global = context.getGlobalObject();
         // Null when the source has an early error, which running the code reports.
         Program.GlobalDeclarations declarations = evalCode.getDeclarations();
@@ -181,8 +183,8 @@ public final class GlobalEval {
         List<String> absentGlobalNames = sloppy && varsInFunction
                 ? collectAbsentNames(global, declarations.varDeclarations())
                 : List.of();
-        EvalCallerBindings bindings = new EvalCallerBindings(global, callerFrame, callerFunction);
-        bindings.bindLocals(context, evalCode.getSource(), !isEvalInFunction);
+        EvalCallerBindings bindings = new EvalCallerBindings(global, callerFrame, callerFunction, evalCode.getSource());
+        bindings.bindLocals(context, !isEvalInFunction);
         if (isEvalInFunction) {
             bindings.bindEnclosingScopes();
         }
@@ -234,7 +236,7 @@ public final class GlobalEval {
                             || callerFunction.isArrow() && !callerFunction.hasArgumentsParameterBinding())) {
                         continue;
                     }
-                    if (varFrame.getCaller() == null && context.hasGlobalLexDeclaration(name)) {
+                    if (!varsInFunction && context.hasGlobalLexDeclaration(name)) {
                         throw createRedeclarationException(context, name);
                     }
                     // A lexical binding of the caller's between the call and the eval's variable environment: in a
@@ -293,7 +295,7 @@ public final class GlobalEval {
             return JSUndefined.INSTANCE;
         } finally {
             Set<String> keptGlobalVars = null;
-            if (sloppy && varFrame.getCaller() == null) {
+            if (sloppy && !varsInFunction) {
                 keptGlobalVars = declarations.varDeclarations();
                 if (!catchHiddenVarNames.isEmpty()) {
                     // The overlay binds those to a catch parameter, which is no global.

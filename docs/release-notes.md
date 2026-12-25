@@ -23,6 +23,14 @@
 - A closure created in a `with` statement in a loop keeps the object of its own iteration.
 - `for (var x of list)` and `for (var x in object)` inside a block, such as an `if` or `try` block or another loop, now assign the variable of the function. Before, they assigned a separate variable, and `x` was `undefined` after the block.
 - A variable that non-strict `eval` code declares in a function is now seen by the closures in that function. One declared by `eval` in a default parameter value no longer becomes a global variable. Constants and the names of function expressions cannot be changed by `eval` code in a nested function, and `eval('delete x')` returns `false` for a variable of the function.
+- `delete` removes a variable that `eval` declared under the name of the function or, in a function with default, rest or destructured parameters, under the name of a parameter. It returns `true`, and the name is the function or the parameter again. Before, it returned `false`.
+- `eval` in a function that the host or a promise calls, such as a `then` callback, now declares its variables in that function. Before, `eval('var x = 1')` there created a global variable and could not assign the variables of the function. `eval` code that an indirect `eval` runs now declares global variables.
+- `eval` code in a nested function finds the nearest variable of a name. Before, a variable that `eval` had declared in a function farther out could hide it.
+- Assigning to the name of the running function expression in `eval` code no longer changes a global `let` variable of the same name. In strict code, `eval` no longer throws when a constant or class name around it is also a global `var`.
+- An `eval` function that a `with` statement's object provides now gets the object as `this`.
+- An anonymous class gets its name before its static fields and blocks run in every place that names it, for example `const { A = class { static id = this.name; } } = {}`. This includes default values, class fields, computed keys and `export default (class {})`. A class inside the `extends` expression or a key of another class no longer gets the name of that class.
+- `class A extends undefined {}` throws a `TypeError`.
+- A comma without an argument, as in `f(,)`, is a syntax error. The `in` operator is allowed inside brackets in the head of a `for` loop, as in `for (let x = f('a' in object); ;)`. Before, this was a syntax error.
 - `super()` in an arrow function, in direct `eval` or in a default parameter value now adds the fields and private methods of the class to the instance.
 - Field initializers no longer see the parameters and variables of the constructor. In `const a = 1; class C { x = a; constructor(a) {} }`, `x` is always `1`.
 - `yield` can be followed directly by a template literal.

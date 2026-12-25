@@ -70,20 +70,15 @@ public final class OpcodeHandler {
 
     /**
      * Create VarRef array from capture source info during FCLOSURE. For LOCAL sources, creates/reuses a VarRef pointing
-     * to the parent's local slot: for a function the parameter list creates, one of its own that an eval in the body
-     * can part from the body's (StackFrame.getOrCreateParameterVarRef). For VAR_REF sources, shares the parent's
-     * existing VarRef.
+     * to the parent's local slot. For VAR_REF sources, shares the parent's existing VarRef.
      */
-    private static VarRef[] createVarRefsFromCaptures(int[] captureInfos, StackFrame parentFrame,
-            boolean createdByParameterList) {
+    private static VarRef[] createVarRefsFromCaptures(int[] captureInfos, StackFrame parentFrame) {
         VarRef[] varRefs = new VarRef[captureInfos.length];
         for (int i = 0; i < captureInfos.length; i++) {
             int info = captureInfos[i];
             if (info >= 0) {
                 // LOCAL capture: create/reuse VarRef pointing to parent's local slot
-                varRefs[i] = createdByParameterList
-                        ? parentFrame.getOrCreateParameterVarRef(info)
-                        : parentFrame.getOrCreateLocalVarRef(info);
+                varRefs[i] = parentFrame.getOrCreateLocalVarRef(info);
             } else {
                 // VAR_REF capture: share parent's existing VarRef
                 int varRefIndex = -(info + 1);
@@ -899,8 +894,7 @@ public final class OpcodeHandler {
             JSValue[] captures = JSValue.NO_ARGS;
             VarRef[] variables = null;
             if (captureInfos != null) {
-                variables = createVarRefsFromCaptures(captureInfos, frame,
-                        closureTemplate.getEvalDynamicScope().isInParameterList());
+                variables = createVarRefsFromCaptures(captureInfos, frame);
             } else if (closureTemplate.getClosureVars().length > 0) {
                 captures = new JSValue[closureTemplate.getClosureVars().length];
                 for (int i = captures.length - 1; i >= 0; i--) {

@@ -79,23 +79,24 @@ final class ModuleSourceRewrite {
         }
         String part = declaration.declaration();
         if (isClass) {
-            String binding = name;
             if (anonymous) {
-                // Set the name before static field initializers run.
-                part = nameAnonymousDefaultClass(part, name);
+                appendDefaultValue(name, part);
             } else {
-                binding = transformer.requireGeneratedIdentifier(name, "default export declaration name '" + name + "'",
-                        moduleRecord.resolvedSpecifier());
-            }
-            output.append("let ").append(binding).append(" = ").append(part).append(";\n");
-            if (anonymous) {
-                appendNameFixup(output, name);
+                output.append("let ")
+                        .append(transformer.requireGeneratedIdentifier(name,
+                                "default export declaration name '" + name + "'", moduleRecord.resolvedSpecifier()))
+                        .append(" = ").append(part).append(";\n");
             }
         } else {
             output.append(transformer.renameAnonymousDefaultExportDeclaration(part, name)).append('\n');
-            appendNameFixup(nameFixups, name);
+            appendNameFixup(name);
         }
         declaration.appendTrailingCode(output);
+    }
+
+    /** Declare the variable of a default export. A property names an anonymous function or class as the export does. */
+    private void appendDefaultValue(String localName, String expression) {
+        output.append("let ").append(localName).append(" = ({ default: ").append(expression).append(" }).default;\n");
     }
 
     private void appendExportAssignments(StringBuilder preamble, String exportBindingName) {
@@ -115,10 +116,11 @@ final class ModuleSourceRewrite {
         }
     }
 
-    private void appendNameFixup(StringBuilder target, String rawLocalName) {
+    /** Name an anonymous function declaration that is the default export, which has the name of its variable. */
+    private void appendNameFixup(String rawLocalName) {
         String localName = transformer.requireGeneratedIdentifier(rawLocalName,
                 "default export binding '" + rawLocalName + "'", moduleRecord.resolvedSpecifier());
-        target.append("if (typeof ").append(localName)
+        nameFixups.append("if (typeof ").append(localName)
                 .append(" === \"function\" && (!Object.prototype.hasOwnProperty.call(").append(localName)
                 .append(", \"name\") || ").append(localName).append(".name === \"\" || ").append(localName)
                 .append(".name === \"").append(localName).append("\")) {\n").append("  Object.defineProperty(")
@@ -181,7 +183,10 @@ final class ModuleSourceRewrite {
     }
 
     private void readDefault(String normalizedLine, String defaultClause) {
-        if (transformer.isDynamicImportDefaultDeclarationClause(defaultClause)) {
+        // An expression may run past the end of its line, and where it ends is a
+        // grammar question rather than a bracket count — see defaultExportExtents.
+        ModuleSourceScan.DefaultExportExtent defaultExportExtent = defaultExportExtents.get(lineIndex);
+        if (defaultExportExtent == null && transformer.isDynamicImportDefaultDeclarationClause(defaultClause)) {
             String declarationName = transformer.extractExportedFunctionOrClassName(defaultClause);
             String declarationLine = normalizedLine.replaceFirst("^(\\s*)export\\s+default\\s+", "$1");
             ExportDeclaration declaration = readExportDeclaration(declarationLine);
@@ -193,11 +198,8 @@ final class ModuleSourceRewrite {
             appendDefaultDeclaration(declaration, declarationName, anonymous, defaultClause.startsWith("class"));
             addLocal(declarationName, "default");
         } else {
-            // An expression may run past the end of its line, and where it ends is a
-            // grammar question rather than a bracket count — see defaultExportExtents.
             String defaultExpression;
             String trailingCode = "";
-            ModuleSourceScan.DefaultExportExtent defaultExportExtent = defaultExportExtents.get(lineIndex);
             if (defaultExportExtent != null) {
                 defaultExpression = defaultExportExtent.expression();
                 trailingCode = defaultExportExtent.trailingText();
@@ -215,8 +217,7 @@ final class ModuleSourceRewrite {
                 defaultExpression = ModuleSourceText.stripTrailingSemicolons(defaultExpression);
             }
             String defaultLocalName = nextDefaultName();
-            output.append("let ").append(defaultLocalName).append(" = (0, ").append(defaultExpression).append(");\n");
-            appendNameFixup(output, defaultLocalName);
+            appendDefaultValue(defaultLocalName, defaultExpression);
             if (!trailingCode.isEmpty()) {
                 output.append(trailingCode).append('\n');
             }
@@ -417,20 +418,6 @@ final class ModuleSourceRewrite {
             }
         }
         return lines;
-    }
-
-    private static String nameAnonymousDefaultClass(String declarationPart, String defaultLocalName) {
-        int openBrace = ModuleSourceText.findLikelyClassBodyOpenBrace(declarationPart);
-        if (openBrace >= 0) {
-            // ES2024 15.2.3.11: Only set name to "default" if the class
-            // doesn't already have a "name" own property (e.g. static name method).
-            declarationPart = declarationPart.substring(0, openBrace + 1)
-                    + " static { if (!Object.prototype.hasOwnProperty.call(this, 'name')" + " || this.name === ''"
-                    + " || this.name === '" + defaultLocalName + "') { "
-                    + "Object.defineProperty(this, 'name', {value: 'default', configurable: true}); } }"
-                    + declarationPart.substring(openBrace + 1);
-        }
-        return declarationPart;
     }
 
     private record ExportDeclaration(String source, int end) {

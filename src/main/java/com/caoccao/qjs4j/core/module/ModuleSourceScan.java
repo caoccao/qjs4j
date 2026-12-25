@@ -46,6 +46,30 @@ public final class ModuleSourceScan {
     }
 
     /**
+     * The offset just past an anonymous default-export class that begins at {@code start}. It is parsed as a
+     * declaration, which any statement can follow without a semicolon.
+     *
+     * @param start
+     *            the offset of the keyword {@code class}
+     * @param boundary
+     *            the offset of the next top-level declaration, or the end of the source
+     * @return the end offset, or -1 when the text does not parse
+     */
+    private int defaultExportClassEnd(int start, int boundary) {
+        String name = " x";
+        int nameStart = start + JSKeyword.CLASS.length();
+        try {
+            Statement declaration = new Parser(
+                    new Lexer(JSKeyword.CLASS + name + sourceCode.substring(nameStart, boundary)), true).parse()
+                    .getBody().get(0);
+            return start + declaration.getLocation().endOffset() - name.length();
+        } catch (RuntimeException notParsable) {
+            context.clearPendingException();
+            return -1;
+        }
+    }
+
+    /**
      * The offset just past a default-export expression that begins at {@code start}.
      *
      * @param start
@@ -98,7 +122,7 @@ public final class ModuleSourceScan {
      * substitutions, comments and automatic semicolon insertion all bear on it — and the parser is the only thing here
      * that knows the grammar. The expression is parsed in expression position (an assignment target is prefixed, so an
      * opening brace is an object literal rather than a block) and bounded at the next top-level declaration, so nothing
-     * after it can be drawn in.
+     * after it can be drawn in. An anonymous class is a value too, which gets its name as one.
      *
      * @return the extents, by the zero-based line index of the {@code export} keyword; empty when the source cannot be
      *         scanned
@@ -120,7 +144,11 @@ public final class ModuleSourceScan {
                 continue;
             }
             Token firstExpressionToken = tokens.get(index + 2);
-            if (firstExpressionToken.type() == TokenType.FUNCTION || firstExpressionToken.type() == TokenType.CLASS
+            boolean anonymousClass = firstExpressionToken.type() == TokenType.CLASS && index + 3 < tokens.size()
+                    && (tokens.get(index + 3).type() == TokenType.LBRACE
+                            || tokens.get(index + 3).type() == TokenType.EXTENDS);
+            if (firstExpressionToken.type() == TokenType.FUNCTION
+                    || firstExpressionToken.type() == TokenType.CLASS && !anonymousClass
                     || (firstExpressionToken.type() == TokenType.ASYNC && index + 3 < tokens.size()
                             && tokens.get(index + 3).type() == TokenType.FUNCTION)) {
                 // A default-exported declaration ends at its body, which the transformer finds by
@@ -130,7 +158,9 @@ public final class ModuleSourceScan {
             int expressionStart = firstExpressionToken.offset();
             int nextDeclaration = nextModuleDeclaration(tokens, index + 1);
             int boundary = nextDeclaration >= 0 ? tokens.get(nextDeclaration).offset() : sourceCode.length();
-            int expressionEnd = defaultExportExpressionEnd(expressionStart, boundary);
+            int expressionEnd = anonymousClass
+                    ? defaultExportClassEnd(expressionStart, boundary)
+                    : defaultExportExpressionEnd(expressionStart, boundary);
             if (expressionEnd < 0) {
                 continue;
             }

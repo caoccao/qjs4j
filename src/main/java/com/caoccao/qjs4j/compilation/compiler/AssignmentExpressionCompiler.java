@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
@@ -69,16 +68,15 @@ final class AssignmentExpressionCompiler {
         }
     }
 
-    private static void compileAssignmentValue(CompilerContext compilerContext, AssignmentExpression assignExpr,
-            String name) {
+    /** Evaluate what is assigned. Stack: -> value, or, for a compound assignment, old value -> value */
+    private static void compileAssignmentValue(CompilerContext compilerContext, AssignmentExpression assignExpr) {
         AssignmentOperator operator = assignExpr.getOperator();
-        if (operator == AssignmentOperator.ASSIGN && assignExpr.isLhsIdentifierRef()
-                && assignExpr.getRight() instanceof ClassExpression classExpr && classExpr.getId() == null) {
-            compilerContext.inferredClassName = name;
+        if (operator == AssignmentOperator.ASSIGN) {
+            ExpressionCompiler.compileInitializer(compilerContext, assignExpr.getNamingTarget(), assignExpr.getRight());
+        } else {
+            compilerContext.compileExpression(assignExpr.getRight());
+            emitCompoundOperator(compilerContext, operator);
         }
-        compilerContext.compileExpression(assignExpr.getRight());
-        compilerContext.inferredClassName = null;
-        finishAssignmentValue(compilerContext, assignExpr, name);
     }
 
     /**
@@ -103,7 +101,7 @@ final class AssignmentExpressionCompiler {
         if (assignExpr.getOperator() != AssignmentOperator.ASSIGN) {
             slot.emitRead(compilerContext.emitter, checked);
         }
-        compileAssignmentValue(compilerContext, assignExpr, name);
+        compileAssignmentValue(compilerContext, assignExpr);
         slot.emitCheckedStore(compilerContext.emitter, keepValue, checked);
     }
 
@@ -138,7 +136,7 @@ final class AssignmentExpressionCompiler {
             if (operator != AssignmentOperator.ASSIGN) {
                 reference.emitRead();
             }
-            compileAssignmentValue(compilerContext, assignExpr, name);
+            compileAssignmentValue(compilerContext, assignExpr);
             reference.emitWrite(keepValue);
             return;
         }
@@ -147,8 +145,7 @@ final class AssignmentExpressionCompiler {
             if (operator != AssignmentOperator.ASSIGN) {
                 slot.emitRead(emitter, false);
             }
-            compilerContext.compileExpression(assignExpr.getRight());
-            finishAssignmentValue(compilerContext, assignExpr, name);
+            compileAssignmentValue(compilerContext, assignExpr);
             emitFunctionNameStore(compilerContext, slot, name, keepValue);
             return;
         }
@@ -156,10 +153,7 @@ final class AssignmentExpressionCompiler {
             if (operator != AssignmentOperator.ASSIGN) {
                 slot.emitRead(emitter, true);
             }
-            compilerContext.compileExpression(assignExpr.getRight());
-            if (operator != AssignmentOperator.ASSIGN) {
-                emitCompoundOperator(compilerContext, operator);
-            }
+            compileAssignmentValue(compilerContext, assignExpr);
             slot.emitConstError(emitter, name);
             return;
         }
@@ -173,7 +167,7 @@ final class AssignmentExpressionCompiler {
             emitter.emitOpcode(Opcode.GET_REF_VALUE);
         }
 
-        compileAssignmentValue(compilerContext, assignExpr, name);
+        compileAssignmentValue(compilerContext, assignExpr);
         // QuickJS folds INSERT3, PUT_REF_VALUE, DROP into PUT_REF_VALUE when the result is unused.
         if (keepValue) {
             emitter.emitOpcode(Opcode.INSERT3);
@@ -220,11 +214,7 @@ final class AssignmentExpressionCompiler {
         }
 
         emitter.emitOpcode(Opcode.DROP);
-        compilerContext.compileExpression(assignExpr.getRight());
-        if (left instanceof Identifier identifier && assignExpr.isLhsIdentifierRef()
-                && assignExpr.getRight().isAnonymousFunction()) {
-            emitter.emitOpcodeAtom(Opcode.SET_NAME, identifier.getName());
-        }
+        ExpressionCompiler.compileInitializer(compilerContext, assignExpr.getNamingTarget(), assignExpr.getRight());
 
         if (depthLvalue == 1) {
             emitter.emitOpcode(Opcode.SWAP);
@@ -316,30 +306,17 @@ final class AssignmentExpressionCompiler {
 
     /**
      * Store the value into a sloppy named function expression's own name, an immutable binding (ES2024 15.2.5): a write
-     * leaves it alone, or throws a TypeError in strict code, which may be a function nested in a sloppy one. Once a var
-     * of eval code has taken the name over, which the function's marker local says, the value is stored in that var.
+     * leaves it alone, or throws a TypeError in strict code, which may be a function nested in a sloppy one.
      * <p>
      * Stack: value -> value when {@code keepValue}, value -> otherwise
      */
     static void emitFunctionNameStore(CompilerContext compilerContext, CaptureResolver.CaptureSource slot, String name,
             boolean keepValue) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        int jumpToEnd = -1;
-        if (slot.varMarker()) {
-            compilerContext.captureResolver.resolveSlot(JSBytecodeFunction.FUNCTION_NAME_VAR_LOCAL_PREFIX + name)
-                    .emitRead(emitter, false);
-            int jumpToImmutable = emitter.emitJump(Opcode.IF_FALSE);
-            slot.emitCheckedStore(emitter, keepValue, false);
-            jumpToEnd = emitter.emitJump(Opcode.GOTO);
-            emitter.patchJumpToHere(jumpToImmutable);
-        }
         if (compilerContext.strictMode) {
             slot.emitConstError(emitter, name);
         } else if (!keepValue) {
             emitter.emitOpcode(Opcode.DROP);
-        }
-        if (jumpToEnd >= 0) {
-            emitter.patchJumpToHere(jumpToEnd);
         }
     }
 
@@ -371,17 +348,4 @@ final class AssignmentExpressionCompiler {
         emitter.emitAtom(name);
         emitter.emitU16(referenceIndex);
     }
-
-    private static void finishAssignmentValue(CompilerContext compilerContext, AssignmentExpression assignExpr,
-            String name) {
-        AssignmentOperator operator = assignExpr.getOperator();
-        if (operator == AssignmentOperator.ASSIGN && assignExpr.isLhsIdentifierRef()
-                && assignExpr.getRight().isAnonymousFunction()) {
-            compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, name);
-        }
-        if (operator != AssignmentOperator.ASSIGN) {
-            emitCompoundOperator(compilerContext, operator);
-        }
-    }
-
 }

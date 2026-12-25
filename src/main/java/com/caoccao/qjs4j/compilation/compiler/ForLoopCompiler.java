@@ -201,14 +201,7 @@ final class ForLoopCompiler {
         if (initializer == null || pattern == null) {
             return;
         }
-        if (pattern instanceof Identifier id && initializer instanceof ClassExpression cls && cls.getId() == null) {
-            compilerContext.inferredClassName = id.getName();
-        }
-        compilerContext.compileExpression(initializer);
-        if (pattern instanceof Identifier id && initializer.isAnonymousFunction()) {
-            compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, id.getName());
-        }
-        compilerContext.inferredClassName = null;
+        ExpressionCompiler.compileInitializer(compilerContext, pattern, initializer);
         PatternCompiler.compileVarPatternAssignment(compilerContext, pattern);
     }
 

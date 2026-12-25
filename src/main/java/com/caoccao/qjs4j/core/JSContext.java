@@ -845,6 +845,11 @@ public final class JSContext implements AutoCloseable {
         evalOverlayManager.deleteVar(name);
     }
 
+    /** Delete the global variable under the name that an active eval overlays for code other than the running one. */
+    public boolean deleteGlobalHiddenByEvalOverlay(String name) {
+        return evalOverlayManager.deleteHiddenGlobal(name);
+    }
+
     /**
      * Where the code about to be evaluated by {@code eval} is evaluated, for its stack frames.
      *

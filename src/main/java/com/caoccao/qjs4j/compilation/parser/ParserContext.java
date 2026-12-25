@@ -67,6 +67,10 @@ final class ParserContext {
     boolean inDerivedConstructor;
     boolean inFunctionBody;
     final boolean inheritedStrictMode;
+    /**
+     * Whether {@code in} is an operator: the grammar's parameter In. The head of a for loop does not have it, but what
+     * is between brackets of any kind there, or in a function, does.
+     */
     boolean inOperatorAllowed;
     final boolean isEval;
     Deque<Set<String>> labelStack = new ArrayDeque<>();
@@ -232,8 +236,9 @@ final class ParserContext {
     }
 
     void enterFunctionContext(boolean asyncFunction, boolean generatorFunction) {
-        savedFunctionNestingStack.push(new int[]{generatorFunctionNesting, asyncFunctionNesting, newTargetNesting,
-                inClassInitializer ? 1 : 0, inClassStaticInit ? 1 : 0, needsArguments ? 1 : 0});
+        savedFunctionNestingStack.push(
+                new int[]{generatorFunctionNesting, asyncFunctionNesting, newTargetNesting, inClassInitializer ? 1 : 0,
+                        inClassStaticInit ? 1 : 0, needsArguments ? 1 : 0, inOperatorAllowed ? 1 : 0});
         functionNesting++;
         generatorFunctionNesting = generatorFunction ? 1 : 0;
         asyncFunctionNesting = asyncFunction ? 1 : 0;
@@ -241,6 +246,7 @@ final class ParserContext {
         inClassInitializer = false;
         inClassStaticInit = false;
         needsArguments = false;
+        inOperatorAllowed = true;
     }
 
     /**
@@ -268,6 +274,7 @@ final class ParserContext {
         inClassInitializer = saved[3] != 0;
         inClassStaticInit = saved[4] != 0;
         needsArguments = saved[5] != 0;
+        inOperatorAllowed = saved[6] != 0;
         functionNesting--;
     }
 

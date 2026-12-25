@@ -135,9 +135,7 @@ final class EvalCode {
         String[] localNames = caller.getBytecode().getLocalVarNames();
         for (int local : creationScope.getLocalIndexes()) {
             if (name.equals(localNames[local])) {
-                return creationScope.isInParameterList()
-                        ? callerFrame.getOrCreateParameterVarRef(local)
-                        : callerFrame.getOrCreateLocalVarRef(local);
+                return callerFrame.getOrCreateLocalVarRef(local);
             }
         }
         return caller.getVarRefs()[Arrays.asList(caller.getCapturedVarNames()).indexOf(name)];

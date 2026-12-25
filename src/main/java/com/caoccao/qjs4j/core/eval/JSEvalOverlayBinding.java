@@ -40,7 +40,8 @@ public final class JSEvalOverlayBinding {
     private final boolean constant;
     private final JSContext context;
     private final Map<String, JSValue> displaced;
-    private final JSPropertyDescriptor displacedDescriptor;
+    /** Whether the binding is a function expression's name, which sloppy code can assign without any effect. */
+    private final boolean functionName;
     /**
      * The caller's binding itself, which the property only mirrors: the functions that capture it read and write it in
      * place, and so does a function an earlier eval created. Null for a binding the overlay holds on its own.
@@ -48,13 +49,13 @@ public final class JSEvalOverlayBinding {
     private final VarRef home;
     private final String name;
 
-    public JSEvalOverlayBinding(JSContext context, String name, Map<String, JSValue> displaced,
-            JSPropertyDescriptor displacedDescriptor, boolean constant, VarRef home) {
+    public JSEvalOverlayBinding(JSContext context, String name, Map<String, JSValue> displaced, boolean constant,
+            boolean functionName, VarRef home) {
         this.context = context;
         this.name = name;
         this.displaced = displaced;
-        this.displacedDescriptor = displacedDescriptor;
         this.constant = constant;
+        this.functionName = functionName;
         this.home = home;
     }
 
@@ -79,8 +80,9 @@ public final class JSEvalOverlayBinding {
 
     /** An object whose property {@code name} reads and writes this binding, for a reference resolved later. */
     public JSObject referenceBase() {
-        // A constant or a binding in its temporal dead zone is the caller's local, which has a home.
-        if (home == null && displaced == null) {
+        // A constant or a binding in its temporal dead zone is the caller's local, which has a home. A function
+        // expression's name must not be taken for a global variable of the same name.
+        if (home == null && displaced == null && !functionName) {
             return context.getGlobalObject();
         }
         JSNativeFunction getter = new JSNativeFunction(context, "get " + name, 0, (ctx, thisArg, args) -> {
@@ -116,7 +118,7 @@ public final class JSEvalOverlayBinding {
             uninitializedReference();
             return;
         }
-        if (constant || displacedDescriptor != null && !displacedDescriptor.isWritable()) {
+        if (constant || functionName) {
             // A const always throws; a named function expression's immutable name only throws in strict code.
             if (constant || context.isStrictMode()) {
                 context.throwTypeError("Assignment to constant variable.");

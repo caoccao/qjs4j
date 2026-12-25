@@ -88,10 +88,7 @@ final class FunctionParametersCompiler {
                 // DROP - drop the duplicated arg value (it was undefined)
                 functionContext.emitter.emitOpcode(Opcode.DROP);
                 // Compile the default expression
-                functionContext.compileExpression(defaultExpr);
-                if (params.get(i) instanceof Identifier parameterIdentifier && defaultExpr.isAnonymousFunction()) {
-                    functionContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, parameterIdentifier.getName());
-                }
+                ExpressionCompiler.compileInitializer(functionContext, params.get(i), defaultExpr);
                 // DUP - duplicate for PUT_ARG
                 functionContext.emitter.emitOpcode(Opcode.DUP);
                 // PUT_ARG idx - store back into the argument slot

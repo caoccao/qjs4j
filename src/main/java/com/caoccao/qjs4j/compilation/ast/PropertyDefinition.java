@@ -57,7 +57,7 @@ public final class PropertyDefinition extends ClassMember<Expression> {
         } else {
             Identifier valueIdentifier = new Identifier("value", location);
             AssignmentExpression assignmentExpression = new AssignmentExpression(backingMemberExpression,
-                    AssignmentOperator.ASSIGN, valueIdentifier, location);
+                    AssignmentOperator.ASSIGN, valueIdentifier, false, location);
             BlockStatement body = new BlockStatement(List.of(new ExpressionStatement(assignmentExpression, location)),
                     location);
             methodFunctionExpression = new FunctionExpression(null,

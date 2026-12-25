@@ -41,14 +41,6 @@ import java.util.Set;
  * (for constructors) - Function metadata (name, length)
  */
 public final class JSBytecodeFunction extends JSFunction {
-    /**
-     * The prefix of the local, named by the function's own name after it, that a sloppy named function expression which
-     * may call eval declares in the slot after {@link #getSelfLocalIndex()}. It holds true once a var of eval code has
-     * taken the name over, which makes the name a mutable binding: until then a write to it is ignored, or throws in
-     * strict code.
-     */
-    public static final String FUNCTION_NAME_VAR_LOCAL_PREFIX = "#function_name_var_";
-
     public static final String NAME = JSFunction.NAME;
 
     private JSFunction capturedActiveFunction;

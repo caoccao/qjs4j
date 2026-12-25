@@ -210,6 +210,8 @@ final class FunctionParser extends GrammarProduction {
         List<Pattern> params = new ArrayList<>();
         List<Expression> defaults = new ArrayList<>();
         RestParameter restParameter = null;
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
 
         if (!tokens.match(TokenType.RPAREN)) {
             while (true) {
@@ -245,6 +247,7 @@ final class FunctionParser extends GrammarProduction {
             }
         }
 
+        parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RPAREN);
         return new FunctionParams(params, defaults, restParameter);
     }

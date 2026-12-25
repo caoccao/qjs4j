@@ -180,7 +180,7 @@ public final class ModuleSourceText {
         return close < 0 ? -1 : close + 1;
     }
 
-    public static int findLikelyClassBodyOpenBrace(String text) {
+    private static int findLikelyClassBodyOpenBrace(String text) {
         int openBraceIndex = text.indexOf('{');
         while (openBraceIndex >= 0) {
             int closeBraceIndex = findMatchingClosingBrace(text, openBraceIndex);

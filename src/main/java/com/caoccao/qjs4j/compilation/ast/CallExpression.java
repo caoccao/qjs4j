@@ -42,15 +42,6 @@ public final class CallExpression extends InvocationExpression {
     }
 
     @Override
-    boolean computeDirectEvalVarArguments() {
-        List<Expression> arguments = getArguments();
-        return getCallee() instanceof Identifier calleeIdentifier && JSKeyword.EVAL.equals(calleeIdentifier.getName())
-                && arguments != null && !arguments.isEmpty() && arguments.get(0) instanceof Literal firstArgumentLiteral
-                && firstArgumentLiteral.getValue() instanceof String evalSourceString
-                && evalSourceString.contains("var arguments");
-    }
-
-    @Override
     public boolean containsOptionalChain() {
         return optionalChainInside;
     }

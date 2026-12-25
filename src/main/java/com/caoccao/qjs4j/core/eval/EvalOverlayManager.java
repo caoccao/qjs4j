@@ -47,6 +47,26 @@ public final class EvalOverlayManager {
     }
 
     /**
+     * Delete the property the global object has for an overlaid name under its overlays, for code that sees none of
+     * them.
+     *
+     * @param name
+     *            an overlaid name
+     * @return false when the property cannot be deleted
+     */
+    public boolean deleteHiddenGlobal(String name) {
+        Frame frame = firstOverlay(name);
+        JSPropertyDescriptor descriptor = frame.savedDescriptors().get(name);
+        if (descriptor != null && !descriptor.isConfigurable()) {
+            return false;
+        }
+        frame.savedGlobals().remove(name);
+        frame.savedDescriptors().remove(name);
+        frame.absentKeys().add(name);
+        return true;
+    }
+
+    /**
      * Take a var of eval code that was deleted off the overlays, so that the eval code sees what the var hid: another
      * binding of its caller, or what is beneath the overlay. The evals that code of an eval calls can have the same
      * var, so this goes on to older overlays until one has a binding of its caller under the name, which is not the
@@ -67,7 +87,10 @@ public final class EvalOverlayManager {
             JSPropertyKey key = JSPropertyKey.fromString(name);
             VarRef home = environment.restoreCallerBinding(name);
             if (home != null) {
-                context.getGlobalObject().createDataProperty(key, home.get());
+                EvalGlobalOverlay.setProperty(context.getGlobalObject(), key, home.get(),
+                        environment.isFunctionName(name)
+                                ? JSPropertyDescriptor.DataState.EnumerableConfigurable
+                                : JSPropertyDescriptor.DataState.All);
                 return;
             }
             JSValue value = frame.savedGlobals().remove(name);
@@ -215,8 +238,8 @@ public final class EvalOverlayManager {
         JSEvalEnvironment ownerEnvironment = binding.owner().environment();
         return new JSEvalOverlayBinding(context, name,
                 binding.displacer() != null ? binding.displacer().savedGlobals() : null,
-                binding.displacer() != null ? binding.displacer().savedDescriptors().get(name) : null,
-                binding.owner().constantBindings().contains(name), ownerEnvironment.getCallerBinding(name));
+                binding.owner().constantBindings().contains(name), ownerEnvironment.isFunctionName(name),
+                ownerEnvironment.getCallerBinding(name));
     }
 
     void restoreFrame(Frame frame) {

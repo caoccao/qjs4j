@@ -46,7 +46,7 @@ final class BindingOpcodes {
         StackFrame frame = currentFrame.getLexicalParentFrame();
         while (frame != null) {
             if (child.getLexicalParentScope().isInParameterList()
-                    ? frame.hasParameterVar(variableName)
+                    ? frame.getParameterVar(variableName) != null
                     : frame.hasDynamicVarBinding(variableName)) {
                 return isHiddenByVisibleLocal(currentFrame, frame, variableName) ? null : frame;
             }
@@ -97,7 +97,7 @@ final class BindingOpcodes {
                 // The bindings of the eval's caller that the eval exposed, which it shares with the caller's functions:
                 // a loop's per-iteration binding, say, stays the one the eval saw.
                 JSEvalEnvironment frameEnvironment = frameFunction.getEvalEnvironment();
-                VarRef callerBinding = frameEnvironment.getCallerBinding(variableName);
+                VarRef callerBinding = frameEnvironment.getCallerBindingBehindVar(variableName);
                 if (callerBinding != null) {
                     return new LexicalBinding(frame, -1, -1, callerBinding,
                             frameEnvironment.isConstantCallerBinding(variableName));
@@ -171,6 +171,9 @@ final class BindingOpcodes {
         } else if (context.hasGlobalLexicalBinding(variableName)) {
             // Global lexical bindings are never deletable.
             deleted = false;
+        } else if (context.hasEvalOverlayBinding(variableName)) {
+            // An active eval overlays the name for code other than this.
+            deleted = context.deleteGlobalHiddenByEvalOverlay(variableName);
         } else {
             deleted = context.getGlobalObject().delete(JSPropertyKey.fromString(variableName));
         }
@@ -781,9 +784,9 @@ final class BindingOpcodes {
 
     /**
      * Whether a local named like a binding is visible to the running code from a frame nearer than the binding's, or
-     * from the binding's frame itself, another local than the binding: a catch parameter or a block's binding is nearer
-     * than a var of the frame's variable environment, which eval code declared. Only a hit asks this, so a lookup that
-     * finds no dynamic binding pays nothing for it.
+     * from the binding's frame itself, a local inside the variable environment: a catch parameter or a block's binding
+     * is nearer than a var that eval code declared there, and a parameter or the function's own name can be farther.
+     * Only a hit asks this, so a lookup that finds no dynamic binding pays nothing for it.
      */
     private static boolean isHiddenByVisibleLocal(StackFrame currentFrame, StackFrame bindingFrame, String name) {
         StackFrame frame = currentFrame.getLexicalParentFrame();
@@ -793,7 +796,7 @@ final class BindingOpcodes {
             int aliasIndex = frame == bindingFrame ? frame.getDynamicVarBindingAliasIndex(name) : -1;
             for (int localIndex : scope.getLocalIndexes()) {
                 if (localIndex != aliasIndex && name.equals(names[localIndex])) {
-                    return true;
+                    return frame != bindingFrame || !scope.isOuter(localIndex);
                 }
             }
             if (frame == bindingFrame) {
@@ -1041,7 +1044,7 @@ final class BindingOpcodes {
             }
             // A binding found in a frame rather than among those the eval exposed is a named function expression's own
             // name, which is immutable: the eval exposed every other binding of its caller, and a var of eval code that
-            // took the name over is a binding of the frame found before this.
+            // hides the name is found before this.
             if (callerBinding != null && !constantCallerBinding) {
                 callerBinding.set(value);
             } else if (constantCallerBinding || vm.context.isStrictMode()) {

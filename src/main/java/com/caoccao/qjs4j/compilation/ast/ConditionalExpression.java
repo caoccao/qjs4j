@@ -33,12 +33,6 @@ public final class ConditionalExpression extends Expression {
     }
 
     @Override
-    boolean computeDirectEvalVarArguments() {
-        return SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(test) || SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(consequent)
-                || SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(alternate);
-    }
-
-    @Override
     boolean containsSuspension(SyntaxQuery kind) {
         return kind.in(test) || kind.in(consequent) || kind.in(alternate);
     }

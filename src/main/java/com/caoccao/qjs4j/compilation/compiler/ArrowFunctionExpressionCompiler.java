@@ -21,9 +21,7 @@ import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
 
-import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -46,15 +44,6 @@ final class ArrowFunctionExpressionCompiler {
         // eval('arguments') should throw SyntaxError)
         functionContext.classFieldEvalContext = compilerContext.classFieldEvalContext
                 || compilerContext.inClassFieldInitializer;
-        // Arrow functions inherit arguments from enclosing non-arrow function.
-        // If the parent is a regular function (not arrow, not global program), it has arguments binding.
-        // If the parent is also an arrow, inherit whatever it has.
-        // The global program is not a function and doesn't provide 'arguments'.
-        if (compilerContext.isInArrowFunction) {
-            functionContext.hasEnclosingArgumentsBinding = compilerContext.hasEnclosingArgumentsBinding;
-        } else {
-            functionContext.hasEnclosingArgumentsBinding = !compilerContext.isGlobalProgram;
-        }
 
         // Check for "use strict" directive if body is a block statement
         if (arrowExpr.getBody() instanceof BlockStatement block && block.hasUseStrictDirective()) {
@@ -66,43 +55,19 @@ final class ArrowFunctionExpressionCompiler {
         Set<String> enclosingParameterScopeFunctionNames = FunctionCompiler.inheritFunctionCaptures(compilerContext,
                 functionContext, arrowExpr.getFunctionParams());
         boolean hasArgumentsParameterBinding = arrowExpr.getFunctionParams().bindsName(JSArguments.NAME);
-        boolean hasDirectEvalVarArgumentsInDefaults = arrowExpr.getDefaults() != null && arrowExpr.getDefaults()
-                .stream().filter(Objects::nonNull).anyMatch(Expression::containsDirectEvalVarArguments);
-        boolean needsSyntheticEvalArgumentsBinding = hasDirectEvalVarArgumentsInDefaults
-                && arrowExpr.getDefaults() != null && !functionContext.hasEnclosingArgumentsBinding
-                && !hasArgumentsParameterBinding;
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, arrowExpr.getParams());
-        functionContext.declareEvalVariables(arrowExpr, arrowExpr.getBody());
-
-        // For top-level arrows with parameter expressions, keep a local slot for dynamically
-        // declared `arguments` from direct eval in parameter initializers.
-        if (needsSyntheticEvalArgumentsBinding
-                && functionContext.scopeManager.findLocalInScopes(JSArguments.NAME) == null) {
-            int argumentsLocalIndex = functionContext.scopeManager.currentScope().declareLocal(JSArguments.NAME);
-            functionContext.tdzLocals.add(JSArguments.NAME);
-            functionContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, argumentsLocalIndex);
-        }
+        functionContext.declareEvalVariables(arrowExpr, arrowExpr.getBody(), false);
 
         parameters.initialize(arrowExpr, false);
 
-        boolean enteredBodyScope = false;
         if (arrowExpr.getBody() instanceof BlockStatement block) {
-            if (needsSyntheticEvalArgumentsBinding) {
-                functionContext.scopeManager.currentScope().markParameterScope();
-                functionContext.scopeManager.enterScope();
-                enteredBodyScope = true;
-            }
-
             FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block);
         } else if (arrowExpr.getBody() instanceof Expression expr) {
             FunctionBodyCompiler.compile(functionContext, arrowExpr, expr);
         }
 
         Bytecode functionBytecode = functionContext.finishFunctionScope();
-        if (enteredBodyScope) {
-            functionContext.scopeManager.exitScope();
-        }
         JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.requireRealm("A function", arrowExpr),
                 functionBytecode, "", arrowExpr.getFunctionParams().computeDefinedArgCount(), JSValue.NO_ARGS, null,
                 false, arrowExpr.isAsync(), false, true, functionContext.strictMode,

@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.core.eval;
 
-import com.caoccao.qjs4j.core.JSBoolean;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
@@ -36,6 +36,8 @@ import java.util.*;
  * names on them itself.
  */
 final class EvalCallerBindings {
+    /** The length up to which a source is searched for the names to bind. */
+    private static final int MAX_SEARCHED_LENGTH = 1000;
     private final String activeOwnParameterScopeFunctionName;
     private final JSBytecodeFunction callerBytecodeFunction;
     private final StackFrame callerFrame;
@@ -43,17 +45,22 @@ final class EvalCallerBindings {
     /** The caller's locals in scope at the eval call: a block's bindings outlive it in their slots. */
     private final DirectEvalScope directEvalScope;
     private final int functionNameLocalIndex;
-    /** The local that says a var of eval code took over the named function expression's own name, or -1. */
-    private final int functionNameVarLocalIndex;
     private final Set<String> inheritedParameterScopeFunctionNames;
     private final String[] localVarNames;
     private final Map<String, Integer> localVarNameToIndex = new HashMap<>();
+    /** Whether every name that the eval code can look up occurs in {@link #source}. */
+    private final boolean namesOccurInSource;
     final EvalGlobalOverlay overlay;
+    private final String source;
     /** Every binding of the caller in scope at the call, by name, whether or not it is bound for the eval. */
     private final Map<String, Integer> visibleNameToIndex = new HashMap<>();
 
-    EvalCallerBindings(JSObject global, StackFrame frame, JSBytecodeFunction function) {
-        this(frame, function, new EvalGlobalOverlay(global));
+    /**
+     * @param source
+     *            the source of the eval code, whose names get bound
+     */
+    EvalCallerBindings(JSObject global, StackFrame frame, JSBytecodeFunction function, String source) {
+        this(frame, function, new EvalGlobalOverlay(global), source);
     }
 
     /**
@@ -61,17 +68,22 @@ final class EvalCallerBindings {
      *            the overlay the eval binds names on, which bindings of a frame the eval's caller is in share
      */
     EvalCallerBindings(StackFrame frame, JSBytecodeFunction function, EvalGlobalOverlay overlay) {
+        this(frame, function, overlay, "");
+    }
+
+    private EvalCallerBindings(StackFrame frame, JSBytecodeFunction function, EvalGlobalOverlay overlay,
+            String source) {
         this.overlay = overlay;
+        this.source = source;
+        // Code that calls eval can name anything, and an escape can hide a name. Searching a long source for each name
+        // takes longer than binding it.
+        namesOccurInSource = source.length() <= MAX_SEARCHED_LENGTH && !source.contains(JSKeyword.EVAL)
+                && source.indexOf('\\') < 0;
         this.callerFrame = frame;
         this.callerBytecodeFunction = function;
         localVarNames = function.getBytecode().getLocalVarNames();
         directEvalScope = function.getBytecode().getMetadata().getDirectEvalScope(frame.getProgramCounter());
         functionNameLocalIndex = function.getSelfLocalIndex();
-        // A sloppy named function expression that may call eval declares it.
-        functionNameVarLocalIndex = functionNameLocalIndex >= 0
-                ? Arrays.asList(localVarNames).indexOf(
-                        JSBytecodeFunction.FUNCTION_NAME_VAR_LOCAL_PREFIX + localVarNames[functionNameLocalIndex])
-                : -1;
         inheritedParameterScopeFunctionNames = function.getInheritedParameterScopeFunctionNames();
         activeOwnParameterScopeFunctionName = function.getActiveParameterScopeFunctionName(frame);
         for (int localIndex : directEvalScope.getLocalIndexes()) {
@@ -102,16 +114,14 @@ final class EvalCallerBindings {
                 if (capturedVarName == null || capturedVarName.startsWith("#")) {
                     continue;
                 }
-                if (localVarNameToIndex.containsKey(capturedVarName)) {
+                if (localVarNameToIndex.containsKey(capturedVarName) || !canName(capturedVarName)) {
                     continue;
                 }
                 // A named function expression's own name is immutable; a function declaration's own name is a binding
                 // of the code around it like any other.
                 if (inheritedParameterScopeFunctionNames.contains(capturedVarName)
                         || surroundings.functionNameCaptures().contains(capturedVarName)) {
-                    JSValue capturedValue = callerFrame.getVarRef(captureSlot);
-                    overlay.bind(capturedVarName, capturedValue);
-                    overlay.makeImmutable(capturedVarName, capturedValue);
+                    overlay.bindImmutable(capturedVarName, callerFrame.getVarRef(captureSlot));
                 } else {
                     bind(capturedVarName, callerVarRefs[captureSlot],
                             surroundings.constantCaptures().contains(capturedVarName));
@@ -130,7 +140,8 @@ final class EvalCallerBindings {
             while (evalScopeFrame != null && visitedLexicalFrames.put(evalScopeFrame, Boolean.TRUE) == null) {
                 if (evalScopeFrame != callerFrame) {
                     bindFrameLocals(evalScopeFrame, evalScope);
-                    overlay.bindDynamicVariables(evalScopeFrame, evalScope.isInParameterList(), overlay.boundNames());
+                    overlay.bindDynamicVariables(evalScopeFrame, evalScope.isInParameterList(),
+                            name -> !overlay.isBound(name) && canName(name));
                 }
                 if (evalScopeFrame.getFunction() instanceof JSBytecodeFunction code && code.isDirectEvalCode()) {
                     JSEvalEnvironment environment = code.getEvalEnvironment();
@@ -140,7 +151,7 @@ final class EvalCallerBindings {
                     }
                     // Those that the eval exposed, which can be another iteration's than the locals of its caller are.
                     environment.forEachCallerBinding((name, home, constant) -> {
-                        if (!isBound(name)) {
+                        if (!isBound(name) && canName(name)) {
                             bind(name, home, constant);
                         }
                     });
@@ -156,7 +167,8 @@ final class EvalCallerBindings {
         // frame and the name maps to the body one, so while the frame is still
         // initializing parameters the name has to be pointed back at the function.
         overlay.bindParameterFunction(callerFrame, callerBytecodeFunction);
-        overlay.bindDynamicVariables(callerFrame, isInParameterList(), localVarNameToIndex.keySet());
+        overlay.bindDynamicVariables(callerFrame, isInParameterList(),
+                name -> !localVarNameToIndex.containsKey(name) && canName(name));
     }
 
     /**
@@ -176,43 +188,43 @@ final class EvalCallerBindings {
         for (int slot : scope.getLocalIndexes()) {
             String name = names[slot];
             JSValue value = frame.getLocals()[slot];
-            if (name == null || name.startsWith("#") || isBound(name) || VirtualMachine.isUninitializedMarker(value)) {
+            if (name == null || name.startsWith("#") || isBound(name) || VirtualMachine.isUninitializedMarker(value)
+                    || !canName(name)) {
                 continue;
             }
-            if (slot == function.getSelfLocalIndex() && !frame.hasDynamicVarBindingAlias(name)) {
-                // A named function expression's own name, which no var of eval code has taken over, is immutable.
-                overlay.bind(name, value);
-                overlay.makeImmutable(name, value);
+            if (slot == function.getSelfLocalIndex()) {
+                overlay.bindImmutable(name, value);
             } else {
-                bind(name,
-                        scope.isInParameterList()
-                                ? frame.getOrCreateParameterVarRef(slot)
-                                : frame.getOrCreateLocalVarRef(slot),
-                        scope.isConstant(slot));
+                bind(name, frame.getOrCreateLocalVarRef(slot), scope.isConstant(slot));
             }
         }
     }
 
-    void bindLocals(JSContext callerContext, String code, boolean shouldOverlayTopLevelLexicals) {
+    void bindLocals(JSContext callerContext, boolean shouldOverlayTopLevelLexicals) {
         visitLocals((i, name, value) -> {
             if (shouldOverlayTopLevelLexicals && !callerContext.hasGlobalLexDeclaration(name)) {
                 boolean localBindingIsUndefined = JSTypeChecking.isUndefinedOrMissing(value);
-                boolean evalSourceMentionsBinding = containsIdentifierReference(code, name);
+                boolean evalSourceMentionsBinding = containsIdentifierReference(source, name);
                 if (localBindingIsUndefined || !evalSourceMentionsBinding) {
                     return;
                 }
-            }
-            localVarNameToIndex.putIfAbsent(name, i);
-            if (i == functionNameLocalIndex && !callerFrame.hasDynamicVarBindingAlias(name)) {
-                // A named function expression's own name is immutable, unless an earlier eval took it over: the
-                // overlay property is non-writable, so PUT_VAR throws a TypeError in strict mode and silently fails in
-                // sloppy mode.
-                overlay.bind(name, value);
-                overlay.makeImmutable(name, value);
+            } else if (!canName(name)) {
                 return;
             }
-            bind(name, localVarRef(i), directEvalScope.isConstant(i));
+            localVarNameToIndex.putIfAbsent(name, i);
+            if (i == functionNameLocalIndex) {
+                // A named function expression's own name is immutable: the overlay property is non-writable, so PUT_VAR
+                // throws a TypeError in strict mode and silently fails in sloppy mode.
+                overlay.bindImmutable(name, value);
+            } else {
+                bind(name, callerFrame.getOrCreateLocalVarRef(i), directEvalScope.isConstant(i));
+            }
         });
+    }
+
+    /** Whether the eval code, or a function it creates, can look a name up, so that it has to be bound. */
+    private boolean canName(String name) {
+        return !namesOccurInSource || containsIdentifierReference(source, name);
     }
 
     /**
@@ -249,31 +261,26 @@ final class EvalCallerBindings {
     }
 
     /**
-     * Make a local of the caller the binding of a var of the eval code.
+     * Create the binding of a var of sloppy eval code in this frame's variable environment.
      *
+     * @param slot
+     *            the caller's local of the name that the variable environment sees, or -1 when it sees none
      * @param visible
-     *            whether the eval code sees the local under the name, which it does not past a catch parameter
+     *            whether the eval code sees the var under the name, which it does not past a catch parameter
      */
-    private void declareLocalVar(String name, int slot, boolean visible) {
-        if ((slot == functionNameLocalIndex || directEvalScope.isOuter(slot))
-                && !callerFrame.hasDynamicVarBindingAlias(name)) {
-            // A binding beyond the variable environment, a named function expression's own name or a parameter seen
-            // from the body of a function whose parameter list is not simple: the var is a new binding of the variable
-            // environment, which starts undefined. The body reads it from now on, and so do the functions it created,
-            // which share the local; those the parameter list created keep the binding they captured, unless the eval
-            // is in the parameter list too, whose variable environment encloses them. An eval that declared it before
-            // made it the var.
-            boolean inParameterList = directEvalScope.isInParameterList();
-            shadowLocal(slot, JSUndefined.INSTANCE, inParameterList);
-            if (visible) {
-                overlay.bind(name, localVarRef(slot));
-            }
-            if (slot == functionNameLocalIndex) {
-                // Writes to the name store from now on. The function is sloppy and calls eval, so it has the local.
-                shadowLocal(functionNameVarLocalIndex, JSBoolean.TRUE, inParameterList);
-            }
+    private void declareVar(String name, int slot, boolean visible) {
+        if (slot >= 0 && !directEvalScope.isOuter(slot)) {
+            // The local is in the variable environment, so it is the var.
+            callerFrame.setDynamicVarBindingAlias(name, slot);
+            return;
         }
-        callerFrame.setDynamicVarBindingAlias(name, slot);
+        // The var is a new binding of the variable environment, which the caller reads from now on. An enclosing
+        // binding of the name, bound for the eval, keeps its value, as do a parameter seen from the body of a function
+        // whose parameter list is not simple and a named function expression's own name.
+        JSValue value = callerFrame.declareDynamicVar(name, directEvalScope.isInParameterList());
+        if (visible) {
+            overlay.bind(name, value);
+        }
     }
 
     /**
@@ -290,43 +297,20 @@ final class EvalCallerBindings {
      */
     void declareVariables(Set<String> declarations, boolean strict, Set<String> hiddenNames) {
         for (String name : declarations) {
-            boolean visible = !hiddenNames.contains(name);
-            Integer slot = visibleNameToIndex.get(name);
-            if (slot != null) {
-                if (strict) {
-                    // The var is the eval code's own, a new binding the caller's local does not see.
-                    overlay.bind(name, JSUndefined.INSTANCE);
-                } else {
-                    if (directEvalScope.isCatchParameter(slot)) {
-                        // Annex B.3.4: the catch parameter keeps the name for the eval code, and the var is the next
-                        // binding of the name outwards, in or beyond the variable environment, or a new one there.
-                        int varSlot = directEvalScope.getCatchParameterVarLocalIndex(slot);
-                        if (varSlot >= 0) {
-                            declareLocalVar(name, varSlot, false);
-                        } else if (!callerFrame.hasDynamicVarBinding(name)) {
-                            callerFrame.setDynamicVarBinding(name, JSUndefined.INSTANCE);
-                        }
-                    } else {
-                        declareLocalVar(name, slot, visible);
-                    }
-                }
+            if (strict) {
+                // The var is the eval code's own, a new binding the caller's local does not see.
+                overlay.bind(name, JSUndefined.INSTANCE);
                 continue;
             }
-            if (!strict && !directEvalScope.isInParameterList()) {
-                callerFrame.separateParameterVar(name);
-            }
-            JSValue existing = callerFrame.getDynamicVarBinding(name);
-            JSValue initial = existing == null ? JSUndefined.INSTANCE : existing;
-            if (visible) {
-                overlay.bind(name, initial);
-            }
-            if (!strict) {
-                // The declaration is a new binding of the caller's variable environment, which the caller reads from
-                // now on; an enclosing binding of the same name, bound for the eval, keeps its value.
-                callerFrame.setDynamicVarBinding(name, initial);
-                if (directEvalScope.isInParameterList()) {
-                    callerFrame.markParameterVar(name);
-                }
+            Integer slot = visibleNameToIndex.get(name);
+            if (slot == null) {
+                declareVar(name, -1, !hiddenNames.contains(name));
+            } else if (directEvalScope.isCatchParameter(slot)) {
+                // Annex B.3.4: the catch parameter keeps the name for the eval code, and the var is the next binding
+                // of the name outwards, in or beyond the variable environment, or a new one there.
+                declareVar(name, directEvalScope.getCatchParameterVarLocalIndex(slot), false);
+            } else {
+                declareVar(name, slot, !hiddenNames.contains(name));
             }
         }
     }
@@ -337,7 +321,7 @@ final class EvalCallerBindings {
 
     /** Whether the caller has a local of the name, or a nearer binding of it is bound already. */
     private boolean isBound(String name) {
-        return localVarNameToIndex.containsKey(name) || overlay.boundNames().contains(name);
+        return localVarNameToIndex.containsKey(name) || overlay.isBound(name);
     }
 
     /**
@@ -350,33 +334,12 @@ final class EvalCallerBindings {
     }
 
     /**
-     * The caller's binding in a local, which the functions that capture it share. A call in a parameter list that is
-     * not simple shares the parameter list's.
-     */
-    private VarRef localVarRef(int slot) {
-        return directEvalScope.isInParameterList()
-                ? callerFrame.getOrCreateParameterVarRef(slot)
-                : callerFrame.getOrCreateLocalVarRef(slot);
-    }
-
-    /**
      * Install the overlay, and give the eval's environment the caller's bindings the overlay shares, which the
      * functions the eval code creates keep reading and writing after it returns.
      */
     void push(JSEvalEnvironment environment) {
         constantOverlayBindingNames.remove(activeOwnParameterScopeFunctionName);
         overlay.push(environment, constantOverlayBindingNames);
-    }
-
-    /**
-     * Give a local of the caller a new value that the parameter list's functions do not see, unless the eval is in the
-     * parameter list.
-     */
-    private void shadowLocal(int slot, JSValue value, boolean inParameterList) {
-        if (!inParameterList) {
-            callerFrame.detachParameterVarRef(slot);
-        }
-        callerFrame.getLocals()[slot] = value;
     }
 
     private void visitLocals(LocalVisitor visitor) {

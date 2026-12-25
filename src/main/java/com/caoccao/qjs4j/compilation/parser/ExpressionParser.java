@@ -56,11 +56,6 @@ final class ExpressionParser extends GrammarProduction {
 
     Expression parseAssignmentExpression() {
         SourceLocation location = tokens.getLocation();
-        // Save whether the current token is a direct identifier for fn-name inference (spec 13.15.2 step 1.c)
-        TokenType startTokenType = tokens.current().type();
-        boolean lhsStartsWithIdentifier = startTokenType == TokenType.IDENTIFIER || startTokenType == TokenType.ASYNC
-                || startTokenType == TokenType.AWAIT || startTokenType == TokenType.YIELD
-                || startTokenType == TokenType.FROM || startTokenType == TokenType.OF;
 
         // ES2024 12.7.1: Escaped contextual keywords (e.g. \u0061sync) are IDENTIFIER tokens, so an escaped `async`
         // before `function` on the same line is an identifier followed by a token that cannot follow it, as V8
@@ -207,7 +202,8 @@ final class ExpressionParser extends GrammarProduction {
                 AssignmentPatterns.validateAssignmentPatternTarget(parserContext, left);
             }
 
-            boolean isIdentifierRef = lhsStartsWithIdentifier && left instanceof Identifier;
+            // Only a variable that is not in parentheses names an anonymous function (ES2024 13.15.2).
+            boolean isIdentifierRef = left instanceof Identifier && !parserContext.isParenthesizedExpression(left);
             return new AssignmentExpression(left, operator, right, isIdentifierRef, location);
         }
 
@@ -360,9 +356,14 @@ final class ExpressionParser extends GrammarProduction {
     }
 
     private ASTNode readArrowBody() {
-        return tokens.match(TokenType.LBRACE)
-                ? parserContext.statements.parseBlockStatementAsBody()
-                : parseAssignmentExpression();
+        if (!tokens.match(TokenType.LBRACE)) {
+            return parseAssignmentExpression();
+        }
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
+        BlockStatement body = parserContext.statements.parseBlockStatementAsBody();
+        parserContext.inOperatorAllowed = savedIn;
+        return body;
     }
 
     void validateForInOfAssignmentTarget(Expression expression) {

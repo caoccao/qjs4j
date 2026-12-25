@@ -112,7 +112,7 @@ enum FunctionBodyCompiler {
         CompilerScope varScope = context.scopeManager.currentScope();
         varScope.markVarScope();
         if (context.mayContainDirectEval && body.containsDirectEvalCall()) {
-            context.declareEvalVariables(false);
+            context.declareEvalVariables(false, true);
         }
         Set<String> functionNames = new HashSet<>();
         for (Statement statement : statements) {

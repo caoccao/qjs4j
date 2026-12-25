@@ -349,6 +349,11 @@ public final class EvalRunner {
             this.inheritedStrictModeForDirectEval = inheritedStrictModeForDirectEval;
         }
 
+        /** Whether this is direct eval code whose vars are global variables, as its caller's are. */
+        private boolean declaresGlobalVars() {
+            return directEvalCallerFrame != null && directEvalCallerFrame.getVariableEnvironmentFrame().isProgram();
+        }
+
         /**
          * Define the global function bindings the body created, now that it has run.
          * <p>
@@ -356,8 +361,7 @@ public final class EvalRunner {
          * on whether this was a script (non-configurable) or a global direct eval (configurable).
          */
         private void defineGlobalFunctionBindingsAfterExecution() {
-            if (!isModule && isDirectEval && directEvalCallerFrame != null && directEvalCallerFrame.getCaller() == null
-                    && globalEvalFunctionNames != null) {
+            if (declaresGlobalVars() && globalEvalFunctionNames != null) {
                 GlobalFunctionBindings.finish(context.getGlobalObject(), globalEvalFunctionNames, true);
             }
             if (!isModule && !isDirectEval && globalScriptFunctionNames != null) {
@@ -469,7 +473,7 @@ public final class EvalRunner {
                 globalEvalFunctionNames.removeAll(variableObjectFunctionNames);
             }
             JSObject global = context.getGlobalObject();
-            boolean topLevel = directEvalCallerFrame != null && directEvalCallerFrame.getCaller() == null;
+            boolean topLevel = declaresGlobalVars();
             for (String functionName : globalEvalFunctionNames) {
                 JSPropertyDescriptor existing = GlobalFunctionBindings.checkFunction(global, functionName);
                 if (topLevel) {
@@ -664,8 +668,7 @@ public final class EvalRunner {
             if (!isModule && !isDirectEval && globalScriptFunctionNames != null) {
                 globalFunctionBindingInitializations = new HashSet<>(globalScriptFunctionNames);
             }
-            if (!isModule && isDirectEval && directEvalCallerFrame != null && directEvalCallerFrame.getCaller() == null
-                    && globalEvalFunctionNames != null) {
+            if (declaresGlobalVars() && globalEvalFunctionNames != null) {
                 if (globalFunctionBindingInitializations == null) {
                     globalFunctionBindingInitializations = new HashSet<>();
                 }

@@ -33,37 +33,28 @@ public final class BinaryExpression extends Expression {
         this.right = right;
     }
 
-    @Override
-    boolean computeDirectEvalVarArguments() {
-        return containsAlongLeftSpine(SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS);
-    }
-
     /**
-     * Evaluates a cached, short-circuiting "contains" test over a left-associative chain without recursing down its
-     * left spine. Chains such as {@code a + b + c + ...} nest on the left, so a recursive walk needs one Java frame per
-     * operand and overflows the stack for generated code with thousands of operands.
+     * Evaluates the query over a left-associative chain without recursing down its left spine. Chains such as
+     * {@code a + b + c + ...} nest on the left, so a recursive walk needs one Java frame per operand and overflows the
+     * stack for generated code with thousands of operands.
      */
-    private boolean containsAlongLeftSpine(SyntaxQuery query) {
+    @Override
+    boolean containsSuspension(SyntaxQuery kind) {
         ArrayList<BinaryExpression> spine = new ArrayList<>();
         Expression current = this;
         while (current instanceof BinaryExpression binaryExpression) {
             spine.add(binaryExpression);
             current = binaryExpression.left;
         }
-        boolean result = query.in(current);
+        boolean result = kind.in(current);
         for (int i = spine.size() - 1; i >= 0; i--) {
             BinaryExpression binaryExpression = spine.get(i);
-            if (!result && query.in(binaryExpression.right)) {
+            if (!result && kind.in(binaryExpression.right)) {
                 result = true;
             }
-            query.cache(binaryExpression, result);
+            kind.cache(binaryExpression, result);
         }
         return result;
-    }
-
-    @Override
-    boolean containsSuspension(SyntaxQuery kind) {
-        return containsAlongLeftSpine(kind);
     }
 
     public Expression getLeft() {
