@@ -67,6 +67,8 @@ public final class FunctionTemplate {
     public boolean numericCallbackProfiled;
     /** See {@link JSBytecodeFunction#getParameterScopeFunctionName()}. */
     public String parameterScopeFunctionName;
+    /** See {@link JSBytecodeFunction#getScriptLexicalNames()}. Never null. */
+    public Set<String> scriptLexicalNames = Set.of();
     public final int selfCaptureIndex;
     /** The local that holds the function itself under its own name, or -1. */
     public int selfLocalIndex = -1;
@@ -113,6 +115,7 @@ public final class FunctionTemplate {
         displaysAsArgumentsObjectInToString = original.displaysAsArgumentsObjectInToString;
         hasArgumentsParameterBinding = original.hasArgumentsParameterBinding;
         hasParameterExpressions = original.hasParameterExpressions;
+        scriptLexicalNames = original.scriptLexicalNames;
         inheritedParameterScopeFunctionNames = original.inheritedParameterScopeFunctionNames;
         instanceInitializer = original.instanceInitializer;
         parameterScopeFunctionName = original.parameterScopeFunctionName;

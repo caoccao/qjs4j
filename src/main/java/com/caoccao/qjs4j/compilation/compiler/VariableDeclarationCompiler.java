@@ -50,16 +50,13 @@ final class VariableDeclarationCompiler {
         boolean global = compilerContext.inGlobalScope
                 || compilerContext.isGlobalProgram && varDecl.getKind() == VariableKind.VAR;
         for (VariableDeclarator declarator : varDecl.getDeclarations()) {
-            if (global && !compilerContext.evalMode) {
-                declarator.collectBoundNames(compilerContext.nonDeletableGlobalBindings);
-            }
             if (isUsingDeclaration) {
                 if (declarator.getInit() == null) {
                     throw new JSCompilerException(varDecl.getKind() + " declaration requires an initializer",
                             declarator);
                 }
 
-                compileInitializer(compilerContext, declarator);
+                ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInit());
                 int usingStackLocalIndex = UsingScopeCompiler.ensureUsingStackLocal(compilerContext,
                         isAwaitUsingDeclaration);
                 UsingScopeCompiler.emitRegisterResource(compilerContext, usingStackLocalIndex, isAwaitUsingDeclaration);
@@ -90,7 +87,7 @@ final class VariableDeclarationCompiler {
                 if (reference != null) {
                     // Resolve binding before evaluating initializer (ES VariableDeclaration semantics).
                     reference.emit();
-                    compileInitializer(compilerContext, declarator);
+                    ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInit());
                     reference.emitWrite(false);
                     continue;
                 }
@@ -98,7 +95,7 @@ final class VariableDeclarationCompiler {
 
             // Compile initializer or push undefined
             if (declarator.getInit() != null) {
-                compileInitializer(compilerContext, declarator);
+                ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInit());
             } else {
                 compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
             }
@@ -116,18 +113,5 @@ final class VariableDeclarationCompiler {
                 compilerContext.compilePattern(declarator.getId());
             }
         }
-    }
-
-    private static void compileInitializer(CompilerContext compilerContext, VariableDeclarator declarator) {
-        // NamedEvaluation supplies the binding name while compiling an anonymous class.
-        if (declarator.getId() instanceof Identifier targetId
-                && declarator.getInit() instanceof ClassExpression classExpr && classExpr.getId() == null) {
-            compilerContext.inferredClassName = targetId.getName();
-        }
-        compilerContext.compileExpression(declarator.getInit());
-        if (declarator.getId() instanceof Identifier targetId && declarator.getInit().isAnonymousFunction()) {
-            compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, targetId.getName());
-        }
-        compilerContext.inferredClassName = null;
     }
 }

@@ -37,8 +37,9 @@ final class IdentifierCompiler {
      * Read an identifier.
      *
      * @param lookup
-     *            {@link WithBindingCompiler#READ}, or {@link WithBindingCompiler#TYPEOF} for the operand of
-     *            {@code typeof}
+     *            {@link WithBindingCompiler#READ}, {@link WithBindingCompiler#TYPEOF} for the operand of
+     *            {@code typeof}, or {@link WithBindingCompiler#CALL} for a callee that a scope object may have, which
+     *            leaves the receiver too
      */
     static void compile(CompilerContext compilerContext, Identifier identifier, WithBindingCompiler lookup) {
         BytecodeEmitter emitter = compilerContext.emitter;

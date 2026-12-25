@@ -26,7 +26,10 @@ import java.util.Set;
  */
 final class CompilerScope {
     private final Set<String> constLocals = new HashSet<>();
-    private final Set<String> functionNameLocals = new HashSet<>();
+    /** The name of the function whose scope this is, when it is a named function expression, or null. */
+    private String functionName;
+    /** The number of scope objects around the binding of {@link #functionName}. */
+    private int functionNameWithLevel;
     /** Whether this is a function's outermost scope, which holds its parameters. */
     private boolean functionScope;
     /**
@@ -112,6 +115,11 @@ final class CompilerScope {
         }
     }
 
+    /** The number of scope objects around the binding of one of the locals. */
+    int getBindingWithLevel(String name) {
+        return isFunctionNameLocal(name) ? functionNameWithLevel : withLevel;
+    }
+
     Integer getLocal(String name) {
         return locals.get(name);
     }
@@ -152,8 +160,9 @@ final class CompilerScope {
         return constLocals.contains(name);
     }
 
+    /** Whether a local is a sloppy named function expression's own name, which is bound outside the function. */
     boolean isFunctionNameLocal(String name) {
-        return functionNameLocals.contains(name);
+        return name.equals(functionName);
     }
 
     boolean isFunctionScope() {
@@ -186,10 +195,9 @@ final class CompilerScope {
         }
     }
 
-    void markFunctionNameLocal(String name) {
-        if (locals.containsKey(name)) {
-            functionNameLocals.add(name);
-        }
+    void markFunctionNameLocal(String name, int withLevel) {
+        functionName = name;
+        functionNameWithLevel = withLevel;
     }
 
     void markFunctionScope() {
@@ -248,7 +256,7 @@ final class CompilerScope {
      * This models one environment shadowing another inside a single compiled scope: code emitted before the call keeps
      * referring to the old slot by index, while everything compiled afterwards resolves the name to the new slot. The
      * old slot is renamed to {@code hiddenName}, which by convention starts with {@code #} so no source identifier and
-     * no name-driven lookup (direct {@code eval} overlays, capture resolution) can reach it again.
+     * no name-driven lookup (direct {@code eval}, capture resolution) can reach it again.
      *
      * @param name
      *            the binding to rebind
@@ -263,7 +271,9 @@ final class CompilerScope {
         }
         // The shadowing declaration is an ordinary mutable binding, whatever the hidden one was.
         constLocals.remove(name);
-        functionNameLocals.remove(name);
+        if (name.equals(functionName)) {
+            functionName = null;
+        }
         int index = nextLocalIndex++;
         locals.put(name, index);
         localNamesByIndex.put(index, name);

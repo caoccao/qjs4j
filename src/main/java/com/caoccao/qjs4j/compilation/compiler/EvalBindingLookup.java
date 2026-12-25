@@ -41,7 +41,7 @@ final class EvalBindingLookup implements CaptureResolver.BindingLookup {
     public CaptureResolver.CaptureSource findBinding(String name) {
         // The slot depends on the caller.
         return surroundings.hasLocal(name)
-                ? new CaptureResolver.CaptureSource(CaptureResolver.CaptureSourceType.LOCAL, -1, false, false, false)
+                ? new CaptureResolver.CaptureSource(CaptureResolver.CaptureSourceType.LOCAL, -1, false, false)
                 : null;
     }
 

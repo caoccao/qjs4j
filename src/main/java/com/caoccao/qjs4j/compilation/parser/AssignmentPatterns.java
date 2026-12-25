@@ -218,7 +218,13 @@ final class AssignmentPatterns {
             ObjectExpression objectExpression) {
         for (ObjectExpressionProperty property : objectExpression.getProperties()) {
             if ("spread".equals(property.getKind())) {
-                validateRestTarget(parserContext, property.getValue());
+                Expression target = property.getValue();
+                if (!(target instanceof Identifier) && !(target instanceof MemberExpression)
+                        && !parserContext.isSpreadBeforeComma(target)) {
+                    throw new JSSyntaxErrorException(
+                            "`...` must be followed by an assignable reference in assignment contexts");
+                }
+                validateRestTarget(parserContext, target);
                 continue;
             }
             if (!"init".equals(property.getKind())) {

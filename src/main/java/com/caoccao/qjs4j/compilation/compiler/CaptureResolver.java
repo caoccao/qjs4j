@@ -177,7 +177,7 @@ final class CaptureResolver {
         return binding == null
                 ? null
                 : new CaptureSource(CaptureSourceType.VAR_REF, binding.slot(), binding.source().immutable(),
-                        binding.source().functionName(), binding.source().varMarker());
+                        binding.source().functionName());
     }
 
     /** The bindings of one function. */
@@ -207,12 +207,8 @@ final class CaptureResolver {
      * @param functionName
      *            a sloppy named function expression's own name, which a write leaves alone, or throws for in strict
      *            code
-     * @param varMarker
-     *            whether the function whose own name it is has the local of
-     *            {@link JSBytecodeFunction#FUNCTION_NAME_VAR_LOCAL_PREFIX}, so an eval var can take the name over
      */
-    record CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName,
-            boolean varMarker) {
+    record CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName) {
         boolean isLocal() {
             return type == CaptureSourceType.LOCAL;
         }

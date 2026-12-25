@@ -42,6 +42,10 @@ public final class BytecodeOperands {
      */
     public static final int COPY_DATA_PROPERTIES_TARGET_MASK = 3;
     /**
+     * {@code DEFINE_CLASS} and {@code DEFINE_CLASS_COMPUTED} flag: the class has an {@code extends} clause.
+     */
+    public static final int DEFINE_CLASS_HAS_HERITAGE = 1;
+    /**
      * {@code DEFINE_METHOD_COMPUTED} flag: a function keeps the name and the home object it has.
      */
     public static final int DEFINE_KEEPS_FUNCTION = 16;
@@ -53,6 +57,11 @@ public final class BytecodeOperands {
      * {@code EVAL} and {@code APPLY_EVAL} flag: the call is in a class field initializer or a static block.
      */
     public static final int EVAL_FLAG_CLASS_FIELD_INITIALIZER = 2;
+    /**
+     * {@code EVAL} and {@code APPLY_EVAL} flag: the receiver is between the function and the arguments, as a with
+     * statement's object can be the one that has {@code eval}.
+     */
+    public static final int EVAL_FLAG_RECEIVER = 4;
     /**
      * {@code EVAL} flag: the call is in tail position.
      */

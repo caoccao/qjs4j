@@ -54,28 +54,24 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return new MemberExpression(object, property, computed, optional, partOfOptionalChain, location);
     }
 
+    /** {@code (a, ...b)}, in which a comma can follow the last argument, but not stand for one. */
     private List<Expression> parseCallArguments() {
         tokens.advance();
         List<Expression> args = new ArrayList<>();
-
-        if (!tokens.match(TokenType.RPAREN)) {
-            do {
-                if (tokens.consumeIf(TokenType.COMMA)) {
-                    if (tokens.match(TokenType.RPAREN)) {
-                        break;
-                    }
-                }
-                if (tokens.match(TokenType.ELLIPSIS)) {
-                    SourceLocation spreadLocation = tokens.consumeLocation();
-                    Expression argument = parserContext.expressions.parseAssignmentExpression();
-                    args.add(new SpreadElement(argument, spreadLocation));
-                } else {
-                    args.add(parserContext.expressions.parseAssignmentExpression());
-                }
-            } while (tokens.match(TokenType.COMMA));
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
+        while (!tokens.match(TokenType.RPAREN)) {
+            SourceLocation spreadLocation = tokens.match(TokenType.ELLIPSIS) ? tokens.consumeLocation() : null;
+            Expression argument = parserContext.expressions.parseAssignmentExpression();
+            args.add(spreadLocation != null ? new SpreadElement(argument, spreadLocation) : argument);
+            if (!tokens.consumeIf(TokenType.COMMA)) {
+                break;
+            }
         }
-
-        tokens.expect(TokenType.RPAREN);
+        parserContext.inOperatorAllowed = savedIn;
+        if (!tokens.consumeIf(TokenType.RPAREN)) {
+            throw new JSSyntaxErrorException("missing ) after argument list");
+        }
         return args;
     }
 
@@ -99,12 +95,9 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 }
                 case OPTIONAL_CHAINING -> expr = parseOptionalLink(expr);
                 case DOT, LBRACKET -> {
-                    if (!afterAsyncFunction) {
-                        validateNoCoverInitializedName(expr);
-                    }
                     expr = tokens.match(TokenType.DOT)
                             ? parseNamedMember(expr, tokens.consumeLocation())
-                            : parseComputedMember(expr, afterAsyncFunction);
+                            : parseComputedMember(expr, afterAsyncFunction, false, tokens.getLocation());
                 }
                 default -> {
                     return expr;
@@ -122,13 +115,18 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return createCallExpression(callee, parseCallArguments(), false, location);
     }
 
-    private Expression parseComputedMember(Expression object, boolean assignmentOnly) {
-        SourceLocation location = tokens.consumeLocation();
+    /** {@code object[property]}, located at its bracket or, when it is optional, at the {@code ?.} before it. */
+    private Expression parseComputedMember(Expression object, boolean assignmentOnly, boolean optional,
+            SourceLocation location) {
+        tokens.expect(TokenType.LBRACKET);
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
         Expression property = assignmentOnly
                 ? parserContext.expressions.parseAssignmentExpression()
                 : parserContext.expressions.parseExpression();
+        parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RBRACKET);
-        return createMemberExpression(object, property, true, false, location);
+        return createMemberExpression(object, property, true, optional, location);
     }
 
     private SpreadElement parseCoverRestElement() {
@@ -244,7 +242,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                     callee = parseNamedMember(callee, tokens.getLocation());
                 } else if (tokens.match(TokenType.LBRACKET)) {
                     // A computed member is located at its `[`, as in the call loop and as V8 reports it.
-                    callee = parseComputedMember(callee, false);
+                    callee = parseComputedMember(callee, false, false, tokens.getLocation());
                 } else if (tokens.match(TokenType.TEMPLATE)) {
                     // No optional chain can reach here: `new a?.b` is rejected, and a parenthesized
                     // chain such as `new (a?.b)`x`` is an ordinary tag.
@@ -264,13 +262,11 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         Expression expr = parsePrimaryExpression();
         while (true) {
             if (tokens.match(TokenType.DOT)) {
-                validateNoCoverInitializedName(expr);
                 tokens.advance();
                 expr = parseNamedMember(expr, tokens.getLocation());
             } else if (tokens.match(TokenType.LBRACKET)) {
-                validateNoCoverInitializedName(expr);
                 // A computed member is located at its `[`, as in the call loop and as V8 reports it.
-                expr = parseComputedMember(expr, false);
+                expr = parseComputedMember(expr, false, false, tokens.getLocation());
             } else {
                 break;
             }
@@ -316,10 +312,8 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         if (tokens.match(TokenType.LPAREN)) {
             return createCallExpression(base, parseCallArguments(), true, location);
         }
-        if (tokens.consumeIf(TokenType.LBRACKET)) {
-            Expression property = parserContext.expressions.parseExpression();
-            tokens.expect(TokenType.RBRACKET);
-            return createMemberExpression(base, property, true, true, location);
+        if (tokens.match(TokenType.LBRACKET)) {
+            return parseComputedMember(base, false, true, location);
         }
         return createMemberExpression(base, parseMemberPropertyName(), false, true, location);
     }
@@ -347,7 +341,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 elements.add(parseCoverRestElement());
                 break;
             }
-            elements.add(parserContext.expressions.parseAssignmentExpression());
+            elements.add(parserContext.expressions.parseCoverElement());
         } while (tokens.consumeIf(TokenType.COMMA));
         parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RPAREN);
@@ -358,6 +352,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         if (parametersOnly != null) {
             throw tokens.unexpectedToken(parametersOnly);
         }
+        parserContext.rejectShorthandInitializer();
         Expression expression = elements.size() == 1 ? elements.get(0) : new SequenceExpression(elements, location);
         parserContext.markParenthesizedExpression(expression);
         return expression;
@@ -412,7 +407,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             }
             tokens.advance();
             Expression right = parserContext.expressions.parseAssignmentExpression();
-            return new AssignmentExpression(expr, operator, right, loc);
+            return new AssignmentExpression(expr, operator, right, false, loc);
         }
 
         return expr;
@@ -668,20 +663,5 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             return new Literal(parseDecimalOrLegacyOctal(digits), location);
         }
         return new Literal((double) Long.parseLong(digits, radix), location);
-    }
-
-    /**
-     * Check if an ObjectExpression contains CoverInitializedName (shorthand property with default). Per spec 13.2.5.1:
-     * it is a SyntaxError if an ObjectLiteral that is not a destructuring pattern contains a CoverInitializedName.
-     */
-    private static void validateNoCoverInitializedName(Expression expr) {
-        if (expr instanceof ObjectExpression objectExpression) {
-            for (ObjectExpressionProperty property : objectExpression.getProperties()) {
-                if (property.isShorthand() && property.getValue() instanceof AssignmentExpression assignmentExpression
-                        && assignmentExpression.getOperator() == AssignmentOperator.ASSIGN) {
-                    throw new JSSyntaxErrorException("Invalid shorthand property initializer");
-                }
-            }
-        }
     }
 }

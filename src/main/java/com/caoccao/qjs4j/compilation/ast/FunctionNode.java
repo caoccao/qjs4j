@@ -22,10 +22,6 @@ import java.util.Set;
 
 /** Parameter access shared by ordinary and arrow functions. */
 public interface FunctionNode {
-    default List<Expression> getDefaults() {
-        return getFunctionParams().defaults();
-    }
-
     FunctionParams getFunctionParams();
 
     default Set<String> getParameterNames() {

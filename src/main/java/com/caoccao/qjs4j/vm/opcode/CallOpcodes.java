@@ -99,12 +99,17 @@ public final class CallOpcodes {
         }
     }
 
-    /** Direct eval has no receiver slot and may resolve to an ordinary function. */
-    private static void callEval(StackFrame frame, int count) {
+    /**
+     * Call what a call that is spelled {@code eval(...)} resolved to, which may be an ordinary function.
+     * <p>
+     * Stack: function args -> result, or function receiver args -> result when {@code hasReceiver}
+     */
+    private static void callEval(StackFrame frame, int count, boolean hasReceiver) {
         VirtualMachine vm = frame.virtualMachine;
         int first = frame.sp - count;
-        int slot = first - 1;
+        int slot = first - (hasReceiver ? 2 : 1);
         JSValue callee = (JSValue) frame.stack()[slot];
+        JSValue receiver = hasReceiver ? (JSValue) frame.stack()[slot + 1] : JSUndefined.INSTANCE;
         JSValue[] args = JSValue.NO_ARGS;
         if (count != 0) {
             args = callee instanceof JSBytecodeFunction ? vm.borrowArgsBuffer(count) : new JSValue[count];
@@ -112,8 +117,8 @@ public final class CallOpcodes {
         }
         vm.valueStack.stackTop = slot;
         JSValue result = callee instanceof JSNativeFunction function
-                ? invokeNative(vm, function, JSUndefined.INSTANCE, args, true)
-                : invoke(frame, callee, JSUndefined.INSTANCE, args, count);
+                ? invokeNative(vm, function, receiver, args, true)
+                : invoke(frame, callee, receiver, args, count);
         finishCall(frame, slot, result);
     }
 
@@ -450,23 +455,20 @@ public final class CallOpcodes {
     }
 
     static void handleApplyEval(Opcode op, StackFrame frame) {
-        JSStackValue[] stack = frame.stack();
-        int sp = frame.sp;
-        JSValue argsArrayValue = (JSValue) stack[--sp];
-        JSValue callee = (JSValue) stack[--sp];
+        boolean hasReceiver = (frame.operandU16() & BytecodeOperands.EVAL_FLAG_RECEIVER) != 0;
+        JSValue argsArrayValue = frame.pop();
 
         // Building the arguments can run getters, which can replace the backing array: push through the checked path.
         JSValue[] applyArgs = frame.virtualMachine.buildApplyArguments(argsArrayValue, true);
-        frame.sp = sp;
         if (applyArgs == null) {
             frame.virtualMachine.pendingException = frame.virtualMachine.context.getPendingException();
+            frame.sp -= hasReceiver ? 2 : 1;
             frame.push(JSUndefined.INSTANCE);
         } else {
-            frame.push(callee);
             for (JSValue applyArg : applyArgs) {
                 frame.push(applyArg);
             }
-            callEval(frame, applyArgs.length);
+            callEval(frame, applyArgs.length, hasReceiver);
         }
         frame.advance(op);
     }
@@ -785,20 +787,22 @@ public final class CallOpcodes {
     static void handleEval(Opcode op, StackFrame frame) {
         int pc = frame.pc;
         int argumentCount = frame.operandU16();
-        if ((frame.bytecode.readU16(pc + 3) & BytecodeOperands.EVAL_FLAG_TAIL_CALL) != 0) {
-            tailCall(op, frame, argumentCount, true);
+        int flags = frame.bytecode.readU16(pc + 3);
+        boolean hasReceiver = (flags & BytecodeOperands.EVAL_FLAG_RECEIVER) != 0;
+        if ((flags & BytecodeOperands.EVAL_FLAG_TAIL_CALL) != 0) {
+            tailCall(op, frame, argumentCount, true, hasReceiver);
             return;
         }
-        callEval(frame, argumentCount);
+        callEval(frame, argumentCount, hasReceiver);
         frame.pc = pc + op.getSize();
     }
 
     static void handleTailCall(Opcode op, StackFrame frame) {
-        tailCall(op, frame, frame.operandU16(), false);
+        tailCall(op, frame, frame.operandU16(), false, true);
     }
 
     static void handleTailCallMethod(Opcode op, StackFrame frame) {
-        tailCall(op, frame, frame.operandU16(), false);
+        tailCall(op, frame, frame.operandU16(), false, true);
     }
 
     private static JSValue invoke(StackFrame frame, JSValue callee, JSValue receiver, JSValue[] args, int argCount) {
@@ -899,11 +903,11 @@ public final class CallOpcodes {
                 + className + " is not a constructor";
     }
 
-    private static void tailCall(Opcode op, StackFrame frame, int count, boolean directEval) {
+    private static void tailCall(Opcode op, StackFrame frame, int count, boolean directEval, boolean hasReceiver) {
         VirtualMachine vm = frame.virtualMachine;
         JSStackValue[] stack = vm.valueStack.stack;
         int firstArgument = frame.sp - count;
-        int calleeSlot = firstArgument - (directEval ? 1 : 2);
+        int calleeSlot = firstArgument - (hasReceiver ? 2 : 1);
         // The result of a derived constructor also depends on its this, so its frame has to stay.
         if (stack[calleeSlot] instanceof JSBytecodeFunction function && !function.isClassConstructor()
                 && !function.isAsync() && !function.isGenerator()
@@ -913,11 +917,11 @@ public final class CallOpcodes {
             vm.valueStack.stackTop = calleeSlot;
             JSContext home = function.getHomeContext();
             JSValue receiver = function.getCallReceiver(home != null ? home : vm.context,
-                    directEval ? JSUndefined.INSTANCE : (JSValue) stack[calleeSlot + 1]);
+                    hasReceiver ? (JSValue) stack[calleeSlot + 1] : JSUndefined.INSTANCE);
             vm.tailCallPending = new VirtualMachine.TailCallRequest(function, receiver, args, count);
         } else {
             if (directEval) {
-                callEval(frame, count);
+                callEval(frame, count, hasReceiver);
             } else {
                 // A tail call is the last instruction of this frame. Keep its position for the caller.
                 int pc = frame.pc;

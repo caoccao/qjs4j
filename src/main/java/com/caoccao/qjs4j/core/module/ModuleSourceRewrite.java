@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.module;
 
+import com.caoccao.qjs4j.compilation.ast.ModuleExport;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.exceptions.JSException;
 
@@ -31,8 +33,7 @@ final class ModuleSourceRewrite {
     private static final Pattern EXPORT_ALIAS_PATTERN = Pattern.compile("^([A-Za-z_$][A-Za-z0-9_$]*)\\s+(.*)$");
     private final JSContext context;
     private final Set<Integer> declarationLines;
-    private final Map<Integer, ModuleSourceScan.DefaultExportExtent> defaultExportExtents;
-    private int defaultExportIndex;
+    private final Map<Integer, ModuleSourceScan.ExportedCode> exportedCode;
     private boolean hasExportSyntax;
     private final List<JSDynamicImportModule.HoistedFunctionExportBinding> hoistedFunctionExportBindings = new ArrayList<>();
     private final Set<String> importedBindingNames = new HashSet<>();
@@ -42,7 +43,6 @@ final class ModuleSourceRewrite {
     private final String[] lines;
     private final List<JSDynamicImportModule.LocalExportBinding> localExportBindings = new ArrayList<>();
     private final JSDynamicImportModule moduleRecord;
-    private final StringBuilder nameFixups = new StringBuilder();
     private final StringBuilder output;
     private final String prefix;
     private final List<JSDynamicImportModule.ReExportBinding> reExportBindings = new ArrayList<>();
@@ -61,7 +61,7 @@ final class ModuleSourceRewrite {
         scanSourceCode = ModuleSourceScan.maskModuleComments(sourceCode);
         prefix = analysis.generatedModuleNamePrefix();
         declarationLines = analysis.moduleDeclarationLineIndices();
-        defaultExportExtents = analysis.defaultExportExtents();
+        exportedCode = analysis.exportedCode();
         lines = moduleLines(sourceCode);
         scanLines = moduleLines(scanSourceCode);
         output = new StringBuilder(sourceCode.length() + 128);
@@ -69,33 +69,6 @@ final class ModuleSourceRewrite {
 
     private void addLocal(String name, String exportedName) {
         localExportBindings.add(new JSDynamicImportModule.LocalExportBinding(name, exportedName));
-    }
-
-    private void appendDefaultDeclaration(ExportDeclaration declaration, String name, boolean anonymous,
-            boolean isClass) {
-        if (!anonymous && !isClass) {
-            output.append(declaration.source()).append('\n');
-            return;
-        }
-        String part = declaration.declaration();
-        if (isClass) {
-            String binding = name;
-            if (anonymous) {
-                // Set the name before static field initializers run.
-                part = nameAnonymousDefaultClass(part, name);
-            } else {
-                binding = transformer.requireGeneratedIdentifier(name, "default export declaration name '" + name + "'",
-                        moduleRecord.resolvedSpecifier());
-            }
-            output.append("let ").append(binding).append(" = ").append(part).append(";\n");
-            if (anonymous) {
-                appendNameFixup(output, name);
-            }
-        } else {
-            output.append(transformer.renameAnonymousDefaultExportDeclaration(part, name)).append('\n');
-            appendNameFixup(nameFixups, name);
-        }
-        declaration.appendTrailingCode(output);
     }
 
     private void appendExportAssignments(StringBuilder preamble, String exportBindingName) {
@@ -115,16 +88,6 @@ final class ModuleSourceRewrite {
         }
     }
 
-    private void appendNameFixup(StringBuilder target, String rawLocalName) {
-        String localName = transformer.requireGeneratedIdentifier(rawLocalName,
-                "default export binding '" + rawLocalName + "'", moduleRecord.resolvedSpecifier());
-        target.append("if (typeof ").append(localName)
-                .append(" === \"function\" && (!Object.prototype.hasOwnProperty.call(").append(localName)
-                .append(", \"name\") || ").append(localName).append(".name === \"\" || ").append(localName)
-                .append(".name === \"").append(localName).append("\")) {\n").append("  Object.defineProperty(")
-                .append(localName).append(", \"name\", { value: \"default\", configurable: true });\n").append("}\n");
-    }
-
     private void finishSource() {
         boolean hasTLA = MODULE_TOP_LEVEL_AWAIT_PATTERN.matcher(output).find() || AWAIT.matcher(scanSourceCode).find();
         moduleRecord.setHasTLA(hasTLA);
@@ -137,7 +100,6 @@ final class ModuleSourceRewrite {
         if (hasExportSyntax) {
             String name = transformer.createModuleExportBindingName(prefix, moduleRecord.resolvedSpecifier());
             appendExportAssignments(imports, name);
-            imports.append(nameFixups);
             moduleRecord.setExportBindingName(name);
         }
         moduleRecord.setTransformedSource(imports.append(output).append("})();\n").toString());
@@ -155,10 +117,6 @@ final class ModuleSourceRewrite {
 
     private JSException invalidExport() {
         return new JSException(context.throwSyntaxError("Invalid export statement"));
-    }
-
-    private String nextDefaultName() {
-        return prefix + "DefaultExport$" + defaultExportIndex++;
     }
 
     private void publishBindings() {
@@ -180,51 +138,47 @@ final class ModuleSourceRewrite {
         }
     }
 
-    private void readDefault(String normalizedLine, String defaultClause) {
-        if (transformer.isDynamicImportDefaultDeclarationClause(defaultClause)) {
-            String declarationName = transformer.extractExportedFunctionOrClassName(defaultClause);
-            String declarationLine = normalizedLine.replaceFirst("^(\\s*)export\\s+default\\s+", "$1");
-            ExportDeclaration declaration = readExportDeclaration(declarationLine);
-
-            boolean anonymous = declarationName == null || declarationName.isEmpty();
-            if (anonymous) {
-                declarationName = nextDefaultName();
-            }
-            appendDefaultDeclaration(declaration, declarationName, anonymous, defaultClause.startsWith("class"));
-            addLocal(declarationName, "default");
-        } else {
-            // An expression may run past the end of its line, and where it ends is a
-            // grammar question rather than a bracket count — see defaultExportExtents.
-            String defaultExpression;
-            String trailingCode = "";
-            ModuleSourceScan.DefaultExportExtent defaultExportExtent = defaultExportExtents.get(lineIndex);
-            if (defaultExportExtent != null) {
-                defaultExpression = defaultExportExtent.expression();
-                trailingCode = defaultExportExtent.trailingText();
-                lineIndex = Math.max(lineIndex, defaultExportExtent.endLineIndex());
-            } else {
-                // The parser could not be asked — source that does not tokenise, or a shape
-                // it declined. Fall back to taking lines while the delimiters are unbalanced.
-                defaultExpression = defaultClause;
-                while (!transformer.isBalancedExpressionText(defaultExpression) && lineIndex + 1 < lines.length) {
-                    lineIndex++;
-                    String continuationLine = lines[lineIndex];
-                    defaultExpression = defaultExpression + "\n" + continuationLine;
-                }
-                defaultExpression = defaultExpression.trim();
-                defaultExpression = ModuleSourceText.stripTrailingSemicolons(defaultExpression);
-            }
-            String defaultLocalName = nextDefaultName();
-            output.append("let ").append(defaultLocalName).append(" = (0, ").append(defaultExpression).append(");\n");
-            appendNameFixup(output, defaultLocalName);
-            if (!trailingCode.isEmpty()) {
-                output.append(trailingCode).append('\n');
-            }
-            addLocal(defaultLocalName, "default");
+    /** Read an export that has the declaration or the value of what it exports. */
+    private void readDeclaration(ModuleSourceScan.ExportedCode code) {
+        ModuleExport export = code.export();
+        String text = code.text();
+        String trailingText = code.trailingText();
+        for (String name : export.names()) {
+            addLocal(name, export.defaultExport() ? JSKeyword.DEFAULT : name);
         }
+        if (export.names().isEmpty() && export.defaultExport()) {
+            String name = prefix + "DefaultExport";
+            addLocal(name, JSKeyword.DEFAULT);
+            if (export.kind() == ModuleExport.Kind.FUNCTION) {
+                // The declaration needs a name to be hoisted under, which the compiler hides.
+                int nameIndex = export.nameOffset() - export.start();
+                text = text.substring(0, nameIndex) + " " + name + text.substring(nameIndex);
+                moduleRecord.setDefaultExportFunctionName(name);
+            } else {
+                // A property names an anonymous function or class as the export does.
+                text = "let " + name + " = ({ default: " + text + " }).default;";
+                trailingText = trailingText.stripLeading();
+                if (trailingText.startsWith(";")) {
+                    trailingText = trailingText.substring(1);
+                }
+            }
+        } else if (export.kind() == ModuleExport.Kind.FUNCTION && !export.defaultExport()) {
+            String name = export.names().get(0);
+            hoistedFunctionExportBindings.add(new JSDynamicImportModule.HoistedFunctionExportBinding(name, name, text));
+        }
+        output.append(text).append('\n');
+        if (!trailingText.isBlank()) {
+            output.append(trailingText.strip()).append('\n');
+        }
+        lineIndex = code.endLineIndex();
     }
 
-    private void readExport(String normalizedLine, String exportClause) {
+    private void readExport(String exportClause) {
+        ModuleSourceScan.ExportedCode code = exportedCode.get(lineIndex);
+        if (code != null) {
+            readDeclaration(code);
+            return;
+        }
         // If the export clause is empty (bare 'export', 'export' with trailing comments/whitespace),
         // look ahead to subsequent lines for the continuation.
         if (exportClause.isEmpty()) {
@@ -239,33 +193,13 @@ final class ModuleSourceRewrite {
             }
             exportClause = exportContinuation.toString().trim();
         }
-        if (exportClause.startsWith("default ")) {
-            readDefault(normalizedLine, exportClause.substring("default ".length()).trim());
-        } else if (exportClause.startsWith("var ") || exportClause.startsWith("let ")
-                || exportClause.startsWith("const ")) {
-            output.append(normalizedLine.replaceFirst("export\\s+", "")).append('\n');
-            for (String name : transformer.extractSimpleDeclarationNames(exportClause)) {
-                addLocal(name, name);
-            }
-        } else if (isFunctionClause(exportClause) || exportClause.startsWith("class ")) {
-            readNamedDeclaration(normalizedLine, exportClause);
-        } else if (exportClause.startsWith("{")) {
+        if (exportClause.startsWith("{")) {
             readExportList(exportClause);
         } else if (exportClause.startsWith("*")) {
             readStarExport(exportClause.substring(1).trim());
         } else {
             throw new JSException(context.throwSyntaxError("Unexpected export syntax"));
         }
-    }
-
-    private ExportDeclaration readExportDeclaration(String firstLine) {
-        String source = firstLine;
-        int end = ModuleSourceText.findEndOfDeclarationBody(source);
-        while (end < 0 && lineIndex + 1 < lines.length) {
-            source += "\n" + lines[++lineIndex];
-            end = ModuleSourceText.findEndOfDeclarationBody(source);
-        }
-        return new ExportDeclaration(source, end);
     }
 
     private void readExportList(String exportClause) {
@@ -323,24 +257,6 @@ final class ModuleSourceRewrite {
         transformer.collectImportBindings(importStatementForScan, importedBindingNames, importedBindings);
     }
 
-    private void readNamedDeclaration(String normalizedLine, String exportClause) {
-        String declarationLine = normalizedLine.replaceFirst("^(\\s*)export\\s+", "$1");
-        ExportDeclaration declaration = readExportDeclaration(declarationLine);
-
-        String declarationPart = declaration.declaration();
-        output.append(declarationPart).append('\n');
-        declaration.appendTrailingCode(output);
-        String declarationName = transformer.extractExportedFunctionOrClassName(exportClause);
-        if (declarationName == null || declarationName.isEmpty()) {
-            throw invalidExport();
-        }
-        addLocal(declarationName, declarationName);
-        if (isFunctionClause(exportClause)) {
-            hoistedFunctionExportBindings.add(new JSDynamicImportModule.HoistedFunctionExportBinding(declarationName,
-                    declarationName, declarationPart));
-        }
-    }
-
     private void readStarExport(String afterStarText) {
         if (afterStarText.startsWith("as ")) {
             // Handle both identifier and string literal export names:
@@ -391,21 +307,18 @@ final class ModuleSourceRewrite {
             boolean declaration = declarationLines == null || declarationLines.contains(lineIndex);
             if (declaration && transformer.isStaticImportLine(trimmed)) {
                 readImport(line, masked);
-            } else if (declaration && (trimmed.startsWith("export ") || trimmed.startsWith("export{")
-                    || trimmed.startsWith("export*") || trimmed.equals("export"))) {
+            } else if (exportedCode.containsKey(lineIndex) || declaration && (declarationLines != null
+                    ? trimmed.startsWith(JSKeyword.EXPORT)
+                    : trimmed.startsWith("export ") || trimmed.startsWith("export{") || trimmed.startsWith("export*")
+                            || trimmed.equals(JSKeyword.EXPORT))) {
                 hasExportSyntax = true;
-                readExport(line, trimmed.substring("export".length()).trim());
+                readExport(trimmed.substring(JSKeyword.EXPORT.length()).trim());
             } else {
                 output.append(line).append('\n');
             }
         }
         publishBindings();
         finishSource();
-    }
-
-    private static boolean isFunctionClause(String clause) {
-        return clause.startsWith("function ") || clause.startsWith("function*") || clause.startsWith("async function ")
-                || clause.startsWith("async function*");
     }
 
     private static String[] moduleLines(String source) {
@@ -418,34 +331,4 @@ final class ModuleSourceRewrite {
         }
         return lines;
     }
-
-    private static String nameAnonymousDefaultClass(String declarationPart, String defaultLocalName) {
-        int openBrace = ModuleSourceText.findLikelyClassBodyOpenBrace(declarationPart);
-        if (openBrace >= 0) {
-            // ES2024 15.2.3.11: Only set name to "default" if the class
-            // doesn't already have a "name" own property (e.g. static name method).
-            declarationPart = declarationPart.substring(0, openBrace + 1)
-                    + " static { if (!Object.prototype.hasOwnProperty.call(this, 'name')" + " || this.name === ''"
-                    + " || this.name === '" + defaultLocalName + "') { "
-                    + "Object.defineProperty(this, 'name', {value: 'default', configurable: true}); } }"
-                    + declarationPart.substring(openBrace + 1);
-        }
-        return declarationPart;
-    }
-
-    private record ExportDeclaration(String source, int end) {
-        String declaration() {
-            return end < 0 ? source : source.substring(0, end);
-        }
-
-        void appendTrailingCode(StringBuilder output) {
-            if (end >= 0 && end < source.length()) {
-                String trailing = source.substring(end).trim();
-                if (!trailing.isEmpty()) {
-                    output.append(trailing).append('\n');
-                }
-            }
-        }
-    }
-
 }

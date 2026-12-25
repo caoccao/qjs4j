@@ -28,6 +28,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
     private String defaultExportClassName;
     /** The statement {@code export default class X {}} became, and {@code X}; null without one. */
     private Statement defaultExportClassStatement;
+    private final List<ModuleExport> exports = new ArrayList<>();
     private final List<ExportSpecifier> exportSpecifiers = new ArrayList<>();
     private final Set<String> importedBindingNames = new HashSet<>();
 
@@ -57,28 +58,6 @@ final class ModuleDeclarationParser extends GrammarProduction {
         }
     }
 
-    /**
-     * Collect declared names from an exported declaration and register them as exported names.
-     */
-    private void collectDeclaredNames(Statement decl) {
-        if (!parserContext.moduleMode) {
-            return;
-        }
-        if (decl instanceof VariableDeclaration varDecl) {
-            for (VariableDeclarator declarator : varDecl.getDeclarations()) {
-                declarator.getId().getBoundNames().forEach(this::addModuleExportedName);
-            }
-        } else if (decl instanceof FunctionDeclaration funcDecl) {
-            if (funcDecl.getId() != null) {
-                addModuleExportedName(funcDecl.getId().getName());
-            }
-        } else if (decl instanceof ClassDeclaration classDecl) {
-            if (classDecl.getId() != null) {
-                addModuleExportedName(classDecl.getId().getName());
-            }
-        }
-    }
-
     private void expectContextualKeyword(TokenType type, String keyword) {
         if (!tokens.match(type)) {
             // An escaped spelling is read as a plain identifier, so it is the escape that V8 reports.
@@ -90,49 +69,59 @@ final class ModuleDeclarationParser extends GrammarProduction {
         tokens.advance();
     }
 
+    List<ModuleExport> getExports() {
+        return exports;
+    }
+
+    private Statement parseDefaultExport(SourceLocation location) {
+        tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
+        addModuleExportedName("default");
+        tokens.advance();
+
+        int start = tokens.current().offset();
+        if (tokens.match(TokenType.CLASS)) {
+            // export default class { ... } — infer name "default" per spec
+            ClassExpression classExpr = parserContext.classes().parseClassExpression();
+            String className = classExpr.getId() != null ? classExpr.getId().getName() : null;
+            recordExport(className != null ? ModuleExport.Kind.CLASS : ModuleExport.Kind.VALUE, true,
+                    className != null ? List.of(className) : List.of(), location, start, -1);
+            if (className == null) {
+                classExpr = new ClassExpression(new Identifier(JSKeyword.DEFAULT, classExpr.getLocation()),
+                        classExpr.getSuperClass(), classExpr.getBody(), classExpr.getLocation());
+            }
+            ExpressionStatement statement = new ExpressionStatement(classExpr, location);
+            // Named class in export default creates a lexical binding
+            if (className != null) {
+                addModuleLexicalName(className);
+                defaultExportClassStatement = statement;
+                defaultExportClassName = className;
+            }
+            return statement;
+        }
+        boolean async = tokens.match(TokenType.ASYNC) && tokens.nextOnSameLine(TokenType.FUNCTION);
+        if (async || tokens.match(TokenType.FUNCTION)) {
+            FunctionDeclaration declaration = async
+                    ? parserContext.functions.parseExportDefaultAsyncFunctionDeclaration()
+                    : parserContext.functions.parseExportDefaultFunctionDeclaration(false);
+            Identifier id = declaration.getId();
+            boolean anonymous = JSKeyword.DEFAULT.equals(id.getName());
+            recordExport(ModuleExport.Kind.FUNCTION, true, anonymous ? List.of() : List.of(id.getName()), location,
+                    start, anonymous ? id.getLocation().offset() : -1);
+            return declaration;
+        }
+        // export default <expression>;
+        Expression expr = parserContext.expressions.parseAssignmentExpression();
+        recordExport(ModuleExport.Kind.VALUE, true, List.of(), location, start, -1);
+        parserContext.consumeSemicolon();
+        return new ExpressionStatement(expr, location);
+    }
+
     Statement parseExportDeclaration() {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.EXPORT);
 
         if (tokens.match(TokenType.DEFAULT)) {
-            tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
-            addModuleExportedName("default");
-            tokens.advance();
-
-            if (tokens.match(TokenType.CLASS)) {
-                // export default class { ... } — infer name "default" per spec
-                ClassExpression classExpr = parserContext.classes().parseClassExpression();
-                String className = classExpr.getId() != null ? classExpr.getId().getName() : null;
-                if (classExpr.getId() == null) {
-                    classExpr = new ClassExpression(new Identifier(JSKeyword.DEFAULT, classExpr.getLocation()),
-                            classExpr.getSuperClass(), classExpr.getBody(), classExpr.getLocation());
-                }
-                ExpressionStatement statement = new ExpressionStatement(classExpr, location);
-                // Named class in export default creates a lexical binding
-                if (className != null) {
-                    addModuleLexicalName(className);
-                    defaultExportClassStatement = statement;
-                    defaultExportClassName = className;
-                }
-                return statement;
-            } else if (tokens.match(TokenType.FUNCTION)) {
-                Statement funcDecl = parserContext.functions.parseExportDefaultFunctionDeclaration(false);
-                if (tokens.match(TokenType.LPAREN)) {
-                    throw new JSSyntaxErrorException("Unexpected token '('");
-                }
-                return funcDecl;
-            } else if (tokens.match(TokenType.ASYNC) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
-                Statement asyncDecl = parserContext.functions.parseExportDefaultAsyncFunctionDeclaration();
-                if (tokens.match(TokenType.LPAREN)) {
-                    throw new JSSyntaxErrorException("Unexpected token '('");
-                }
-                return asyncDecl;
-            } else {
-                // export default <expression>;
-                Expression expr = parserContext.expressions.parseAssignmentExpression();
-                parserContext.consumeSemicolon();
-                return new ExpressionStatement(expr, location);
-            }
+            return parseDefaultExport(location);
         }
 
         // export * from 'module';
@@ -151,36 +140,35 @@ final class ModuleDeclarationParser extends GrammarProduction {
             parserContext.consumeSemicolon();
             return new BlockStatement(List.of(), location);
         }
-
-        // export var/let/const/function/class ...
-        if (tokens.match(TokenType.VAR) || tokens.match(TokenType.LET) || tokens.match(TokenType.CONST)) {
-            Statement decl = parserContext.statements.parseVariableDeclaration();
-            // Track exported names from declaration
-            collectDeclaredNames(decl);
-            return decl;
-        }
-        if (tokens.match(TokenType.FUNCTION)) {
-            Statement decl = parserContext.functions.parseFunctionDeclaration(false, false);
-            collectDeclaredNames(decl);
-            return decl;
-        }
-        if (tokens.match(TokenType.ASYNC) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
-            Statement decl = parserContext.statements.parseAsyncDeclaration();
-            collectDeclaredNames(decl);
-            return decl;
-        }
-        if (tokens.match(TokenType.CLASS)) {
-            Statement decl = parserContext.classes().parseClassDeclaration();
-            collectDeclaredNames(decl);
-            return decl;
-        }
         if (tokens.match(TokenType.LBRACE)) {
             parseExportNamedSpecifiers();
             parserContext.consumeSemicolon();
             return new BlockStatement(List.of(), location);
         }
 
-        throw new JSSyntaxErrorException("Unexpected export syntax");
+        // export var/let/const/function/class ...
+        int start = tokens.current().offset();
+        ModuleExport.Kind kind;
+        Statement declaration;
+        if (tokens.match(TokenType.VAR) || tokens.match(TokenType.LET) || tokens.match(TokenType.CONST)) {
+            kind = ModuleExport.Kind.VARIABLES;
+            declaration = parserContext.statements.parseVariableDeclaration();
+        } else if (tokens.match(TokenType.FUNCTION)) {
+            kind = ModuleExport.Kind.FUNCTION;
+            declaration = parserContext.functions.parseFunctionDeclaration(false, false);
+        } else if (tokens.match(TokenType.ASYNC) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
+            kind = ModuleExport.Kind.FUNCTION;
+            declaration = parserContext.statements.parseAsyncDeclaration();
+        } else if (tokens.match(TokenType.CLASS)) {
+            kind = ModuleExport.Kind.CLASS;
+            declaration = parserContext.classes().parseClassDeclaration();
+        } else {
+            throw new JSSyntaxErrorException("Unexpected export syntax");
+        }
+        List<String> names = getDeclaredNames(declaration);
+        names.forEach(this::addModuleExportedName);
+        recordExport(kind, false, names, location, start, -1);
+        return declaration;
     }
 
     /**
@@ -368,6 +356,13 @@ final class ModuleDeclarationParser extends GrammarProduction {
         }
     }
 
+    /** Record an export whose last token has just been read. */
+    private void recordExport(ModuleExport.Kind kind, boolean defaultExport, List<String> names,
+            SourceLocation location, int start, int nameOffset) {
+        exports.add(new ModuleExport(kind, defaultExport, names, location.offset(), start, tokens.previousEnd(),
+                nameOffset));
+    }
+
     /**
      * Validate module-level early errors per ES2024 16.2.1.1. In modules, top-level function declarations are lexical
      * (not var-hoisted), so duplicate function names are errors. Also checks for lex/var conflicts, including the
@@ -425,6 +420,19 @@ final class ModuleDeclarationParser extends GrammarProduction {
             }
         }
     }
+
+    private static List<String> getDeclaredNames(Statement declaration) {
+        List<String> names = new ArrayList<>();
+        if (declaration instanceof VariableDeclaration variables) {
+            variables.collectBoundNames(names);
+        } else if (declaration instanceof FunctionDeclaration function) {
+            names.add(function.getId().getName());
+        } else if (declaration instanceof ClassDeclaration classDeclaration) {
+            names.add(classDeclaration.getId().getName());
+        }
+        return names;
+    }
+
     private record ExportSpecifier(String localName, String exportedName) {
     }
 }

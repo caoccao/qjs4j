@@ -41,14 +41,6 @@ import java.util.Set;
  * (for constructors) - Function metadata (name, length)
  */
 public final class JSBytecodeFunction extends JSFunction {
-    /**
-     * The prefix of the local, named by the function's own name after it, that a sloppy named function expression which
-     * may call eval declares in the slot after {@link #getSelfLocalIndex()}. It holds true once a var of eval code has
-     * taken the name over, which makes the name a mutable binding: until then a write to it is ignored, or throws in
-     * strict code.
-     */
-    public static final String FUNCTION_NAME_VAR_LOCAL_PREFIX = "#function_name_var_";
-
     public static final String NAME = JSFunction.NAME;
 
     private JSFunction capturedActiveFunction;
@@ -337,22 +329,6 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     /**
-     * This function's own named-function-expression binding, when the given frame is still initializing parameters and
-     * so resolves the name through the parameter environment.
-     * <p>
-     * Kept apart from {@link #getInheritedParameterScopeFunctionNames()} because the two answer different questions.
-     * This one names a binding of <em>this</em> frame, so it holds whatever the frame's own slots say; an inherited one
-     * names a binding of an enclosing frame, which any binding this function declares under the same spelling shadows.
-     *
-     * @param frame
-     *            the frame to answer for
-     * @return the name, or null when the frame is not in that phase
-     */
-    public String getActiveParameterScopeFunctionName(StackFrame frame) {
-        return isOwnParameterScopeActive(frame) ? template.parameterScopeFunctionName : null;
-    }
-
-    /**
      * The local slot this function sets to {@code true} the moment it enters its body, or -1 when it has no such slot.
      *
      * @return the slot index, or -1
@@ -541,6 +517,11 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public String getParameterScopeFunctionName() {
         return template.parameterScopeFunctionName;
+    }
+
+    /** The names that a script declares with {@code let}, {@code const} or {@code class} at its top level. */
+    public Set<String> getScriptLexicalNames() {
+        return template.scriptLexicalNames;
     }
 
     /**
@@ -946,7 +927,7 @@ public final class JSBytecodeFunction extends JSFunction {
      *            the function-expression name
      * @param bodyScopeEnteredLocalIndex
      *            the slot set to true on entering the body
-     * @see #getActiveParameterScopeFunctionName(StackFrame)
+     * @see #isOwnParameterScopeActive(StackFrame)
      */
     public void setOwnParameterScopeFunctionName(String parameterScopeFunctionName, int bodyScopeEnteredLocalIndex) {
         template.parameterScopeFunctionName = parameterScopeFunctionName;
@@ -957,13 +938,17 @@ public final class JSBytecodeFunction extends JSFunction {
         this.program = program;
     }
 
-    public void setSelfLocalIndex(int selfLocalIndex) {
-        template.selfLocalIndex = selfLocalIndex;
+    public void setScriptLexicalNames(Set<String> scriptLexicalNames) {
+        template.scriptLexicalNames = scriptLexicalNames;
     }
 
     /**
      * Set the source code for this function. Used to override the default toString() representation.
      */
+    public void setSelfLocalIndex(int selfLocalIndex) {
+        template.selfLocalIndex = selfLocalIndex;
+    }
+
     public void setSourceCode(String sourceCode) {
         template.sourceCode = sourceCode;
     }

@@ -24,6 +24,7 @@ import java.util.*;
 public final class Program extends ASTNode {
     private final List<Statement> body;
     private final int[] directEvalCallOffsets;
+    private final List<ModuleExport> exports;
     private GlobalDeclarations globalDeclarations;
     private HoistedDeclarations hoistedDeclarations;
     private final boolean isModule;
@@ -61,7 +62,18 @@ public final class Program extends ASTNode {
      */
     public Program(List<Statement> body, boolean isModule, boolean strict, SourceLocation location,
             int[] directEvalCallOffsets, HoistedDeclarations hoistedDeclarations) {
+        this(body, isModule, strict, location, directEvalCallOffsets, hoistedDeclarations, List.of());
+    }
+
+    /**
+     * @param exports
+     *            the exports that a module declares or gives a value, in source order
+     * @see #Program(List, boolean, boolean, SourceLocation, int[], HoistedDeclarations)
+     */
+    public Program(List<Statement> body, boolean isModule, boolean strict, SourceLocation location,
+            int[] directEvalCallOffsets, HoistedDeclarations hoistedDeclarations, List<ModuleExport> exports) {
         super(location);
+        this.exports = exports;
         this.body = body == null ? null : Collections.unmodifiableList(body);
         this.isModule = isModule;
         this.strict = strict || isModule;
@@ -89,6 +101,11 @@ public final class Program extends ASTNode {
      */
     public int[] getDirectEvalCallOffsets() {
         return directEvalCallOffsets;
+    }
+
+    /** The exports of a module that have what they export with them, in source order. */
+    public List<ModuleExport> getExports() {
+        return exports;
     }
 
     public GlobalDeclarations getGlobalDeclarations() {

@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.core.module;
 
-import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.unicode.UnicodeData;
 import com.caoccao.qjs4j.utils.StringEscapes;
 
@@ -124,81 +123,6 @@ public final class ModuleSourceText {
         return escaped.toString();
     }
 
-    private static int findBodyClose(String text, int start, int depth) {
-        boolean foundOpen = depth != 0;
-        for (int i = start; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (ch == '/' && i + 1 < text.length()) {
-                char next = text.charAt(i + 1);
-                if (next == '/') {
-                    i = text.indexOf('\n', i + 2);
-                    if (i < 0) {
-                        return -1;
-                    }
-                    continue;
-                }
-                if (next == '*') {
-                    int end = text.indexOf("*/", i + 2);
-                    if (end < 0) {
-                        return -1;
-                    }
-                    i = end + 1;
-                    continue;
-                }
-            }
-            if (ch == '\'' || ch == '"' || ch == '`') {
-                i = skipQuotedText(text, i);
-            } else if (ch == '{') {
-                foundOpen = true;
-                depth++;
-            } else if (ch == '}' && --depth == 0 && foundOpen) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    /**
-     * Find the end of a function/class declaration body in the given text. Scans for the first '{' and its matching
-     * '}', returning the index just after the closing brace. Returns -1 if not found.
-     */
-    public static int findEndOfDeclarationBody(String text) {
-        String trimmedText = text.stripLeading();
-        if (trimmedText.startsWith(JSKeyword.CLASS) && (trimmedText.length() == JSKeyword.CLASS.length()
-                || !Character.isJavaIdentifierPart(trimmedText.charAt(JSKeyword.CLASS.length())))) {
-            int classBodyOpenBraceIndex = findLikelyClassBodyOpenBrace(text);
-            if (classBodyOpenBraceIndex < 0) {
-                return -1;
-            }
-            int classBodyCloseBraceIndex = findMatchingClosingBrace(text, classBodyOpenBraceIndex);
-            if (classBodyCloseBraceIndex < 0) {
-                return -1;
-            }
-            return classBodyCloseBraceIndex + 1;
-        }
-        int close = findBodyClose(text, 0, 0);
-        return close < 0 ? -1 : close + 1;
-    }
-
-    public static int findLikelyClassBodyOpenBrace(String text) {
-        int openBraceIndex = text.indexOf('{');
-        while (openBraceIndex >= 0) {
-            int closeBraceIndex = findMatchingClosingBrace(text, openBraceIndex);
-            if (closeBraceIndex < 0) {
-                return -1;
-            }
-            int nextTokenIndex = skipWhitespace(text, closeBraceIndex + 1);
-            if (nextTokenIndex >= text.length()) {
-                return openBraceIndex;
-            }
-            if (!isExpressionContinuationCharacter(text.charAt(nextTokenIndex))) {
-                return openBraceIndex;
-            }
-            openBraceIndex = text.indexOf('{', openBraceIndex + 1);
-        }
-        return -1;
-    }
-
     /**
      * Find the matching '}' for the '{' at the given position, skipping quoted strings.
      */
@@ -218,13 +142,6 @@ public final class ModuleSourceText {
         return -1;
     }
 
-    static int findMatchingClosingBrace(String text, int openBraceIndex) {
-        if (openBraceIndex < 0 || openBraceIndex >= text.length() || text.charAt(openBraceIndex) != '{') {
-            return -1;
-        }
-        return findBodyClose(text, openBraceIndex + 1, 1);
-    }
-
     /**
      * Find the index of " as " keyword at the top level (not inside quotes). Returns the index of 'a' in "as", or -1 if
      * not found.
@@ -240,10 +157,6 @@ public final class ModuleSourceText {
             }
         }
         return -1;
-    }
-
-    public static int findTopLevelAssignment(String text) {
-        return findTopLevelDelimiter(text, 0, '=');
     }
 
     public static int findTopLevelDelimiter(String text, int start, char delimiter) {
@@ -262,12 +175,6 @@ public final class ModuleSourceText {
             }
         }
         return -1;
-    }
-
-    static boolean isExpressionContinuationCharacter(char ch) {
-        return ch == ')' || ch == ']' || ch == '}' || ch == ',' || ch == '.' || ch == ':' || ch == '?' || ch == '+'
-                || ch == '-' || ch == '*' || ch == '/' || ch == '%' || ch == '<' || ch == '>' || ch == '=' || ch == '&'
-                || ch == '|' || ch == '^';
     }
 
     /**

@@ -75,7 +75,7 @@ final class ExpressionDestructuringAssignmentCompiler {
         if (element instanceof AssignmentExpression assignment
                 && assignment.getOperator() == AssignmentOperator.ASSIGN) {
             target = assignment.getLeft();
-            PatternCompiler.emitDefaultValue(compilerContext, target, assignment.getRight());
+            PatternCompiler.emitDefaultValue(compilerContext, assignment.getNamingTarget(), assignment.getRight());
         }
         if (depth == 0) {
             compile(compilerContext, target);

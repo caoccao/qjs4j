@@ -108,12 +108,13 @@ final class EvalCode {
             superCall = !classInitializer && (caller.isDerivedConstructor()
                     || caller.isArrow() && callerFrame.getDerivedThisRef() != null || caller.isEvalSuperCallAllowed());
             compiler.setEvalPrivateSymbols(EvalRunner.collectEvalPrivateSymbols(caller));
-            compiler.setInheritedStrictMode(inheritedStrictMode || caller.isStrict() || context.isStrictMode());
+            inheritedStrictMode |= caller.isStrict() || context.isStrictMode();
             compiler.setClassFieldEval(classInitializer);
             scope = caller.getBytecode().getMetadata().getDirectEvalScope(callerFrame.getProgramCounter());
             compiler.setEvalSurroundings(scope.getSurroundings());
         }
         if (kind == Kind.DIRECT_EVAL) {
+            compiler.setInheritedStrictMode(inheritedStrictMode);
             compiler.setEvalContextFlags(superProperty, newTarget, superCall);
         }
         creationScope = scope;
@@ -135,9 +136,7 @@ final class EvalCode {
         String[] localNames = caller.getBytecode().getLocalVarNames();
         for (int local : creationScope.getLocalIndexes()) {
             if (name.equals(localNames[local])) {
-                return creationScope.isInParameterList()
-                        ? callerFrame.getOrCreateParameterVarRef(local)
-                        : callerFrame.getOrCreateLocalVarRef(local);
+                return callerFrame.getOrCreateLocalVarRef(local);
             }
         }
         return caller.getVarRefs()[Arrays.asList(caller.getCapturedVarNames()).indexOf(name)];
@@ -257,6 +256,11 @@ final class EvalCode {
 
     boolean isSuperPropertyAllowed() {
         return superPropertyAllowed;
+    }
+
+    /** Set the name that the code declares an anonymous default export function under, or null for none. */
+    void setDefaultExportFunctionName(String name) {
+        compiler.setDefaultExportFunctionName(name);
     }
 
     /** Whether the call of a direct eval is in a class field initializer or a static block, as its instruction says. */

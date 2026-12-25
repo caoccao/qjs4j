@@ -34,11 +34,6 @@ public final class UnaryExpression extends Expression {
     }
 
     @Override
-    boolean computeDirectEvalVarArguments() {
-        return SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(operand);
-    }
-
-    @Override
     boolean containsSuspension(SyntaxQuery kind) {
         return kind.in(operand);
     }

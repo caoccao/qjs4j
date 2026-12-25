@@ -70,20 +70,15 @@ public final class OpcodeHandler {
 
     /**
      * Create VarRef array from capture source info during FCLOSURE. For LOCAL sources, creates/reuses a VarRef pointing
-     * to the parent's local slot: for a function the parameter list creates, one of its own that an eval in the body
-     * can part from the body's (StackFrame.getOrCreateParameterVarRef). For VAR_REF sources, shares the parent's
-     * existing VarRef.
+     * to the parent's local slot. For VAR_REF sources, shares the parent's existing VarRef.
      */
-    private static VarRef[] createVarRefsFromCaptures(int[] captureInfos, StackFrame parentFrame,
-            boolean createdByParameterList) {
+    private static VarRef[] createVarRefsFromCaptures(int[] captureInfos, StackFrame parentFrame) {
         VarRef[] varRefs = new VarRef[captureInfos.length];
         for (int i = 0; i < captureInfos.length; i++) {
             int info = captureInfos[i];
             if (info >= 0) {
                 // LOCAL capture: create/reuse VarRef pointing to parent's local slot
-                varRefs[i] = createdByParameterList
-                        ? parentFrame.getOrCreateParameterVarRef(info)
-                        : parentFrame.getOrCreateLocalVarRef(info);
+                varRefs[i] = parentFrame.getOrCreateLocalVarRef(info);
             } else {
                 // VAR_REF capture: share parent's existing VarRef
                 int varRefIndex = -(info + 1);
@@ -802,14 +797,14 @@ public final class OpcodeHandler {
         if (symbolRemap != null && !symbolRemap.isEmpty()) {
             closure.setClassPrivateSymbolRemap(symbolRemap);
         }
-        StackFrame evalDynamicScopeFrame = resolveEvalDynamicScopeFrame(frame);
-        if (evalDynamicScopeFrame == null && closure.getTemplate().getAnalysis().hasDirectEvalCall()) {
-            evalDynamicScopeFrame = frame;
-        }
-        if (evalDynamicScopeFrame != null) {
+        JSBytecodeFunction creator = (JSBytecodeFunction) frame.getFunction();
+        if (creator.isDirectEvalCode() || creator.isEvalDynamicScopeLookupEnabled()
+                || closure.getTemplate().getAnalysis().hasDirectEvalCall()) {
+            // Eval code can declare variables in this frame's function, and in those that enclose it lexically
+            // (StackFrame.getLexicalParentFrame), and an eval of the closure sees the bindings in scope here.
             closure.setEvalDynamicScopeLookupEnabled(true);
-            closure.setEvalDynamicScopeFrame(evalDynamicScopeFrame);
-            evalDynamicScopeFrame.retainForEvalDynamicScope();
+            closure.setEvalDynamicScopeFrame(frame);
+            frame.retainForEvalDynamicScope();
         }
         String importMetaFilename = closure.getImportMetaFilename();
         if (importMetaFilename == null || importMetaFilename.isEmpty()) {
@@ -899,8 +894,7 @@ public final class OpcodeHandler {
             JSValue[] captures = JSValue.NO_ARGS;
             VarRef[] variables = null;
             if (captureInfos != null) {
-                variables = createVarRefsFromCaptures(captureInfos, frame,
-                        closureTemplate.getEvalDynamicScope().isInParameterList());
+                variables = createVarRefsFromCaptures(captureInfos, frame);
             } else if (closureTemplate.getClosureVars().length > 0) {
                 captures = new JSValue[closureTemplate.getClosureVars().length];
                 for (int i = captures.length - 1; i >= 0; i--) {
@@ -970,18 +964,6 @@ public final class OpcodeHandler {
         }
     }
 
-    private static StackFrame resolveEvalDynamicScopeFrame(StackFrame activeFrame) {
-        if (activeFrame == null || !(activeFrame.getFunction() instanceof JSBytecodeFunction currentBytecodeFunction)) {
-            return null;
-        }
-        // The creating frame owns eval-local let and const bindings, and the frames that enclose it lexically supply
-        // the outer scopes (StackFrame.getLexicalParentFrame), whether or not it has a caller.
-        JSContext context = activeFrame.virtualMachine.context;
-        return context.hasEvalOverlayFrames() || currentBytecodeFunction.isEvalDynamicScopeLookupEnabled()
-                ? activeFrame
-                : null;
-    }
-
     private static IdentityHashMap<JSSymbol, JSSymbol> resolvePrivateSymbolRemap(StackFrame frame,
             JSBytecodeFunction templateFunction, int pc, Opcode op, int sp) {
         IdentityHashMap<JSSymbol, JSSymbol> activeRemap = getActivePrivateSymbolRemap(frame, sp,
@@ -992,6 +974,9 @@ public final class OpcodeHandler {
             IdentityHashMap<JSSymbol, JSSymbol> symbolRemap = new IdentityHashMap<>();
             if (activeRemap != null && !activeRemap.isEmpty()) {
                 symbolRemap.putAll(activeRemap);
+                // Eval code finds a private name by its text, so a name of this class takes the place of an outer one.
+                symbolRemap.keySet().removeIf(outer -> classPrivateSymbols.stream()
+                        .anyMatch(inner -> inner.getDescription().equals(outer.getDescription())));
             }
             for (JSSymbol privateSymbol : classPrivateSymbols) {
                 symbolRemap.put(privateSymbol, privateSymbol.freshClassKey());

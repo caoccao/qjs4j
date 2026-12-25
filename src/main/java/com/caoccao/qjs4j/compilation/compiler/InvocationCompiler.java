@@ -80,11 +80,18 @@ final class InvocationCompiler {
         boolean tail = compilerContext.emitTailCalls;
         compilerContext.emitTailCalls = false;
         if (callExpr.isDirectEvalCall()) {
-            compilerContext.compileExpression(callExpr.getCallee());
-            emitArguments(compilerContext, callExpr, hasSpread);
             int flags = compilerContext.inClassFieldInitializer || compilerContext.classFieldEvalContext
                     ? BytecodeOperands.EVAL_FLAG_CLASS_FIELD_INITIALIZER
                     : 0;
+            Identifier callee = (Identifier) callExpr.getCallee();
+            if (WithBindingCompiler.hasNearerObject(compilerContext, callee.getName())) {
+                // Stack: -> function receiver
+                IdentifierCompiler.compile(compilerContext, callee, WithBindingCompiler.CALL);
+                flags |= BytecodeOperands.EVAL_FLAG_RECEIVER;
+            } else {
+                compilerContext.compileExpression(callee);
+            }
+            emitArguments(compilerContext, callExpr, hasSpread);
             if (hasSpread) {
                 emitter.emitDirectEvalScope(compilerContext.scopeManager, compilerContext.getEvalSurroundings());
                 emitter.emitIntOperand(Opcode.APPLY_EVAL, flags);

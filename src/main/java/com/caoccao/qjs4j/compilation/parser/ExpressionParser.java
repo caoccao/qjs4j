@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 final class ExpressionParser extends GrammarProduction {
 
@@ -54,13 +55,209 @@ final class ExpressionParser extends GrammarProduction {
         return finishArrow(params, body, async, location);
     }
 
+    /** Read an expression that is no part of a pattern, whatever comes after it. */
     Expression parseAssignmentExpression() {
+        // Not through readStandalone(), whose frames would use up the stack that nested expressions need.
+        SourceLocation enclosing = parserContext.shorthandInitializer;
+        parserContext.shorthandInitializer = null;
+        Expression expression = readAssignmentExpression();
+        parserContext.rejectShorthandInitializer();
+        parserContext.shorthandInitializer = enclosing;
+        return expression;
+    }
+
+    private Expression parseBinaryExpression(int minimumPrecedence) {
+        Expression left = minimumPrecedence <= BinaryOperator.Precedence.RELATIONAL.level
+                && parserContext.inOperatorAllowed && tokens.match(TokenType.PRIVATE_NAME)
+                && tokens.nextIs(TokenType.IN) ? parserContext.consumePrivateName() : parseExponentiationExpression();
+        while (true) {
+            BinaryOperator infix = BinaryOperator.infixOperator(tokens.current().type());
+            if (infix == null || infix.precedence().level < minimumPrecedence
+                    || (infix == BinaryOperator.IN && !parserContext.inOperatorAllowed)) {
+                return left;
+            }
+            SourceLocation location = tokens.consumeLocation();
+            // Only strictly tighter operators belong to the right operand of a left-associative operator.
+            Expression right = parseBinaryExpression(infix.precedence().level + 1);
+            left = new BinaryExpression(infix, left, right, location);
+        }
+    }
+
+    private Expression parseConditionalExpression() {
+        Expression test = parseLogicalOrExpression();
+
+        if (tokens.match(TokenType.QUESTION)) {
+            SourceLocation location = tokens.consumeLocation();
+            boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
+            parserContext.inOperatorAllowed = true;
+            Expression consequent = parseAssignmentExpression();
+            parserContext.inOperatorAllowed = savedInOperatorAllowed;
+            tokens.expect(TokenType.COLON);
+            Expression alternate = parseAssignmentExpression();
+
+            return new ConditionalExpression(test, consequent, alternate, location);
+        }
+
+        return test;
+    }
+
+    /**
+     * Read an element of an array literal, an object literal or a list in parentheses, which can be part of a pattern
+     * together with it.
+     */
+    Expression parseCoverElement() {
+        SourceLocation earlier = parserContext.shorthandInitializer;
+        parserContext.shorthandInitializer = null;
+        Expression expression = readAssignmentExpression();
+        if (earlier != null) {
+            parserContext.shorthandInitializer = earlier;
+        }
+        return expression;
+    }
+
+    private Expression parseExponentiationExpression() {
+        TokenType firstTokenType = tokens.current().type();
+        Expression left = parserContext.primary.parseUnaryExpression();
+
+        if (tokens.match(TokenType.EXP)) {
+            if (isDisallowedExponentiationUnaryBaseToken(firstTokenType)
+                    || (left instanceof AwaitExpression && !parserContext.isParenthesizedExpression(left))) {
+                throw new JSSyntaxErrorException("Unary operator used immediately before exponentiation expression");
+            }
+            SourceLocation location = tokens.consumeLocation();
+            Expression right = parseExponentiationExpression();
+            return new BinaryExpression(BinaryOperator.EXP, left, right, location);
+        }
+
+        return left;
+    }
+
+    Expression parseExpression() {
         SourceLocation location = tokens.getLocation();
-        // Save whether the current token is a direct identifier for fn-name inference (spec 13.15.2 step 1.c)
-        TokenType startTokenType = tokens.current().type();
-        boolean lhsStartsWithIdentifier = startTokenType == TokenType.IDENTIFIER || startTokenType == TokenType.ASYNC
-                || startTokenType == TokenType.AWAIT || startTokenType == TokenType.YIELD
-                || startTokenType == TokenType.FROM || startTokenType == TokenType.OF;
+        List<Expression> expressionsList = new ArrayList<>();
+
+        expressionsList.add(parseAssignmentExpression());
+
+        while (tokens.consumeIf(TokenType.COMMA)) {
+            expressionsList.add(parseAssignmentExpression());
+        }
+
+        if (expressionsList.size() == 1) {
+            return expressionsList.get(0);
+        }
+
+        return new SequenceExpression(expressionsList, location);
+    }
+
+    /** Read the first expression in the head of a for loop, which is a target before {@code in} and {@code of}. */
+    Expression parseForHeadExpression() {
+        return readStandalone(() -> {
+            Expression expression = readAssignmentExpression();
+            if (tokens.match(TokenType.IN) || tokens.match(TokenType.OF)) {
+                parserContext.shorthandInitializer = null;
+            }
+            return expression;
+        });
+    }
+
+    /** Read the LeftHandSideExpression that a class extends. */
+    Expression parseHeritage() {
+        return readStandalone(parserContext.primary::parseCallExpression);
+    }
+
+    private Expression parseLogicalAndExpression() {
+        Expression left = parseBinaryExpression(BinaryOperator.Precedence.BIT_OR.level);
+
+        boolean hasLogicalAnd = false;
+        while (tokens.match(TokenType.LOGICAL_AND)) {
+            hasLogicalAnd = true;
+            SourceLocation location = tokens.consumeLocation();
+            Expression right = parseBinaryExpression(BinaryOperator.Precedence.BIT_OR.level);
+            left = new BinaryExpression(BinaryOperator.LOGICAL_AND, left, right, location);
+        }
+
+        if (hasLogicalAnd && tokens.match(TokenType.NULLISH_COALESCING)) {
+            throw new JSSyntaxErrorException("cannot mix '??' with '&&' or '||'");
+        }
+
+        return left;
+    }
+
+    private Expression parseLogicalOrExpression() {
+        Expression left = parseLogicalAndExpression();
+
+        if (tokens.match(TokenType.NULLISH_COALESCING)) {
+            // Parse CoalesceExpression: left ?? right ?? ...
+            // Cannot mix with || or && (ES2020 spec)
+            do {
+                SourceLocation location = tokens.consumeLocation();
+                Expression right = parseBinaryExpression(BinaryOperator.Precedence.BIT_OR.level);
+                left = new BinaryExpression(BinaryOperator.NULLISH_COALESCING, left, right, location);
+            } while (tokens.match(TokenType.NULLISH_COALESCING));
+            if (tokens.match(TokenType.LOGICAL_OR) || tokens.match(TokenType.LOGICAL_AND)) {
+                throw new JSSyntaxErrorException("cannot mix '??' with '&&' or '||'");
+            }
+            return left;
+        }
+
+        boolean hasLogicalOr = false;
+        while (tokens.match(TokenType.LOGICAL_OR)) {
+            hasLogicalOr = true;
+            SourceLocation location = tokens.consumeLocation();
+            Expression right = parseLogicalAndExpression();
+            left = new BinaryExpression(BinaryOperator.LOGICAL_OR, left, right, location);
+        }
+
+        if (hasLogicalOr && tokens.match(TokenType.NULLISH_COALESCING)) {
+            throw new JSSyntaxErrorException("cannot mix '??' with '&&' or '||'");
+        }
+
+        return left;
+    }
+
+    private boolean peekPastParensIsArrow() {
+        TokenCursor.TokenPosition start = tokens.saveTokenPosition();
+        try {
+            tokens.advance();
+            int depth = 1;
+            while (depth > 0 && !tokens.match(TokenType.EOF)) {
+                if (tokens.match(TokenType.LPAREN)) {
+                    depth++;
+                } else if (tokens.match(TokenType.RPAREN)) {
+                    depth--;
+                }
+                if (depth > 0) {
+                    tokens.advance();
+                }
+            }
+            if (depth == 0) {
+                tokens.advance();
+                // ArrowParameters [no LineTerminator here] =>
+                return tokens.match(TokenType.ARROW) && !tokens.hasNewlineBefore();
+            }
+            return false;
+        } finally {
+            tokens.restoreTokenPosition(start);
+        }
+    }
+
+    private ASTNode readArrowBody() {
+        if (!tokens.match(TokenType.LBRACE)) {
+            return parseAssignmentExpression();
+        }
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
+        BlockStatement body = parserContext.statements.parseBlockStatementAsBody();
+        parserContext.inOperatorAllowed = savedIn;
+        return body;
+    }
+
+    /**
+     * Read an AssignmentExpression. When it is an array or object literal, it can still become a pattern, so a
+     * shorthand initializer in it is left in {@link ParserContext#shorthandInitializer}.
+     */
+    private Expression readAssignmentExpression() {
+        SourceLocation location = tokens.getLocation();
 
         // ES2024 12.7.1: Escaped contextual keywords (e.g. \u0061sync) are IDENTIFIER tokens, so an escaped `async`
         // before `function` on the same line is an identifier followed by a token that cannot follow it, as V8
@@ -145,6 +342,7 @@ final class ExpressionParser extends GrammarProduction {
         Expression left = parseConditionalExpression();
 
         if (tokens.match(TokenType.ARROW) && !tokens.hasNewlineBefore()) {
+            parserContext.shorthandInitializer = null;
             FunctionParams params;
             if (ParserContext.isIdentifierReference(left)) {
                 params = AssignmentPatterns.convertArrowParameters(parserContext, List.of(left));
@@ -161,14 +359,20 @@ final class ExpressionParser extends GrammarProduction {
         }
 
         AssignmentOperator operator = AssignmentOperator.fromToken(tokens.current().type());
+        if (!(left instanceof ArrayExpression) && !(left instanceof ObjectExpression)
+                || operator != null && operator != AssignmentOperator.ASSIGN) {
+            // The literal is part of a larger expression, as in `{a = 1}.b`.
+            parserContext.rejectShorthandInitializer();
+        }
         if (operator != null) {
+            parserContext.shorthandInitializer = null;
             if (!(left instanceof Identifier) && !(left instanceof MemberExpression)
                     && !(left instanceof ArrayExpression) && !(left instanceof ObjectExpression)
                     && !(left instanceof CallExpression)) {
                 throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
             }
-            // Parenthesized ObjectExpression/ArrayExpression are not valid destructuring targets (spec 13.15.1)
-            if (parserContext.isParenthesizedExpression(left)
+            // Only `=` has a pattern on its left, which is not in parentheses (spec 13.15.1).
+            if ((operator != AssignmentOperator.ASSIGN || parserContext.isParenthesizedExpression(left))
                     && (left instanceof ObjectExpression || left instanceof ArrayExpression)) {
                 throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
             }
@@ -207,162 +411,25 @@ final class ExpressionParser extends GrammarProduction {
                 AssignmentPatterns.validateAssignmentPatternTarget(parserContext, left);
             }
 
-            boolean isIdentifierRef = lhsStartsWithIdentifier && left instanceof Identifier;
+            // Only a variable that is not in parentheses names an anonymous function (ES2024 13.15.2).
+            boolean isIdentifierRef = left instanceof Identifier && !parserContext.isParenthesizedExpression(left);
             return new AssignmentExpression(left, operator, right, isIdentifierRef, location);
         }
 
         return left;
     }
 
-    private Expression parseBinaryExpression(int minimumPrecedence) {
-        Expression left = minimumPrecedence <= BinaryOperator.Precedence.RELATIONAL.level
-                && parserContext.inOperatorAllowed && tokens.match(TokenType.PRIVATE_NAME)
-                && tokens.nextIs(TokenType.IN) ? parserContext.consumePrivateName() : parseExponentiationExpression();
-        while (true) {
-            BinaryOperator infix = BinaryOperator.infixOperator(tokens.current().type());
-            if (infix == null || infix.precedence().level < minimumPrecedence
-                    || (infix == BinaryOperator.IN && !parserContext.inOperatorAllowed)) {
-                return left;
-            }
-            SourceLocation location = tokens.consumeLocation();
-            // Only strictly tighter operators belong to the right operand of a left-associative operator.
-            Expression right = parseBinaryExpression(infix.precedence().level + 1);
-            left = new BinaryExpression(infix, left, right, location);
-        }
-    }
-
-    private Expression parseConditionalExpression() {
-        Expression test = parseLogicalOrExpression();
-
-        if (tokens.match(TokenType.QUESTION)) {
-            SourceLocation location = tokens.consumeLocation();
-            boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
-            parserContext.inOperatorAllowed = true;
-            Expression consequent = parseAssignmentExpression();
-            parserContext.inOperatorAllowed = savedInOperatorAllowed;
-            tokens.expect(TokenType.COLON);
-            Expression alternate = parseAssignmentExpression();
-
-            return new ConditionalExpression(test, consequent, alternate, location);
-        }
-
-        return test;
-    }
-
-    private Expression parseExponentiationExpression() {
-        TokenType firstTokenType = tokens.current().type();
-        Expression left = parserContext.primary.parseUnaryExpression();
-
-        if (tokens.match(TokenType.EXP)) {
-            if (isDisallowedExponentiationUnaryBaseToken(firstTokenType)
-                    || (left instanceof AwaitExpression && !parserContext.isParenthesizedExpression(left))) {
-                throw new JSSyntaxErrorException("Unary operator used immediately before exponentiation expression");
-            }
-            SourceLocation location = tokens.consumeLocation();
-            Expression right = parseExponentiationExpression();
-            return new BinaryExpression(BinaryOperator.EXP, left, right, location);
-        }
-
-        return left;
-    }
-
-    Expression parseExpression() {
-        SourceLocation location = tokens.getLocation();
-        List<Expression> expressionsList = new ArrayList<>();
-
-        expressionsList.add(parseAssignmentExpression());
-
-        while (tokens.consumeIf(TokenType.COMMA)) {
-            expressionsList.add(parseAssignmentExpression());
-        }
-
-        if (expressionsList.size() == 1) {
-            return expressionsList.get(0);
-        }
-
-        return new SequenceExpression(expressionsList, location);
-    }
-
-    private Expression parseLogicalAndExpression() {
-        Expression left = parseBinaryExpression(BinaryOperator.Precedence.BIT_OR.level);
-
-        boolean hasLogicalAnd = false;
-        while (tokens.match(TokenType.LOGICAL_AND)) {
-            hasLogicalAnd = true;
-            SourceLocation location = tokens.consumeLocation();
-            Expression right = parseBinaryExpression(BinaryOperator.Precedence.BIT_OR.level);
-            left = new BinaryExpression(BinaryOperator.LOGICAL_AND, left, right, location);
-        }
-
-        if (hasLogicalAnd && tokens.match(TokenType.NULLISH_COALESCING)) {
-            throw new JSSyntaxErrorException("cannot mix '??' with '&&' or '||'");
-        }
-
-        return left;
-    }
-
-    private Expression parseLogicalOrExpression() {
-        Expression left = parseLogicalAndExpression();
-
-        if (tokens.match(TokenType.NULLISH_COALESCING)) {
-            // Parse CoalesceExpression: left ?? right ?? ...
-            // Cannot mix with || or && (ES2020 spec)
-            do {
-                SourceLocation location = tokens.consumeLocation();
-                Expression right = parseBinaryExpression(BinaryOperator.Precedence.BIT_OR.level);
-                left = new BinaryExpression(BinaryOperator.NULLISH_COALESCING, left, right, location);
-            } while (tokens.match(TokenType.NULLISH_COALESCING));
-            if (tokens.match(TokenType.LOGICAL_OR) || tokens.match(TokenType.LOGICAL_AND)) {
-                throw new JSSyntaxErrorException("cannot mix '??' with '&&' or '||'");
-            }
-            return left;
-        }
-
-        boolean hasLogicalOr = false;
-        while (tokens.match(TokenType.LOGICAL_OR)) {
-            hasLogicalOr = true;
-            SourceLocation location = tokens.consumeLocation();
-            Expression right = parseLogicalAndExpression();
-            left = new BinaryExpression(BinaryOperator.LOGICAL_OR, left, right, location);
-        }
-
-        if (hasLogicalOr && tokens.match(TokenType.NULLISH_COALESCING)) {
-            throw new JSSyntaxErrorException("cannot mix '??' with '&&' or '||'");
-        }
-
-        return left;
-    }
-
-    private boolean peekPastParensIsArrow() {
-        TokenCursor.TokenPosition start = tokens.saveTokenPosition();
-        try {
-            tokens.advance();
-            int depth = 1;
-            while (depth > 0 && !tokens.match(TokenType.EOF)) {
-                if (tokens.match(TokenType.LPAREN)) {
-                    depth++;
-                } else if (tokens.match(TokenType.RPAREN)) {
-                    depth--;
-                }
-                if (depth > 0) {
-                    tokens.advance();
-                }
-            }
-            if (depth == 0) {
-                tokens.advance();
-                // ArrowParameters [no LineTerminator here] =>
-                return tokens.match(TokenType.ARROW) && !tokens.hasNewlineBefore();
-            }
-            return false;
-        } finally {
-            tokens.restoreTokenPosition(start);
-        }
-    }
-
-    private ASTNode readArrowBody() {
-        return tokens.match(TokenType.LBRACE)
-                ? parserContext.statements.parseBlockStatementAsBody()
-                : parseAssignmentExpression();
+    /**
+     * Read an expression that cannot become a pattern as a whole: a shorthand initializer in it is an error unless it
+     * is in a pattern that the expression contains. One in the literal around the expression stays as it is.
+     */
+    private Expression readStandalone(Supplier<Expression> reader) {
+        SourceLocation enclosing = parserContext.shorthandInitializer;
+        parserContext.shorthandInitializer = null;
+        Expression expression = reader.get();
+        parserContext.rejectShorthandInitializer();
+        parserContext.shorthandInitializer = enclosing;
+        return expression;
     }
 
     void validateForInOfAssignmentTarget(Expression expression) {

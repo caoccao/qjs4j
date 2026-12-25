@@ -80,6 +80,24 @@ public class TailCallOptionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testTheOptionKeepsTheReceiverOfAnEvalInAWithStatement() {
+        JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setProperTailCalls(true));
+        try (var tailCalling = runtime.createContext()) {
+            assertThat(tailCalling
+                    .eval("""
+                            const object = { eval(value) { return (this === object) + value; } };
+                            with (object) {
+                              var results = [(function () { 'use strict'; return eval('a'); })(), (() => { 'use strict'; return eval(...['b']); })()];
+                            }
+                            results.push((function () { 'use strict'; return eval('1 + 1'); })());
+                            results.join()""")
+                    .toString()).isEqualTo("truea,trueb,2");
+        } finally {
+            runtime.close();
+        }
+    }
+
+    @Test
     public void testUsingResourcesAreDisposedAfterTheReturnedCall() {
         assertStringWithJavet("""
                 'use strict';

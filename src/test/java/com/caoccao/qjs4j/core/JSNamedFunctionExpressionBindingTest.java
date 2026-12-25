@@ -200,15 +200,17 @@ public class JSNamedFunctionExpressionBindingTest extends BaseJavetTest {
     }
 
     @Test
-    void testAnEvalInTheParameterListMayDeclareTheOwnName() {
-        // The var is a binding of the function's environment, around the parameters (ES2024
-        // FunctionDeclarationInstantiation step 20), which the parameter list's functions and the body both see: no
-        // binding of the name stands between the call and that environment (EvalDeclarationInstantiation step 3).
-        // V8 14 agrees; V8 15.8, which Javet runs, throws a SyntaxError, and no Test262 case settles it.
-        assertEvalString("(function g(a = eval('var g = 1'), b = () => typeof g + g) { return b(); })()", "number1");
-        assertEvalString("(function g(h = () => g, a = eval('var g = 1')) { return '' + h(); })()", "1");
-        assertEvalString("(function g(a = eval('var g = 1'), b = (v) => { g = v; }) { b(7); return '' + g; })()", "7");
-        assertEvalString("(function g(a = eval('var g = 1')) { g = 3; return '' + g; })()", "3");
+    void testAnEvalInTheParameterListCannotDeclareTheOwnName() {
+        // The own name counts as a lexical binding between the call and the variable environment, as in the V8 15.8
+        // that Javet runs. The specification has the name outside that environment (ES2024 15.2.5), so there it would
+        // be a new variable, as in V8 14, and no Test262 case settles it.
+        assertStringWithJavet("""
+                try {
+                  (function g(a = eval('var g = 1'), b = () => typeof g + g) { return b(); })();
+                } catch (e) { e.name + e.message; }""", """
+                try {
+                  (function g(h = () => g, a = eval('var g = 1')) { return String(h()); })();
+                } catch (e) { e.name + e.message; }""");
     }
 
     @Test

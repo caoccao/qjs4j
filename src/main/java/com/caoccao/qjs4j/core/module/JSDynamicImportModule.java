@@ -30,6 +30,7 @@ public final class JSDynamicImportModule {
     private int asyncEvaluationOrder;
     private JSPromise asyncEvaluationPromise;
     private JSDynamicImportModule cycleRoot;
+    private String defaultExportFunctionName;
     private JSObject deferredNamespace;
     private boolean deferredPreload;
     private JSValue evaluationError;
@@ -94,6 +95,14 @@ public final class JSDynamicImportModule {
 
     void decrementPendingAsyncDependencyCount() {
         this.pendingAsyncDependencyCount--;
+    }
+
+    /**
+     * The generated name under which the transformed source declares the default export when that is an anonymous
+     * function, or null.
+     */
+    public String defaultExportFunctionName() {
+        return defaultExportFunctionName;
     }
 
     JSObject deferredNamespace() {
@@ -179,6 +188,10 @@ public final class JSDynamicImportModule {
 
     void setCycleRoot(JSDynamicImportModule cycleRoot) {
         this.cycleRoot = cycleRoot;
+    }
+
+    void setDefaultExportFunctionName(String defaultExportFunctionName) {
+        this.defaultExportFunctionName = defaultExportFunctionName;
     }
 
     void setDeferredNamespace(JSObject deferredNamespace) {

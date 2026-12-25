@@ -34,16 +34,6 @@ public final class AssignmentExpression extends Expression {
         this.lhsIsIdentifierRef = lhsIsIdentifierRef;
     }
 
-    public AssignmentExpression(Expression left, AssignmentOperator operator, Expression right,
-            SourceLocation location) {
-        this(left, operator, right, false, location);
-    }
-
-    @Override
-    boolean computeDirectEvalVarArguments() {
-        return SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(right);
-    }
-
     @Override
     boolean containsSuspension(SyntaxQuery kind) {
         return kind.in(left) || kind.in(right);
@@ -53,16 +43,22 @@ public final class AssignmentExpression extends Expression {
         return left;
     }
 
+    /**
+     * The variable that names an anonymous function assigned to it: {@code a = function () {}} does, but
+     * {@code (a) = function () {}} and {@code o.a = function () {}} do not.
+     *
+     * @return the variable, or null when there is none
+     */
+    public Identifier getNamingTarget() {
+        return lhsIsIdentifierRef ? (Identifier) left : null;
+    }
+
     public AssignmentOperator getOperator() {
         return operator;
     }
 
     public Expression getRight() {
         return right;
-    }
-
-    public boolean isLhsIdentifierRef() {
-        return lhsIsIdentifierRef;
     }
 
 }

@@ -37,6 +37,8 @@ final class ObjectAndArrayParser extends GrammarProduction {
             TokenType expectedAfterElement) {
         tokens.expect(TokenType.LBRACKET);
         List<T> elements = new ArrayList<>();
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
         while (!tokens.match(TokenType.RBRACKET) && !tokens.match(TokenType.EOF)) {
             if (tokens.consumeIf(TokenType.COMMA)) {
                 elements.add(null);
@@ -50,6 +52,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 }
             }
         }
+        parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RBRACKET);
         return elements;
     }
@@ -92,9 +95,9 @@ final class ObjectAndArrayParser extends GrammarProduction {
     private Expression parseExpressionElement() {
         if (tokens.match(TokenType.ELLIPSIS)) {
             SourceLocation location = tokens.consumeLocation();
-            return new SpreadElement(parseSpreadArgument(), location);
+            return new SpreadElement(parseSpreadArgument(ExpressionParser::parseCoverElement), location);
         }
-        return parserContext.expressions.parseAssignmentExpression();
+        return parserContext.expressions.parseCoverElement();
     }
 
     Expression parseObjectExpression() {
@@ -102,12 +105,15 @@ final class ObjectAndArrayParser extends GrammarProduction {
         tokens.expect(TokenType.LBRACE);
 
         List<ObjectExpressionProperty> properties = new ArrayList<>();
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
 
         while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
             // Spread property: {...expr}
             if (tokens.match(TokenType.ELLIPSIS)) {
                 tokens.advance();
-                Expression argument = parseSpreadArgument();
+                // The rest element of an object pattern is no pattern itself.
+                Expression argument = parseSpreadArgument(ExpressionParser::parseAssignmentExpression);
                 properties.add(new ObjectExpressionProperty(null, argument, "spread", false, false, false));
                 if (!tokens.consumeIf(TokenType.COMMA)) {
                     break;
@@ -188,7 +194,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
             } else if (tokens.match(TokenType.COLON)) {
                 // Regular property: key: value
                 tokens.advance();
-                Expression value = parserContext.expressions.parseAssignmentExpression();
+                Expression value = parserContext.expressions.parseCoverElement();
                 properties.add(new ObjectExpressionProperty(key, value, "init", computed, false, false));
             } else if (!computed && key instanceof Identifier keyId && (tokens.match(TokenType.COMMA)
                     || tokens.match(TokenType.RBRACE) || tokens.match(TokenType.ASSIGN))) {
@@ -212,9 +218,13 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 // The shorthand value is an IdentifierReference to the variable.
                 parserContext.recordArgumentsUse(keyId.getName());
                 Expression value;
-                if (tokens.consumeIf(TokenType.ASSIGN)) {
+                if (tokens.match(TokenType.ASSIGN)) {
+                    SourceLocation initializer = tokens.consumeLocation();
+                    if (parserContext.shorthandInitializer == null) {
+                        parserContext.shorthandInitializer = initializer;
+                    }
                     Expression defaultValue = parserContext.expressions.parseAssignmentExpression();
-                    value = new AssignmentExpression(keyId, AssignmentOperator.ASSIGN, defaultValue,
+                    value = new AssignmentExpression(keyId, AssignmentOperator.ASSIGN, defaultValue, true,
                             keyId.getLocation());
                 } else {
                     value = keyId;
@@ -235,6 +245,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
             }
         }
 
+        parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RBRACE);
         return new ObjectExpression(properties, location);
     }
@@ -255,6 +266,8 @@ final class ObjectAndArrayParser extends GrammarProduction {
         tokens.expect(TokenType.LBRACE);
         List<ObjectPatternProperty> properties = new ArrayList<>();
         RestElement restElement = null;
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
         while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
             if (!properties.isEmpty() || restElement != null) {
                 tokens.expect(TokenType.COMMA);
@@ -264,6 +277,9 @@ final class ObjectAndArrayParser extends GrammarProduction {
             }
             if (tokens.match(TokenType.ELLIPSIS)) {
                 SourceLocation restLoc = tokens.consumeLocation();
+                if (tokens.match(TokenType.LBRACE) || tokens.match(TokenType.LBRACKET)) {
+                    throw new JSSyntaxErrorException("`...` must be followed by an identifier in declaration contexts");
+                }
                 Pattern restArgument = parsePattern();
                 restElement = new RestElement(restArgument, restLoc);
                 if (!tokens.match(TokenType.RBRACE)) {
@@ -291,6 +307,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
             }
             properties.add(new ObjectPatternProperty(key, parseBindingDefault(value), computed, shorthand));
         }
+        parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RBRACE);
         return new ObjectPattern(properties, restElement, location);
     }
@@ -306,8 +323,8 @@ final class ObjectAndArrayParser extends GrammarProduction {
     }
 
     /** A literal may have a comma after a spread, but a pattern may not have one after its rest element. */
-    private Expression parseSpreadArgument() {
-        Expression argument = parserContext.expressions.parseAssignmentExpression();
+    private Expression parseSpreadArgument(Function<ExpressionParser, Expression> reader) {
+        Expression argument = reader.apply(parserContext.expressions);
         if (tokens.match(TokenType.COMMA)) {
             parserContext.markSpreadBeforeComma(argument);
         }

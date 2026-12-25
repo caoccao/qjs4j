@@ -55,9 +55,6 @@ final class FunctionDeclarationCompiler {
         }
         Integer localIndex = compilerContext.scopeManager.findLocalInScopes(functionName);
         if (localIndex == null && compilerContext.inGlobalScope) {
-            if (!compilerContext.evalMode) {
-                compilerContext.nonDeletableGlobalBindings.add(functionName);
-            }
             compilerContext.emitTopLevelFunctionStore(functionName);
             return;
         }

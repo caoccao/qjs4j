@@ -96,9 +96,7 @@ public abstract sealed class ASTNode
          */
         CLOSURE(64),
         /** A direct eval call, which can declare variables in the function around it. */
-        DIRECT_EVAL_CALL(16384),
-        /** Direct eval that can introduce a var arguments binding. */
-        DIRECT_EVAL_VAR_ARGUMENTS(16),
+        DIRECT_EVAL_CALL(16),
         /** A super call, also in an arrow function. */
         SUPER_CALL(4096),
         /** A yield expression. */
@@ -130,9 +128,7 @@ public abstract sealed class ASTNode
             if (cached != null) {
                 return cached;
             }
-            boolean result = this == DIRECT_EVAL_VAR_ARGUMENTS
-                    ? node instanceof Expression expression && expression.computeDirectEvalVarArguments()
-                    : node.containsSuspension(this);
+            boolean result = node.containsSuspension(this);
             cache(node, result);
             return result;
         }

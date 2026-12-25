@@ -198,20 +198,13 @@ final class CompilerAnalysis {
         }
     }
 
-    static void scanAnnexBFunctions(CompilerContext compilerContext, Program program,
-            Set<String> declaredFuncVarNames) {
+    static void scanAnnexBFunctions(CompilerContext compilerContext, Program program) {
         if (compilerContext.strictMode) {
             return; // Annex B does not apply in strict mode
         }
         for (String name : program.getHoistedDeclarations().annexBFunctionNames()) {
-            if (compilerContext.blockedAnnexBFunctionNames.contains(name)) {
-                continue;
-            }
-            compilerContext.annexBFunctionNames.add(name);
-            if (!declaredFuncVarNames.contains(name)) {
-                // Create initial var binding only if the property doesn't already exist
-                // on the global object (ES2024 CreateGlobalVarBinding semantics).
-                compilerContext.emitter.emitConditionalVarInit(name);
+            if (!compilerContext.blockedAnnexBFunctionNames.contains(name)) {
+                compilerContext.annexBFunctionNames.add(name);
             }
         }
     }

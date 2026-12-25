@@ -417,13 +417,13 @@ public class ModuleLoaderTest extends ModuleFileTest {
         moduleRecord.setTransformedSource("const value = 1;\n");
         loader().cacheModule(resolvedSpecifier, moduleRecord);
 
-        assertThat(loader().isTransformedModuleSource("const value = 1;\n", resolvedSpecifier)).isTrue();
-        assertThat(loader().isTransformedModuleSource("export const value = 1;\n", resolvedSpecifier))
-                .as("the author's own text is not the generated text").isFalse();
+        assertThat(loader().findTransformedModule("const value = 1;\n", resolvedSpecifier)).isSameAs(moduleRecord);
+        assertThat(loader().findTransformedModule("export const value = 1;\n", resolvedSpecifier))
+                .as("the author's own text is not the generated text").isNull();
         // A synthetic file name never names a module, and neither does one nothing has cached.
-        assertThat(loader().isTransformedModuleSource("const value = 1;\n", "<eval>")).isFalse();
-        assertThat(loader().isTransformedModuleSource("const value = 1;\n", null)).isFalse();
-        assertThat(loader().isTransformedModuleSource("const value = 1;\n", "unresolvable.mjs")).isFalse();
+        assertThat(loader().findTransformedModule("const value = 1;\n", "<eval>")).isNull();
+        assertThat(loader().findTransformedModule("const value = 1;\n", null)).isNull();
+        assertThat(loader().findTransformedModule("const value = 1;\n", "unresolvable.mjs")).isNull();
         assertThat(context.hasPendingException())
                 .as("an unresolvable name is answered, not thrown, and leaves no exception behind").isFalse();
     }

@@ -20,47 +20,48 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.vm.VarRef;
 
+import java.util.HashMap;
 import java.util.Map;
-import java.util.Set;
 
 /**
- * The identity of one direct eval's lexical environment. The eval code carries it, every function created inside the
- * eval inherits it, and a direct eval nested in that code gets an environment chained to it. The overlay a direct eval
- * installs on the global object is only visible to code whose environment is the eval's own or nested within it: a
- * function the eval merely calls, or one an earlier eval created, resolves its free names on its own.
+ * The bindings around the call of a direct eval, by name. The code of the eval looks its free names up here, as do the
+ * functions it creates, also after the eval has returned: a loop's binding stays that of the iteration that called
+ * eval. The environment of an eval that eval code calls is nested in the one of that code. The variables that sloppy
+ * eval code declares in a function are not here but in the function's frame, which is asked first.
  */
 public final class JSEvalEnvironment {
-    /** The caller's bindings the eval exposes, by name, which a direct eval's caller always has. */
-    private Map<String, VarRef> callerBindings;
-    /** The names among {@link #callerBindings} that are constant. */
-    private Set<String> constantCallerBindingNames;
-    /** The bindings among {@link #callerBindings} that a var of the eval code hides, by name. */
-    private Map<String, VarRef> hiddenCallerBindings;
-    /** The names that the eval code cannot assign: constants, and the names of function expressions. */
-    private Set<String> immutableNames;
+    private final Map<String, JSEvalBinding> bindings = new HashMap<>();
     private final JSEvalEnvironment parent;
     private JSObject variableObject;
 
-    public JSEvalEnvironment(JSEvalEnvironment parent) {
+    /**
+     * @param parent
+     *            the environment that the calling function has, as eval code created it, or null
+     */
+    JSEvalEnvironment(JSEvalEnvironment parent) {
         this.parent = parent;
     }
 
-    /** Visit the bindings that {@link #getCallerBinding(String)} returns. */
-    void forEachCallerBinding(CallerBindingVisitor visitor) {
-        callerBindings.forEach((name, home) -> visitor.visit(name, home, constantCallerBindingNames.contains(name)));
+    /** Bind a name, in place of a binding it has. */
+    void bind(String name, VarRef variable, JSEvalBinding.Kind kind) {
+        bindings.put(name, new JSEvalBinding(name, variable, kind));
     }
 
     /**
-     * A binding of the eval's caller, or of a function enclosing it, that the eval exposes under a name: the eval code
-     * reads and writes it on the overlay while it runs, and a function it created by name afterwards, as a function
-     * that captured it would.
+     * The nearest binding of a name around the call.
      *
      * @param name
      *            the name
-     * @return the binding, or null when the eval exposes none by the name, or only one that cannot change
+     * @return the binding, or null when there is none before the bindings of the module or the global scope
      */
-    public VarRef getCallerBinding(String name) {
-        return callerBindings.get(name);
+    public JSEvalBinding getBinding(String name) {
+        for (JSEvalEnvironment environment = this; environment != null; environment = environment.parent) {
+            JSEvalBinding binding = environment.bindings.get(name);
+            if (binding != null) {
+                return binding;
+            }
+        }
+        return null;
     }
 
     /**
@@ -79,96 +80,13 @@ public final class JSEvalEnvironment {
         return variableObject;
     }
 
-    /**
-     * Whether an eval between the code in this environment and another eval around it exposed a binding under a name.
-     * That eval has ended when the overlay of the outer one is the nearest with the name, and its caller's binding is
-     * nearer all the same.
-     *
-     * @param name
-     *            the name
-     * @param outer
-     *            the environment of the outer eval
-     * @return true when the overlay of the outer eval has another binding under the name than the code sees
-     */
-    boolean hasNearerCallerBinding(String name, JSEvalEnvironment outer) {
-        for (JSEvalEnvironment environment = this; environment != outer; environment = environment.parent) {
-            if (environment.isBoundToCaller(name)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether the eval exposes a binding of its caller under a name, rather than a var of eval code. */
-    boolean isBoundToCaller(String name) {
-        return callerBindings.containsKey(name)
-                || immutableNames.contains(name) && !hiddenCallerBindings.containsKey(name);
-    }
-
-    /**
-     * Whether a binding {@link #getCallerBinding(String)} returns is constant.
-     *
-     * @param name
-     *            the name of the binding
-     * @return true for a {@code const} or {@code using} binding
-     */
-    public boolean isConstantCallerBinding(String name) {
-        return constantCallerBindingNames.contains(name);
-    }
-
-    /** Whether code in this environment sees the bindings of {@code other}: it is that environment or nested in it. */
-    public boolean isWithin(JSEvalEnvironment other) {
-        for (JSEvalEnvironment environment = this; environment != null; environment = environment.parent) {
-            if (environment == other) {
-                return true;
-            }
-        }
-        return false;
+    /** Whether this environment itself, not one around it, binds a name. */
+    boolean isBound(String name) {
+        return bindings.containsKey(name);
     }
 
     /** The variable object, or null when the eval code put nothing in it. */
-    public JSObject peekVariableObject() {
+    JSObject peekVariableObject() {
         return variableObject;
-    }
-
-    /**
-     * Expose a binding of the caller again that a var of the eval code hid, as the var was deleted.
-     *
-     * @param name
-     *            the name
-     * @return the binding, or null when the var hid none
-     */
-    VarRef restoreCallerBinding(String name) {
-        VarRef home = hiddenCallerBindings.remove(name);
-        if (home != null) {
-            callerBindings.put(name, home);
-        }
-        return home;
-    }
-
-    /**
-     * Record the caller's bindings the eval exposes. The maps are the overlay's own, so a binding a var of the eval
-     * code takes over is in them too.
-     *
-     * @param callerBindings
-     *            the variables of the caller, by name
-     * @param hiddenCallerBindings
-     *            those that a var of the eval code hides
-     * @param immutableNames
-     *            the names that cannot be assigned, also those that are bound to a value of their own
-     * @param constantCallerBindingNames
-     *            the names of constants
-     */
-    void setCallerBindings(Map<String, VarRef> callerBindings, Map<String, VarRef> hiddenCallerBindings,
-            Set<String> immutableNames, Set<String> constantCallerBindingNames) {
-        this.callerBindings = callerBindings;
-        this.hiddenCallerBindings = hiddenCallerBindings;
-        this.immutableNames = immutableNames;
-        this.constantCallerBindingNames = constantCallerBindingNames;
-    }
-
-    @FunctionalInterface
-    interface CallerBindingVisitor {
-        void visit(String name, VarRef home, boolean constant);
     }
 }

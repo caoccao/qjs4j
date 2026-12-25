@@ -130,7 +130,7 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
         BytecodeEmitter emitter = computedClass("DynamicClass", constructor, true);
 
         assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSVirtualMachineException.class)
-                .hasMessageContaining("parent class must be constructor");
+                .hasMessageContaining("Class extends value undefined is not a constructor or null");
     }
 
     @Test

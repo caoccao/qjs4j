@@ -16,10 +16,10 @@
 
 package com.caoccao.qjs4j.core.module;
 
+import com.caoccao.qjs4j.compilation.ast.ModuleExport;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
-import com.caoccao.qjs4j.compilation.ast.Statement;
+import com.caoccao.qjs4j.compilation.compiler.Compiler;
 import com.caoccao.qjs4j.compilation.lexer.*;
-import com.caoccao.qjs4j.compilation.parser.Parser;
 import com.caoccao.qjs4j.core.JSContext;
 
 import java.util.*;
@@ -38,117 +38,68 @@ public final class ModuleSourceScan {
                     "throw", "typeof", "void", "yield"));
     private final JSContext context;
     private ModuleDeclarationScan declarations;
+    private List<ModuleExport> exports;
     private final String sourceCode;
     private boolean tokenized;
     private List<Token> tokens;
 
     public ModuleSourceScan(JSContext context, String sourceCode) {
+        this(context, sourceCode, null);
+    }
+
+    /**
+     * @param exports
+     *            what the parser found, when the source has been compiled before, or null
+     */
+    ModuleSourceScan(JSContext context, String sourceCode, List<ModuleExport> exports) {
         this.context = context;
         this.sourceCode = sourceCode;
+        this.exports = exports;
+    }
+
+    private int countLineFeeds(int from, int to) {
+        int count = 0;
+        for (int i = from; i < to; i++) {
+            if (sourceCode.charAt(i) == '\n') {
+                count++;
+            }
+        }
+        return count;
     }
 
     /**
-     * The offset just past a default-export expression that begins at {@code start}.
+     * The exports that a module declares or gives a value, as the parser finds them. Where a declaration or an
+     * expression ends is a grammar question that counting brackets cannot answer: a brace can be in a parameter list, a
+     * regular expression or a template, and {@code export default 1 +} is balanced and goes on in the next line.
      *
-     * @param start
-     *            the offset of the expression's first token
-     * @param boundary
-     *            the offset of the next top-level declaration, or the end of the source
-     * @return the end offset, or -1 when the text does not parse
+     * @return the exports, by the zero-based line index of the {@code export} keyword; empty when the source does not
+     *         parse
      */
-    private int defaultExportExpressionEnd(int start, int boundary) {
-        String expressionText = sourceCode.substring(start, Math.max(start, boundary));
-        List<Statement> statements;
-        try {
-            // The assignment target puts what follows in expression position — without it a leading
-            // `{` opens a block rather than an object literal — and costs a known two characters.
-            statements = new Parser(new Lexer("x=" + expressionText), true).parse().getBody();
-        } catch (RuntimeException notParsable) {
-            context.clearPendingException();
-            return -1;
-        }
-        int end = statements.size() > 1 && statements.get(1) != null
-                ? statements.get(1).getLocation().offset() - "x=".length()
-                : expressionText.length();
-        end = Math.max(0, Math.min(end, expressionText.length()));
-        // Walk back over what is not the expression: the terminating semicolon, whitespace, and
-        // comments, which masking turns into whitespace. Trimming only whitespace drew a trailing
-        // `// comment` into the expression and produced `let X = (0, e;\n// comment);`.
-        String maskedExpressionText = maskModuleComments(expressionText);
-        while (end > 0 && Character.isWhitespace(maskedExpressionText.charAt(end - 1))) {
-            end--;
-        }
-        if (end > 0 && maskedExpressionText.charAt(end - 1) == ';') {
-            end--;
-            while (end > 0 && Character.isWhitespace(maskedExpressionText.charAt(end - 1))) {
-                end--;
+    public Map<Integer, ExportedCode> exportedCode() {
+        if (exports == null) {
+            if (!hasExportedCode()) {
+                return Map.of();
+            }
+            try {
+                exports = new Compiler(sourceCode, "<module>").setContext(context).parse(true).getExports();
+            } catch (RuntimeException invalidSource) {
+                // The compiler supplies the syntax error.
+                context.clearPendingException();
+                return Map.of();
             }
         }
-        return end == 0 ? -1 : start + end;
-    }
-
-    /**
-     * Where each {@code export default <expression>} in a module really ends, decided by the parser.
-     * <p>
-     * Counting brackets, braces and parentheses and taking lines while they are unbalanced cannot answer this. Balanced
-     * delimiters do not mark the end of an AssignmentExpression: {@code export default 1 +} is balanced and incomplete,
-     * so such a transform would emit {@code let X = (0, 1 +);} and a valid module would fail to parse at a position in
-     * generated text. It would also count delimiters inside regular-expression literals, which it has no way to
-     * recognise, so {@code export default /\(/;} would swallow the statement after it.
-     * <p>
-     * Where an expression ends is a grammar question — operators, conditionals, member and call continuations, template
-     * substitutions, comments and automatic semicolon insertion all bear on it — and the parser is the only thing here
-     * that knows the grammar. The expression is parsed in expression position (an assignment target is prefixed, so an
-     * opening brace is an object literal rather than a block) and bounded at the next top-level declaration, so nothing
-     * after it can be drawn in.
-     *
-     * @return the extents, by the zero-based line index of the {@code export} keyword; empty when the source cannot be
-     *         scanned
-     */
-    public Map<Integer, DefaultExportExtent> defaultExportExtents() {
-        if (sourceCode == null || !sourceCode.contains("export")) {
-            return Map.of();
+        Map<Integer, ExportedCode> exportedCode = new HashMap<>();
+        int offset = 0;
+        int lineIndex = 0;
+        for (ModuleExport export : exports) {
+            lineIndex += countLineFeeds(offset, export.offset());
+            int endLineIndex = lineIndex + countLineFeeds(export.offset(), export.end());
+            int lineEnd = sourceCode.indexOf('\n', export.end());
+            exportedCode.put(lineIndex, new ExportedCode(export, sourceCode.substring(export.start(), export.end()),
+                    endLineIndex, sourceCode.substring(export.end(), lineEnd < 0 ? sourceCode.length() : lineEnd)));
+            offset = export.offset();
         }
-        List<Token> tokens = tokens();
-        if (tokens == null) {
-            return Map.of();
-        }
-        Map<Integer, DefaultExportExtent> extents = new HashMap<>();
-        for (int index = nextModuleDeclaration(tokens, 0); index >= 0; index = nextModuleDeclaration(tokens,
-                index + 1)) {
-            Token token = tokens.get(index);
-            if (token.type() != TokenType.EXPORT || index + 2 >= tokens.size()
-                    || tokens.get(index + 1).type() != TokenType.DEFAULT) {
-                continue;
-            }
-            Token firstExpressionToken = tokens.get(index + 2);
-            if (firstExpressionToken.type() == TokenType.FUNCTION || firstExpressionToken.type() == TokenType.CLASS
-                    || (firstExpressionToken.type() == TokenType.ASYNC && index + 3 < tokens.size()
-                            && tokens.get(index + 3).type() == TokenType.FUNCTION)) {
-                // A default-exported declaration ends at its body, which the transformer finds by
-                // matching braces — that much a delimiter count really can do.
-                continue;
-            }
-            int expressionStart = firstExpressionToken.offset();
-            int nextDeclaration = nextModuleDeclaration(tokens, index + 1);
-            int boundary = nextDeclaration >= 0 ? tokens.get(nextDeclaration).offset() : sourceCode.length();
-            int expressionEnd = defaultExportExpressionEnd(expressionStart, boundary);
-            if (expressionEnd < 0) {
-                continue;
-            }
-            int lineEnd = sourceCode.indexOf('\n', expressionEnd);
-            if (lineEnd < 0) {
-                lineEnd = sourceCode.length();
-            }
-            String trailingText = sourceCode.substring(expressionEnd, lineEnd).strip();
-            if (trailingText.startsWith(";")) {
-                trailingText = trailingText.substring(1).strip();
-            }
-            extents.put(lineIndexOfOffset(sourceCode, token.offset()),
-                    new DefaultExportExtent(sourceCode.substring(expressionStart, expressionEnd),
-                            lineIndexOfOffset(sourceCode, expressionEnd), trailingText));
-        }
-        return extents;
+        return exportedCode;
     }
 
     /**
@@ -190,6 +141,22 @@ public final class ModuleSourceScan {
             }
         }
         return prefix;
+    }
+
+    /** Whether an export has a declaration or a value, or may have one as the source does not tokenise. */
+    private boolean hasExportedCode() {
+        if (sourceCode == null || !sourceCode.contains(JSKeyword.EXPORT)) {
+            return false;
+        }
+        List<Token> tokens = tokens();
+        for (int index = tokens == null ? -1 : nextModuleDeclaration(tokens, 0); index >= 0
+                && index + 1 < tokens.size(); index = nextModuleDeclaration(tokens, index + 1)) {
+            TokenType next = tokens.get(index + 1).type();
+            if (tokens.get(index).type() == TokenType.EXPORT && next != TokenType.LBRACE && next != TokenType.MUL) {
+                return true;
+            }
+        }
+        return tokens == null;
     }
 
     /** Whether a line feed separates two consecutive tokens of {@link #sourceCode}. */
@@ -259,8 +226,9 @@ public final class ModuleSourceScan {
      * line, and {@code const t = 1; export const v = 15;} would not be recognised as an export at all because the
      * keyword is not first on its line.
      * <p>
-     * This does not make module handling a parser: the declaration's <em>contents</em> are still read textually
-     * afterwards. What it fixes is which text that is.
+     * This does not make module handling a parser: import declarations and export lists are still read textually
+     * afterwards. What it fixes is which text that is. What an export declares comes from the parser: see
+     * {@link #exportedCode()}.
      *
      * @return the scan, or {@code null} when the source cannot be tokenised, in which case callers fall back to the
      *         regular expressions
@@ -320,8 +288,7 @@ public final class ModuleSourceScan {
      * <p>
      * That is every {@code import} form, and the {@code export} forms that end at a module specifier or at the closing
      * brace of an export clause. {@code export default …} and {@code export <declaration>} are not included: their
-     * extent is a declaration body, which is the parser's job, and the transformer's existing multi-line lookahead
-     * already handles them.
+     * extent is a declaration body, which is the parser's job: see {@link #exportedCode()}.
      *
      * @param tokens
      *            the token list
@@ -408,25 +375,6 @@ public final class ModuleSourceScan {
             return tokens.get(start).type() == TokenType.IMPORT;
         }
         return tokens.get(index - 1).type() == TokenType.FROM;
-    }
-
-    /**
-     * The zero-based index of the line an offset falls on.
-     *
-     * @param sourceCode
-     *            the source
-     * @param offset
-     *            the offset
-     * @return the line index
-     */
-    static int lineIndexOfOffset(String sourceCode, int offset) {
-        int lineIndex = 0;
-        for (int index = 0; index < offset && index < sourceCode.length(); index++) {
-            if (sourceCode.charAt(index) == '\n') {
-                lineIndex++;
-            }
-        }
-        return lineIndex;
     }
 
     /**
@@ -742,16 +690,18 @@ public final class ModuleSourceScan {
     }
 
     /**
-     * Where one {@code export default <expression>} ends, and what follows it on its last line.
+     * What one {@code export} declares or gives a value, and what follows it on its last line.
      *
-     * @param expression
-     *            the expression's text, exactly as written
+     * @param export
+     *            what the parser found
+     * @param text
+     *            the text of the declaration or value, exactly as written
      * @param endLineIndex
-     *            the zero-based index of the line the expression ends on
+     *            the zero-based index of the line it ends on
      * @param trailingText
-     *            the code that followed it on that line, without the terminating semicolon; empty when nothing did
+     *            the rest of that line; empty when nothing follows
      */
-    public record DefaultExportExtent(String expression, int endLineIndex, String trailingText) {
+    public record ExportedCode(ModuleExport export, String text, int endLineIndex, String trailingText) {
     }
 
     /**

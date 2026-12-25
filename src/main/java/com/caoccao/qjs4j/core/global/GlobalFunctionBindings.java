@@ -32,55 +32,47 @@ public final class GlobalFunctionBindings {
 
     public static void checkEvalVars(JSObject global, Set<String> vars, Set<String> functions) {
         for (String name : vars) {
-            if (functions != null && functions.contains(name)) {
-                continue;
-            }
-            if (!global.has(JSPropertyKey.fromString(name)) && !global.isExtensible()) {
-                throw new JSException(global.getContext().throwTypeError("cannot define variable '" + name + "'"));
+            if (!functions.contains(name)) {
+                checkVar(global, name);
             }
         }
     }
 
-    public static JSPropertyDescriptor checkFunction(JSObject global, String name) {
+    /** CanDeclareGlobalFunction, with an exception when the global object cannot take the function. */
+    public static void checkFunction(JSObject global, String name) {
         JSPropertyDescriptor existing = global.getOwnPropertyDescriptor(JSPropertyKey.fromString(name));
-        boolean allowed = existing == null
-                ? global.isExtensible()
-                : existing.isConfigurable()
-                        || !existing.isAccessorDescriptor() && existing.isWritable() && existing.isEnumerable();
-        if (!allowed) {
-            throw new JSException(global.getContext().throwTypeError("cannot define variable '" + name + "'"));
-        }
-        return existing;
-    }
-
-    public static void finish(JSObject global, Set<String> names, boolean eval) {
-        for (String name : names) {
-            JSPropertyKey key = JSPropertyKey.fromString(name);
-            if (!global.has(key)) {
-                continue;
-            }
-            JSValue value = global.get(key);
-            if (eval) {
-                JSPropertyDescriptor existing = global.getOwnPropertyDescriptor(key);
-                if (existing != null && !existing.isConfigurable()) {
-                    JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
-                    descriptor.setValue(value);
-                    descriptor.setWritable(existing.isWritable());
-                    descriptor.setEnumerable(existing.isEnumerable());
-                    descriptor.setConfigurable(false);
-                    global.defineProperty(key, descriptor);
-                    continue;
-                }
-            }
-            global.defineProperty(key, value,
-                    eval ? JSPropertyDescriptor.DataState.All : JSPropertyDescriptor.DataState.EnumerableWritable);
+        if (existing == null) {
+            checkVar(global, name);
+        } else if (!existing.isConfigurable()
+                && (existing.isAccessorDescriptor() || !existing.isWritable() || !existing.isEnumerable())) {
+            throw new JSException(
+                    global.getContext().throwTypeError("Identifier '" + name + "' has already been declared"));
         }
     }
 
-    public static void prepareEvalFunction(JSObject global, String name, JSPropertyDescriptor existing) {
+    /** CanDeclareGlobalVar, with an exception when the global object cannot take the variable. */
+    public static void checkVar(JSObject global, String name) {
+        if (!global.isExtensible() && !global.hasOwnProperty(JSPropertyKey.fromString(name))) {
+            throw new JSException(
+                    global.getContext().throwTypeError("Cannot add property " + name + ", object is not extensible"));
+        }
+    }
+
+    /** CreateGlobalVarBinding for a var of eval code, which can be deleted. One that exists keeps its value. */
+    public static void createEvalVar(JSObject global, String name) {
+        JSPropertyKey key = JSPropertyKey.fromString(name);
+        if (!global.hasOwnProperty(key)) {
+            global.defineProperty(key, JSUndefined.INSTANCE, JSPropertyDescriptor.DataState.All);
+        }
+    }
+
+    /** Create the global binding of a function of eval code, which the code gives the function to. */
+    public static void prepareEvalFunction(JSObject global, String name) {
+        JSPropertyKey key = JSPropertyKey.fromString(name);
+        JSPropertyDescriptor existing = global.getOwnPropertyDescriptor(key);
         if (existing == null || existing.isConfigurable()) {
             JSValue value = existing != null && existing.hasValue() ? existing.getValue() : JSUndefined.INSTANCE;
-            global.createDataProperty(JSPropertyKey.fromString(name), value);
+            global.createDataProperty(key, value);
         }
     }
 }
