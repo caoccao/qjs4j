@@ -723,16 +723,6 @@ public non-sealed class JSObject extends JSValue {
     private boolean failSet(JSPropertyKey key, boolean throwOnFailure) {
         JSContext running = context.getRunningContext();
         if (throwOnFailure && running.isStrictMode()) {
-            // Direct eval resolves identifiers through properties the engine puts on the global for
-            // the duration of the call, so an immutable binding — a `const`, a class name, a named
-            // function expression's own name — is a non-writable property while eval runs. Writing
-            // to one is an assignment to a binding, not to a property, and reporting it as a
-            // property write named an object the script never mentioned.
-            if (context.isInBareVariableAssignment() && key.isString()
-                    && context.hasEvalOverlayBinding(key.asString())) {
-                running.throwTypeError("Assignment to constant variable.");
-                return false;
-            }
             running.throwTypeError("Cannot assign to read only property '" + key.toPropertyString() + "' of "
                     + getObjectDescriptionForError(false));
         }

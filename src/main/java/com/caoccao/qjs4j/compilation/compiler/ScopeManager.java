@@ -297,7 +297,8 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
                     constantLocalIndexes.set(localIndex);
                 }
                 // A named function expression's own name is in an environment of its own around the function's
-                // (ES2024 15.2.5), beyond the variable environment of a call in the parameter list too.
+                // (ES2024 15.2.5), so a var of eval code in the body hides it. To eval code in the parameter list it is
+                // a lexical binding, which makes such a var a SyntaxError, as in V8 15.
                 boolean functionName = scope.isFunctionNameLocal(name);
                 boolean catchParameter = false;
                 if ((varDepth < 0 || depth < varDepth) && scope.isSimpleCatchParam(name)) {
@@ -323,7 +324,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
                     }
                 }
                 if (varDepth < 0 || depth < varDepth
-                        ? !catchParameter && !functionName
+                        ? !catchParameter
                         : depth == varDepth && scope.isLexicalLocal(name)) {
                     if (lexicalLocalIndexes == null) {
                         lexicalLocalIndexes = new BitSet();

@@ -83,6 +83,11 @@ final class ParserContext {
     boolean parsingClassWithSuper;
     final ExpressionPrimaryParser primary;
     final Deque<int[]> savedFunctionNestingStack = new ArrayDeque<>();
+    /**
+     * The {@code =} of the first shorthand property with an initializer, {@code {a = 1}}, in the literal being read, or
+     * null. Only a pattern can have one, and what comes after the literal decides whether it is a pattern.
+     */
+    SourceLocation shorthandInitializer;
     private Set<Expression> spreadsBeforeComma;
     int statementNesting;
     final StatementParser statements;
@@ -484,6 +489,13 @@ final class ParserContext {
             directEvalCallOffsets = Arrays.copyOf(directEvalCallOffsets, Math.max(4, directEvalCallCount * 2));
         }
         directEvalCallOffsets[directEvalCallCount++] = offset;
+    }
+
+    /** Reject the shorthand initializer in the literal that has just been read, as the literal is no pattern. */
+    void rejectShorthandInitializer() {
+        if (shorthandInitializer != null) {
+            throw new JSSyntaxErrorException("Invalid shorthand property initializer", shorthandInitializer);
+        }
     }
 
     void setStrictMode(boolean strict) {

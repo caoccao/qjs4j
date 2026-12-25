@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 final class ExpressionParser extends GrammarProduction {
 
@@ -54,160 +55,15 @@ final class ExpressionParser extends GrammarProduction {
         return finishArrow(params, body, async, location);
     }
 
+    /** Read an expression that is no part of a pattern, whatever comes after it. */
     Expression parseAssignmentExpression() {
-        SourceLocation location = tokens.getLocation();
-
-        // ES2024 12.7.1: Escaped contextual keywords (e.g. \u0061sync) are IDENTIFIER tokens, so an escaped `async`
-        // before `function` on the same line is an identifier followed by a token that cannot follow it, as V8
-        // reports it.
-        if (tokens.match(TokenType.IDENTIFIER) && tokens.current().escaped()
-                && JSKeyword.ASYNC.equals(tokens.current().value()) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
-            throw new JSSyntaxErrorException("Unexpected token 'function'");
-        }
-        if (tokens.match(TokenType.ASYNC)) {
-            SourceLocation asyncLocation = location;
-            TokenCursor.TokenPosition start = tokens.saveTokenPosition();
-
-            tokens.advance();
-
-            if (!tokens.hasNewlineBefore()) {
-                if (tokens.match(TokenType.FUNCTION)) {
-                    Expression asyncFunc = parserContext.functions.parseFunctionExpression(true, asyncLocation);
-                    return parserContext.primary.parsePostPrimaryExpression(asyncFunc);
-                }
-
-                if (tokens.current().type().isIdentifierCandidate() && tokens.nextIs(TokenType.ARROW)) {
-                    Identifier param = parserContext.parseIdentifier();
-                    parserContext.validateBindingIdentifier(param.getName(), true);
-                    if (tokens.hasNewlineBefore()) {
-                        // ArrowParameters [no LineTerminator here] =>
-                        throw new JSSyntaxErrorException("Unexpected token '=>'");
-                    }
-                    tokens.expect(TokenType.ARROW);
-
-                    return parseArrowBody(new FunctionParams(List.of(param), null, null), true, asyncLocation);
-                }
-
-                if (tokens.match(TokenType.LPAREN) && peekPastParensIsArrow()) {
-                    int enclosingAsyncNesting = parserContext.enterArrowFunction(true);
-                    boolean savedInClassStaticInit = parserContext.inClassStaticInit;
-                    parserContext.inClassStaticInit = false;
-                    try {
-                        tokens.advance();
-                        FunctionParams funcParams = parserContext.functions.parseFunctionParameters();
-                        tokens.advance();
-
-                        return finishArrow(funcParams, readArrowBody(), true, location);
-                    } finally {
-                        parserContext.inClassStaticInit = savedInClassStaticInit;
-                        parserContext.exitArrowFunction(enclosingAsyncNesting);
-                    }
-                }
-            }
-
-            tokens.restoreTokenPosition(start);
-        }
-
-        // YieldExpression is at AssignmentExpression level per ES2024 spec (14.4)
-        // It must NOT be parsed at UnaryExpression level (e.g. "void yield" must be SyntaxError in generators)
-        if (tokens.match(TokenType.YIELD) && !parserContext.isYieldIdentifierAllowed()) {
-            if (parserContext.generatorFunctionNesting > 0) {
-                if (!parserContext.inFunctionBody) {
-                    throw new JSSyntaxErrorException(
-                            "'yield' expression not allowed in formal parameters of a generator function");
-                }
-                SourceLocation yieldLocation = tokens.consumeLocation();
-
-                boolean delegate = false;
-                // Per ES2024 14.4: yield [no LineTerminator here] * AssignmentExpression
-                if (!tokens.hasNewlineBefore() && tokens.match(TokenType.MUL)) {
-                    delegate = true;
-                    tokens.advance();
-                }
-
-                Expression argument = null;
-                // yield* requires an operand, which a line terminator can precede.
-                if (delegate || !tokens.hasNewlineBefore() && !isAfterExpression(tokens.current().type())) {
-                    argument = parseAssignmentExpression();
-                }
-
-                return new YieldExpression(argument, delegate, yieldLocation);
-            }
-            // In strict mode outside a generator, yield is a reserved word — fall through
-            // to parseConditionalExpression which will error when it hits yield
-        }
-
-        Expression left = parseConditionalExpression();
-
-        if (tokens.match(TokenType.ARROW) && !tokens.hasNewlineBefore()) {
-            FunctionParams params;
-            if (ParserContext.isIdentifierReference(left)) {
-                params = AssignmentPatterns.convertArrowParameters(parserContext, List.of(left));
-            } else if (left instanceof SequenceExpression parenthesized) {
-                params = AssignmentPatterns.convertArrowParameters(parserContext, parenthesized.getExpressions());
-            } else {
-                // [a] => 1, a + b => 1, (a)(b) => 1, and an arrow's body before a second arrow: no parameter list.
-                throw new JSSyntaxErrorException("Malformed arrow function parameter list");
-            }
-
-            tokens.advance();
-
-            return parseArrowBody(params, false, location);
-        }
-
-        AssignmentOperator operator = AssignmentOperator.fromToken(tokens.current().type());
-        if (operator != null) {
-            if (!(left instanceof Identifier) && !(left instanceof MemberExpression)
-                    && !(left instanceof ArrayExpression) && !(left instanceof ObjectExpression)
-                    && !(left instanceof CallExpression)) {
-                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
-            }
-            // Parenthesized ObjectExpression/ArrayExpression are not valid destructuring targets (spec 13.15.1)
-            if (parserContext.isParenthesizedExpression(left)
-                    && (left instanceof ObjectExpression || left instanceof ArrayExpression)) {
-                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
-            }
-            if (left instanceof Identifier newTargetId && "new.target".equals(newTargetId.getName())) {
-                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
-            }
-            if (left instanceof Identifier importMetaId && "import.meta".equals(importMetaId.getName())) {
-                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
-            }
-            // PrimaryExpression: this — AssignmentTargetType is "invalid" (spec 13.2.1)
-            if (left instanceof Identifier thisId && JSKeyword.THIS.equals(thisId.getName())) {
-                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
-            }
-            // In strict mode, CallExpression as assignment LHS is an early SyntaxError
-            // (follows QuickJS; V8 uses web-compat runtime error instead)
-            if (parserContext.strictMode && left instanceof CallExpression) {
-                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
-            }
-            // OptionalExpression is never a valid assignment target (spec 13.15.1)
-            if (left.containsOptionalChain()) {
-                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
-            }
-            if (parserContext.strictMode && left instanceof Identifier identifier) {
-                String identifierName = identifier.getName();
-                if (JSKeyword.EVAL.equals(identifierName) || JSKeyword.ARGUMENTS.equals(identifierName)) {
-                    throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
-                }
-            }
-
-            location = tokens.getLocation();
-            tokens.advance();
-            Expression right = parseAssignmentExpression();
-
-            if (operator == AssignmentOperator.ASSIGN
-                    && (left instanceof ArrayExpression || left instanceof ObjectExpression)) {
-                AssignmentPatterns.validateAssignmentPatternTarget(parserContext, left);
-            }
-
-            // Only a variable that is not in parentheses names an anonymous function (ES2024 13.15.2).
-            boolean isIdentifierRef = left instanceof Identifier && !parserContext.isParenthesizedExpression(left);
-            return new AssignmentExpression(left, operator, right, isIdentifierRef, location);
-        }
-
-        return left;
+        // Not through readStandalone(), whose frames would use up the stack that nested expressions need.
+        SourceLocation enclosing = parserContext.shorthandInitializer;
+        parserContext.shorthandInitializer = null;
+        Expression expression = readAssignmentExpression();
+        parserContext.rejectShorthandInitializer();
+        parserContext.shorthandInitializer = enclosing;
+        return expression;
     }
 
     private Expression parseBinaryExpression(int minimumPrecedence) {
@@ -245,6 +101,20 @@ final class ExpressionParser extends GrammarProduction {
         return test;
     }
 
+    /**
+     * Read an element of an array literal, an object literal or a list in parentheses, which can be part of a pattern
+     * together with it.
+     */
+    Expression parseCoverElement() {
+        SourceLocation earlier = parserContext.shorthandInitializer;
+        parserContext.shorthandInitializer = null;
+        Expression expression = readAssignmentExpression();
+        if (earlier != null) {
+            parserContext.shorthandInitializer = earlier;
+        }
+        return expression;
+    }
+
     private Expression parseExponentiationExpression() {
         TokenType firstTokenType = tokens.current().type();
         Expression left = parserContext.primary.parseUnaryExpression();
@@ -277,6 +147,22 @@ final class ExpressionParser extends GrammarProduction {
         }
 
         return new SequenceExpression(expressionsList, location);
+    }
+
+    /** Read the first expression in the head of a for loop, which is a target before {@code in} and {@code of}. */
+    Expression parseForHeadExpression() {
+        return readStandalone(() -> {
+            Expression expression = readAssignmentExpression();
+            if (tokens.match(TokenType.IN) || tokens.match(TokenType.OF)) {
+                parserContext.shorthandInitializer = null;
+            }
+            return expression;
+        });
+    }
+
+    /** Read the LeftHandSideExpression that a class extends. */
+    Expression parseHeritage() {
+        return readStandalone(parserContext.primary::parseCallExpression);
     }
 
     private Expression parseLogicalAndExpression() {
@@ -364,6 +250,186 @@ final class ExpressionParser extends GrammarProduction {
         BlockStatement body = parserContext.statements.parseBlockStatementAsBody();
         parserContext.inOperatorAllowed = savedIn;
         return body;
+    }
+
+    /**
+     * Read an AssignmentExpression. When it is an array or object literal, it can still become a pattern, so a
+     * shorthand initializer in it is left in {@link ParserContext#shorthandInitializer}.
+     */
+    private Expression readAssignmentExpression() {
+        SourceLocation location = tokens.getLocation();
+
+        // ES2024 12.7.1: Escaped contextual keywords (e.g. \u0061sync) are IDENTIFIER tokens, so an escaped `async`
+        // before `function` on the same line is an identifier followed by a token that cannot follow it, as V8
+        // reports it.
+        if (tokens.match(TokenType.IDENTIFIER) && tokens.current().escaped()
+                && JSKeyword.ASYNC.equals(tokens.current().value()) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
+            throw new JSSyntaxErrorException("Unexpected token 'function'");
+        }
+        if (tokens.match(TokenType.ASYNC)) {
+            SourceLocation asyncLocation = location;
+            TokenCursor.TokenPosition start = tokens.saveTokenPosition();
+
+            tokens.advance();
+
+            if (!tokens.hasNewlineBefore()) {
+                if (tokens.match(TokenType.FUNCTION)) {
+                    Expression asyncFunc = parserContext.functions.parseFunctionExpression(true, asyncLocation);
+                    return parserContext.primary.parsePostPrimaryExpression(asyncFunc);
+                }
+
+                if (tokens.current().type().isIdentifierCandidate() && tokens.nextIs(TokenType.ARROW)) {
+                    Identifier param = parserContext.parseIdentifier();
+                    parserContext.validateBindingIdentifier(param.getName(), true);
+                    if (tokens.hasNewlineBefore()) {
+                        // ArrowParameters [no LineTerminator here] =>
+                        throw new JSSyntaxErrorException("Unexpected token '=>'");
+                    }
+                    tokens.expect(TokenType.ARROW);
+
+                    return parseArrowBody(new FunctionParams(List.of(param), null, null), true, asyncLocation);
+                }
+
+                if (tokens.match(TokenType.LPAREN) && peekPastParensIsArrow()) {
+                    int enclosingAsyncNesting = parserContext.enterArrowFunction(true);
+                    boolean savedInClassStaticInit = parserContext.inClassStaticInit;
+                    parserContext.inClassStaticInit = false;
+                    try {
+                        tokens.advance();
+                        FunctionParams funcParams = parserContext.functions.parseFunctionParameters();
+                        tokens.advance();
+
+                        return finishArrow(funcParams, readArrowBody(), true, location);
+                    } finally {
+                        parserContext.inClassStaticInit = savedInClassStaticInit;
+                        parserContext.exitArrowFunction(enclosingAsyncNesting);
+                    }
+                }
+            }
+
+            tokens.restoreTokenPosition(start);
+        }
+
+        // YieldExpression is at AssignmentExpression level per ES2024 spec (14.4)
+        // It must NOT be parsed at UnaryExpression level (e.g. "void yield" must be SyntaxError in generators)
+        if (tokens.match(TokenType.YIELD) && !parserContext.isYieldIdentifierAllowed()) {
+            if (parserContext.generatorFunctionNesting > 0) {
+                if (!parserContext.inFunctionBody) {
+                    throw new JSSyntaxErrorException(
+                            "'yield' expression not allowed in formal parameters of a generator function");
+                }
+                SourceLocation yieldLocation = tokens.consumeLocation();
+
+                boolean delegate = false;
+                // Per ES2024 14.4: yield [no LineTerminator here] * AssignmentExpression
+                if (!tokens.hasNewlineBefore() && tokens.match(TokenType.MUL)) {
+                    delegate = true;
+                    tokens.advance();
+                }
+
+                Expression argument = null;
+                // yield* requires an operand, which a line terminator can precede.
+                if (delegate || !tokens.hasNewlineBefore() && !isAfterExpression(tokens.current().type())) {
+                    argument = parseAssignmentExpression();
+                }
+
+                return new YieldExpression(argument, delegate, yieldLocation);
+            }
+            // In strict mode outside a generator, yield is a reserved word — fall through
+            // to parseConditionalExpression which will error when it hits yield
+        }
+
+        Expression left = parseConditionalExpression();
+
+        if (tokens.match(TokenType.ARROW) && !tokens.hasNewlineBefore()) {
+            parserContext.shorthandInitializer = null;
+            FunctionParams params;
+            if (ParserContext.isIdentifierReference(left)) {
+                params = AssignmentPatterns.convertArrowParameters(parserContext, List.of(left));
+            } else if (left instanceof SequenceExpression parenthesized) {
+                params = AssignmentPatterns.convertArrowParameters(parserContext, parenthesized.getExpressions());
+            } else {
+                // [a] => 1, a + b => 1, (a)(b) => 1, and an arrow's body before a second arrow: no parameter list.
+                throw new JSSyntaxErrorException("Malformed arrow function parameter list");
+            }
+
+            tokens.advance();
+
+            return parseArrowBody(params, false, location);
+        }
+
+        AssignmentOperator operator = AssignmentOperator.fromToken(tokens.current().type());
+        if (!(left instanceof ArrayExpression) && !(left instanceof ObjectExpression)
+                || operator != null && operator != AssignmentOperator.ASSIGN) {
+            // The literal is part of a larger expression, as in `{a = 1}.b`.
+            parserContext.rejectShorthandInitializer();
+        }
+        if (operator != null) {
+            parserContext.shorthandInitializer = null;
+            if (!(left instanceof Identifier) && !(left instanceof MemberExpression)
+                    && !(left instanceof ArrayExpression) && !(left instanceof ObjectExpression)
+                    && !(left instanceof CallExpression)) {
+                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
+            }
+            // Only `=` has a pattern on its left, which is not in parentheses (spec 13.15.1).
+            if ((operator != AssignmentOperator.ASSIGN || parserContext.isParenthesizedExpression(left))
+                    && (left instanceof ObjectExpression || left instanceof ArrayExpression)) {
+                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
+            }
+            if (left instanceof Identifier newTargetId && "new.target".equals(newTargetId.getName())) {
+                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
+            }
+            if (left instanceof Identifier importMetaId && "import.meta".equals(importMetaId.getName())) {
+                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
+            }
+            // PrimaryExpression: this — AssignmentTargetType is "invalid" (spec 13.2.1)
+            if (left instanceof Identifier thisId && JSKeyword.THIS.equals(thisId.getName())) {
+                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
+            }
+            // In strict mode, CallExpression as assignment LHS is an early SyntaxError
+            // (follows QuickJS; V8 uses web-compat runtime error instead)
+            if (parserContext.strictMode && left instanceof CallExpression) {
+                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
+            }
+            // OptionalExpression is never a valid assignment target (spec 13.15.1)
+            if (left.containsOptionalChain()) {
+                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
+            }
+            if (parserContext.strictMode && left instanceof Identifier identifier) {
+                String identifierName = identifier.getName();
+                if (JSKeyword.EVAL.equals(identifierName) || JSKeyword.ARGUMENTS.equals(identifierName)) {
+                    throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
+                }
+            }
+
+            location = tokens.getLocation();
+            tokens.advance();
+            Expression right = parseAssignmentExpression();
+
+            if (operator == AssignmentOperator.ASSIGN
+                    && (left instanceof ArrayExpression || left instanceof ObjectExpression)) {
+                AssignmentPatterns.validateAssignmentPatternTarget(parserContext, left);
+            }
+
+            // Only a variable that is not in parentheses names an anonymous function (ES2024 13.15.2).
+            boolean isIdentifierRef = left instanceof Identifier && !parserContext.isParenthesizedExpression(left);
+            return new AssignmentExpression(left, operator, right, isIdentifierRef, location);
+        }
+
+        return left;
+    }
+
+    /**
+     * Read an expression that cannot become a pattern as a whole: a shorthand initializer in it is an error unless it
+     * is in a pattern that the expression contains. One in the literal around the expression stays as it is.
+     */
+    private Expression readStandalone(Supplier<Expression> reader) {
+        SourceLocation enclosing = parserContext.shorthandInitializer;
+        parserContext.shorthandInitializer = null;
+        Expression expression = reader.get();
+        parserContext.rejectShorthandInitializer();
+        parserContext.shorthandInitializer = enclosing;
+        return expression;
     }
 
     void validateForInOfAssignmentTarget(Expression expression) {

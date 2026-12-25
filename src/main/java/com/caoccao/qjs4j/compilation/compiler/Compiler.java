@@ -48,6 +48,7 @@ public final class Compiler {
     private Set<String> blockedAnnexBFunctionNames;
     private boolean classFieldEval;
     private JSContext context;
+    private String defaultExportFunctionName;
     private boolean evalAllowNewTarget;
     private boolean evalAllowSuperCall;
     private boolean evalAllowSuperProperty;
@@ -116,6 +117,7 @@ public final class Compiler {
             BytecodeCompiler compiler = new BytecodeCompiler(evalSurroundings);
             compiler.setContext(context);
             compiler.setSourceCode(source);
+            compiler.setDefaultExportFunctionName(defaultExportFunctionName);
             compiler.setPredeclareProgramLexicalsAsLocals(predeclareProgramLexicalsAsLocals);
             if (isEval) {
                 compiler.setEvalMode(true);
@@ -135,6 +137,9 @@ public final class Compiler {
                     false, false, false, strict, null);
             compiler.initializeCaptures(func);
             func.setProgram(true);
+            if (!isModule && !isEval) {
+                func.setScriptLexicalNames(ast.getGlobalDeclarations().lexicalDeclarations());
+            }
             return new CompileResult(func, ast);
         } catch (JSCompilerException | JSErrorException e) {
             throw e;
@@ -214,6 +219,19 @@ public final class Compiler {
 
     public Compiler setContext(JSContext context) {
         this.context = context;
+        return this;
+    }
+
+    /**
+     * Set the generated name that a module's source declares its default export under when that is an anonymous
+     * function. The function's name is {@code default}, and its source text does not have the generated one.
+     *
+     * @param defaultExportFunctionName
+     *            the name, or null for none
+     * @return this compiler for chaining
+     */
+    public Compiler setDefaultExportFunctionName(String defaultExportFunctionName) {
+        this.defaultExportFunctionName = defaultExportFunctionName;
         return this;
     }
 

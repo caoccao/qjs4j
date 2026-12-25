@@ -119,6 +119,11 @@ public final class BytecodeCompiler {
         compilerContext.context = context;
     }
 
+    /** @see Compiler#setDefaultExportFunctionName(String) */
+    public void setDefaultExportFunctionName(String defaultExportFunctionName) {
+        compilerContext.defaultExportFunctionName = defaultExportFunctionName;
+    }
+
     public void setEvalMode(boolean evalMode) {
         compilerContext.evalMode = evalMode;
     }

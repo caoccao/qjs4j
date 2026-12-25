@@ -117,12 +117,6 @@ public class ModuleSourceTextTest extends BaseTest {
     }
 
     @Test
-    public void testQuotedClosingBraceInModuleBody() {
-        String body = "{ return 'https://example.org/}'; }";
-        assertThat(ModuleSourceText.findMatchingClosingBrace(body, 0)).isEqualTo(body.length() - 1);
-    }
-
-    @Test
     public void testSplitOnTopLevelCommasIgnoresCommasInsideQuotes() {
         assertThat(ModuleSourceText.splitOnTopLevelCommas("a, b as c")).containsExactly("a", " b as c");
         assertThat(ModuleSourceText.splitOnTopLevelCommas("\"a,b\" as c, d")).containsExactly("\"a,b\" as c", " d");

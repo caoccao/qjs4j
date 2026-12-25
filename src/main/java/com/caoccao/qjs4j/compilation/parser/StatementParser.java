@@ -181,9 +181,6 @@ final class StatementParser extends GrammarProduction {
     Statement parseExpressionStatement() {
         SourceLocation location = tokens.getLocation();
         Expression expression = parserContext.expressions.parseExpression();
-        if (expression instanceof ObjectExpression objectExpression && containsCoverInitializedName(objectExpression)) {
-            throw new JSSyntaxErrorException("Invalid shorthand property initializer");
-        }
         if (expression instanceof Identifier identifier && JSKeyword.AWAIT.equals(identifier.getName())
                 && !tokens.hasNewlineBefore() && !tokens.match(TokenType.SEMICOLON) && !tokens.match(TokenType.RBRACE)
                 && !tokens.match(TokenType.EOF)) {
@@ -300,21 +297,13 @@ final class StatementParser extends GrammarProduction {
         } else {
             TokenType first = tokens.current().type();
             boolean savedIn = parserContext.inOperatorAllowed;
-            parserContext.inOperatorAllowed = first == TokenType.LBRACKET || first == TokenType.LBRACE;
-            Expression expr;
-            try {
-                expr = parserContext.expressions.parseAssignmentExpression();
-            } finally {
-                parserContext.inOperatorAllowed = savedIn;
+            parserContext.inOperatorAllowed = false;
+            Expression expr = parserContext.expressions.parseForHeadExpression();
+            while (tokens.consumeIf(TokenType.COMMA)) {
+                Expression right = parserContext.expressions.parseAssignmentExpression();
+                expr = new SequenceExpression(List.of(expr, right), expr.getLocation());
             }
-            if (expr instanceof BinaryExpression binary && binary.getOperator() == BinaryOperator.IN
-                    && tokens.match(TokenType.RPAREN)) {
-                requireSynchronousFor(isAwait);
-                validateForTarget(binary.getLeft());
-                tokens.expect(TokenType.RPAREN);
-                return new ForInStatement(binary.getLeft(), binary.getRight(),
-                        parseIterationBody("for-in", binary.getLeft()), location);
-            }
+            parserContext.inOperatorAllowed = savedIn;
             if (tokens.match(TokenType.IN) || tokens.match(TokenType.OF)) {
                 if (!isAwait && tokens.match(TokenType.OF) && (first == TokenType.LET || (first == TokenType.ASYNC
                         && expr instanceof Identifier id && JSKeyword.ASYNC.equals(id.getName())))) {
@@ -323,10 +312,6 @@ final class StatementParser extends GrammarProduction {
                 return parseForEach(expr, isAwait, location);
             }
             requireSynchronousFor(isAwait);
-            while (tokens.consumeIf(TokenType.COMMA)) {
-                Expression right = parserContext.expressions.parseAssignmentExpression();
-                expr = new SequenceExpression(List.of(expr, right), expr.getLocation());
-            }
             init = new ExpressionStatement(expr, expr.getLocation());
             parserContext.consumeSemicolon();
         }
@@ -508,11 +493,8 @@ final class StatementParser extends GrammarProduction {
                         boolean hasLineTerminatorAfterLet = nextTok != null && nextTok.line() > tokens.current().line();
                         boolean treatLetAsExpressionByAsi = hasLineTerminatorAfterLet
                                 && (nextTok.type() == TokenType.IDENTIFIER || nextTok.type() == TokenType.LBRACE);
-                        if (nextTok == null || treatLetAsExpressionByAsi
-                                || (nextTok.type() != TokenType.IDENTIFIER && nextTok.type() != TokenType.LBRACKET
-                                        && nextTok.type() != TokenType.LBRACE && nextTok.type() != TokenType.ASYNC
-                                        && nextTok.type() != TokenType.AWAIT && nextTok.type() != TokenType.YIELD
-                                        && nextTok.type() != TokenType.LET)) {
+                        if (nextTok == null || treatLetAsExpressionByAsi || !nextTok.type().isIdentifierCandidate()
+                                && nextTok.type() != TokenType.LBRACKET && nextTok.type() != TokenType.LBRACE) {
                             yield parseExpressionStatement();
                         }
                     }
@@ -817,19 +799,6 @@ final class StatementParser extends GrammarProduction {
                         "Function declarations are not allowed in " + position + " statement position");
             }
         }
-    }
-
-    private static boolean containsCoverInitializedName(ObjectExpression objectExpression) {
-        for (ObjectExpressionProperty property : objectExpression.getProperties()) {
-            if (!property.isShorthand()) {
-                continue;
-            }
-            if (property.getValue() instanceof AssignmentExpression assignmentExpression
-                    && assignmentExpression.getOperator() == AssignmentOperator.ASSIGN) {
-                return true;
-            }
-        }
-        return false;
     }
 
     static boolean hasUsingInitializer(VariableDeclaration variableDeclaration) {

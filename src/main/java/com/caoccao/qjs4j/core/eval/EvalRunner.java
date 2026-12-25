@@ -78,13 +78,11 @@ public final class EvalRunner {
     }
 
     public JSValue eval(String code, String filename, boolean isModule, boolean isDirectEval,
-            boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking,
-            boolean inheritedStrictModeForDirectEval, boolean useDirectEvalCallerFrame) {
+            boolean predeclareProgramLexicalsAsLocals, boolean skipGlobalDeclarationTracking) {
         EvalCode.Kind kind = isDirectEval
-                ? useDirectEvalCallerFrame ? EvalCode.Kind.DIRECT_EVAL : EvalCode.Kind.INDIRECT_EVAL
+                ? EvalCode.Kind.INDIRECT_EVAL
                 : predeclareProgramLexicalsAsLocals ? EvalCode.Kind.LOCAL_SCRIPT : EvalCode.Kind.PROGRAM;
-        return eval(code, filename, new EvalActivation(code, filename, isModule, kind, skipGlobalDeclarationTracking,
-                inheritedStrictModeForDirectEval));
+        return eval(code, filename, new EvalActivation(code, filename, isModule, kind, skipGlobalDeclarationTracking));
     }
 
     private JSValue eval(String code, String filename, EvalActivation activation) {
@@ -289,6 +287,8 @@ public final class EvalRunner {
         private final Set<String> blockedAnnexBFunctionNames;
         private String code;
         private CompiledCode compiledCode;
+        /** The generated name of the module's default export when that is an anonymous function, or null. */
+        private String defaultExportFunctionName;
         private StackFrame directEvalCallerFrame;
         private JSDynamicImportModule dynamicImportEvalModuleRecord;
         private final JSEvalEnvironment environment;
@@ -301,7 +301,6 @@ public final class EvalRunner {
         private JSBytecodeFunction func;
         private Set<String> globalEvalFunctionNames;
         private Set<String> globalScriptFunctionNames;
-        private final boolean inheritedStrictModeForDirectEval;
         private final boolean isDirectEval;
         private final boolean isModule;
         private final EvalCode.Kind kind;
@@ -332,11 +331,10 @@ public final class EvalRunner {
             isDirectEval = true;
             isModule = false;
             skipGlobalDeclarationTracking = false;
-            inheritedStrictModeForDirectEval = false;
         }
 
         private EvalActivation(String code, String filename, boolean isModule, EvalCode.Kind kind,
-                boolean skipGlobalDeclarationTracking, boolean inheritedStrictModeForDirectEval) {
+                boolean skipGlobalDeclarationTracking) {
             blockedAnnexBFunctionNames = Set.of();
             variableObjectFunctionNames = Set.of();
             environment = null;
@@ -346,27 +344,16 @@ public final class EvalRunner {
             this.kind = kind;
             isDirectEval = kind == EvalCode.Kind.DIRECT_EVAL || kind == EvalCode.Kind.INDIRECT_EVAL;
             this.skipGlobalDeclarationTracking = skipGlobalDeclarationTracking;
-            this.inheritedStrictModeForDirectEval = inheritedStrictModeForDirectEval;
-        }
-
-        /** Whether this is direct eval code whose vars are global variables, as its caller's are. */
-        private boolean declaresGlobalVars() {
-            return directEvalCallerFrame != null && directEvalCallerFrame.getVariableEnvironmentFrame().isProgram();
         }
 
         /**
-         * Define the global function bindings the body created, now that it has run.
-         * <p>
-         * CreateGlobalFunctionBinding's second half: the property's attributes depend on whether it already existed and
-         * on whether this was a script (non-configurable) or a global direct eval (configurable).
+         * Whether this is sloppy eval code whose vars are global variables: that of an indirect eval, of a direct eval
+         * whose caller's vars are global too, or of a ShadowRealm.
          */
-        private void defineGlobalFunctionBindingsAfterExecution() {
-            if (declaresGlobalVars() && globalEvalFunctionNames != null) {
-                GlobalFunctionBindings.finish(context.getGlobalObject(), globalEvalFunctionNames, true);
-            }
-            if (!isModule && !isDirectEval && globalScriptFunctionNames != null) {
-                GlobalFunctionBindings.finish(context.getGlobalObject(), globalScriptFunctionNames, false);
-            }
+        private boolean declaresEvalGlobals() {
+            return (isDirectEval || kind == EvalCode.Kind.LOCAL_SCRIPT) && !evalCode.isStrict()
+                    && (directEvalCallerFrame == null
+                            || directEvalCallerFrame.getVariableEnvironmentFrame().isProgram());
         }
 
         /**
@@ -454,34 +441,42 @@ public final class EvalRunner {
         }
 
         /**
-         * EvalDeclarationInstantiation's CanDeclareGlobalFunction / CanDeclareGlobalVar checks, ES2024 19.2.1.3 step 8.
+         * EvalDeclarationInstantiation for sloppy eval code whose vars are global variables, ES2024 19.2.1.3.
          * <p>
-         * Every check runs before any code does: a function declaration targeting a non-configurable global property
-         * that is not both writable and enumerable is a {@code TypeError} raised in front of the eval, not part-way
-         * through it. Following QuickJS's {@code js_closure2} first pass with {@code JS_CheckDefineGlobalVar}.
+         * Every check runs before any binding is created or any code does: a function declaration targeting a
+         * non-configurable global property that is not both writable and enumerable is a {@code TypeError} raised in
+         * front of the eval, not part-way through it. Following QuickJS's {@code js_closure2} first pass with
+         * {@code JS_CheckDefineGlobalVar}.
          */
         private void instantiateEvalGlobalDeclarations() {
-            if (isModule || !isDirectEval) {
+            if (!declaresEvalGlobals()) {
                 return;
             }
-            Program.GlobalDeclarations globalDeclarations = compiledCode.getDeclarations();
-            Set<String> evalVarDeclarations = globalDeclarations.varDeclarations();
-            globalEvalFunctionNames = globalDeclarations.functionDeclarations();
-            if (!variableObjectFunctionNames.isEmpty()) {
-                // The code saw a catch parameter under these names; GlobalEval binds the functions once it has run.
-                globalEvalFunctionNames = new HashSet<>(globalEvalFunctionNames);
-                globalEvalFunctionNames.removeAll(variableObjectFunctionNames);
-            }
-            JSObject global = context.getGlobalObject();
-            boolean topLevel = declaresGlobalVars();
-            for (String functionName : globalEvalFunctionNames) {
-                JSPropertyDescriptor existing = GlobalFunctionBindings.checkFunction(global, functionName);
-                if (topLevel) {
-                    GlobalFunctionBindings.prepareEvalFunction(global, functionName, existing);
+            Program.GlobalDeclarations declarations = compiledCode.getDeclarations();
+            for (String name : declarations.varDeclarations()) {
+                if (globalLexicalScope.hasLexDeclaration(name) && !blockedAnnexBFunctionNames.contains(name)) {
+                    throw new JSException(
+                            context.throwError("SyntaxError", "Identifier '" + name + "' has already been declared"));
                 }
             }
-            if (topLevel) {
-                GlobalFunctionBindings.checkEvalVars(global, evalVarDeclarations, globalEvalFunctionNames);
+            JSObject global = context.getGlobalObject();
+            Set<String> functionNames = declarations.functionDeclarations();
+            for (String functionName : functionNames) {
+                GlobalFunctionBindings.checkFunction(global, functionName);
+            }
+            GlobalFunctionBindings.checkEvalVars(global, declarations.varDeclarations(), functionNames);
+            for (String name : declarations.varDeclarations()) {
+                if (functionNames.contains(name)) {
+                    GlobalFunctionBindings.prepareEvalFunction(global, name);
+                } else if (!blockedAnnexBFunctionNames.contains(name)) {
+                    GlobalFunctionBindings.createEvalVar(global, name);
+                }
+            }
+            globalEvalFunctionNames = functionNames;
+            if (!variableObjectFunctionNames.isEmpty()) {
+                // The code saw a catch parameter under these names; GlobalEval binds the functions once it has run.
+                globalEvalFunctionNames = new HashSet<>(functionNames);
+                globalEvalFunctionNames.removeAll(variableObjectFunctionNames);
             }
         }
 
@@ -545,11 +540,9 @@ public final class EvalRunner {
             // The function bindings are created here too, as undefined until the script defines them, so the global
             // object's properties come in declaration order.
             for (String name : newVarDecls) {
+                GlobalFunctionBindings.checkVar(context.getGlobalObject(), name);
                 JSPropertyKey key = JSPropertyKey.fromString(name);
                 JSPropertyDescriptor existing = context.getGlobalObject().getOwnPropertyDescriptor(key);
-                if (existing == null && !context.getGlobalObject().isExtensible()) {
-                    throw new JSException(context.throwTypeError("cannot define variable '" + name + "'"));
-                }
                 if (existing == null) {
                     // Property doesn't exist: create {writable, enumerable, NOT configurable}
                     context.getGlobalObject().defineProperty(key, JSUndefined.INSTANCE,
@@ -668,11 +661,8 @@ public final class EvalRunner {
             if (!isModule && !isDirectEval && globalScriptFunctionNames != null) {
                 globalFunctionBindingInitializations = new HashSet<>(globalScriptFunctionNames);
             }
-            if (declaresGlobalVars() && globalEvalFunctionNames != null) {
-                if (globalFunctionBindingInitializations == null) {
-                    globalFunctionBindingInitializations = new HashSet<>();
-                }
-                globalFunctionBindingInitializations.addAll(globalEvalFunctionNames);
+            if (globalEvalFunctionNames != null) {
+                globalFunctionBindingInitializations = new HashSet<>(globalEvalFunctionNames);
                 globalFunctionBindingsConfigurable = true;
             }
             context.setGlobalFunctionBindingInitializations(globalFunctionBindingInitializations,
@@ -703,7 +693,10 @@ public final class EvalRunner {
             // Not on a module's own transformed source, though: that text is generated, its
             // `export` declarations have already been rewritten away, and linking it would ask
             // the graph what a module with no exports left provides.
-            if (!context.moduleLoader().isTransformedModuleSource(code, filename)) {
+            JSDynamicImportModule transformedModule = context.moduleLoader().findTransformedModule(code, filename);
+            if (transformedModule != null) {
+                defaultExportFunctionName = transformedModule.defaultExportFunctionName();
+            } else {
                 context.moduleLinker().requireModuleGraphLinks(code, filename);
             }
             // Put every top-level import/export declaration on its own lines before anything
@@ -799,7 +792,8 @@ public final class EvalRunner {
             prepareModuleSource();
             trackDynamicImportModule();
             if (evalCode == null) {
-                evalCode = new EvalCode(context, code, filename, isModule, kind, inheritedStrictModeForDirectEval);
+                evalCode = new EvalCode(context, code, filename, isModule, kind, false);
+                evalCode.setDefaultExportFunctionName(defaultExportFunctionName);
             }
             // Only syntactic direct eval should inherit caller frame semantics.
             directEvalCallerFrame = evalCode.getCallerFrame();
@@ -821,8 +815,6 @@ public final class EvalRunner {
             prepareExecutionEnvironment();
 
             JSValue result = executeBody();
-
-            defineGlobalFunctionBindingsAfterExecution();
 
             // Check if there's a pending exception
             if (context.hasPendingException()) {

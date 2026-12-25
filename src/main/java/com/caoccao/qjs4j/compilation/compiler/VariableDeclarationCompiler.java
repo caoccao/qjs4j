@@ -50,9 +50,6 @@ final class VariableDeclarationCompiler {
         boolean global = compilerContext.inGlobalScope
                 || compilerContext.isGlobalProgram && varDecl.getKind() == VariableKind.VAR;
         for (VariableDeclarator declarator : varDecl.getDeclarations()) {
-            if (global && !compilerContext.evalMode) {
-                declarator.collectBoundNames(compilerContext.nonDeletableGlobalBindings);
-            }
             if (isUsingDeclaration) {
                 if (declarator.getInit() == null) {
                     throw new JSCompilerException(varDecl.getKind() + " declaration requires an initializer",

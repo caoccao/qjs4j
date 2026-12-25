@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.module;
 
 import com.caoccao.qjs4j.BaseTest;
+import com.caoccao.qjs4j.compilation.ast.ModuleExport;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -36,48 +37,53 @@ public class ModuleSourceScanTest extends BaseTest {
     }
 
     @Test
-    public void testDefaultExportedDeclarationsHaveNoExpressionExtent() {
-        // A default-exported function or class ends at its body, which the transformer finds by
-        // matching braces. Only expressions need the parser.
-        assertThat(new ModuleSourceScan(context, "export default function f() {}\n").defaultExportExtents()).isEmpty();
-        assertThat(new ModuleSourceScan(context, "export default class C {}\n").defaultExportExtents()).isEmpty();
-        assertThat(new ModuleSourceScan(context, "export default async function g() {}\n").defaultExportExtents())
-                .isEmpty();
+    public void testExportedCodeEndsAtTheGrammarNotAtABracketCount() {
+        // `export default /\\(/;` is balanced only if you know the parenthesis is inside a regular
+        // expression literal, and `1 +` is balanced and goes on.
+        Map<Integer, ModuleSourceScan.ExportedCode> code = new ModuleSourceScan(context, """
+                export default /\\(/;
+                globalThis.after = 1;
+                export const a = 1 +
+                    2; // trailing
+                export function f({ b } = { b: '}' }) { return /}/; } f();
+                """).exportedCode();
+        assertThat(code).containsOnlyKeys(0, 2, 4);
+        assertThat(code.get(0).text()).isEqualTo("/\\(/");
+        assertThat(code.get(0).endLineIndex()).isZero();
+        assertThat(code.get(0).trailingText()).isEqualTo(";");
+        assertThat(code.get(2).text()).isEqualTo("const a = 1 +\n    2;");
+        assertThat(code.get(2).endLineIndex()).isEqualTo(3);
+        assertThat(code.get(2).trailingText()).isEqualTo(" // trailing");
+        assertThat(code.get(4).text()).isEqualTo("function f({ b } = { b: '}' }) { return /}/; }");
+        assertThat(code.get(4).trailingText()).isEqualTo(" f();");
     }
 
     @Test
-    public void testDefaultExportExtentEndsAtTheGrammarNotAtABracketCount() {
-        // `export default /\(/;` is balanced only if you know the parenthesis is inside a regular
-        // expression literal. Counting delimiters swallowed the statement after it.
-        String sourceCode = "export default /\\(/;\nglobalThis.after = 1;\n";
-        Map<Integer, ModuleSourceScan.DefaultExportExtent> extents = new ModuleSourceScan(context, sourceCode)
-                .defaultExportExtents();
-        assertThat(extents).containsKey(0);
-        assertThat(extents.get(0).expression()).isEqualTo("/\\(/");
-        assertThat(extents.get(0).endLineIndex()).isZero();
-        assertThat(extents.get(0).trailingText()).isEmpty();
-    }
-
-    @Test
-    public void testDefaultExportExtentExcludesATrailingComment() {
-        // Masking turns a comment into whitespace, so the expression must not absorb it — the
-        // generated `let X = (0, e);` would otherwise close its parenthesis inside a line comment.
-        String sourceCode = "export default 0; // trailing\n";
-        Map<Integer, ModuleSourceScan.DefaultExportExtent> extents = new ModuleSourceScan(context, sourceCode)
-                .defaultExportExtents();
-        assertThat(extents).containsKey(0);
-        assertThat(extents.get(0).expression()).isEqualTo("0");
-        assertThat(extents.get(0).trailingText()).isEqualTo("// trailing");
-    }
-
-    @Test
-    public void testDefaultExportExtentSpansMoreThanItsOwnLine() {
-        String sourceCode = "export default 1 +\n    2;\nglobalThis.after = 1;\n";
-        Map<Integer, ModuleSourceScan.DefaultExportExtent> extents = new ModuleSourceScan(context, sourceCode)
-                .defaultExportExtents();
-        assertThat(extents).containsKey(0);
-        assertThat(extents.get(0).expression()).isEqualTo("1 +\n    2");
-        assertThat(extents.get(0).endLineIndex()).isOne();
+    public void testExportedCodeTellsWhatIsExported() {
+        Map<Integer, ModuleSourceScan.ExportedCode> code = new ModuleSourceScan(context, """
+                export const { a, b: [c, ...d] } = {}, e = 1;
+                export async function* f() {}
+                export class g {}
+                export { a as h };
+                export default async function /* here */ () {}
+                """).exportedCode();
+        assertThat(code).containsOnlyKeys(0, 1, 2, 4);
+        assertThat(code.get(0).export().kind()).isEqualTo(ModuleExport.Kind.VARIABLES);
+        assertThat(code.get(0).export().names()).containsExactly("a", "c", "d", "e");
+        assertThat(code.get(1).export().kind()).isEqualTo(ModuleExport.Kind.FUNCTION);
+        assertThat(code.get(1).export().names()).containsExactly("f");
+        assertThat(code.get(1).export().nameOffset()).isEqualTo(-1);
+        assertThat(code.get(2).export().kind()).isEqualTo(ModuleExport.Kind.CLASS);
+        assertThat(code.get(2).export().defaultExport()).isFalse();
+        ModuleExport defaultExport = code.get(4).export();
+        assertThat(defaultExport.kind()).isEqualTo(ModuleExport.Kind.FUNCTION);
+        assertThat(defaultExport.defaultExport()).isTrue();
+        assertThat(defaultExport.names()).isEmpty();
+        assertThat(defaultExport.nameOffset() - defaultExport.start()).isEqualTo("async function".length());
+        assertThat(new ModuleSourceScan(context, "export default class {}").exportedCode().get(0).export().kind())
+                .as("a class without a name is named as a value is").isEqualTo(ModuleExport.Kind.VALUE);
+        assertThat(new ModuleSourceScan(context, "export default 1 1").exportedCode()).isEmpty();
+        assertThat(context.hasPendingException()).isFalse();
     }
 
     @Test

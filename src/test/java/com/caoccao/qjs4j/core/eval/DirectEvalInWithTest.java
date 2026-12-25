@@ -162,6 +162,38 @@ public class DirectEvalInWithTest extends BaseJavetTest {
     }
 
     @Test
+    void testGlobalObjectInWith() {
+        // The names are properties of the object, although the caller has variables with the same names.
+        assertStringWithJavet(
+                """
+                        globalThis.x = 1;
+                        globalThis.result = new Function(`
+                          let x = 5;
+                          eval('with (globalThis) { x += 3; x++; [x] = [x + 1]; for (x of [x * 2]); ({ x } = { x: x + 1 }); x &&= x + 1; }');
+                          return [x, globalThis.x].join();`)();
+                        result""",
+                """
+                        globalThis.x = 1;
+                        globalThis.result = new Function(`
+                          const x = 5;
+                          eval('with (globalThis) { x = 3; }');
+                          with (globalThis) { eval('x++'); (() => { x += 2; })(); }
+                          return [x, globalThis.x].join();`)();
+                        result""", """
+                        globalThis.x = 1;
+                        globalThis.result = new Function(`
+                          eval('var x = 5');
+                          with (globalThis) { x = 3; x++; eval('x++'); }
+                          return [x, globalThis.x, delete x, x].join();`)();
+                        result""", """
+                        globalThis.x = 1;
+                        globalThis.result = new Function(`
+                          let x = 5;
+                          return eval('with (globalThis) { [typeof x, x, delete x, typeof x, x].join() }');`)();
+                        result""");
+    }
+
+    @Test
     public void testNearestBinding() {
         assertStringWithJavet("""
                 (function (object) {

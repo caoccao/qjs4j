@@ -1618,6 +1618,46 @@ class DirectEvalScopeTest extends BaseJavetTest {
     }
 
     @Test
+    void testPrivateNameOfTheNearestClass() {
+        assertStringWithJavet(
+                """
+                        class A {
+                          #a = 1; #b = 1; #c = 1; #d = 1; #e = 1; #f = 1; #g = 1; #h = 1;
+                          m() {
+                            class B {
+                              #a = 2; #b = 2; #c = 2; #d = 2; #e = 2; #f = 2; #g = 2; #h = 2;
+                              n() { return eval('[this.#a, this.#b, this.#c, this.#d, this.#e, this.#f, this.#g, this.#h].join()'); }
+                            }
+                            return [new B().n(), eval('this.#a + this.#h')].join();
+                          }
+                        }
+                        new A().m()""",
+                """
+                        class A {
+                          #q = 4;
+                          #r = 6;
+                          m(a) {
+                            class B {
+                              #q = 5;
+                              n(b) { return eval('[b.#q, a.#r].join()'); }
+                              static in(value) { return eval('#q in value'); }
+                            }
+                            return [new B().n(new B()), B.in(a), B.in(new B()), eval('this.#q')].join();
+                          }
+                        }
+                        new A().m(new A())""", """
+                        class A {
+                          #q = 1;
+                          m() {
+                            const before = () => eval('this.#q');
+                            class B { #q = 2; }
+                            return [before(), eval('this.#q'), typeof B].join();
+                          }
+                        }
+                        new A().m()""");
+    }
+
+    @Test
     public void testTypeofFindsTheNearestBinding() {
         assertStringWithJavet(
                 """

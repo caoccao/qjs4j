@@ -293,7 +293,8 @@ public class HoistedDeclarationsTest extends BaseJavetTest {
         // Test262 (language/global-code/script-decl-func-err-non-configurable.js) requires the TypeError of
         // CanDeclareGlobalFunction before the script runs, where V8 raises a SyntaxError.
         assertThatThrownBy(() -> resetContext().eval("label: function undefined() {} 'ran'"))
-                .isInstanceOf(JSException.class).hasMessage("TypeError: cannot define variable 'undefined'");
+                .isInstanceOf(JSException.class)
+                .hasMessage("TypeError: Identifier 'undefined' has already been declared");
     }
 
     @Test

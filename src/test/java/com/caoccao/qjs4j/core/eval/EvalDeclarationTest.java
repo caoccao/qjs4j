@@ -17,14 +17,45 @@
 package com.caoccao.qjs4j.core.eval;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 /** Where the declarations of eval code live, and what they leave alone. */
 public class EvalDeclarationTest extends BaseJavetTest {
+    @Test
+    void testBlockFunctionUnderALexicalBindingOfTheScript() {
+        // The function gets no var where the script that calls eval has a lexical binding of the name.
+        assertStringWithJavet("""
+                let f = 1;
+                eval('{ function f() {} }');
+                eval("eval('{ function f() {} }')");
+                try { throw 2; } catch (f) { eval('{ function f() {} }'); }
+                [f, 'f' in globalThis].join()""", """
+                class f {}
+                for (const i of [1]) { eval('{ function f() {} } { function g() {} }'); }
+                [String(f), 'f' in globalThis, typeof globalThis.g].join()""");
+        assertStringWithJavet("""
+                let f = 1;
+                try { eval('var f'); 'declared'; } catch (e) { e.message; }""", """
+                let f = 1;
+                try { eval('function f() {}'); 'declared'; } catch (e) { e.message; }""", """
+                let f = 1;
+                try { (0, eval)('var f'); 'declared'; } catch (e) { e.message; }""");
+        for (String source : List.of("eval('{ function f() {} }')", "(0, eval)('{ function f() {} }')")) {
+            resetContext();
+            context.eval("let f = 1;");
+            assertThatThrownBy(() -> context.eval(source)).as("a binding of an earlier script is in the way, as in V8")
+                    .hasMessage("SyntaxError: Identifier 'f' has already been declared");
+            assertThat(context.eval("f").toString()).isEqualTo("1");
+        }
+    }
+
     @Test
     void testCallerSettingsDecideWhatTheCodeDeclares() {
         // Code that is only valid where the caller stands declares its vars like any other.
@@ -105,6 +136,26 @@ public class EvalDeclarationTest extends BaseJavetTest {
     }
 
     @Test
+    void testGlobalVarsExistBeforeTheCodeRuns() {
+        assertStringWithJavet("""
+                const log = [];
+                eval("log.push('a' in globalThis, 'b' in globalThis, typeof c); var a, c = 1; { function b() {} }");
+                (0, eval)("var d;");
+                log.push('a' in globalThis, typeof globalThis.b, 'd' in globalThis);
+                log.join()""", """
+                var x = 1;
+                eval('var x');
+                eval('var z = 2'); eval('var z'); (0, eval)('var z');
+                (0, eval)('var x; var y = [x, globalThis.z].join("-")');
+                eval('{ function x() {} }');
+                [typeof x, y, JSON.stringify(Object.getOwnPropertyDescriptor(globalThis, 'x'))].join()""", """
+                eval('var a; function b() {}; var c; { function d() {} }');
+                Object.keys(globalThis).slice(-4).join()""", """
+                eval('var toString');
+                Object.hasOwn(globalThis, 'toString') + typeof toString""");
+    }
+
+    @Test
     void testIndirectEvalIsApartFromTheEvalsAroundIt() {
         // What the global code does to a global that a local of the caller shadows happens to the global.
         assertStringWithJavet(
@@ -157,6 +208,36 @@ public class EvalDeclarationTest extends BaseJavetTest {
                         }
                         log.push(globalThis.x);
                         log.join();""");
+    }
+
+    @Test
+    void testNamesOfConstantGlobalProperties() {
+        assertStringWithJavet("""
+                (function () {
+                  eval('function NaN() {}');
+                  const log = [typeof NaN, eval('typeof NaN'), (() => typeof NaN)()];
+                  log.push(typeof globalThis.NaN);
+                  return log.join();
+                })()""", """
+                (function () {
+                  eval('function undefined() {}');
+                  return typeof undefined + typeof globalThis.undefined + typeof void 0;
+                })()""", """
+                (function () { return eval('function Infinity() {} typeof Infinity') + Infinity; })()""", """
+                (function () {
+                  eval('var NaN = 1, undefined = 2');
+                  return [NaN, undefined, eval('NaN + undefined')].join();
+                })()""", """
+                (function (NaN) { return eval('NaN = 5; NaN') + '-' + NaN; })(1)""", """
+                (function NaN() { return eval('typeof NaN') + (() => eval('typeof NaN'))(); })()""", """
+                (function undefined() { return eval('typeof undefined'); })()""", """
+                { let undefined = 5; var log = [eval('undefined'), eval('undefined = 6; undefined')]; }
+                log.join()""", """
+                eval('{ function NaN() {} } typeof NaN')""");
+        assertStringWithJavet("""
+                try { eval('function NaN() {}'); 'declared'; } catch (e) { e.name + e.message; }""", """
+                try { (0, eval)('function undefined() {}'); 'declared'; } catch (e) { e.name + e.message; }""", """
+                try { eval('function Infinity() {}'); 'declared'; } catch (e) { e.name + e.message; }""");
     }
 
     @Test

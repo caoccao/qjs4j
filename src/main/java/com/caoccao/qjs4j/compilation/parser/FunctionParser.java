@@ -32,7 +32,7 @@ final class FunctionParser extends GrammarProduction {
     /**
      * Parse export default async function declaration with optional name.
      */
-    Statement parseExportDefaultAsyncFunctionDeclaration() {
+    FunctionDeclaration parseExportDefaultAsyncFunctionDeclaration() {
         tokens.advance(); // consume 'async'
         return parseExportDefaultFunctionDeclaration(true);
     }
@@ -41,7 +41,7 @@ final class FunctionParser extends GrammarProduction {
      * Parse export default function declaration with optional name. Per ES spec, export default HoistableDeclaration
      * allows anonymous functions.
      */
-    Statement parseExportDefaultFunctionDeclaration(boolean isAsync) {
+    FunctionDeclaration parseExportDefaultFunctionDeclaration(boolean isAsync) {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.FUNCTION);
 
@@ -53,7 +53,9 @@ final class FunctionParser extends GrammarProduction {
             // Named function in export default creates a lexical binding for the name
             parserContext.modules().addModuleLexicalName(id.getName());
         } else {
-            id = new Identifier(JSKeyword.DEFAULT, location);
+            // Located where its name would be.
+            id = new Identifier(JSKeyword.DEFAULT,
+                    new SourceLocation(location.line(), location.column(), tokens.previousEnd()));
         }
         return parseFunctionDefinition(id, location, isAsync, isGenerator, null, FunctionDeclaration::new);
     }

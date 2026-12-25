@@ -132,6 +132,35 @@ public final class ModuleLoader {
         return context.eval(moduleRecord.transformedSource(), moduleRecord.resolvedSpecifier(), true);
     }
 
+    /**
+     * The module whose own generated source is about to be evaluated, rather than the text an author wrote.
+     * <p>
+     * A module with exports is evaluated by handing its rewritten source back to {@code eval} under the same file name,
+     * and in that text the {@code export} declarations have already become ordinary assignments. Anything that reads it
+     * as a module therefore sees a module that exports nothing.
+     *
+     * @param code
+     *            the source about to be evaluated
+     * @param filename
+     *            the name it is being evaluated under
+     * @return the module, or null when this is not a cached module's transformed source
+     */
+    public JSDynamicImportModule findTransformedModule(String code, String filename) {
+        if (filename == null || filename.isEmpty() || filename.startsWith("<")) {
+            return null;
+        }
+        String resolvedSpecifier;
+        try {
+            resolvedSpecifier = resolveDynamicImportSpecifier(filename, null, filename);
+        } catch (JSException unresolvable) {
+            context.clearPendingException();
+            resolvedSpecifier = normalizeModuleSpecifier(filename);
+        }
+        JSDynamicImportModule moduleRecord = dynamicImportModuleCache.get(resolvedSpecifier);
+        return moduleRecord != null && !Objects.equals(moduleRecord.rawSource(), code)
+                && Objects.equals(moduleRecord.transformedSource(), code) ? moduleRecord : null;
+    }
+
     public void finishLinkedModule(JSDynamicImportModule module) {
         linker.resolveDynamicImportReExports(module, new HashSet<>());
         module.namespace().finalizeNamespace();
@@ -187,35 +216,6 @@ public final class ModuleLoader {
             return resolvedSpecifier + "\u0000type=" + importType;
         }
         return resolvedSpecifier;
-    }
-
-    /**
-     * Whether the source about to be evaluated is a module's own generated source rather than the text an author wrote.
-     * <p>
-     * A module with exports is evaluated by handing its rewritten source back to {@code eval} under the same file name,
-     * and in that text the {@code export} declarations have already become ordinary assignments. Anything that reads it
-     * as a module therefore sees a module that exports nothing.
-     *
-     * @param code
-     *            the source about to be evaluated
-     * @param filename
-     *            the name it is being evaluated under
-     * @return true when this is a cached module's transformed source
-     */
-    public boolean isTransformedModuleSource(String code, String filename) {
-        if (filename == null || filename.isEmpty() || filename.startsWith("<")) {
-            return false;
-        }
-        String resolvedSpecifier;
-        try {
-            resolvedSpecifier = resolveDynamicImportSpecifier(filename, null, filename);
-        } catch (JSException unresolvable) {
-            context.clearPendingException();
-            resolvedSpecifier = normalizeModuleSpecifier(filename);
-        }
-        JSDynamicImportModule moduleRecord = dynamicImportModuleCache.get(resolvedSpecifier);
-        return moduleRecord != null && !Objects.equals(moduleRecord.rawSource(), code)
-                && Objects.equals(moduleRecord.transformedSource(), code);
     }
 
     public JSObject loadDynamicImportModule(String specifier, String referrerFilename) {

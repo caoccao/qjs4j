@@ -120,10 +120,7 @@ final class TokenCursor {
     }
 
     boolean hasFunctionName() {
-        return switch (currentToken.type()) {
-            case IDENTIFIER, AWAIT, YIELD, LET -> true;
-            default -> false;
-        };
+        return currentToken.type().isIdentifierCandidate();
     }
 
     boolean hasNewlineBefore() {

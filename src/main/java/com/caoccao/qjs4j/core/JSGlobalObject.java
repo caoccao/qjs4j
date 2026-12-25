@@ -125,7 +125,7 @@ public final class JSGlobalObject {
          * @param realmContext
          *            the context where this eval function was created (the eval's realm)
          * @param callerContext
-         *            the context of the calling code (for scope overlay and exception propagation)
+         *            the context of the calling code, which gets the exception
          * @see <a href="https://tc39.es/ecma262/#sec-eval-x">ECMAScript eval</a>
          */
         public static JSValue eval(JSContext realmContext, JSContext callerContext, JSValue[] args) {

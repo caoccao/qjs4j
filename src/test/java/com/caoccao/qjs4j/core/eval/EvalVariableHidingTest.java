@@ -39,6 +39,19 @@ public class EvalVariableHidingTest extends BaseJavetTest {
     }
 
     @Test
+    public void testArgumentsInAParameterList() {
+        assertStringWithJavet("""
+                try { (function (a = eval('var arguments')) {})(); 'declared'; } catch (e) { e.message; }""", """
+                try { (function (a = eval('function arguments() {}')) {})(); 'declared'; } catch (e) { e.message; }""",
+                """
+                        try { ({ m(a = eval('var arguments')) {} }).m(); 'declared'; } catch (e) { e.message; }""",
+                """
+                        try { ((arguments, a = eval('var arguments')) => {})(); 'declared'; } catch (e) { e.message; }""",
+                """
+                        (function (a = eval('{ function arguments() {} }')) { return typeof arguments; })()""");
+    }
+
+    @Test
     public void testAssignments() {
         assertStringWithJavet(
                 """
@@ -62,6 +75,39 @@ public class EvalVariableHidingTest extends BaseJavetTest {
                           write(6); log.push(a, arguments[0]);
                           return log.join();
                         })('parameter')""");
+    }
+
+    @Test
+    public void testAssignmentWhoseValueDeclaresTheVariable() {
+        // V8 looks the variable up again for the assignment.
+        assertStringWithJavet("""
+                globalThis.x = 1;
+                (function () {
+                  x += (eval('var x = 5'), 1);
+                  const log = [x, globalThis.x];
+                  [x] = [(eval('var y = 6'), 7)];
+                  y = (delete y, 8);
+                  return [...log, x, globalThis.x, typeof globalThis.y].join();
+                })()""", """
+                (function (x, y = 1) {
+                  eval('x += (eval("var x = 5"), 1)');
+                  return [x, arguments[0], eval('typeof x')].join();
+                })(1)""", """
+                (function () {
+                  let x = 1;
+                  return eval(`(() => {
+                    x += (eval('var x = 5'), 1);
+                    return [x, eval('typeof x')].join();
+                  })()`) + x;
+                })()""", """
+                (function () {
+                  let x = 1;
+                  return eval(`(() => {
+                    x = (eval('var x = 5'), 2);
+                    [x] = [(eval('var x = 6'), x + 1)];
+                    return x;
+                  })()`) + '-' + x;
+                })()""");
     }
 
     @Test
@@ -254,6 +300,64 @@ public class EvalVariableHidingTest extends BaseJavetTest {
         assertErrorWithJavet("""
                 let hiddenError = 'global';
                 (function hiddenError() { eval("'use strict'; hiddenError = 5"); })()""");
+    }
+
+    @Test
+    public void testGlobalVariablesOfTheScript() {
+        assertStringWithJavet("""
+                var x = 'global';
+                var log = new Function(`
+                  eval('var x = 1');
+                  const log = [typeof x];
+                  log.push(delete x, x, delete x, (() => { eval('var x = 2'); return [delete x, x]; })());
+                  return log;`)();
+                log.join()""", """
+                function f() {}
+                let g = 1;
+                class h {}
+                var log = new Function(`
+                  eval('var f = 1, g = 2, h = 3');
+                  return [f, g, h, delete f, delete g, delete h, typeof f, g, typeof h];`)();
+                log.join()""", """
+                globalThis.y = 1;
+                var y;
+                new Function('return delete y')() + typeof y""");
+    }
+
+    @Test
+    public void testNameOfTheFunctionInItsParameterList() {
+        // To eval code in the parameter list the name is a lexical binding, as in V8.
+        assertStringWithJavet("""
+                try { (function f(a = eval('var f = 1')) {})(); 'declared'; } catch (e) { e.name + e.message; }""", """
+                try { (function f(a = eval('var f')) {})(); 'declared'; } catch (e) { e.name + e.message; }""",
+                """
+                        try { (function f(a = eval('function f() {}')) {})(); 'declared'; } catch (e) { e.name + e.message; }""",
+                """
+                        try { (function* f({ a = eval('var f') } = {}) {})().next(); 'declared'; } catch (e) { e.name + e.message; }""",
+                """
+                        try { (function f(...[a = eval('var g, f')]) {})(); 'declared'; } catch (e) { e.name + e.message; }""",
+                """
+                        try { (function f(a = eval('eval("var f")')) {})(); 'declared'; } catch (e) { e.name + e.message; }""",
+                """
+                        try { (function f(a = eval('var f')) { var f; })(); 'declared'; } catch (e) { e.name + e.message; }""",
+                """
+                        try { (function f(a = eval('var f')) { let f; })(); 'declared'; } catch (e) { e.name + e.message; }""",
+                """
+                        try { new (function f(a = eval('for (var f of []);')) {})(); 'declared'; } catch (e) { e.name + e.message; }""");
+        assertStringWithJavet(
+                """
+                        (function f(a = eval('{ function f() { return 1; } } typeof f')) { return a + typeof f + f.length; })()""",
+                """
+                        (function f(a = eval('typeof f'), b = () => eval('typeof f')) { var f; return a + typeof f + b(); })()""",
+                """
+                        (function f(a = (() => eval('var f = 1; f'))()) { return a + typeof f; })()""", """
+                        (function f(a = eval('let f = 1; f')) { return a + typeof f; })()""", """
+                        (function f(a = eval('typeof f')) { eval('var f = 1'); return a + typeof f; })()""",
+                """
+                        (function () { function f(a = eval('var f = 1; f')) { return a + typeof f; } return f(); })()""",
+                """
+                        ({ f(a = eval('var f = 1; f')) { return a + typeof f; } }).f()""", """
+                        (function f(a, b = eval('var c = 1; c')) { return typeof f + b; })()""");
     }
 
     @Test

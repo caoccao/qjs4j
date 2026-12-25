@@ -131,6 +131,13 @@ final class FunctionCompiler {
             if (index != null) {
                 selfCaptureIndex = index;
             }
+            if (functionName.equals(compilerContext.defaultExportFunctionName)) {
+                // The generated name and the space before it are no part of the source.
+                int nameIndex = node.getId().getLocation().offset() - node.getLocation().offset();
+                functionSource = functionSource.substring(0, nameIndex - 1)
+                        + functionSource.substring(nameIndex + functionName.length());
+                functionName = JSKeyword.DEFAULT;
+            }
         }
         boolean constructable = !forceNonConstructor && !node.isAsync() && !node.isGenerator();
         JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.requireRealm("A function", node),

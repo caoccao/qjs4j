@@ -68,13 +68,13 @@ final class UnaryExpressionCompiler {
             } else if (operand instanceof Identifier id) {
                 // Match QuickJS scope_delete_var lowering:
                 // - local/arg/closure/implicit arguments bindings => false
-                // - unresolved/global binding => DELETE_VAR runtime check
+                // - unresolved/global binding => DELETE_VAR runtime check, as eval code can declare a variable that
+                // hides the global one
                 String identifierName = id.getName();
                 boolean fallsBackToNonDeletableBinding = compilerContext.scopeManager
                         .findLocalInScopes(identifierName) != null
                         || compilerContext.captureResolver.resolveCapturedBindingIndex(identifierName) != null
-                        || (JSArguments.NAME.equals(identifierName) && !compilerContext.inGlobalScope)
-                        || compilerContext.nonDeletableGlobalBindings.contains(identifierName);
+                        || (JSArguments.NAME.equals(identifierName) && !compilerContext.inGlobalScope);
                 WithBindingCompiler.emitDelete(compilerContext, identifierName, fallsBackToNonDeletableBinding);
             } else {
                 // delete non-reference expression => evaluate for side effects, then true

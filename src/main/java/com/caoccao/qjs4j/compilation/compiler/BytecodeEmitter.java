@@ -233,16 +233,6 @@ public final class BytecodeEmitter {
         closureScopeChains.add(new ClosureScopeChain(function, scopeManager.openScopes()));
     }
 
-    void emitConditionalVarInit(String name) {
-        emitOpcodeAtom(Opcode.PUSH_ATOM_VALUE, name);
-        emitOpcodeAtom(Opcode.GET_VAR, "globalThis");
-        emitOpcode(Opcode.IN);
-        int skipJump = emitJump(Opcode.IF_TRUE);
-        emitOpcode(Opcode.UNDEFINED);
-        emitOpcodeAtom(Opcode.PUT_VAR, name);
-        patchJumpToHere(skipJump);
-    }
-
     /**
      * Add a constant to the constant pool and emit its index. Returns the constant index.
      */

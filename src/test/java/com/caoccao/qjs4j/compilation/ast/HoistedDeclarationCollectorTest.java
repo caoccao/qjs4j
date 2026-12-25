@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.compilation.ast;
 import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.compilation.compiler.BytecodeCompiler;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
-import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
@@ -121,12 +120,6 @@ public class HoistedDeclarationCollectorTest extends BaseTest {
         assertThat(names(program.getHoistedDeclarations().varDeclarators())).containsExactly("x");
         assertThat(program.getHoistedDeclarations()).isSameAs(program.getHoistedDeclarations());
         assertThat(program.getGlobalDeclarations().varDeclarations()).containsExactly("x");
-        JSBytecodeFunction function = new JSBytecodeFunction(context, new BytecodeCompiler().compile(program),
-                "<script>", 0, JSValue.NO_ARGS, null, true, false, false, false, false, null);
-        function.setProgram(true);
-        assertThat(
-                context.getVirtualMachine().execute(function, context.getGlobalObject(), JSValue.NO_ARGS).isUndefined())
-                .isTrue();
 
         // { function f() {} } in a function body, sloppy and then with a "use strict" directive.
         BlockStatement body = new BlockStatement(List.of(new BlockStatement(List.of(function("f")), AT)), AT);

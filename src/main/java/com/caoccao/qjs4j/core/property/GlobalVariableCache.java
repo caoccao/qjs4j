@@ -39,9 +39,8 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * shape version it had, and while no name has gained a lexical binding, which would shadow it.
  * <p>
  * The cache answers only for code that resolves its free names in the global scope alone — no direct eval in reach, not
- * a module, not direct-eval code (see {@link JSBytecodeFunction#resolvesFreeNamesGlobally()}) — and only while no
- * direct eval overlays the caller's bindings on the global scope. The interpreter checks the code; the cache checks the
- * overlay. Anything it does not answer goes to the interpreter's general lookup.
+ * a module, not direct-eval code (see {@link JSBytecodeFunction#resolvesFreeNamesGlobally()}) — which the interpreter
+ * checks. Anything it does not answer goes to the interpreter's general lookup.
  * <p>
  * The cache belongs to compiled code, which realms can share, and the realm that first records into it owns it: only
  * that realm records, so only its thread writes, and the cache answers only for the realm it recorded in. Another realm
@@ -139,7 +138,7 @@ public final class GlobalVariableCache {
     }
 
     private boolean isValid(JSContext context) {
-        if (context != this.context || context.hasEvalOverlayFrames()) {
+        if (context != this.context) {
             return false;
         }
         if (binding != null) {
@@ -190,9 +189,6 @@ public final class GlobalVariableCache {
             return null;
         }
         this.context = null;
-        if (context.hasEvalOverlayFrames()) {
-            return null;
-        }
         GlobalLexicalScope.Binding lexicalBinding = context.getGlobalLexicalBinding(name);
         if (lexicalBinding != null) {
             this.binding = lexicalBinding;

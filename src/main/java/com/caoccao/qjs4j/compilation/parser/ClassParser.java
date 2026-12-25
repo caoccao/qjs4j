@@ -29,7 +29,7 @@ final class ClassParser extends GrammarProduction {
         super(parserContext);
     }
 
-    private <T extends ASTNode> T parseClass(ClassFactory<T> factory) {
+    private <T extends ASTNode> T parseClass(boolean declaration, ClassFactory<T> factory) {
         SourceLocation startLocation = tokens.getLocation();
         tokens.expect(TokenType.CLASS);
 
@@ -42,13 +42,15 @@ final class ClassParser extends GrammarProduction {
             if (tokens.hasFunctionName()) {
                 id = parserContext.parseIdentifier();
                 validateClassBindingName(id);
+            } else if (declaration) {
+                throw tokens.unexpectedToken();
             }
 
             // Parse optional extends clause
             // ES2024 ClassHeritage: extends LeftHandSideExpression[?Yield, ?Await]
             Expression superClass = null;
             if (tokens.consumeIf(TokenType.EXTENDS)) {
-                superClass = parserContext.primary.parseCallExpression();
+                superClass = parserContext.expressions.parseHeritage();
             }
 
             // Parse class body
@@ -89,7 +91,7 @@ final class ClassParser extends GrammarProduction {
      * Parse a class declaration or expression. Syntax: class Name extends Super { body }
      */
     ClassDeclaration parseClassDeclaration() {
-        return parseClass(ClassDeclaration::new);
+        return parseClass(true, ClassDeclaration::new);
     }
 
     /**
@@ -216,7 +218,7 @@ final class ClassParser extends GrammarProduction {
      * Parse a class expression (class used as an expression). Syntax: class [Name] [extends Super] { body }
      */
     ClassExpression parseClassExpression() {
-        return parseClass(ClassExpression::new);
+        return parseClass(false, ClassExpression::new);
     }
 
     private Expression parseClassFieldInitializer() {

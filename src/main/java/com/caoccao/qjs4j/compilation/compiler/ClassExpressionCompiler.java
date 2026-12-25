@@ -57,7 +57,6 @@ final class ClassExpressionCompiler {
                     }
                 }
             } else {
-                compilerContext.nonDeletableGlobalBindings.add(varName);
                 emitter.emitOpcodeAtom(Opcode.PUT_VAR, varName);
             }
         }

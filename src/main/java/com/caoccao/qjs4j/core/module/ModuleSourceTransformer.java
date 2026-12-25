@@ -16,8 +16,8 @@
 
 package com.caoccao.qjs4j.core.module;
 
+import com.caoccao.qjs4j.compilation.ast.ModuleExport;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
-import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSError;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
@@ -47,12 +47,6 @@ import java.util.regex.Pattern;
  * linker seams instead of unpicked from {@link JSContext}.
  */
 public final class ModuleSourceTransformer {
-    static final Pattern DYNAMIC_IMPORT_EXPORT_CLASS_NAME_PATTERN = Pattern
-            .compile("^class\\s+(" + ModuleSourceTransformer.IDENTIFIER_NAME_REGEX + ")");
-
-    static final Pattern DYNAMIC_IMPORT_EXPORT_FUNCTION_NAME_PATTERN = Pattern
-            .compile("^(?:async\\s+)?function(?:\\s*\\*)?\\s+(" + ModuleSourceTransformer.IDENTIFIER_NAME_REGEX + ")");
-
     /**
      * An ECMAScript {@code IdentifierName}, as a regular-expression fragment.
      * <p>
@@ -118,6 +112,10 @@ public final class ModuleSourceTransformer {
 
     static final Pattern MODULE_WITH_CLAUSE_PATTERN = Pattern.compile("with\\s*\\{([^}]*)\\}");
 
+    /** The exports of {@link #compiledSource}, which its transformation needs. */
+    private List<ModuleExport> compiledExports;
+    /** The module source with exports that was compiled last and is not transformed yet, or null. */
+    private String compiledSource;
     private final JSContext context;
 
     public ModuleSourceTransformer(JSContext context) {
@@ -155,52 +153,20 @@ public final class ModuleSourceTransformer {
                 importedName, false, bindingNames, importedBindings));
     }
 
+    /** Compile a module's source for its early errors, and keep the exports that the parser found. */
+    private void compileModuleSource(String sourceCode, String filename) {
+        List<ModuleExport> exports = new Compiler(sourceCode, filename).setContext(context).compile(true).ast()
+                .getExports();
+        compiledSource = exports.isEmpty() ? null : sourceCode;
+        compiledExports = exports;
+    }
+
     String createModuleExportBindingName(String generatedNamePrefix, String resolvedSpecifier) {
         // Unsigned, because Math.abs(Integer.MIN_VALUE) is still Integer.MIN_VALUE: a specifier
         // whose hash landed there produced an identifier containing a minus sign, and a valid
         // module then failed to evaluate because of what its file was called.
         return generatedNamePrefix + "DynamicImportExports$" + Integer.toUnsignedString(resolvedSpecifier.hashCode())
                 + "$" + context.moduleLoader().moduleCacheSize();
-    }
-
-    private void extractBindingName(String element, List<String> names) {
-        if ((element.startsWith("{") && element.endsWith("}")) || (element.startsWith("[") && element.endsWith("]"))) {
-            extractDestructuringNames(element.substring(1, element.length() - 1), names);
-        } else if (!element.isEmpty()) {
-            names.add(ModuleSourceText.decodeIdentifierEscapes(element));
-        }
-    }
-
-    void extractDestructuringNames(String innerText, List<String> names) {
-        for (String element : ModuleSourceText.splitOnTopLevelCommas(innerText)) {
-            extractSingleDestructuringName(element.trim(), names);
-        }
-    }
-
-    /**
-     * The name a {@code function} or {@code class} declaration binds, decoded.
-     * <p>
-     * Decoded because the declared binding is the decoded name: {@code export function café()} declares {@code café},
-     * and the generated export bookkeeping has to name it the way the rest of the module names it.
-     *
-     * @param exportClause
-     *            the declaration text, with {@code export} already removed
-     * @return the bound name, or null when the declaration is anonymous
-     */
-    String extractExportedFunctionOrClassName(String exportClause) {
-        Matcher functionMatcher = DYNAMIC_IMPORT_EXPORT_FUNCTION_NAME_PATTERN.matcher(exportClause);
-        if (functionMatcher.find()) {
-            return ModuleSourceText.decodeIdentifierEscapes(functionMatcher.group(1));
-        }
-        Matcher classMatcher = DYNAMIC_IMPORT_EXPORT_CLASS_NAME_PATTERN.matcher(exportClause);
-        if (classMatcher.find()) {
-            String candidateName = ModuleSourceText.decodeIdentifierEscapes(classMatcher.group(1));
-            if (JSKeyword.EXTENDS.equals(candidateName)) {
-                return null;
-            }
-            return candidateName;
-        }
-        return null;
     }
 
     Map<String, String> extractImportAttributes(String importStatement) {
@@ -233,53 +199,6 @@ public final class ModuleSourceTransformer {
             attributes.put(key, value);
         }
         return attributes;
-    }
-
-    List<String> extractSimpleDeclarationNames(String declarationSource) {
-        String declarationText = declarationSource.trim();
-        int firstSpaceIndex = declarationText.indexOf(' ');
-        if (firstSpaceIndex < 0 || firstSpaceIndex >= declarationText.length() - 1) {
-            return List.of();
-        }
-        String declaratorsText = declarationText.substring(firstSpaceIndex + 1).trim();
-        if (declaratorsText.endsWith(";")) {
-            declaratorsText = declaratorsText.substring(0, declaratorsText.length() - 1).trim();
-        }
-        if (declaratorsText.isEmpty()) {
-            return List.of();
-        }
-        List<String> declarators = ModuleSourceText.splitOnTopLevelCommas(declaratorsText);
-        List<String> declarationNames = new ArrayList<>(declarators.size());
-        for (String declarator : declarators) {
-            String declaratorText = declarator.trim();
-            int assignmentIndex = ModuleSourceText.findTopLevelAssignment(declaratorText);
-            if (assignmentIndex >= 0) {
-                declaratorText = declaratorText.substring(0, assignmentIndex).trim();
-            }
-            extractBindingName(declaratorText, declarationNames);
-        }
-        return declarationNames;
-    }
-
-    void extractSingleDestructuringName(String element, List<String> names) {
-        if (element.isEmpty() || element.equals("...")) {
-            return;
-        }
-        // Handle rest element: ...name
-        if (element.startsWith("...")) {
-            element = element.substring(3).trim();
-        }
-        // Handle rename: key: value
-        int colonIndex = ModuleSourceText.findTopLevelDelimiter(element, 0, ':');
-        if (colonIndex >= 0) {
-            element = element.substring(colonIndex + 1).trim();
-        }
-        // Handle default value: name = defaultVal
-        int eqIndex = ModuleSourceText.findTopLevelAssignment(element);
-        if (eqIndex >= 0) {
-            element = element.substring(0, eqIndex).trim();
-        }
-        extractBindingName(element, names);
     }
 
     private void forEachModuleSpecifier(String text, boolean export, BiConsumer<String, String> binding) {
@@ -354,31 +273,6 @@ public final class ModuleSourceTransformer {
         return false;
     }
 
-    /**
-     * Whether an expression's brackets, braces and parentheses all close.
-     * <p>
-     * Comments, strings and templates are masked first, so a delimiter inside one of them does not count. This decides
-     * only whether a default-export expression has run past the end of its line; it is not a parser, and cannot be one
-     * at this layer.
-     *
-     * @param expressionText
-     *            the text scanned so far
-     * @return true when nothing is left open
-     */
-    boolean isBalancedExpressionText(String expressionText) {
-        String maskedExpressionText = ModuleSourceScan.maskModuleComments(expressionText);
-        int depth = 0;
-        for (int index = 0; index < maskedExpressionText.length(); index++) {
-            switch (maskedExpressionText.charAt(index)) {
-                case '(', '[', '{' -> depth++;
-                case ')', ']', '}' -> depth--;
-                default -> {
-                }
-            }
-        }
-        return depth <= 0;
-    }
-
     boolean isCompleteStaticImportStatement(String importStatement) {
         if (importStatement == null || importStatement.isBlank()) {
             return false;
@@ -391,11 +285,6 @@ public final class ModuleSourceTransformer {
             return true;
         }
         return MODULE_SIDE_EFFECT_IMPORT_PATTERN.matcher(normalizedImportStatement).matches();
-    }
-
-    boolean isDynamicImportDefaultDeclarationClause(String defaultClause) {
-        return defaultClause.startsWith("function") || defaultClause.startsWith("async function")
-                || defaultClause.startsWith("class");
     }
 
     boolean isStaticImportLine(String trimmedLine) {
@@ -497,11 +386,11 @@ public final class ModuleSourceTransformer {
      * <p>
      * <em>Which</em> text it classifies is not decided by how the source is formatted.
      * {@link #normalizeModuleDeclarationLines(String)} tokenises the source first and puts every top-level declaration
-     * on its own lines, {@link ModuleSourceScan#defaultExportExtents()} asks the parser where an {@code export default}
-     * expression ends, and both binding names and string literals are read as the values the lexer says they are rather
-     * than as the characters that spell them. So a declaration sharing a line with other code, a regular expression
-     * literal containing a quote, a Unicode or escaped identifier, and a string export name are all handled, and are
-     * covered by {@code JSModuleSourceTransformTest}, {@code JSModuleDefaultExportExtentTest} and
+     * on its own lines, {@link ModuleSourceScan#exportedCode()} asks the parser what each export declares and where
+     * that ends, and both binding names and string literals are read as the values the lexer says they are rather than
+     * as the characters that spell them. So a declaration sharing a line with other code, a regular expression literal
+     * containing a quote, a Unicode or escaped identifier, and a string export name are all handled, and are covered by
+     * {@code JSModuleSourceTransformTest}, {@code JSModuleDefaultExportExtentTest} and
      * {@code JSModuleIdentifierSpellingTest}.
      * <p>
      * Live imports are installed in persistent module environments inherited by closures. Generated local metadata and
@@ -530,6 +419,8 @@ public final class ModuleSourceTransformer {
             analysis = scan(sourceCode);
         }
         new ModuleSourceRewrite(context, this, moduleRecord, sourceCode, analysis).rewrite();
+        compiledSource = null;
+        compiledExports = null;
     }
 
     void registerImportedBinding(String localName, String sourceSpecifier, String importedName, boolean deferredImport,
@@ -544,22 +435,6 @@ public final class ModuleSourceTransformer {
         if (sourceSpecifier != null && !sourceSpecifier.isEmpty()) {
             importedBindings.put(normalizedLocalName, new ImportBinding(sourceSpecifier, importedName, deferredImport));
         }
-    }
-
-    String renameAnonymousDefaultExportDeclaration(String declarationLine, String defaultLocalName) {
-        String replacementName = Matcher.quoteReplacement(defaultLocalName);
-        String renamedFunctionDeclaration = declarationLine
-                .replaceFirst("^(\\s*(?:async\\s+)?function(?:\\s*\\*)?)\\s*\\(", "$1 " + replacementName + "(");
-        if (!renamedFunctionDeclaration.equals(declarationLine)) {
-            return renamedFunctionDeclaration;
-        }
-
-        String renamedClassDeclaration = declarationLine.replaceFirst("^(\\s*class)\\b", "$1 " + replacementName);
-        if (!renamedClassDeclaration.equals(declarationLine)) {
-            return renamedClassDeclaration;
-        }
-
-        throw new JSException(context.throwSyntaxError("Invalid default export declaration"));
     }
 
     /**
@@ -580,7 +455,7 @@ public final class ModuleSourceTransformer {
      */
     void requireDependencyModuleSourceCompiles(String sourceCode, String resolvedSpecifier) {
         try {
-            new Compiler(sourceCode, resolvedSpecifier).setContext(context).compile(true);
+            compileModuleSource(sourceCode, resolvedSpecifier);
         } catch (JSSyntaxErrorException syntaxError) {
             throw new JSException(context.throwSyntaxError(syntaxError.getMessage(), syntaxError.getSourceLocation()));
         } catch (JSCompilerException compilerError) {
@@ -648,11 +523,12 @@ public final class ModuleSourceTransformer {
      *             when the source is not a valid module
      */
     public void requireModuleSourceCompiles(String sourceCode) {
-        new Compiler(sourceCode, "<module>").setContext(context).compile(true);
+        compileModuleSource(sourceCode, "<module>");
     }
 
     public ModuleSourceScan scan(String source) {
-        return new ModuleSourceScan(context, source);
+        return new ModuleSourceScan(context, source,
+                compiledSource != null && compiledSource.equals(source) ? compiledExports : null);
     }
 
     /**

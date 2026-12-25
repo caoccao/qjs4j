@@ -115,7 +115,7 @@ com.caoccao.qjs4j/
 │   ├── runtime/           Built-in value allocation
 │   ├── global/            Built-in installation and global lexical bindings
 │   ├── realm/             Realm intrinsics
-│   ├── eval/              Evaluation and caller-binding overlays
+│   ├── eval/              Evaluation, and the variables around a direct eval
 │   └── module/            Module loading, linking, and async evaluation
 ├── vm/                    ← VirtualMachine, Interpreter, StackFrame, CallStack, VarRef
 │   ├── bytecode/          Bytecode, its metadata and operands, direct eval scopes
@@ -178,7 +178,6 @@ for the Java API migration from contiguous `ByteBuffer` storage.
 | `JSErrorReporter` | the `throwXxx` family and stack-trace capture (QuickJS `JS_ThrowError2`) |
 | `RealmIntrinsics` | cached/hidden prototypes, iterator prototypes, `%ThrowTypeError%`, `getPrototypeFromConstructor`, `getFunctionRealm` |
 | `GlobalLexicalScope` | global `let`/`const` bindings and the declaration tables (QuickJS `global_var_obj`) |
-| `EvalOverlayManager` | temporary caller-binding overlays for direct eval; module imports use JSModuleEnvironment |
 | `CompilationCache` | the code compiled from a source that is evaluated again, for scripts, evals and the `Function` constructors |
 | `RegExpCompilationCache` | the compiled patterns that `RegExp` objects with the same source and flags share |
 | `RegExpLegacyStatics` | `RegExp.input` / `.lastMatch` / `.$1`–`.$9` |

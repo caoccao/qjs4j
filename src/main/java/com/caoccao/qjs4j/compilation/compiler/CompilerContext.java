@@ -71,6 +71,8 @@ final class CompilerContext {
     boolean classFieldEvalContext;
     String classInnerNameToCapture;
     JSContext context;
+    /** See {@link Compiler#setDefaultExportFunctionName(String)}. */
+    String defaultExportFunctionName;
     /** See {@link Program#getDirectEvalCallOffsets()}. */
     int[] directEvalCallOffsets;
     boolean emitTailCalls;
@@ -109,12 +111,6 @@ final class CompilerContext {
      * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
      */
     boolean mayContainDirectEval;
-    /**
-     * The script's top-level {@code var}, function and class names, which {@code delete} cannot remove. Only the
-     * program context adds to the set, before or between its nested functions are compiled, and nested contexts only
-     * read it, so every context of one compilation shares the program's set instead of copying it.
-     */
-    Set<String> nonDeletableGlobalBindings;
     /**
      * What gives the value of the object pattern about to be compiled, for V8's TypeError when the value is null or
      * undefined: the initializer or right-hand side, as {@link CallPrinter} names it; {@link #PARAMETER_PATTERN_SOURCE}
@@ -195,7 +191,6 @@ final class CompilerContext {
         this.isInAsyncFunction = false;
         this.isLastInProgram = false;
         this.loopManager = new LoopManager(unwindOrder);
-        this.nonDeletableGlobalBindings = new HashSet<>();
         this.optionalChainJumps = null;
         this.optionalChainLink = null;
         this.predeclareProgramLexicalsAsLocals = false;
@@ -462,9 +457,9 @@ final class CompilerContext {
     CompilerContext newNestedContext(boolean strict, Map<String, JSSymbol> symbols) {
         CompilerContext child = new CompilerContext(strict, captureResolver, context);
         child.sourceCode = sourceCode;
+        child.defaultExportFunctionName = defaultExportFunctionName;
         child.directEvalCallOffsets = directEvalCallOffsets;
         child.mayContainDirectEval = mayContainDirectEval;
-        child.nonDeletableGlobalBindings = nonDeletableGlobalBindings;
         child.privateSymbols = symbols;
         return child;
     }

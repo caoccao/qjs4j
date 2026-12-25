@@ -313,9 +313,8 @@ public final class StackFrame {
      *            whether the eval code is in a parameter list that is not simple. Its functions do not see the vars
      *            that eval code in the body declares, which are others although they have the same name. The body sees
      *            both.
-     * @return the value of the var
      */
-    public JSValue declareDynamicVar(String name, boolean inParameterList) {
+    public void declareDynamicVar(String name, boolean inParameterList) {
         Map<String, JSValue> bindings = inParameterList ? parameterVarBindings : dynamicVarBindings;
         if (bindings == null) {
             bindings = new HashMap<>();
@@ -326,7 +325,6 @@ public final class StackFrame {
             }
         }
         bindings.putIfAbsent(name, JSUndefined.INSTANCE);
-        return bindings.get(name);
     }
 
     /**
@@ -339,21 +337,14 @@ public final class StackFrame {
      */
     public boolean deleteDynamicVarBinding(JSPropertyKey key) {
         String name = key.asString();
-        if (hasDynamicVarBindingAlias(name) || (dynamicVarBindings == null || dynamicVarBindings.remove(name) == null)
-                && (parameterVarBindings == null || parameterVarBindings.remove(name) == null)) {
-            return false;
-        }
-        virtualMachine.context.deleteEvalVar(name);
-        return true;
+        return !hasDynamicVarBindingAlias(name)
+                && (dynamicVarBindings != null && dynamicVarBindings.remove(name) != null
+                        || parameterVarBindings != null && parameterVarBindings.remove(name) != null);
     }
 
     /** Delete a var that {@link #getParameterVar(String)} finds. */
     boolean deleteParameterVar(JSPropertyKey key) {
-        String name = key.asString();
-        parameterVarBindings.remove(name);
-        if (!hasDynamicVarBinding(name)) {
-            virtualMachine.context.deleteEvalVar(name);
-        }
+        parameterVarBindings.remove(key.asString());
         return true;
     }
 
@@ -489,26 +480,6 @@ public final class StackFrame {
     public int getDynamicVarBindingAliasIndex(String name) {
         Integer localIndex = dynamicVarBindingLocalIndexes != null ? dynamicVarBindingLocalIndexes.get(name) : null;
         return localIndex != null ? localIndex : -1;
-    }
-
-    /**
-     * The vars that eval code declared in the function and that are no local of it.
-     *
-     * @param inParameterList
-     *            whether to give only those that eval code in the parameter list declared, which are all that code
-     *            there sees
-     * @return the values by name, or null when there are none
-     */
-    public Map<String, JSValue> getDynamicVarBindings(boolean inParameterList) {
-        if (inParameterList || dynamicVarBindings == null) {
-            return parameterVarBindings;
-        }
-        if (parameterVarBindings == null) {
-            return dynamicVarBindings;
-        }
-        Map<String, JSValue> bindings = new HashMap<>(parameterVarBindings);
-        bindings.putAll(dynamicVarBindings);
-        return bindings;
     }
 
     public int getFrameDepth() {

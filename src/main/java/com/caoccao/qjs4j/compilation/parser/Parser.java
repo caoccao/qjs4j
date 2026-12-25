@@ -136,7 +136,8 @@ public final class Parser {
         }
 
         return new Program(body, parserContext.moduleMode, strict, location, parserContext.getDirectEvalCallOffsets(),
-                hoisting.exitVarScope(body));
+                hoisting.exitVarScope(body),
+                parserContext.moduleMode ? parserContext.modules().getExports() : List.of());
     }
 
     public void setClassFieldEval(boolean classFieldEval) {
