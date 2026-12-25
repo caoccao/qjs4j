@@ -22,12 +22,9 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 /**
- * Template literal text that reads like an import or export declaration is text, not a declaration: the module scanner
- * masks it as it masks comments, and scans a template's substitutions as code. A backtick or quote inside a regular
- * expression literal opens neither. Compared with V8.
+ * Template literal text that reads like an import or export declaration is text, not a declaration, and a backtick or
+ * quote inside a regular expression literal opens neither a template nor a string. Compared with V8.
  */
 public class JSModuleTemplateTextTest extends ModuleJavetTest {
     @BeforeEach
@@ -128,68 +125,6 @@ public class JSModuleTemplateTextTest extends ModuleJavetTest {
                 import { n } from './dep.mjs';
                 globalThis.read = () => [n, t, v].join();
                 """, "read()");
-    }
-
-    @Test
-    public void testMaskingKeepsLineTerminatorsAndJudgesEachClosingBracket() {
-        // Every line terminator survives masking and ends a line comment.
-        assertThat(ModuleSourceScan.maskModuleComments("a // b\u2028c /* d\u2029e */ f"))
-                .isEqualTo("a     \u2028c     \u2029     f");
-        // After a control header's `)` and a block's `}`, a slash starts a regular expression and keeps its text.
-        for (String statement : new String[]{"if (a) ", "while (a) ", "for (;;) ", "for await (x of y) ", "with (o) ",
-                "{} ", "if (a) {} else {} ", "do {} while (a) ", "class A {} ", "function f(a) {} ", "l: {} ",
-                "{ l: {} ", "x => {}\n", "{ {} ", "{} {} "}) {
-            assertThat(ModuleSourceScan.maskModuleComments(statement + "/`/g; `t`")).as(statement)
-                    .isEqualTo(statement + "/`/g; ` `");
-        }
-        // After a call's `)`, an object literal's `}` or an unmatched bracket, a slash divides.
-        for (String expression : new String[]{"f(a) ", "x.if (a) ", "await (a) ", "if x, (a) ", "x = {} ", "return {} ",
-                "x = { a: {} ", ") ", "`${ {} ", "`${ c ? 1 : {} ", "a\u00A0", "a\uFEFF"}) {
-            String masked = ModuleSourceScan.maskModuleComments(expression + "/ `t`.length / 2");
-            assertThat(masked).as(expression).endsWith("/ ` `.length / 2");
-        }
-    }
-
-    @Test
-    public void testMaskingKeepsOffsetsAndScansSubstitutionsAsCode() {
-        String source = "a`x\nimport y from 'z';${ {k: `in${1}`}.k }w` /* c */ b // d\n`\\``'q`'\"r`\"";
-        String masked = ModuleSourceScan.maskModuleComments(source);
-        assertThat(masked).hasSameSizeAs(source);
-        assertThat(masked.split("\n", -1)).hasSize(source.split("\n", -1).length);
-        assertThat(masked).doesNotContain("import").contains("${ {k: `  ${1}`}.k }").contains("b").contains("'q`'")
-                .contains("\"r`\"");
-        assertThat(ModuleSourceScan.maskModuleComments("no templates or comments"))
-                .isEqualTo("no templates or comments");
-        assertThat(ModuleSourceScan.maskModuleComments("`unterminated\nimport a from 'b'")).doesNotContain("import");
-        assertThat(ModuleSourceScan.maskModuleComments("x /* unterminated\nimport a from 'b'"))
-                .doesNotContain("import");
-        assertThat(ModuleSourceScan.maskModuleComments("`${ unterminated")).isEqualTo("`${ unterminated");
-        assertThat(ModuleSourceScan.maskModuleComments("`ends with escape\\")).isEqualTo("`" + " ".repeat(17));
-        assertThat(ModuleSourceScan.maskModuleComments("x = 1 / 2")).isEqualTo("x = 1 / 2");
-        assertThat(ModuleSourceScan.maskModuleComments(null)).isEmpty();
-        // An unbalanced brace outside any substitution, a line comment ended by CR or by the end of the source, and
-        // a dollar sign that does not open a substitution.
-        assertThat(ModuleSourceScan.maskModuleComments("a } b // c\rimport x from 'y'"))
-                .isEqualTo("a } b     \rimport x from 'y'");
-        assertThat(ModuleSourceScan.maskModuleComments("x // tail")).isEqualTo("x        ");
-        assertThat(ModuleSourceScan.maskModuleComments("`a$b`")).isEqualTo("`   `");
-        assertThat(ModuleSourceScan.maskModuleComments("`$")).isEqualTo("` ");
-        // A regular expression keeps its text; a slash after a value is division; a slash with no closing slash on its
-        // line is not a regular expression.
-        assertThat(ModuleSourceScan.maskModuleComments("r = /`[/`]\\/`/g; `t`")).isEqualTo("r = /`[/`]\\/`/g; ` `");
-        assertThat(ModuleSourceScan.maskModuleComments("a / b / `t`")).isEqualTo("a / b / ` `");
-        assertThat(ModuleSourceScan.maskModuleComments("return /`/; x.return / `t`"))
-                .isEqualTo("return /`/; x.return / ` `");
-        assertThat(ModuleSourceScan.maskModuleComments("x = (/ `t`\n)")).isEqualTo("x = (/ ` `\n)");
-        // Any line terminator ends a would-be regular expression, as does the end of the source; a slash or a
-        // regular expression's flags can end the source.
-        for (String terminator : new String[]{"\r", "\u2028", "\u2029"}) {
-            assertThat(ModuleSourceScan.maskModuleComments("x = (/a" + terminator + "`t`)"))
-                    .isEqualTo("x = (/a" + terminator + "` `)");
-        }
-        assertThat(ModuleSourceScan.maskModuleComments("x = /abc")).isEqualTo("x = /abc");
-        assertThat(ModuleSourceScan.maskModuleComments("x = /a`/g")).isEqualTo("x = /a`/g");
-        assertThat(ModuleSourceScan.maskModuleComments("a /")).isEqualTo("a /");
     }
 
     @Test

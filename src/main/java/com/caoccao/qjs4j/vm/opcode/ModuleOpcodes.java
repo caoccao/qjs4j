@@ -83,11 +83,9 @@ final class ModuleOpcodes {
             options = JSUndefined.INSTANCE;
         }
         JSValue specifier = frame.pop();
-        JSStackFrame currentStackFrame = context.getCurrentStackFrame();
-        String referrerFilename = currentStackFrame != null ? currentStackFrame.filename() : null;
+        String referrerFilename = context.getActiveFilename();
 
         JSPromise promise = context.createJSPromise();
-        final JSPromise.ResolveState resolveState = new JSPromise.ResolveState();
         final String specifierString;
         final Map<String, String> importAttributes;
 
@@ -114,56 +112,29 @@ final class ModuleOpcodes {
                 error = context.throwError("Error", e.getMessage() == null ? "Module load error" : e.getMessage());
             }
             context.clearPendingException();
-            resolveState.alreadyResolved = true;
             promise.reject(error);
             frame.push(promise);
             frame.advance(op);
             return;
         }
-        context.enqueueMicrotask(() -> load(context, deferPhase, specifierString, referrerFilename, importAttributes,
-                promise, resolveState));
+        context.enqueueMicrotask(context.getRuntime().getPendingEvaluation(),
+                () -> load(context, deferPhase, specifierString, referrerFilename, importAttributes, promise));
         frame.push(promise);
         frame.advance(op);
     }
 
-    private static void load(JSContext context, boolean deferred, String specifierString, String referrerFilename,
-            Map<String, String> importAttributes, JSPromise promise, JSPromise.ResolveState resolveState) {
+    private static void load(JSContext context, boolean deferred, String specifier, String referrerFilename,
+            Map<String, String> importAttributes, JSPromise promise) {
+        JSObject namespace;
         try {
-            JSObject moduleNamespace;
-            if (deferred) {
-                moduleNamespace = context.loadDynamicImportModuleDeferred(specifierString, referrerFilename,
-                        importAttributes, promise, resolveState);
-            } else {
-                moduleNamespace = context.loadDynamicImportModule(specifierString, referrerFilename, importAttributes,
-                        promise, resolveState);
-            }
-            if (moduleNamespace != null && !resolveState.alreadyResolved) {
-                resolveState.alreadyResolved = true;
-                promise.resolve(context, moduleNamespace);
-            }
-        } catch (Exception e) {
-            if (!resolveState.alreadyResolved) {
-                resolveState.alreadyResolved = true;
-                promise.reject(loadError(context, e));
-            } else if (context.hasPendingException()) {
-                context.takePendingException();
-            }
+            namespace = context.moduleLoader().importModule(specifier, referrerFilename, importAttributes, deferred,
+                    promise);
+        } catch (RuntimeException exception) {
+            promise.reject(context.takeRejectionReason(exception));
+            return;
         }
-    }
-
-    private static JSValue loadError(JSContext context, Exception e) {
-        if (context.hasPendingException()) {
-            return context.takePendingException();
+        if (namespace != null) {
+            promise.resolve(context, namespace);
         }
-        if (e instanceof JSException js) {
-            return js.getErrorValue();
-        }
-        if (e instanceof JSVirtualMachineException vm) {
-            JSValue value = vm.getThrownValue();
-            return value != null ? value : new JSString(e.getMessage() == null ? "Unknown error" : e.getMessage());
-        }
-        JSValue error = context.throwError("Error loading module: " + e.getMessage());
-        context.clearPendingException();
-        return error;
     }
 }

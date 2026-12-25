@@ -162,6 +162,38 @@ public class DirectEvalInWithTest extends BaseJavetTest {
     }
 
     @Test
+    void testGlobalObjectInWith() {
+        // The names are properties of the object, although the caller has variables with the same names.
+        assertStringWithJavet(
+                """
+                        globalThis.x = 1;
+                        globalThis.result = new Function(`
+                          let x = 5;
+                          eval('with (globalThis) { x += 3; x++; [x] = [x + 1]; for (x of [x * 2]); ({ x } = { x: x + 1 }); x &&= x + 1; }');
+                          return [x, globalThis.x].join();`)();
+                        result""",
+                """
+                        globalThis.x = 1;
+                        globalThis.result = new Function(`
+                          const x = 5;
+                          eval('with (globalThis) { x = 3; }');
+                          with (globalThis) { eval('x++'); (() => { x += 2; })(); }
+                          return [x, globalThis.x].join();`)();
+                        result""", """
+                        globalThis.x = 1;
+                        globalThis.result = new Function(`
+                          eval('var x = 5');
+                          with (globalThis) { x = 3; x++; eval('x++'); }
+                          return [x, globalThis.x, delete x, x].join();`)();
+                        result""", """
+                        globalThis.x = 1;
+                        globalThis.result = new Function(`
+                          let x = 5;
+                          return eval('with (globalThis) { [typeof x, x, delete x, typeof x, x].join() }');`)();
+                        result""");
+    }
+
+    @Test
     public void testNearestBinding() {
         assertStringWithJavet("""
                 (function (object) {
@@ -187,6 +219,63 @@ public class DirectEvalInWithTest extends BaseJavetTest {
                         (function (object) {
                           with (object) { return (function () { 'use strict'; return eval('var b = a; b') + eval('typeof b'); })(); }
                         })({ a: 'object' })""");
+    }
+
+    @Test
+    public void testReceiverOfAnEvalOfTheObject() {
+        assertStringWithJavet(
+                """
+                        (() => {
+                          const log = [];
+                          const object = { eval(...values) { log.push(this === object, values.join('-')); return values.length; } };
+                          with (object) {
+                            eval('x'); eval(); eval('x', 2); eval(...['x', 2, 3]); eval(...[]); eval(eval('nested'));
+                            (() => eval('arrow'))(); (function () { return eval('tail'); })();
+                            (function () { 'use strict'; return eval(...['strict']); })();
+                            (class { static x = eval('field'); static { eval(...['block']); } });
+                            with ({}) { eval('outer'); }
+                            log.push((0, eval)('no receiver'));
+                          }
+                          return log.join();
+                        })()""",
+                """
+                        (() => {
+                          const object = { length: 0, eval: Array.prototype.push };
+                          with (object) { eval('a'); eval(...['b', 'c']); }
+                          return JSON.stringify(object);
+                        })()""",
+                """
+                        (() => {
+                          const proxy = new Proxy(function () {}, { apply(target, receiver, values) { return (receiver === object) + ':' + values; } });
+                          const object = { eval: proxy };
+                          with (object) { return eval('a', 'b') + eval(...['c']); }
+                        })()""",
+                """
+                        (() => {
+                          const log = [];
+                          with ({ eval }) { var a = 1; log.push(eval('a'), eval(...['a + 1'])); }
+                          with ({ eval: function () { return this; }.bind('bound') }) { log.push(String(eval('a'))); }
+                          with ({ eval() { return 'blocked'; }, [Symbol.unscopables]: { eval: true } }) { log.push(eval('a')); }
+                          with (Object.create({ eval() { return 'inherited' + this.x; } }, { x: { value: 1 } })) { log.push(eval('a')); }
+                          return log.join();
+                        })()""",
+                """
+                        (() => {
+                          const object = { eval(...values) { return (this === object) + values.join('-'); } };
+                          with (object) {
+                            const generator = (function* () { return eval(yield, ...[yield]) + eval(yield); })();
+                            generator.next();
+                            generator.next('a');
+                            generator.next('b');
+                            return generator.next('c').value;
+                          }
+                        })()""", """
+                        (function () {
+                          eval('var eval = function () { return this === globalThis; }');
+                          return [eval('x'), (() => eval('x'))(), eval(...['x'])].join();
+                        })()""");
+        assertErrorWithJavet("with ({ eval: 1 }) { eval('x'); }", "with ({ eval: class {} }) { eval('x'); }",
+                "with ({ eval: null }) { (() => eval('x'))(); }");
     }
 
     @Test

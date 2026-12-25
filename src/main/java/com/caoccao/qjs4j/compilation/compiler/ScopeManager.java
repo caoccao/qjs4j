@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.compilation.compiler;
 
-import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
 import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
@@ -49,7 +48,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
         for (CompilerScope scope : scopes) {
             if (scope.withLevel > 0 && scope.getScopeDepth() > hiddenDepth) {
                 for (String name : scope.getLocals().keySet()) {
-                    levels.putIfAbsent(name, scope.withLevel);
+                    levels.putIfAbsent(name, scope.getBindingWithLevel(name));
                 }
             }
         }
@@ -98,10 +97,8 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
         for (CompilerScope scope : scopes) {
             Integer index = getVisibleLocal(scope, name);
             if (index != null) {
-                boolean functionName = scope.isFunctionNameLocal(name);
                 return new CaptureResolver.CaptureSource(CaptureResolver.CaptureSourceType.LOCAL, index,
-                        scope.isConstLocal(name), functionName, functionName
-                                && scope.getLocal(JSBytecodeFunction.FUNCTION_NAME_VAR_LOCAL_PREFIX + name) != null);
+                        scope.isConstLocal(name), scope.isFunctionNameLocal(name));
             }
         }
         return null;
@@ -111,7 +108,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
     public int findBindingWithLevel(String name) {
         for (CompilerScope scope : scopes) {
             if (getVisibleLocal(scope, name) != null) {
-                return scope.withLevel;
+                return scope.getBindingWithLevel(name);
             }
         }
         return -1;
@@ -291,7 +288,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
                     if (bindingLevels == null) {
                         bindingLevels = new HashMap<>(surroundings.bindingLevels());
                     }
-                    bindingLevels.put(name, scope.withLevel);
+                    bindingLevels.put(name, scope.getBindingWithLevel(name));
                 }
                 if (scope.isConstLocal(name)) {
                     if (constantLocalIndexes == null) {
@@ -300,7 +297,8 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
                     constantLocalIndexes.set(localIndex);
                 }
                 // A named function expression's own name is in an environment of its own around the function's
-                // (ES2024 15.2.5), beyond the variable environment of a call in the parameter list too.
+                // (ES2024 15.2.5), so a var of eval code in the body hides it. To eval code in the parameter list it is
+                // a lexical binding, which makes such a var a SyntaxError, as in V8 15.
                 boolean functionName = scope.isFunctionNameLocal(name);
                 boolean catchParameter = false;
                 if ((varDepth < 0 || depth < varDepth) && scope.isSimpleCatchParam(name)) {
@@ -310,7 +308,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
                         if (varBindingDepth >= 0) {
                             CompilerScope varBindingScope = openScopes.get(varBindingDepth);
                             varLocalIndex = varBindingScope.getLocal(name);
-                            if (varBindingDepth > varDepth) {
+                            if (varBindingDepth > varDepth || varBindingScope.isFunctionNameLocal(name)) {
                                 // Hidden from the eval code, but beyond the variable environment all the same.
                                 if (outerLocalIndexes == null) {
                                     outerLocalIndexes = new BitSet();
@@ -326,7 +324,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
                     }
                 }
                 if (varDepth < 0 || depth < varDepth
-                        ? !catchParameter && !functionName
+                        ? !catchParameter
                         : depth == varDepth && scope.isLexicalLocal(name)) {
                     if (lexicalLocalIndexes == null) {
                         lexicalLocalIndexes = new BitSet();

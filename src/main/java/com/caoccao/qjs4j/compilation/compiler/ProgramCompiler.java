@@ -19,10 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
-import java.util.HashSet;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 
 final class ProgramCompiler {
     private ProgramCompiler() {
@@ -44,44 +41,32 @@ final class ProgramCompiler {
         compilerContext.scopeManager.enterScope();
 
         List<Statement> body = program.getBody();
+        CompilerScope scope = compilerContext.scopeManager.currentScope();
 
-        Set<String> hoistedFunctionNames = new HashSet<>();
-        Set<String> hoistedVarNames = new HashSet<>();
+        // A module's function runs in three steps, each ending where the next begins: creating its variables,
+        // instantiating its functions, and evaluating its statements. Other modules can have a variable once it
+        // exists, and every function of a graph of modules exists before the first statement of any runs (ES2024
+        // 16.2.1.7.3 InitializeEnvironment).
         for (Statement statement : body) {
-            if (statement instanceof ClassDeclaration classDeclaration && classDeclaration.getId() != null) {
+            if (statement instanceof ClassDeclaration classDeclaration) {
+                // Class declarations in modules create let-like bindings (mutable), not const-like.
                 String className = classDeclaration.getId().getName();
-                if (compilerContext.scopeManager.currentScope().getLocal(className) == null) {
-                    int localIndex = compilerContext.scopeManager.currentScope().declareLocal(className);
-                    emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
-                }
-                // ES2024: Class declarations in modules create let-like bindings (mutable),
-                // not const-like. Do NOT call markConstLocal here.
+                emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, scope.declareLocal(className));
                 compilerContext.tdzLocals.add(className);
-                continue;
-            }
-            if (statement instanceof VariableDeclaration variableDeclaration) {
-                if (variableDeclaration.getKind() != VariableKind.VAR) {
-                    declareLexicals(compilerContext, variableDeclaration, true);
-                }
-                continue;
-            }
-            FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
-            if (functionDeclaration != null && functionDeclaration.getId() != null) {
-                hoistedFunctionNames.add(functionDeclaration.getId().getName());
-                FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
+            } else if (statement instanceof VariableDeclaration variableDeclaration
+                    && variableDeclaration.getKind() != VariableKind.VAR) {
+                declareLexicals(compilerContext, variableDeclaration, true);
             }
         }
-        CompilerAnalysis.collectVarNames(program.getHoistedDeclarations(), hoistedVarNames);
-
-        for (String variableName : hoistedVarNames) {
-            if (hoistedFunctionNames.contains(variableName)) {
-                continue;
-            }
-            if (compilerContext.scopeManager.currentScope().getLocal(variableName) == null) {
-                int localIndex = compilerContext.scopeManager.currentScope().declareLocal(variableName);
-                emitter.emitUndefinedLocal(localIndex);
-            }
-        }
+        Set<String> varNames = new LinkedHashSet<>();
+        CompilerAnalysis.collectVarNames(program.getHoistedDeclarations(), varNames);
+        varNames.forEach(scope::declareLocal);
+        List<FunctionDeclaration> functions = body.stream().map(Statement::unwrapLabeledFunctionDeclaration)
+                .filter(Objects::nonNull).toList();
+        functions.forEach(function -> scope.declareLocal(function.getId().getName()));
+        emitter.emitOpcode(Opcode.INITIAL_YIELD);
+        functions.forEach(function -> FunctionDeclarationCompiler.compile(compilerContext, function));
+        emitter.emitOpcode(Opcode.INITIAL_YIELD);
 
         int effectiveLastIndex = -1;
         for (int statementIndex = body.size() - 1; statementIndex >= 0; statementIndex--) {
@@ -113,6 +98,7 @@ final class ProgramCompiler {
         }
         UsingScopeCompiler.finishUsingScope(compilerContext, usingCatch, true);
 
+        compilerContext.moduleVariables = Map.copyOf(scope.getLocals());
         finishProgram(compilerContext);
     }
 
@@ -125,11 +111,9 @@ final class ProgramCompiler {
         compilerContext.scopeManager.enterScope();
 
         List<Statement> body = program.getBody();
-        boolean deferFunctionHoistingUntilAfterVarLocals = useLocalProgramScope;
 
         // Single pass: pre-declare TDZ locals, register global bindings, and hoist functions
         Set<String> hoistedFunctionNames = new LinkedHashSet<>();
-        Set<String> varNames = new HashSet<>();
         for (Statement stmt : body) {
             // Pre-declare class declarations as locals with TDZ (ES spec EvalDeclarationInstantiation step 14)
             if (stmt instanceof ClassDeclaration classDecl && classDecl.getId() != null) {
@@ -137,53 +121,37 @@ final class ProgramCompiler {
                 int localIndex = compilerContext.scopeManager.currentScope().declareLocal(className);
                 emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
                 compilerContext.tdzLocals.add(className);
-                compilerContext.nonDeletableGlobalBindings.add(className);
             } else if (stmt instanceof VariableDeclaration variableDeclaration) {
                 if (compilerContext.predeclareProgramLexicalsAsLocals
                         && variableDeclaration.getKind() != VariableKind.VAR) {
                     declareLexicals(compilerContext, variableDeclaration, false);
-                }
-                // Script/global var bindings are non-deletable. Direct eval var/function
-                // bindings are handled dynamically in JSGlobalObject.eval().
-                if (!compilerContext.evalMode) {
-                    variableDeclaration.collectBoundNames(compilerContext.nonDeletableGlobalBindings);
                 }
             } else {
                 FunctionDeclaration funcDecl = stmt.unwrapLabeledFunctionDeclaration();
                 if (funcDecl != null) {
                     if (funcDecl.getId() != null) {
                         hoistedFunctionNames.add(funcDecl.getId().getName());
-                        if (!compilerContext.evalMode) {
-                            compilerContext.nonDeletableGlobalBindings.add(funcDecl.getId().getName());
-                        }
                     }
-                    if (!deferFunctionHoistingUntilAfterVarLocals) {
+                    if (!useLocalProgramScope) {
                         FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
                     }
                 }
             }
         }
-        // The var names of the whole script, including those nested in blocks.
-        CompilerAnalysis.collectVarNames(program.getHoistedDeclarations(), varNames);
-
-        // Phase 1.25: Var hoisting — create undefined bindings for var names not
-        // already covered by hoisted function declarations.
-        // Per ES2024 CreateGlobalVarBinding, only create binding if it doesn't already exist.
-        for (String varName : varNames) {
-            if (!hoistedFunctionNames.contains(varName)) {
-                if (useLocalProgramScope) {
-                    Integer localIndex = compilerContext.scopeManager.currentScope().getLocal(varName);
-                    if (localIndex == null) {
-                        localIndex = compilerContext.scopeManager.currentScope().declareLocal(varName);
-                    }
-                    emitter.emitUndefinedLocal(localIndex);
-                } else {
-                    compilerContext.emitter.emitConditionalVarInit(varName);
+        if (useLocalProgramScope) {
+            // The var names of the whole script, including those nested in blocks. Any other script or eval code finds
+            // its vars created: as global variables, or by the function that eval code is in.
+            Set<String> varNames = new HashSet<>();
+            CompilerAnalysis.collectVarNames(program.getHoistedDeclarations(), varNames);
+            varNames.removeAll(hoistedFunctionNames);
+            for (String varName : varNames) {
+                Integer localIndex = compilerContext.scopeManager.currentScope().getLocal(varName);
+                if (localIndex == null) {
+                    localIndex = compilerContext.scopeManager.currentScope().declareLocal(varName);
                 }
+                emitter.emitUndefinedLocal(localIndex);
             }
-        }
 
-        if (deferFunctionHoistingUntilAfterVarLocals) {
             // Every function is a binding of the eval code's own variable environment before the first is created, so
             // a function can refer to one declared after it.
             for (String functionName : hoistedFunctionNames) {
@@ -197,13 +165,8 @@ final class ProgramCompiler {
             }
         }
 
-        Set<String> declaredFuncVarNames = new HashSet<>();
-        declaredFuncVarNames.addAll(hoistedFunctionNames);
-        declaredFuncVarNames.addAll(varNames);
-
-        // Phase 1.5: Annex B.3.3.3 - create var bindings for function declarations
-        // nested inside blocks, if-statements, catch clauses, etc.
-        CompilerAnalysis.scanAnnexBFunctions(compilerContext, program, declaredFuncVarNames);
+        // Annex B.3.3.3: function declarations nested inside blocks, if-statements, catch clauses, etc. have vars too.
+        CompilerAnalysis.scanAnnexBFunctions(compilerContext, program);
 
         {
             // Scripts and eval share ECMAScript statement completion semantics.

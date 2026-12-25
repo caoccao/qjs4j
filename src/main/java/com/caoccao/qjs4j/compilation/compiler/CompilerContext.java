@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.ASTNode;
 import com.caoccao.qjs4j.compilation.ast.Expression;
 import com.caoccao.qjs4j.compilation.ast.FunctionNode;
+import com.caoccao.qjs4j.compilation.ast.ModuleEntries;
 import com.caoccao.qjs4j.compilation.ast.Pattern;
 import com.caoccao.qjs4j.compilation.ast.PrivateIdentifier;
 import com.caoccao.qjs4j.compilation.ast.Program;
@@ -28,10 +29,12 @@ import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.core.JSSymbol;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
 import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
 import com.caoccao.qjs4j.vm.bytecode.ScopeObject;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
@@ -80,10 +83,8 @@ final class CompilerContext {
      * subroutine above its completion value and return address.
      */
     final Deque<Integer> finallySubroutineOrdinals;
-    boolean hasEnclosingArgumentsBinding;
     /** Whether an instance field's initializer is being compiled, which is part of the constructor's code. */
     boolean inClassFieldInitializer;
-    String inferredClassName;
     boolean inGlobalScope;
     /**
      * Whether a function's parameter list is being compiled. A closure created there in code that may call eval records
@@ -109,12 +110,8 @@ final class CompilerContext {
      * A textual over-approximation: any {@code eval}, or any backslash-u escape that could spell one.
      */
     boolean mayContainDirectEval;
-    /**
-     * The script's top-level {@code var}, function and class names, which {@code delete} cannot remove. Only the
-     * program context adds to the set, before or between its nested functions are compiled, and nested contexts only
-     * read it, so every context of one compilation shares the program's set instead of copying it.
-     */
-    Set<String> nonDeletableGlobalBindings;
+    /** The variables of a module's top level, by name, once the module is compiled; null for other code. */
+    Map<String, Integer> moduleVariables;
     /**
      * What gives the value of the object pattern about to be compiled, for V8's TypeError when the value is null or
      * undefined: the initializer or right-hand side, as {@link CallPrinter} names it; {@link #PARAMETER_PATTERN_SOURCE}
@@ -195,7 +192,6 @@ final class CompilerContext {
         this.isInAsyncFunction = false;
         this.isLastInProgram = false;
         this.loopManager = new LoopManager(unwindOrder);
-        this.nonDeletableGlobalBindings = new HashSet<>();
         this.optionalChainJumps = null;
         this.optionalChainLink = null;
         this.predeclareProgramLexicalsAsLocals = false;
@@ -214,6 +210,11 @@ final class CompilerContext {
         scopeObjectManager.inherit(surroundings.scopeObjects());
         scopeManager.withLevel = surroundings.scopeObjects().size();
         outerWithLevel = scopeManager.withLevel;
+    }
+
+    /** The context of a module, which captures its imports. */
+    CompilerContext(ModuleEntries moduleEntries) {
+        this(false, new CaptureResolver(null, new ImportBindingLookup(moduleEntries.importedNames())), null);
     }
 
     /** Capture the hidden locals around this function that a direct eval in it has to find in its frame. */
@@ -259,19 +260,21 @@ final class CompilerContext {
     /**
      * Have the variables that sloppy eval code declares in this function be found before the bindings and the with
      * objects around the function, also by the functions and the eval code in it. The function's own bindings are
-     * nearer still, or the same: a var of eval code named like a parameter or var of the function is that binding.
-     * <p>
-     * The function has captured what eval code can name of the bindings around it. Without any, and without variables
-     * of the parameter list, a body needs nothing: the lookup of a global variable finds the variables of eval code
-     * itself.
+     * nearer still, or the same: a var of eval code named like a var of the function is that binding. Two are around
+     * the variables, and hidden by them: the name of a function expression, and a parameter when the body has a
+     * variable scope of its own.
      *
      * @param inParameterList
      *            whether this is for eval code in the parameter list of a function whose body has a variable scope of
      *            its own, whose variables the functions created in the parameter list do not see
+     * @param hidesOwnBindings
+     *            whether the function has bindings that the variables hide
      */
-    void declareEvalVariables(boolean inParameterList) {
+    void declareEvalVariables(boolean inParameterList, boolean hidesOwnBindings) {
+        // The function has captured what eval code can name of the bindings around it. Without any, a body needs
+        // nothing: the lookup of a global variable finds the variables of eval code itself.
         boolean aroundOthers = captureResolver.getCapturedBindingCount() > 0 || scopeManager.withLevel > outerWithLevel;
-        if (!strictMode && (inParameterList || aroundOthers)) {
+        if (!strictMode && (inParameterList || hidesOwnBindings || aroundOthers)) {
             emitter.emitIntOperand(Opcode.SPECIAL_OBJECT,
                     inParameterList
                             ? BytecodeOperands.SPECIAL_OBJECT_PARAMETER_EVAL_VARIABLES
@@ -286,15 +289,18 @@ final class CompilerContext {
      * Declare the variables of eval code in a function whose parameters are declared and not yet initialized. The
      * parameters come first, as their values arrive in the first locals. A body with a variable scope of its own has
      * its variables declared there.
+     *
+     * @param bindsOwnName
+     *            whether the function binds the name of its function expression
      */
-    void declareEvalVariables(FunctionNode function, ASTNode body) {
+    void declareEvalVariables(FunctionNode function, ASTNode body, boolean bindsOwnName) {
         if (!mayContainDirectEval) {
             return;
         }
         if (function.getFunctionParams().contains(ASTNode::containsDirectEvalCall)) {
-            declareEvalVariables(true);
+            declareEvalVariables(true, false);
         } else if (!function.getFunctionParams().hasNonSimpleParameters() && body.containsDirectEvalCall()) {
-            declareEvalVariables(false);
+            declareEvalVariables(false, bindsOwnName);
         }
     }
 
@@ -303,17 +309,17 @@ final class CompilerContext {
     }
 
     /**
-     * Emit the instruction that creates a closure of {@code function}. For a function that calls eval directly, and in
-     * eval code, the scopes open here are recorded with the function: the closure looks names up in this code's frame
-     * at run time, for its eval or while an eval is running, and sees the bindings in scope where it is created, and no
-     * others.
+     * Emit the instruction that creates a closure of {@code function}. For a function that calls eval directly, or has
+     * one in it that does, and in eval code, the scopes open here are recorded with the function: the closure looks
+     * names up in this code's frame at run time, for its eval or while an eval is running, and sees the bindings in
+     * scope where it is created, and no others.
      *
      * @param function
      *            the function template
      */
     void emitClosure(JSBytecodeFunction function) {
         if (evalMode || function.getBytecode().getMetadata().hasDirectEvalScopes()
-                || inParameterList && mayContainDirectEval) {
+                || mayContainDirectEval && (inParameterList || createsRecordedClosures(function))) {
             emitter.emitClosureScope(scopeManager, function);
         }
         emitter.emitOpcodeConstant(Opcode.FCLOSURE, function);
@@ -459,7 +465,6 @@ final class CompilerContext {
         child.sourceCode = sourceCode;
         child.directEvalCallOffsets = directEvalCallOffsets;
         child.mayContainDirectEval = mayContainDirectEval;
-        child.nonDeletableGlobalBindings = nonDeletableGlobalBindings;
         child.privateSymbols = symbols;
         return child;
     }
@@ -471,7 +476,6 @@ final class CompilerContext {
         inClassFieldInitializer = frame.inClassFieldInitializer();
         emitTailCalls = frame.emitTailCalls();
         privateSymbols = frame.privateSymbols();
-        inferredClassName = frame.inferredClassName();
     }
 
     /**
@@ -494,7 +498,7 @@ final class CompilerContext {
 
     void pushState() {
         stateStack.push(new CompilerStateFrame(strictMode, inGlobalScope, inClassFieldInitializer, emitTailCalls,
-                privateSymbols, inferredClassName));
+                privateSymbols));
     }
 
     /**
@@ -522,5 +526,16 @@ final class CompilerContext {
         int local = declareTemporary(prefix);
         emitter.emitPutLocal(local);
         return local;
+    }
+
+    /** Whether the scopes around a closure that a function creates have been recorded. */
+    private static boolean createsRecordedClosures(JSBytecodeFunction function) {
+        for (JSValue constant : function.getBytecode().getConstants()) {
+            if (constant instanceof JSBytecodeFunction closure
+                    && closure.getTemplate().getCreationScope() != DirectEvalScope.NONE) {
+                return true;
+            }
+        }
+        return false;
     }
 }

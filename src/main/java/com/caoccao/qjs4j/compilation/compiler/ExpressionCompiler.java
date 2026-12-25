@@ -17,8 +17,11 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
+
+import java.math.BigInteger;
 
 /**
  * Compiles expression AST nodes into bytecode. Dispatches to specialized expression compilers.
@@ -99,10 +102,39 @@ final class ExpressionCompiler {
         compilerContext.emitter.emitOpcode(Opcode.DROP);
     }
 
+    /** Evaluate the value of a target, which gives an anonymous function its name when it is a variable, or null. */
+    static void compileInitializer(CompilerContext compilerContext, Pattern target, Expression initializer) {
+        if (target instanceof Identifier identifier) {
+            compileNamed(compilerContext, initializer, identifier.getName());
+        } else {
+            compile(compilerContext, initializer);
+        }
+    }
+
+    /**
+     * Evaluate the value of a variable or property, whose name an anonymous function or class gets (ES2024
+     * NamedEvaluation). A class has it before its static fields and blocks run.
+     */
     static void compileNamed(CompilerContext compilerContext, Expression value, String name) {
+        if (!value.isAnonymousFunction()) {
+            compile(compilerContext, value);
+        } else if (value instanceof ClassExpression classExpr) {
+            ClassExpressionCompiler.compileNamed(compilerContext, classExpr, name);
+        } else {
+            compile(compilerContext, value);
+            compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, name);
+        }
+    }
+
+    /** {@link #compileNamed} for a property key that is only known when it is evaluated. Stack: key -> key value */
+    static void compileNamedByKey(CompilerContext compilerContext, Expression value) {
+        if (value instanceof ClassExpression classExpr && value.isAnonymousFunction()) {
+            ClassExpressionCompiler.compileNamedByKey(compilerContext, classExpr);
+            return;
+        }
         compile(compilerContext, value);
         if (value.isAnonymousFunction()) {
-            compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, name);
+            compilerContext.emitter.emitOpcode(Opcode.SET_NAME_COMPUTED);
         }
     }
 
@@ -110,5 +142,16 @@ final class ExpressionCompiler {
     static void compilePropertyKey(CompilerContext compilerContext, Expression key) {
         compile(compilerContext, key);
         compilerContext.emitter.emitOpcode(Opcode.TO_PROPKEY);
+    }
+
+    /** The key of a property that is not computed: {@code a} and {@code "a"} are {@code a}, {@code 1e3} is 1000. */
+    static String getPropertyName(Expression key) {
+        if (key instanceof Identifier identifier) {
+            return identifier.getName();
+        }
+        Object value = ((Literal) key).getValue();
+        return value instanceof Number number && !(value instanceof BigInteger)
+                ? JSNumber.of(number.doubleValue()).toString()
+                : String.valueOf(value);
     }
 }

@@ -29,22 +29,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The ES module loader rewrites module source textually before evaluating it (see
- * {@code JSContext.parseDynamicImportModuleSource}). These tests pin the module source shapes the transformer supports,
- * so the eventual move to a compiler-based module pipeline has a behavioural safety net, and cover the hardening that
- * keeps a mis-scanned name from being spliced into generated source.
- * <p>
- * The transformer is still line-oriented, but <em>which</em> text it classifies is now decided by the engine's own
- * lexer: {@code JSContext.normalizeModuleDeclarationLines} tokenises the source and puts every top-level declaration on
- * its own lines first. The three cases below used to be {@code testKnownLimitation*} tests asserting the wrong answer —
- * a declaration sharing a line with other code, and a regular expression literal desynchronising the character-level
- * masker — and they now assert the specified one.
- * <p>
- * The limitations that <em>are</em> still real live in {@link JSModuleKnownLimitationTest}, which is the authoritative
- * list and the one the README points at. Nothing here is a known limitation; every assertion in this class is the
- * specified behaviour.
+ * Every kind of export can be imported, wherever the declaration is on its line, and text that only reads like a
+ * declaration, in a string, a template, a comment or beside a regular expression, is none.
  */
-public class JSModuleSourceTransformTest extends ModuleFileTest {
+public class JSModuleExportFormTest extends ModuleFileTest {
 
     private JSValue evalModule(String dependencySource, String mainSource) throws IOException {
         writeModule("dep.mjs", dependencySource);
@@ -262,14 +250,22 @@ public class JSModuleSourceTransformTest extends ModuleFileTest {
     }
 
     @Test
-    public void testStringExportNamesAreEscapedIntoGeneratedSource() throws IOException {
-        // The exported name reaches string position in generated source, so it must be escaped
-        // rather than concatenated raw.
+    public void testStringExportNamesCanHaveQuotesAndBackslashes() throws IOException {
         assertThat(evalModuleToString("""
                 const x = 1;
-                export { x as "we-ird", x as "we ird" };""", """
+                export { x as "we-ird", x as "we ird", x as 'we"\\\\ird' };""", """
                 import * as ns from './dep.mjs';
-                globalThis.__out = Object.keys(ns).sort().join('|');""")).isEqualTo("we ird|we-ird");
+                globalThis.__out = Object.keys(ns).join('|');""")).isEqualTo("we ird|we\"\\ird|we-ird");
+    }
+
+    @Test
+    public void testStringModuleExportNameCanBeAnyString() throws IOException {
+        assertThat(evalModuleToString("""
+                const x = 1;
+                export { x as "we\\"ird", x as "", x as "*" };""", """
+                import * as ns from './dep.mjs';
+                import { "we\\"ird" as weird } from './dep.mjs';
+                globalThis.__out = Object.keys(ns).join() + weird;""")).isEqualTo(",*,we\"ird1");
     }
 
     @Test
@@ -280,16 +276,5 @@ public class JSModuleSourceTransformTest extends ModuleFileTest {
                 export * as "All" from './dep.mjs';
                 import * as self from './main.mjs';
                 globalThis.__out = self.All.v;""")).isEqualTo("30");
-    }
-
-    @Test
-    public void testUnscannableExportNameFailsWithSyntaxError() {
-        // An export name the line scanner cannot handle must produce a diagnosable SyntaxError.
-        // It must never be spliced into the generated source as-is.
-        assertThatThrownBy(() -> evalModule("""
-                const x = 1;
-                export { x as "we\\"ird" };""", """
-                import * as ns from './dep.mjs';
-                globalThis.__out = 1;""")).isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
     }
 }

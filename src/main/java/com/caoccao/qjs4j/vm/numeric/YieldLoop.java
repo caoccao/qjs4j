@@ -120,8 +120,9 @@ public final class YieldLoop {
 
         private JSValue suspend(VirtualMachine vm, StackFrame frame, int base, double index) {
             frame.locals[counter] = Interpreter.number(index);
-            // A different caller can resume the same generator. Keep the saved frame relative to that caller.
-            frame.activate(vm, vm.currentFrame, base, base, vm.context.isStrictMode());
+            // A different caller can resume the same generator. Keep the saved frame relative to that caller, which a
+            // suspended frame does not keep.
+            frame.activate(vm, null, base, base, vm.context.isStrictMode());
             frame.pc = resume;
             frame.sp = base;
             frame.opcodeRequestedReturn = true;

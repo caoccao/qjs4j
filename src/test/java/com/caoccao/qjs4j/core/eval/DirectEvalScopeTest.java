@@ -1433,6 +1433,18 @@ class DirectEvalScopeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDeleteFindsTheGlobalVariableBeneathTheBindingOfARunningEval() {
+        assertStringWithJavet("""
+                (() => {
+                  globalThis.deletedGlobal = 1;
+                  const remove = () => delete deletedGlobal, log = [];
+                  (function (deletedGlobal) { eval('log.push(remove(), deletedGlobal, remove())'); })('parameter');
+                  log.push(typeof deletedGlobal, (undefined => eval('(() => delete undefined)() + undefined'))('own'));
+                  return log.join();
+                })()""");
+    }
+
+    @Test
     public void testDeleteLeavesTheVariablesOfTheCaller() {
         assertStringWithJavet(
                 """
@@ -1475,6 +1487,31 @@ class DirectEvalScopeTest extends BaseJavetTest {
                 (function () { eval("function a() {} eval('a = 2')"); return String(a); })()""",
                 """
                         (function () { eval("var a = 1; (() => { a++; })(); [1].forEach(() => { a++; })"); return String(a); })()""");
+    }
+
+    @Test
+    public void testFunctionBetweenAnEvalAndTheNearestBinding() {
+        assertStringWithJavet("""
+                (function () {
+                  eval("var x = 'far'");
+                  const values = (function () {
+                    let x = 'near';
+                    class C {
+                      static field = (() => eval('x'))();
+                      static method() { return (() => eval('x'))(); }
+                    }
+                    const nested = () => () => eval('x += 1; x');
+                    return [C.field, C.method(), nested()(), x, (y => (() => eval('delete x'))())()];
+                  })();
+                  return values.concat(x).join();
+                })()""", """
+                (function () {
+                  eval("var x = 'far'");
+                  return (function (x) {
+                    for (const y of [1, 2]) { { let x = 'block' + y; var read = () => () => eval('x'); } }
+                    return [read()(), (() => () => eval('x'))()()].join();
+                  })('parameter') + x;
+                })()""");
     }
 
     @Test
@@ -1524,6 +1561,25 @@ class DirectEvalScopeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNamesThatAreNotInTheSource() {
+        assertStringWithJavet("""
+                (function (first) {
+                  let second = 'second';
+                  return (function own() {
+                    const third = 'third';
+                    return [eval('f\\\\u0069rst'), eval("eval('sec' + 'ond')"), eval("(() => eval('thi' + 'rd'))()"),
+                      typeof eval("eval('o' + 'wn')"), eval("(() => \\\\u{74}hird)()"),
+                      eval("s\\\\u0065cond += '!'; f\\\\u0069rst = 1"), second, first].join();
+                  })();
+                })('first')""",
+                """
+                        (function (name, other) {
+                          // A long source.
+                          return eval(' '.repeat(5000) + 'name' + ' '.repeat(5000)) + eval('/* other */ typeof othe') + eval('`${other}`');
+                        })('name', 'other')""");
+    }
+
+    @Test
     public void testNamesThatCannotChange() {
         assertStringWithJavet(
                 """
@@ -1559,6 +1615,46 @@ class DirectEvalScopeTest extends BaseJavetTest {
                 """
                         (() => { class A { method() { try { eval('A = 1'); } catch (e) { return e.message + typeof A; } } }
                           return new A().method(); })()""");
+    }
+
+    @Test
+    void testPrivateNameOfTheNearestClass() {
+        assertStringWithJavet(
+                """
+                        class A {
+                          #a = 1; #b = 1; #c = 1; #d = 1; #e = 1; #f = 1; #g = 1; #h = 1;
+                          m() {
+                            class B {
+                              #a = 2; #b = 2; #c = 2; #d = 2; #e = 2; #f = 2; #g = 2; #h = 2;
+                              n() { return eval('[this.#a, this.#b, this.#c, this.#d, this.#e, this.#f, this.#g, this.#h].join()'); }
+                            }
+                            return [new B().n(), eval('this.#a + this.#h')].join();
+                          }
+                        }
+                        new A().m()""",
+                """
+                        class A {
+                          #q = 4;
+                          #r = 6;
+                          m(a) {
+                            class B {
+                              #q = 5;
+                              n(b) { return eval('[b.#q, a.#r].join()'); }
+                              static in(value) { return eval('#q in value'); }
+                            }
+                            return [new B().n(new B()), B.in(a), B.in(new B()), eval('this.#q')].join();
+                          }
+                        }
+                        new A().m(new A())""", """
+                        class A {
+                          #q = 1;
+                          m() {
+                            const before = () => eval('this.#q');
+                            class B { #q = 2; }
+                            return [before(), eval('this.#q'), typeof B].join();
+                          }
+                        }
+                        new A().m()""");
     }
 
     @Test

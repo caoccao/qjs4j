@@ -96,18 +96,19 @@ final class PatternCompiler {
         }
     }
 
-    /** Stack: value -> value, evaluating the initializer only for undefined. */
+    /**
+     * Evaluate the initializer of a target that got undefined. Stack: value -> value
+     *
+     * @param target
+     *            the target, or null when it does not name an anonymous function
+     */
     static void emitDefaultValue(CompilerContext compilerContext, Pattern target, Expression initializer) {
-        String inferredName = target instanceof Identifier identifier ? identifier.getName() : null;
         BytecodeEmitter emitter = compilerContext.emitter;
         emitter.emitOpcode(Opcode.DUP);
         emitter.emitOpcode(Opcode.IS_UNDEFINED);
         int skip = emitter.emitJump(Opcode.IF_FALSE);
         emitter.emitOpcode(Opcode.DROP);
-        compilerContext.compileExpression(initializer);
-        if (inferredName != null && initializer.isAnonymousFunction()) {
-            emitter.emitOpcodeAtom(Opcode.SET_NAME, inferredName);
-        }
+        ExpressionCompiler.compileInitializer(compilerContext, target, initializer);
         emitter.patchJumpToHere(skip);
     }
 

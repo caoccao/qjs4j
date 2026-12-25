@@ -113,7 +113,9 @@ public final class Compiler {
         boolean isModule = ast.isModule();
         try {
             validateTopLevelUsingDeclarations(ast, isModule);
-            BytecodeCompiler compiler = new BytecodeCompiler(evalSurroundings);
+            BytecodeCompiler compiler = isModule
+                    ? new BytecodeCompiler(ast.getModuleEntries())
+                    : new BytecodeCompiler(evalSurroundings);
             compiler.setContext(context);
             compiler.setSourceCode(source);
             compiler.setPredeclareProgramLexicalsAsLocals(predeclareProgramLexicalsAsLocals);
@@ -135,7 +137,10 @@ public final class Compiler {
                     false, false, false, strict, null);
             compiler.initializeCaptures(func);
             func.setProgram(true);
-            return new CompileResult(func, ast);
+            if (!isModule && !isEval) {
+                func.setScriptLexicalNames(ast.getGlobalDeclarations().lexicalDeclarations());
+            }
+            return new CompileResult(func, ast, compiler.getModuleVariables());
         } catch (JSCompilerException | JSErrorException e) {
             throw e;
         } catch (StackOverflowError e) {
@@ -327,6 +332,15 @@ public final class Compiler {
         }
     }
 
-    public record CompileResult(JSBytecodeFunction function, Program ast) {
+    /**
+     * @param function
+     *            the function that runs the program
+     * @param ast
+     *            the program
+     * @param moduleVariables
+     *            the slots of the variables of a module's top level in the function's frame, by name; null for a
+     *            program that is no module
+     */
+    public record CompileResult(JSBytecodeFunction function, Program ast, Map<String, Integer> moduleVariables) {
     }
 }

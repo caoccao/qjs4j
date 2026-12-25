@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.builtins.object;
 
-import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.compilation.compiler.Compiler;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
@@ -24,17 +23,12 @@ import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
-import java.io.IOException;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.function.Consumer;
 
 /**
  * ShadowRealm.prototype methods. Implements spec behavior needed by test262 for evaluate() and importValue().
  */
 public final class ShadowRealmPrototype {
-    private static final Pattern EXPORT_VAR_PATTERN = Pattern
-            .compile("(?m)^\\s*export\\s+var\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s*=\\s*(.+?);\\s*$");
-
     private ShadowRealmPrototype() {
     }
 
@@ -103,6 +97,15 @@ public final class ShadowRealmPrototype {
         } catch (RuntimeException e) {
             throw new JSException(callerContext.throwTypeError("Cannot wrap callable"));
         }
+    }
+
+    private static JSNativeFunction createReaction(JSContext context, Consumer<JSValue> reaction) {
+        JSNativeFunction function = new JSNativeFunction(context, "", 1, (childContext, thisArg, args) -> {
+            reaction.accept(JSValue.argumentOrUndefined(args, 0));
+            return JSUndefined.INSTANCE;
+        });
+        function.initializePrototypeChain(context);
+        return function;
     }
 
     private static JSNativeFunction createWrappedFunction(JSContext callerContext, JSContext targetContext,
@@ -190,40 +193,6 @@ public final class ShadowRealmPrototype {
         }
     }
 
-    private static JSObject evaluateShadowRealmModule(JSContext shadowContext, String source, String filename) {
-        JSObject exportsObject = shadowContext.createJSObject();
-
-        Matcher exportVarMatcher = EXPORT_VAR_PATTERN.matcher(source);
-        if (exportVarMatcher.find()) {
-            String exportName = exportVarMatcher.group(1);
-            String transformedSource = exportVarMatcher
-                    .replaceFirst("var " + exportName + " = " + exportVarMatcher.group(2) + ";");
-            shadowContext.eval(transformedSource, filename, false);
-            JSValue exportValue = shadowContext.getGlobalObject().get(JSPropertyKey.fromString(exportName));
-            if (shadowContext.hasPendingException()) {
-                throw new JSException(shadowContext.getPendingException());
-            }
-            exportsObject.defineProperty(JSPropertyKey.fromString(exportName), exportValue,
-                    JSPropertyDescriptor.DataState.ConfigurableWritable);
-            return exportsObject;
-        }
-
-        if (source.contains("export ")) {
-            throw new JSCompilerException("Unsupported module export syntax");
-        }
-
-        shadowContext.eval(source, filename, false);
-        if (shadowContext.hasPendingException()) {
-            throw new JSException(shadowContext.getPendingException());
-        }
-        return exportsObject;
-    }
-
-    private static String getReferrerFilename(JSContext callerContext) {
-        JSStackFrame stackFrame = callerContext.getCurrentStackFrame();
-        return stackFrame != null ? stackFrame.filename() : null;
-    }
-
     private static JSValue getWrappedValue(JSContext callerContext, JSContext targetContext, JSValue value) {
         if (JSTypeChecking.isPrimitive(value)) {
             return value;
@@ -254,62 +223,52 @@ public final class ShadowRealmPrototype {
         }
 
         JSPromise promise = callerContext.createJSPromise();
-        String exportName = exportNameValue.value();
-        String specifier = specifierString.value();
         JSContext shadowContext = shadowRealm.getShadowContext();
-
+        JSPropertyKey exportName = JSPropertyKey.fromString(exportNameValue.value());
+        // The import is the shadow realm's, which has modules and jobs of its own.
+        JSPromise imported = shadowContext.createJSPromise();
         try {
-            // Through the host's module loader, like every other import: reading the path with
-            // the JDK's Files would let importValue reach any file the process could read.
-            IJSModuleLoader moduleLoader = callerContext.getRuntime().getOptions().getModuleLoader();
-            String resolvedSpecifier = moduleLoader != null
-                    ? moduleLoader.resolve(specifier, getReferrerFilename(callerContext))
-                    : null;
-            if (resolvedSpecifier == null) {
-                rejectWithCallerTypeError(callerContext, promise, "ShadowRealm import failed");
-                return promise;
+            JSObject namespace = shadowContext.moduleLoader().importModule(specifierString.value(),
+                    callerContext.getActiveFilename(), null, false, imported);
+            if (namespace != null) {
+                settleImportedValue(callerContext, shadowContext, promise, namespace, exportName);
+            } else {
+                imported.observe(shadowContext,
+                        createReaction(shadowContext,
+                                value -> settleImportedValue(callerContext, shadowContext, promise, value, exportName)),
+                        createReaction(shadowContext, error -> rejectImport(callerContext, promise)));
             }
-            String moduleSource = moduleLoader.loadText(resolvedSpecifier);
-            JSObject exportsObject = evaluateShadowRealmModule(shadowContext, moduleSource, resolvedSpecifier);
-
-            if (!exportsObject.hasOwnProperty(JSPropertyKey.fromString(exportName))) {
-                rejectWithCallerTypeError(callerContext, promise, "Requested export does not exist");
-                return promise;
-            }
-
-            JSValue exportValue = exportsObject.get(JSPropertyKey.fromString(exportName));
-            JSValue wrappedExportValue = getWrappedValue(callerContext, shadowContext, exportValue);
-            if (callerContext.hasPendingException()) {
-                JSValue error = callerContext.takePendingException();
-                promise.reject(error);
-                return promise;
-            }
-
-            promise.resolve(callerContext, wrappedExportValue);
-            return promise;
-        } catch (JSCompilerException e) {
-            rejectWithCallerTypeError(callerContext, promise, "ShadowRealm import parse failed", e.getSourceLocation());
-            return promise;
-        } catch (JSException e) {
-            rejectWithCallerTypeError(callerContext, promise, "ShadowRealm import failed");
-            return promise;
-        } catch (IOException e) {
-            rejectWithCallerTypeError(callerContext, promise, "ShadowRealm import failed");
-            return promise;
         } catch (RuntimeException e) {
-            rejectWithCallerTypeError(callerContext, promise, "ShadowRealm import failed");
-            return promise;
+            shadowContext.takeRejectionReason(e);
+            rejectImport(callerContext, promise);
         }
+        shadowContext.processMicrotasks();
+        return promise;
+    }
+
+    private static void rejectImport(JSContext callerContext, JSPromise promise) {
+        rejectWithCallerTypeError(callerContext, promise, "ShadowRealm import failed");
     }
 
     private static void rejectWithCallerTypeError(JSContext callerContext, JSPromise promise, String message) {
-        rejectWithCallerTypeError(callerContext, promise, message, null);
-    }
-
-    private static void rejectWithCallerTypeError(JSContext callerContext, JSPromise promise, String message,
-            SourceLocation sourceLocation) {
-        JSValue errorValue = callerContext.throwTypeError(message, sourceLocation);
+        JSValue errorValue = callerContext.throwTypeError(message);
         callerContext.clearPendingException();
         promise.reject(errorValue);
+    }
+
+    /** Settle the promise of {@code importValue} with an export of the module that the shadow realm has imported. */
+    private static void settleImportedValue(JSContext callerContext, JSContext shadowContext, JSPromise promise,
+            JSValue imported, JSPropertyKey exportName) {
+        if (!(imported instanceof JSObject namespace) || !namespace.hasOwnProperty(exportName)) {
+            shadowContext.clearPendingException();
+            rejectWithCallerTypeError(callerContext, promise, "Requested export does not exist");
+            return;
+        }
+        JSValue wrapped = getWrappedValue(callerContext, shadowContext, namespace.get(exportName));
+        if (callerContext.hasPendingException()) {
+            promise.reject(callerContext.takePendingException());
+        } else {
+            promise.resolve(callerContext, wrapped);
+        }
     }
 }

@@ -177,7 +177,7 @@ final class CaptureResolver {
         return binding == null
                 ? null
                 : new CaptureSource(CaptureSourceType.VAR_REF, binding.slot(), binding.source().immutable(),
-                        binding.source().functionName(), binding.source().varMarker());
+                        binding.source().functionName(), binding.source().imported());
     }
 
     /** The bindings of one function. */
@@ -207,12 +207,14 @@ final class CaptureResolver {
      * @param functionName
      *            a sloppy named function expression's own name, which a write leaves alone, or throws for in strict
      *            code
-     * @param varMarker
-     *            whether the function whose own name it is has the local of
-     *            {@link JSBytecodeFunction#FUNCTION_NAME_VAR_LOCAL_PREFIX}, so an eval var can take the name over
+     * @param imported
+     *            an import of a module, which a write throws for even when the variable has no value yet
      */
-    record CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName,
-            boolean varMarker) {
+    record CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName, boolean imported) {
+        CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName) {
+            this(type, index, immutable, functionName, false);
+        }
+
         boolean isLocal() {
             return type == CaptureSourceType.LOCAL;
         }
@@ -239,8 +241,10 @@ final class CaptureResolver {
         }
 
         void emitConstError(BytecodeEmitter emitter, String name) {
-            emitRead(emitter, true);
-            emitter.emitOpcode(Opcode.DROP);
+            if (!imported) {
+                emitRead(emitter, true);
+                emitter.emitOpcode(Opcode.DROP);
+            }
             emitter.emitConstAssignmentError(name);
         }
     }

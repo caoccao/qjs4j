@@ -18,138 +18,118 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSArguments;
-import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
-import java.util.*;
+import java.util.List;
 
-/** Parameter slots shared by argument declaration, default evaluation, and destructuring. */
+/**
+ * Declares the parameters of a function and initializes them one after another, as ES2024 IteratorBindingInitialization
+ * does: the default value of a parameter, and its pattern, see the parameters before it, the names of their patterns
+ * included. Reading one that is not initialized yet is a ReferenceError.
+ */
 final class FunctionParametersCompiler {
-    private final int firstPattern;
     private final CompilerContext functionContext;
-    private final int[] slots;
+    private final FunctionParams parameters;
 
-    FunctionParametersCompiler(CompilerContext functionContext, List<Pattern> params) {
+    FunctionParametersCompiler(CompilerContext functionContext, FunctionParams parameters) {
         this.functionContext = functionContext;
-        slots = new int[params.size()];
-        int firstPatternIndex = slots.length;
+        this.parameters = parameters;
         CompilerScope scope = functionContext.scopeManager.currentScope();
-        for (int i = 0; i < slots.length; i++) {
-            Pattern param = params.get(i);
-            if (param instanceof Identifier id) {
-                slots[i] = scope.declareParameter(id.getName());
+        for (Pattern parameter : parameters.params()) {
+            if (parameter instanceof Identifier identifier) {
+                scope.declareParameter(identifier.getName());
             } else {
-                slots[i] = scope.declareParameter("#param_" + i);
-                PatternCompiler.declarePatternVariables(functionContext, param);
-                firstPatternIndex = Math.min(firstPatternIndex, i);
+                PatternCompiler.declarePatternVariables(functionContext, parameter);
             }
         }
-        firstPattern = firstPatternIndex;
+        if (parameters.restParameter() != null) {
+            PatternCompiler.declarePatternVariables(functionContext, parameters.restParameter().getArgument());
+        }
     }
 
-    private void emitParameterInitializers(FunctionParams functionParams, ASTNode ast) {
-        List<Pattern> params = functionParams.params();
-        List<Expression> defaults = functionParams.defaults();
-        if (defaults != null && slots.length < defaults.size()) {
-            throw new JSCompilerException("Parameter slot indexes are not aligned with default parameters", ast);
-        }
-        if (slots.length == 0 || !functionParams.hasNonSimpleParameters()) {
-            return;
-        }
-
-        Set<String> originalTdzLocals = new HashSet<>(functionContext.tdzLocals);
-        Set<String> pendingParameterTdzNames = new HashSet<>();
-        for (Pattern pattern : params) {
-            pendingParameterTdzNames.addAll(pattern.getBoundNames());
-        }
-
-        for (int i = 0; i < slots.length; i++) {
-            int parameterSlotIndex = slots[i];
-            functionContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, parameterSlotIndex);
-        }
-
-        for (int i = 0; i < slots.length; i++) {
-            Expression defaultExpr = defaults != null && i < defaults.size() ? defaults.get(i) : null;
-            functionContext.tdzLocals.clear();
-            functionContext.tdzLocals.addAll(originalTdzLocals);
-            functionContext.tdzLocals.addAll(pendingParameterTdzNames);
-            // GET_ARG idx - push the argument value onto the stack
-            functionContext.emitter.emitIntOperand(Opcode.GET_ARG, i);
-            if (defaultExpr != null) {
-                // DUP - duplicate for the comparison
-                functionContext.emitter.emitOpcode(Opcode.DUP);
-                // UNDEFINED - push undefined for comparison
-                functionContext.emitter.emitOpcode(Opcode.UNDEFINED);
-                // STRICT_EQ - check if arg === undefined
-                functionContext.emitter.emitOpcode(Opcode.STRICT_EQ);
-                // IF_FALSE label - if arg !== undefined, skip default
-                int skipLabel = functionContext.emitter.emitJump(Opcode.IF_FALSE);
-                // DROP - drop the duplicated arg value (it was undefined)
-                functionContext.emitter.emitOpcode(Opcode.DROP);
-                // Compile the default expression
-                functionContext.compileExpression(defaultExpr);
-                if (params.get(i) instanceof Identifier parameterIdentifier && defaultExpr.isAnonymousFunction()) {
-                    functionContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, parameterIdentifier.getName());
-                }
-                // DUP - duplicate for PUT_ARG
-                functionContext.emitter.emitOpcode(Opcode.DUP);
-                // PUT_ARG idx - store back into the argument slot
-                functionContext.emitter.emitIntOperand(Opcode.PUT_ARG, i);
-                // label: - skip target (value is on stack, either original arg or default)
-                functionContext.emitter.patchJumpToHere(skipLabel);
-            }
-            // PUT_LOCAL idx - store into the local variable slot
-            int parameterSlotIndex = slots[i];
-            functionContext.emitter.emitPutLocal(parameterSlotIndex);
-            pendingParameterTdzNames.removeAll(params.get(i).getBoundNames());
-        }
-        functionContext.tdzLocals.clear();
-        functionContext.tdzLocals.addAll(originalTdzLocals);
-    }
-
-    private void emitRestParameterBinding(RestParameter restParameter) {
-        if (restParameter.getArgument() instanceof Identifier restId) {
-            // Simple rest: ...args → declare local and store
-            String restParamName = restId.getName();
-            int restLocalIndex = functionContext.scopeManager.currentScope().declareLocal(restParamName);
-            functionContext.emitter.emitIntOperand(Opcode.PUT_LOC, restLocalIndex);
+    /**
+     * Give a parameter the value at the top of the stack, taking it apart for a pattern.
+     * <p>
+     * Stack: value ->
+     */
+    private void emitBinding(Pattern parameter) {
+        if (parameter instanceof Identifier identifier) {
+            functionContext.emitter
+                    .emitPutLocal(functionContext.scopeManager.currentScope().getLocal(identifier.getName()));
         } else {
-            // Destructured rest: ...[a, b] or ...{a, b} → compile pattern assignment
-            functionContext.compilePattern(restParameter.getArgument());
+            functionContext.emitter.emitSourcePosition(parameter.getLocation());
+            if (parameter instanceof ObjectPattern) {
+                functionContext.objectPatternSource = CompilerContext.PARAMETER_PATTERN_SOURCE;
+            }
+            functionContext.compilePattern(parameter);
+        }
+        parameter.getBoundNames().forEach(functionContext.tdzLocals::remove);
+    }
+
+    /** Stack: (empty) -> the argument, or the parameter's default value when that is undefined */
+    private void emitValue(int index, Pattern parameter, Expression defaultValue) {
+        BytecodeEmitter emitter = functionContext.emitter;
+        emitter.emitIntOperand(Opcode.GET_ARG, index);
+        if (defaultValue != null) {
+            emitter.emitOpcode(Opcode.DUP);
+            emitter.emitOpcode(Opcode.UNDEFINED);
+            emitter.emitOpcode(Opcode.STRICT_EQ);
+            int skip = emitter.emitJump(Opcode.IF_FALSE);
+            emitter.emitOpcode(Opcode.DROP);
+            ExpressionCompiler.compileInitializer(functionContext, parameter, defaultValue);
+            // Store it back into the argument slot too.
+            emitter.emitOpcode(Opcode.DUP);
+            emitter.emitIntOperand(Opcode.PUT_ARG, index);
+            emitter.patchJumpToHere(skip);
         }
     }
 
-    <T extends ASTNode & FunctionNode> void initialize(T node, boolean generator) {
-        boolean savedInParameterList = functionContext.inParameterList;
-        functionContext.inParameterList = true;
-        try {
-            initializeParameters(node);
-        } finally {
-            functionContext.inParameterList = savedInParameterList;
+    void initialize(boolean generator) {
+        // The virtual machine binds the parameters of a simple list.
+        if (parameters.hasNonSimpleParameters()) {
+            boolean savedInParameterList = functionContext.inParameterList;
+            functionContext.inParameterList = true;
+            try {
+                initializeParameters();
+            } finally {
+                functionContext.inParameterList = savedInParameterList;
+            }
         }
         if (generator) {
             functionContext.emitter.emitOpcode(Opcode.INITIAL_YIELD);
         }
     }
 
-    private <T extends ASTNode & FunctionNode> void initializeParameters(T node) {
-        emitParameterInitializers(node.getFunctionParams(), node);
-        if (node.getRestParameter() != null) {
-            functionContext.emitter.emitIntOperand(Opcode.REST, slots.length);
-            emitRestParameterBinding(node.getRestParameter());
+    private void initializeParameters() {
+        if (needsTemporalDeadZone()) {
+            CompilerScope scope = functionContext.scopeManager.currentScope();
+            parameters.forEachBoundName(name -> {
+                functionContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, scope.getLocal(name));
+                functionContext.tdzLocals.add(name);
+            });
         }
-        for (int i = firstPattern; i < slots.length; i++) {
-            Pattern pattern = node.getParams().get(i);
-            if (!(pattern instanceof Identifier)) {
-                functionContext.emitter.emitSourcePosition(pattern.getLocation());
-                functionContext.emitter.emitGetLocal(slots[i]);
-                if (pattern instanceof ObjectPattern) {
-                    functionContext.objectPatternSource = CompilerContext.PARAMETER_PATTERN_SOURCE;
-                }
-                functionContext.compilePattern(pattern);
-            }
+        List<Pattern> params = parameters.params();
+        List<Expression> defaults = parameters.defaults();
+        for (int i = 0; i < params.size(); i++) {
+            emitValue(i, params.get(i), defaults != null && i < defaults.size() ? defaults.get(i) : null);
+            emitBinding(params.get(i));
         }
+        if (parameters.restParameter() != null) {
+            functionContext.emitter.emitIntOperand(Opcode.REST, params.size());
+            emitBinding(parameters.restParameter().getArgument());
+        }
+    }
+
+    /**
+     * Whether an expression in the parameter list could read a parameter before it is initialized. A list that only
+     * takes values apart has none that could, and neither has one whose expressions are constants.
+     */
+    private boolean needsTemporalDeadZone() {
+        List<Expression> defaults = parameters.defaults();
+        return defaults != null && defaults.stream().anyMatch(value -> value != null && !isConstant(value))
+                || parameters.params().stream().anyMatch(FunctionParametersCompiler::evaluatesExpression)
+                || parameters.restParameter() != null && evaluatesExpression(parameters.restParameter().getArgument());
     }
 
     static void declareAndInitializeImplicitArgumentsBinding(CompilerContext functionContext) {
@@ -163,5 +143,29 @@ final class FunctionParametersCompiler {
         int argumentsLocalIndex = functionContext.scopeManager.currentScope().declareLocal(JSArguments.NAME);
         functionContext.emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS);
         functionContext.emitter.emitIntOperand(Opcode.PUT_LOC, argumentsLocalIndex);
+    }
+
+    /** Whether a parameter's pattern has a default value or a computed key that is not constant. */
+    private static boolean evaluatesExpression(Pattern pattern) {
+        if (pattern instanceof AssignmentPattern assignment) {
+            return !isConstant(assignment.getRight()) || evaluatesExpression(assignment.getLeft());
+        }
+        if (pattern instanceof ArrayPattern arrayPattern) {
+            return arrayPattern.getElements().stream().anyMatch(FunctionParametersCompiler::evaluatesExpression);
+        }
+        if (pattern instanceof RestElement restElement) {
+            return evaluatesExpression(restElement.getArgument());
+        }
+        // The rest of an object pattern can only be a name.
+        return pattern instanceof ObjectPattern objectPattern && objectPattern.getProperties().stream()
+                .anyMatch(property -> property.isComputed() && !isConstant(property.getKey())
+                        || evaluatesExpression(property.getValue()));
+    }
+
+    private static boolean isConstant(Expression expression) {
+        return expression instanceof Literal
+                || expression instanceof ArrayExpression array && array.getElements().isEmpty()
+                || expression instanceof ObjectExpression object && object.getProperties().isEmpty()
+                || expression instanceof UnaryExpression unary && unary.getOperand() instanceof Literal;
     }
 }

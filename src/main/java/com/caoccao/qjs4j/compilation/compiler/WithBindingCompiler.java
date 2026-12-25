@@ -191,10 +191,10 @@ enum WithBindingCompiler {
     /**
      * Whether a scope object is nearer than the binding of a name, so that the name has to be looked up on it.
      * <p>
-     * The variables of eval code do not always count. The lookup of a name that is no captured variable finds them
-     * itself, except those of a parameter list, and so do the instructions that name a captured variable for those of
-     * the running function. They do count for a binding that cannot change, as it is known when the code is compiled
-     * that a write to it fails.
+     * The variables of eval code do not always count. The lookup of a name that no function binds finds them itself,
+     * except those of a parameter list, and so do the instructions that name a captured variable for those of the
+     * running function. They do count for a local that they hide, a parameter or the function's own name, and for a
+     * binding that cannot change, as it is known when the code is compiled that a write to it fails.
      */
     static boolean hasNearerObject(CompilerContext ctx, String name) {
         int level = ctx.scopeManager.withLevel;
@@ -212,7 +212,7 @@ enum WithBindingCompiler {
                 return true;
             }
             CaptureResolver.CaptureSource slot = ctx.captureResolver.resolveSlot(name);
-            if (slot != null && (!ownVariables || slot.immutable() || slot.functionName())) {
+            if (slot != null && (!ownVariables || slot.isLocal() || slot.immutable() || slot.functionName())) {
                 return true;
             }
         }

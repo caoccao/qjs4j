@@ -24,7 +24,6 @@ import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
-import java.math.BigInteger;
 import java.util.*;
 
 /** Compiles a class's methods and initializers against the same private and computed names. */
@@ -129,7 +128,7 @@ final class ClassElementCompiler {
         }
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
-                functionExpression.getParams());
+                functionExpression.getFunctionParams());
         if (method.getValue().needsArguments()) {
             FunctionParametersCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
         }
@@ -147,7 +146,7 @@ final class ClassElementCompiler {
             functionContext.emitter.emitOpcode(Opcode.DROP);
         }
 
-        parameters.initialize(functionExpression, functionExpression.isGenerator());
+        parameters.initialize(functionExpression.isGenerator());
 
         FunctionBodyCompiler.METHOD.compile(functionContext, functionExpression, functionExpression.getBody());
 
@@ -391,7 +390,9 @@ final class ClassElementCompiler {
         emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, methodKind);
     }
 
+    /** Add a field to an object. Stack: object -> object */
     private void emitFieldDefinition(CompilerContext ctx, PropertyDefinition field) {
+        BytecodeEmitter emitter = ctx.emitter;
         if (field.isPrivate() || field.isAutoAccessor()) {
             JSSymbol symbol;
             if (field.isPrivate()) {
@@ -400,51 +401,28 @@ final class ClassElementCompiler {
                             field.isStatic() ? "Invalid static private field key" : "Invalid private field key", field);
                 }
                 symbol = privateSymbols.get(id.getName());
-                if (symbol == null && field.isStatic()) {
-                    throw new JSCompilerException("Static private field symbol not found: #" + id.getName(), id);
-                }
             } else {
                 symbol = autoAccessorBackingSymbols.get(field);
-                if (symbol == null) {
-                    throw new JSCompilerException(field.isStatic()
-                            ? "Auto-accessor static backing symbol not found"
-                            : "Auto-accessor backing symbol not found", field);
-                }
             }
-            emitFieldValue(ctx, field);
             if (symbol == null) {
-                ctx.emitter.emitOpcode(Opcode.DROP);
-                return;
+                throw new JSCompilerException("Private field symbol not found", field);
             }
-            ctx.emitter.emitPushConstant(symbol);
-            ctx.emitter.emitOpcode(Opcode.SWAP);
-            if (field.getValue() != null && field.getValue().isAnonymousFunction()) {
-                ctx.emitter.emitOpcode(Opcode.SET_NAME_COMPUTED);
-            }
-            ctx.emitter.emitOpcode(Opcode.DEFINE_PRIVATE_FIELD);
+            emitFieldValue(ctx, field, symbol.getDescription());
+            emitter.emitPushConstant(symbol);
+            emitter.emitOpcode(Opcode.SWAP);
+            emitter.emitOpcode(Opcode.DEFINE_PRIVATE_FIELD);
             return;
         }
         if (field.isComputed()) {
             int capture = ctx.captureResolver.resolveCapturedBindingIndex(computedKeyBindings.get(field));
-            ctx.emitter.emitIntOperand(Opcode.GET_VAR_REF, capture);
-        } else {
-            String name = getFieldName(field.getKey());
-            if (name != null) {
-                // Stack: object value -> object
-                emitFieldValue(ctx, field);
-                if (field.getValue() != null && field.getValue().isAnonymousFunction()) {
-                    ctx.emitter.emitOpcodeAtom(Opcode.SET_NAME, name);
-                }
-                ctx.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, name);
-                return;
-            }
-            emitNonComputedPublicFieldKey(ctx, field.getKey());
+            emitter.emitIntOperand(Opcode.GET_VAR_REF, capture);
+            emitFieldValue(ctx, field, null);
+            emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, BytecodeOperands.DEFINE_VALUE);
+            return;
         }
-        emitFieldValue(ctx, field);
-        if (field.getValue() != null && field.getValue().isAnonymousFunction()) {
-            ctx.emitter.emitOpcode(Opcode.SET_NAME_COMPUTED);
-        }
-        ctx.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, BytecodeOperands.DEFINE_VALUE);
+        String name = ExpressionCompiler.getPropertyName(field.getKey());
+        emitFieldValue(ctx, field, name);
+        emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, name);
     }
 
     private void initializeInstanceElements(CompilerContext compilerContext, List<PrivateMethodEntry> privateMethods,
@@ -515,32 +493,20 @@ final class ClassElementCompiler {
         }
     }
 
-    private static void emitFieldValue(CompilerContext ctx, PropertyDefinition field) {
+    /**
+     * Evaluate a field's initializer.
+     *
+     * @param name
+     *            the name an anonymous function gets as the value, or null to name it by the key on the stack
+     */
+    private static void emitFieldValue(CompilerContext ctx, PropertyDefinition field, String name) {
         if (field.getValue() == null) {
             ctx.emitter.emitOpcode(Opcode.UNDEFINED);
+        } else if (name == null) {
+            ExpressionCompiler.compileNamedByKey(ctx, field.getValue());
         } else {
-            ctx.compileExpression(field.getValue());
+            ExpressionCompiler.compileNamed(ctx, field.getValue(), name);
         }
-    }
-
-    private static void emitNonComputedPublicFieldKey(CompilerContext compilerContext, Expression key) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        if (key instanceof Literal literal) {
-            Object value = literal.getValue();
-            if (value == null) {
-                emitter.emitOpcode(Opcode.NULL);
-            } else if (value instanceof Boolean bool) {
-                emitter.emitOpcode(bool ? Opcode.PUSH_TRUE : Opcode.PUSH_FALSE);
-            } else if (value instanceof BigInteger bigInt) {
-                emitter.emitPushConstant(new JSBigInt(bigInt));
-            } else if (value instanceof Number num) {
-                emitter.emitPushConstant(JSNumber.of(num.doubleValue()));
-            } else {
-                throw new JSCompilerException("Unsupported field key literal type: " + value.getClass(), key);
-            }
-            return;
-        }
-        throw new JSCompilerException("Invalid non-computed field key", key);
     }
 
     private static JSBytecodeFunction finishInitializer(CompilerContext compilerContext, CompilerContext ctx,
@@ -556,14 +522,6 @@ final class ClassElementCompiler {
         JSBytecodeFunction initializer = finishInitializer(compilerContext, ctx, bytecode, name, source);
         initializer.getTemplate().markStaticInitializer();
         return initializer;
-    }
-
-    /** The key of a field that is written as a name or a string, or null. */
-    private static String getFieldName(Expression key) {
-        if (key instanceof Identifier identifier) {
-            return identifier.getName();
-        }
-        return key instanceof Literal literal && literal.getValue() instanceof String name ? name : null;
     }
 
     static void registerPrivateName(Map<String, String> privateNameKinds, String privateName, String kind,

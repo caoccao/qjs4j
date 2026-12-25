@@ -30,19 +30,14 @@ final class FunctionParser extends GrammarProduction {
     }
 
     /**
-     * Parse export default async function declaration with optional name.
-     */
-    Statement parseExportDefaultAsyncFunctionDeclaration() {
-        tokens.advance(); // consume 'async'
-        return parseExportDefaultFunctionDeclaration(true);
-    }
-
-    /**
      * Parse export default function declaration with optional name. Per ES spec, export default HoistableDeclaration
      * allows anonymous functions.
      */
-    Statement parseExportDefaultFunctionDeclaration(boolean isAsync) {
+    FunctionDeclaration parseExportDefaultFunctionDeclaration(boolean isAsync) {
         SourceLocation location = tokens.getLocation();
+        if (isAsync) {
+            tokens.expect(TokenType.ASYNC);
+        }
         tokens.expect(TokenType.FUNCTION);
 
         boolean isGenerator = tokens.consumeIf(TokenType.MUL);
@@ -53,7 +48,9 @@ final class FunctionParser extends GrammarProduction {
             // Named function in export default creates a lexical binding for the name
             parserContext.modules().addModuleLexicalName(id.getName());
         } else {
-            id = new Identifier(JSKeyword.DEFAULT, location);
+            // Located where its name would be.
+            id = new Identifier(JSKeyword.DEFAULT,
+                    new SourceLocation(location.line(), location.column(), tokens.previousEnd()));
         }
         return parseFunctionDefinition(id, location, isAsync, isGenerator, null, FunctionDeclaration::new);
     }
@@ -80,12 +77,6 @@ final class FunctionParser extends GrammarProduction {
 
         // Parse directives (like "use strict") at the beginning of the function body
         boolean hasUseStrict = parserContext.parseDirectives(body);
-
-        // If "use strict" directive found, retroactively validate parameters
-        // Following QuickJS js_parse_function_check_names
-        if (hasUseStrict) {
-            parserContext.setStrictMode(true);
-        }
 
         // Validate parameters when in strict mode (either from outer context or "use strict" directive)
         if (hasUseStrict || savedStrictMode) {
@@ -149,11 +140,7 @@ final class FunctionParser extends GrammarProduction {
 
     private <T extends ASTNode> T parseFunctionDefinition(Identifier id, SourceLocation location, boolean isAsync,
             boolean isGenerator, String methodKind, FunctionFactory<T> factory) {
-        boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
         parserContext.enterFunctionContext(isAsync, isGenerator);
-        // Function parameters and bodies are parsed with [+In], even when the function expression occurs in a for
-        // head whose initializer is parsed with [-In].
-        parserContext.inOperatorAllowed = true;
         boolean savedInFunctionBody = parserContext.inFunctionBody;
         try {
             // A declaration's name was read in its enclosing scope. An expression binds its name here.
@@ -186,7 +173,6 @@ final class FunctionParser extends GrammarProduction {
         } finally {
             parserContext.inFunctionBody = savedInFunctionBody;
             parserContext.exitFunctionContext();
-            parserContext.inOperatorAllowed = savedInOperatorAllowed;
         }
     }
 
@@ -215,6 +201,8 @@ final class FunctionParser extends GrammarProduction {
         List<Pattern> params = new ArrayList<>();
         List<Expression> defaults = new ArrayList<>();
         RestParameter restParameter = null;
+        boolean savedIn = parserContext.inOperatorAllowed;
+        parserContext.inOperatorAllowed = true;
 
         if (!tokens.match(TokenType.RPAREN)) {
             while (true) {
@@ -250,6 +238,7 @@ final class FunctionParser extends GrammarProduction {
             }
         }
 
+        parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RPAREN);
         return new FunctionParams(params, defaults, restParameter);
     }

@@ -39,7 +39,7 @@ public enum Opcode {
     APPEND(79, 1, 3, 2, IteratorOpcodes::handleAppend),
     /** func this args -> ret */
     APPLY(39, 3, 3, 1, CallOpcodes::handleApply),
-    /** func array -> ret_eval */
+    /** func array -> ret_eval, or func this_obj array -> ret_eval with EVAL_FLAG_RECEIVER */
     APPLY_EVAL(51, 3, 2, 1, CallOpcodes::handleApplyEval),
     /** args -> array (npop args not counted) */
     ARRAY_FROM(38, 3, -1, 1, OpcodeHandler::handleArrayFrom),
@@ -79,9 +79,9 @@ public enum Opcode {
     DEC_LOC(144, 2, 0, 0, NumericOpcodes::handleDecLoc),
     /** array idx val -> array idx (define indexed element) */
     DEFINE_ARRAY_EL(78, 1, 3, 2, PropertyOpcodes::handleDefineArrayEl),
-    /** parent ctor -> ctor proto (define class by atom) */
-    DEFINE_CLASS(83, 5, 2, 1, ClassOpcodes::handleDefineClass),
-    /** name parent ctor -> name ctor proto (class with computed name) */
+    /** parent ctor -> proto ctor (define class by atom, u8 flags) */
+    DEFINE_CLASS(83, 6, 2, 2, ClassOpcodes::handleDefineClass),
+    /** name parent ctor -> name proto ctor (class with computed name, u8 flags) */
     DEFINE_CLASS_COMPUTED(84, 6, 3, 3, ClassOpcodes::handleDefineClassComputed),
     /** obj val -> obj (define own property by atom) */
     DEFINE_FIELD(OpcodeCodes.DEFINE_FIELD, 5, 2, 1, PropertyOpcodes::handleDefineField),
@@ -109,7 +109,7 @@ public enum Opcode {
     DUP3(20, 1, 3, 6, StackOpcodes::handleDup3),
     /** a b -> a==b (abstract equality) */
     EQ(167, 1, 2, 1, NumericOpcodes::handleEq),
-    /** func args... -> ret_val */
+    /** func args... -> ret_val, or func this_obj args... -> ret_val with EVAL_FLAG_RECEIVER (npop args not counted) */
     EVAL(50, 5, -1, 1, CallOpcodes::handleEval),
     /** create function closure from constant -> func */
     FCLOSURE(3, 5, 0, 1, OpcodeHandler::handleFclosure),

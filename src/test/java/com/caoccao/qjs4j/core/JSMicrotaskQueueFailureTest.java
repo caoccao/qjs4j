@@ -79,6 +79,24 @@ public class JSMicrotaskQueueFailureTest extends BaseTest {
     }
 
     @Test
+    public void testAnInterruptBetweenJobsLosesNone() {
+        int count = 5000;
+        int[] ran = {0};
+        for (int i = 0; i < count; i++) {
+            context.enqueueMicrotask(() -> {
+                if (++ran[0] == count / 2) {
+                    context.getRuntime().requestInterrupt();
+                }
+            });
+        }
+        assertThatThrownBy(() -> context.processMicrotasks()).isInstanceOf(JSTerminationException.class);
+        assertThat(ran[0] + context.getMicrotaskQueue().size()).isEqualTo(count);
+        context.getRuntime().clearInterrupt();
+        context.processMicrotasks();
+        assertThat(ran[0]).isEqualTo(count);
+    }
+
+    @Test
     public void testANonJSExceptionFromAMicrotaskSkipsThePromiseRejectCallback() {
         // The reject callback is about promise rejections. An engine defect is not one, so it is
         // recorded but not reported through that channel.

@@ -27,6 +27,7 @@ public final class Program extends ASTNode {
     private GlobalDeclarations globalDeclarations;
     private HoistedDeclarations hoistedDeclarations;
     private final boolean isModule;
+    private final ModuleEntries moduleEntries;
     private final boolean strict;
 
     /**
@@ -61,7 +62,18 @@ public final class Program extends ASTNode {
      */
     public Program(List<Statement> body, boolean isModule, boolean strict, SourceLocation location,
             int[] directEvalCallOffsets, HoistedDeclarations hoistedDeclarations) {
+        this(body, isModule, strict, location, directEvalCallOffsets, hoistedDeclarations, ModuleEntries.NONE);
+    }
+
+    /**
+     * @param moduleEntries
+     *            what a module imports and exports
+     * @see #Program(List, boolean, boolean, SourceLocation, int[], HoistedDeclarations)
+     */
+    public Program(List<Statement> body, boolean isModule, boolean strict, SourceLocation location,
+            int[] directEvalCallOffsets, HoistedDeclarations hoistedDeclarations, ModuleEntries moduleEntries) {
         super(location);
+        this.moduleEntries = moduleEntries;
         this.body = body == null ? null : Collections.unmodifiableList(body);
         this.isModule = isModule;
         this.strict = strict || isModule;
@@ -167,6 +179,11 @@ public final class Program extends ASTNode {
             hoistedDeclarations = HoistedDeclarationCollector.collect(body, strict);
         }
         return hoistedDeclarations;
+    }
+
+    /** What a module imports and exports; nothing for a script. */
+    public ModuleEntries getModuleEntries() {
+        return moduleEntries;
     }
 
     public boolean isModule() {

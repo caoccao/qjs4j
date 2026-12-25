@@ -20,15 +20,10 @@ import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.error.*;
 import com.caoccao.qjs4j.core.eval.CompilationCache;
-import com.caoccao.qjs4j.core.eval.EvalOverlayManager;
 import com.caoccao.qjs4j.core.eval.EvalRunner;
-import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
-import com.caoccao.qjs4j.core.eval.JSEvalOverlayBinding;
+import com.caoccao.qjs4j.core.eval.GlobalEval;
 import com.caoccao.qjs4j.core.global.GlobalLexicalScope;
-import com.caoccao.qjs4j.core.module.ImportBindingInstaller;
-import com.caoccao.qjs4j.core.module.ModuleLinker;
 import com.caoccao.qjs4j.core.module.ModuleLoader;
-import com.caoccao.qjs4j.core.module.ModuleSourceTransformer;
 import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSShape;
@@ -42,6 +37,7 @@ import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.unicode.UnicodePropertyResolver;
+import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
 import java.util.*;
@@ -77,16 +73,8 @@ public final class JSContext implements AutoCloseable {
     private JSValue currentThis;
     // Builds error values and their stack traces; see JSErrorReporter
     private final JSErrorReporter errorReporter;
-    // The temporary global-object overlays a module's imports are installed as
-    private final EvalOverlayManager evalOverlayManager;
     // Runs source: the eval pipeline; see EvalRunner
     private final EvalRunner evalRunner;
-    /**
-     * Whether the module body about to run was pulled in to satisfy an import.
-     * <p>
-     * See {@link #getImportedModuleBodyEvaluationCount()}.
-     */
-    private boolean evaluatingImportedModule;
     /**
      * How many module bodies threw instead of running to completion.
      * <p>
@@ -101,18 +89,12 @@ public final class JSContext implements AutoCloseable {
     // Global declaration tracking for cross-script collision detection
     // Following QuickJS global_var_obj pattern (GlobalDeclarationInstantiation)
     private final GlobalLexicalScope globalLexicalScope;
-    // Installs a module's imports and exports where running code can see them
-    private final ImportBindingInstaller importBindingInstaller;
     /**
      * How many of the module bodies that ran were pulled in to satisfy an import.
      * <p>
      * See {@link #getImportedModuleBodyEvaluationCount()}.
      */
     private int importedModuleBodyEvaluationCount;
-    // Flag set by the VM's PUT_VAR handler before calling globalObject.set()
-    // so that import overlay setters can distinguish bare variable assignment
-    // (which should throw TypeError) from property-based writes (which should succeed).
-    private boolean inBareVariableAssignment;
     private boolean inCatchHandler;
     private final JSShape initialArrayShape;
     private final JSShape iteratorResultShape;
@@ -129,9 +111,7 @@ public final class JSContext implements AutoCloseable {
      * See {@link #getModuleBodyEvaluationCount()}.
      */
     private int moduleBodyEvaluationCount;
-    // Links a module graph before any of it is evaluated; see ModuleLinker
-    private final ModuleLinker moduleLinker;
-    // Loads, caches and orders the evaluation of modules; see ModuleLoader
+    // Loads, links and evaluates modules; see ModuleLoader
     private final ModuleLoader moduleLoader;
     private JSValue nativeConstructorNewTarget;
     private JSValue pendingException;
@@ -152,7 +132,6 @@ public final class JSContext implements AutoCloseable {
     private final JSRuntime runtime;
     private int stackDepth;
     private boolean strictMode;
-    private boolean suppressEvalMicrotaskProcessing;
     private final UnicodePropertyResolver unicodePropertyResolver;
     // Allocates built-in objects with their prototypes attached; see JSValueFactory
     private final JSValueFactory valueFactory;
@@ -178,7 +157,6 @@ public final class JSContext implements AutoCloseable {
         this.callStack = new ArrayDeque<>();
         this.arrayJoinStack = Collections.newSetFromMap(new IdentityHashMap<>());
         this.errorReporter = new JSErrorReporter(this);
-        this.evalOverlayManager = new EvalOverlayManager(this);
         this.globalLexicalScope = new GlobalLexicalScope();
         this.waitable = true;
         this.inCatchHandler = false;
@@ -189,18 +167,11 @@ public final class JSContext implements AutoCloseable {
         // engine actually applies.
         this.maxCallDepth = runtime.getOptions().getMaxCallDepth();
         this.microtaskQueue = new JSMicrotaskQueue(this);
-        // A local, not a field: the transformer is given to the three collaborators that use it and
-        // the context itself never asks for it again. Keeping a reference would be realm state that
-        // nothing reads.
-        ModuleSourceTransformer moduleSourceTransformer = new ModuleSourceTransformer(this);
-        this.evalRunner = new EvalRunner(this, moduleSourceTransformer, globalLexicalScope);
-        this.moduleLinker = new ModuleLinker(this, moduleSourceTransformer);
-        this.importBindingInstaller = new ImportBindingInstaller(this, moduleSourceTransformer, moduleLinker);
-        this.moduleLoader = new ModuleLoader(this, moduleSourceTransformer, moduleLinker);
+        this.evalRunner = new EvalRunner(this, globalLexicalScope);
+        this.moduleLoader = new ModuleLoader(this);
         this.pendingException = null;
         this.runtime = runtime;
         this.unicodePropertyResolver = new UnicodePropertyResolver();
-        this.inBareVariableAssignment = false;
         this.compilationCache = new CompilationCache();
         this.regExpCompilationCache = new RegExpCompilationCache(this);
         this.regExpLegacyStatics = new RegExpLegacyStatics();
@@ -302,12 +273,11 @@ public final class JSContext implements AutoCloseable {
         clearErrorStackTrace();
         // State that would otherwise outlive close(): pending promise reactions would be abandoned
         // with no callback, and the realm's binding tables, iterator prototypes, finalization
-        // registries, eval overlays and import.meta cache would all stay reachable through the
+        // registries and import.meta cache would all stay reachable through the
         // context object.
         microtaskQueue.clear();
         globalLexicalScope.clear();
         finalizationRegistries.clear();
-        evalOverlayManager.clear();
         microtaskFailures.clear();
         // Host callbacks: an embedder's listener can reach arbitrary application state.
         microtaskFailureCallback = null;
@@ -840,11 +810,6 @@ public final class JSContext implements AutoCloseable {
         return valueFactory.initializeArray(new JSArray(this, regExpResultShape, properties, captures));
     }
 
-    /** Have the eval code running see what a var of eval code hid, as the var was deleted. */
-    public void deleteEvalVar(String name) {
-        evalOverlayManager.deleteVar(name);
-    }
-
     /**
      * Where the code about to be evaluated by {@code eval} is evaluated, for its stack frames.
      *
@@ -865,6 +830,20 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * Enqueue a microtask that belongs to an evaluation.
+     *
+     * @param evaluation
+     *            the evaluation, or null for none
+     * @param microtask
+     *            the microtask to enqueue
+     */
+    public void enqueueMicrotask(PendingEvaluation evaluation, JSMicrotaskQueue.Microtask microtask) {
+        microtaskQueue.enqueue(evaluation == null || !evaluation.isPending()
+                ? microtask
+                : () -> evaluation.run(runtime, microtask::execute));
+    }
+
+    /**
      * Enter strict mode.
      */
     public void enterStrictMode() {
@@ -882,7 +861,7 @@ public final class JSContext implements AutoCloseable {
      * @return The completion value, or exception if eval throws
      */
     public JSValue eval(String code) {
-        return evalRunner.evalOrThrow(evalRunner.eval(code, "<eval>", false, false, false, false, false, false));
+        return evalRunner.evalOrThrow(evalRunner.eval(code, "<eval>", false, false, false, false));
     }
 
     /**
@@ -894,11 +873,12 @@ public final class JSContext implements AutoCloseable {
      *            Source filename for stack traces
      * @param isModule
      *            Whether to evaluate as module (vs script)
-     * @return The completion value; for a module with a top-level await that is still waiting once the jobs have run,
-     *         such as on a timer the host has yet to run, the promise of its completion
+     * @return The completion value, which is undefined for a module with an export declaration; for one with a
+     *         top-level await that is still waiting once the jobs have run, such as on a timer the host has yet to run,
+     *         the promise of its completion
      */
     public JSValue eval(String code, String filename, boolean isModule) {
-        return evalRunner.evalOrThrow(evalRunner.eval(code, filename, isModule, false, false, false, false, false));
+        return evalRunner.evalOrThrow(evalRunner.eval(code, filename, isModule, false, false, false));
     }
 
     /**
@@ -915,17 +895,28 @@ public final class JSContext implements AutoCloseable {
      * @return the js value
      */
     public JSValue eval(String code, String filename, boolean isModule, boolean isDirectEval) {
-        return evalRunner
-                .evalOrThrow(evalRunner.eval(code, filename, isModule, isDirectEval, false, false, false, false));
+        return evalRunner.evalOrThrow(evalRunner.eval(code, filename, isModule, isDirectEval, false, false));
     }
 
+    /**
+     * Evaluate code as a direct eval of the JavaScript function that is running, whose variables it sees and whose
+     * variable environment its vars are in, or as an indirect eval when none is.
+     *
+     * @param code
+     *            the source
+     * @param filename
+     *            the name the code gives as its own
+     * @param inheritedStrictMode
+     *            whether the code is strict without a directive of its own. It always is when the running function is.
+     * @return the completion value
+     */
     public JSValue evalDirect(String code, String filename, boolean inheritedStrictMode) {
-        return evalRunner
-                .evalOrThrow(evalRunner.eval(code, filename, false, true, false, false, inheritedStrictMode, true));
+        requireOpen();
+        return GlobalEval.evaluateDirect(this, code, filename, inheritedStrictMode);
     }
 
     public JSValue evalIndirect(String code, String filename) {
-        return evalRunner.evalOrThrow(evalRunner.eval(code, filename, false, true, false, false, false, false));
+        return evalRunner.evalOrThrow(evalRunner.eval(code, filename, false, true, false, false));
     }
 
     /** The eval pipeline, for the {@code eval} function. */
@@ -934,7 +925,7 @@ public final class JSContext implements AutoCloseable {
     }
 
     public JSValue evalWithProgramLexicalsAsLocals(String code, String filename, boolean isModule) {
-        return evalRunner.evalOrThrow(evalRunner.eval(code, filename, isModule, false, true, true, false, false));
+        return evalRunner.evalOrThrow(evalRunner.eval(code, filename, isModule, false, true, true));
     }
 
     /**
@@ -942,6 +933,22 @@ public final class JSContext implements AutoCloseable {
      */
     public void exitStrictMode() {
         this.strictMode = false;
+    }
+
+    /**
+     * The name of the script or module that the running code is in, which a specifier in the code is relative to
+     * (ES2024 9.4.1 GetActiveScriptOrModule). A function keeps the name of the one that it was created in.
+     *
+     * @return the name, or null when there is none
+     */
+    public String getActiveFilename() {
+        StackFrame frame = virtualMachine.getCurrentFrame();
+        String filename = frame == null ? null : frame.getFunction().getImportMetaFilename();
+        if (filename != null && !filename.isEmpty() && !filename.startsWith("<")) {
+            return filename;
+        }
+        JSStackFrame stackFrame = getCurrentStackFrame();
+        return stackFrame != null ? stackFrame.filename() : null;
     }
 
     /**
@@ -1080,51 +1087,6 @@ public final class JSContext implements AutoCloseable {
 
     public JSObject getGeneratorFunctionPrototype() {
         return realmIntrinsics.getGeneratorFunctionPrototype();
-    }
-
-    /**
-     * The value the global object has for {@code name} under the active eval overlays of it, for code that none of them
-     * is visible to. The name must be overlaid: {@link #hasEvalOverlayBinding(String)}.
-     *
-     * @param name
-     *            the name
-     * @return the value, or null when the global object has no such property
-     */
-    public JSValue getGlobalHiddenByEvalOverlay(String name) {
-        return evalOverlayManager.getHiddenGlobal(name);
-    }
-
-    /**
-     * The base of a reference to the global property the active eval overlays of {@code name} hide, for code that none
-     * of them is visible to. The name must be overlaid: {@link #hasEvalOverlayBinding(String)}.
-     *
-     * @param name
-     *            the name
-     * @return an object whose property {@code name} reads and writes that global property; while there is none, it
-     *         behaves as an unresolvable reference, which a read and a strict-mode write reject
-     */
-    public JSObject getGlobalHiddenByEvalOverlayReferenceBase(String name) {
-        JSNativeFunction getter = new JSNativeFunction(this, "get " + name, 0, (context, thisArg, args) -> {
-            JSValue value = evalOverlayManager.getHiddenGlobal(name);
-            return value != null ? value : throwReferenceError(name + " is not defined");
-        });
-        getter.initializePrototypeChain(this);
-        JSNativeFunction setter = new JSNativeFunction(this, "set " + name, 1, (context, thisArg, args) -> {
-            if (isStrictMode() && evalOverlayManager.getHiddenGlobal(name) == null) {
-                return throwReferenceError(name + " is not defined");
-            }
-            evalOverlayManager.setHiddenGlobal(name, JSValue.argumentOrUndefined(args, 0));
-            return JSUndefined.INSTANCE;
-        });
-        setter.initializePrototypeChain(this);
-        JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
-        descriptor.setGetter(getter);
-        descriptor.setSetter(setter);
-        descriptor.setEnumerable(true);
-        descriptor.setConfigurable(true);
-        JSObject holder = createJSObject();
-        holder.defineProperty(JSPropertyKey.fromString(name), descriptor);
-        return holder;
     }
 
     /**
@@ -1425,25 +1387,8 @@ public final class JSContext implements AutoCloseable {
         return virtualMachine;
     }
 
-    public boolean hasEvalOverlayBinding(String name) {
-        return evalOverlayManager.hasBinding(name);
-    }
-
-    /** Whether an eval overlay visible from {@code environment} binds {@code name}. */
-    public boolean hasEvalOverlayBinding(String name, JSEvalEnvironment environment) {
-        return evalOverlayManager.hasBinding(name, environment);
-    }
-
-    public boolean hasEvalOverlayFrames() {
-        return evalOverlayManager.hasFrames();
-    }
-
     public boolean hasGlobalConstDeclaration(String name) {
         return globalLexicalScope.hasConstDeclaration(name);
-    }
-
-    public boolean hasGlobalLexDeclaration(String name) {
-        return globalLexicalScope.hasLexDeclaration(name);
     }
 
     public boolean hasGlobalLexicalBinding(String name) {
@@ -1479,18 +1424,6 @@ public final class JSContext implements AutoCloseable {
      */
     public boolean hasPendingException() {
         return pendingException != null;
-    }
-
-    /**
-     * The realm's import-binding installer.
-     * <p>
-     * Package-private, and reached through the context rather than injected, because the linker is built before the
-     * installer that it calls back into.
-     *
-     * @return the import-binding installer
-     */
-    public ImportBindingInstaller importBindingInstaller() {
-        return importBindingInstaller;
     }
 
     /**
@@ -1535,20 +1468,6 @@ public final class JSContext implements AutoCloseable {
         return realmIntrinsics.isErrorToStringIntrinsic(function);
     }
 
-    /** Whether the direct eval that an environment belongs to has not ended. */
-    public boolean isEvalRunning(JSEvalEnvironment environment) {
-        return evalOverlayManager.isRunning(environment);
-    }
-
-    /**
-     * Whether the module body about to run was pulled in to satisfy an import.
-     *
-     * @return true when the current evaluation is of an imported module
-     */
-    public boolean isEvaluatingImportedModule() {
-        return evaluatingImportedModule;
-    }
-
     /** Whether the callee is this realm's original {@code Function.prototype.call}. */
     public boolean isFunctionCallIntrinsic(JSValue function) {
         return realmIntrinsics.isFunctionCallIntrinsic(function);
@@ -1568,10 +1487,6 @@ public final class JSContext implements AutoCloseable {
 
     public boolean isGlobalLexicalBindingInitialized(String name) {
         return globalLexicalScope.isBindingInitialized(name);
-    }
-
-    public boolean isInBareVariableAssignment() {
-        return inBareVariableAssignment;
     }
 
     /**
@@ -1604,47 +1519,48 @@ public final class JSContext implements AutoCloseable {
         return strictMode;
     }
 
-    /**
-     * Whether an {@code eval} that finishes now should leave the microtask queue alone.
-     * <p>
-     * The module loader raises this while it evaluates a graph's dependencies, so that a nested {@code eval} cannot
-     * drain the queue before every import has been processed — which is what decides the order asynchronous module
-     * completions run in.
-     *
-     * @return true while microtask processing is suppressed
-     */
-    public boolean isSuppressingEvalMicrotasks() {
-        return suppressEvalMicrotaskProcessing;
-    }
-
     public boolean isWaitable() {
         return waitable;
     }
 
+    /**
+     * Import a module as {@code import(specifier)} does, and run the jobs that it leaves. When this is called by code
+     * that is running, only a module that waits for a top-level await has them run.
+     * <p>
+     * When the host has ended code that ran for a module with a top-level await, by an interrupt or an execution
+     * deadline, the next import of the module, or of one that waits for it, loads and evaluates it anew.
+     *
+     * @param specifier
+     *            the specifier
+     * @param referrerFilename
+     *            the name of the script or module that a relative specifier is relative to, or null
+     * @return the namespace of the module
+     * @throws JSException
+     *             when the module, or one that it names, cannot be loaded or linked, or has thrown
+     */
     public JSObject loadDynamicImportModule(String specifier, String referrerFilename) {
-        return moduleLoader.loadDynamicImportModule(specifier, referrerFilename);
+        return loadDynamicImportModule(specifier, referrerFilename, null);
     }
 
+    /**
+     * Import a module with attributes; see {@link #loadDynamicImportModule(String, String)}.
+     *
+     * @param importAttributes
+     *            the attributes, such as {@code type}, or null for none
+     */
     public JSObject loadDynamicImportModule(String specifier, String referrerFilename,
             Map<String, String> importAttributes) {
-        return moduleLoader.loadDynamicImportModule(specifier, referrerFilename, importAttributes);
+        return moduleLoader.importModule(specifier, referrerFilename, importAttributes, false, null);
     }
 
-    public JSObject loadDynamicImportModule(String specifier, String referrerFilename,
-            Map<String, String> importAttributes, JSPromise importPromise, JSPromise.ResolveState resolveState) {
-        return moduleLoader.loadDynamicImportModule(specifier, referrerFilename, importAttributes, importPromise,
-                resolveState);
-    }
-
+    /**
+     * Import a module as {@code import.defer(specifier)} does: its namespace evaluates it when it is first used.
+     *
+     * @see #loadDynamicImportModule(String, String, Map)
+     */
     public JSObject loadDynamicImportModuleDeferred(String specifier, String referrerFilename,
             Map<String, String> importAttributes) {
-        return moduleLoader.loadDynamicImportModuleDeferred(specifier, referrerFilename, importAttributes);
-    }
-
-    public JSObject loadDynamicImportModuleDeferred(String specifier, String referrerFilename,
-            Map<String, String> importAttributes, JSPromise importPromise, JSPromise.ResolveState resolveState) {
-        return moduleLoader.loadDynamicImportModuleDeferred(specifier, referrerFilename, importAttributes,
-                importPromise, resolveState);
+        return moduleLoader.importModule(specifier, referrerFilename, importAttributes, true, null);
     }
 
     /**
@@ -1662,19 +1578,7 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
-     * The realm's module linker.
-     *
-     * @return the module linker
-     */
-    public ModuleLinker moduleLinker() {
-        return moduleLinker;
-    }
-
-    /**
      * The realm's module loader.
-     * <p>
-     * Package-private, and reached through the context rather than injected, because the loader is built after the
-     * transformer and the linker that call back into it.
      *
      * @return the module loader
      */
@@ -1686,10 +1590,6 @@ public final class JSContext implements AutoCloseable {
         for (int registryIndex = 0; registryIndex < finalizationRegistries.size(); registryIndex++) {
             finalizationRegistries.get(registryIndex).pollCleanups();
         }
-    }
-
-    public void popEvalOverlay() {
-        evalOverlayManager.pop();
     }
 
     /**
@@ -1710,20 +1610,6 @@ public final class JSContext implements AutoCloseable {
         requireOpen();
         microtaskQueue.processMicrotasks();
         pollFinalizationRegistries();
-    }
-
-    public void pushEvalOverlay(Map<String, JSValue> savedGlobals, Map<String, JSPropertyDescriptor> savedDescriptors,
-            Set<String> absentKeys, JSEvalEnvironment environment, Set<String> constantBindings) {
-        evalOverlayManager.push(savedGlobals, savedDescriptors, absentKeys, environment, constantBindings);
-    }
-
-    public void pushEvalOverlay(Map<String, JSValue> savedGlobals, Set<String> absentKeys) {
-        pushEvalOverlay(savedGlobals, absentKeys, null);
-    }
-
-    public void pushEvalOverlay(Map<String, JSValue> savedGlobals, Set<String> absentKeys,
-            JSEvalEnvironment environment) {
-        evalOverlayManager.push(savedGlobals, absentKeys, environment);
     }
 
     /**
@@ -1786,10 +1672,13 @@ public final class JSContext implements AutoCloseable {
      * Count a module body that is about to start executing.
      * <p>
      * See {@link #getModuleBodyEvaluationCount()} and {@link #getImportedModuleBodyEvaluationCount()}.
+     *
+     * @param imported
+     *            whether another module names the module, rather than the host having asked for it
      */
-    public void recordModuleBodyEvaluation() {
+    public void recordModuleBodyEvaluation(boolean imported) {
         moduleBodyEvaluationCount++;
-        if (evaluatingImportedModule) {
+        if (imported) {
             importedModuleBodyEvaluationCount++;
         }
     }
@@ -1838,11 +1727,6 @@ public final class JSContext implements AutoCloseable {
         }
     }
 
-    /** The eval overlay binding of {@code name} visible from {@code environment}, or null. */
-    public JSEvalOverlayBinding resolveEvalOverlayBinding(String name, JSEvalEnvironment environment) {
-        return evalOverlayManager.resolveEvalOverlayBinding(name, environment);
-    }
-
     /** Restore a guest exception at a boundary that reports failures through this context. */
     public void restoreVMException(JSVirtualMachineException exception) {
         JSValue value = exception.getThrownValue();
@@ -1851,10 +1735,6 @@ public final class JSContext implements AutoCloseable {
         } else if (!hasPendingException()) {
             throwError(exception.getMessage() != null ? exception.getMessage() : "Unhandled exception");
         }
-    }
-
-    public void resumeEvalOverlays(EvalOverlayManager.Suspension suspension) {
-        evalOverlayManager.resume(suspension);
     }
 
     public void scheduleDirectEvalCall() {
@@ -1896,33 +1776,12 @@ public final class JSContext implements AutoCloseable {
         realmIntrinsics.setDefaultLocaleCompareCollator(locale, collator);
     }
 
-    public void setEvaluatingImportedModule(boolean value) {
-        this.evaluatingImportedModule = value;
-    }
-
     public void setGeneratorFunctionPrototype(JSObject generatorFunctionPrototype) {
         realmIntrinsics.setGeneratorFunctionPrototype(generatorFunctionPrototype);
     }
 
     public void setGlobalFunctionBindingInitializations(Set<String> functionNames, boolean configurable) {
         globalLexicalScope.setFunctionBindingInitializations(functionNames, configurable);
-    }
-
-    /**
-     * Assign the value the global object has for {@code name} under the active eval overlays of it, from code that none
-     * of them is visible to. The name must be overlaid: {@link #hasEvalOverlayBinding(String)}.
-     *
-     * @param name
-     *            the name
-     * @param value
-     *            the value
-     */
-    public void setGlobalHiddenByEvalOverlay(String name, JSValue value) {
-        evalOverlayManager.setHiddenGlobal(name, value);
-    }
-
-    public void setInBareVariableAssignment(boolean value) {
-        this.inBareVariableAssignment = value;
     }
 
     /**
@@ -1991,20 +1850,12 @@ public final class JSContext implements AutoCloseable {
         regExpLegacyStatics.setInput(inputValue);
     }
 
-    public void setSuppressingEvalMicrotasks(boolean value) {
-        this.suppressEvalMicrotaskProcessing = value;
-    }
-
     public void setThrowTypeErrorIntrinsic(JSNativeFunction throwTypeError) {
         realmIntrinsics.setThrowTypeErrorIntrinsic(throwTypeError);
     }
 
     public void setWaitable(boolean waitable) {
         this.waitable = waitable;
-    }
-
-    public EvalOverlayManager.Suspension suspendEvalOverlays() {
-        return evalOverlayManager.suspend();
     }
 
     /** Take the pending exception and clear exception state from the context and VM. */

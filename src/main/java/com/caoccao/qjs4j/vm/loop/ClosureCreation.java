@@ -116,7 +116,7 @@ final class ClosureCreation extends Creation {
             VirtualMachine vm = frame.virtualMachine;
             JSContext context = vm.context;
             JSFunction outer = creator == null ? frame.getFunction() : creator.find(values);
-            if (!(outer instanceof JSBytecodeFunction function) || context.hasEvalOverlayFrames()
+            if (!(outer instanceof JSBytecodeFunction function) || function.isDirectEvalCode()
                     || function.isEvalDynamicScopeLookupEnabled() || function.getClassPrivateSymbolRemap() != null
                     || creator == null && frame.isDefiningPrivateNameClass() || function.getImportMetaFilename() == null
                     || function.getImportMetaFilename().isEmpty()) {

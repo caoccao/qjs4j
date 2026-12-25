@@ -141,6 +141,7 @@ public final class FunctionConstructor {
 
             // Initialize the function's prototype chain
             func.initializePrototypeChain(context);
+            func.setImportMetaFilename(context.getActiveFilename());
 
             // Execute the compiled code to get the function object
             JSValue result = context.getVirtualMachine().execute(func, context.getGlobalObject(), JSValue.NO_ARGS);

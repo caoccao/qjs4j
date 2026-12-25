@@ -723,16 +723,6 @@ public non-sealed class JSObject extends JSValue {
     private boolean failSet(JSPropertyKey key, boolean throwOnFailure) {
         JSContext running = context.getRunningContext();
         if (throwOnFailure && running.isStrictMode()) {
-            // Direct eval resolves identifiers through properties the engine puts on the global for
-            // the duration of the call, so an immutable binding — a `const`, a class name, a named
-            // function expression's own name — is a non-writable property while eval runs. Writing
-            // to one is an assignment to a binding, not to a property, and reporting it as a
-            // property write named an object the script never mentioned.
-            if (context.isInBareVariableAssignment() && key.isString()
-                    && context.hasEvalOverlayBinding(key.asString())) {
-                running.throwTypeError("Assignment to constant variable.");
-                return false;
-            }
             running.throwTypeError("Cannot assign to read only property '" + key.toPropertyString() + "' of "
                     + getObjectDescriptionForError(false));
         }
@@ -2014,6 +2004,9 @@ public non-sealed class JSObject extends JSValue {
             }
 
             propertyValues[offset] = value;
+            if (this instanceof JSArguments arguments) {
+                arguments.storeParameter(key, value);
+            }
             return true;
         }
         if (this instanceof JSStringObject string && string.isCharacterIndex(key)) {
@@ -2031,6 +2024,9 @@ public non-sealed class JSObject extends JSValue {
             }
             if (proto instanceof JSStringObject string && string.isCharacterIndex(key)) {
                 return failSet(key, throwOnFailure);
+            }
+            if (proto instanceof JSModuleNamespace namespace) {
+                return throwOnFailure && namespace.setWithReceiverAndException(key, value, receiver);
             }
             // TypedArray has exotic [[Set]] for canonical numeric index keys
             if (proto instanceof JSTypedArray typedArray) {
@@ -2058,8 +2054,8 @@ public non-sealed class JSObject extends JSValue {
     }
 
     private boolean setOnReceiver(JSPropertyKey key, JSValue value, JSObject receiver, boolean throwOnFailure) {
-        if (receiver instanceof JSModuleNamespace) {
-            return failSet(key, throwOnFailure);
+        if (receiver instanceof JSModuleNamespace namespace) {
+            return throwOnFailure && namespace.setWithReceiverAndException(key, value, namespace);
         }
         // An ordinary object storing a new named property on itself: setInternal has already found no own
         // property, and only an array index could live outside the shape, so step 2c's descriptor lookup can only

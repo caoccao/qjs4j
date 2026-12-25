@@ -30,14 +30,6 @@ public abstract sealed class Expression extends Pattern
         super(location);
     }
 
-    boolean computeDirectEvalVarArguments() {
-        return false;
-    }
-
-    public final boolean containsDirectEvalVarArguments() {
-        return SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(this);
-    }
-
     /**
      * Whether this expression is a member access or call whose chain of objects and callees contains an optional
      * {@code ?.} link, parenthesised or not.

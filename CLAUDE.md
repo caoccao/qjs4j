@@ -115,8 +115,8 @@ com.caoccao.qjs4j/
 │   ├── runtime/           Built-in value allocation
 │   ├── global/            Built-in installation and global lexical bindings
 │   ├── realm/             Realm intrinsics
-│   ├── eval/              Evaluation and caller-binding overlays
-│   └── module/            Module loading, linking, and async evaluation
+│   ├── eval/              Evaluation, and the variables around a direct eval
+│   └── module/            Module records, loading, linking, evaluation and namespaces
 ├── vm/                    ← VirtualMachine, Interpreter, StackFrame, CallStack, VarRef
 │   ├── bytecode/          Bytecode, its metadata and operands, direct eval scopes
 │   ├── opcode/            Opcode, OpcodeCodes and the handlers of the opcodes (*Opcodes)
@@ -178,18 +178,29 @@ for the Java API migration from contiguous `ByteBuffer` storage.
 | `JSErrorReporter` | the `throwXxx` family and stack-trace capture (QuickJS `JS_ThrowError2`) |
 | `RealmIntrinsics` | cached/hidden prototypes, iterator prototypes, `%ThrowTypeError%`, `getPrototypeFromConstructor`, `getFunctionRealm` |
 | `GlobalLexicalScope` | global `let`/`const` bindings and the declaration tables (QuickJS `global_var_obj`) |
-| `EvalOverlayManager` | temporary caller-binding overlays for direct eval; module imports use JSModuleEnvironment |
 | `CompilationCache` | the code compiled from a source that is evaluated again, for scripts, evals and the `Function` constructors |
 | `RegExpCompilationCache` | the compiled patterns that `RegExp` objects with the same source and flags share |
 | `RegExpLegacyStatics` | `RegExp.input` / `.lastMatch` / `.$1`–`.$9` |
-| `EvalRunner` | the eval pipeline (QuickJS `JS_EvalInternal`); `EvalActivation` runs it phase by phase |
-| `ModuleSourceTransformer` | the textual module rewrite, all `MODULE_*` patterns, identifier/string decoding |
-| `ModuleLinker` | the link-before-evaluate pass, ResolveExport, import/export token readers |
-| `ModuleLoader` | module cache, specifier resolution, JSON/text/bytes payloads, async evaluation ordering |
-| `ImportBindingInstaller` | installing import bindings and namespace exports where running code sees them |
+| `EvalRunner` | the eval pipeline (QuickJS `JS_EvalInternal`); `EvalActivation` runs it phase by phase, and `ModuleActivation` hands a module to the loader |
+| `ModuleLoader` | module cache, specifier resolution, JSON/text/bytes payloads, dynamic import; `ModuleLinker` and `ModuleEvaluator` do the phases after loading |
 
-Collaborators hold a `JSContext` reference and are built in dependency order in the constructor;
-where two of them need each other (the transformer and linker call back into the loader), they use the context to reach the loader after construction.
+Collaborators hold a `JSContext` reference and are built in dependency order in the constructor.
+
+#### Modules (core/module/)
+
+As in QuickJS, a module is compiled once, to one function, and nothing rewrites its source. The parser records its
+import and export declarations (`ModuleEntries`). A graph goes through loading, linking and evaluation (ES2024
+16.2.1.5), each phase for all of its modules before the next one starts.
+
+- **SourceTextModule**: A module with source text. The variables of its top level are locals of the function's frame.
+  Other modules have those it exports as `VarRef`s, which the importing function captures like variables around it
+- **Steps**: The function runs in three steps, each ended by `INITIAL_YIELD`: create the variables, instantiate the
+  functions, evaluate the statements. The first two belong to linking, so in a cycle a module can call functions of one
+  that has not been evaluated yet
+- **ModuleEvaluator**: Evaluation order, cycles and top-level await, with the names of the specification's operations
+- **PendingEvaluation** (core/): What the code of a module with a top-level await belongs to, with the jobs and functions
+  that it leaves. When the host ends one of them, the next import loads the module anew, or one that waits for it
+- **JSImportNamespaceObject**, **JSDeferredModuleNamespace**: Namespaces, whose properties read the variables
 
 #### Virtual Machine (vm/)
 

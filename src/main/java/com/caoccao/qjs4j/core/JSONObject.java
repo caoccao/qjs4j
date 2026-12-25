@@ -228,6 +228,8 @@ public final class JSONObject {
             }
             if (obj.isOwnPropertyEnumerable(key)) {
                 keys.add(key.toPropertyString());
+            } else if (context.hasPendingException()) {
+                break;
             }
         }
         return keys;

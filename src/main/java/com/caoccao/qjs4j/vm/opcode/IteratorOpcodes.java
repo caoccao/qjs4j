@@ -179,6 +179,7 @@ public final class IteratorOpcodes {
         operandStack.pushStackValue(new JSInternalValue(enumerator));
         operandStack.push(nextKey);
         frame.finishStackOpcode(op);
+        frame.capturePendingException();
     }
 
     static void handleForInStart(Opcode op, StackFrame frame) {
@@ -193,9 +194,10 @@ public final class IteratorOpcodes {
                 enumerableValue = JSUndefined.INSTANCE;
             }
         }
-        JSForInEnumerator enumerator = new JSForInEnumerator(enumerableValue);
+        JSForInEnumerator enumerator = new JSForInEnumerator(frame.virtualMachine.context, enumerableValue);
         operandStack.pushStackValue(new JSInternalValue(enumerator));
         frame.finishStackOpcode(op);
+        frame.capturePendingException();
     }
 
     /**

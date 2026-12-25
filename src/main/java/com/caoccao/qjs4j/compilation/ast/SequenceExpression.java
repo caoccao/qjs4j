@@ -31,11 +31,6 @@ public final class SequenceExpression extends Expression {
     }
 
     @Override
-    boolean computeDirectEvalVarArguments() {
-        return SyntaxQuery.DIRECT_EVAL_VAR_ARGUMENTS.in(expressions);
-    }
-
-    @Override
     boolean containsSuspension(SyntaxQuery kind) {
         return kind.in(expressions);
     }

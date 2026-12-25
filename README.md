@@ -12,7 +12,7 @@ qjs4j includes features not present in the original QuickJS:
 - **Float16Array**: IEEE 754 half-precision (16-bit) floating point typed array support
 - **ES2024 Features**: Promise.withResolvers, Object.groupBy, Map.groupBy
 - **ShadowRealm (runtime-gated)**: Proposal feature support for test262 compatibility, enabled via `JSRuntimeOptions.setShadowRealmEnabled(true)`
-- **Module System**: ES6 modules with dynamic `import()` — see the limitation below. Modules are
+- **Module System**: ES6 modules with dynamic `import()`. Modules are
   located and read only through the host hook `JSRuntimeOptions.setModuleLoader(IJSModuleLoader)`;
   a runtime without a loader loads no module, so scripts get no file-system access by default.
   `JSFileSystemModuleLoader` loads from disk, and `new JSFileSystemModuleLoader(root)` refuses

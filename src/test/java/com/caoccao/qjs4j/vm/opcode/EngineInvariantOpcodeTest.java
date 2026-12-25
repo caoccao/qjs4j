@@ -66,6 +66,7 @@ public class EngineInvariantOpcodeTest extends OpcodeTest {
         assertInvariantFailure("DEFINE_CLASS: constructor must be a function", emitter -> {
             emitOpcodes(emitter, Opcode.UNDEFINED, Opcode.UNDEFINED);
             emitter.emitOpcodeAtom(Opcode.DEFINE_CLASS, "C");
+            emitter.emitU8(0);
         });
         assertInvariantFailure("DEFINE_METHOD_COMPUTED: unsupported method flags 3", emitter -> {
             emitOpcodes(emitter, Opcode.OBJECT, Opcode.PUSH_0, Opcode.UNDEFINED);

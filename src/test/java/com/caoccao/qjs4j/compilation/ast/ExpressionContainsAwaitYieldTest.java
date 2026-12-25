@@ -72,7 +72,6 @@ public class ExpressionContainsAwaitYieldTest {
             assertThat(array.containsClosure()).isFalse();
             assertThat(array.containsAwait()).isFalse();
             assertThat(array.containsYield()).isFalse();
-            assertThat(array.containsDirectEvalVarArguments()).isFalse();
             assertThat(array.containsDirectEvalCall()).isFalse();
             assertThat(array.containsSuperCallInArrowFunction()).isFalse();
             assertThat(ASTNode.SyntaxQuery.SUPER_CALL.in(array)).isFalse();
@@ -176,8 +175,8 @@ public class ExpressionContainsAwaitYieldTest {
         assertThat(ASTNode.SyntaxQuery.AWAIT.cachedResult(lastRightOfAwaitChain)).isNull();
         assertThat(yieldChain.containsYield()).isTrue();
         assertThat(yieldChain.containsAwait()).isFalse();
-        assertThat(evalChain.containsDirectEvalVarArguments()).isTrue();
-        assertThat(awaitChain.containsDirectEvalVarArguments()).isFalse();
+        assertThat(evalChain.containsDirectEvalCall()).isTrue();
+        assertThat(awaitChain.containsDirectEvalCall()).isFalse();
         // Cached on every node of the spine.
         assertThat(((BinaryExpression) yieldChain).getLeft().containsYield()).isFalse();
     }

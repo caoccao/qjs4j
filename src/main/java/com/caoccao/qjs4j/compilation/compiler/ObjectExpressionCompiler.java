@@ -93,9 +93,11 @@ final class ObjectExpressionCompiler {
                         // Computed or non-identifier key: define own data property directly.
                         // Stack: [obj] -> [obj, key, value] -> [obj]
                         ExpressionCompiler.compilePropertyKey(compilerContext, prop.getKey());
-                        compilerContext.compileExpression(prop.getValue());
-                        if (prop.getValue().isAnonymousFunction()) {
-                            compilerContext.emitter.emitOpcode(Opcode.SET_NAME_COMPUTED);
+                        if (prop.isComputed()) {
+                            ExpressionCompiler.compileNamedByKey(compilerContext, prop.getValue());
+                        } else {
+                            ExpressionCompiler.compileNamed(compilerContext, prop.getValue(),
+                                    ExpressionCompiler.getPropertyName(prop.getKey()));
                         }
                         compilerContext.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED,
                                 BytecodeOperands.DEFINE_VALUE);

@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
 import com.caoccao.qjs4j.core.property.JSShape;
-import com.caoccao.qjs4j.core.module.JSModuleEnvironment;
 
 /**
  * Abstract base class for JavaScript function types. In JavaScript, functions are objects, so JSFunction extends
@@ -45,6 +44,14 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     JSFunction(JSContext context, JSContext homeContext, JSObject prototype, JSShape shape, JSValue[] propertyValues) {
         super(context, prototype, shape, propertyValues);
         this.homeContext = homeContext;
+    }
+
+    /** Take the evaluation that the running code belongs to, if any, for one that waits for calls of this function. */
+    final void belongToRunningEvaluation() {
+        PendingEvaluation evaluation = getRealmContext().getRuntime().getPendingEvaluation();
+        if (evaluation != null && evaluation != origin.pendingEvaluation) {
+            setPendingEvaluation(evaluation);
+        }
     }
 
     /**
@@ -83,14 +90,16 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
      */
     public abstract int getLength();
 
-    public JSModuleEnvironment getModuleEnvironment() {
-        return origin.moduleEnvironment;
-    }
-
     /**
      * Get the function name.
      */
     public abstract String getName();
+
+    /** The evaluation whose code has created this function, or null when there is none, or it is complete. */
+    public PendingEvaluation getPendingEvaluation() {
+        PendingEvaluation evaluation = origin.pendingEvaluation;
+        return evaluation != null && evaluation.isPending() ? evaluation : null;
+    }
 
     public JSContext getRealmContext() {
         return homeContext != null ? homeContext : getContext();
@@ -173,14 +182,15 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     /** Take the code of this function to come from where the code of another one does, which has created it. */
     final void setCreator(JSFunction creator) {
         origin = creator.origin;
+        belongToRunningEvaluation();
     }
 
     public void setEvalEnvironment(JSEvalEnvironment evalEnvironment) {
-        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.moduleEnvironment);
+        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.pendingEvaluation);
     }
 
     public void setEvalOrigin(String evalOrigin) {
-        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename, origin.moduleEnvironment);
+        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename, origin.pendingEvaluation);
     }
 
     public void setHomeObject(JSObject homeObject) {
@@ -188,11 +198,11 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     }
 
     public void setImportMetaFilename(String importMetaFilename) {
-        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename, origin.moduleEnvironment);
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename, origin.pendingEvaluation);
     }
 
-    public void setModuleEnvironment(JSModuleEnvironment moduleEnvironment) {
-        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, moduleEnvironment);
+    public void setPendingEvaluation(PendingEvaluation pendingEvaluation) {
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, pendingEvaluation);
     }
 
     @Override
@@ -205,7 +215,7 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
      * script share one of these.
      */
     private record Origin(JSEvalEnvironment evalEnvironment, String evalOrigin, String importMetaFilename,
-            JSModuleEnvironment moduleEnvironment) {
+            PendingEvaluation pendingEvaluation) {
         static final Origin UNKNOWN = new Origin(null, null, null, null);
     }
 }
