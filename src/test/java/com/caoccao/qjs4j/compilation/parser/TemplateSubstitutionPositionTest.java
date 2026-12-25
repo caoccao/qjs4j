@@ -17,11 +17,7 @@
 package com.caoccao.qjs4j.compilation.parser;
 
 import com.caoccao.qjs4j.BaseJavetTest;
-import com.caoccao.qjs4j.compilation.ast.SourceLocation;
-import com.caoccao.qjs4j.compilation.lexer.Lexer;
 import org.junit.jupiter.api.Test;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Code in a template literal's substitution is parsed with its position in the script, and the lexer counts the lines a
@@ -84,16 +80,5 @@ public class TemplateSubstitutionPositionTest extends BaseJavetTest {
                   ${function second() { return 'two'; }}`;
                 }
                 [shown, nested, outer().trim(), `${function () {}}`.length].join(' | ')""");
-    }
-
-    @Test
-    public void testLocationAfterCountsLineTerminators() {
-        SourceLocation start = new SourceLocation(3, 5, 40);
-        assertThat(Lexer.locationAfter("ab", 0, 2, start)).isEqualTo(new SourceLocation(3, 7, 42));
-        assertThat(Lexer.locationAfter("a\nb", 0, 3, start)).isEqualTo(new SourceLocation(4, 2, 43));
-        assertThat(Lexer.locationAfter("a\r\nb\rc\u2028d\u2029e", 0, 10, start))
-                .isEqualTo(new SourceLocation(7, 2, 50));
-        assertThat(Lexer.locationAfter("a\r", 0, 2, start)).isEqualTo(new SourceLocation(4, 1, 42));
-        assertThat(Lexer.locationAfter("xyz", 1, 1, start)).isEqualTo(start);
     }
 }

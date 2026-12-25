@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
-import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 final class ForLoopCompiler {
@@ -47,10 +46,6 @@ final class ForLoopCompiler {
 
     static void compile(CompilerContext compilerContext, ForEachStatement statement) {
         StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
-        if (statement instanceof ForOfStatement of && of.getLeft() instanceof CallExpression call) {
-            compileForOfWithCallExpressionTarget(compilerContext, of, call);
-            return;
-        }
 
         VariableDeclaration declaration = statement.getLeft() instanceof VariableDeclaration variable ? variable : null;
         Pattern pattern = null;
@@ -352,49 +347,6 @@ final class ForLoopCompiler {
         if (!isUsingForOf) {
             UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
         }
-        compilerContext.scopeManager.exitScope();
-    }
-
-    private static void compileForOfWithCallExpressionTarget(CompilerContext compilerContext, ForOfStatement forOfStmt,
-            CallExpression callExpr) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        compilerContext.scopeManager.enterScope();
-
-        startIteration(compilerContext, forOfStmt);
-        // FOR_OF_NEXT to get next value
-        if (forOfStmt.isAsync()) {
-            emitter.emitOpcode(Opcode.FOR_AWAIT_OF_NEXT);
-            emitter.emitOpcode(Opcode.AWAIT);
-            emitter.emitOpcodeAtom(Opcode.GET_FIELD2, "done");
-        } else {
-            emitter.emitIntOperand(Opcode.FOR_OF_NEXT, 0);
-        }
-
-        // Stack: iter, next, catch_offset, value, done
-        int jumpToEnd = emitter.emitJump(Opcode.IF_TRUE);
-        // Stack: iter, next, catch_offset, value (or result for async)
-
-        if (forOfStmt.isAsync()) {
-            emitter.emitOpcodeAtom(Opcode.GET_FIELD, "value");
-        }
-
-        // Drop the value - we can't assign it
-        emitter.emitOpcode(Opcode.DROP);
-        // Evaluate the call expression (f() is called at runtime)
-        compilerContext.compileExpression(callExpr);
-        emitter.emitOpcode(Opcode.DROP);
-        // Throw ReferenceError
-        emitter.emitThrowError("invalid assignment left-hand side", BytecodeOperands.THROW_ERROR_REFERENCE);
-
-        // End label (when done=true)
-        emitter.patchJumpToHere(jumpToEnd);
-        // Drop remaining value on stack
-        emitter.emitOpcode(Opcode.DROP);
-
-        // Clean up iterator: drop catch_offset, next, iter
-        emitter.emitDrops(3);
-
-        UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
         compilerContext.scopeManager.exitScope();
     }
 

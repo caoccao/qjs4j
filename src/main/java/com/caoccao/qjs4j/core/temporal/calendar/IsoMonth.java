@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.temporal.calendar;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.util.Locale;
 
@@ -37,7 +38,7 @@ public record IsoMonth(int month, boolean leapMonth) {
         if (monthCode.charAt(0) != 'M') {
             return null;
         }
-        if (!Character.isDigit(monthCode.charAt(1)) || !Character.isDigit(monthCode.charAt(2))) {
+        if (!Ascii.isDigit(monthCode.charAt(1)) || !Ascii.isDigit(monthCode.charAt(2))) {
             return null;
         }
         int monthNumber = Integer.parseInt(monthCode.substring(1, 3));

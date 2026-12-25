@@ -30,6 +30,7 @@ import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 import com.caoccao.qjs4j.core.temporal.iso.*;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.math.BigInteger;
 import java.time.*;
@@ -148,7 +149,7 @@ record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger
             if (monthCode.length() != 3 || monthCode.charAt(0) != 'M') {
                 return TemporalError.MONTH_CODE_OUT_OF_RANGE.reject(context);
             }
-            if (!Character.isDigit(monthCode.charAt(1)) || !Character.isDigit(monthCode.charAt(2))) {
+            if (!Ascii.isDigit(monthCode.charAt(1)) || !Ascii.isDigit(monthCode.charAt(2))) {
                 return TemporalError.MONTH_CODE_OUT_OF_RANGE.reject(context);
             }
             monthNumber = Integer.parseInt(monthCode.substring(1));

@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.iso.IsoCalendarDateTime;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.time.DateTimeException;
 import java.time.chrono.HijrahChronology;
@@ -415,10 +416,9 @@ public enum TemporalCalendarId {
         }
         context.clearPendingException();
 
-        if (calendarLikeBaseText.length() == 5 && Character.isDigit(calendarLikeBaseText.charAt(0))
-                && Character.isDigit(calendarLikeBaseText.charAt(1)) && calendarLikeBaseText.charAt(2) == '-'
-                && Character.isDigit(calendarLikeBaseText.charAt(3))
-                && Character.isDigit(calendarLikeBaseText.charAt(4))
+        if (calendarLikeBaseText.length() == 5 && Ascii.isDigit(calendarLikeBaseText.charAt(0))
+                && Ascii.isDigit(calendarLikeBaseText.charAt(1)) && calendarLikeBaseText.charAt(2) == '-'
+                && Ascii.isDigit(calendarLikeBaseText.charAt(3)) && Ascii.isDigit(calendarLikeBaseText.charAt(4))
                 && IsoDate.parseMonthDayString(context, "--" + calendarLikeBaseText) != null
                 && !context.hasPendingException()) {
             return true;

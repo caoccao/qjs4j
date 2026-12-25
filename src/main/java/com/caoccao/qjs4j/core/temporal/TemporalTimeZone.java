@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.temporal.iso.*;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalOffsetParts;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.math.BigInteger;
 import java.time.*;
@@ -130,7 +131,7 @@ public final class TemporalTimeZone {
     }
 
     public static String canonicalizeTimeZoneIdentifier(String timeZoneText) {
-        String normalizedTimeZoneText = timeZoneText.toLowerCase(Locale.ROOT);
+        String normalizedTimeZoneText = Ascii.toLowerCase(timeZoneText);
         String canonicalSupplementaryTimeZoneId = SUPPLEMENTARY_TIME_ZONE_IDS.get(normalizedTimeZoneText);
         if (canonicalSupplementaryTimeZoneId != null) {
             return canonicalSupplementaryTimeZoneId;
@@ -139,7 +140,7 @@ public final class TemporalTimeZone {
         if (canonicalAvailableTimeZoneId != null) {
             return canonicalAvailableTimeZoneId;
         }
-        if ("ut".equalsIgnoreCase(timeZoneText)) {
+        if ("ut".equals(normalizedTimeZoneText)) {
             return "UT";
         }
         try {
@@ -175,7 +176,7 @@ public final class TemporalTimeZone {
             if (context.hasPendingException() || canonicalTimeZoneId == null) {
                 return "named:" + normalizedTimeZoneId;
             }
-            String lowerCaseTimeZoneId = canonicalTimeZoneId.toLowerCase(Locale.ROOT);
+            String lowerCaseTimeZoneId = Ascii.toLowerCase(canonicalTimeZoneId);
             String primaryTimeZoneId = primaryTimeZoneIdentifiersByLowercase.get(lowerCaseTimeZoneId);
             if (primaryTimeZoneId == null) {
                 primaryTimeZoneId = canonicalTimeZoneId;
@@ -190,7 +191,7 @@ public final class TemporalTimeZone {
         Map<String, String> availableTimeZoneIdentifiersByLowercase = new HashMap<>(
                 availableTimeZoneIdentifiers.size());
         for (String availableTimeZoneIdentifier : availableTimeZoneIdentifiers) {
-            String normalizedTimeZoneIdentifier = availableTimeZoneIdentifier.toLowerCase(Locale.ROOT);
+            String normalizedTimeZoneIdentifier = Ascii.toLowerCase(availableTimeZoneIdentifier);
             if (!availableTimeZoneIdentifiersByLowercase.containsKey(normalizedTimeZoneIdentifier)) {
                 availableTimeZoneIdentifiersByLowercase.put(normalizedTimeZoneIdentifier, availableTimeZoneIdentifier);
             }
@@ -388,7 +389,7 @@ public final class TemporalTimeZone {
             return context.rejectRangeError("Temporal error: Invalid time zone.");
         }
         char firstCharacter = timeZoneText.charAt(0);
-        boolean startsWithDateCharacter = Character.isDigit(firstCharacter) || firstCharacter == '+'
+        boolean startsWithDateCharacter = Ascii.isDigit(firstCharacter) || firstCharacter == '+'
                 || firstCharacter == '-' || firstCharacter == '\u2212';
         boolean looksLikeIsoDateTime = startsWithDateCharacter
                 && (timeZoneText.contains("T") || timeZoneText.contains("t")) && timeZoneText.contains("-");
@@ -449,7 +450,7 @@ public final class TemporalTimeZone {
             }
             return ZoneOffset.ofTotalSeconds(fixedOffsetSeconds);
         }
-        String normalizedTimeZoneId = timeZoneId.toLowerCase(Locale.ROOT);
+        String normalizedTimeZoneId = Ascii.toLowerCase(timeZoneId);
         // Resolve links through the same primary identifiers used by equals(). Older
         // JDK time-zone databases may still give a link its own historical rules.
         // The ZonedDateTime retains the supplied identifier for timeZoneId and display.

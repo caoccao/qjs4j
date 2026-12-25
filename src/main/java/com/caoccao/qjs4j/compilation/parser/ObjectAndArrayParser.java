@@ -211,9 +211,11 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 if (JSKeyword.YIELD.equals(keyId.getName()) && !parserContext.isYieldIdentifierAllowed()) {
                     throw new JSSyntaxErrorException("Unexpected reserved word");
                 }
-                if (JSKeyword.AWAIT.equals(keyId.getName())
-                        && (parserContext.isAwaitExpressionAllowed() || parserContext.inClassStaticInit)) {
-                    throw new JSSyntaxErrorException("Unexpected reserved word");
+                if (JSKeyword.AWAIT.equals(keyId.getName())) {
+                    if (parserContext.isAwaitExpressionAllowed() || parserContext.inClassStaticInit) {
+                        throw new JSSyntaxErrorException("Unexpected reserved word");
+                    }
+                    parserContext.awaitIsIdentifier = true;
                 }
                 // The shorthand value is an IdentifierReference to the variable.
                 parserContext.recordArgumentsUse(keyId.getName());

@@ -43,6 +43,8 @@ final class AssignmentExpressionCompiler {
             compilerContext.compileExpression(left);
             emitter.emitOpcode(Opcode.DROP);
             emitter.emitThrowError("invalid assignment left-hand side", BytecodeOperands.THROW_ERROR_REFERENCE);
+            // It never runs, but it can have early errors.
+            compilerContext.compileExpression(assignExpr.getRight());
             return;
         }
 

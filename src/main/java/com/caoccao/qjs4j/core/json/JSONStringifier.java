@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.json;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.util.*;
 
@@ -127,7 +128,7 @@ public final class JSONStringifier {
         }
         for (int i = 0; i < key.length(); i++) {
             context.checkExecutionInterrupt();
-            if (!Character.isDigit(key.charAt(i))) {
+            if (!Ascii.isDigit(key.charAt(i))) {
                 return false;
             }
         }

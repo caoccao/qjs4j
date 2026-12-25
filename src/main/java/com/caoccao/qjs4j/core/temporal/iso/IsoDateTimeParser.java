@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.math.BigInteger;
 
@@ -76,7 +77,7 @@ public final class IsoDateTimeParser extends IsoParsingState {
             if (character >= 'A' && character <= 'Z') {
                 return false;
             }
-            if (!Character.isLetterOrDigit(character) && character != '-' && character != '_') {
+            if (!Ascii.isLetterOrDigit(character) && character != '-' && character != '_') {
                 return false;
             }
         }

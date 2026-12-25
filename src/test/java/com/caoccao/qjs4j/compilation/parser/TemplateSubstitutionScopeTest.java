@@ -56,6 +56,16 @@ public class TemplateSubstitutionScopeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testASubstitutionInTheHeadOfAForLoop() {
+        // `in` is an operator in the substitution only.
+        assertStringWithJavet("""
+                const target = {}, keys = [];
+                const tag = (text, value) => { keys.push(value); return target; };
+                for (tag`${'a' in { a: 1 }}`.key in { b: 1 }) keys.push(target.key);
+                keys.join();""");
+    }
+
+    @Test
     public void testASubstitutionIsStrictWhereItsFunctionIs() {
         // A directive makes the function strict, not the script: the substitution is strict code all the same.
         assertErrorWithJavet("function f() { 'use strict'; return `${delete missing}`; }",

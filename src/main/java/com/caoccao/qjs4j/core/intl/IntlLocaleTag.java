@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.utils.Ascii;
+
 import java.util.*;
 
 /** BCP 47 and Unicode locale identifier validation, alias resolution and extension parsing for Intl. */
@@ -308,7 +310,7 @@ public final class IntlLocaleTag {
 
     private static boolean hasVariantShape(String subtag) {
         int length = subtag.length();
-        return length >= 5 && length <= 8 || length == 4 && Character.isDigit(subtag.charAt(0));
+        return length >= 5 && length <= 8 || length == 4 && Ascii.isDigit(subtag.charAt(0));
     }
 
     private static boolean isAsciiAlpha(String subtag) {
@@ -331,7 +333,7 @@ public final class IntlLocaleTag {
         char c0 = s.charAt(0);
         char c1 = s.charAt(1);
         // BCP 47 / UTS 35: tkey = alpha digit
-        return Character.isLetter(c0) && Character.isDigit(c1);
+        return Ascii.isLetter(c0) && Ascii.isDigit(c1);
     }
 
     /**
@@ -350,11 +352,11 @@ public final class IntlLocaleTag {
         }
         int len = region.length();
         if (len == 2) {
-            return Character.isLetter(region.charAt(0)) && Character.isLetter(region.charAt(1));
+            return Ascii.isLetter(region.charAt(0)) && Ascii.isLetter(region.charAt(1));
         }
         if (len == 3) {
-            return Character.isDigit(region.charAt(0)) && Character.isDigit(region.charAt(1))
-                    && Character.isDigit(region.charAt(2));
+            return Ascii.isDigit(region.charAt(0)) && Ascii.isDigit(region.charAt(1))
+                    && Ascii.isDigit(region.charAt(2));
         }
         return false;
     }
@@ -380,7 +382,7 @@ public final class IntlLocaleTag {
                 return false;
             }
             for (int i = 0; i < part.length(); i++) {
-                if (!Character.isLetterOrDigit(part.charAt(i))) {
+                if (!Ascii.isLetterOrDigit(part.charAt(i))) {
                     return false;
                 }
             }
@@ -503,7 +505,7 @@ public final class IntlLocaleTag {
         Set<Character> singletons = new HashSet<>();
         while (index < parts.length) {
             String part = parts[index++];
-            if (part.length() != 1 || !Character.isLetterOrDigit(part.charAt(0))) {
+            if (part.length() != 1 || !Ascii.isLetterOrDigit(part.charAt(0))) {
                 throw new IllegalArgumentException("Invalid language tag: " + tag);
             }
             char singleton = Character.toLowerCase(part.charAt(0));
@@ -522,7 +524,7 @@ public final class IntlLocaleTag {
                 validateTransformExtension(tag, parts, index, end);
             } else if (singleton == 'u') {
                 for (int i = index; i < end; i++) {
-                    if (parts[i].length() == 2 && Character.isDigit(parts[i].charAt(1))) {
+                    if (parts[i].length() == 2 && Ascii.isDigit(parts[i].charAt(1))) {
                         throw new IllegalArgumentException(
                                 "Invalid language tag: Unicode extension key second char must be letter: " + tag);
                     }

@@ -109,7 +109,7 @@ com.caoccao.qjs4j/
 ├── compilation/           ← Frontend pipeline
 │   ├── ast/               Records implementing sealed interfaces (Expression, Statement, etc.)
 │   ├── compiler/          Compiler (entry), BytecodeCompiler, CompilerContext, BytecodeEmitter
-│   ├── lexer/             Lexer, LexerTemplateScanner
+│   ├── lexer/             Lexer, Token, TokenType
 │   └── parser/            Parser, ParserContext, Expression*Parser, StatementParser
 ├── core/                  ← Public Java API: runtimes, contexts, values, functions and property descriptors
 │   ├── runtime/           Built-in value allocation

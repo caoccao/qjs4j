@@ -26,27 +26,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LexerTest {
-    private void assertTemplateLineComment(String source, String content) {
-        Lexer lexer = new Lexer(source);
-
-        Token template = lexer.nextToken();
-        assertThat(template.type()).isEqualTo(TokenType.TEMPLATE);
-        assertThat(template.value()).isEqualTo(content);
-        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.SEMICOLON);
-        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.EOF);
-    }
-
     @Test
     void testATokenEndsAfterItsSourceText() {
         // A token's value drops quotes, backticks and a BigInt's suffix and decodes escapes; its end offset is where
         // its source text ends.
-        String source = "'a\\x41' `t` 1n (/r/g) \\u0061b #p x";
+        String source = "'a\\x41' `t` 1n \\u0061b #p x";
         Lexer lexer = new Lexer(source);
         List<String> spans = new ArrayList<>();
         for (Token token = lexer.nextToken(); token.type() != TokenType.EOF; token = lexer.nextToken()) {
             spans.add(source.substring(token.offset(), token.endOffset()));
         }
-        assertThat(spans).containsExactly("'a\\x41'", "`t`", "1n", "(", "/r/g", ")", "\\u0061b", "#p", "x");
+        assertThat(spans).containsExactly("'a\\x41'", "`t`", "1n", "\\u0061b", "#p", "x");
         // The constructors without an end offset are for tokens whose source text is their value.
         assertThat(new Token(TokenType.IDENTIFIER, "abc", 1, 1, 4).endOffset()).isEqualTo(7);
         assertThat(new Token(TokenType.IDENTIFIER, "abc", 1, 1, 4, true).endOffset()).isEqualTo(7);
@@ -54,23 +44,13 @@ class LexerTest {
 
     @Test
     void testATokenEndsOnTheLineOfItsLastCharacter() {
-        String source = "a 'b\\\nc' `d\r\n${1}\ne` '\\\n\\\r\\\u2028' 'f\u2028g'\n#h 1n";
+        String source = "a 'b\\\nc' `d\r\n\ne` '\\\n\\\r\\\u2028' 'f\u2028g'\n#h 1n";
         Lexer lexer = new Lexer(source);
         List<String> lines = new ArrayList<>();
         for (Token token = lexer.nextToken(); token.type() != TokenType.EOF; token = lexer.nextToken()) {
             lines.add(token.line() + "-" + token.endLine());
         }
-        assertThat(lines).containsExactly("1-1", "1-2", "2-4", "4-7", "7-7", "8-8", "8-8");
-    }
-
-    @Test
-    void testDefaultAsAPropertyNameIsFollowedByDivision() {
-        // `default` is the one keyword that is also a legal property name, and there the '/' is
-        // division. Reading it as a regular expression would swallow the rest of the line.
-        assertThat(tokenTypes("x.default / 2")).containsExactly(TokenType.IDENTIFIER, TokenType.DOT, TokenType.DEFAULT,
-                TokenType.DIV, TokenType.NUMBER);
-        assertThat(tokenTypes("x?.default / 2")).containsExactly(TokenType.IDENTIFIER, TokenType.OPTIONAL_CHAINING,
-                TokenType.DEFAULT, TokenType.DIV, TokenType.NUMBER);
+        assertThat(lines).containsExactly("1-1", "1-2", "2-4", "4-7", "7-8", "9-9", "9-9");
     }
 
     @Test
@@ -81,21 +61,6 @@ class LexerTest {
         assertThat(tokenTypes("[...a]")).containsExactly(TokenType.LBRACKET, TokenType.ELLIPSIS, TokenType.IDENTIFIER,
                 TokenType.RBRACKET);
         assertThat(tokenTypes("@dec")).containsExactly(TokenType.AT, TokenType.IDENTIFIER);
-    }
-
-    @Test
-    void testExportDefaultIsFollowedByARegularExpression() {
-        // `export default` takes an AssignmentExpression, so a '/' after it opens a regular
-        // expression. It was read as division, and `export default /\(/;` did not lex at all
-        // because the escape after it is not the start of an identifier.
-        assertThat(tokenTypes("export default /a/;")).containsExactly(TokenType.EXPORT, TokenType.DEFAULT,
-                TokenType.REGEX, TokenType.SEMICOLON);
-        Lexer lexer = new Lexer("export default /\\(/;");
-        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.EXPORT);
-        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.DEFAULT);
-        Token regexToken = lexer.nextToken();
-        assertThat(regexToken.type()).isEqualTo(TokenType.REGEX);
-        assertThat(regexToken.value()).isEqualTo("/\\(/");
     }
 
     @Test
@@ -185,19 +150,41 @@ class LexerTest {
     }
 
     @Test
-    void testSwitchDefaultIsStillFollowedByARegularExpression() {
-        // The colon separates the clause from what follows, so this went through a different branch
-        // already and must keep working.
-        assertThat(tokenTypes("switch (x) { default: /a/; }")).containsExactly(TokenType.SWITCH, TokenType.LPAREN,
-                TokenType.IDENTIFIER, TokenType.RPAREN, TokenType.LBRACE, TokenType.DEFAULT, TokenType.COLON,
-                TokenType.REGEX, TokenType.SEMICOLON, TokenType.RBRACE);
+    void testTemplateTextContinuesAfterASubstitution() {
+        Lexer lexer = new Lexer("`a\\`${b}\r\n${ {} }`;");
+        Token span = lexer.nextToken();
+        assertThat(span).isEqualTo(new Token(TokenType.TEMPLATE_SPAN, "a\\`", 1, 1, 0, 6, 1, false, null));
+        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.IDENTIFIER);
+        Token brace = lexer.nextToken();
+        assertThat(brace.type()).isEqualTo(TokenType.RBRACE);
+        // What has been read ahead is dropped: it is text and not a token.
+        assertThat(lexer.peekToken().type()).isNotEqualTo(TokenType.TEMPLATE_SPAN);
+        assertThat(lexer.scanTemplateContinuation(brace))
+                .isEqualTo(new Token(TokenType.TEMPLATE_SPAN, "\r\n", 1, 8, 7, 12, 2, false, null));
+        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.LBRACE);
+        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.RBRACE);
+        assertThat(lexer.scanTemplateContinuation(lexer.nextToken()))
+                .isEqualTo(new Token(TokenType.TEMPLATE_TAIL, "", 2, 7, 16, 18, 2, false, null));
+        assertThat(lexer.nextToken().type()).isEqualTo(TokenType.SEMICOLON);
     }
 
     @Test
-    void testTemplateLineCommentDoesNotCloseTheExpression() {
-        assertTemplateLineComment("`${1 // } ` ${ ignored\n+ 2}`;", "${1 // } ` ${ ignored\n+ 2}");
-        assertTemplateLineComment("`${1 // } ` ${ ignored\r+ 2}`;", "${1 // } ` ${ ignored\r+ 2}");
-        assertTemplateLineComment("`${1 // } ` ${ ignored\r\n+ 2}`;", "${1 // } ` ${ ignored\r\n+ 2}");
+    void testTheParserDecidesWhatASlashIs() {
+        // The lexer cannot know: a regular expression can follow `return`, but not a property of that name.
+        assertThat(tokenTypes("x.return / 2")).containsExactly(TokenType.IDENTIFIER, TokenType.DOT, TokenType.RETURN,
+                TokenType.DIV, TokenType.NUMBER);
+        for (String source : List.of("return /=\\/[/]/g;", "return\n/=\\/[/]/g;")) {
+            Lexer lexer = new Lexer(source);
+            assertThat(lexer.nextToken().type()).isEqualTo(TokenType.RETURN);
+            Token slash = lexer.nextToken();
+            assertThat(slash.type()).isEqualTo(TokenType.DIV_ASSIGN);
+            Token regex = lexer.rescanAsRegex(slash);
+            assertThat(regex.type()).isEqualTo(TokenType.REGEX);
+            assertThat(regex.value()).isEqualTo("/=\\/[/]/g");
+            assertThat(source.substring(regex.offset(), regex.endOffset())).isEqualTo("/=\\/[/]/g");
+            assertThat(regex.line()).isEqualTo(slash.line());
+            assertThat(lexer.nextToken().type()).isEqualTo(TokenType.SEMICOLON);
+        }
     }
 
     @Test
@@ -207,17 +194,17 @@ class LexerTest {
 
     @Test
     void testUnterminatedRegexThrows() {
-        assertThatThrownBy(() -> new Lexer("/abc").nextToken()).isInstanceOf(JSSyntaxErrorException.class);
-    }
-
-    @Test
-    void testUnterminatedTemplateLineCommentThrows() {
-        assertThatThrownBy(() -> new Lexer("`${1 // }`").nextToken()).isInstanceOf(JSSyntaxErrorException.class);
+        Lexer lexer = new Lexer("/abc");
+        Token slash = lexer.nextToken();
+        assertThatThrownBy(() -> lexer.rescanAsRegex(slash)).isInstanceOf(JSSyntaxErrorException.class);
     }
 
     @Test
     void testUnterminatedTemplateThrows() {
         assertThatThrownBy(() -> new Lexer("`abc").nextToken()).isInstanceOf(JSSyntaxErrorException.class);
+        assertThatThrownBy(() -> new Lexer("`abc\\`").nextToken()).isInstanceOf(JSSyntaxErrorException.class);
+        assertThatThrownBy(() -> new Lexer("`abc\\").nextToken()).isInstanceOf(JSSyntaxErrorException.class);
+        assertThatThrownBy(() -> new Lexer("`abc$").nextToken()).isInstanceOf(JSSyntaxErrorException.class);
     }
 
     /**

@@ -39,6 +39,11 @@ final class ParserContext {
     final boolean allowNewTargetInEval;
     int asyncFunctionNesting;
 
+    /**
+     * Whether {@code await} has been read as an identifier in this function. It cannot be one in the parameters of an
+     * async arrow function, which look like the arguments of a call until {@code =>} follows them.
+     */
+    boolean awaitIsIdentifier;
     int classBodyNesting;
 
     private ClassParser classes;
@@ -182,8 +187,7 @@ final class ParserContext {
             case EOF -> "Unexpected end of input";
             case NUMBER, BIGINT -> "Unexpected number";
             case STRING -> "Unexpected string";
-            case TEMPLATE -> "Unexpected template string";
-            case REGEX -> "Unexpected regular expression";
+            case TEMPLATE_SPAN, TEMPLATE_TAIL -> "Unexpected template string";
             case AWAIT -> "Unexpected reserved word";
             // `as` and `from` carry their own token types here only because module declarations
             // need to spot them; everywhere else they are ordinary identifiers, and this is
@@ -217,8 +221,8 @@ final class ParserContext {
     }
 
     /**
-     * Start an arrow function, or the body of one that is not async: {@code await} is an identifier there, whatever is
-     * around the function.
+     * Start the body of an arrow function. In one that is not async, {@code await} is an identifier, whatever is around
+     * the function.
      *
      * @return the enclosing async nesting, to restore with {@link #exitArrowFunction(int)}
      */
@@ -241,9 +245,9 @@ final class ParserContext {
     }
 
     void enterFunctionContext(boolean asyncFunction, boolean generatorFunction) {
-        savedFunctionNestingStack.push(
-                new int[]{generatorFunctionNesting, asyncFunctionNesting, newTargetNesting, inClassInitializer ? 1 : 0,
-                        inClassStaticInit ? 1 : 0, needsArguments ? 1 : 0, inOperatorAllowed ? 1 : 0});
+        savedFunctionNestingStack.push(new int[]{generatorFunctionNesting, asyncFunctionNesting, newTargetNesting,
+                inClassInitializer ? 1 : 0, inClassStaticInit ? 1 : 0, needsArguments ? 1 : 0,
+                inOperatorAllowed ? 1 : 0, awaitIsIdentifier ? 1 : 0});
         functionNesting++;
         generatorFunctionNesting = generatorFunction ? 1 : 0;
         asyncFunctionNesting = asyncFunction ? 1 : 0;
@@ -252,6 +256,7 @@ final class ParserContext {
         inClassStaticInit = false;
         needsArguments = false;
         inOperatorAllowed = true;
+        awaitIsIdentifier = false;
     }
 
     /**
@@ -280,6 +285,7 @@ final class ParserContext {
         inClassStaticInit = saved[4] != 0;
         needsArguments = saved[5] != 0;
         inOperatorAllowed = saved[6] != 0;
+        awaitIsIdentifier = saved[7] != 0;
         functionNesting--;
     }
 
@@ -383,6 +389,7 @@ final class ParserContext {
                 if (!isAwaitIdentifierAllowed()) {
                     throw new JSSyntaxErrorException("Unexpected 'await' keyword");
                 }
+                awaitIsIdentifier = true;
             }
             case YIELD -> {
                 if (!isYieldIdentifierAllowed()) {
@@ -517,9 +524,12 @@ final class ParserContext {
             throw new JSSyntaxErrorException("Unexpected strict mode reserved word");
         }
         // Contextual keywords via unicode escapes: use V8's escaped keyword message.
-        if (JSKeyword.AWAIT.equals(name) && !isAwaitIdentifierAllowed()) {
-            tokens.requireUnescapedToken("Keyword must not contain escaped characters");
-            throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+        if (JSKeyword.AWAIT.equals(name)) {
+            if (!isAwaitIdentifierAllowed()) {
+                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
+                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+            }
+            awaitIsIdentifier = true;
         }
         if (JSKeyword.YIELD.equals(name) && !isYieldIdentifierAllowed()) {
             tokens.requireUnescapedToken("Keyword must not contain escaped characters");

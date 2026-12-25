@@ -39,6 +39,20 @@ final class AssignmentPatterns {
         }
     }
 
+    /** The rest parameter of an async arrow function, read as an argument, is its last one and has no default value. */
+    static void checkRestParameter(ParserContext parserContext, List<Expression> parameters) {
+        for (Expression parameter : parameters) {
+            if (parameter instanceof SpreadElement rest) {
+                if (parserContext.isSpreadBeforeComma(rest.getArgument())) {
+                    throw new JSSyntaxErrorException("Rest parameter must be last formal parameter");
+                }
+                if (rest.getArgument() instanceof AssignmentExpression) {
+                    throw new JSSyntaxErrorException("Rest parameter may not have a default initializer");
+                }
+            }
+        }
+    }
+
     private static ArrayPattern convertArrowArrayExpressionToPattern(ParserContext parserContext,
             ArrayExpression arrayExpression) {
         List<Pattern> elements = new ArrayList<>();

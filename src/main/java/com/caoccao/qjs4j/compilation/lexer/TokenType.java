@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.compilation.lexer;
 
+import com.caoccao.qjs4j.utils.Ascii;
+
 import java.util.HashMap;
 import java.util.Map;
 
@@ -136,7 +138,12 @@ public enum TokenType {
     SUPER(JSKeyword.SUPER),
     SWITCH(JSKeyword.SWITCH),
 
-    TEMPLATE,
+    /**
+     * A template's text up to a substitution, from its backtick or from the brace that ends the substitution before.
+     */
+    TEMPLATE_SPAN,
+    /** The rest of a template's text, up to its closing backtick. */
+    TEMPLATE_TAIL,
     THIS(JSKeyword.THIS),
     THROW(JSKeyword.THROW),
     TRUE(JSKeyword.TRUE),
@@ -232,8 +239,7 @@ public enum TokenType {
             if (longer == null) {
                 break;
             }
-            if (longer == OPTIONAL_CHAINING && next + 1 < source.length()
-                    && Character.isDigit(source.charAt(next + 1))) {
+            if (longer == OPTIONAL_CHAINING && next + 1 < source.length() && Ascii.isDigit(source.charAt(next + 1))) {
                 break;
             }
             token = longer;
