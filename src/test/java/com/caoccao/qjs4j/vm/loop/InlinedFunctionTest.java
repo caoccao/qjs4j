@@ -47,7 +47,10 @@ public class InlinedFunctionTest extends BaseJavetTest {
     private JSBytecodeFunction run(String source, String... arguments) {
         JSBytecodeFunction function = (JSBytecodeFunction) context.eval("(" + source + ") /* " + ++sources + " */");
         JSValue[] values = new JSValue[arguments.length + 1];
-        values[0] = JSNumber.of(5000);
+        int iterations = "21".equals(System.getProperty("java.specification.version"))
+                ? 512 * Interpreter.BACKWARD_JUMPS_PER_POLL + 1
+                : 5000;
+        values[0] = JSNumber.of(iterations);
         for (int i = 0; i < arguments.length; i++) {
             values[i + 1] = context.eval(arguments[i]);
         }
