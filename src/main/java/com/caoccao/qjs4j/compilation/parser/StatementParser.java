@@ -64,21 +64,6 @@ final class StatementParser extends GrammarProduction {
         return binding && (listItem || tokens.nextOnSameLine());
     }
 
-    private boolean isUsingDeclarationStartInForHead() {
-        if (!tokens.isUsingDeclarationStart()) {
-            return false;
-        }
-        Token bindingIdentifierToken = tokens.next();
-        if (bindingIdentifierToken == null || bindingIdentifierToken.type() != TokenType.OF) {
-            return true;
-        }
-        Token tokenAfterBindingIdentifier = tokens.lookAheadAfterNext();
-        if (tokenAfterBindingIdentifier == null) {
-            return true;
-        }
-        return tokenAfterBindingIdentifier.type() != TokenType.OF && tokenAfterBindingIdentifier.type() != TokenType.IN;
-    }
-
     private boolean isWithKeyword() {
         // An escaped `with` is no keyword; the expression parser rejects it as the reserved word it spells.
         return tokens.identifier(JSKeyword.WITH) && !tokens.current().escaped();
@@ -208,20 +193,11 @@ final class StatementParser extends GrammarProduction {
         return new ExpressionStatement(expression, location);
     }
 
-    private VariableDeclaration parseForDeclaration(boolean using) {
-        SourceLocation location = tokens.getLocation();
-        VariableKind kind;
-        if (tokens.isAwaitUsingDeclarationStart()) {
-            tokens.expect(TokenType.AWAIT);
-            kind = VariableKind.AWAIT_USING;
-        } else {
-            kind = using ? VariableKind.USING : VariableKind.fromKeyword(tokens.current().value());
-        }
-        tokens.advance();
+    private VariableDeclaration parseForDeclaration(VariableKind kind) {
         boolean savedIn = parserContext.inOperatorAllowed;
         parserContext.inOperatorAllowed = false;
         try {
-            return parseVariableDeclarationBody(kind, location, true);
+            return parseVariableDeclarations(kind, true);
         } finally {
             parserContext.inOperatorAllowed = savedIn;
         }
@@ -241,7 +217,6 @@ final class StatementParser extends GrammarProduction {
                 throw new JSSyntaxErrorException(
                         "Invalid left-hand side in " + kind + " loop: Must have a single binding.");
             }
-            parserContext.declarations.validateForInOfDeclarationBoundNames(declaration);
             if (of) {
                 VariableDeclarator declarator = declaration.getDeclarations().get(0);
                 if (declarator != null && declarator.getInit() != null) {
@@ -291,22 +266,15 @@ final class StatementParser extends GrammarProduction {
 
         tokens.expect(TokenType.LPAREN);
 
-        boolean using = isUsingDeclarationStartInForHead();
         Statement init = null;
-        if (using || tokens.isAwaitUsingDeclarationStart() || tokens.match(TokenType.VAR)
-                || tokens.match(TokenType.CONST)
-                || (tokens.match(TokenType.LET) && shouldParseLetAsLexicalDeclarationInForHead())) {
-            VariableDeclaration declaration = parseForDeclaration(using);
+        VariableKind declarationKind = peekForDeclarationKind();
+        if (declarationKind != null) {
+            VariableDeclaration declaration = parseForDeclaration(declarationKind);
             if (tokens.match(TokenType.OF) || tokens.match(TokenType.IN)) {
                 return parseForEach(declaration, isAwait, location);
             }
-            requireSynchronousFor(isAwait);
             init = declaration;
-            tokens.expect(TokenType.SEMICOLON);
-        } else if (tokens.match(TokenType.SEMICOLON)) {
-            requireSynchronousFor(isAwait);
-            tokens.advance();
-        } else {
+        } else if (!tokens.match(TokenType.SEMICOLON)) {
             TokenType first = tokens.current().type();
             boolean savedIn = parserContext.inOperatorAllowed;
             parserContext.inOperatorAllowed = false;
@@ -317,16 +285,16 @@ final class StatementParser extends GrammarProduction {
             }
             parserContext.inOperatorAllowed = savedIn;
             if (tokens.match(TokenType.IN) || tokens.match(TokenType.OF)) {
-                if (!isAwait && tokens.match(TokenType.OF) && (first == TokenType.LET || (first == TokenType.ASYNC
-                        && expr instanceof Identifier id && JSKeyword.ASYNC.equals(id.getName())))) {
-                    throw new JSSyntaxErrorException("Invalid left-hand side in for-loop");
+                if (tokens.match(TokenType.OF)) {
+                    validateFirstTokenBeforeOf(first, expr, isAwait);
                 }
                 return parseForEach(expr, isAwait, location);
             }
-            requireSynchronousFor(isAwait);
             init = new ExpressionStatement(expr, expr.getLocation());
-            parserContext.consumeSemicolon();
         }
+        requireSynchronousFor(isAwait);
+        // A line break does not stand for the semicolons of a head.
+        tokens.expect(TokenType.SEMICOLON);
 
         // Test
         Expression test = null;
@@ -472,12 +440,9 @@ final class StatementParser extends GrammarProduction {
     private Statement parseStatement(boolean listItem) {
         parserContext.statementNesting++;
         try {
-            if (tokens.isAwaitUsingDeclarationStart()) {
-                validateAwaitUsingDeclarationPlacement();
-                return parseUsingDeclaration(true);
-            }
-            if (tokens.isUsingDeclarationStart()) {
-                return parseUsingDeclaration(false);
+            VariableKind usingKind = peekUsingDeclarationKind();
+            if (usingKind != null) {
+                return parseVariableDeclaration(usingKind);
             }
             if (isDebuggerKeyword()) {
                 return parseDebuggerStatement();
@@ -650,64 +615,30 @@ final class StatementParser extends GrammarProduction {
         return new TryStatement(block, handler, finalizer, location);
     }
 
-    Statement parseUsingDeclaration(boolean isAwaitUsing) {
-        SourceLocation location = tokens.getLocation();
-        VariableKind kind;
-        if (isAwaitUsing) {
-            if (!parserContext.isAwaitExpressionAllowed()) {
-                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
-            }
-            tokens.expect(TokenType.AWAIT);
-            if (!tokens.isUsingIdentifierToken(tokens.current())) {
-                throw tokens.unexpectedToken();
-            }
-            tokens.advance();
-            kind = VariableKind.AWAIT_USING;
-        } else {
-            if (!tokens.isUsingIdentifierToken(tokens.current())) {
-                throw tokens.unexpectedToken();
-            }
-            tokens.advance();
-            kind = VariableKind.USING;
-        }
-        return parseVariableDeclarationBody(kind, location);
-    }
-
+    /** Parse a declaration that begins with {@code var}, {@code let} or {@code const}. */
     Statement parseVariableDeclaration() {
-        SourceLocation location = tokens.getLocation();
-        VariableKind kind = VariableKind.fromKeyword(tokens.current().value()); // VAR, LET, or CONST
-        tokens.advance();
-        return parseVariableDeclarationBody(kind, location);
+        return parseVariableDeclaration(VariableKind.fromKeyword(tokens.current().value()));
     }
 
-    private Statement parseVariableDeclarationBody(VariableKind kind, SourceLocation location) {
-        VariableDeclaration declaration = parseVariableDeclarationBody(kind, location, false);
+    private Statement parseVariableDeclaration(VariableKind kind) {
+        VariableDeclaration declaration = parseVariableDeclarations(kind, false);
         parserContext.consumeSemicolon();
         return declaration;
     }
 
-    private VariableDeclaration parseVariableDeclarationBody(VariableKind kind, SourceLocation location,
-            boolean inForHead) {
+    /** Parse the keyword of a declaration, which the caller has recognized, and its list. */
+    private VariableDeclaration parseVariableDeclarations(VariableKind kind, boolean inForHead) {
+        SourceLocation location = tokens.getLocation();
+        if (kind == VariableKind.AWAIT_USING) {
+            tokens.advance();
+        }
+        tokens.advance();
         List<VariableDeclarator> declarations = new ArrayList<>();
+        Set<String> lexicalNames = new HashSet<>();
 
         do {
             Pattern id = parserContext.objectAndArray.parsePattern();
-            Set<String> declaredNames = new HashSet<>();
-            if (kind != VariableKind.VAR) {
-                parserContext.declarations.collectPatternBoundNamesAndCheckDuplicates(id, declaredNames);
-                if (declaredNames.contains(JSKeyword.LET)) {
-                    throw new JSSyntaxErrorException("let is disallowed as a lexically bound name");
-                }
-            } else {
-                parserContext.declarations.collectPatternBoundNames(id, declaredNames);
-            }
-            if (parserContext.strictMode) {
-                for (String declaredName : declaredNames) {
-                    if (JSKeyword.EVAL.equals(declaredName) || JSKeyword.ARGUMENTS.equals(declaredName)) {
-                        throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
-                    }
-                }
-            }
+            parserContext.declarations.validateBoundNames(kind, id, lexicalNames);
             if (kind.isUsing() && !(id instanceof Identifier)) {
                 throw new JSSyntaxErrorException("Invalid using declaration");
             }
@@ -755,29 +686,38 @@ final class StatementParser extends GrammarProduction {
         return new WithStatement(object, body, location);
     }
 
-    private boolean shouldParseLetAsLexicalDeclarationInForHead() {
-        if (!tokens.match(TokenType.LET)) {
-            return true;
-        }
-        if (parserContext.strictMode) {
-            return true;
-        }
-        Token lookahead = tokens.next();
-        if (lookahead == null) {
-            return true;
-        }
-        return switch (lookahead.type()) {
-            case IDENTIFIER, ASYNC, AWAIT, YIELD, FROM, OF, AS, LET, LBRACKET, LBRACE -> true;
-            default -> false;
+    /** The kind of the declaration that the head of a for loop begins with, or null when it begins with none. */
+    private VariableKind peekForDeclarationKind() {
+        return switch (tokens.current().type()) {
+            case VAR -> VariableKind.VAR;
+            case CONST -> VariableKind.CONST;
+            case LET -> isLetDeclarationStart(true) ? VariableKind.LET : null;
+            default -> {
+                VariableKind kind = peekUsingDeclarationKind();
+                // In `for (using of of) {}`, `using` is the target. Only an initializer makes the first `of` a name.
+                boolean target = kind == VariableKind.USING && tokens.nextIs(TokenType.OF)
+                        && tokens.lookAheadAfterNext().type() != TokenType.ASSIGN;
+                yield target ? null : kind;
+            }
         };
     }
 
-    private void validateAwaitUsingDeclarationPlacement() {
-        if (parserContext.moduleMode || parserContext.functionNesting > 0 || parserContext.statementNesting > 1
-                || parserContext.inClassStaticInit || parserContext.classBodyNesting > 0) {
-            return;
+    /** The kind of the {@code using} declaration that starts here, or null when none does. */
+    private VariableKind peekUsingDeclarationKind() {
+        if (tokens.isUsingDeclarationStart()) {
+            return VariableKind.USING;
         }
-        throw new JSSyntaxErrorException("using declarations are not allowed at the top level of scripts");
+        // Where `await` is not an operator, it is a name or a reserved word, and never begins a declaration.
+        return parserContext.isAwaitExpressionAllowed() && tokens.isAwaitUsingDeclarationStart()
+                ? VariableKind.AWAIT_USING
+                : null;
+    }
+
+    /** Only {@code of} can follow the target in the head of a {@code for await} loop. */
+    private void requireSynchronousFor(boolean isAwait) {
+        if (isAwait) {
+            throw tokens.unexpectedToken();
+        }
     }
 
     private void validateForInDeclarationInitializers(VariableDeclaration variableDeclaration) {
@@ -840,9 +780,15 @@ final class StatementParser extends GrammarProduction {
         return labeledStatement.getBody() != null && isLabelledFunction(labeledStatement.getBody());
     }
 
-    private static void requireSynchronousFor(boolean isAwait) {
-        if (isAwait) {
-            throw new JSSyntaxErrorException("'for await' loop should be used with 'of'");
+    /** The early errors of a target before {@code of} that begins with {@code let} or is {@code async}. */
+    private static void validateFirstTokenBeforeOf(TokenType first, Expression target, boolean isAwait) {
+        if (first == TokenType.LET) {
+            throw new JSSyntaxErrorException("The left-hand side of a for-of loop may not start with 'let'.");
+        }
+        // `for await` cannot begin an async arrow function, so `async` is a target there.
+        if (!isAwait && first == TokenType.ASYNC && target instanceof Identifier id
+                && JSKeyword.ASYNC.equals(id.getName())) {
+            throw new JSSyntaxErrorException("The left-hand side of a for-of loop may not be 'async'.");
         }
     }
 

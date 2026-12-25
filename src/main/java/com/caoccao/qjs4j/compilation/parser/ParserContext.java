@@ -208,7 +208,7 @@ final class ParserContext {
         if (strictMode && isStrictReservedIdentifierName(name)) {
             return "Unexpected strict mode reserved word";
         }
-        if (JSKeyword.GET.equals(name) || JSKeyword.SET.equals(name)) {
+        if (JSKeyword.GET.equals(name) || JSKeyword.SET.equals(name) || JSKeyword.USING.equals(name)) {
             // Scanned as identifiers here, but they are contextual keywords of the grammar and are
             // named as tokens, like `of` and `async` which do have their own token types.
             return "Unexpected token '" + name + "'";

@@ -33,6 +33,22 @@ public class VariableDeclarationTest extends BaseJavetTest {
     }
 
     @Test
+    public void testALexicalListDeclaresANameOnce() {
+        assertErrorWithJavet("for (let a, a; ;) break;", "for (let a, b, a; ;) break;",
+                "for (const a = 0, a = 1; ;) break;", "for (let a, [b, a] = []; ;) break;",
+                "for (let { a, b: a } = {}; ;) break;", "for (using a = null, a = null; ;) break;",
+                "for (let a, \\u0061; ;) break;", "for (let a, a of []) ;", "for (const a, a in {}) ;",
+                "async function f() { for (await using a = null, a = null; ;) break; }",
+                "function f() { for (let a, a; ;) break; }", "let a, b, a;", "let a, a = ;", "{ const a = 1, a = 2; }");
+        assertStringWithJavet("""
+                const texts = [];
+                for (var a = 1, a = 2; a < 4; a++) texts.push(a);
+                for (let a = 1, b = a; a < 3; a++) { let a = 'inner' + b; texts.push(a); }
+                for (let a of [a => a]) texts.push(typeof a);
+                texts.join();""");
+    }
+
+    @Test
     public void testALineBreakAfterLetDoesNotEndADeclaration() {
         assertStringWithJavet("""
                 let

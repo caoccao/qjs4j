@@ -525,7 +525,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 if (parserContext.isAwaitIdentifierAllowed()) {
                     return parsePostfixExpression();
                 }
-                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             SourceLocation location = tokens.consumeLocation();
             Expression argument = parseUnaryExpression();

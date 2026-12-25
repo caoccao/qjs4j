@@ -132,8 +132,7 @@ final class TokenCursor {
     }
 
     boolean isAwaitUsingDeclarationStart() {
-        boolean awaitToken = match(TokenType.AWAIT) || (identifier(JSKeyword.AWAIT));
-        if (!awaitToken || !isUsingIdentifierToken(next())) {
+        if (!match(TokenType.AWAIT) || !isUsingIdentifierToken(next())) {
             return false;
         }
         // [no LineTerminator here] between 'await' and 'using'
@@ -178,8 +177,8 @@ final class TokenCursor {
         return isUsingIdentifierToken(currentToken) && isBindingIdentifierStartToken(next()) && nextOnSameLine();
     }
 
-    boolean isUsingIdentifierToken(Token token) {
-        return token.type() == TokenType.IDENTIFIER && JSKeyword.USING.equals(token.value());
+    private boolean isUsingIdentifierToken(Token token) {
+        return token.type() == TokenType.IDENTIFIER && JSKeyword.USING.equals(token.value()) && !token.escaped();
     }
 
     Token lookAheadAfterNext() {
