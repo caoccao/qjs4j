@@ -28,7 +28,10 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
     private final JSContext context;
     private final JSGenerator driver;
     private final JSAsyncGenerator generator;
-    /** The await reactions, by resume kind and request kind; immutable, so every await of a kind shares one. */
+    /**
+     * The await reactions, by resume kind and request kind; immutable, so every await of a kind shares one while the
+     * generator runs for the same evaluation.
+     */
     private final JSPromise.ReactionRecord[] reactions;
     private final JSGeneratorState state;
 
@@ -49,7 +52,7 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
             AsyncGeneratorRequestKind requestKind) {
         int index = resumeKind.ordinal() * AsyncGeneratorRequestKind.values().length + requestKind.ordinal();
         JSPromise.ReactionRecord reaction = reactions[index];
-        if (reaction == null) {
+        if (reaction == null || reaction.evaluation() != context.getRuntime().getPendingEvaluation()) {
             JSNativeFunction callback = new JSNativeFunction(context, "onAwait", 1, (childContext, thisArg, args) -> {
                 state.setPendingResumeRecord(resumeKind, JSValue.argumentOrUndefined(args, 0));
                 JSPromise resumed = executeNext(JSUndefined.INSTANCE, requestKind);

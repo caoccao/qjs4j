@@ -8,6 +8,7 @@
 - A loop that keeps running gets JVM bytecode of its own, which HotSpot compiles to machine code. `JSRuntimeOptions.setLoopCompilationThreshold(long)` sets how much work a loop does before that. Pass a negative number if the host cannot define classes at run time, for example in a GraalVM native image.
 - Most types of the `com.caoccao.qjs4j.vm` package are now in child packages, for example `vm.bytecode.Bytecode` and `vm.opcode.Opcode`. They are engine internals. If an application imports them, update its imports.
 - `JSContext.eval()` runs a module again if its name is the same but its source has changed. Before, it did nothing. A module that fails can be evaluated again.
+- If the host interrupts code that runs for a module with a top-level `await`, such as a function that the module has called or a callback that it has passed to a timer, the next import evaluates that module again, and the modules that wait for it. Before, every later import waited forever unless the host called `clearModuleCache()`. Modules that wait for something else keep waiting for it.
 - `JSContext` no longer has `moduleLinker()`, `importBindingInstaller()` and the other internals of the former module loading. To import a module from Java, use `loadDynamicImportModule(specifier, referrerFilename)`.
 
 ### JavaScript behavior
@@ -56,6 +57,7 @@
 - Modules load about ten times faster, and reading an import takes as long as reading any other variable.
 - Exported functions can have destructured parameters. Before, modules with code such as `export function f({ a }) { return a; }` were rejected with a syntax error. `String()` of an anonymous `export default function () {}` returns its source text. Before, it showed an internal name.
 - A comma without an argument, as in `f(,)`, is a syntax error. The `in` operator is allowed inside brackets in the head of a `for` loop, as in `for (let x = f('a' in object); ;)`. Before, this was a syntax error.
+- Declarations need all their names and initializers: `var , b;`, `var a, , b;`, `let {};` and `for (let [a]; ;)` are syntax errors. A line break can follow `let`, so `let` and `x = 5` on two lines declare `x`. Before, this threw a `ReferenceError` in non-strict code.
 - `super()` in an arrow function, in direct `eval` or in a default parameter value now adds the fields and private methods of the class to the instance.
 - Field initializers no longer see the parameters and variables of the constructor. In `const a = 1; class C { x = a; constructor(a) {} }`, `x` is always `1`.
 - `yield` can be followed directly by a template literal.

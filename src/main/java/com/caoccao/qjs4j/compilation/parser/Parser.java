@@ -113,7 +113,7 @@ public final class Parser {
         // there are none.
         int[] statementVarEnds = null;
         while (!tokens.match(TokenType.EOF)) {
-            Statement stmt = parserContext.statements.parseStatement();
+            Statement stmt = parserContext.statements.parseStatementListItem();
             if (stmt != null) {
                 int varCount = hoisting.varCount();
                 if (varCount > 0) {

@@ -143,19 +143,25 @@ public final class JSMicrotaskQueue {
         JSRuntime runtime = context.getRuntime();
         JSContext previousExecutingContext = runtime.getCurrentExecutingContext();
         runtime.setCurrentExecutingContext(context);
+        // Each job has the evaluation that it belongs to, whatever the code that runs the jobs belongs to.
+        PendingEvaluation previousEvaluation = runtime.getPendingEvaluation();
+        runtime.setPendingEvaluation(null);
         try {
             Microtask microtask;
             int processedCount = 0;
             while (true) {
+                if (processedCount == INTERRUPT_CHECK_INTERVAL && hasPendingMicrotasks()) {
+                    // The jobs in the queue stay there for the next drain.
+                    processedCount = 0;
+                    context.getVirtualMachine().checkExecutionInterrupt();
+                }
                 synchronized (queueLock) {
                     microtask = queue.poll();
                     if (microtask == null) {
                         break;
                     }
                 }
-                if (++processedCount % INTERRUPT_CHECK_INTERVAL == 0) {
-                    context.getVirtualMachine().checkExecutionInterrupt();
-                }
+                processedCount++;
                 try {
                     microtask.execute();
                 } catch (RuntimeException | StackOverflowError e) {
@@ -164,6 +170,7 @@ public final class JSMicrotaskQueue {
             }
         } finally {
             runtime.setCurrentExecutingContext(previousExecutingContext);
+            runtime.setPendingEvaluation(previousEvaluation);
             synchronized (queueLock) {
                 executing = false;
             }

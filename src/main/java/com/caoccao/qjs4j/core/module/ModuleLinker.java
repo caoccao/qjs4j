@@ -99,7 +99,7 @@ final class ModuleLinker {
             linked = true;
         } finally {
             if (!linked) {
-                loader.forget(modules);
+                loader.addInterrupted(modules);
             }
         }
     }

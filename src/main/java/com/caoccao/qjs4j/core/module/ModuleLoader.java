@@ -28,6 +28,7 @@ import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.PendingEvaluation;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
@@ -52,9 +53,13 @@ public final class ModuleLoader {
     private final JSContext context;
     private final ModuleEvaluator evaluator;
     private final Map<String, JSObject> importMetaObjects = new HashMap<>();
+    /** Modules whose code the host has ended. The jobs that are left can still complete one with a top-level await. */
+    private final Set<SourceTextModule> interrupted = new HashSet<>();
     private final ModuleLinker linker;
     /** The modules by key, with that of the kind of payload for those that are not JavaScript. */
     private final Map<String, ModuleRecord> modules = new HashMap<>();
+    /** The modules that cannot complete, as {@link #findUnfinished} has found when the last import began. */
+    private Set<SourceTextModule> unfinished = Set.of();
 
     public ModuleLoader(JSContext context) {
         this.context = context;
@@ -62,9 +67,18 @@ public final class ModuleLoader {
         linker = new ModuleLinker(context, this);
     }
 
+    /** Record modules that may never complete, as the host has ended code of theirs. */
+    void addInterrupted(Collection<SourceTextModule> ended) {
+        interrupted.addAll(ended);
+    }
+
     /** Forget the modules, so that the next import of each loads and evaluates it anew. */
     public void clearModuleCache() {
+        modules.values().forEach(ModuleLoader::detachEvaluation);
+        interrupted.forEach(ModuleLoader::detachEvaluation);
         modules.clear();
+        interrupted.clear();
+        unfinished = Set.of();
         importMetaObjects.clear();
     }
 
@@ -117,9 +131,13 @@ public final class ModuleLoader {
      *             when the module, or one that it names, cannot be loaded or linked, or has thrown
      */
     public JSValue evaluate(String source, String filename, Runnable runJobs) {
+        if (!interrupted.isEmpty()) {
+            runJobs.run();
+        }
+        findUnfinished();
         boolean named = filename != null && !filename.isEmpty() && !filename.startsWith("<");
         String key = named ? resolveHostName(filename) : filename;
-        ModuleRecord previous = modules.get(key);
+        ModuleRecord previous = find(key);
         SourceTextModule module = previous instanceof SourceTextModule known && known.source.equals(source)
                 && known.entries.hasExportDeclaration() && known.getRoot().getError() == null
                         ? known
@@ -154,9 +172,50 @@ public final class ModuleLoader {
         evaluator.evaluateNow(module);
     }
 
-    /** Have the next import of some modules load them anew, as their code cannot run again. */
-    void forget(Collection<SourceTextModule> unfinished) {
-        modules.values().removeAll(unfinished);
+    /**
+     * The module of a key that an import can be of, or null. One that cannot complete is not: the import loads it anew.
+     */
+    private ModuleRecord find(String cacheKey) {
+        ModuleRecord module = modules.get(cacheKey);
+        return module instanceof SourceTextModule sourceModule
+                && (unfinished.contains(sourceModule) || unfinished.contains(sourceModule.getRoot())) ? null : module;
+    }
+
+    /**
+     * Find the modules that cannot complete, as the host has ended code of theirs or of modules that they wait for, or
+     * would if they were evaluated.
+     */
+    private void findUnfinished() {
+        if (interrupted.isEmpty()) {
+            unfinished = Set.of();
+            return;
+        }
+        Map<SourceTextModule, List<SourceTextModule>> dependents = new HashMap<>();
+        for (ModuleRecord module : modules.values()) {
+            if (module instanceof SourceTextModule dependent && !dependent.hasBegun()
+                    && dependent.dependencies != null) {
+                for (ModuleRecord dependency : dependent.dependencies.values()) {
+                    if (dependency instanceof SourceTextModule sourceModule) {
+                        dependents.computeIfAbsent(sourceModule.getRoot(), key -> new ArrayList<>()).add(dependent);
+                    }
+                }
+            }
+        }
+        unfinished = new HashSet<>();
+        Deque<SourceTextModule> remaining = new ArrayDeque<>(interrupted);
+        while (!remaining.isEmpty()) {
+            SourceTextModule module = remaining.pop();
+            if (!module.isEvaluated() && unfinished.add(module)) {
+                remaining.addAll(module.getWaitingModules());
+                remaining.addAll(dependents.getOrDefault(module, List.of()));
+            }
+        }
+        if (modules.keySet().stream().allMatch(key -> modules.get(key) == find(key))) {
+            // The modules have completed, or imports have replaced them.
+            unfinished.forEach(ModuleLoader::detachEvaluation);
+            interrupted.clear();
+            unfinished = Set.of();
+        }
     }
 
     /**
@@ -207,6 +266,12 @@ public final class ModuleLoader {
         if (key == null) {
             throw createException(context.throwTypeError("Cannot find module '" + specifier + "'"));
         }
+        if (promise == null && !interrupted.isEmpty()
+                && (context.getVirtualMachine().getCurrentFrame() == null || isWaiting(modules.get(key)))) {
+            // The jobs that are left can complete a module that the host has interrupted.
+            context.processMicrotasks();
+        }
+        findUnfinished();
         ModuleRecord module = load(key, knownAttributes);
         List<JSPromise> pending = List.of();
         if (module instanceof SourceTextModule sourceModule) {
@@ -230,6 +295,10 @@ public final class ModuleLoader {
                 context.processMicrotasks();
             }
             pending = getPendingCompletions(evaluated);
+            PendingEvaluation importer = context.getRuntime().getPendingEvaluation();
+            if (promise != null && importer != null) {
+                evaluated.forEach(waiting -> waiting.getRoot().addDynamicImport(importer, promise));
+            }
         }
         JSObject namespace = deferred ? module.getDeferredNamespace() : module.getNamespace();
         if (promise == null || pending.isEmpty()) {
@@ -324,7 +393,7 @@ public final class ModuleLoader {
             throw new UnreadableModuleException("Import attribute type must be 'json'");
         }
         String cacheKey = getCacheKey(key, json || "text".equals(type) || "bytes".equals(type) ? type : null);
-        ModuleRecord module = modules.get(cacheKey);
+        ModuleRecord module = find(cacheKey);
         if (module == null) {
             if ("bytes".equals(type)) {
                 byte[] bytes = readBytes(key);
@@ -423,9 +492,20 @@ public final class ModuleLoader {
         pending.forEach(completion -> completion.observe(context, onFulfilled, onRejected));
     }
 
+    private static void detachEvaluation(ModuleRecord module) {
+        if (module instanceof SourceTextModule sourceModule) {
+            sourceModule.detachEvaluation();
+        }
+    }
+
     /** The key of the payload that a module is made of: the same file can be imported as several kinds. */
     private static String getCacheKey(String key, String type) {
         return type == null ? key : key + "\u0000type=" + type;
+    }
+
+    private static boolean isWaiting(ModuleRecord module) {
+        return module instanceof SourceTextModule sourceModule && sourceModule.hasBegun()
+                && !sourceModule.getRoot().isEvaluated();
     }
 
     /** A module cannot be read, for a reason that the message tells. */

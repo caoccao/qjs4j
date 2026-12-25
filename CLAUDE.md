@@ -198,6 +198,8 @@ import and export declarations (`ModuleEntries`). A graph goes through loading, 
   functions, evaluate the statements. The first two belong to linking, so in a cycle a module can call functions of one
   that has not been evaluated yet
 - **ModuleEvaluator**: Evaluation order, cycles and top-level await, with the names of the specification's operations
+- **PendingEvaluation** (core/): What the code of a module with a top-level await belongs to, with the jobs and functions
+  that it leaves. When the host ends one of them, the next import loads the module anew, or one that waits for it
 - **JSImportNamespaceObject**, **JSDeferredModuleNamespace**: Namespaces, whose properties read the variables
 
 #### Virtual Machine (vm/)

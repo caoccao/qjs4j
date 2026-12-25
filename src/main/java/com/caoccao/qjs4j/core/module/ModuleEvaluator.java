@@ -17,14 +17,10 @@ package com.caoccao.qjs4j.core.module;
 
 import com.caoccao.qjs4j.compilation.ast.ModuleEntries;
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSNativeFunction;
-import com.caoccao.qjs4j.core.JSPromise;
-import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.util.*;
-import java.util.function.Consumer;
 
 /**
  * Evaluates linked modules, each once and after those it names (ES2024 16.2.1.6.1.3). A module that has a top-level
@@ -47,15 +43,6 @@ final class ModuleEvaluator {
             module.succeed();
             evaluateReady(releaseParents(module));
         }
-    }
-
-    private JSNativeFunction createReaction(Consumer<JSValue> reaction) {
-        JSNativeFunction function = new JSNativeFunction(context, "", 1, (childContext, thisArg, args) -> {
-            reaction.accept(JSValue.argumentOrUndefined(args, 0));
-            return JSUndefined.INSTANCE;
-        });
-        function.initializePrototypeChain(context);
-        return function;
     }
 
     /**
@@ -85,8 +72,11 @@ final class ModuleEvaluator {
             finished = true;
         } finally {
             if (!finished) {
-                // The host has ended the evaluation. The next import of a module loads it anew.
-                loader.forget(pass.stack);
+                // The host has ended the evaluation. A job can still complete a module of a cycle, but not the cycle,
+                // so
+                // these all depend on the module that never completes.
+                pass.stack.forEach(ended -> ended.cycleRoot = module);
+                loader.addInterrupted(pass.stack);
             }
         }
     }
@@ -182,18 +172,26 @@ final class ModuleEvaluator {
     private void evaluateReady(List<SourceTextModule> modules) {
         Queue<SourceTextModule> ready = new PriorityQueue<>(Comparator.comparingLong(module -> module.waitingOrder));
         ready.addAll(modules);
-        while (!ready.isEmpty()) {
-            SourceTextModule module = ready.remove();
-            if (module.hasTopLevelAwait) {
-                executeAsync(module);
-                continue;
+        SourceTextModule module = null;
+        try {
+            while ((module = ready.poll()) != null) {
+                if (module.hasTopLevelAwait) {
+                    executeAsync(module);
+                    continue;
+                }
+                JSValue error = execute(module);
+                if (error != null) {
+                    failAsync(module, error);
+                } else {
+                    module.succeed();
+                    ready.addAll(releaseParents(module));
+                }
             }
-            JSValue error = execute(module);
-            if (error != null) {
-                failAsync(module, error);
-            } else {
-                module.succeed();
-                ready.addAll(releaseParents(module));
+        } finally {
+            if (module != null) {
+                // The host has ended the code of this module, and no other job evaluates the rest.
+                ready.add(module);
+                loader.addInterrupted(ready);
             }
         }
     }
@@ -217,11 +215,14 @@ final class ModuleEvaluator {
     /** ExecuteAsyncModule. */
     private void executeAsync(SourceTextModule module) {
         context.recordModuleBodyEvaluation(!module.requestedByHost);
-        JSPromise promise = module.evaluateBodyAsync();
-        promise.observe(context, createReaction(value -> completeAsync(module)), createReaction(error -> {
-            context.recordFailedModuleBodyEvaluation();
-            failAsync(module, error);
-        }));
+        // The last jobs call no function, so an interrupt that comes too late for the statements does not end them.
+        module.evaluation.run(context.getRuntime(),
+                () -> module.evaluateBodyAsync(
+                        () -> context.enqueueMicrotask(module.evaluation, () -> completeAsync(module)),
+                        error -> context.enqueueMicrotask(module.evaluation, () -> {
+                            context.recordFailedModuleBodyEvaluation();
+                            failAsync(module, error);
+                        })));
     }
 
     /** AsyncModuleExecutionRejected: a module that others wait for has thrown, and so do they. */

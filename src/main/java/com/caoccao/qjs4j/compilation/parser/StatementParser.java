@@ -48,6 +48,22 @@ final class StatementParser extends GrammarProduction {
         return tokens.current().type().isIdentifierCandidate() && tokens.nextIs(TokenType.COLON);
     }
 
+    /**
+     * Whether {@code let} begins a declaration. Otherwise it is a variable, which strict mode does not allow. The body
+     * of another statement cannot be a declaration, so an identifier or a brace on the next line begins the next
+     * statement there.
+     */
+    private boolean isLetDeclarationStart(boolean listItem) {
+        if (tokens.nextIs(TokenType.LBRACKET)) {
+            return true;
+        }
+        Token next = tokens.next();
+        // The lexer has no types of their own for some reserved words.
+        boolean binding = next.type() == TokenType.LBRACE
+                || next.type().isIdentifierCandidate() && !ParserContext.isAlwaysReservedIdentifierName(next.value());
+        return binding && (listItem || tokens.nextOnSameLine());
+    }
+
     private boolean isUsingDeclarationStartInForHead() {
         if (!tokens.isUsingDeclarationStart()) {
             return false;
@@ -142,7 +158,7 @@ final class StatementParser extends GrammarProduction {
 
     private void parseBlockStatements(List<Statement> body) {
         while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
-            Statement stmt = parseStatement();
+            Statement stmt = parseStatementListItem();
             if (stmt != null) {
                 body.add(stmt);
                 parserContext.hoisting.declareListItem(stmt);
@@ -205,7 +221,7 @@ final class StatementParser extends GrammarProduction {
         boolean savedIn = parserContext.inOperatorAllowed;
         parserContext.inOperatorAllowed = false;
         try {
-            return parseVariableDeclarationBody(kind, location, false);
+            return parseVariableDeclarationBody(kind, location, true);
         } finally {
             parserContext.inOperatorAllowed = savedIn;
         }
@@ -285,10 +301,6 @@ final class StatementParser extends GrammarProduction {
                 return parseForEach(declaration, isAwait, location);
             }
             requireSynchronousFor(isAwait);
-            if (declaration.getKind() == VariableKind.CONST
-                    && declaration.getDeclarations().stream().anyMatch(declarator -> declarator.getInit() == null)) {
-                throw new JSSyntaxErrorException("Missing initializer in const declaration");
-            }
             init = declaration;
             tokens.expect(TokenType.SEMICOLON);
         } else if (tokens.match(TokenType.SEMICOLON)) {
@@ -452,7 +464,12 @@ final class StatementParser extends GrammarProduction {
         return new ReturnStatement(argument, location);
     }
 
-    Statement parseStatement() {
+    /** Parse the only statement that another has as its body, where a declaration is not allowed. */
+    private Statement parseStatement() {
+        return parseStatement(false);
+    }
+
+    private Statement parseStatement(boolean listItem) {
         parserContext.statementNesting++;
         try {
             if (tokens.isAwaitUsingDeclarationStart()) {
@@ -486,17 +503,12 @@ final class StatementParser extends GrammarProduction {
                 case SWITCH -> parseSwitchStatement();
                 case LBRACE -> parseBlockStatement();
                 case LET -> {
-                    // In sloppy mode, 'let' can be an identifier (not a declaration keyword)
-                    // when NOT followed by an identifier, '[', or '{'
-                    if (!parserContext.strictMode) {
-                        Token nextTok = tokens.next();
-                        boolean hasLineTerminatorAfterLet = nextTok != null && nextTok.line() > tokens.current().line();
-                        boolean treatLetAsExpressionByAsi = hasLineTerminatorAfterLet
-                                && (nextTok.type() == TokenType.IDENTIFIER || nextTok.type() == TokenType.LBRACE);
-                        if (nextTok == null || treatLetAsExpressionByAsi || !nextTok.type().isIdentifierCandidate()
-                                && nextTok.type() != TokenType.LBRACKET && nextTok.type() != TokenType.LBRACE) {
-                            yield parseExpressionStatement();
-                        }
+                    if (!isLetDeclarationStart(listItem)) {
+                        yield parseExpressionStatement();
+                    }
+                    if (!listItem) {
+                        throw new JSSyntaxErrorException(
+                                "Lexical declaration cannot appear in a single-statement context");
                     }
                     yield parseVariableDeclaration();
                 }
@@ -537,6 +549,11 @@ final class StatementParser extends GrammarProduction {
         }
     }
 
+    /** Parse a statement or a declaration. */
+    Statement parseStatementListItem() {
+        return parseStatement(true);
+    }
+
     Statement parseSwitchStatement() {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.SWITCH);
@@ -565,7 +582,7 @@ final class StatementParser extends GrammarProduction {
             List<Statement> consequent = new ArrayList<>();
             while (!tokens.match(TokenType.CASE) && !tokens.match(TokenType.DEFAULT) && !tokens.match(TokenType.RBRACE)
                     && !tokens.match(TokenType.EOF)) {
-                Statement stmt = parseStatement();
+                Statement stmt = parseStatementListItem();
                 if (stmt != null) {
                     consequent.add(stmt);
                     hoisting.declareListItem(stmt);
@@ -663,18 +680,17 @@ final class StatementParser extends GrammarProduction {
         return parseVariableDeclarationBody(kind, location);
     }
 
-    Statement parseVariableDeclarationBody(VariableKind kind, SourceLocation location) {
-        return parseVariableDeclarationBody(kind, location, true);
+    private Statement parseVariableDeclarationBody(VariableKind kind, SourceLocation location) {
+        VariableDeclaration declaration = parseVariableDeclarationBody(kind, location, false);
+        parserContext.consumeSemicolon();
+        return declaration;
     }
 
-    VariableDeclaration parseVariableDeclarationBody(VariableKind kind, SourceLocation location, boolean consumeSemi) {
-        boolean isUsingKind = kind == VariableKind.USING || kind == VariableKind.AWAIT_USING;
+    private VariableDeclaration parseVariableDeclarationBody(VariableKind kind, SourceLocation location,
+            boolean inForHead) {
         List<VariableDeclarator> declarations = new ArrayList<>();
 
         do {
-            if (tokens.consumeIf(TokenType.COMMA)) {
-            }
-
             Pattern id = parserContext.objectAndArray.parsePattern();
             Set<String> declaredNames = new HashSet<>();
             if (kind != VariableKind.VAR) {
@@ -692,25 +708,22 @@ final class StatementParser extends GrammarProduction {
                     }
                 }
             }
-            if (isUsingKind && !(id instanceof Identifier)) {
+            if (kind.isUsing() && !(id instanceof Identifier)) {
                 throw new JSSyntaxErrorException("Invalid using declaration");
             }
             Expression init = null;
 
             if (tokens.consumeIf(TokenType.ASSIGN)) {
                 init = parserContext.expressions.parseAssignmentExpression();
-            } else if (kind == VariableKind.CONST && consumeSemi) {
-                throw new JSSyntaxErrorException("Missing initializer in const declaration");
-            } else if (isUsingKind && consumeSemi) {
-                throw new JSSyntaxErrorException("Missing initializer in using declaration");
+            } else if ((kind.isImmutable() || !(id instanceof Identifier))
+                    && !(inForHead && (tokens.match(TokenType.IN) || tokens.match(TokenType.OF)))) {
+                throw new JSSyntaxErrorException("Missing initializer in "
+                        + (id instanceof Identifier ? kind : "destructuring") + " declaration");
             }
 
             declarations.add(new VariableDeclarator(id, init));
-        } while (tokens.match(TokenType.COMMA));
+        } while (tokens.consumeIf(TokenType.COMMA));
 
-        if (consumeSemi) {
-            parserContext.consumeSemicolon();
-        }
         VariableDeclaration declaration = new VariableDeclaration(declarations, kind, location);
         parserContext.hoisting.declareVariables(declaration);
         return declaration;

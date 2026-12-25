@@ -46,6 +46,14 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
         this.homeContext = homeContext;
     }
 
+    /** Take the evaluation that the running code belongs to, if any, for one that waits for calls of this function. */
+    final void belongToRunningEvaluation() {
+        PendingEvaluation evaluation = getRealmContext().getRuntime().getPendingEvaluation();
+        if (evaluation != null && evaluation != origin.pendingEvaluation) {
+            setPendingEvaluation(evaluation);
+        }
+    }
+
     /**
      * Call this function with the given context, this value, and arguments.
      */
@@ -86,6 +94,12 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
      * Get the function name.
      */
     public abstract String getName();
+
+    /** The evaluation whose code has created this function, or null when there is none, or it is complete. */
+    public PendingEvaluation getPendingEvaluation() {
+        PendingEvaluation evaluation = origin.pendingEvaluation;
+        return evaluation != null && evaluation.isPending() ? evaluation : null;
+    }
 
     public JSContext getRealmContext() {
         return homeContext != null ? homeContext : getContext();
@@ -168,14 +182,15 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     /** Take the code of this function to come from where the code of another one does, which has created it. */
     final void setCreator(JSFunction creator) {
         origin = creator.origin;
+        belongToRunningEvaluation();
     }
 
     public void setEvalEnvironment(JSEvalEnvironment evalEnvironment) {
-        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename);
+        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.pendingEvaluation);
     }
 
     public void setEvalOrigin(String evalOrigin) {
-        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename);
+        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename, origin.pendingEvaluation);
     }
 
     public void setHomeObject(JSObject homeObject) {
@@ -183,7 +198,11 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     }
 
     public void setImportMetaFilename(String importMetaFilename) {
-        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename);
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename, origin.pendingEvaluation);
+    }
+
+    public void setPendingEvaluation(PendingEvaluation pendingEvaluation) {
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, pendingEvaluation);
     }
 
     @Override
@@ -195,7 +214,8 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
      * Where code comes from. Code that a function creates comes from the same place, so nearly all functions of a
      * script share one of these.
      */
-    private record Origin(JSEvalEnvironment evalEnvironment, String evalOrigin, String importMetaFilename) {
-        static final Origin UNKNOWN = new Origin(null, null, null);
+    private record Origin(JSEvalEnvironment evalEnvironment, String evalOrigin, String importMetaFilename,
+            PendingEvaluation pendingEvaluation) {
+        static final Origin UNKNOWN = new Origin(null, null, null, null);
     }
 }

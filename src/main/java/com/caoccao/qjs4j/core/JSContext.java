@@ -830,6 +830,20 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * Enqueue a microtask that belongs to an evaluation.
+     *
+     * @param evaluation
+     *            the evaluation, or null for none
+     * @param microtask
+     *            the microtask to enqueue
+     */
+    public void enqueueMicrotask(PendingEvaluation evaluation, JSMicrotaskQueue.Microtask microtask) {
+        microtaskQueue.enqueue(evaluation == null || !evaluation.isPending()
+                ? microtask
+                : () -> evaluation.run(runtime, microtask::execute));
+    }
+
+    /**
      * Enter strict mode.
      */
     public void enterStrictMode() {
@@ -1512,6 +1526,9 @@ public final class JSContext implements AutoCloseable {
     /**
      * Import a module as {@code import(specifier)} does, and run the jobs that it leaves. When this is called by code
      * that is running, only a module that waits for a top-level await has them run.
+     * <p>
+     * When the host has ended code that ran for a module with a top-level await, by an interrupt or an execution
+     * deadline, the next import of the module, or of one that waits for it, loads and evaluates it anew.
      *
      * @param specifier
      *            the specifier

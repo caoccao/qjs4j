@@ -672,10 +672,13 @@ public final class VirtualMachine {
      */
     public JSValue execute(JSBytecodeFunction function, JSValue thisArg, JSValue[] args, int argCount,
             JSValue newTarget) {
+        JSRuntime runtime = context.getRuntime();
+        if (currentFrame == null && function.getPendingEvaluation() != null && runtime.getPendingEvaluation() == null) {
+            return executeCallback(function, thisArg, args, argCount, newTarget);
+        }
         // The runtime records the realm whose code is running, for the proxy traps and getters that run without being
         // told who called them. Entering code of another realm, even this VM's again under one of another realm's
         // activations, records this realm until the activation leaves.
-        JSRuntime runtime = context.getRuntime();
         JSContext previousExecutingContext = runtime.getCurrentExecutingContext();
         boolean entersRealm = previousExecutingContext != context;
         if (entersRealm) {
@@ -867,6 +870,18 @@ public final class VirtualMachine {
             activeGeneratorState = previousActiveGeneratorState;
             awaitSuspensionEnabled = previousAwaitSuspensionEnabled;
         }
+    }
+
+    /**
+     * Execute a function that the host calls, such as the callback of a timer, for the evaluation of its module, which
+     * can wait for the call.
+     */
+    private JSValue executeCallback(JSBytecodeFunction function, JSValue thisArg, JSValue[] args, int argCount,
+            JSValue newTarget) {
+        JSValue[] result = new JSValue[1];
+        function.getPendingEvaluation().run(context.getRuntime(),
+                () -> result[0] = execute(function, thisArg, args, argCount, newTarget));
+        return result[0];
     }
 
     /** Run each segment on its callee's VM. Even a chain that changes realms on every call has constant stack depth. */

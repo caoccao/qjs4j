@@ -150,19 +150,19 @@ public final class JSBytecodeFunction extends JSFunction {
 
     /**
      * Run the rest of this function's body the way an async function's runs, as the statements of a module with a
-     * top-level await do: each await suspends it until the awaited promise settles, in a later job.
+     * top-level await do: each await suspends it until the awaited promise settles, in a later job. No promise has the
+     * outcome.
      *
      * @param state
      *            where the function is suspended
-     * @param completion
+     * @param onCompleted
      *            takes the value the body completes with
-     * @return the promise of the completion, which is fulfilled without the value or rejected with the body's error
+     * @param onFailed
+     *            takes the body's error
      */
-    public JSPromise callAsyncBody(JSGeneratorState state, Consumer<JSValue> completion) {
-        JSPromise promise = getHomeContext().createJSPromise();
+    public void callAsyncBody(JSGeneratorState state, Consumer<JSValue> onCompleted, Consumer<JSValue> onFailed) {
         state.setPendingResumeRecord(JSGeneratorState.ResumeKind.NEXT, JSUndefined.INSTANCE);
-        new AsyncFunctionActivation(getHomeContext(), state, promise, completion).resume();
-        return promise;
+        new AsyncFunctionActivation(getHomeContext(), state, onCompleted, onFailed).resume();
     }
 
     /** What script calls while a native constructor calls it is not being constructed. */
@@ -212,8 +212,7 @@ public final class JSBytecodeFunction extends JSFunction {
         // An async function's promise and body belong to its own realm, as a generator's do.
         if (template.async) {
             JSPromise promise = functionRealm.createJSPromise();
-            new AsyncFunctionActivation(functionRealm, new JSGeneratorState(this, thisArg, args), promise, null)
-                    .resume();
+            new AsyncFunctionActivation(functionRealm, new JSGeneratorState(this, thisArg, args), promise).resume();
             return promise;
         }
 
@@ -1058,22 +1057,35 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     /**
-     * One call of an async function: its suspended state, its promise, and the reactions that resume it after an await.
-     * The reactions capture only the call, so every await of the call shares the same two.
+     * One call of an async function, or the body of a module: its suspended state, the promise or the callbacks that
+     * take its outcome, and the reactions that resume it after an await. The reactions capture only the call, so every
+     * await of the call shares the same two.
      */
     private static final class AsyncFunctionActivation {
-        /** Takes the value of the body, which does not settle the promise then; null for a function. */
-        private final Consumer<JSValue> completion;
         private final JSContext context;
         private JSPromise.ReactionRecord onAwaitFulfilled;
         private JSPromise.ReactionRecord onAwaitRejected;
+        /** Take the outcome of a module's body; null for a function. */
+        private final Consumer<JSValue> onCompleted;
+        private final Consumer<JSValue> onFailed;
+        /** The promise of a function; null for a module's body. */
         private final JSPromise outerPromise;
         private final JSGeneratorState state;
 
+        private AsyncFunctionActivation(JSContext context, JSGeneratorState state, Consumer<JSValue> onCompleted,
+                Consumer<JSValue> onFailed) {
+            this(context, state, null, onCompleted, onFailed);
+        }
+
+        private AsyncFunctionActivation(JSContext context, JSGeneratorState state, JSPromise outerPromise) {
+            this(context, state, outerPromise, null, null);
+        }
+
         private AsyncFunctionActivation(JSContext context, JSGeneratorState state, JSPromise outerPromise,
-                Consumer<JSValue> completion) {
-            this.completion = completion;
+                Consumer<JSValue> onCompleted, Consumer<JSValue> onFailed) {
             this.context = context;
+            this.onCompleted = onCompleted;
+            this.onFailed = onFailed;
             this.state = state;
             this.outerPromise = outerPromise;
         }
@@ -1085,7 +1097,20 @@ public final class JSBytecodeFunction extends JSFunction {
                 resume();
                 return JSUndefined.INSTANCE;
             });
-            return new JSPromise.ReactionRecord(callback, null, context);
+            PendingEvaluation evaluation = context.getRuntime().getPendingEvaluation();
+            if (evaluation == null) {
+                // The host, or a script, has called the function.
+                evaluation = state.getFunction().getPendingEvaluation();
+            }
+            return new JSPromise.ReactionRecord(callback, null, context, null, null, evaluation);
+        }
+
+        private void fail(JSValue error) {
+            if (outerPromise != null) {
+                outerPromise.reject(error);
+            } else {
+                onFailed.accept(error);
+            }
         }
 
         private void resume() {
@@ -1101,18 +1126,17 @@ public final class JSBytecodeFunction extends JSFunction {
                     return;
                 }
                 state.clearSuspendedExecutionState();
-                if (outerPromise.rejectPendingException(context)) {
-                    return;
+                if (context.hasPendingException()) {
+                    fail(context.takeExecutionException());
+                } else if (outerPromise != null) {
+                    outerPromise.resolve(context, result);
+                } else {
+                    onCompleted.accept(result);
                 }
-                if (completion != null) {
-                    completion.accept(result);
-                    result = JSUndefined.INSTANCE;
-                }
-                outerPromise.resolve(context, result);
             } catch (RuntimeException e) {
                 // Resolving the outer promise can run a native `then` getter after the body has returned. Only a
                 // JavaScript completion rejects it; an engine invariant failure or a host termination propagates.
-                outerPromise.reject(context.takeRejectionReason(e));
+                fail(context.takeRejectionReason(e));
             }
         }
     }

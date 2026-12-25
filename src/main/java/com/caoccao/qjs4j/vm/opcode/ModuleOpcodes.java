@@ -117,7 +117,7 @@ final class ModuleOpcodes {
             frame.advance(op);
             return;
         }
-        context.enqueueMicrotask(
+        context.enqueueMicrotask(context.getRuntime().getPendingEvaluation(),
                 () -> load(context, deferPhase, specifierString, referrerFilename, importAttributes, promise));
         frame.push(promise);
         frame.advance(op);

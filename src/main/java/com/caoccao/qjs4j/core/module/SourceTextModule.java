@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.JSPromise;
 import com.caoccao.qjs4j.core.JSStackFrame;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.PendingEvaluation;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.vm.StackFrame;
@@ -35,6 +36,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -61,9 +63,13 @@ final class SourceTextModule extends ModuleRecord {
     /** Where the module is in the depth-first evaluation, and the earliest module of its cycle; see ES2024 16.2.1.6. */
     int dfsAncestorIndex;
     int dfsIndex;
+    /** The dynamic imports of this module by code of modules that have a top-level await and so can wait for it. */
+    private final List<DynamicImport> dynamicImports = new ArrayList<>();
     final ModuleEntries entries;
     /** What the evaluation of the module or of one it names threw; null when it did not. */
     private JSValue error;
+    /** What the code of a module with a top-level await, and the jobs that it leaves, belong to; null for others. */
+    final Evaluation evaluation;
     /** The variables of the top level that other modules can have, by name. */
     private final Map<String, VarRef> exportedVariables = new HashMap<>();
     /** The exports with a name, by that. The others are of the form {@code export *}. */
@@ -104,6 +110,20 @@ final class SourceTextModule extends ModuleRecord {
         function = result.function().copyProgram(imports == null ? null : new VarRef[imports.length]);
         function.initializePrototypeChain(context);
         function.setImportMetaFilename(filename);
+        evaluation = hasTopLevelAwait ? new Evaluation(this) : null;
+        function.setPendingEvaluation(evaluation);
+    }
+
+    /**
+     * Record that code has imported this module, the root of its cycle, dynamically and gets a promise.
+     *
+     * @param importer
+     *            the evaluation that the code belongs to
+     */
+    void addDynamicImport(PendingEvaluation importer, JSPromise promise) {
+        if (!isEvaluated() && importer instanceof Evaluation importing) {
+            dynamicImports.add(new DynamicImport(importing, promise));
+        }
     }
 
     @Override
@@ -142,6 +162,20 @@ final class SourceTextModule extends ModuleRecord {
         }
     }
 
+    /** Have functions and jobs let go of the module, as nothing depends any more on whether it completes. */
+    void detachEvaluation() {
+        if (evaluation != null) {
+            evaluation.module = null;
+        }
+    }
+
+    /** End the evaluation, after which nothing waits for it. */
+    private void end() {
+        status = Status.EVALUATED;
+        dynamicImports.clear();
+        detachEvaluation();
+    }
+
     /** Evaluate the statements of a module without a top-level await. */
     void evaluateBody() {
         started = true;
@@ -151,17 +185,26 @@ final class SourceTextModule extends ModuleRecord {
     /**
      * Evaluate the statements of a module with a top-level await.
      *
-     * @return the promise of the completion
+     * @param onCompleted
+     *            runs when they have completed
+     * @param onFailed
+     *            takes what they have thrown
      */
-    JSPromise evaluateBodyAsync() {
+    void evaluateBodyAsync(Runnable onCompleted, Consumer<JSValue> onFailed) {
         started = true;
-        return run(() -> function.callAsyncBody(state, this::complete));
+        run(() -> {
+            function.callAsyncBody(state, value -> {
+                complete(value);
+                onCompleted.run();
+            }, onFailed);
+            return null;
+        });
     }
 
     /** End the evaluation of the module with what it, or a module it names, has thrown. */
     void fail(JSValue error) {
         this.error = error;
-        status = Status.EVALUATED;
+        end();
         release();
         if (completion != null) {
             completion.reject(error);
@@ -193,6 +236,23 @@ final class SourceTextModule extends ModuleRecord {
     @Override
     VarRef getVariable(String name) {
         return exportedVariables.get(name);
+    }
+
+    /** The modules that cannot complete before this one does. */
+    List<SourceTextModule> getWaitingModules() {
+        List<SourceTextModule> waiting = new ArrayList<>(asyncParents);
+        for (DynamicImport dynamicImport : dynamicImports) {
+            // Nobody waits for a promise that has no reaction.
+            if (dynamicImport.promise.isHandled() && dynamicImport.importer.module != null) {
+                waiting.add(dynamicImport.importer.module);
+            }
+        }
+        return waiting;
+    }
+
+    /** Whether the evaluation of the module has begun. */
+    boolean hasBegun() {
+        return status != Status.UNLINKED && status != Status.LINKED;
     }
 
     /** Give the module's function the variables of other modules that it captures. */
@@ -297,9 +357,34 @@ final class SourceTextModule extends ModuleRecord {
 
     /** End the evaluation of the module, and of those it names. */
     void succeed() {
-        status = Status.EVALUATED;
+        end();
         if (completion != null) {
             completion.fulfill(completionValue);
+        }
+    }
+
+    private record DynamicImport(Evaluation importer, JSPromise promise) {
+    }
+
+    /**
+     * The evaluation of a module with a top-level await. Functions and jobs have it for as long as they exist, and it
+     * has the module only as long as {@link #detachEvaluation} permits.
+     */
+    static final class Evaluation extends PendingEvaluation {
+        private SourceTextModule module;
+
+        private Evaluation(SourceTextModule module) {
+            this.module = module;
+        }
+
+        @Override
+        public boolean isPending() {
+            return module != null;
+        }
+
+        @Override
+        protected void onInterrupted() {
+            module.context.moduleLoader().addInterrupted(List.of(module));
         }
     }
 
