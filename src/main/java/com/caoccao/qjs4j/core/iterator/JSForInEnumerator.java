@@ -54,10 +54,14 @@ public class JSForInEnumerator {
      * EnumerateObjectProperties uses [[OwnPropertyKeys]] and then [[GetOwnProperty]] of each object of the prototype
      * chain. A proxy is asked for its properties when the loop reaches them, as in V8: {@link #next} looks up every key
      * again.
+     * <p>
+     * As in V8, a loop over an object that is not a proxy itself leaves out the keys behind the first proxy of its
+     * prototype chain. The specification includes them.
      */
     private void collectKeys() {
         Set<String> seenPropertyNames = new HashSet<>();
         PrototypeWalk walk = new PrototypeWalk(context);
+        boolean endsAtProxy = !(rootObject instanceof JSProxy);
         for (JSObject object = rootObject; object != null; object = walk.next(object)) {
             // getOwnPropertyKeys() is the object-internal implementation point for exotics.
             for (JSPropertyKey key : object.getOwnPropertyKeys()) {
@@ -75,6 +79,11 @@ public class JSForInEnumerator {
                 }
             }
             if (context.hasPendingException()) {
+                return;
+            }
+            if (endsAtProxy && object instanceof JSProxy) {
+                // V8 has asked for the next prototype by the time it stops, which the proxy's trap can observe.
+                walk.next(object);
                 return;
             }
         }

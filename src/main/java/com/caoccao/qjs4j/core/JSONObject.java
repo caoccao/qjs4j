@@ -65,7 +65,8 @@ public final class JSONObject {
      * Check if an object was created by JSON.rawJSON
      */
     public boolean isRawJSONObject(JSObject obj) {
-        return rawJSONObjects.containsKey(obj);
+        // To ask a weak map for its size while it is empty is cheaper than a lookup.
+        return !rawJSONObjects.isEmpty() && rawJSONObjects.containsKey(obj);
     }
 
     /**
@@ -209,30 +210,11 @@ public final class JSONObject {
      * getOwnPropertyDescriptor trap. This follows ES2024 EnumerableOwnPropertyNames.
      */
     public static List<String> getEnumerableStringKeys(JSContext context, JSObject obj) {
-        List<String> keys = new ArrayList<>();
-        if (obj.getClass() == JSObject.class) {
-            // The shape of a plain object has the answer for all keys, and asking runs no script.
-            for (JSPropertyKey key : obj.enumerableKeys()) {
-                context.checkExecutionInterrupt();
-                if (!key.isSymbol()) {
-                    keys.add(key.toPropertyString());
-                }
-            }
-            return keys;
+        List<String> names = new ArrayList<>();
+        for (JSPropertyKey key : JSONStringifier.enumerableKeys(context, obj)) {
+            names.add(key.toPropertyString());
         }
-        List<JSPropertyKey> ownKeys = obj.getOwnPropertyKeys();
-        for (JSPropertyKey key : ownKeys) {
-            context.checkExecutionInterrupt();
-            if (key.isSymbol()) {
-                continue;
-            }
-            if (obj.isOwnPropertyEnumerable(key)) {
-                keys.add(key.toPropertyString());
-            } else if (context.hasPendingException()) {
-                break;
-            }
-        }
-        return keys;
+        return names;
     }
 
 }

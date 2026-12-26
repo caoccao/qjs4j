@@ -953,6 +953,31 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * The name of what has constructed this object, found without running script as V8 does (JSReceiver::
+     * GetConstructorName).
+     *
+     * @return the first {@code Symbol.toStringTag} or name of a {@code constructor} other than {@code Object} on the
+     *         prototype chain, or else the kind of the object; this object's own {@code constructor} does not count
+     */
+    public final String getConstructorNameForDiagnostics() {
+        JSObject current = this;
+        for (int depth = 0; current != null && depth < MAX_PROTOTYPE_DEPTH; depth++) {
+            if (current.getOwnDataPropertyForDiagnostics(JSPropertyKey.SYMBOL_TO_STRING_TAG) instanceof JSString tag) {
+                return tag.value();
+            }
+            if (current != this && current
+                    .getOwnDataPropertyForDiagnostics(JSPropertyKey.CONSTRUCTOR) instanceof JSFunction constructor) {
+                String name = constructor.getName();
+                if (name != null && !name.isEmpty() && !name.equals(JSObject.NAME)) {
+                    return name;
+                }
+            }
+            current = current.prototype;
+        }
+        return getBuiltinTagForDiagnostics();
+    }
+
+    /**
      * Get the constructor type internal slot.
      * <p>
      * For internal use only — not accessible from JavaScript.

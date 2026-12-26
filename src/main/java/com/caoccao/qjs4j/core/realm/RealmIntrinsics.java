@@ -313,32 +313,23 @@ public final class RealmIntrinsics {
         return cachedFunctionPrototype;
     }
 
+    /** GetFunctionRealm (ES2024 7.3.25). Proxies and bound functions have the realm of the function that they reach. */
     public JSContext getFunctionRealm(JSObject constructor) {
-        return getFunctionRealmInternal(constructor, 0);
-    }
-
-    JSContext getFunctionRealmInternal(JSValue value, int depth) {
-        if (depth > 1000) {
-            context.throwTypeError("too much recursion");
-            return context;
-        }
-        if (value instanceof JSBoundFunction boundFunction) {
-            return getFunctionRealmInternal(boundFunction.getTarget(), depth + 1);
-        }
-        if (value instanceof JSProxy proxy) {
-            if (proxy.isRevoked()) {
-                context.throwTypeError("Cannot perform 'get' on a proxy that has been revoked");
-                return context;
-            }
-            return getFunctionRealmInternal(proxy.getTarget(), depth + 1);
-        }
-        if (value instanceof JSFunction function) {
-            JSContext functionContext = function.getHomeContext();
-            if (functionContext != null) {
-                return functionContext;
+        JSValue target = constructor;
+        while (true) {
+            if (target instanceof JSBoundFunction boundFunction) {
+                target = boundFunction.getTarget();
+            } else if (target instanceof JSProxy proxy) {
+                if (proxy.isRevoked()) {
+                    context.throwTypeError("Cannot perform 'get' on a proxy that has been revoked");
+                    return context;
+                }
+                target = proxy.getTarget();
+            } else {
+                JSContext homeContext = target instanceof JSFunction function ? function.getHomeContext() : null;
+                return homeContext != null ? homeContext : context;
             }
         }
-        return context;
     }
 
     /**

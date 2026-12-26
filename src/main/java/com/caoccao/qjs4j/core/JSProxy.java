@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.core.proxy.ProxyDescriptorInvariants;
 import com.caoccao.qjs4j.core.proxy.ProxyOwnKeys;
 
@@ -29,6 +28,9 @@ import java.util.List;
  */
 public final class JSProxy extends JSObject {
     public static final String NAME = "Proxy";
+    /** Whether the proxy has [[Call]] and [[Construct]], which its target settles when the proxy is created. */
+    private final boolean callable;
+    private final boolean constructor;
     private final JSObject handler;
     private boolean revoked = false;
     private final JSValue target;
@@ -47,41 +49,33 @@ public final class JSProxy extends JSObject {
         super(context);
         this.target = target;
         this.handler = handler;
+        this.callable = JSTypeChecking.isCallable(target);
+        this.constructor = JSTypeChecking.isConstructor(target);
     }
 
     /**
      * Apply trap for function proxies. ES2020 9.5.13 [[Call]]
      */
     public JSValue apply(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSContext runningContext = resolveExecutionContext(context);
-        if (rejectRevoked(runningContext, "apply")) {
-            return null;
-        }
+        return JSCall.callThroughTargets(context, this, thisArg, args);
+    }
 
-        if (!JSTypeChecking.isFunction(target)) {
-            return runningContext.rejectTypeError("not a function");
-        }
+    /** Call the trap for [[Call]], which {@link #getOperationTrap} has read. */
+    JSValue callApplyTrap(JSContext runningContext, JSValue trap, JSValue thisArg, JSValue[] args) {
+        return callTrap(runningContext, runningContext, trap, target, thisArg, runningContext.createJSArray(args));
+    }
 
-        JSValue trapFunc = getTrap("apply", runningContext);
+    /** Call the trap for [[Construct]], which {@link #getOperationTrap} has read. */
+    JSValue callConstructTrap(JSContext runningContext, JSValue trap, JSValue[] args, JSValue newTarget) {
+        JSValue result = callTrap(runningContext, runningContext, trap, target, runningContext.createJSArray(args),
+                newTarget);
         if (runningContext.hasPendingException()) {
             return null;
         }
-        if (trapFunc == null) {
-            if (target instanceof JSProxy targetProxy) {
-                return targetProxy.apply(runningContext, thisArg, args);
-            }
-            if (target instanceof JSFunction targetFunc) {
-                return targetFunc.call(runningContext, thisArg, args);
-            }
-            return runningContext.rejectTypeError("target is not callable");
-        }
-
-        // Create arguments array
-        JSArray argArray = runningContext.createJSArray(args);
-
-        // Call trap: handler.apply(target, thisArg, argumentsList)
-        JSValue[] trapArgs = new JSValue[]{target, thisArg, argArray};
-        return callTrap(runningContext, runningContext, trapFunc, trapArgs);
+        return result instanceof JSObject
+                ? result
+                : runningContext.rejectTypeError(
+                        "'construct' on proxy: trap returned non-object ('" + JSCall.describeValue(result) + "')");
     }
 
     /** Call a trap. The result is undefined, or null, when the trap leaves an exception pending in the caller. */
@@ -131,43 +125,7 @@ public final class JSProxy extends JSObject {
      * Construct trap for constructor proxies. ES2020 9.5.14 [[Construct]]
      */
     public JSValue construct(JSContext context, JSValue[] args, JSValue newTarget) {
-        JSContext runningContext = resolveExecutionContext(context);
-        if (rejectRevoked(runningContext, "construct")) {
-            return null;
-        }
-
-        if (!JSTypeChecking.isConstructor(target)) {
-            return runningContext.rejectTypeError("target is not a constructor");
-        }
-
-        JSValue trapFunc = getTrap("construct", runningContext);
-        if (runningContext.hasPendingException()) {
-            return null;
-        }
-        if (trapFunc == null) {
-            // ES2024 10.5.13 [[Construct]] step 7:
-            // If trap is undefined, forward using full Construct(target, args, newTarget)
-            // semantics (including bound functions, proxies, and custom newTarget).
-            return JSReflectObject.constructWithNewTarget(runningContext, target, args, newTarget);
-        }
-
-        // Create arguments array
-        JSArray argArray = runningContext.createJSArray(args);
-
-        // Call trap: handler.construct(target, argumentsList, newTarget)
-        JSValue[] trapArgs = new JSValue[]{target, argArray, newTarget};
-        JSValue result = callTrap(runningContext, runningContext, trapFunc, trapArgs);
-        if (runningContext.hasPendingException()) {
-            return null;
-        }
-
-        // Result must be an object
-        if (!(result instanceof JSObject)) {
-            return runningContext.rejectTypeError(
-                    "'construct' on proxy: trap returned non-object ('" + JSCall.describeValue(result) + "')");
-        }
-
-        return result;
+        return JSCall.constructThroughTargets(resolveExecutionContext(context), this, args, newTarget);
     }
 
     /**
@@ -364,6 +322,16 @@ public final class JSProxy extends JSObject {
             }
         }
         return JSUndefined.INSTANCE;
+    }
+
+    /**
+     * Start an operation: check that the proxy still has its target, and read the trap.
+     *
+     * @return the trap; null for none, and with an exception pending when the proxy has been revoked or the trap cannot
+     *         be read
+     */
+    JSValue getOperationTrap(JSContext runningContext, String operation) {
+        return rejectRevoked(runningContext, operation) ? null : getTrap(operation, runningContext);
     }
 
     /**
@@ -587,6 +555,14 @@ public final class JSProxy extends JSObject {
         return true;
     }
 
+    boolean isCallable() {
+        return callable;
+    }
+
+    boolean isConstructor() {
+        return constructor;
+    }
+
     /**
      * Override isExtensible to intercept Object.isExtensible(). ES2020 9.5.3 [[IsExtensible]]
      */
@@ -723,7 +699,7 @@ public final class JSProxy extends JSObject {
                 + "' of object '#<Object>' is not a function");
     }
 
-    private JSContext resolveExecutionContext(JSContext explicitContext) {
+    JSContext resolveExecutionContext(JSContext explicitContext) {
         return explicitContext != null ? explicitContext : context.getRunningContext();
     }
 

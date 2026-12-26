@@ -411,7 +411,7 @@ public final class JSErrorReporter {
      * @param overflow
      *            what the caller has caught
      * @param required
-     *            whether the caller is where the script handles the error
+     *            whether this is the last chance for a handler of the script to catch the error
      * @return the error
      * @throws StackOverflowError
      *             the same one if a caller further out is to create the error, because there is no room for it yet

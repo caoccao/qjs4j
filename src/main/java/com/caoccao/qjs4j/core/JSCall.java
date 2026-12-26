@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.property.PrototypeWalk;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.vm.function.InstancePlan;
 
 /** The ECMAScript Call operation, including callable proxies. */
@@ -105,6 +106,47 @@ public final class JSCall {
     }
 
     /**
+     * [[Call]] of a proxy or a bound function. Both go on to their target, which can be one of them again, any number
+     * of times: this is a loop because a script can nest them deeper than the Java stack.
+     *
+     * @param context
+     *            the context of the running code; null to have a proxy find it
+     * @param callable
+     *            the proxy or the bound function
+     * @param thisArg
+     *            the {@code this} of the call
+     * @param args
+     *            the arguments
+     * @return the result; null, or any value, with an exception pending
+     */
+    static JSValue callThroughTargets(JSContext context, JSObject callable, JSValue thisArg, JSValue[] args) {
+        JSContext runningContext = context;
+        JSValue target = callable;
+        while (true) {
+            if (target instanceof JSBoundFunction boundFunction) {
+                args = boundFunction.prependBoundArgs(args);
+                thisArg = boundFunction.getBoundThis();
+                target = boundFunction.getTarget();
+            } else if (target instanceof JSProxy proxy) {
+                runningContext = proxy.resolveExecutionContext(runningContext);
+                if (!proxy.isCallable()) {
+                    return runningContext.rejectTypeError("not a function");
+                }
+                JSValue trap = proxy.getOperationTrap(runningContext, "apply");
+                if (runningContext.hasPendingException()) {
+                    return null;
+                }
+                if (trap != null) {
+                    return proxy.callApplyTrap(runningContext, trap, thisArg, args);
+                }
+                target = proxy.getTarget();
+            } else {
+                return ((JSFunction) target).call(runningContext, thisArg, args);
+            }
+        }
+    }
+
+    /**
      * What [[Construct]] of a derived constructor returns once its body has completed without an error.
      *
      * @param context
@@ -173,6 +215,51 @@ public final class JSCall {
             return context.getPendingException();
         }
         return result instanceof JSObject ? result : receiver;
+    }
+
+    /**
+     * [[Construct]] of a proxy or a bound function, which goes on to the target as
+     * {@link #callThroughTargets(JSContext, JSObject, JSValue, JSValue[])} does.
+     *
+     * @param context
+     *            the context of the running code
+     * @param constructor
+     *            the proxy or the bound function
+     * @param args
+     *            the arguments
+     * @param newTarget
+     *            the {@code new.target}
+     * @return the new object; null, or any value, with an exception pending
+     */
+    public static JSValue constructThroughTargets(JSContext context, JSObject constructor, JSValue[] args,
+            JSValue newTarget) {
+        JSValue target = constructor;
+        while (true) {
+            if (target instanceof JSBoundFunction boundFunction) {
+                if (!boundFunction.isConstructor()) {
+                    return context.throwTypeError(boundFunction.getName() + " is not a constructor");
+                }
+                args = boundFunction.prependBoundArgs(args);
+                if (newTarget == target) {
+                    newTarget = boundFunction.getTarget();
+                }
+                target = boundFunction.getTarget();
+            } else if (target instanceof JSProxy proxy) {
+                if (!proxy.isConstructor()) {
+                    return context.rejectTypeError("target is not a constructor");
+                }
+                JSValue trap = proxy.getOperationTrap(context, "construct");
+                if (context.hasPendingException()) {
+                    return null;
+                }
+                if (trap != null) {
+                    return proxy.callConstructTrap(context, trap, args, newTarget);
+                }
+                target = proxy.getTarget();
+            } else {
+                return JSReflectObject.constructWithNewTarget(context, target, args, newTarget);
+            }
+        }
     }
 
     /**

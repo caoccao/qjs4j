@@ -90,7 +90,7 @@ final class ArrayJoin {
             return context.getPendingException();
         }
         // A separator can call join on the same receiver. Only register it after coercion.
-        ArrayJoinStack stack = context.getArrayJoinStack();
+        ArrayJoinStack stack = ArrayJoinStack.of(context);
         ArrayJoinStack.Entry entry = stack.enter(elements.object);
         if (entry == null) {
             return JSString.EMPTY;

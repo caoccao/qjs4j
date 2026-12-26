@@ -80,13 +80,38 @@ public class ForInPrototypeChainTest extends BaseJavetTest {
     }
 
     @Test
-    public void testPrototypeOfAProxyBehindAnObject() {
-        // V8 leaves out what is behind the first proxy unless the loop is over a proxy.
-        assertThat(context.eval("""
+    public void testLoopOverAnObjectEndsAtTheFirstProxy() {
+        // As in V8. The specification has the keys behind the proxy as well.
+        assertStringWithJavet("""
                 const proxy = new Proxy({ a: 1 }, { getPrototypeOf() { return { b: 1 }; } });
-                let result = '';
-                for (const key in Object.create(proxy, { own: { value: 1, enumerable: true } })) { result += key; }
-                result""").toString()).isEqualTo("ownab");
+                const keys = [];
+                for (const key in Object.create(proxy, { own: { value: 1, enumerable: true } })) { keys.push(key); }
+                for (const key in Object.create(Object.create(proxy))) { keys.push(key); }
+                for (const key in proxy) { keys.push(key); }
+                keys.join()""",
+                """
+                        const log = [];
+                        const handler = { getPrototypeOf(target) { log.push('prototype'); return Reflect.getPrototypeOf(target); }, ownKeys(target) { log.push('keys'); return Reflect.ownKeys(target); } };
+                        const proxy = new Proxy(Object.create(new Proxy({ b: 1 }, handler), { a: { value: 1, enumerable: true } }), handler);
+                        for (const key in Object.create(proxy)) { log.push(key); }
+                        log.join()""",
+                """
+                        const proxy = new Proxy({ a: 1 }, {});
+                        const object = Object.create(proxy);
+                        Object.setPrototypeOf(proxy, object);
+                        const keys = [];
+                        for (const key in object) { keys.push(key); }
+                        keys.join()""",
+                """
+                        const object = Object.create(new Proxy({ a: 1 }, { getPrototypeOf() { throw new Error('prototype'); } }));
+                        let result = '';
+                        try { for (const key in object) { result += key; } } catch (e) { result += e.message; }
+                        result""",
+                """
+                        Object.setPrototypeOf(String.prototype, new Proxy({ a: 1 }, { getPrototypeOf() { return { b: 1 }; } }));
+                        const keys = [];
+                        for (const key in 'xy') { keys.push(key); }
+                        keys.join()""");
     }
 
     @Test

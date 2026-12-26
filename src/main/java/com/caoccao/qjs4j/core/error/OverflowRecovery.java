@@ -23,38 +23,52 @@ import com.caoccao.qjs4j.utils.JavaStack;
  * no room to create one, so the overflow leaves some of the calls first. Each caller that catches it asks here, and
  * throws it again if the answer is no.
  * <p>
- * To look for room costs a new {@link StackOverflowError} when there is none, so only every second caller looks after
- * the second failure, every fourth one after the third, and so on up to a limit.
+ * To look for room costs a new {@link StackOverflowError} when there is none. A look tells how much room there is
+ * though, so from the second one on it is known how much of it each caller gives back, and those that cannot be enough
+ * need not look.
  */
 final class OverflowRecovery {
-    private static final int MAX_INTERVAL = 64;
-    private int interval;
+    private static final int MAX_SKIPS = 64;
+    /** The callers since the last look. */
+    private int callers;
     private StackOverflowError overflow;
+    /** What the last look has found, or -1 before the first one. */
+    private int room;
     private int skips;
+    private final JavaStack stack = new JavaStack();
 
     /**
      * @param caught
      *            what the caller has caught
      * @param required
-     *            whether the caller has to look, because the script has a handler there
+     *            whether the caller has to look, because it is the last chance for a handler of the script to catch the
+     *            error
      * @return whether the caller creates the error
      */
     boolean hasRoom(StackOverflowError caught, boolean required) {
         if (caught != overflow) {
             overflow = caught;
-            interval = 1;
+            callers = 0;
+            room = -1;
             skips = 0;
         }
+        callers++;
         if (skips > 0 && !required) {
             skips--;
             return false;
         }
-        if (JavaStack.hasRoom()) {
+        int previous = room;
+        room = stack.measure();
+        if (room == JavaStack.LEVELS) {
             overflow = null;
             return true;
         }
-        skips = interval - 1;
-        interval = Math.min(interval * 2, MAX_INTERVAL);
+        if (previous >= 0) {
+            int gain = room - previous;
+            // Callers differ in size. To expect a third more of the next ones keeps the error close to where it can be.
+            skips = Math.min(MAX_SKIPS, gain > 0 ? (JavaStack.LEVELS - room) * callers * 3 / (gain * 4) : callers);
+        }
+        callers = 0;
         return false;
     }
 }

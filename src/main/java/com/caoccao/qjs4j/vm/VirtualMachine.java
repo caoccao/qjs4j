@@ -65,6 +65,8 @@ public final class VirtualMachine {
      * years, so that the deadline reading cannot wrap past the readings before it.
      */
     static final long MAX_EXECUTION_DEADLINE_MILLIS = Long.MAX_VALUE / 2 / 1_000_000L;
+    /** How many functions that call each other in a circle are recognized as a recursion. */
+    private static final int MAX_RECURSION_CYCLE = 8;
     /** The {@link #executionDeadlineNanoTime} of a VM without a deadline. */
     static final long NO_EXECUTION_DEADLINE = Long.MIN_VALUE;
     /**
@@ -295,7 +297,7 @@ public final class VirtualMachine {
         for (int i = frame.frameStackBase; i < valueStack.stackTop && !handled; i++) {
             handled = valueStack.stack[i] instanceof JSCatchOffset;
         }
-        pendingException = context.throwStackOverflow(overflow, handled);
+        pendingException = context.throwStackOverflow(overflow, handled && !isRepeatedFurtherOut(frame));
         context.clearPendingException();
     }
 
@@ -1453,6 +1455,21 @@ public final class VirtualMachine {
      */
     public static boolean isGeneratorReturnSignal(JSValue value) {
         return value == GENERATOR_RETURN_SIGNAL;
+    }
+
+    /**
+     * Whether a call further out is at the same place of the same code, which means inside the same handlers: in a
+     * recursion, every call but the outermost one can leave an overflow to the next.
+     */
+    private static boolean isRepeatedFurtherOut(StackFrame frame) {
+        StackFrame outer = frame.getCaller();
+        for (int i = 0; i < MAX_RECURSION_CYCLE && outer != null; i++) {
+            if (outer.bytecode == frame.bytecode && outer.pc == frame.pc) {
+                return true;
+            }
+            outer = outer.getCaller();
+        }
+        return false;
     }
 
     /**

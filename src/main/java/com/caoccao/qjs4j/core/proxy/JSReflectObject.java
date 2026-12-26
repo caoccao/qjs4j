@@ -95,20 +95,11 @@ public final class JSReflectObject {
     }
 
     private static JSValue constructFunction(JSContext context, JSValue target, JSValue[] args, JSValue newTarget) {
-        if (target instanceof JSProxy proxy) {
-            return proxy.construct(context, args, newTarget);
+        if (target instanceof JSProxy || target instanceof JSBoundFunction) {
+            return JSCall.constructThroughTargets(context, (JSObject) target, args, newTarget);
         }
         if (!(target instanceof JSFunction function)) {
             return context.throwTypeError("Reflect.construct called on non-constructor");
-        }
-
-        if (function instanceof JSBoundFunction boundFunction) {
-            JSObject targetFunction = boundFunction.getTarget();
-            if (!JSTypeChecking.isConstructor(targetFunction)) {
-                return context.throwTypeError(boundFunction.getName() + " is not a constructor");
-            }
-            JSValue adjustedNewTarget = newTarget == target ? targetFunction : newTarget;
-            return constructFunction(context, targetFunction, boundFunction.prependBoundArgs(args), adjustedNewTarget);
         }
 
         JSConstructorType constructorType = function.getConstructorType();

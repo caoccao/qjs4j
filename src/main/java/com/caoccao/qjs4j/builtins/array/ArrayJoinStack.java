@@ -16,19 +16,36 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 
+import java.util.AbstractSet;
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
- * The arrays that {@code join} and {@code toLocaleString} of a realm are working on. One that contains itself gives an
- * empty string there.
+ * The arrays whose {@code join} or {@code toLocaleString} is running in a realm: a set, by identity.
+ * <p>
+ * The stack can overflow anywhere in a join, so its end is marked by an assignment, which needs no stack.
  */
-public final class ArrayJoinStack {
+public final class ArrayJoinStack extends AbstractSet<JSObject> {
     private final Map<JSObject, Entry> nested = new IdentityHashMap<>();
     /** Most joins are not inside another one, and need no entry of their own. */
     private final Entry outermost = new Entry();
+
+    @Override
+    public boolean add(JSObject object) {
+        return enter(Objects.requireNonNull(object)) != null;
+    }
+
+    @Override
+    public boolean contains(Object object) {
+        return find(object) != null;
+    }
 
     /**
      * Start to join an array. The caller sets {@link Entry#running} to false when it ends, before it calls
@@ -38,6 +55,9 @@ public final class ArrayJoinStack {
      */
     Entry enter(JSObject object) {
         if (!outermost.running) {
+            if (!nested.isEmpty() && contains(object)) {
+                return null;
+            }
             outermost.object = object;
             outermost.running = true;
             return outermost;
@@ -56,12 +76,78 @@ public final class ArrayJoinStack {
         return entry;
     }
 
+    private Entry find(Object object) {
+        Entry entry = outermost.running && outermost.object == object ? outermost : nested.get(object);
+        return entry != null && entry.running ? entry : null;
+    }
+
+    @Override
+    public Iterator<JSObject> iterator() {
+        Iterator<JSObject> objects = running().iterator();
+        return new Iterator<>() {
+            private JSObject last;
+
+            @Override
+            public boolean hasNext() {
+                return objects.hasNext();
+            }
+
+            @Override
+            public JSObject next() {
+                last = objects.next();
+                return last;
+            }
+
+            @Override
+            public void remove() {
+                if (last == null) {
+                    throw new IllegalStateException();
+                }
+                ArrayJoinStack.this.remove(last);
+                last = null;
+            }
+        };
+    }
+
     /** Forget an array. At the end of the Java stack this can fail, which leaves an entry that is not running. */
     void leave(Entry entry) {
         if (entry != outermost) {
             nested.remove(entry.object);
         }
         entry.object = null;
+    }
+
+    @Override
+    public boolean remove(Object object) {
+        Entry entry = find(object);
+        if (entry == null) {
+            return false;
+        }
+        entry.running = false;
+        leave(entry);
+        return true;
+    }
+
+    private List<JSObject> running() {
+        List<JSObject> objects = new ArrayList<>(nested.size() + 1);
+        if (outermost.running) {
+            objects.add(outermost.object);
+        }
+        for (Entry entry : nested.values()) {
+            if (entry.running) {
+                objects.add(entry.object);
+            }
+        }
+        return objects;
+    }
+
+    @Override
+    public int size() {
+        return running().size();
+    }
+
+    static ArrayJoinStack of(JSContext context) {
+        return (ArrayJoinStack) context.getArrayJoinStack();
     }
 
     static final class Entry {

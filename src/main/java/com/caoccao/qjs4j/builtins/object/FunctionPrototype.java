@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.*;
  * Implementation of JavaScript Function.prototype methods. Based on ES2020 Function.prototype specification.
  */
 public final class FunctionPrototype {
+    private static final JSString BOUND = new JSString("bound ");
     public static final JSNativeCallback CALL = (JSNativeCallback.Forward) FunctionPrototype::call;
 
     /**
@@ -97,16 +98,16 @@ public final class FunctionPrototype {
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
-        String targetName;
-        if (targetNameValue instanceof JSString nameStr) {
-            targetName = nameStr.value();
-        } else {
-            targetName = "";
+        JSString boundName = BOUND;
+        if (targetNameValue instanceof JSString targetName) {
+            if (targetName.length() > JSString.MAX_LENGTH - BOUND.length()) {
+                return context.throwRangeError("Invalid string length");
+            }
+            boundName = JSString.concat(BOUND, targetName);
         }
-        String boundName = "bound " + targetName;
 
         // Create bound function with computed length and name
-        JSBoundFunction boundFunc = new JSBoundFunction(target, boundThis, boundArgs, computedLength, boundName);
+        JSBoundFunction boundFunc = JSBoundFunction.create(target, boundThis, boundArgs, computedLength, boundName);
         boundFunc.setPrototype(targetPrototype);
         return boundFunc;
     }
