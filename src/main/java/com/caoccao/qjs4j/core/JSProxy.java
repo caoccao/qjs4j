@@ -357,7 +357,11 @@ public final class JSProxy extends JSObject {
         // Following QuickJS js_proxy_get: forward to target
         // Since JSFunction now extends JSObject, all targets are JSObjects
         if (target instanceof JSObject targetObj) {
-            return targetObj.get(key, receiver);
+            try {
+                return targetObj.get(key, receiver);
+            } catch (StackOverflowError e) {
+                return rejectEndlessLookup(runningContext, e);
+            }
         }
         return JSUndefined.INSTANCE;
     }
@@ -557,7 +561,12 @@ public final class JSProxy extends JSObject {
         }
 
         // No trap, forward to target
-        return targetObj.has(key);
+        try {
+            return targetObj.has(key);
+        } catch (StackOverflowError e) {
+            rejectEndlessLookup(runningContext, e);
+            return false;
+        }
     }
 
     @Override
@@ -675,7 +684,13 @@ public final class JSProxy extends JSObject {
             return true;
         }
 
-        boolean success = targetObj.setWithResult(key, value, receiver);
+        boolean success;
+        try {
+            success = targetObj.setWithResult(key, value, receiver);
+        } catch (StackOverflowError e) {
+            rejectEndlessLookup(effectiveContext, e);
+            return false;
+        }
         if (!success && throwOnFailure && effectiveContext.isStrictMode() && !effectiveContext.hasPendingException()) {
             effectiveContext.throwTypeError(
                     "'set' on proxy: trap returned falsish for property '" + key.toPropertyString() + "'");
@@ -685,6 +700,15 @@ public final class JSProxy extends JSObject {
 
     public boolean proxySetWithReceiver(JSPropertyKey key, JSValue value, JSValue receiver) {
         return proxySetInternal(resolveExecutionContext(null), key, value, receiver, false);
+    }
+
+    /**
+     * Leave the RangeError for a lookup that has used up the stack: a proxy can be a prototype of its own target.
+     * Native callers reject a promise with it or close an iterator, as with any other error of a lookup.
+     */
+    private JSValue rejectEndlessLookup(JSContext runningContext, StackOverflowError overflow) {
+        runningContext.throwStackOverflow(overflow, false);
+        return null;
     }
 
     private boolean rejectRevoked(JSContext runningContext, String operation) {

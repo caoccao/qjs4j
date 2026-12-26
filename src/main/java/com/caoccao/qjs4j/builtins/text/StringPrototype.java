@@ -289,17 +289,9 @@ public final class StringPrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String pattern;
-        if (all && argument instanceof JSRegExp regexp) {
-            pattern = regexp.getPattern();
-        } else {
-            pattern = argument instanceof JSUndefined ? "" : JSTypeConversions.toJavaString(context, argument);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-        JSRegExp regexp = context.createJSRegExp(pattern, all ? "g" : "");
-        if (context.hasPendingException()) {
+        JSValue pattern = all && argument instanceof JSRegExp source ? new JSString(source.getPattern()) : argument;
+        JSValue flags = all ? new JSString("g") : JSUndefined.INSTANCE;
+        if (!(JSRegExp.createFromRawArgs(context, pattern, flags) instanceof JSRegExp regexp)) {
             return JSUndefined.INSTANCE;
         }
         JSValue method = regexp.get(methodKey);

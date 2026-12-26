@@ -70,6 +70,9 @@ deliberate limit.
   has it, however long that takes. V8 throws a `RangeError` for a length of 2^30 or more.
 - A `TypedArray` constructor reads the prototype of `new.target` before it looks at an iterable or an
   array-like, as the specification has it. V8 calls the iterator or reads the length first.
+- A `for…in` loop over an object that inherits from a proxy includes the keys of the proxy's prototypes, as the
+  specification has it. V8 leaves out what is behind the first proxy unless the loop is over a proxy. Where that chain
+  is endless, qjs4j throws the `RangeError` that V8 throws for the proxy itself.
 - `Math` functions other than `sinh`, `cosh` and `tanh` can differ from V8's correctly rounded
   results in the last digit, which the specification leaves open.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors

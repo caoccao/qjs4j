@@ -67,18 +67,25 @@ public final class JSNativeFunction extends JSFunction {
     /**
      * The [[Call]] of this function, which constructs nothing even when a native constructor makes it, as one calls its
      * executor, an iterator's methods or a conversion method: the callback sees no new.target.
+     * <p>
+     * A callback that uses up the Java stack leaves a RangeError like any other, so that a native caller closes its
+     * iterator or rejects its promise.
      */
     @Override
     public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
         if (requiresNew) {
             return throwMissingNew(context);
         }
-        JSContext realm = getRealmContext();
-        if (realm == context && realm.getConstructorNewTarget() == null) {
-            checkExecutionInterrupt(context);
-            return callback.call(context, thisArg, args);
+        try {
+            JSContext realm = getRealmContext();
+            if (realm == context && realm.getConstructorNewTarget() == null) {
+                checkExecutionInterrupt(context);
+                return callback.call(context, thisArg, args);
+            }
+            return callWithoutNewTarget(realm, context, thisArg, args);
+        } catch (StackOverflowError e) {
+            return context.throwStackOverflow(e, false);
         }
-        return callWithoutNewTarget(realm, context, thisArg, args);
     }
 
     /** Call from another realm or from a native constructor, whose new.target is set aside for the call. */
@@ -127,7 +134,11 @@ public final class JSNativeFunction extends JSFunction {
      * Run the callback as this function's [[Construct]]. {@link JSCall#callConstructor} has set the realm's new.target.
      */
     JSValue construct(JSContext context, JSValue thisArg, JSValue[] args) {
-        return callInRealm(context, getRealmContext(), callback, thisArg, args);
+        try {
+            return callInRealm(context, getRealmContext(), callback, thisArg, args);
+        } catch (StackOverflowError e) {
+            return context.throwStackOverflow(e, false);
+        }
     }
 
     public CallingConvention getCallingConvention() {

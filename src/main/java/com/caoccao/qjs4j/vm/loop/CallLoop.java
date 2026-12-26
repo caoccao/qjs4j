@@ -411,7 +411,7 @@ public final class CallLoop {
                 } else {
                     op.getHandler().call(op, frame);
                 }
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | StackOverflowError e) {
                 vm.interpreter.captureHandlerException(frame, e);
             }
         }

@@ -40,6 +40,7 @@ import com.caoccao.qjs4j.core.JSURIError;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
+import com.caoccao.qjs4j.utils.JavaStack;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
@@ -69,6 +70,7 @@ public final class JSErrorReporter {
     private List<StackTraceElement> errorStackTrace;
     private List<TraceFrame> lastFrames = List.of();
     private String lastFrameText = "";
+    private final OverflowRecovery overflowRecovery = new OverflowRecovery();
     private JSNativeFunction stackGetter;
     private JSNativeFunction stackSetter;
 
@@ -389,6 +391,36 @@ public final class JSErrorReporter {
             default -> new JSError(context, message, sourceLocation);
         };
         return throwError(jsError);
+    }
+
+    /**
+     * Throw the RangeError for code that has gone too deep.
+     *
+     * @return the error
+     * @throws StackOverflowError
+     *             if there is no room on the Java stack to create the error
+     */
+    public JSError throwStackOverflow() {
+        JavaStack.reserve();
+        return throwError(JSRangeError.NAME, "Maximum call stack size exceeded");
+    }
+
+    /**
+     * Throw the RangeError for code that has used up the Java stack.
+     *
+     * @param overflow
+     *            what the caller has caught
+     * @param required
+     *            whether the caller is where the script handles the error
+     * @return the error
+     * @throws StackOverflowError
+     *             the same one if a caller further out is to create the error, because there is no room for it yet
+     */
+    public JSError throwStackOverflow(StackOverflowError overflow, boolean required) {
+        if (!overflowRecovery.hasRoom(overflow, required)) {
+            throw overflow;
+        }
+        return throwError(JSRangeError.NAME, "Maximum call stack size exceeded");
     }
 
     /**

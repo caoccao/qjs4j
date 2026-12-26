@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
+import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
@@ -273,6 +274,29 @@ public final class VirtualMachine {
         if (context.hasPendingException()) {
             pendingException = context.takePendingException();
         }
+    }
+
+    /**
+     * Give the script the RangeError for an opcode handler that has used up the Java stack. The activations that the
+     * handler started have ended, but the last ones may not have had the stack to restore the state of their callers.
+     *
+     * @param frame
+     *            the frame that runs the handler, with the operand stack depth it had before
+     * @param overflow
+     *            what the handler has thrown
+     * @throws StackOverflowError
+     *             the same one if there is no room for the error in this frame either
+     */
+    public void captureStackOverflow(StackFrame frame, StackOverflowError overflow) {
+        restoreExecuteCallerState(Math.min(valueStack.stackTop, frame.sp), frame,
+                frame.isStrictCode() || ((JSBytecodeFunction) frame.getFunction()).isStrict());
+        context.getRuntime().setCurrentExecutingContext(context);
+        boolean handled = false;
+        for (int i = frame.frameStackBase; i < valueStack.stackTop && !handled; i++) {
+            handled = valueStack.stack[i] instanceof JSCatchOffset;
+        }
+        pendingException = context.throwStackOverflow(overflow, handled);
+        context.clearPendingException();
     }
 
     /**
@@ -619,8 +643,7 @@ public final class VirtualMachine {
                 // continues an existing frame.
                 if (!resumeGeneratorExecution && currentFrame != null) {
                     if (currentFrame.getFrameDepth() >= context.getMaxCallDepth()) {
-                        throw new JSVirtualMachineException(
-                                context.throwRangeError("Maximum call stack size exceeded"));
+                        throw new JSVirtualMachineException(context.throwStackOverflow());
                     }
                     if (function == currentFrame.getFunction()) {
                         JSValue result = interpreter.tryRecursiveReturn(function, args, argCount);
@@ -718,13 +741,13 @@ public final class VirtualMachine {
                     }
                     throw new JSVirtualMachineException(e.getMessage(), errorValue);
                 } catch (StackOverflowError stackOverflow) {
-                    // Convert JVM StackOverflowError to JS RangeError
+                    // An overflow outside an opcode handler, or one that left the handler no room for the error.
                     frame.closeVarRefsOnExit();
                     frame.leave();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
-                    JSValue rangeError = context.throwRangeError("Maximum call stack size exceeded");
+                    JSError rangeError = context.throwStackOverflow(stackOverflow, false);
                     context.clearPendingException();
-                    throw new JSVirtualMachineException("Maximum call stack size exceeded", rangeError);
+                    throw new JSVirtualMachineException(rangeError);
                 } catch (JSErrorException e) {
                     // A spec-defined error raised outside an opcode handler (for example while
                     // building the frame). Keep its type instead of flattening it to "VM error".
@@ -861,14 +884,15 @@ public final class VirtualMachine {
             // completion entered resumes still carrying that completion.
             state.setReturnCompletionValue(generatorReturnValue);
         } finally {
-            context.setConstructorNewTarget(constructing);
-            context.setNativeConstructorNewTarget(nativeConstructing);
+            // The calls come last: they can fail at the end of the Java stack.
             awaitSuspensionEnabled = previousAwaitSuspensionEnabled;
             activeGeneratorState = previousActiveGeneratorState;
             generatorReturnValue = previousGeneratorReturnValue;
             generatorResumeRecords = previousGeneratorResumeRecords;
             generatorResumeIndex = previousGeneratorResumeIndex;
             yieldResult = previousYieldResult;
+            context.setConstructorNewTarget(constructing);
+            context.setNativeConstructorNewTarget(nativeConstructing);
         }
 
         // Check if generator yielded

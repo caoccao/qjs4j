@@ -96,6 +96,9 @@ public final class CallOpcodes {
             // execute() reports every failure this way; binding the receiver of such a function cannot fail.
             virtualMachine.captureVMException(e);
             return JSUndefined.INSTANCE;
+        } catch (StackOverflowError e) {
+            virtualMachine.captureStackOverflow(frame, e);
+            return JSUndefined.INSTANCE;
         }
     }
 

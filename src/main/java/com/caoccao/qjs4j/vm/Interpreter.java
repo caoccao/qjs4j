@@ -144,13 +144,22 @@ public final class Interpreter {
                 calleeSlot);
     }
 
-    public void captureHandlerException(StackFrame frame, RuntimeException e) {
-        // Single error channel: an engine error raised as a Java exception from inside an opcode handler becomes a
-        // pending exception so the loop can offer it to the script's own catch handlers. The operand stack stays
-        // where the handler left it: the catch-offset markers pushed by TRY live below it, and unwinding discards
-        // whatever operands the partially executed handler left behind.
-        if (!vm.captureHandlerException(e)) {
-            throw e;
+    /**
+     * Single error channel: an engine error raised as a Java exception from inside an opcode handler becomes a pending
+     * exception so the loop can offer it to the script's own catch handlers. The operand stack stays where the handler
+     * left it: the catch-offset markers pushed by TRY live below it, and unwinding discards whatever operands the
+     * partially executed handler left behind.
+     *
+     * @param failure
+     *            a {@link RuntimeException} or a {@link StackOverflowError}
+     */
+    public void captureHandlerException(StackFrame frame, Throwable failure) {
+        if (failure instanceof RuntimeException exception) {
+            if (!vm.captureHandlerException(exception)) {
+                throw exception;
+            }
+        } else {
+            vm.captureStackOverflow(frame, (StackOverflowError) failure);
         }
         frame.sp = valueStack.stackTop;
         frame.opcodeRequestedReturn = false;
@@ -743,7 +752,7 @@ public final class Interpreter {
                     } else {
                         op.getHandler().call(op, frame);
                     }
-                } catch (RuntimeException e) {
+                } catch (RuntimeException | StackOverflowError e) {
                     captureHandlerException(frame, e);
                 }
                 if (frame.opcodeRequestedReturn) {

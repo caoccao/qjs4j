@@ -16,12 +16,45 @@
 package com.caoccao.qjs4j.core.property;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSObject;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import static org.assertj.core.api.Assertions.*;
+
 /** Walks along prototype chains with proxies, which can be endless. */
 public class PrototypeWalkTest extends BaseJavetTest {
+    @Test
+    @Timeout(60)
+    public void testChainsThatTheHostHasClosed() {
+        // The host can close a chain without a proxy. The loop need not lead back to where the walk starts.
+        for (int length : new int[]{1, 2, 3, 100}) {
+            JSObject last = context.createJSObject();
+            JSObject first = last;
+            for (int i = 1; i < length; i++) {
+                JSObject object = context.createJSObject();
+                object.setPrototype(first);
+                first = object;
+            }
+            last.setPrototype(first);
+            JSObject start = context.createJSObject();
+            start.setPrototype(first);
+            context.getGlobalObject().set("start", start);
+            assertThat(context
+                    .eval("""
+                            (() => {
+                              const errors = [];
+                              for (const walk of [() => start instanceof Array, () => Array.prototype.isPrototypeOf(start), () => { for (const key in start); }]) {
+                                try { errors.push(walk()); } catch (e) { errors.push(e.name + ': ' + e.message); }
+                              }
+                              return errors.join();
+                            })()""")
+                    .toString()).as("cycle of %d", length).isEqualTo(
+                            "RangeError: Cyclic prototype chain,RangeError: Cyclic prototype chain,RangeError: Cyclic prototype chain");
+        }
+    }
+
     @Test
     @Timeout(60)
     public void testEndlessChains() {

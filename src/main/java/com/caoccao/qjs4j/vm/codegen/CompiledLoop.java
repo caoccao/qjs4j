@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm.codegen;
 
+import com.caoccao.qjs4j.utils.JavaStack;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 
@@ -35,8 +36,6 @@ public abstract class CompiledLoop {
 
     /** The batches in a row that find other numbers than integers before the code has to do without them. */
     private static final int MAX_MISMATCHES = 16;
-    /** The nested calls that have to fit on the stack before the compiler starts: more than it makes. */
-    private static final int STACK_LEVELS = 512;
 
     private int calls;
     private int mismatches;
@@ -77,8 +76,7 @@ public abstract class CompiledLoop {
     public static CompiledLoop of(ValueLoop plan, VirtualMachine vm, boolean integers) {
         CompiledLoop loop;
         try {
-            // The JVM never tries again to initialize a class if the stack has not been large enough for that.
-            reserveStack(STACK_LEVELS);
+            JavaStack.reserve();
             loop = LoopCompiler.compile(plan, integers);
         } catch (IllegalAccessException | Error e) {
             // Tests have to notice a mistake in the compiler and code that the JVM rejects.
@@ -93,10 +91,5 @@ public abstract class CompiledLoop {
             loop.calls = C2_CALLS;
         }
         return loop;
-    }
-
-    /** Fail with a {@link StackOverflowError} unless a number of calls fit on the stack. */
-    private static int reserveStack(int levels) {
-        return levels == 0 ? 0 : reserveStack(levels - 1) + 1;
     }
 }
