@@ -426,14 +426,6 @@ public final class DatePrototype {
 
     public static JSValue toJSON(JSContext context, JSValue thisArg, JSValue[] args) {
         // ES2024 21.4.4.37 Date.prototype.toJSON(key)
-        // Fast path for JSDate objects (handles direct Java calls without prototype chain)
-        if (thisArg instanceof JSDate date) {
-            if (!Double.isFinite(date.getTimeValue())) {
-                return JSNull.INSTANCE;
-            }
-            return toISOString(context, date, JSValue.NO_ARGS);
-        }
-
         // Step 1: Let O be ? ToObject(this value).
         JSObject obj = JSTypeConversions.toObject(context, thisArg);
         if (obj == null) {
@@ -456,10 +448,9 @@ public final class DatePrototype {
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
-        if (!(method instanceof JSFunction function)) {
-            return context.throwTypeError("object needs toISOString method");
-        }
-        return function.call(context, obj);
+        return JSTypeChecking.isCallable(method)
+                ? JSCall.call(context, method, obj)
+                : context.throwTypeError("object needs toISOString method");
     }
 
     public static JSValue toLocaleDateString(JSContext context, JSValue thisArg, JSValue[] args) {

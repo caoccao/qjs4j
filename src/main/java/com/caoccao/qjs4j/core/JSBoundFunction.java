@@ -25,7 +25,7 @@ public final class JSBoundFunction extends JSFunction {
     private final JSValue boundThis;
     private final double computedLength;
     private final String computedName;
-    private final JSFunction target;
+    private final JSObject target;
 
     public JSBoundFunction(JSContext context, JSFunction target, JSValue boundThis, JSValue[] boundArgs) {
         this(context, target, boundThis, boundArgs,
@@ -33,7 +33,7 @@ public final class JSBoundFunction extends JSFunction {
                 "bound " + (target.getName() != null ? target.getName() : ""));
     }
 
-    public JSBoundFunction(JSContext context, JSFunction target, JSValue boundThis, JSValue[] boundArgs,
+    public JSBoundFunction(JSContext context, JSObject target, JSValue boundThis, JSValue[] boundArgs,
             double computedLength, String computedName) {
         super(context); // Initialize as JSObject
         this.target = target;
@@ -56,7 +56,7 @@ public final class JSBoundFunction extends JSFunction {
         this(target.getContext(), target, boundThis, boundArgs);
     }
 
-    public JSBoundFunction(JSFunction target, JSValue boundThis, JSValue[] boundArgs, double computedLength,
+    public JSBoundFunction(JSObject target, JSValue boundThis, JSValue[] boundArgs, double computedLength,
             String computedName) {
         this(target.getContext(), target, boundThis, boundArgs, computedLength, computedName);
     }
@@ -64,7 +64,7 @@ public final class JSBoundFunction extends JSFunction {
     @Override
     public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
         // Merge bound args with call args
-        return target.call(context, boundThis, prependBoundArgs(args));
+        return JSCall.call(context, target, boundThis, prependBoundArgs(args));
     }
 
     @Override
@@ -80,7 +80,8 @@ public final class JSBoundFunction extends JSFunction {
         return computedName;
     }
 
-    public JSFunction getTarget() {
+    /** The function that a call of this one calls, or another callable object, such as a proxy of a function. */
+    public JSObject getTarget() {
         return target;
     }
 

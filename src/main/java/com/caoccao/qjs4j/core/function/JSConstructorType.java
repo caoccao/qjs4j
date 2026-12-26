@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.JSBigInt64Array;
 import com.caoccao.qjs4j.core.JSBigIntObject;
 import com.caoccao.qjs4j.core.JSBigUint64Array;
 import com.caoccao.qjs4j.core.JSBooleanObject;
+import com.caoccao.qjs4j.core.JSCall;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSDataView;
 import com.caoccao.qjs4j.core.JSDate;
@@ -140,6 +141,17 @@ public enum JSConstructorType {
         return constructor.construct(context, args);
     }
 
+    /**
+     * Whether {@link #create} gives the object the {@linkplain JSCall#newTargetPrototype prototype of new.target},
+     * which the constructor reads neither before it converts its arguments nor after it has created the object.
+     */
+    public boolean createsWithPrototype() {
+        return switch (this) {
+            case ARRAY_BUFFER, MAP, PROMISE, SET, SHARED_ARRAY_BUFFER, WEAK_MAP, WEAK_SET -> true;
+            default -> false;
+        };
+    }
+
     public String defaultPrototypeName() {
         return defaultPrototypeName;
     }
@@ -154,6 +166,27 @@ public enum JSConstructorType {
      */
     public JSNativeCallback.Pure getPureConstructor() {
         return pureConstructor;
+    }
+
+    /**
+     * Whether the constructor reads the prototype of new.target before it looks at its arguments: an array, an error,
+     * and a typed array of the elements of an object. The other constructors read it once the object exists, unless
+     * they {@linkplain #createsWithPrototype() do it themselves}.
+     *
+     * @param args
+     *            the arguments of the constructor
+     */
+    public boolean readsPrototypeFirst(JSValue[] args) {
+        return switch (this) {
+            case AGGREGATE_ERROR, ARRAY, ERROR, EVAL_ERROR, RANGE_ERROR, REFERENCE_ERROR, SUPPRESSED_ERROR,
+                    SYNTAX_ERROR, TYPE_ERROR, URI_ERROR ->
+                true;
+            case TYPED_ARRAY_BIGINT64, TYPED_ARRAY_BIGUINT64, TYPED_ARRAY_FLOAT16, TYPED_ARRAY_FLOAT32,
+                    TYPED_ARRAY_FLOAT64, TYPED_ARRAY_INT16, TYPED_ARRAY_INT32, TYPED_ARRAY_INT8, TYPED_ARRAY_UINT16,
+                    TYPED_ARRAY_UINT32, TYPED_ARRAY_UINT8, TYPED_ARRAY_UINT8_CLAMPED ->
+                args.length > 0 && args[0] instanceof JSObject;
+            default -> false;
+        };
     }
 
     private static JSNativeCallback.Pure ofPrimitives(IJSConstructor constructor) {

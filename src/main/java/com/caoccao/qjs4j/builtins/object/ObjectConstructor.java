@@ -96,24 +96,11 @@ public final class ObjectConstructor {
      * wrapper object - For objects, returns the object itself
      */
     public static JSValue call(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSValue newTarget = context.getConstructorNewTarget();
-        if (newTarget != null) {
-            // The active function is the realm's %Object%, not whatever the global binding holds now.
-            JSValue objectConstructor = context.getIntrinsicGlobal(JSObject.NAME);
-            if (newTarget != objectConstructor) {
-                JSObject newObject = new JSObject(context);
-                if (newTarget instanceof JSObject newTargetObject) {
-                    if (!context.transferPrototypeFromConstructor(newObject, newTargetObject)) {
-                        if (context.hasPendingException()) {
-                            return JSUndefined.INSTANCE;
-                        }
-                        context.transferPrototype(newObject, JSObject.NAME);
-                    }
-                } else {
-                    context.transferPrototype(newObject, JSObject.NAME);
-                }
-                return newObject;
-            }
+        JSValue newTarget = context.getNativeConstructorNewTarget();
+        // The active function is the realm's %Object%, not whatever the global binding holds now.
+        if (newTarget != null && newTarget != context.getIntrinsicGlobal(JSObject.NAME)) {
+            JSObject prototype = JSCall.newTargetPrototype(context, JSObject.NAME);
+            return prototype == null ? JSUndefined.INSTANCE : new JSObject(context, prototype);
         }
 
         // If no argument or undefined/null, return new empty object
@@ -614,7 +601,7 @@ public final class ObjectConstructor {
      * JSPropertyDescriptor, using HasProperty + Get.
      */
     static JSPropertyDescriptor toPropertyDescriptor(JSContext context, JSObject descObj) {
-        return JSPropertyDescriptor.fromDescriptorObject(context, descObj, true);
+        return JSPropertyDescriptor.readDefinition(context, descObj, false);
     }
 
     /**

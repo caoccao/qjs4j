@@ -824,7 +824,7 @@ public class AsyncGeneratorMicrotaskOrderTest extends BaseJavetTest {
     void yieldStarSendsARejectedReturnValueToThrow() {
         // AsyncGeneratorYield ends in AsyncGeneratorUnwrapYieldResumption, so a return value that rejects reaches the
         // yield* loop as a throw completion: the delegate's throw() receives it, and without one the delegate is
-        // closed and a TypeError is thrown. V8 15.8 passes the reason to next() instead, so this is not compared with
+        // closed and a TypeError is thrown. V8 15.9 passes the reason to next() instead, so this is not compared with
         // V8.
         JSValue value = resetContext()
                 .eval("""

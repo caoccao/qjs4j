@@ -41,8 +41,8 @@ public final class JSPropertyDescriptor {
     private static final String TO_STRING_PREFIX = "JSPropertyDescriptor{";
     private static final int WRITABLE = 1 << 5;
     private int flags;
-    private JSFunction getter;
-    private JSFunction setter;
+    private JSObject getter;
+    private JSObject setter;
     private JSValue value;
 
     public JSPropertyDescriptor() {
@@ -111,18 +111,18 @@ public final class JSPropertyDescriptor {
     }
 
     /**
-     * The getter: a function, or null when it is unspecified or explicitly undefined ({@link #hasGetter()} tells
-     * which).
+     * The getter: a function or another callable object, such as a proxy of a function, or null when it is unspecified
+     * or explicitly undefined ({@link #hasGetter()} tells which).
      */
-    public JSFunction getGetter() {
+    public JSObject getGetter() {
         return getter;
     }
 
     /**
-     * The setter: a function, or null when it is unspecified or explicitly undefined ({@link #hasSetter()} tells
-     * which).
+     * The setter: a function or another callable object, such as a proxy of a function, or null when it is unspecified
+     * or explicitly undefined ({@link #hasSetter()} tells which).
      */
-    public JSFunction getSetter() {
+    public JSObject getSetter() {
         return setter;
     }
 
@@ -243,9 +243,9 @@ public final class JSPropertyDescriptor {
      * Specify the getter.
      *
      * @param getter
-     *            the getter, or null for an explicit {@code undefined}
+     *            the getter, which has to be callable, or null for an explicit {@code undefined}
      */
-    public void setGetter(JSFunction getter) {
+    public void setGetter(JSObject getter) {
         flags |= HAS_GETTER;
         this.getter = getter;
     }
@@ -254,9 +254,9 @@ public final class JSPropertyDescriptor {
      * Specify the setter.
      *
      * @param setter
-     *            the setter, or null for an explicit {@code undefined}
+     *            the setter, which has to be callable, or null for an explicit {@code undefined}
      */
-    public void setSetter(JSFunction setter) {
+    public void setSetter(JSObject setter) {
         flags |= HAS_SETTER;
         this.setter = setter;
     }
@@ -351,7 +351,7 @@ public final class JSPropertyDescriptor {
     /**
      * Create an accessor descriptor.
      */
-    public static JSPropertyDescriptor accessorDescriptor(JSFunction getter, JSFunction setter, AccessorState state) {
+    public static JSPropertyDescriptor accessorDescriptor(JSObject getter, JSObject setter, AccessorState state) {
         JSPropertyDescriptor desc = new JSPropertyDescriptor();
         if (getter != null) {
             desc.setGetter(getter);
@@ -383,140 +383,71 @@ public final class JSPropertyDescriptor {
         return dataDescriptor(value, DataState.All);
     }
 
-    public static JSPropertyDescriptor fromDescriptorObject(JSContext context, JSObject descObj,
-            boolean describeInvalidAccessor) {
-        JSPropertyDescriptor desc = new JSPropertyDescriptor();
-        boolean hasAccessor = false;
-        boolean hasData = false;
-
-        // Step 2: If HasProperty(Obj, "enumerable"), set [[Enumerable]] to ToBoolean(Get(Obj, "enumerable"))
-        if (descObj.has(JSPropertyKey.ENUMERABLE)) {
-            JSValue enumerable = descObj.get(JSPropertyKey.ENUMERABLE);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            desc.setEnumerable(JSTypeChecking.isTruthy(enumerable));
+    /** ToPropertyDescriptor's step for a getter or setter, which may be any callable object. */
+    private static JSObject readAccessor(JSContext context, JSValue value, String kind) {
+        if (value instanceof JSUndefined) {
+            return null;
         }
-
-        // Step 3: If HasProperty(Obj, "configurable"), set [[Configurable]] to ToBoolean(Get(Obj, "configurable"))
-        if (descObj.has(JSPropertyKey.CONFIGURABLE)) {
-            JSValue configurable = descObj.get(JSPropertyKey.CONFIGURABLE);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            desc.setConfigurable(JSTypeChecking.isTruthy(configurable));
-        }
-
-        // Step 4: If HasProperty(Obj, "value"), set [[Value]] to Get(Obj, "value")
-        if (descObj.has(JSPropertyKey.VALUE)) {
-            JSValue value = descObj.get(JSPropertyKey.VALUE);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            desc.setValue(value);
-            hasData = true;
-        }
-
-        // Step 5: If HasProperty(Obj, "writable"), set [[Writable]] to ToBoolean(Get(Obj, "writable"))
-        if (descObj.has(JSPropertyKey.WRITABLE)) {
-            JSValue writable = descObj.get(JSPropertyKey.WRITABLE);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            desc.setWritable(JSTypeChecking.isTruthy(writable));
-            hasData = true;
-        }
-
-        if (descObj.has(JSPropertyKey.GET)) {
-            if (!readAccessor(context, descObj, desc, true, describeInvalidAccessor)) {
-                return null;
-            }
-            hasAccessor = true;
-        }
-        if (descObj.has(JSPropertyKey.SET)) {
-            if (!readAccessor(context, descObj, desc, false, describeInvalidAccessor)) {
-                return null;
-            }
-            hasAccessor = true;
-        }
-
-        // Step 8: If accessor and data properties are both present, throw TypeError
-        if (hasAccessor && hasData) {
-            return context.rejectTypeError(
-                    "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>");
-        }
-
-        return desc;
+        return value instanceof JSObject function && JSTypeChecking.isCallable(function)
+                ? function
+                : context.rejectTypeError(kind + " must be a function: " + JSCall.describeValue(value));
     }
 
-    private static boolean readAccessor(JSContext context, JSObject source, JSPropertyDescriptor descriptor,
-            boolean getter, boolean describeInvalidAccessor) {
-        JSValue value = source.get(getter ? JSPropertyKey.GET : JSPropertyKey.SET);
-        if (context.hasPendingException()) {
-            return false;
-        }
-        if (!(value instanceof JSUndefined) && !JSTypeChecking.isCallable(value)) {
-            context.throwTypeError((getter ? "Getter must be a function: " : "Setter must be a function: ")
-                    + JSCall.describeValue(value));
-            return false;
-        }
-        JSFunction function = value instanceof JSFunction fn ? fn : null;
-        if (getter) {
-            descriptor.setGetter(function);
-        } else {
-            descriptor.setSetter(function);
-        }
-        return true;
-    }
-
+    /**
+     * ToPropertyDescriptor (ES2024 6.2.6.5).
+     *
+     * @param context
+     *            the context of the running code
+     * @param descriptorObject
+     *            the object that describes the property
+     * @param reflect
+     *            whether {@code Reflect.defineProperty} reads it, whose error does not name the object
+     * @return the descriptor, or null with an exception pending
+     */
     public static JSPropertyDescriptor readDefinition(JSContext context, JSObject descriptorObject, boolean reflect) {
         JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
-
-        // Following QuickJS js_obj_to_desc: use HasProperty to check field existence.
-        // {value: undefined} is a valid descriptor with an explicit value field.
-
-        if (descriptorObject.has(JSPropertyKey.ENUMERABLE)) {
-            JSValue enumerable = descriptorObject.get(JSPropertyKey.ENUMERABLE);
-            descriptor.setEnumerable(JSTypeConversions.toBoolean(enumerable) == JSBoolean.TRUE);
+        JSValue enumerable = readField(context, descriptorObject, JSPropertyKey.ENUMERABLE);
+        if (enumerable != null) {
+            descriptor.setEnumerable(JSTypeChecking.isTruthy(enumerable));
         }
-
-        if (descriptorObject.has(JSPropertyKey.CONFIGURABLE)) {
-            JSValue configurable = descriptorObject.get(JSPropertyKey.CONFIGURABLE);
-            descriptor.setConfigurable(JSTypeConversions.toBoolean(configurable) == JSBoolean.TRUE);
+        JSValue configurable = readField(context, descriptorObject, JSPropertyKey.CONFIGURABLE);
+        if (configurable != null) {
+            descriptor.setConfigurable(JSTypeChecking.isTruthy(configurable));
         }
-
-        if (descriptorObject.has(JSPropertyKey.VALUE)) {
-            JSValue value = descriptorObject.get(JSPropertyKey.VALUE);
-            descriptor.setValue(value);
+        descriptor.setValue(readField(context, descriptorObject, JSPropertyKey.VALUE));
+        JSValue writable = readField(context, descriptorObject, JSPropertyKey.WRITABLE);
+        if (writable != null) {
+            descriptor.setWritable(JSTypeChecking.isTruthy(writable));
         }
-
-        if (descriptorObject.has(JSPropertyKey.WRITABLE)) {
-            JSValue writable = descriptorObject.get(JSPropertyKey.WRITABLE);
-            descriptor.setWritable(JSTypeConversions.toBoolean(writable) == JSBoolean.TRUE);
+        JSValue getter = readField(context, descriptorObject, JSPropertyKey.GET);
+        if (getter != null) {
+            descriptor.setGetter(readAccessor(context, getter, "Getter"));
         }
-
-        if (descriptorObject.has(JSPropertyKey.GET)) {
-            JSValue get = descriptorObject.get(JSPropertyKey.GET);
-            if (!(get instanceof JSUndefined) && !(get instanceof JSFunction)) {
-                return context.rejectTypeError("Getter must be a function: " + JSCall.describeValue(get));
-            }
-            descriptor.setGetter(get instanceof JSFunction getter ? getter : null);
+        JSValue setter = readField(context, descriptorObject, JSPropertyKey.SET);
+        if (setter != null) {
+            descriptor.setSetter(readAccessor(context, setter, "Setter"));
         }
-
-        if (descriptorObject.has(JSPropertyKey.SET)) {
-            JSValue set = descriptorObject.get(JSPropertyKey.SET);
-            if (!(set instanceof JSUndefined) && !(set instanceof JSFunction)) {
-                return context.rejectTypeError("Setter must be a function: " + JSCall.describeValue(set));
-            }
-            descriptor.setSetter(set instanceof JSFunction setter ? setter : null);
+        if (context.hasPendingException()) {
+            return null;
         }
-
         if (descriptor.isAccessorDescriptor() && descriptor.isDataDescriptor()) {
             String message = "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute";
             return context.rejectTypeError(reflect ? message : message + ", #<Object>");
         }
-
         return descriptor;
+    }
+
+    /**
+     * Read a field of an object that describes a property, unless an earlier step failed.
+     *
+     * @return the value, or null when the object has no such field or an exception is pending
+     */
+    private static JSValue readField(JSContext context, JSObject descriptorObject, JSPropertyKey key) {
+        if (context.hasPendingException() || !descriptorObject.has(key) || context.hasPendingException()) {
+            return null;
+        }
+        JSValue value = descriptorObject.get(key);
+        return context.hasPendingException() ? null : value;
     }
 
     private static int setAttribute(int flags, int presentBit, int valueBit, boolean value) {

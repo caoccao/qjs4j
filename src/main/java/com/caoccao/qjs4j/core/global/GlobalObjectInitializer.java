@@ -66,6 +66,7 @@ public final class GlobalObjectInitializer {
         prototype.defineProperty(JSPropertyKey.PROTOTYPE, generator, JSPropertyDescriptor.DataState.Configurable);
         generator.defineProperty(JSPropertyKey.CONSTRUCTOR, prototype, JSPropertyDescriptor.DataState.Configurable);
         JSNativeFunction constructor = new JSNativeFunction(context, name, 1, call, true);
+        constructor.markSelfConstructing();
         if (inheritFunctionConstructor
                 && globalObject.get(JSPropertyKey.fromString(JSFunction.NAME)) instanceof JSObject function) {
             constructor.setPrototype(function);
@@ -208,6 +209,7 @@ public final class GlobalObjectInitializer {
         // AsyncFunction is not normally exposed, but we need it for the prototype chain
         JSNativeFunction asyncFunctionConstructor = new JSNativeFunction(context, "AsyncFunction", 1,
                 FunctionConstructor::callAsync, true);
+        asyncFunctionConstructor.markSelfConstructing();
         JSValue functionConstructorValue = globalObject.get(JSFunction.NAME);
         if (functionConstructorValue instanceof JSObject functionConstructorObject) {
             asyncFunctionConstructor.setPrototype(functionConstructorObject);
@@ -461,6 +463,7 @@ public final class GlobalObjectInitializer {
         // Function constructor should be a function, not a plain object
         JSNativeFunction functionConstructor = new JSNativeFunction(context, JSFunction.NAME, 1,
                 FunctionConstructor::call, true);
+        functionConstructor.markSelfConstructing();
         linkConstructor(functionConstructor, functionPrototype);
 
         defineBuiltin(globalObject, JSFunction.NAME, functionConstructor);
@@ -815,6 +818,7 @@ public final class GlobalObjectInitializer {
         // Create Object constructor
         JSNativeFunction objectConstructor = new JSNativeFunction(context, JSObject.NAME, 1, ObjectConstructor::call,
                 true);
+        objectConstructor.markSelfConstructing();
         linkConstructor(objectConstructor, objectPrototype);
 
         // Object static methods
@@ -1194,6 +1198,7 @@ public final class GlobalObjectInitializer {
         defineToStringTag(prototype, "Intl." + name);
         JSNativeFunction constructor = new JSNativeFunction(context, name, length,
                 (ctx, receiver, args) -> factory.create(ctx, prototype, args), true, requiresNew);
+        constructor.markSelfConstructing();
         linkConstructor(constructor, prototype);
         if (methods != IntrinsicFunctions.LOCALE_PROTOTYPE) {
             defineMethod(constructor, "supportedLocalesOf", 1, JSIntlObject::supportedLocalesOf);

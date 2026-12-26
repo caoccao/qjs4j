@@ -34,6 +34,8 @@ public final class JSNativeFunction extends JSFunction {
     private final int length;
     private final String name;
     private final boolean requiresNew;
+    /** Whether [[Construct]] leaves the object to the callback; see {@link #markSelfConstructing()}. */
+    private boolean selfConstructing;
 
     public JSNativeFunction(JSContext context, String name, int length, JSNativeCallback callback) {
         this(context, name, length, callback, false, false);
@@ -65,18 +67,25 @@ public final class JSNativeFunction extends JSFunction {
     /**
      * The [[Call]] of this function, which constructs nothing even when a native constructor makes it, as one calls its
      * executor, an iterator's methods or a conversion method: the callback sees no new.target.
+     * <p>
+     * A callback that uses up the Java stack leaves a RangeError like any other, so that a native caller closes its
+     * iterator or rejects its promise.
      */
     @Override
     public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
         if (requiresNew) {
             return throwMissingNew(context);
         }
-        JSContext realm = getRealmContext();
-        if (realm == context && realm.getConstructorNewTarget() == null) {
-            checkExecutionInterrupt(context);
-            return callback.call(context, thisArg, args);
+        try {
+            JSContext realm = getRealmContext();
+            if (realm == context && realm.getConstructorNewTarget() == null) {
+                checkExecutionInterrupt(context);
+                return callback.call(context, thisArg, args);
+            }
+            return callWithoutNewTarget(realm, context, thisArg, args);
+        } catch (StackOverflowError e) {
+            return context.throwStackOverflow(e, false);
         }
-        return callWithoutNewTarget(realm, context, thisArg, args);
     }
 
     /** Call from another realm or from a native constructor, whose new.target is set aside for the call. */
@@ -125,7 +134,11 @@ public final class JSNativeFunction extends JSFunction {
      * Run the callback as this function's [[Construct]]. {@link JSCall#callConstructor} has set the realm's new.target.
      */
     JSValue construct(JSContext context, JSValue thisArg, JSValue[] args) {
-        return callInRealm(context, getRealmContext(), callback, thisArg, args);
+        try {
+            return callInRealm(context, getRealmContext(), callback, thisArg, args);
+        } catch (StackOverflowError e) {
+            return context.throwStackOverflow(e, false);
+        }
     }
 
     public CallingConvention getCallingConvention() {
@@ -184,8 +197,22 @@ public final class JSNativeFunction extends JSFunction {
         return isConstructor;
     }
 
+    /** Whether the callback creates the object that {@code new} returns; see {@link #markSelfConstructing()}. */
+    boolean isSelfConstructing() {
+        return selfConstructing;
+    }
+
     public void markCallerTransparent() {
         callerTransparent = true;
+    }
+
+    /**
+     * Mark a constructor whose callback creates the object itself, with the {@linkplain JSCall#newTargetPrototype
+     * prototype of new.target}, which it reads at the point of its algorithm that does. {@code new} gives the callback
+     * no object as {@code this} then, for which it would have to read the prototype a second time.
+     */
+    public void markSelfConstructing() {
+        selfConstructing = true;
     }
 
     public boolean requiresNew() {

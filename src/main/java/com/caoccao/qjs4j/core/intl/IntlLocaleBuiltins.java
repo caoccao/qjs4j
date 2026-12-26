@@ -307,6 +307,10 @@ final class IntlLocaleBuiltins {
     }
 
     static JSValue createLocale(JSContext context, JSObject prototype, JSValue[] args) {
+        JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "Locale");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         if (args.length == 0 || args[0].isNullOrUndefined()) {
             return context.throwTypeError("Intl.Locale requires a locale argument");
         }
@@ -380,7 +384,8 @@ final class IntlLocaleBuiltins {
 
             JSIntlLocale intlLocale = new JSIntlLocale(context, locale, tag, calendar, caseFirst, collation,
                     firstDayOfWeek, hourCycle, numberingSystem, numeric, numericSet);
-            return IntlFormatOptions.initializePrototype(context, intlLocale, prototype, "Locale");
+            intlLocale.setPrototype(resolvedPrototype);
+            return intlLocale;
         } catch (IllegalArgumentException e) {
             return context.throwRangeError(e.getMessage());
         }

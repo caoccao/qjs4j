@@ -215,6 +215,31 @@ public class TypedArrayConstructorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testTheLengthOfAnArrayLikeIsReadOnce() {
+        assertStringWithJavet(
+                """
+                        const log = [];
+                        const source = new Proxy({ length: 2, 0: 5, 1: '6' }, { get(target, key) { log.push(String(key)); return target[key]; } });
+                        log.push(new Uint8Array(source).join('+'));
+                        log.join()""",
+                """
+                        const log = [];
+                        for (const Type of [Int8Array, Uint8ClampedArray, Uint16Array, Float16Array, Float64Array, BigInt64Array]) {
+                          let length = 1;
+                          const array = new Type({ get length() { return length++; }, 0: Type === BigInt64Array ? 7n : 7 });
+                          log.push(length, array.length, array[0]);
+                        }
+                        log.join()""",
+                """
+                        const log = [];
+                        for (const length of [-1, 2 ** 53, 'x', null]) {
+                          try { log.push(new Uint8Array({ length }).length); } catch (e) { log.push(e.name); }
+                        }
+                        try { new Uint8Array({ get length() { throw 'length'; } }); } catch (e) { log.push(e); }
+                        log.join()""");
+    }
+
+    @Test
     public void testTypedArrayOfConstructorBehavior() {
         assertStringWithJavet("TypedArray.of.call(Uint8Array, 1, 2, 3).toString()", """
                 (() => {

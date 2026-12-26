@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.property.PrototypeWalk;
 import com.caoccao.qjs4j.vm.function.InstancePlan;
 
 /** The ECMAScript Call operation, including callable proxies. */
@@ -149,6 +150,17 @@ public final class JSCall {
             }
         }
 
+        if (function instanceof JSNativeFunction nativeFunction && nativeFunction.isSelfConstructing()) {
+            JSValue result = callConstructor(context, constructorContext, function, JSUndefined.INSTANCE, args,
+                    newTarget);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+            return result instanceof JSObject
+                    ? result
+                    : context.throwTypeError(function.getName() + " constructor must return an object");
+        }
+
         JSObject prototypeSource = newTarget instanceof JSObject targetObject ? targetObject : function;
         JSObject prototype = context.getPrototypeFromConstructor(prototypeSource,
                 context.getIntrinsicDefaultPrototypeName(function));
@@ -264,5 +276,92 @@ public final class JSCall {
             return symbol.toString();
         }
         return JSTypeConversions.toJavaString(null, value);
+    }
+
+    /**
+     * InstanceofOperator (ES2024 13.10.2).
+     *
+     * @param context
+     *            the context of the running code
+     * @param value
+     *            the value to test
+     * @param target
+     *            the value on the right-hand side
+     * @return whether the target takes the value for an instance; false with an exception pending when the test failed
+     */
+    public static boolean instanceOf(JSContext context, JSValue value, JSValue target) {
+        if (!(target instanceof JSObject constructor)) {
+            context.throwTypeError("Right-hand side of 'instanceof' is not an object");
+            return false;
+        }
+        JSValue method = constructor.get(JSPropertyKey.SYMBOL_HAS_INSTANCE);
+        if (context.hasPendingException()) {
+            return false;
+        }
+        if (!JSTypeChecking.isNullish(method)) {
+            JSValue result = call(context, method, target, value);
+            return !context.hasPendingException() && JSTypeConversions.toBoolean(result) == JSBoolean.TRUE;
+        }
+        if (!JSTypeChecking.isCallable(target)) {
+            context.throwTypeError("Right-hand side of 'instanceof' is not callable");
+            return false;
+        }
+        return ordinaryHasInstance(context, target, value);
+    }
+
+    /**
+     * The prototype for the object that the running built-in constructor creates: GetPrototypeFromConstructor for
+     * new.target, which can run script, or the realm's intrinsic prototype for a call without {@code new}.
+     *
+     * @param context
+     *            the realm of the constructor
+     * @param intrinsicName
+     *            the name of the intrinsic constructor whose prototype is the default, such as {@code Map} or
+     *            {@code Intl.Locale}
+     * @return the prototype, or null with an exception pending
+     */
+    public static JSObject newTargetPrototype(JSContext context, String intrinsicName) {
+        return context.getNativeConstructorNewTarget() instanceof JSObject newTarget
+                ? context.getPrototypeFromConstructor(newTarget, intrinsicName)
+                : context.getIntrinsicPrototypeByName(intrinsicName);
+    }
+
+    /**
+     * OrdinaryHasInstance (ES2024 7.3.21), what {@code Function.prototype[Symbol.hasInstance]} does.
+     *
+     * @param context
+     *            the context of the running code
+     * @param constructor
+     *            the constructor
+     * @param value
+     *            the value to test
+     * @return whether the constructor's prototype is in the value's prototype chain; false with an exception pending
+     *         when the test failed
+     */
+    public static boolean ordinaryHasInstance(JSContext context, JSValue constructor, JSValue value) {
+        if (constructor instanceof JSBoundFunction boundFunction) {
+            // The target can have a method of its own that decides.
+            return instanceOf(context, value, boundFunction.getTarget());
+        }
+        if (!(constructor instanceof JSObject function) || !JSTypeChecking.isCallable(function)
+                || !(value instanceof JSObject object)) {
+            return false;
+        }
+        JSValue prototype = function.get(JSPropertyKey.PROTOTYPE);
+        if (context.hasPendingException()) {
+            return false;
+        }
+        if (!(prototype instanceof JSObject)) {
+            context.throwTypeError(
+                    "Function has non-object prototype '" + describeValue(prototype) + "' in instanceof check");
+            return false;
+        }
+        PrototypeWalk walk = new PrototypeWalk(context);
+        for (JSObject link = walk.next(object); link != null; link = walk.next(link)) {
+            if (link == prototype) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -640,6 +640,36 @@ public sealed abstract class JSTypedArray extends JSObject
         if (count > currentLength - offset) {
             throw new JSRangeErrorException("Source array too large");
         }
+        setElements(object, offset, count);
+    }
+
+    final void setBigIntElement(long index, JSValue value) {
+        long longVal = JSTypeConversions.toBigInt64(context, value);
+        checkIndex(index);
+        JSByteBuffer buf = getByteBuffer();
+        // Write raw signed 64-bit value directly to avoid precision loss via double.
+        buf.putLong(index * Long.BYTES, longVal);
+    }
+
+    /**
+     * Set an element from a number.
+     */
+    public final void setElement(long index, double value) {
+        checkIndex(index);
+        kind.writeNumber(getByteBuffer(), index, value);
+    }
+
+    /**
+     * Store the elements of an array-like, whose length has been read, into this TypedArray.
+     *
+     * @param object
+     *            the array-like
+     * @param offset
+     *            the index of the first element here
+     * @param count
+     *            the number of elements
+     */
+    public final void setElements(JSObject object, long offset, long count) {
         for (long i = 0; i < count; i++) {
             JSValue value;
             if (object instanceof JSTypedArray array) {
@@ -657,22 +687,6 @@ public sealed abstract class JSTypedArray extends JSObject
                 return;
             }
         }
-    }
-
-    final void setBigIntElement(long index, JSValue value) {
-        long longVal = JSTypeConversions.toBigInt64(context, value);
-        checkIndex(index);
-        JSByteBuffer buf = getByteBuffer();
-        // Write raw signed 64-bit value directly to avoid precision loss via double.
-        buf.putLong(index * Long.BYTES, longVal);
-    }
-
-    /**
-     * Set an element from a number.
-     */
-    public final void setElement(long index, double value) {
-        checkIndex(index);
-        kind.writeNumber(getByteBuffer(), index, value);
     }
 
     final void setIndexedBigInt(long index, JSValue value) {

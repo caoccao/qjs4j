@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
+import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
@@ -210,16 +210,6 @@ public final class VirtualMachine {
         return JSCall.argumentsFromArrayLike(context, argsArrayValue);
     }
 
-    private boolean captureConstructorException(JSContext realm) {
-        if (!realm.hasPendingException()) {
-            return false;
-        }
-        if (realm != context) {
-            context.setPendingException(realm.takePendingException());
-        }
-        return true;
-    }
-
     /**
      * Convert an engine error that escaped an opcode handler into {@link #pendingException} so the interpreter loop can
      * route it to the script's own catch handlers.
@@ -287,6 +277,29 @@ public final class VirtualMachine {
     }
 
     /**
+     * Give the script the RangeError for an opcode handler that has used up the Java stack. The activations that the
+     * handler started have ended, but the last ones may not have had the stack to restore the state of their callers.
+     *
+     * @param frame
+     *            the frame that runs the handler, with the operand stack depth it had before
+     * @param overflow
+     *            what the handler has thrown
+     * @throws StackOverflowError
+     *             the same one if there is no room for the error in this frame either
+     */
+    public void captureStackOverflow(StackFrame frame, StackOverflowError overflow) {
+        restoreExecuteCallerState(Math.min(valueStack.stackTop, frame.sp), frame,
+                frame.isStrictCode() || ((JSBytecodeFunction) frame.getFunction()).isStrict());
+        context.getRuntime().setCurrentExecutingContext(context);
+        boolean handled = false;
+        for (int i = frame.frameStackBase; i < valueStack.stackTop && !handled; i++) {
+            handled = valueStack.stack[i] instanceof JSCatchOffset;
+        }
+        pendingException = context.throwStackOverflow(overflow, handled);
+        context.clearPendingException();
+    }
+
+    /**
      * Convert a JSVirtualMachineException to a pendingException so the VM's JS exception handling mechanism (catch
      * handlers on the value stack) can process it.
      */
@@ -350,84 +363,6 @@ public final class VirtualMachine {
      */
     public void clearPendingException() {
         this.pendingException = null;
-    }
-
-    public JSValue constructFunction(JSFunction function, JSValue[] args, JSValue newTarget) {
-        if (function instanceof JSBoundFunction boundFunction) {
-            JSFunction targetFunction = boundFunction.getTarget();
-            if (!JSTypeChecking.isConstructor(targetFunction)) {
-                context.throwTypeError(boundFunction.getName() + " is not a constructor");
-                return JSUndefined.INSTANCE;
-            }
-            JSValue adjustedNewTarget = newTarget == function ? targetFunction : newTarget;
-            return constructFunction(targetFunction, boundFunction.prependBoundArgs(args), adjustedNewTarget);
-        }
-        JSConstructorType constructorType = function.getConstructorType();
-        if (constructorType == null) {
-            JSValue result = JSCall.constructOrdinary(context, function, args, newTarget);
-            return context.hasPendingException() ? null : result;
-        }
-
-        JSContext constructorContext = function.getRealmContext() != null ? function.getRealmContext() : context;
-        JSObject preResolvedPrototype = null;
-        if (isErrorConstructorType(constructorType) && newTarget instanceof JSObject newTargetObject) {
-            preResolvedPrototype = resolveConstructorPrototype(constructorContext, function, newTargetObject);
-            if (captureConstructorException(constructorContext)) {
-                return null;
-            }
-        }
-
-        JSValue result;
-        JSValue savedNewTarget = context.getConstructorNewTarget();
-        JSValue savedConstructorContextNewTarget = null;
-        JSValue savedNativeConstructorContextNewTarget = constructorContext.getNativeConstructorNewTarget();
-        context.setConstructorNewTarget(newTarget);
-        if (constructorContext != context) {
-            savedConstructorContextNewTarget = constructorContext.getConstructorNewTarget();
-            constructorContext.setConstructorNewTarget(newTarget);
-        }
-        constructorContext.setNativeConstructorNewTarget(newTarget);
-        try {
-            result = constructorType.create(constructorContext, args);
-        } catch (JSErrorException e) {
-            context.throwError(e);
-            return null;
-        } finally {
-            constructorContext.setNativeConstructorNewTarget(savedNativeConstructorContextNewTarget);
-            if (constructorContext != context) {
-                constructorContext.setConstructorNewTarget(savedConstructorContextNewTarget);
-            }
-            context.setConstructorNewTarget(savedNewTarget);
-        }
-        if (constructorContext != context && constructorContext.hasPendingException()) {
-            context.setPendingException(constructorContext.getPendingException());
-            constructorContext.clearPendingException();
-        }
-        if (context.hasPendingException()) {
-            return null;
-        }
-
-        // Resolve the prototype from newTarget after constructor argument processing
-        // except for Error constructors where spec-observable ordering requires
-        // newTarget.prototype lookup before message coercion.
-        if (result instanceof JSObject jsObject && !jsObject.isProxy()) {
-            JSObject resolvedPrototype = preResolvedPrototype;
-            if (resolvedPrototype == null && newTarget instanceof JSObject newTargetObject) {
-                resolvedPrototype = resolveConstructorPrototype(constructorContext, function, newTargetObject);
-                if (captureConstructorException(constructorContext)) {
-                    return null;
-                }
-            }
-            if (resolvedPrototype != null) {
-                jsObject.setPrototype(resolvedPrototype);
-            } else {
-                constructorContext.transferPrototype(jsObject, function);
-            }
-            if (jsObject instanceof JSDataView dataView && !dataView.validateConstructorState(context)) {
-                return null;
-            }
-        }
-        return result;
     }
 
     public JSPromise consumeAwaitSuspensionPromise() {
@@ -708,8 +643,7 @@ public final class VirtualMachine {
                 // continues an existing frame.
                 if (!resumeGeneratorExecution && currentFrame != null) {
                     if (currentFrame.getFrameDepth() >= context.getMaxCallDepth()) {
-                        throw new JSVirtualMachineException(
-                                context.throwRangeError("Maximum call stack size exceeded"));
+                        throw new JSVirtualMachineException(context.throwStackOverflow());
                     }
                     if (function == currentFrame.getFunction()) {
                         JSValue result = interpreter.tryRecursiveReturn(function, args, argCount);
@@ -807,13 +741,13 @@ public final class VirtualMachine {
                     }
                     throw new JSVirtualMachineException(e.getMessage(), errorValue);
                 } catch (StackOverflowError stackOverflow) {
-                    // Convert JVM StackOverflowError to JS RangeError
+                    // An overflow outside an opcode handler, or one that left the handler no room for the error.
                     frame.closeVarRefsOnExit();
                     frame.leave();
                     restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
-                    JSValue rangeError = context.throwRangeError("Maximum call stack size exceeded");
+                    JSError rangeError = context.throwStackOverflow(stackOverflow, false);
                     context.clearPendingException();
-                    throw new JSVirtualMachineException("Maximum call stack size exceeded", rangeError);
+                    throw new JSVirtualMachineException(rangeError);
                 } catch (JSErrorException e) {
                     // A spec-defined error raised outside an opcode handler (for example while
                     // building the frame). Keep its type instead of flattening it to "VM error".
@@ -950,14 +884,15 @@ public final class VirtualMachine {
             // completion entered resumes still carrying that completion.
             state.setReturnCompletionValue(generatorReturnValue);
         } finally {
-            context.setConstructorNewTarget(constructing);
-            context.setNativeConstructorNewTarget(nativeConstructing);
+            // The calls come last: they can fail at the end of the Java stack.
             awaitSuspensionEnabled = previousAwaitSuspensionEnabled;
             activeGeneratorState = previousActiveGeneratorState;
             generatorReturnValue = previousGeneratorReturnValue;
             generatorResumeRecords = previousGeneratorResumeRecords;
             generatorResumeIndex = previousGeneratorResumeIndex;
             yieldResult = previousYieldResult;
+            context.setConstructorNewTarget(constructing);
+            context.setNativeConstructorNewTarget(nativeConstructing);
         }
 
         // Check if generator yielded
@@ -1059,15 +994,6 @@ public final class VirtualMachine {
         }
     }
 
-    private boolean isErrorConstructorType(JSConstructorType constructorType) {
-        return switch (constructorType) {
-            case ERROR, EVAL_ERROR, RANGE_ERROR, REFERENCE_ERROR, SYNTAX_ERROR, TYPE_ERROR, URI_ERROR, AGGREGATE_ERROR,
-                    SUPPRESSED_ERROR ->
-                true;
-            default -> false;
-        };
-    }
-
     private boolean isExcludedPropertyKey(Set<JSPropertyKey> excludedKeys, JSPropertyKey key) {
         if (excludedKeys == null || excludedKeys.isEmpty()) {
             return false;
@@ -1105,151 +1031,6 @@ public final class VirtualMachine {
             return null;
         }
         return new NumericPair(leftNumeric, rightNumeric, leftIsBigInt);
-    }
-
-    public boolean ordinaryHasInstance(JSValue constructorValue, JSValue objectValue) {
-        if (constructorValue instanceof JSBoundFunction boundFunction) {
-            return ordinaryHasInstance(boundFunction.getTarget(), objectValue);
-        }
-        if (!(objectValue instanceof JSObject object)) {
-            return false;
-        }
-        if (!(constructorValue instanceof JSObject constructorObject)) {
-            return false;
-        }
-
-        JSValue prototypeValue = constructorObject.get(JSPropertyKey.PROTOTYPE);
-        if (context.hasPendingException()) {
-            JSValue pendingException = context.getPendingException();
-            if (pendingException instanceof JSError jsError) {
-                throw new JSVirtualMachineException(jsError);
-            }
-            throw new JSVirtualMachineException("instanceof check failed");
-        }
-        if (!(prototypeValue instanceof JSObject constructorPrototype)) {
-            throw new JSVirtualMachineException(context.throwTypeError("Function has non-object prototype '"
-                    + JSCall.describeValue(prototypeValue) + "' in instanceof check"));
-        }
-
-        JSObject currentPrototype = object.getPrototype();
-        while (currentPrototype != null) {
-            if (currentPrototype == constructorPrototype) {
-                return true;
-            }
-            currentPrototype = currentPrototype.getPrototype();
-        }
-        return false;
-    }
-
-    /**
-     * Invoke proxy apply trap when calling a proxy as a function. Based on QuickJS js_proxy_call (quickjs.c:50338).
-     *
-     * @param proxy
-     *            The proxy being called
-     * @param thisArg
-     *            The 'this' value for the call
-     * @param args
-     *            The arguments
-     * @return The result of the call
-     */
-    public JSValue proxyApply(JSProxy proxy, JSValue thisArg, JSValue[] args) {
-        if (proxy.isRevoked()) {
-            throw new JSException(context.throwTypeError("Cannot perform 'apply' on a proxy that has been revoked"));
-        }
-
-        JSValue target = proxy.getTarget();
-        if (!JSTypeChecking.isFunction(target)) {
-            throw new JSException(context.throwTypeError("proxy is not a function"));
-        }
-
-        JSValue applyTrap = proxy.getHandler().get("apply");
-        if (applyTrap instanceof JSNull) {
-            applyTrap = JSUndefined.INSTANCE;
-        }
-
-        if (JSTypeChecking.isUndefinedOrMissing(applyTrap)) {
-            if (target instanceof JSProxy targetProxy) {
-                return proxyApply(targetProxy, thisArg, args);
-            }
-            if (target instanceof JSNativeFunction nativeFunc) {
-                return nativeFunc.call(context, thisArg, args);
-            }
-            if (target instanceof JSBytecodeFunction bytecodeFunc) {
-                return execute(bytecodeFunc, thisArg, args);
-            }
-            if (target instanceof JSFunction targetFunc) {
-                return targetFunc.call(context, thisArg, args);
-            }
-            return JSUndefined.INSTANCE;
-        }
-
-        if (!(applyTrap instanceof JSFunction applyFunc)) {
-            throw new JSException(context.throwTypeError("apply trap is not a function"));
-        }
-
-        JSArray argArray = context.createJSArray(args);
-
-        JSValue[] trapArgs = new JSValue[]{proxy.getTarget(), thisArg, argArray};
-        return applyFunc.call(context, proxy.getHandler(), trapArgs);
-    }
-
-    /**
-     * Invoke proxy construct trap when calling a proxy with 'new'. Based on QuickJS js_proxy_call_constructor
-     * (quickjs.c:50304).
-     *
-     * @param proxy
-     *            The proxy being constructed
-     * @param args
-     *            The arguments
-     * @return The constructed object
-     */
-    public JSValue proxyConstruct(JSProxy proxy, JSValue[] args, JSValue newTarget) {
-        if (proxy.isRevoked()) {
-            throw new JSException(
-                    context.throwTypeError("Cannot perform 'construct' on a proxy that has been revoked"));
-        }
-
-        JSValue target = proxy.getTarget();
-        if (!JSTypeChecking.isConstructor(target)) {
-            throw new JSException(context.throwTypeError("proxy is not a constructor"));
-        }
-
-        JSValue constructTrap = proxy.getHandler().get("construct");
-        if (constructTrap instanceof JSNull) {
-            constructTrap = JSUndefined.INSTANCE;
-        }
-
-        if (JSTypeChecking.isUndefinedOrMissing(constructTrap)) {
-            // ES2024 10.5.13 step 7: If trap is undefined, return ? Construct(target, args, newTarget)
-            if (target instanceof JSProxy targetProxy) {
-                return proxyConstruct(targetProxy, args, newTarget);
-            }
-            if (target instanceof JSFunction targetFunc) {
-                JSValue result = constructFunction(targetFunc, args, newTarget);
-                if (result == null) {
-                    throw new JSException(context.getPendingException());
-                }
-                return result;
-            }
-            throw new JSException(context.throwTypeError("proxy target is not a constructor"));
-        }
-
-        if (!(constructTrap instanceof JSFunction constructFunc)) {
-            throw new JSException(context.throwTypeError("construct trap is not a function"));
-        }
-
-        JSArray argArray = context.createJSArray(args);
-
-        JSValue[] trapArgs = new JSValue[]{target, argArray, newTarget};
-
-        JSValue result = constructFunc.call(context, proxy.getHandler(), trapArgs);
-
-        if (!(result instanceof JSObject)) {
-            throw new JSException(context.throwTypeError("'construct' on proxy: trap returned non-object ('"
-                    + JSTypeConversions.toString(context, result) + "')"));
-        }
-
-        return result;
     }
 
     JSValue readReferenceValue(StackFrame frame, Opcode makeRefOpcode, int refIndex) {
@@ -1730,10 +1511,6 @@ public final class VirtualMachine {
             return null;
         }
         return value.toString();
-    }
-
-    private static JSObject resolveConstructorPrototype(JSContext realm, JSFunction function, JSObject newTarget) {
-        return realm.getPrototypeFromConstructor(newTarget, realm.getIntrinsicDefaultPrototypeName(function));
     }
 
     private static JSString symbolName(JSSymbol symbol) {

@@ -28,6 +28,7 @@ import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.JSProxy;
 import com.caoccao.qjs4j.core.JSRangeError;
 import com.caoccao.qjs4j.core.JSReferenceError;
 import com.caoccao.qjs4j.core.JSStackFrame;
@@ -39,6 +40,7 @@ import com.caoccao.qjs4j.core.JSURIError;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
+import com.caoccao.qjs4j.utils.JavaStack;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
@@ -69,6 +71,7 @@ public final class JSErrorReporter {
     private List<StackTraceElement> errorStackTrace;
     private List<TraceFrame> lastFrames = Collections.emptyList();
     private String lastFrameText = "";
+    private final OverflowRecovery overflowRecovery = new OverflowRecovery();
     private JSNativeFunction stackGetter;
     private JSNativeFunction stackSetter;
 
@@ -392,6 +395,36 @@ public final class JSErrorReporter {
     }
 
     /**
+     * Throw the RangeError for code that has gone too deep.
+     *
+     * @return the error
+     * @throws StackOverflowError
+     *             if there is no room on the Java stack to create the error
+     */
+    public JSError throwStackOverflow() {
+        JavaStack.reserve();
+        return throwError(JSRangeError.NAME, "Maximum call stack size exceeded");
+    }
+
+    /**
+     * Throw the RangeError for code that has used up the Java stack.
+     *
+     * @param overflow
+     *            what the caller has caught
+     * @param required
+     *            whether the caller is where the script handles the error
+     * @return the error
+     * @throws StackOverflowError
+     *             the same one if a caller further out is to create the error, because there is no room for it yet
+     */
+    public JSError throwStackOverflow(StackOverflowError overflow, boolean required) {
+        if (!overflowRecovery.hasRoom(overflow, required)) {
+            throw overflow;
+        }
+        return throwError(JSRangeError.NAME, "Maximum call stack size exceeded");
+    }
+
+    /**
      * Where a frame is, in V8's form: {@code file:line:column}, with the file of code that came from {@code eval} given
      * as {@code eval at caller (location), <anonymous>}.
      */
@@ -445,7 +478,11 @@ public final class JSErrorReporter {
         if (receiver instanceof JSFunction function && !getNameProperty(function).isEmpty()) {
             return getNameProperty(function);
         }
-        for (JSObject object = receiver.getPrototype(); object != null; object = object.getPrototype()) {
+        if (receiver.isProxy()) {
+            return JSProxy.NAME;
+        }
+        for (JSObject object = receiver.getPrototype(); object != null
+                && !object.isProxy(); object = object.getPrototype()) {
             if (object.getOwnDataPropertyForDiagnostics(JSPropertyKey.CONSTRUCTOR) instanceof JSFunction constructor) {
                 // The name the constructor was compiled with survives `delete C.name`, as V8's does.
                 String constructorName = getNameProperty(constructor).isEmpty()

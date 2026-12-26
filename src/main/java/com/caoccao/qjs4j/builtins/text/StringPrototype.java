@@ -289,17 +289,9 @@ public final class StringPrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String pattern;
-        if (all && argument instanceof JSRegExp regexp) {
-            pattern = regexp.getPattern();
-        } else {
-            pattern = argument instanceof JSUndefined ? "" : JSTypeConversions.toJavaString(context, argument);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-        JSRegExp regexp = context.createJSRegExp(pattern, all ? "g" : "");
-        if (context.hasPendingException()) {
+        JSValue pattern = all && argument instanceof JSRegExp source ? new JSString(source.getPattern()) : argument;
+        JSValue flags = all ? new JSString("g") : JSUndefined.INSTANCE;
+        if (!(JSRegExp.createFromRawArgs(context, pattern, flags) instanceof JSRegExp regexp)) {
             return JSUndefined.INSTANCE;
         }
         JSValue method = regexp.get(methodKey);
@@ -750,10 +742,9 @@ public final class StringPrototype {
                 return JSUndefined.INSTANCE;
             }
             if (!(splitter instanceof JSUndefined) && !(splitter instanceof JSNull)) {
-                if (!(splitter instanceof JSFunction splitFunction)) {
-                    return context.throwTypeError("not a function");
-                }
-                return splitFunction.call(context, separatorObject, thisArg, limitArg);
+                return JSTypeChecking.isCallable(splitter)
+                        ? JSCall.call(context, splitter, separatorObject, thisArg, limitArg)
+                        : context.throwTypeError("not a function");
             }
         }
 

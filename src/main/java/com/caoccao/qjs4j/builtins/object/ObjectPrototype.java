@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.object;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PrototypeWalk;
 
 /**
  * Object prototype methods and constructors. Implements ECMAScript Object built-in methods.
@@ -153,7 +154,7 @@ public final class ObjectPrototype {
 
         JSValue accessor = args[1];
 
-        if (!(accessor instanceof JSFunction function)) {
+        if (!(accessor instanceof JSObject function) || !JSTypeChecking.isCallable(function)) {
             return context.throwTypeError(getter
                     ? "Object.prototype.__defineGetter__: Expecting function"
                     : "Object.prototype.__defineSetter__: Expecting function");
@@ -274,21 +275,19 @@ public final class ObjectPrototype {
 
     private static JSValue getValueWithReceiver(JSContext context, JSObject object, JSPropertyKey key,
             JSValue receiver) {
+        PrototypeWalk walk = new PrototypeWalk(context);
         JSObject currentObject = object;
         while (currentObject != null) {
             JSPropertyDescriptor descriptor = currentObject.getOwnPropertyDescriptor(key);
             if (descriptor != null) {
                 if (descriptor.isAccessorDescriptor()) {
-                    JSFunction getter = descriptor.getGetter();
-                    if (getter == null) {
-                        return JSUndefined.INSTANCE;
-                    }
-                    return getter.call(context, receiver);
+                    JSObject getter = descriptor.getGetter();
+                    return getter == null ? JSUndefined.INSTANCE : JSCall.call(context, getter, receiver);
                 }
                 JSValue value = descriptor.getValue();
                 return value != null ? value : JSUndefined.INSTANCE;
             }
-            currentObject = currentObject.getPrototype();
+            currentObject = context.hasPendingException() ? null : walk.next(currentObject);
         }
         return JSUndefined.INSTANCE;
     }
@@ -310,19 +309,20 @@ public final class ObjectPrototype {
             return JSBoolean.FALSE;
         }
 
-        if (!(thisArg instanceof JSObject thisObj)) {
-            return context.throwTypeError("Object.prototype.isPrototypeOf called on null or undefined");
+        if (thisArg.isNullOrUndefined()) {
+            return context.throwTypeError("Cannot convert undefined or null to object");
+        }
+        // The object for a primitive is a new one, which no chain has.
+        if (!(thisArg instanceof JSObject thisObject)) {
+            return JSBoolean.FALSE;
         }
 
-        // Walk up the prototype chain
-        JSObject proto = obj.getPrototype();
-        while (proto != null) {
-            if (proto == thisObj) {
+        PrototypeWalk walk = new PrototypeWalk(context);
+        for (JSObject link = walk.next(obj); link != null; link = walk.next(link)) {
+            if (link == thisObject) {
                 return JSBoolean.TRUE;
             }
-            proto = proto.getPrototype();
         }
-
         return JSBoolean.FALSE;
     }
 
@@ -350,17 +350,21 @@ public final class ObjectPrototype {
         JSPropertyKey key = JSPropertyKey.fromValue(context, prop);
 
         // Walk up the prototype chain per spec B.2.2.4
+        PrototypeWalk walk = new PrototypeWalk(context);
         JSObject current = obj;
         while (current != null) {
             JSPropertyDescriptor desc = current.getOwnPropertyDescriptor(key);
             if (desc != null) {
                 if (desc.isAccessorDescriptor()) {
-                    JSFunction accessor = getter ? desc.getGetter() : desc.getSetter();
+                    JSObject accessor = getter ? desc.getGetter() : desc.getSetter();
                     return accessor != null ? accessor : JSUndefined.INSTANCE;
                 }
                 return JSUndefined.INSTANCE;
             }
-            current = current.getPrototype();
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+            current = walk.next(current);
         }
 
         return JSUndefined.INSTANCE;
@@ -419,10 +423,9 @@ public final class ObjectPrototype {
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
-        if (toStringMethod instanceof JSFunction func) {
-            return func.call(context, thisArg);
-        }
-        return context.throwTypeError("toString is not a function");
+        return JSTypeChecking.isCallable(toStringMethod)
+                ? JSCall.call(context, toStringMethod, thisArg)
+                : context.throwTypeError("toString is not a function");
     }
 
     /**

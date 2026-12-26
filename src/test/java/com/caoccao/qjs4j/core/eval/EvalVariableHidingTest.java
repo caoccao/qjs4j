@@ -48,7 +48,57 @@ public class EvalVariableHidingTest extends BaseJavetTest {
                 """
                         try { ((arguments, a = eval('var arguments')) => {})(); 'declared'; } catch (e) { e.message; }""",
                 """
-                        (function (a = eval('{ function arguments() {} }')) { return typeof arguments; })()""");
+                        try { (function (a = eval('eval("var arguments = 5")')) {})(); 'declared'; } catch (e) { e.message; }""",
+                """
+                        try { (function arguments(a = eval('var arguments = 1')) {})(); 'declared'; } catch (e) { e.message; }""",
+                """
+                        (function (a = eval('(() => eval("var arguments = 5; arguments"))()')) { return a + typeof arguments; })()""");
+    }
+
+    @Test
+    public void testArgumentsInBlocks() {
+        assertStringWithJavet("""
+                (function () {
+                  { let arguments = 1; try { eval('var arguments'); } catch (e) { return e.message; } }
+                  return 'declared';
+                })()""", """
+                (function (a = 1) {
+                  const arguments = 1;
+                  try { eval('var arguments'); } catch (e) { return e.message; }
+                  return 'declared';
+                })()""", """
+                (() => {
+                  { class arguments {} try { eval('function arguments() {}'); } catch (e) { return e.message; } }
+                  return 'declared';
+                })()""",
+                """
+                        (function () { { let arguments = 1; eval('{ function arguments() {} }'); } return typeof arguments; })()""",
+                """
+                        (function () { try { throw 1; } catch (arguments) { eval('var arguments = 3'); return arguments + ''; } })()""");
+    }
+
+    @Test
+    public void testArgumentsOfABlockFunction() {
+        // Annex B.3.2.3: the function gets no variable where one would clash with the implicit arguments object.
+        assertStringWithJavet("""
+                (function (a = eval('{ function arguments() {} }')) { return typeof arguments; })()""", """
+                (function (a = eval('{ function arguments() {} } typeof arguments')) { return a; })()""", """
+                (function (a = eval('var inner; { inner = typeof arguments; function arguments() {} } inner')) {
+                  return [a, typeof arguments].join();
+                })()""", """
+                (function (a = eval("eval('{ function arguments() {} }')")) { return typeof arguments; })()""", """
+                (function* (a = eval('{ function arguments() {} }')) { yield typeof arguments; })().next().value""", """
+                (function (arguments, a = eval('{ function arguments() {} } typeof arguments')) { return a; })(1)""",
+                """
+                        (function (a = eval('switch (1) { case 1: function arguments() {} } typeof arguments')) { return a; })()""",
+                """
+                        ((a = eval('{ function arguments() {} } typeof arguments')) => a)()""", """
+                        (function (a = 1) { eval('{ function arguments() {} }'); return typeof arguments; })()""", """
+                        (function (a = () => typeof arguments) {
+                          const before = typeof arguments;
+                          { function arguments() {} }
+                          return before + typeof arguments + a();
+                        })()""");
     }
 
     @Test
@@ -326,7 +376,7 @@ public class EvalVariableHidingTest extends BaseJavetTest {
 
     @Test
     public void testNameOfTheFunctionInItsParameterList() {
-        // To eval code in the parameter list the name is a lexical binding, as in V8.
+        // The name is bound outside the environment that the variables of the eval are in, so each hides it.
         assertStringWithJavet("""
                 try { (function f(a = eval('var f = 1')) {})(); 'declared'; } catch (e) { e.name + e.message; }""", """
                 try { (function f(a = eval('var f')) {})(); 'declared'; } catch (e) { e.name + e.message; }""",

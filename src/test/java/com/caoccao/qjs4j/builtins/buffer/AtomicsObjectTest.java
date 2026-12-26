@@ -47,15 +47,13 @@ public class AtomicsObjectTest extends BaseJavetTest {
     }
 
     private void assertWaitArgumentErrors(JSNativeCallback waitOperation, JSInt32Array arr) {
-        // Test 3: Invalid arguments
-        assertTypeError(callBuiltin(waitOperation, null, arr, 0));
+        // Non-TypedArray argument, or none
+        assertTypeError(callBuiltin(waitOperation, null));
         context.clearPendingException();
-
-        // Test 4: Non-TypedArray argument
         assertTypeError(callBuiltin(waitOperation, null, 1, 0, 0));
         context.clearPendingException();
 
-        // Test 5: Out of bounds index
+        // Out of bounds index
         assertRangeError(callBuiltin(waitOperation, null, arr, 10, 0));
         context.clearPendingException();
     }
@@ -75,6 +73,24 @@ public class AtomicsObjectTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAccessIndexes() {
+        assertStringWithJavet(
+                """
+                        const array = new Int32Array([7]);
+                        const log = [];
+                        for (const index of [0, 1, -1, 1.5, -0.5, NaN, Infinity, 2 ** 53, '0', '9', true, undefined, { valueOf() { return 3; } }]) {
+                          try { log.push(Atomics.load(array, index)); } catch (e) { log.push(e.name + ': ' + e.message); }
+                        }
+                        log.join('; ')""",
+                """
+                        const log = [];
+                        for (const name of ['store', 'add', 'compareExchange', 'notify']) {
+                          try { Atomics[name](new Int32Array(2), 2, 0, 0); } catch (e) { log.push(e.name + ': ' + e.message); }
+                        }
+                        log.join('; ')""");
+    }
+
+    @Test
     public void testAdd() {
         JSInt32Array arr = sharedInts(4, 10, 20);
 
@@ -85,11 +101,7 @@ public class AtomicsObjectTest extends BaseJavetTest {
         assertAtomicUpdate(atomics()::add, arr, 1, 20, 17, -3);
 
         // Test edge cases
-        JSValue error = atomics().add(context, null, new JSValue[]{arr}); // too few args
-        assertTypeError(error);
-        context.clearPendingException();
-
-        error = atomics().add(context, null, nativeArguments(1, 0, 5)); // not
+        JSValue error = atomics().add(context, null, nativeArguments(1, 0, 5)); // not
         // typed
         // array
         assertTypeError(error);
@@ -109,6 +121,39 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
         // Test AND with 0: 10 & 0 = 0
         assertAtomicUpdate(atomics()::and, arr, 1, 10, 0, 0);
+    }
+
+    @Test
+    public void testBufferThatShrinksDuringAConversion() {
+        // A view that is out of bounds or detached is a TypeError. One that follows the length of its buffer is not,
+        // and an element that it has lost is a RangeError.
+        assertStringWithJavet(
+                """
+                        const effects = {
+                          detach: buffer => buffer.transfer(), empty: buffer => buffer.resize(0), half: buffer => buffer.resize(8),
+                          odd: buffer => buffer.resize(6), grow: buffer => buffer.resize(32)
+                        };
+                        const lines = [];
+                        for (const Type of [Int8Array, Uint16Array, Int32Array, BigInt64Array]) {
+                          const one = Type === BigInt64Array ? 1n : 1;
+                          for (const method of ['load', 'store', 'add', 'exchange', 'compareExchange']) {
+                            for (const effect in effects) {
+                              for (const view of [[], [0, 1], [8]]) {
+                                for (const position of [1, 2, 3]) {
+                                  const buffer = new ArrayBuffer(16, { maxByteLength: 64 });
+                                  const array = new Type(buffer, ...view);
+                                  const args = [array, array.length - 1, one, one];
+                                  const value = args[position];
+                                  args[position] = { valueOf() { effects[effect](buffer); return value; } };
+                                  let result;
+                                  try { result = String(Atomics[method](...args)); } catch (e) { result = e.name; }
+                                  lines.push([Type.name, method, effect, view, position, result].join());
+                                }
+                              }
+                            }
+                          }
+                        }
+                        lines.join('\\n')""");
     }
 
     @Test
@@ -208,6 +253,40 @@ public class AtomicsObjectTest extends BaseJavetTest {
         assertNumberValue(atomics().load(context, null, nativeArguments(arr, 0)), 111.0);
 
         assertNumberValue(atomics().load(context, null, nativeArguments(arr, 1)), 222.0);
+    }
+
+    @Test
+    public void testMissingArguments() {
+        assertStringWithJavet(
+                """
+                        const lines = [];
+                        for (const name of ['load', 'store', 'add', 'sub', 'and', 'or', 'xor', 'exchange', 'compareExchange', 'notify']) {
+                          for (const args of [[], [{}], [new Int32Array([3, 4])], [new Int32Array([3, 4]), 1], [new BigInt64Array(2), 1]]) {
+                            let result;
+                            try { result = Atomics[name](...args) + ' ' + args[0]; } catch (e) { result = e.name; }
+                            lines.push(name + args.length + ' ' + result);
+                          }
+                        }
+                        lines.join('\\n')""",
+                """
+                        const shared = new Int32Array(new SharedArrayBuffer(8));
+                        shared[0] = 1;
+                        [Atomics.wait(shared), Atomics.wait(shared, 0), Atomics.waitAsync(shared, 0).value].join()""");
+    }
+
+    @Test
+    public void testMissingArgumentsOfASubtypeArray() {
+        // A host may pass an array that holds typed arrays only.
+        JSInt32Array array = context.createJSInt32Array(1);
+        array.setElement(0, 5);
+        AtomicsObject atomics = new AtomicsObject();
+        assertThat(atomics.add(context, JSUndefined.INSTANCE, new JSInt32Array[]{array})).isEqualTo(JSNumber.of(5));
+        assertThat(atomics.compareExchange(context, JSUndefined.INSTANCE, new JSInt32Array[]{array}))
+                .isEqualTo(JSNumber.of(5));
+        assertThat(atomics.exchange(context, JSUndefined.INSTANCE, new JSInt32Array[]{array}))
+                .isEqualTo(JSNumber.of(5));
+        assertThat(atomics.store(context, JSUndefined.INSTANCE, new JSInt32Array[]{array})).isEqualTo(JSNumber.of(0));
+        assertThat(context.hasPendingException()).isFalse();
     }
 
     @Test
@@ -442,6 +521,45 @@ public class AtomicsObjectTest extends BaseJavetTest {
         assertStringValue(waitPromise.getResult(), "timed-out");
 
         assertWaitArgumentErrors(atomics()::waitAsync, arr);
+    }
+
+    @Test
+    public void testWaitInAContextThatMustNotWait() {
+        context.setWaitable(false);
+        // The arguments are converted first, and then it does not matter what the element is.
+        assertThat(context
+                .eval("""
+                        const results = [];
+                        const array = new Int32Array(new SharedArrayBuffer(8));
+                        array[0] = 1;
+                        const log = name => ({ valueOf() { results.push(name); return 0; } });
+                        for (const act of [
+                          () => Atomics.wait(array), () => Atomics.wait(array, 0, 1, 0), () => Atomics.wait(array, log('i'), log('v'), log('t')),
+                          () => Atomics.wait(array, 0, 0, { valueOf() { throw 'timeout'; } }), () => Atomics.wait(array, 9, 0, log('t')),
+                          () => Atomics.waitAsync(array, 0, 0, log('t')).value
+                        ]) {
+                          try { results.push(act()); } catch (e) { results.push(e.name ?? e); }
+                        }
+                        results.join()""")
+                .toString()).isEqualTo("TypeError,TypeError,i,v,t,TypeError,timeout,RangeError,t,not-equal");
+        context.setWaitable(true);
+        assertThat(context.eval("Atomics.wait(new Int32Array(new SharedArrayBuffer(8)), 0, 1)").toString())
+                .isEqualTo("not-equal");
+    }
+
+    @Test
+    public void testWaitReadsTheElementAfterTheTimeout() {
+        assertStringWithJavet("""
+                const results = [];
+                for (const wait of [Atomics.wait, (...args) => Atomics.waitAsync(...args).value]) {
+                  const array = new Int32Array(new SharedArrayBuffer(8));
+                  results.push(wait(array, 0, 1, { valueOf() { array[0] = 1; return 0; } }));
+                  results.push(wait(array, 0, 1, { valueOf() { array[0] = 2; return 0; } }));
+                  for (const timeout of [Symbol(), 1n, { valueOf() { throw new RangeError('timeout'); } }]) {
+                    try { results.push(wait(array, 0, 5, timeout)); } catch (e) { results.push(e.name); }
+                  }
+                }
+                results.join()""");
     }
 
     @Test

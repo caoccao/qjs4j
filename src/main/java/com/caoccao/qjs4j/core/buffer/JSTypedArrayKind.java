@@ -127,7 +127,11 @@ public enum JSTypedArrayKind {
         } else if (source instanceof JSArray array) {
             count = toTypedArrayLength(array.getLength(), bytesPerElement);
         } else if (source instanceof JSObject object) {
+            // InitializeTypedArrayFromArrayLike reads the length once.
             count = toTypedArrayLength(context, object.get(JSPropertyKey.LENGTH), bytesPerElement);
+            JSTypedArray result = allocate(context, count);
+            result.setElements(object, 0, count);
+            return result;
         } else {
             return allocate(context, toTypedArrayLength(context, source, bytesPerElement));
         }

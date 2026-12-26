@@ -61,10 +61,20 @@ deliberate limit.
   and the date styles on JDK 17/18; the JDK's CLDR version, which dates use, differs from V8's ICU
   data.
 - `Intl.NumberFormat` does not copy errors of V8: the pattern of a country's own currency for other
-  currencies (`US$1,234.50` in `en-DE`), `5%` for 5 `percent-per-hour`, and ranges with the digits
-  of the locale in spite of `numberingSystem: 'latn'`.
+  currencies (`US$1,234.50` in `en-DE`), `5%` for 5 `percent-per-hour`, ranges with the digits
+  of the locale in spite of `numberingSystem: 'latn'`, and a `TypeError` for a number with more than
+  999,999 digits before or after the decimal point.
 - Strings that are calendars or time zones of `Temporal` follow the grammar of the specification. V8
   accepts `T03:04Z` and rejects `0304+01:00`.
+- `Array.prototype.sort` and `toSorted` go through all indices of an array-like, as the specification
+  has it, however long that takes. V8 throws a `RangeError` for a length of 2^30 or more.
+- A `TypedArray` constructor reads the prototype of `new.target` before it looks at an iterable or an
+  array-like, as the specification has it. V8 calls the iterator or reads the length first.
+- A `for…in` loop over an object that inherits from a proxy includes the keys of the proxy's prototypes, as the
+  specification has it. V8 leaves out what is behind the first proxy unless the loop is over a proxy. Where that chain
+  is endless, qjs4j throws the `RangeError` that V8 throws for the proxy itself.
+- `Math` functions other than `sinh`, `cosh` and `tanh` can differ from V8's correctly rounded
+  results in the last digit, which the specification leaves open.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors
   (test262 checks their identity), where V8 15 uses its own accessor functions.
 - `JSON.parse` error messages and `console` string quoting/layout differ from V8's wording.
@@ -72,7 +82,7 @@ deliberate limit.
   report QuickJS-style messages, not V8's `Super constructor … is not a constructor`.
 - An `await using` disposer that throws without awaiting is called once, as DisposeResources
   specifies. When a null `await using` resource is still to be awaited and a `using` resource
-  follows in disposal order, V8 15.8 calls the throwing disposer a second time and throws a
+  follows in disposal order, V8 15.9 calls the throwing disposer a second time and throws a
   `SuppressedError` of its error suppressing itself; its `AsyncDisposableStack` calls it once.
 
 

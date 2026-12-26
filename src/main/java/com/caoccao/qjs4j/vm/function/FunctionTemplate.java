@@ -38,8 +38,6 @@ public final class FunctionTemplate {
     private BytecodeAnalysis analysis;
     public final boolean arrow;
     public final boolean async;
-    /** See {@link JSBytecodeFunction#getBodyScopeEnteredLocalIndex()}. */
-    public int bodyScopeEnteredLocalIndex = -1;
     public final Bytecode bytecode;
     public final FunctionCaches caches;
     public String[] capturedVarNames;
@@ -51,10 +49,7 @@ public final class FunctionTemplate {
     private DirectEvalScope creationScope = DirectEvalScope.NONE;
     public boolean displaysAsArgumentsObjectInToString;
     public final boolean generator;
-    public boolean hasArgumentsParameterBinding;
     public boolean hasParameterExpressions;
-    /** See {@link JSBytecodeFunction#getInheritedParameterScopeFunctionNames()}. Never null. */
-    public Set<String> inheritedParameterScopeFunctionNames = Set.of();
     /** See {@link #isInstanceInitializer()}. */
     private boolean instanceInitializer;
     public final int length;
@@ -65,8 +60,6 @@ public final class FunctionTemplate {
     /** The value that the {@code name} property of each closure starts with. */
     public final JSString nameValue;
     public boolean numericCallbackProfiled;
-    /** See {@link JSBytecodeFunction#getParameterScopeFunctionName()}. */
-    public String parameterScopeFunctionName;
     /** See {@link JSBytecodeFunction#getScriptLexicalNames()}. Never null. */
     public Set<String> scriptLexicalNames = Set.of();
     public final int selfCaptureIndex;
@@ -107,18 +100,14 @@ public final class FunctionTemplate {
     private FunctionTemplate(FunctionTemplate original, Bytecode replacement) {
         this(replacement, original.name, original.length, original.constructor, original.async, original.generator,
                 original.arrow, original.strict, original.selfCaptureIndex);
-        bodyScopeEnteredLocalIndex = original.bodyScopeEnteredLocalIndex;
         capturedVarNames = original.capturedVarNames;
         captureSourceInfos = original.captureSourceInfos;
         classPrivateSymbols = original.classPrivateSymbols;
         creationScope = original.creationScope;
         displaysAsArgumentsObjectInToString = original.displaysAsArgumentsObjectInToString;
-        hasArgumentsParameterBinding = original.hasArgumentsParameterBinding;
         hasParameterExpressions = original.hasParameterExpressions;
         scriptLexicalNames = original.scriptLexicalNames;
-        inheritedParameterScopeFunctionNames = original.inheritedParameterScopeFunctionNames;
         instanceInitializer = original.instanceInitializer;
-        parameterScopeFunctionName = original.parameterScopeFunctionName;
         selfLocalIndex = original.selfLocalIndex;
         sourceCode = original.sourceCode;
         staticInitializer = original.staticInitializer;

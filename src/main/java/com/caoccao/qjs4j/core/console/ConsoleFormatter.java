@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.console;
 
 import com.caoccao.qjs4j.builtins.date.DatePrototype;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PrototypeWalk;
 
 import java.util.*;
 
@@ -493,6 +494,30 @@ public final class ConsoleFormatter {
         return CLASS_NAMES.getOrDefault(object.getClass(), JSObject.NAME);
     }
 
+    /**
+     * Node's {@code hasBuiltInToString}: whether {@code %s} inspects an object rather than calling its
+     * {@code toString}, because the {@code toString} it would get is a built-in one.
+     */
+    private boolean hasBuiltInToString(JSObject object) {
+        JSValue toString = object.get(JSPropertyKey.TO_STRING);
+        if (!JSTypeChecking.isCallable(toString)) {
+            return true;
+        }
+        if (object.hasOwnProperty(JSPropertyKey.TO_STRING)) {
+            return false;
+        }
+        PrototypeWalk walk = new PrototypeWalk(context);
+        JSObject pointer = walk.next(object);
+        while (pointer != null && !pointer.hasOwnProperty(JSPropertyKey.TO_STRING)) {
+            pointer = walk.next(pointer);
+        }
+        if (pointer == null) {
+            return true;
+        }
+        JSPropertyDescriptor descriptor = pointer.getOwnPropertyDescriptor(JSPropertyKey.CONSTRUCTOR);
+        return descriptor != null && descriptor.getValue() instanceof JSNativeFunction;
+    }
+
     private boolean isAsciiIdentifier(String value) {
         if (value == null || value.isEmpty()) {
             return false;
@@ -540,29 +565,6 @@ public final class ConsoleFormatter {
 
     private static String braces(List<String> entries) {
         return "{ " + String.join(", ", entries) + " }";
-    }
-
-    /**
-     * Node's {@code hasBuiltInToString}: whether {@code %s} inspects an object rather than calling its
-     * {@code toString}, because the {@code toString} it would get is a built-in one.
-     */
-    private static boolean hasBuiltInToString(JSObject object) {
-        JSValue toString = object.get(JSPropertyKey.TO_STRING);
-        if (!(toString instanceof JSFunction)) {
-            return true;
-        }
-        if (object.hasOwnProperty(JSPropertyKey.TO_STRING)) {
-            return false;
-        }
-        JSObject pointer = object.getPrototype();
-        while (pointer != null && !pointer.hasOwnProperty(JSPropertyKey.TO_STRING)) {
-            pointer = pointer.getPrototype();
-        }
-        if (pointer == null) {
-            return true;
-        }
-        JSPropertyDescriptor descriptor = pointer.getOwnPropertyDescriptor(JSPropertyKey.CONSTRUCTOR);
-        return descriptor != null && descriptor.getValue() instanceof JSNativeFunction;
     }
 
     private static boolean isNegativeZero(double value) {

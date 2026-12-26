@@ -29,6 +29,10 @@ final class IntlListFormatBuiltins {
     }
 
     static JSValue createListFormat(JSContext context, JSObject prototype, JSValue[] args) {
+        JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "ListFormat");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         try {
             Locale locale = resolveLocale(context, args, 0);
             if (context.hasPendingException()) {
@@ -63,7 +67,8 @@ final class IntlListFormatBuiltins {
             }
 
             JSIntlListFormat listFormat = new JSIntlListFormat(context, locale, style, type);
-            return IntlFormatOptions.initializePrototype(context, listFormat, prototype, "ListFormat");
+            listFormat.setPrototype(resolvedPrototype);
+            return listFormat;
         } catch (IllegalArgumentException e) {
             return context.throwRangeError(e.getMessage());
         }

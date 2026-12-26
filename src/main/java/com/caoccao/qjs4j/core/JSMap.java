@@ -120,11 +120,12 @@ public final class JSMap extends JSKeyedCollection {
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        JSMap mapObj = context.createJSMap();
-        CollectionInitializer.initializePrototypeFromNewTarget(context, mapObj, NAME);
+        JSObject prototype = JSCall.newTargetPrototype(context, NAME);
         if (context.hasPendingException()) {
-            return mapObj;
+            return CollectionInitializer.returnAbruptResult(context, prototype);
         }
+        JSMap mapObj = context.createJSMap();
+        mapObj.setPrototype(prototype);
         return CollectionInitializer.initializeFromIterable(context, mapObj, args, true);
     }
 

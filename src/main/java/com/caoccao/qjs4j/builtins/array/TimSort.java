@@ -25,7 +25,7 @@ import java.util.Comparator;
 /**
  * TimSort as V8 runs {@code Array.prototype.sort} ({@code third_party/v8/builtins/array-sort.tq}, a port of CPython's
  * {@code listsort}): natural runs are found and extended to a minimum length by binary insertion, then merged with
- * galloping. As in V8 15.8 (and CPython 3.13), the minimum run lengths divide the array evenly, and the pending runs
+ * galloping. As in V8 15.9 (and CPython 3.13), the minimum run lengths divide the array evenly, and the pending runs
  * are merged by the powersort policy. An array shorter than {@link #MIN_TIMSORT_LENGTH} is sorted by binary insertion
  * alone.
  * <p>
@@ -43,7 +43,7 @@ final class TimSort<T> {
     /** Galloping starts after this many consecutive wins of one run. */
     private static final int MIN_GALLOP_WINS = 7;
     /**
-     * V8 sorts shorter arrays by binary insertion alone, without looking for runs. V8 15.8, which the test suite
+     * V8 sorts shorter arrays by binary insertion alone, without looking for runs. V8 15.9, which the test suite
      * compares with, does so below 16 elements; V8 14.6 did so below 8.
      */
     private static final int MIN_TIMSORT_LENGTH = 16;

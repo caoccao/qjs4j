@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.builtins.array.ArrayJoinStack;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.error.*;
@@ -61,7 +62,7 @@ public final class JSContext implements AutoCloseable {
     /**
      * Arrays whose {@code join} or {@code toLocaleString} is running, by identity: V8's cycle detection.
      */
-    private final Set<JSObject> arrayJoinStack;
+    private final ArrayJoinStack arrayJoinStack;
     private final Deque<JSStackFrame> callStack;
     private boolean closed;
     // The code compiled from the same source, which its evaluations share
@@ -157,7 +158,7 @@ public final class JSContext implements AutoCloseable {
         this.functionPrototypeShape = rootShape.addProperty(JSPropertyKey.CONSTRUCTOR,
                 JSShape.WRITABLE | JSShape.CONFIGURABLE);
         this.callStack = new ArrayDeque<>();
-        this.arrayJoinStack = Collections.newSetFromMap(new IdentityHashMap<>());
+        this.arrayJoinStack = new ArrayJoinStack();
         this.errorReporter = new JSErrorReporter(this);
         this.globalLexicalScope = new GlobalLexicalScope();
         this.waitable = true;
@@ -973,9 +974,9 @@ public final class JSContext implements AutoCloseable {
      * The arrays whose {@code join} or {@code toLocaleString} is running in this realm. A join that meets an array
      * already on it renders that array as the empty string, as V8 does, instead of recursing until the stack overflows.
      *
-     * @return the set, by identity
+     * @return the arrays
      */
-    public Set<JSObject> getArrayJoinStack() {
+    public ArrayJoinStack getArrayJoinStack() {
         return arrayJoinStack;
     }
 
@@ -1986,6 +1987,32 @@ public final class JSContext implements AutoCloseable {
         return errorReporter.throwError(JSReferenceError.NAME, message);
     }
 
+    /**
+     * Throw the RangeError for code that has gone too deep.
+     *
+     * @return the error
+     * @throws StackOverflowError
+     *             if there is no room on the Java stack to create the error
+     */
+    public JSError throwStackOverflow() {
+        return errorReporter.throwStackOverflow();
+    }
+
+    /**
+     * Throw the RangeError for code that has used up the Java stack.
+     *
+     * @param overflow
+     *            what the caller has caught
+     * @param required
+     *            whether the caller is where the script handles the error, so that it must not miss it
+     * @return the error
+     * @throws StackOverflowError
+     *             the same one if a caller further out is to create the error, because there is no room for it yet
+     */
+    public JSError throwStackOverflow(StackOverflowError overflow, boolean required) {
+        return errorReporter.throwStackOverflow(overflow, required);
+    }
+
     public JSError throwSyntaxError(String message) {
         return errorReporter.throwError(JSSyntaxError.NAME, message);
     }
@@ -2012,10 +2039,6 @@ public final class JSContext implements AutoCloseable {
 
     public boolean transferPrototype(JSObject receiver, String constructorName) {
         return realmIntrinsics.transferPrototype(receiver, constructorName);
-    }
-
-    public boolean transferPrototypeFromConstructor(JSObject receiver, JSObject constructor) {
-        return realmIntrinsics.transferPrototypeFromConstructor(receiver, constructor);
     }
 
     /** Record a successful match: see {@link RegExpLegacyStatics#update}. */

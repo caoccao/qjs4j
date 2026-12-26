@@ -278,7 +278,7 @@ public final class PropertyOpcodes {
             JSPropertyKey fieldKey = frame.caches.getPropertyKey(fieldNameAtom);
             boolean defineSucceeded = object.defineProperty(fieldKey, value, JSPropertyDescriptor.DataState.All);
             if (!defineSucceeded) {
-                frame.raiseTypeError("Cannot redefine property: " + fieldKey.toPropertyString());
+                frame.raiseDefinitionError(object, fieldKey);
                 return;
             }
         }

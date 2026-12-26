@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.regexp;
 
 import com.caoccao.qjs4j.unicode.UnicodePropertyResolver;
+import com.caoccao.qjs4j.utils.JavaStack;
 
 /**
  * Compiles regex patterns to bytecode. Based on QuickJS libregexp.c compiler.
@@ -42,14 +43,20 @@ public final class RegExpCompiler {
      *            The regex flags (g, i, m, s, u, y, d, v)
      * @return Compiled bytecode
      * @throws RegExpSyntaxException
-     *             if the pattern is invalid
+     *             if the pattern is invalid or nested too deeply
      */
     public RegExpBytecode compile(String pattern, String flags) {
         if (pattern == null) {
             throw new RegExpSyntaxException("Pattern cannot be null");
         }
 
-        return new RegExpCompilation(pattern, RegExpBytecode.parseFlags(flags), unicodePropertyResolver).compile();
+        try {
+            return new RegExpCompilation(pattern, RegExpBytecode.parseFlags(flags), unicodePropertyResolver).compile();
+        } catch (StackOverflowError e) {
+            // The pattern is to blame, as in V8, unless the stack was used up before.
+            JavaStack.reserve();
+            throw new RegExpSyntaxException("Regular expression too large");
+        }
     }
 
     /**

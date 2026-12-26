@@ -18,10 +18,10 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
+import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.*;
 
@@ -39,8 +39,7 @@ final class FunctionCompiler {
 
         // Enter function scope and add parameters as locals
         functionContext.enterFunctionScope(node.isAsync(), node.isGenerator());
-        Set<String> enclosingParameterScopeFunctionNames = inheritFunctionCaptures(compilerContext, functionContext,
-                node.getFunctionParams());
+        inheritFunctionCaptures(compilerContext, functionContext, node.getFunctionParams());
         // Check for "use strict" directive early and update strict mode
         // This ensures nested functions inherit the correct strict mode
         if (node.getBody().hasUseStrictDirective()) {
@@ -50,27 +49,18 @@ final class FunctionCompiler {
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
                 node.getFunctionParams());
         boolean bindsOwnName = !declaration && node.getId() != null
-                && !node.getFunctionParams().bindsName(node.getId().getName());
+                && isOwnNameVisible(node, functionContext.strictMode);
         functionContext.declareEvalVariables(node, node.getBody(), bindsOwnName);
         if (node.needsArguments()) {
             FunctionParametersCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
         }
 
-        // ES2024 15.2.5: the BindingIdentifier of a named function expression is bound in a
-        // function environment that *wraps* the function's parameter and variable environments.
-        // Default-parameter initializers resolve through the parameter environment into it, so the
-        // name is visible there; a `var`, lexical, class or function declaration of the same name
-        // in the body creates a different binding that shadows it from the body onwards, and that
-        // binding starts as undefined rather than holding the function object.
-        //
-        // Both halves are modelled with two local slots: the self-name slot is declared first so
-        // defaults see it, and the body declaration then takes over the name in a fresh slot.
+        // ES2024 15.2.5: the name of a function expression is bound in an environment around the function's parameters
+        // and variables. The slot is declared with the parameters, so their initializers see it, and a declaration of
+        // the name in the body, whose variables have a scope of their own then, hides it there.
         Integer selfNameLocalIndex = null;
-        boolean selfNameShadowedByBodyDeclaration = false;
         if (bindsOwnName) {
             String selfName = node.getId().getName();
-            selfNameShadowedByBodyDeclaration = CompilerAnalysis.bodyDeclaresBinding(node.getBody(), selfName,
-                    functionContext.strictMode);
             CompilerScope functionScope = functionContext.scopeManager.currentScope();
             selfNameLocalIndex = functionScope.declareLocal(selfName);
             // Per ES2024 15.2.5: The BindingIdentifier in a named function expression
@@ -85,39 +75,7 @@ final class FunctionCompiler {
             }
         }
 
-        // Everything compiled from here to the end of parameter initialization sits in the
-        // parameter environment, so a closure created there has to carry the function-expression
-        // bindings with it — see CompilerContext.parameterScopeFunctionNames. This function's own
-        // name goes in front of whatever it inherited rather than replacing it, because a closure
-        // here is inside both environments. The inherited list is restored afterwards rather than
-        // cleared: a function nested in an *enclosing* function's default initializer is still
-        // inside that initializer, body and all.
-        Set<String> inheritedParameterScopeFunctionNames = functionContext.parameterScopeFunctionNames;
-        if (selfNameShadowedByBodyDeclaration) {
-            functionContext.parameterScopeFunctionNames = withParameterScopeName(inheritedParameterScopeFunctionNames,
-                    node.getId().getName());
-        }
-
         parameters.initialize(node.isGenerator());
-
-        // The parameter environment is fully built by now, so anything the body declares under the
-        // function's own name takes over that name in a slot of its own. Bytecode emitted above for
-        // the default initializers keeps referring to the self-name slot by index.
-        functionContext.parameterScopeFunctionNames = inheritedParameterScopeFunctionNames;
-        int bodyScopeEnteredLocalIndex = -1;
-        if (selfNameShadowedByBodyDeclaration) {
-            String selfName = node.getId().getName();
-            // The one thing an index cannot express: which of the two environments the frame is
-            // executing in. Direct eval resolves by name at run time and needs to know, so the
-            // transition is recorded in a slot of its own — false for the whole of parameter
-            // initialization, true from the first instruction of the body.
-            bodyScopeEnteredLocalIndex = functionContext.scopeManager.currentScope()
-                    .declareLocal("#function_expression_body_entered_" + selfName);
-            functionContext.emitter.emitOpcode(Opcode.PUSH_TRUE);
-            functionContext.emitter.emitPutLocal(bodyScopeEnteredLocalIndex);
-            functionContext.scopeManager.currentScope().shadowLocalWithFreshSlot(selfName,
-                    "#function_expression_name_" + selfName);
-        }
 
         FunctionBodyCompiler.ORDINARY.compile(functionContext, node, node.getBody());
 
@@ -142,10 +100,7 @@ final class FunctionCompiler {
         if (selfNameLocalIndex != null) {
             function.setSelfLocalIndex(selfNameLocalIndex);
         }
-        if (bodyScopeEnteredLocalIndex >= 0) {
-            function.setOwnParameterScopeFunctionName(node.getId().getName(), bodyScopeEnteredLocalIndex);
-        }
-        publish(compilerContext, functionContext, function, enclosingParameterScopeFunctionNames);
+        publish(compilerContext, functionContext, function);
         return function;
     }
 
@@ -193,37 +148,9 @@ final class FunctionCompiler {
         }
     }
 
-    static Set<String> inheritFunctionCaptures(CompilerContext parent, CompilerContext child, FunctionParams params) {
+    static void inheritFunctionCaptures(CompilerContext parent, CompilerContext child, FunctionParams params) {
         inheritClassInnerNameCapture(parent, child);
-        Set<String> parameterNames = inheritParameterScopeFunctionNameCapture(parent, child);
         inheritVisibleLexicalCapturesForDirectEvalInBody(parent, child, child.mayContainDirectEval, params);
-        return parameterNames;
-    }
-
-    /**
-     * Carry the enclosing parameter environment's function-expression binding into a nested function, and on into
-     * anything nested inside that.
-     * <p>
-     * Compiled references need nothing: they resolve to the enclosing slot by index. A direct {@code eval} does,
-     * because it resolves by name on the frame it runs on — the closure's — and from there the enclosing function's
-     * slot is reachable only through a capture. The name is captured whether or not the closure mentions it, since
-     * whether it does is only knowable by reading a string at run time.
-     *
-     * @param targetContext
-     *            the nested function's compilation context
-     * @return the inherited bindings; empty when there are none
-     */
-    static Set<String> inheritParameterScopeFunctionNameCapture(CompilerContext compilerContext,
-            CompilerContext targetContext) {
-        Set<String> parameterScopeFunctionNames = compilerContext.parameterScopeFunctionNames;
-        if (!parameterScopeFunctionNames.isEmpty()) {
-            targetContext.parameterScopeFunctionNames = parameterScopeFunctionNames;
-            // Every one of them, not just the innermost: they are all still in scope here.
-            for (String parameterScopeFunctionName : parameterScopeFunctionNames) {
-                targetContext.captureResolver.resolveCapturedBindingIndex(parameterScopeFunctionName);
-            }
-        }
-        return parameterScopeFunctionNames;
     }
 
     static void inheritScopeObjects(CompilerContext compilerContext, CompilerContext functionContext) {
@@ -272,35 +199,21 @@ final class FunctionCompiler {
         targetContext.captureForDirectEval();
     }
 
-    static void publish(CompilerContext parent, CompilerContext child, JSBytecodeFunction function,
-            Set<String> inheritedParameterNames) {
-        function.setInheritedParameterScopeFunctionNames(inheritedParameterNames);
-        child.captureResolver.initializeTemplate(function);
-        parent.emitClosure(function);
+    /**
+     * Whether code of a function expression can see the expression's name: no parameter and no implicit
+     * {@code arguments} object hides it, and with a simple parameter list, which contains no code, no declaration of
+     * the body does.
+     */
+    private static boolean isOwnNameVisible(OrdinaryFunctionNode node, boolean strict) {
+        String name = node.getId().getName();
+        FunctionParams parameters = node.getFunctionParams();
+        return !parameters.bindsName(name) && !(node.needsArguments() && name.equals(JSArguments.NAME))
+                && (parameters.hasNonSimpleParameters()
+                        || !CompilerAnalysis.bodyDeclaresBinding(node.getBody(), name, strict));
     }
 
-    /**
-     * Add a name to the set of named-function-expression bindings the enclosing parameter environments make visible.
-     * <p>
-     * A set that already carries the name is already the answer, and is returned as it stands: an inner function
-     * expression reusing an outer one's name shadows it, and the entry says all the consumers ask — whether the name
-     * resolves through a parameter environment.
-     *
-     * @param enclosingNames
-     *            the enclosing environments' names
-     * @param name
-     *            the name to add
-     * @return the set including that name
-     */
-    private static Set<String> withParameterScopeName(Set<String> enclosingNames, String name) {
-        if (enclosingNames.isEmpty()) {
-            return Set.of(name);
-        }
-        if (enclosingNames.contains(name)) {
-            return enclosingNames;
-        }
-        Set<String> names = new HashSet<>(enclosingNames);
-        names.add(name);
-        return Collections.unmodifiableSet(names);
+    static void publish(CompilerContext parent, CompilerContext child, JSBytecodeFunction function) {
+        child.captureResolver.initializeTemplate(function);
+        parent.emitClosure(function);
     }
 }

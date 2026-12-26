@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Timeout;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -137,7 +138,8 @@ public class AtomicsWaitListTest extends BaseTest {
             assertThat(runtime.getAtomicsObject().getPendingAsyncWaitCount(runtime)).isEqualTo(1);
 
             // The second context's Atomics has to be able to see the first context's waiters.
-            AtomicsObject.WaitRegistration registration = runtime.getAtomicsObject().registerWaiter(array, 0);
+            AtomicsObject.WaitRegistration registration = runtime.getAtomicsObject().registerWaiter(array, 0,
+                    () -> true);
             try {
                 assertThat(runtime.getAtomicsObject().findWaitList(array, 0)).isSameAs(registration.waitList());
                 after.getGlobalObject().set("sharedArray", array);
@@ -218,6 +220,28 @@ public class AtomicsWaitListTest extends BaseTest {
         } finally {
             replacement.close();
         }
+    }
+
+    @Test
+    @Timeout(60)
+    public void testNotifyDuringTheComparisonReachesTheWaiter() throws InterruptedException {
+        JSTypedArray array = (JSTypedArray) context.eval("new Int32Array(new SharedArrayBuffer(8))", "atomics.js",
+                false);
+        AtomicsObject atomics = context.getRuntime().getAtomicsObject();
+        AtomicInteger notified = new AtomicInteger(-1);
+        Thread notifier = new Thread(() -> notified.set(atomics.findWaitList(array, 0).notifyWaiters(1)));
+
+        // Another agent notifies once the element has been read and before the waiter has its place in the list.
+        AtomicsObject.WaitRegistration registration = atomics.registerWaiter(array, 0, () -> {
+            notifier.start();
+            while (notifier.getState() != Thread.State.WAITING && notifier.isAlive()) {
+                Thread.onSpinWait();
+            }
+            return true;
+        });
+        notifier.join();
+        assertThat(notified).as("the notification waits for the registration").hasValue(1);
+        assertThat(registration.waitList().await(registration.waiter(), -1)).isEqualTo("ok");
     }
 
     @Test
@@ -344,7 +368,7 @@ public class AtomicsWaitListTest extends BaseTest {
                 false);
         AtomicsObject atomics = runtime.getAtomicsObject();
 
-        AtomicsObject.WaitRegistration first = atomics.registerWaiter(array, 0);
+        AtomicsObject.WaitRegistration first = atomics.registerWaiter(array, 0, () -> true);
         assertThat(atomics.findWaitList(array, 0)).isSameAs(first.waitList());
 
         // The last old waiter leaves, and the empty list is dropped from the lookup.
@@ -352,14 +376,35 @@ public class AtomicsWaitListTest extends BaseTest {
         atomics.releaseWaitList(first);
         assertThat(atomics.findWaitList(array, 0)).isNull();
 
-        assertThat(first.waitList().registerIfLive()).as("a list that is no longer reachable must not accept a waiter")
-                .isNull();
+        assertThat(first.waitList().registerIf(() -> true))
+                .as("a list that is no longer reachable must not accept a waiter").isNull();
 
-        AtomicsObject.WaitRegistration second = atomics.registerWaiter(array, 0);
+        AtomicsObject.WaitRegistration second = atomics.registerWaiter(array, 0, () -> true);
         assertThat(second.waitList()).as("the late registration lands on the list that is actually in the lookup")
                 .isNotSameAs(first.waitList());
         assertThat(atomics.findWaitList(array, 0)).isSameAs(second.waitList());
         assertThat(second.waitList().notifyWaiters(1)).as("and Atomics.notify can therefore find it").isEqualTo(1);
+    }
+
+    @Test
+    @Timeout(60)
+    public void testUnequalElementLeavesNoWaitList() {
+        JSTypedArray array = (JSTypedArray) context.eval("""
+                globalThis.array = new Int32Array(new SharedArrayBuffer(8));
+                array[0] = 1;
+                array""", "atomics.js", false);
+        AtomicsObject atomics = context.getRuntime().getAtomicsObject();
+        assertEvalText("Atomics.wait(array, 0, 0)", "not-equal");
+        assertEvalText("Atomics.waitAsync(array, 0, 0).value", "not-equal");
+        assertThat(atomics.findWaitList(array, 0)).isNull();
+        assertEvalText("Atomics.wait(array, 0, 1, 0)", "timed-out");
+        assertThat(atomics.findWaitList(array, 0)).isNull();
+
+        // Someone else's wait list stays.
+        AtomicsObject.WaitRegistration registration = atomics.registerWaiter(array, 0, () -> true);
+        assertThat(atomics.registerWaiter(array, 0, () -> false)).isNull();
+        assertThat(atomics.findWaitList(array, 0)).isSameAs(registration.waitList());
+        assertEvalText("Atomics.notify(array, 0)", "1");
     }
 
     @Test
@@ -389,8 +434,8 @@ public class AtomicsWaitListTest extends BaseTest {
                 false);
         AtomicsObject atomics = runtime.getAtomicsObject();
 
-        AtomicsObject.WaitRegistration atZero = atomics.registerWaiter(array, 0);
-        AtomicsObject.WaitRegistration atTwo = atomics.registerWaiter(array, 2);
+        AtomicsObject.WaitRegistration atZero = atomics.registerWaiter(array, 0, () -> true);
+        AtomicsObject.WaitRegistration atTwo = atomics.registerWaiter(array, 2, () -> true);
         assertThat(atTwo.waitList()).isNotSameAs(atZero.waitList());
 
         atZero.waitList().cancel(atZero.waiter());
@@ -408,15 +453,15 @@ public class AtomicsWaitListTest extends BaseTest {
                 false);
         AtomicsObject atomics = runtime.getAtomicsObject();
 
-        AtomicsObject.WaitRegistration first = atomics.registerWaiter(array, 0);
-        AtomicsObject.WaitRegistration second = atomics.registerWaiter(array, 0);
+        AtomicsObject.WaitRegistration first = atomics.registerWaiter(array, 0, () -> true);
+        AtomicsObject.WaitRegistration second = atomics.registerWaiter(array, 0, () -> true);
         assertThat(second.waitList()).isSameAs(first.waitList());
 
         // One of two waiters leaves: the list still has an occupant, so it stays reachable.
         first.waitList().cancel(first.waiter());
         atomics.releaseWaitList(first);
         assertThat(atomics.findWaitList(array, 0)).isSameAs(first.waitList());
-        assertThat(first.waitList().registerIfLive()).isNotNull();
+        assertThat(first.waitList().registerIf(() -> true)).isNotNull();
 
         assertThat(second.waitList().notifyWaiters(2)).isEqualTo(2);
     }

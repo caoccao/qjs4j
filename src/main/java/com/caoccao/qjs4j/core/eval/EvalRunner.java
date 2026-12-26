@@ -113,7 +113,10 @@ public final class EvalRunner {
         } catch (StackOverflowError e) {
             // Backstop for recursion outside a bytecode frame (the VM converts its own): without it
             // the Error escaped every catch (Exception) on the way out and reached the embedder raw.
-            activation.evalError = context.throwRangeError("Maximum call stack size exceeded");
+            // Code around this one has more of the stack for the error than there may be left here.
+            activation.evalError = evaluationDepth > 1
+                    ? context.throwStackOverflow(e, false)
+                    : context.throwRangeError("Maximum call stack size exceeded");
             return null;
         } finally {
             evaluationDepth--;

@@ -132,10 +132,10 @@ final class CommandLineHost {
      *
      * @return the thrown value, or null when the callback returned normally
      */
-    private JSValue invoke(JSFunction callback, JSValue[] args) {
+    private JSValue invoke(JSObject callback, JSValue[] args) {
         JSValue thrown = null;
         try {
-            callback.call(context, JSUndefined.INSTANCE, args);
+            JSCall.call(context, callback, JSUndefined.INSTANCE, args);
         } catch (JSVirtualMachineException e) {
             if (e.getJsValue() == null) {
                 // An engine failure, not a JavaScript exception: the interpreter reports it as one.
@@ -150,7 +150,7 @@ final class CommandLineHost {
     }
 
     private JSValue queueMicrotask(JSValue[] args) {
-        if (args.length == 0 || !(args[0] instanceof JSFunction callback)) {
+        if (args.length == 0 || !(args[0] instanceof JSObject callback) || !JSTypeChecking.isCallable(callback)) {
             return context.throwTypeError("The \"callback\" argument must be of type function");
         }
         context.enqueueMicrotask(() -> {
@@ -234,7 +234,7 @@ final class CommandLineHost {
     }
 
     private JSValue setTimer(JSValue[] args, boolean repeat) {
-        if (args.length == 0 || !(args[0] instanceof JSFunction callback)) {
+        if (args.length == 0 || !(args[0] instanceof JSObject callback) || !JSTypeChecking.isCallable(callback)) {
             return context.throwTypeError("The \"callback\" argument must be of type function");
         }
         double delayMillis = args.length > 1 ? JSTypeConversions.toDouble(context, args[1]) : 1;
@@ -273,14 +273,14 @@ final class CommandLineHost {
 
     private static final class Timer {
         private final JSValue[] args;
-        private final JSFunction callback;
+        private final JSObject callback;
         private boolean cancelled;
         private long dueNanos;
         private final int id;
         private final long intervalNanos;
         private long sequence;
 
-        private Timer(int id, JSFunction callback, JSValue[] args, long dueNanos, long intervalNanos, long sequence) {
+        private Timer(int id, JSObject callback, JSValue[] args, long dueNanos, long intervalNanos, long sequence) {
             this.id = id;
             this.callback = callback;
             this.args = args;

@@ -88,15 +88,13 @@ public class ArrayElementSearchTest extends BaseJavetTest {
 
     @Test
     public void testFloat16ElementsAreFoundWhateverTheirSign() {
-        // V8 15.8 does not find a negative number in a Float16Array, so the results are the specification's.
-        assertEvalString(
+        assertStringWithJavet(
                 """
                         const a = new Float16Array([1.5, -1.5, -0, 65504, -Infinity, 5.960464477539063e-8, NaN, -1.5]);
                         JSON.stringify([a.indexOf(-1.5), a.lastIndexOf(-1.5), a.indexOf(0), a.lastIndexOf(-0), a.indexOf(65504),
                           a.indexOf(65520), a.includes(-Infinity), a.indexOf(5.960464477539063e-8), a.indexOf(0.1), a.includes(NaN),
                           a.indexOf(NaN)])
-                        """,
-                "[1,7,2,2,3,-1,true,5,-1,true,-1]");
+                        """);
     }
 
     @Test

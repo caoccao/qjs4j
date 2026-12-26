@@ -550,21 +550,7 @@ public final class TemporalUtils {
     }
 
     public static JSObject resolveTemporalPrototype(JSContext context, String typeName) {
-        JSValue constructorNewTarget = context.getConstructorNewTarget();
-        if (constructorNewTarget instanceof JSObject constructorObject) {
-            JSValue constructorPrototype = constructorObject.get(JSPropertyKey.PROTOTYPE);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (constructorPrototype instanceof JSObject) {
-                JSObject resolvedPrototype = context.getPrototypeFromConstructor(constructorObject, JSObject.NAME);
-                if (context.hasPendingException()) {
-                    return null;
-                }
-                return resolvedPrototype;
-            }
-        }
-        return getTemporalPrototype(context, typeName);
+        return JSCall.newTargetPrototype(context, "Temporal." + typeName);
     }
 
     public static int roundOffsetSecondsToMinute(int offsetSeconds) {

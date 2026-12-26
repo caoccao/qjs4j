@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.exceptions.*;
 import com.caoccao.qjs4j.utils.ByteArrayAtomics;
 
 import java.math.BigInteger;
+import java.util.Arrays;
 
 /** Validates, coerces and accesses a single integer typed array element. */
 enum AtomicOperation {
@@ -47,10 +48,11 @@ enum AtomicOperation {
     }
 
     JSValue apply(JSContext context, JSValue[] args) {
-        JSTypedArray typedArray = requireIntegerArray(context, args, arity, methodName);
+        JSTypedArray typedArray = requireIntegerArray(context, args, methodName);
         if (typedArray == null) {
             return context.getPendingException();
         }
+        args = withMissingArguments(args, arity);
 
         try {
             long index = getAtomicIndex(context, typedArray, args[1]);
@@ -175,6 +177,10 @@ enum AtomicOperation {
         return typedArray.getBuffer().getBuffer().arrayOffsetAt(address(typedArray, index));
     }
 
+    private static JSRangeErrorException createIndexException(JSValue index) {
+        return new JSRangeErrorException("Invalid atomic access index: " + JSCall.describeValue(index));
+    }
+
     static long getAtomicIndex(JSContext context, JSTypedArray typedArray, JSValue indexValue) {
         if (typedArray.isOutOfBounds()) {
             throw new JSTypeErrorException("TypedArray buffer is detached or out of bounds");
@@ -184,24 +190,24 @@ enum AtomicOperation {
                 && !context.hasPendingException()) {
             return (long) number.value();
         }
-        long indexLong = JSTypeConversions.toIndex(context, indexValue);
+        double index = JSTypeConversions.toInteger(context, indexValue);
         if (context.hasPendingException()) {
             throw new JSException(context.getPendingException());
         }
-        if (indexLong >= typedArrayLength) {
-            throw new JSRangeErrorException("Index out of bounds");
+        if (index < 0 || index >= typedArrayLength) {
+            throw createIndexException(indexValue);
         }
-        return indexLong;
+        return (long) index;
     }
 
     static JSValue load(JSContext context, JSValue[] args) {
-        JSTypedArray typedArray = requireIntegerArray(context, args, 2, "Atomics.load");
+        JSTypedArray typedArray = requireIntegerArray(context, args, "Atomics.load");
         if (typedArray == null) {
             return context.getPendingException();
         }
 
         try {
-            long index = getAtomicIndex(context, typedArray, args[1]);
+            long index = getAtomicIndex(context, typedArray, JSValue.argumentOrUndefined(args, 1));
             JSByteBuffer buffer = requireBuffer(typedArray, index);
             long address = address(typedArray, index);
             byte[] array = buffer.arrayAt(address);
@@ -224,10 +230,14 @@ enum AtomicOperation {
     }
 
     private static JSByteBuffer requireBuffer(JSTypedArray typedArray, long index) {
-        // Conversion of the index or value can resize or detach an ordinary ArrayBuffer.
-        // An out-of-bounds or detached view has length zero.
-        if (index >= typedArray.getLength()) {
+        // RevalidateAtomicAccess: conversion of the index or value can resize or detach an ordinary ArrayBuffer. A view
+        // that is detached or out of bounds is a TypeError. One that follows the length of the buffer stays valid when
+        // the buffer shrinks, and an element beyond its new end is a RangeError.
+        if (typedArray.isOutOfBounds()) {
             throw new JSTypeErrorException("TypedArray buffer is detached or out of bounds");
+        }
+        if (index >= typedArray.getLength()) {
+            throw createIndexException(JSNumber.of(index));
         }
         JSByteBuffer byteBuffer = typedArray.getBuffer().getBuffer();
         if (byteBuffer == null) {
@@ -236,15 +246,8 @@ enum AtomicOperation {
         return byteBuffer;
     }
 
-    private static JSTypedArray requireIntegerArray(JSContext context, JSValue[] args, int arity, String methodName) {
-        if (args.length < arity) {
-            String required = switch (arity) {
-                case 2 -> " requires typedArray and index";
-                case 4 -> " requires typedArray, index, expectedValue, and replacementValue";
-                default -> " requires typedArray, index, and value";
-            };
-            context.throwTypeError(methodName + required);
-        } else if (!(args[0] instanceof JSTypedArray typedArray)) {
+    private static JSTypedArray requireIntegerArray(JSContext context, JSValue[] args, String methodName) {
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSTypedArray typedArray)) {
             context.throwTypeError(methodName + " requires a TypedArray");
         } else if (!typedArray.isAtomicsReadableAndWriteable()) {
             context.throwTypeError(methodName + INTEGER_ARRAY_REQUIREMENT);
@@ -255,10 +258,11 @@ enum AtomicOperation {
     }
 
     static JSValue store(JSContext context, JSValue[] args) {
-        JSTypedArray typedArray = requireIntegerArray(context, args, 3, "Atomics.store");
+        JSTypedArray typedArray = requireIntegerArray(context, args, "Atomics.store");
         if (typedArray == null) {
             return context.getPendingException();
         }
+        args = withMissingArguments(args, 3);
 
         try {
             long index = getAtomicIndex(context, typedArray, args[1]);
@@ -304,5 +308,16 @@ enum AtomicOperation {
         return width == Long.BYTES
                 ? JSTypeConversions.toBigInt64(context, value)
                 : JSTypeConversions.toInt32(context, value);
+    }
+
+    /** The arguments with {@code undefined} for each one the caller left out. */
+    private static JSValue[] withMissingArguments(JSValue[] args, int count) {
+        if (args.length >= count) {
+            return args;
+        }
+        // A host can pass an array of a subtype, which could not hold undefined.
+        JSValue[] allArguments = Arrays.copyOf(args, count, JSValue[].class);
+        Arrays.fill(allArguments, args.length, count, JSUndefined.INSTANCE);
+        return allArguments;
     }
 }

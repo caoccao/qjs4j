@@ -96,6 +96,9 @@ public final class CallOpcodes {
             // execute() reports every failure this way; binding the receiver of such a function cannot fail.
             virtualMachine.captureVMException(e);
             return JSUndefined.INSTANCE;
+        } catch (StackOverflowError e) {
+            virtualMachine.captureStackOverflow(frame, e);
+            return JSUndefined.INSTANCE;
         }
     }
 
@@ -163,6 +166,16 @@ public final class CallOpcodes {
             result = invoke(frame, callee, receiver, args, argCount);
         }
         finishCall(frame, slot, result);
+    }
+
+    /** [[Call]] of a proxy. A failure leaves the exception pending in the VM. */
+    private static JSValue callProxy(VirtualMachine vm, JSProxy proxy, JSValue receiver, JSValue[] args) {
+        try {
+            return callResult(vm, proxy.apply(vm.context, receiver, args));
+        } catch (JSException | JSVirtualMachineException | JSErrorException e) {
+            vm.captureHandlerException(e);
+            return JSUndefined.INSTANCE;
+        }
     }
 
     private static JSValue callResult(VirtualMachine vm, JSValue result) {
@@ -435,8 +448,8 @@ public final class CallOpcodes {
                     frame.finishWithResult(op, sp, JSUndefined.INSTANCE);
                     return;
                 }
-                if (functionValue instanceof JSProxy proxyFunction) {
-                    result = frame.virtualMachine.proxyApply(proxyFunction, thisArgValue, applyArgs);
+                if (functionValue instanceof JSProxy proxyFunction && JSTypeChecking.isCallable(proxyFunction)) {
+                    result = callProxy(frame.virtualMachine, proxyFunction, thisArgValue, applyArgs);
                 } else if (functionValue instanceof JSFunction applyFunction) {
                     result = applyFunction.call(frame.virtualMachine.context, thisArgValue, applyArgs);
                 } else {
@@ -739,43 +752,17 @@ public final class CallOpcodes {
         // The constructor runs JavaScript, which can replace the backing array, so the result is published to the
         // current one.
         JSValue constructed = JSUndefined.INSTANCE;
-        // Handle proxy construct trap (QuickJS: js_proxy_call_constructor)
-        if (constructor instanceof JSProxy jsProxy) {
-            // Following QuickJS JS_CallConstructorInternal:
-            // Check if target is a constructor BEFORE checking for construct trap
-            JSValue target = jsProxy.getTarget();
-            if (JSTypeChecking.isConstructor(target)) {
-                constructed = virtualMachine.proxyConstruct(jsProxy, args, jsProxy);
-            } else {
-                context.throwTypeError("proxy is not a constructor");
-                virtualMachine.pendingException = context.getPendingException();
-            }
-        } else if (constructor instanceof JSFunction jsFunction) {
-            // Check if the function is constructable
-            if (!JSTypeChecking.isConstructor(jsFunction)) {
-                String description = frame.bytecode.getMetadata().getCallDescription(frame.pc);
-                context.throwTypeError(
-                        (description != null ? description : jsFunction.getName()) + " is not a constructor");
-                virtualMachine.pendingException = context.getPendingException();
-            } else {
-                JSValue result;
-                try {
-                    result = virtualMachine.constructFunction(jsFunction, args, jsFunction);
-                } catch (JSVirtualMachineException e) {
-                    virtualMachine.captureVMException(e);
-                    result = null;
-                }
-                if (result == null || context.hasPendingException()) {
-                    if (virtualMachine.pendingException == null) {
-                        virtualMachine.pendingException = context.takePendingException();
-                    }
-                } else {
-                    constructed = result;
-                }
+        if (JSTypeChecking.isConstructor(constructor)) {
+            try {
+                constructed = callResult(virtualMachine, JSReflectObject.constructSimple(context, constructor, args));
+            } catch (JSException | JSVirtualMachineException | JSErrorException e) {
+                virtualMachine.captureHandlerException(e);
             }
         } else {
-            context.throwTypeError(describeCallee(frame, constructor) + " is not a constructor");
-            virtualMachine.pendingException = context.getPendingException();
+            boolean named = frame.bytecode.getMetadata().getCallDescription(frame.pc) != null;
+            frame.raiseTypeError((constructor instanceof JSFunction function && !named
+                    ? function.getName()
+                    : describeCallee(frame, constructor)) + " is not a constructor");
         }
         frame.finishWithResult(op, sp, constructed);
     }
@@ -807,8 +794,8 @@ public final class CallOpcodes {
 
     private static JSValue invoke(StackFrame frame, JSValue callee, JSValue receiver, JSValue[] args, int argCount) {
         VirtualMachine vm = frame.virtualMachine;
-        if (callee instanceof JSProxy proxy) {
-            return vm.proxyApply(proxy, receiver, args);
+        if (callee instanceof JSProxy proxy && JSTypeChecking.isCallable(proxy)) {
+            return callProxy(vm, proxy, receiver, args);
         }
         if (callee instanceof JSFunction function) {
             return invokeFunction(vm, function, receiver, args, argCount);

@@ -17,12 +17,9 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-
-import java.util.Set;
 
 /**
  * Handles compilation of arrow function expressions.
@@ -52,9 +49,7 @@ final class ArrowFunctionExpressionCompiler {
 
         boolean hasNonSimpleParameters = arrowExpr.getFunctionParams().hasNonSimpleParameters();
         // A direct eval in the body, a concise one included, can name any binding the arrow can see.
-        Set<String> enclosingParameterScopeFunctionNames = FunctionCompiler.inheritFunctionCaptures(compilerContext,
-                functionContext, arrowExpr.getFunctionParams());
-        boolean hasArgumentsParameterBinding = arrowExpr.getFunctionParams().bindsName(JSArguments.NAME);
+        FunctionCompiler.inheritFunctionCaptures(compilerContext, functionContext, arrowExpr.getFunctionParams());
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
                 arrowExpr.getFunctionParams());
@@ -74,7 +69,6 @@ final class ArrowFunctionExpressionCompiler {
                 false, arrowExpr.isAsync(), false, true, functionContext.strictMode,
                 compilerContext.extractSourceCode(arrowExpr.getLocation()));
         function.setHasParameterExpressions(hasNonSimpleParameters);
-        function.setHasArgumentsParameterBinding(hasArgumentsParameterBinding);
-        FunctionCompiler.publish(compilerContext, functionContext, function, enclosingParameterScopeFunctionNames);
+        FunctionCompiler.publish(compilerContext, functionContext, function);
     }
 }

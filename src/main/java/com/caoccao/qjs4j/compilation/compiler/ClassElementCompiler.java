@@ -198,6 +198,7 @@ final class ClassElementCompiler {
     void compilePrivateMethodInitialization(CompilerContext compilerContext,
             List<PrivateMethodEntry> privateMethodEntries) {
         BytecodeEmitter emitter = compilerContext.emitter;
+        int flags = BytecodeOperands.DEFINE_KEEPS_FUNCTION;
         for (PrivateMethodEntry entry : privateMethodEntries) {
             JSSymbol symbol = privateSymbols.get(entry.name());
             if (symbol == null) {
@@ -207,9 +208,9 @@ final class ClassElementCompiler {
             emitter.emitPushConstant(symbol);
             int capture = compilerContext.captureResolver.resolveCapturedBindingIndex(entry.bindingName());
             emitter.emitIntOperand(Opcode.GET_VAR_REF, capture);
-            emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED,
-                    entry.definitionFlags() | BytecodeOperands.DEFINE_KEEPS_FUNCTION);
+            emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, entry.definitionFlags() | flags);
             emitter.emitOpcode(Opcode.DROP);
+            flags |= BytecodeOperands.DEFINE_NEXT_PRIVATE_METHOD;
         }
     }
 

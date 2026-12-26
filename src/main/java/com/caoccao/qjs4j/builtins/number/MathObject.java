@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.utils.Float16;
+import com.caoccao.qjs4j.utils.HyperbolicFunctions;
 
 /**
  * Implementation of JavaScript Math object. Based on ES2020 Math object specification.
@@ -676,7 +677,7 @@ public final class MathObject {
                 case CBRT -> Math.cbrt(value);
                 case CEIL -> Math.ceil(value);
                 case COS -> Math.cos(value);
-                case COSH -> Math.cosh(value);
+                case COSH -> HyperbolicFunctions.cosh(value);
                 case EXPM1 -> Math.expm1(value);
                 case FLOOR -> Math.floor(value);
                 case LOG -> Math.log(value);
@@ -684,10 +685,10 @@ public final class MathObject {
                 case LOG1P -> Math.log1p(value);
                 case SIGN -> Math.signum(value);
                 case SIN -> Math.sin(value);
-                case SINH -> Math.sinh(value);
+                case SINH -> HyperbolicFunctions.sinh(value);
                 case SQRT -> Math.sqrt(value);
                 case TAN -> Math.tan(value);
-                case TANH -> Math.tanh(value);
+                case TANH -> HyperbolicFunctions.tanh(value);
             };
         }
 

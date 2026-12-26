@@ -19,8 +19,6 @@ package com.caoccao.qjs4j.builtins.array;
 import com.caoccao.qjs4j.builtins.text.StringResultBuilder;
 import com.caoccao.qjs4j.core.*;
 
-import java.util.Set;
-
 /** Builds join and toLocaleString results from the length captured before coercing the separator. */
 final class ArrayJoin {
     private static final JSString COMMA = new JSString(",");
@@ -92,8 +90,9 @@ final class ArrayJoin {
             return context.getPendingException();
         }
         // A separator can call join on the same receiver. Only register it after coercion.
-        Set<JSObject> stack = context.getArrayJoinStack();
-        if (!stack.add(elements.object)) {
+        ArrayJoinStack stack = context.getArrayJoinStack();
+        ArrayJoinStack.Entry entry = stack.enter(elements.object);
+        if (entry == null) {
             return JSString.EMPTY;
         }
         try {
@@ -121,7 +120,8 @@ final class ArrayJoin {
             }
             return result.finish();
         } finally {
-            stack.remove(elements.object);
+            entry.running = false;
+            stack.leave(entry);
         }
     }
 

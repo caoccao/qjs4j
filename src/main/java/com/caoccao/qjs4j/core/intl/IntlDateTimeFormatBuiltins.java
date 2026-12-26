@@ -62,6 +62,10 @@ final class IntlDateTimeFormatBuiltins {
 
     static JSValue createDateTimeFormat(JSContext context, JSObject prototype, JSValue[] args, String required,
             String defaults) {
+        JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "DateTimeFormat");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         try {
             Locale locale = IntlBuiltins.resolveLocale(context, args, 0);
             if (context.hasPendingException()) {
@@ -325,7 +329,8 @@ final class IntlDateTimeFormatBuiltins {
                     timeStyle, calendar, numberingSystem, timeZone, hourCycle, hourCycleForInstant, dateFields,
                     timeFields, fractionalSecondDigits, timeZoneNameOption, hasDefaultDateComponents,
                     hasDefaultTimeComponents);
-            return IntlFormatOptions.initializePrototype(context, dateTimeFormat, prototype, "DateTimeFormat");
+            dateTimeFormat.setPrototype(resolvedPrototype);
+            return dateTimeFormat;
         } catch (IllegalArgumentException e) {
             return context.throwRangeError(e.getMessage());
         }

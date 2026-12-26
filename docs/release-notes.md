@@ -6,11 +6,15 @@
 
 - **New:** `JSRuntimeOptions.setLoopCompilationThreshold(long)` sets how much work a loop does before it gets JVM bytecode of its own. Pass a negative number where classes cannot be defined at run time, for example in a GraalVM native image.
 - **New:** `JSRuntimeOptions.setNonExtensibleAppliesToPrivate(boolean)` turns on the TC39 proposal "Non-extensible Applies to Private". It is off by default.
+- **Changed:** Getters, setters, targets of bound functions and handlers of promises can be any callable object, such as a proxy of a function. `JSPropertyDescriptor.getGetter()` and `getSetter()`, `JSBoundFunction.getTarget()` and `JSPromise.ReactionRecord.handler()` return `JSObject` instead of `JSFunction`.
+- **Changed:** `JSContext.getArrayJoinStack()` returns an engine internal type instead of a `Set`.
 - **Moved:** Most types of `com.caoccao.qjs4j.vm` are now in child packages, for example `vm.bytecode.Bytecode` and `vm.opcode.Opcode`. They are engine internals.
 - **Removed:** `JSContext.moduleLinker()`, `JSContext.importBindingInstaller()` and the types behind them. To import a module from Java, use `JSContext.loadDynamicImportModule(specifier, referrerFilename)`.
 - **Removed:** The overloads of `loadDynamicImportModule` and `loadDynamicImportModuleDeferred` that take a `JSPromise` and its `ResolveState`.
 - **Removed:** The `JSContext` methods for the engine's evaluation of `eval` code, such as `pushEvalOverlay(...)` and `evalDirectInternal(...)`.
 - **Removed:** The static methods of `JSIntlDurationFormat` for numbers with English units, such as `formatWithUnit(...)`. `JSIntlNumberFormat` formats numbers with units in all languages.
+- **Removed:** The methods of `JSBytecodeFunction` that described the names visible in a parameter list, such as `getParameterScopeFunctionName()` and `hasArgumentsParameterBinding()`. They were engine internals.
+- **Removed:** `JSPropertyDescriptor.fromDescriptorObject(...)`, in favor of `readDefinition(...)`, `createForConstruct(...)` of `JSArrayBuffer` and `JSSharedArrayBuffer`, in favor of `create(...)`, and `JSContext.transferPrototypeFromConstructor(...)`, in favor of `getPrototypeFromConstructor(...)`.
 
 ## 0.2.0
 

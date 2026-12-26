@@ -90,11 +90,12 @@ public final class JSSet extends JSKeyedCollection {
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        JSSet setObj = context.createJSSet();
-        CollectionInitializer.initializePrototypeFromNewTarget(context, setObj, NAME);
+        JSObject prototype = JSCall.newTargetPrototype(context, NAME);
         if (context.hasPendingException()) {
-            return CollectionInitializer.returnAbruptResult(context, setObj);
+            return CollectionInitializer.returnAbruptResult(context, prototype);
         }
+        JSSet setObj = context.createJSSet();
+        setObj.setPrototype(prototype);
         return CollectionInitializer.initializeFromIterable(context, setObj, args, false);
     }
 

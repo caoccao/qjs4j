@@ -33,11 +33,11 @@ public final class PromisePrototype {
         return invokeThen(context, thisArg, thenArgs);
     }
 
-    private static JSNativeFunction finallyHandler(JSContext context, JSValue constructor, JSFunction onFinally,
+    private static JSNativeFunction finallyHandler(JSContext context, JSValue constructor, JSValue onFinally,
             boolean rejected) {
         return PromiseConstructor.createBuiltinFunction(context, "", 1, (ctx, thisValue, args) -> {
             JSValue value = JSValue.argumentOrUndefined(args, 0);
-            JSValue result = onFinally.call(ctx, JSUndefined.INSTANCE);
+            JSValue result = JSCall.call(ctx, onFinally, JSUndefined.INSTANCE);
             if (ctx.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -67,12 +67,12 @@ public final class PromisePrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        if (!(onFinallyValue instanceof JSFunction onFinally)) {
+        if (!JSTypeChecking.isCallable(onFinallyValue)) {
             return invokeThen(context, thisArg, new JSValue[]{onFinallyValue, onFinallyValue});
         }
 
-        JSNativeFunction thenFinally = finallyHandler(context, constructor, onFinally, false);
-        JSNativeFunction catchFinally = finallyHandler(context, constructor, onFinally, true);
+        JSNativeFunction thenFinally = finallyHandler(context, constructor, onFinallyValue, false);
+        JSNativeFunction catchFinally = finallyHandler(context, constructor, onFinallyValue, true);
         return invokeThen(context, thisArg, new JSValue[]{thenFinally, catchFinally});
     }
 

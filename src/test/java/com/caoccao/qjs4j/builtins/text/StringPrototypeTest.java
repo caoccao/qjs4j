@@ -400,6 +400,17 @@ public class StringPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testInvalidPatterns() {
+        assertStringWithJavet(
+                """
+                        const errors = [];
+                        for (const search of [() => 'a'.match('('), () => 'a'.search('['), () => 'a'.matchAll('*'), () => 'a'.match({ toString() { return '(?<a'; } }), () => 'a'.match(Symbol())]) {
+                          try { search(); } catch (e) { errors.push(e.name + ': ' + e.message); }
+                        }
+                        errors.join()""");
+    }
+
+    @Test
     public void testIsWellFormed() {
         assertBooleanWithJavet("'hello'.isWellFormed()", "''.isWellFormed()", "'test string'.isWellFormed()",
                 "'abc123'.isWellFormed()",
