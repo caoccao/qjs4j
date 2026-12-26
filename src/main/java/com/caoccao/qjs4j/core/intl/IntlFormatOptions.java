@@ -299,7 +299,7 @@ final class IntlFormatOptions {
             if (extension != null) {
                 extension = extension.toLowerCase(Locale.ROOT);
             }
-            String system = "latn";
+            String system = IntlNumberingSystem.defaultOf(locale);
             if (option != null && SUPPORTED_NUMBERING_SYSTEMS.contains(option)) {
                 system = option;
             } else if (extension != null && SUPPORTED_NUMBERING_SYSTEMS.contains(extension)) {

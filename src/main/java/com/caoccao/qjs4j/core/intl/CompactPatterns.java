@@ -37,16 +37,18 @@ final class CompactPatterns {
      *
      * @param locale
      *            the locale
+     * @param numberingSystem
+     *            the numbering system
      * @param longForm
      *            whether to write "1.2 thousand" rather than "1.2K", where the locale has both
      * @param currency
      *            whether the patterns include a currency, which only have a short form
      */
-    CompactPatterns(Locale locale, boolean longForm, boolean currency) {
+    CompactPatterns(Locale locale, String numberingSystem, boolean longForm, boolean currency) {
         this.locale = locale;
-        String lines = LocaleInheritance.find(currency ? CURRENCY : longForm ? LONG : SHORT, locale);
+        String lines = LocaleInheritance.find(currency ? CURRENCY : longForm ? LONG : SHORT, locale, numberingSystem);
         if (lines.isEmpty() && longForm) {
-            lines = LocaleInheritance.find(SHORT, locale);
+            lines = LocaleInheritance.find(SHORT, locale, numberingSystem);
         }
         for (String line : lines.split("\n")) {
             String[] fields = line.split("\t", -1);
@@ -75,20 +77,23 @@ final class CompactPatterns {
      * @param magnitude
      *            the power of ten of the first digit of the number
      * @param shortened
-     *            what remains of the number, with the decimals that it shows
+     *            what remains of the number, without its sign and with the decimals that it shows
+     * @param negative
+     *            whether the number is negative
      * @return the pattern, or null when the locale writes such a number in full
      */
-    NumberPattern pattern(int magnitude, BigDecimal shortened) {
+    NumberPattern pattern(int magnitude, BigDecimal shortened, boolean negative) {
         Entry entry = entry(magnitude);
         if (entry == null) {
             return null;
         }
-        // Some languages have a word of its own for exactly one thousand, which is not a plural category.
-        String pattern = shortened.compareTo(BigDecimal.ONE) == 0 ? entry.plurals().get("1") : null;
+        // Some languages have a word of its own for exactly one thousand, which is not a plural category. As in ICU, it
+        // is not for a negative number.
+        String pattern = !negative && shortened.compareTo(BigDecimal.ONE) == 0 ? entry.plurals().get("1") : null;
         if (pattern == null) {
             pattern = entry.plurals().getOrDefault(PluralRulesData.select(locale, false, shortened, 0), entry.other());
         }
-        return pattern.isEmpty() ? null : NumberPattern.parse(pattern);
+        return pattern.isEmpty() ? null : NumberPattern.of(pattern);
     }
 
     /**

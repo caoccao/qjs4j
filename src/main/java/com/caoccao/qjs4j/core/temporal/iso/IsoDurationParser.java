@@ -37,7 +37,7 @@ public final class IsoDurationParser {
     public static TemporalDuration parse(JSContext context, String input) {
         int position = 0;
         char first = input.charAt(position++);
-        boolean negative = first == '-' || first == '\u2212';
+        boolean negative = first == '-';
         if (negative || first == '+') {
             if (position == input.length()) {
                 return invalid(context);

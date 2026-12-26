@@ -319,6 +319,11 @@ public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
         return useSignificantDigits;
     }
 
+    /** Format a number for another built-in object. */
+    List<NumberPart> parts(NumberValue value) {
+        return formatter().formatToParts(value);
+    }
+
     public void setBoundFormatFunction(JSFunction boundFormatFunction) {
         boundFunction = boundFormatFunction;
     }

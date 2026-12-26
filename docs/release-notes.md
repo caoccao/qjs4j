@@ -10,6 +10,7 @@
 - **Removed:** `JSContext.moduleLinker()`, `JSContext.importBindingInstaller()` and the types behind them. To import a module from Java, use `JSContext.loadDynamicImportModule(specifier, referrerFilename)`.
 - **Removed:** The overloads of `loadDynamicImportModule` and `loadDynamicImportModuleDeferred` that take a `JSPromise` and its `ResolveState`.
 - **Removed:** The `JSContext` methods for the engine's evaluation of `eval` code, such as `pushEvalOverlay(...)` and `evalDirectInternal(...)`.
+- **Removed:** The static methods of `JSIntlDurationFormat` for numbers with English units, such as `formatWithUnit(...)`. `JSIntlNumberFormat` formats numbers with units in all languages.
 
 ## 0.2.0
 

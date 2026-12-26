@@ -250,19 +250,8 @@ public final class TemporalInstantPrototype {
         if (instant == null) {
             return JSUndefined.INSTANCE;
         }
-        JSValue tzArg = JSValue.argumentOrUndefined(args, 0);
-        if (!(tzArg instanceof JSString tzStr)) {
-            context.throwTypeError("Temporal error: Time zone must be string");
-            return JSUndefined.INSTANCE;
-        }
-        String timeZoneId = TemporalTimeZone.parseTimeZoneIdentifierString(context, tzStr.value());
-        if (context.hasPendingException() || timeZoneId == null) {
-            return JSUndefined.INSTANCE;
-        }
-        try {
-            TemporalTimeZone.resolveTimeZone(timeZoneId);
-        } catch (Exception invalidTimeZoneException) {
-            context.throwRangeError("Temporal error: Invalid time zone: " + timeZoneId);
+        String timeZoneId = TemporalTimeZone.toTimeZoneIdentifier(context, JSValue.argumentOrUndefined(args, 0));
+        if (timeZoneId == null) {
             return JSUndefined.INSTANCE;
         }
         return JSTemporalZonedDateTime.create(context, instant.getEpochNanoseconds(), timeZoneId,

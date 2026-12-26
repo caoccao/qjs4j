@@ -24,8 +24,10 @@ import java.util.*;
 /** Generated from CLDR 48 by scripts/python/generate_plural_rules.py. */
 final class PluralRulesData {
     private static final Map<String, List<Rule>> CARDINAL = new HashMap<>();
+    private static final LocaleDataCache<Locale, List<Rule>> CARDINAL_CACHE = new LocaleDataCache<>();
     private static final List<String> CATEGORIES = List.of("zero", "one", "two", "few", "many", "other");
     private static final Map<String, List<Rule>> ORDINAL = new HashMap<>();
+    private static final LocaleDataCache<Locale, List<Rule>> ORDINAL_CACHE = new LocaleDataCache<>();
     private static final Map<String, Map<String, String>> RANGES = new HashMap<>();
     static {
 @@DATA@@
@@ -54,7 +56,12 @@ final class PluralRulesData {
     }
 
     private static List<Rule> rules(Locale locale, boolean ordinal) {
-        Map<String, List<Rule>> data = ordinal ? ORDINAL : CARDINAL;
+        return ordinal
+                ? ORDINAL_CACHE.get(locale, key -> findRules(key, ORDINAL))
+                : CARDINAL_CACHE.get(locale, key -> findRules(key, CARDINAL));
+    }
+
+    private static List<Rule> findRules(Locale locale, Map<String, List<Rule>> data) {
         String name = locale.toLanguageTag().replace('-', '_');
         while (!name.isEmpty()) {
             List<Rule> rules = data.get(name);

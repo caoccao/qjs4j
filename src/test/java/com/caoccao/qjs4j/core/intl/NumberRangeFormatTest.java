@@ -100,6 +100,23 @@ public class NumberRangeFormatTest extends BaseJavetTest {
     }
 
     @Test
+    public void testSameTextWithDifferentPlurals() {
+        // Both numbers are "1 M", but the name of the unit goes with the complete number.
+        assertStringWithJavet(
+                """
+                        ['fr', 'es', 'pt', 'it', 'en'].flatMap((locale) => [[1000000, 1234567], [1100000, 1000000]].map(([start, end]) =>
+                          new Intl.NumberFormat(locale, { style: 'unit', unit: 'meter', unitDisplay: 'long', notation: 'compact', maximumFractionDigits: 0 }).formatRange(start, end))).join('|');""");
+    }
+
+    @Test
+    public void testSourcesOfTextDirectionMarks() {
+        assertStringWithJavet(
+                """
+                        ['he', 'ar', 'fa', 'ar-EG'].flatMap((locale) => ['decimal', 'percent'].flatMap((style) => [[1, -2], [-1, 2], [-2, -1]].map(([start, end]) =>
+                          new Intl.NumberFormat(locale, { style }).formatRangeToParts(start, end).map((part) => `${part.type}=${part.value}/${part.source}`).join()))).join('|');""");
+    }
+
+    @Test
     public void testStringsBigIntsAndObjects() {
         assertStringWithJavet(
                 """

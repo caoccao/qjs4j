@@ -25,6 +25,14 @@ import org.junit.jupiter.api.Test;
  */
 public class CurrencyFormatTest extends BaseJavetTest {
     @Test
+    public void testAccountingWithoutSigns() {
+        assertStringWithJavet(
+                """
+                        ['nb', 'ar', 'en', 'de-CH', 'ja', 'he'].flatMap((locale) => ['never', 'always', 'auto'].map((signDisplay) =>
+                          new Intl.NumberFormat(locale, { style: 'currency', currency: 'CAD', currencySign: 'accounting', signDisplay }).format(-1234.5))).join('|');""");
+    }
+
+    @Test
     public void testCodeInsteadOfTheSymbol() {
         assertStringWithJavet(
                 """

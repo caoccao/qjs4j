@@ -22,16 +22,22 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 /**
- * What a number pattern of CLDR, such as {@code ¤#,##0.00;(¤#,##0.00)}, has around the digits.
+ * What a number pattern of CLDR, such as {@code ¤#,##,##0.00;(¤#,##,##0.00)}, says about a number: the text around the
+ * digits, and how to group them.
  *
  * @param positive
  *            the first part of the pattern
  * @param negative
  *            the part for negative numbers, or null when these only have a minus sign before the first part
+ * @param groupSize
+ *            the number of digits after the last group separator, or 0 without groups
+ * @param furtherGroupSize
+ *            the number of digits before each further group separator
  */
-record NumberPattern(NumberLayer positive, NumberLayer negative) {
+record NumberPattern(NumberLayer positive, NumberLayer negative, int groupSize, int furtherGroupSize) {
     /** The type of the sign that says that a number is approximate. */
     static final String APPROXIMATELY_SIGN = "approximatelySign";
+    private static final LocaleDataCache<String, NumberPattern> CACHE = new LocaleDataCache<>();
 
     /**
      * The layer around a number.
@@ -74,12 +80,37 @@ record NumberPattern(NumberLayer positive, NumberLayer negative) {
         return new NumberLayer(prefix, suffix, source.replacesNumber());
     }
 
+    /** The same pattern with a percent sign that is a unit, as in {@code formatToParts}. */
+    NumberPattern withPercentUnit() {
+        return new NumberPattern(withPercentUnit(positive), negative == null ? null : withPercentUnit(negative),
+                groupSize, furtherGroupSize);
+    }
+
     private static boolean hasMinusSign(NumberLayer layer) {
         return Stream.concat(layer.prefix().stream(), layer.suffix().stream())
                 .anyMatch(part -> part.type().equals(NumberPart.MINUS_SIGN));
     }
 
-    static NumberPattern parse(String pattern) {
+    /**
+     * Read a pattern.
+     *
+     * @param pattern
+     *            the pattern as CLDR has it
+     * @return the pattern
+     */
+    static NumberPattern of(String pattern) {
+        return CACHE.get(pattern, NumberPattern::parse);
+    }
+
+    private static NumberPattern parse(String pattern) {
+        // Only the first part says how to group digits. Texts in the pattern have no commas.
+        int digitsEnd = pattern.indexOf('0');
+        while (digitsEnd >= 0 && digitsEnd < pattern.length() && pattern.charAt(digitsEnd) == '0') {
+            digitsEnd++;
+        }
+        int last = pattern.lastIndexOf(',', digitsEnd);
+        int previous = last < 0 ? -1 : pattern.lastIndexOf(',', last - 1);
+        int groupSize = last < 0 ? 0 : digitsEnd - last - 1;
         List<NumberLayer> layers = new ArrayList<>();
         List<NumberPart> prefix = new ArrayList<>();
         List<NumberPart> suffix = new ArrayList<>();
@@ -115,7 +146,8 @@ record NumberPattern(NumberLayer positive, NumberLayer negative) {
                 digits = false;
             }
         }
-        return new NumberPattern(layers.get(0), layers.size() > 1 ? layers.get(1) : null);
+        return new NumberPattern(layers.get(0), layers.size() > 1 ? layers.get(1) : null, groupSize,
+                previous < 0 ? groupSize : last - previous - 1);
     }
 
     private static void resolve(NumberPart part, List<String> signs, UnaryOperator<String> symbols, String literalType,
@@ -123,7 +155,8 @@ record NumberPattern(NumberLayer positive, NumberLayer negative) {
         if (part.type().equals(NumberPart.LITERAL)) {
             result.add(new NumberPart(literalType, part.text()));
         } else if (part.type().equals(NumberPart.MINUS_SIGN)) {
-            for (String type : signs) {
+            // Without a sign to show, it is a hyphen in a word.
+            for (String type : signs.isEmpty() ? List.of(NumberPart.MINUS_SIGN) : signs) {
                 result.add(new NumberPart(type, symbols.apply(type)));
             }
         } else {
@@ -138,6 +171,14 @@ record NumberPattern(NumberLayer positive, NumberLayer negative) {
             case '\u00A4' -> NumberPart.CURRENCY;
             default -> null;
         };
+    }
+
+    private static NumberLayer withPercentUnit(NumberLayer layer) {
+        UnaryOperator<NumberPart> rename = part -> part.type().equals(NumberPart.PERCENT_SIGN)
+                ? new NumberPart(NumberPart.UNIT, part.text())
+                : part;
+        return new NumberLayer(layer.prefix().stream().map(rename).toList(),
+                layer.suffix().stream().map(rename).toList(), layer.replacesNumber());
     }
 
     /** The sign that a number has to show, which depends on the number and {@code signDisplay}. */

@@ -108,7 +108,7 @@ record NumberLayer(List<NumberPart> prefix, List<NumberPart> suffix, boolean rep
         }
         int last = left.text().codePointBefore(left.text().length());
         int first = right.text().codePointAt(0);
-        return left.type().equals(NumberPart.CURRENCY) && isLetterLike(last) && Character.isDigit(first)
-                || right.type().equals(NumberPart.CURRENCY) && isLetterLike(first) && Character.isDigit(last);
+        return left.type().equals(NumberPart.CURRENCY) && isLetterLike(last) && IntlNumberingSystem.isDigit(first)
+                || right.type().equals(NumberPart.CURRENCY) && isLetterLike(first) && IntlNumberingSystem.isDigit(last);
     }
 }

@@ -356,7 +356,7 @@ public final class TemporalUtils {
             return false;
         }
         char signCharacter = timeZoneId.charAt(0);
-        return signCharacter == '+' || signCharacter == '-' || signCharacter == '\u2212';
+        return signCharacter == '+' || signCharacter == '-';
     }
 
     public static boolean isUnsupportedUmalquraYear(int islamicYear) {

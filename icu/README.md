@@ -9,9 +9,13 @@ It was copied from `../google/v8/third_party/icu/common/icudtl.dat`.
 Update this file together with Javet when its bundled V8 changes ICU versions. Incompatible ICU data can crash
 the native runtime during locale and Temporal operations.
 
-The number formats of qjs4j use currency and compact data from the same ICU revision. Generate it again after an update:
+The number formats of qjs4j use the patterns, symbols, currencies and units of the same ICU revision. Generate them again
+after an update:
 
 ```bash
 python3 scripts/python/generate_number_format_data.py ../google/v8/third_party/icu
 ./gradlew spotlessApply
 ```
+
+Chrome's copy of ICU leaves out the number formats of Kurdish and Tajik. They are in
+`scripts/python/abridged_number_formats.txt`, as `derb -s - ku tg` of a complete ICU 78 prints them.

@@ -124,15 +124,8 @@ public final class TemporalCalendarDifference {
             JSTemporalZonedDateTime startZonedDateTime, JSTemporalZonedDateTime endZonedDateTime,
             TemporalDifferenceSettings settings) {
         if (settings.largestUnit().isDateUnit()) {
-            String startTimeZoneId = TemporalTimeZone.canonicalizeTimeZoneIdentifierForEquals(context,
-                    startZonedDateTime.getTimeZoneId());
-            String endTimeZoneId = startTimeZoneId == null
-                    ? null
-                    : TemporalTimeZone.canonicalizeTimeZoneIdentifierForEquals(context,
-                            endZonedDateTime.getTimeZoneId());
-            if (context.hasPendingException()) {
-                return null;
-            }
+            String startTimeZoneId = TemporalTimeZone.primaryTimeZoneIdentifier(startZonedDateTime.getTimeZoneId());
+            String endTimeZoneId = TemporalTimeZone.primaryTimeZoneIdentifier(endZonedDateTime.getTimeZoneId());
             if (!startTimeZoneId.equals(endTimeZoneId)) {
                 return context.rejectRangeError("Temporal error: Mismatched time zones.");
             }

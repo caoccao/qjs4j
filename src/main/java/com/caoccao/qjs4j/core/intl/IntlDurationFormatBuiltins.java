@@ -80,11 +80,11 @@ final class IntlDurationFormatBuiltins {
 
         // Process unit options
         String prevStyle = null;
-        String[] unitStyles = new String[IntlDurationUnitFormat.UNIT_NAMES.size()];
-        String[] unitDisplays = new String[IntlDurationUnitFormat.UNIT_NAMES.size()];
+        String[] unitStyles = new String[JSIntlDurationFormat.UNIT_NAMES.size()];
+        String[] unitDisplays = new String[JSIntlDurationFormat.UNIT_NAMES.size()];
 
-        for (int i = 0; i < IntlDurationUnitFormat.UNIT_NAMES.size(); i++) {
-            String unitName = IntlDurationUnitFormat.UNIT_NAMES.get(i);
+        for (int i = 0; i < JSIntlDurationFormat.UNIT_NAMES.size(); i++) {
+            String unitName = JSIntlDurationFormat.UNIT_NAMES.get(i);
 
             // Read unit style from options
             String unitStyle = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.fromString(unitName));

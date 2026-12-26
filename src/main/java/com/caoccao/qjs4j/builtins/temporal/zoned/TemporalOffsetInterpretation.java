@@ -24,7 +24,6 @@ import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
-import com.caoccao.qjs4j.utils.Ascii;
 
 import java.math.BigInteger;
 import java.time.*;
@@ -69,7 +68,7 @@ public final class TemporalOffsetInterpretation {
     static BigInteger interpretOffset(JSContext context, IsoDate isoDate, IsoTime isoTime, String timeZoneId,
             Integer explicitOffsetSeconds, boolean hasExplicitOffset, boolean hasZuluOffset, boolean stringInput,
             boolean stringOffsetIncludesSecondsOrFraction, TemporalZonedDateTimeOptions options) {
-        boolean offsetTimeZoneIdentifier = isOffsetTimeZoneIdentifier(timeZoneId);
+        boolean offsetTimeZoneIdentifier = TemporalUtils.isOffsetTimeZoneIdentifier(timeZoneId);
 
         BigInteger epochNanoseconds;
         String option = options.offset();
@@ -106,38 +105,6 @@ public final class TemporalOffsetInterpretation {
         return epochNanoseconds;
     }
 
-    static boolean isOffsetTimeZoneIdentifier(String timeZoneId) {
-        if (timeZoneId == null || timeZoneId.length() < 3) {
-            return false;
-        }
-        char signCharacter = timeZoneId.charAt(0);
-        if (signCharacter != '+' && signCharacter != '-' && signCharacter != '\u2212') {
-            return false;
-        }
-
-        int hours;
-        int minutes;
-        if (timeZoneId.length() == 6 && timeZoneId.charAt(3) == ':') {
-            if (!Ascii.isDigit(timeZoneId.charAt(1)) || !Ascii.isDigit(timeZoneId.charAt(2))
-                    || !Ascii.isDigit(timeZoneId.charAt(4)) || !Ascii.isDigit(timeZoneId.charAt(5))) {
-                return false;
-            }
-            hours = Integer.parseInt(timeZoneId.substring(1, 3));
-            minutes = Integer.parseInt(timeZoneId.substring(4, 6));
-        } else if (timeZoneId.length() == 5) {
-            if (!Ascii.isDigit(timeZoneId.charAt(1)) || !Ascii.isDigit(timeZoneId.charAt(2))
-                    || !Ascii.isDigit(timeZoneId.charAt(3)) || !Ascii.isDigit(timeZoneId.charAt(4))) {
-                return false;
-            }
-            hours = Integer.parseInt(timeZoneId.substring(1, 3));
-            minutes = Integer.parseInt(timeZoneId.substring(3, 5));
-        } else {
-            return false;
-        }
-
-        return hours <= 23 && minutes <= 59;
-    }
-
     public static boolean matches(int actualSeconds, int parsedSeconds, boolean minutePrecision) {
         return (minutePrecision
                 ? TemporalUtils.roundOffsetSecondsToMinute(actualSeconds)
@@ -157,21 +124,6 @@ public final class TemporalOffsetInterpretation {
         return selected;
     }
 
-    static String normalizeTimeZoneIdentifier(JSContext context, String timeZoneText) {
-        String normalizedTimeZoneId = TemporalTimeZone.parseTimeZoneIdentifierString(context, timeZoneText);
-        if (context.hasPendingException() || normalizedTimeZoneId == null) {
-            return null;
-        }
-
-        if (TemporalTimeZone.isValidTimeZoneOffsetWithoutSeconds(timeZoneText)) {
-            return TemporalTimeZone.formatOffset(TemporalTimeZone.parseOffsetSeconds(timeZoneText));
-        }
-        if (TemporalTimeZone.isValidTimeZoneOffsetWithoutSeconds(normalizedTimeZoneId)) {
-            return TemporalTimeZone.formatOffset(TemporalTimeZone.parseOffsetSeconds(normalizedTimeZoneId));
-        }
-        return normalizedTimeZoneId;
-    }
-
     private static BigInteger resolveEpochNanosecondsIgnoringOffset(JSContext context, IsoDate isoDate, IsoTime isoTime,
             String timeZoneId, boolean offsetTimeZoneIdentifier, String disambiguation) {
         if (offsetTimeZoneIdentifier) {
@@ -180,21 +132,6 @@ public final class TemporalOffsetInterpretation {
         } else {
             return computeWallEpochNanoseconds(context, isoDate, isoTime, timeZoneId, disambiguation);
         }
-    }
-
-    static String resolveTimeZoneIdentifier(JSContext context, String text) {
-        String timeZoneId = normalizeTimeZoneIdentifier(context, text);
-        if (timeZoneId == null || context.hasPendingException()) {
-            return null;
-        }
-        if (!isOffsetTimeZoneIdentifier(timeZoneId)) {
-            try {
-                TemporalTimeZone.resolveTimeZone(timeZoneId);
-            } catch (DateTimeException invalidTimeZoneException) {
-                return context.rejectRangeError("Temporal error: Invalid time zone: " + timeZoneId);
-            }
-        }
-        return timeZoneId;
     }
 
     private static BigInteger selectMatchingEpochNanosecondsForExplicitOffset(IsoDate isoDate, IsoTime isoTime,
