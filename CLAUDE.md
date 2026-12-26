@@ -330,7 +330,7 @@ When porting QuickJS C code to Java:
 
 ## Code Style
 
-- **License header**: Apache 2.0 (`Copyright (c) 2025-2026. caoccao.com Sam Cao`) on `src/main/` files.
+- **License header**: Apache 2.0 (`Copyright (c) 2025-2027. caoccao.com Sam Cao`) on `src/main/` files.
 - **Java 17+ features**: Use records, sealed classes, pattern matching where appropriate.
 - **4-space indentation**, no tabs. Prefer `final` classes where the project does.
 - **Spotless**: Always follow the required formatting and validation steps above after making changes. Eclipse JDT uses `config/eclipse-java-formatter.properties` and sorts members as `SF,SI,F,I,C,M,SM,T`, including fields. Eclipse requires the initializer category `I`; omitting it makes the formatter silently revert to its default order. Keep dependent field initialization in constructors or static initialization blocks so sorting declarations cannot change initialization behavior.
