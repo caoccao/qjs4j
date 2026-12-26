@@ -279,7 +279,7 @@ public final class IteratorOpcodes {
         boolean noMethod = methodValue.isNullOrUndefined();
         if (!noMethod) {
             if (!JSTypeChecking.isCallable(methodValue)) {
-                frame.raiseTypeError(JSCall.describeNonCallable(methodValue) + " is not a function");
+                frame.raiseTypeError(JSCall.describeNotFunction(frame.virtualMachine.context, methodValue));
                 return;
             }
             JSValue callResult = (flags & 2) != 0
@@ -383,7 +383,7 @@ public final class IteratorOpcodes {
         JSValue nextMethodValue = (JSValue) stack[sp - 3];
         JSValue iteratorValue = (JSValue) stack[sp - 4];
         if (!JSTypeChecking.isCallable(nextMethodValue)) {
-            frame.raiseTypeError(JSCall.describeNonCallable(nextMethodValue) + " is not a function");
+            frame.raiseTypeError(JSCall.describeNotFunction(frame.virtualMachine.context, nextMethodValue));
             return;
         }
         JSValue nextResult = JSCall.call(frame.virtualMachine.context, nextMethodValue, iteratorValue,
@@ -403,17 +403,9 @@ public final class IteratorOpcodes {
         return guard != null && guard.hasNothingToClose(iterator);
     }
 
-    /**
-     * V8's TypeError for a value an iteration found not iterable: the message the compiler recorded for the
-     * instruction, which names the iterated expression, or, for a pattern no expression names, the value and the read
-     * that failed.
-     */
+    /** V8's TypeError for a value that an iteration found not iterable, which names the iterated expression. */
     static String notIterableMessage(StackFrame frame, JSValue iterable) {
-        String message = frame.bytecode.getMetadata().getCallDescription(frame.pc);
-        return message != null
-                ? message
-                : JSCall.describeNonCallable(iterable)
-                        + " is not iterable (cannot read property Symbol(Symbol.iterator))";
+        return frame.bytecode.getMetadata().getCallSites().describeNotIterable(frame.pc, iterable);
     }
 
     /** V8's TypeError for what an iterator's method has returned instead of an object. */
@@ -500,8 +492,8 @@ public final class IteratorOpcodes {
             }
         }
         if (!JSTypeChecking.isCallable(method)) {
-            // Only the yield* of an async generator has no description. V8 calls the method then, which fails.
-            vm.pendingException = async && frame.bytecode.getMetadata().getCallDescription(frame.pc) == null
+            // V8 calls the method of an async iteration without a check.
+            vm.pendingException = async
                     ? JSCall.throwNotFunction(context, method)
                     : context.throwTypeError(notIterableMessage(frame, iterable));
             return;
@@ -553,7 +545,7 @@ public final class IteratorOpcodes {
             return generator.step();
         }
         if (!JSTypeChecking.isCallable(nextMethod)) {
-            context.throwTypeError(JSCall.describeNonCallable(nextMethod) + " is not a function");
+            JSCall.throwNotFunction(context, nextMethod);
             return ITERATOR_DONE;
         }
         JSValue result = JSCall.call(context, nextMethod, iterator);

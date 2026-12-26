@@ -174,7 +174,9 @@ public final class PromiseConstructor {
         // A callback that is not callable fails when it is called, which rejects the promise.
         JSValue callback = JSValue.argumentOrUndefined(args, 0);
         JSValue[] callbackArgs = args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : JSValue.NO_ARGS;
-        JSValue callbackResult = callCallable(context, callback, JSUndefined.INSTANCE, callbackArgs);
+        JSValue callbackResult = callbackArgs.length == 0 || JSTypeChecking.isCallable(callback)
+                ? callCallable(context, callback, JSUndefined.INSTANCE, callbackArgs)
+                : context.throwTypeError(JSCall.describeNotApplicable(callback));
         if (context.hasPendingException()) {
             return promiseCapability.rejectPending(context);
         }

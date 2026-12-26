@@ -75,9 +75,12 @@ deliberate limit.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors
   (test262 checks their identity), where V8 15 uses its own accessor functions.
 - `console` string quoting/layout differs from V8's.
-- When a proxy is called whose `apply` trap is not callable, V8 names whatever it finds in the source at the position
-  of the error. For a getter or a conversion this can be the call around it, as in `o.x is not a function` for
-  `o.x()` where the getter of `x` is such a proxy. qjs4j names the value that is not callable there.
+- V8 names what is not callable or iterable by the position in the source at which the script has failed. qjs4j follows
+  its rules, with two exceptions. For a `yield*` inside a larger expression, V8 also prints the rest of that expression:
+  `yield* (intermediate value).y is not iterable` for `(yield* x).y`. And where V8 leaves out a read of a variable
+  because it has just read it, as in `[a] = (o, o)`, it finds a name that qjs4j does not.
+- Many texts of errors for a receiver or an argument of the wrong type differ from V8's, such as `this is not a Date
+  object.` for `Date.prototype.getDate.call({})`. The error types are the same.
 - An `await using` disposer that throws without awaiting is called once, as DisposeResources
   specifies. When a null `await using` resource is still to be awaited and a `using` resource
   follows in disposal order, V8 15.9 calls the throwing disposer a second time and throws a

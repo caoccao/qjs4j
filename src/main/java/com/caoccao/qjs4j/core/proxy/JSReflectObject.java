@@ -31,6 +31,7 @@ import com.caoccao.qjs4j.core.JSProxy;
 import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSTypeChecking;
+import com.caoccao.qjs4j.core.JSTypeConversions;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
@@ -63,7 +64,7 @@ public final class JSReflectObject {
             return context.getPendingException();
         }
 
-        return JSCall.forwardCall(context, target, funcThisArg, funcArgs);
+        return JSCall.call(context, target, funcThisArg, funcArgs);
     }
 
     private static void applyConstructorPrototype(JSContext context, JSObject object, JSFunction constructor,
@@ -224,8 +225,10 @@ public final class JSReflectObject {
 
     private static JSValue definePropertyOnTarget(JSContext context, JSObject target, JSPropertyKey key,
             JSValue[] args) {
-        if (args.length < 3 || !(args[2] instanceof JSObject attributes)) {
-            return context.throwTypeError("Property description must be an object");
+        JSValue description = JSValue.argumentOrUndefined(args, 2);
+        if (!(description instanceof JSObject attributes)) {
+            return context
+                    .throwTypeError("Property description must be an object: " + JSCall.describeValue(description));
         }
 
         JSPropertyDescriptor descriptor = JSPropertyDescriptor.readDefinition(context, attributes);
@@ -248,11 +251,8 @@ public final class JSReflectObject {
     }
 
     private static JSValue deletePropertyOnTarget(JSContext context, JSObject target, JSValue[] args) {
-        if (args.length < 2) {
-            return JSBoolean.TRUE;
-        }
-
-        JSPropertyKey key = JSPropertyKey.fromValue(context, args[1]);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, JSTypeConversions.toPrimitiveNatively(context,
+                JSValue.argumentOrUndefined(args, 1), JSTypeConversions.PreferredType.STRING));
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -323,8 +323,11 @@ public final class JSReflectObject {
      * Reflect.has(target, propertyKey) ES2020 26.1.9 Checks if an object has a property (like the 'in' operator).
      */
     public static JSValue has(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ReflectTarget.property(context, "has", args,
-                (ctx, target, key, arguments) -> JSBoolean.valueOf(target.has(key)));
+        return ReflectTarget.apply(context, "has", args, (ctx, target, arguments) -> {
+            JSPropertyKey key = JSPropertyKey.fromValue(ctx, JSTypeConversions.toPrimitiveNatively(ctx,
+                    JSValue.argumentOrUndefined(arguments, 1), JSTypeConversions.PreferredType.STRING));
+            return ctx.hasPendingException() ? ctx.getPendingException() : JSBoolean.valueOf(target.has(key));
+        });
     }
 
     /**

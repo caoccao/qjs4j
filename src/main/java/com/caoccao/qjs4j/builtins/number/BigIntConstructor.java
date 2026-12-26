@@ -93,6 +93,9 @@ public final class BigIntConstructor {
         JSValue bigIntArg = JSValue.argumentOrUndefined(args, 1);
         try {
             long bits = JSTypeConversions.toIndex(context, bitsArg);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
             JSBigInt bigInt = JSTypeConversions.toBigInt(context, bigIntArg);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;

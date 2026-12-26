@@ -176,9 +176,9 @@ public enum JSConstructorType {
      */
     public boolean hidesCaller() {
         return switch (this) {
-            case AGGREGATE_ERROR, ARRAY_BUFFER, ASYNC_DISPOSABLE_STACK, BIG_INT_OBJECT, DATA_VIEW, DATE,
-                    DISPOSABLE_STACK, ERROR, EVAL_ERROR, RANGE_ERROR, REFERENCE_ERROR, SHARED_ARRAY_BUFFER,
-                    SUPPRESSED_ERROR, SYMBOL_OBJECT, SYNTAX_ERROR, TYPE_ERROR, URI_ERROR ->
+            case ARRAY_BUFFER, ASYNC_DISPOSABLE_STACK, BIG_INT_OBJECT, DATA_VIEW, DATE, DISPOSABLE_STACK, ERROR,
+                    EVAL_ERROR, RANGE_ERROR, REFERENCE_ERROR, SHARED_ARRAY_BUFFER, SYMBOL_OBJECT, SYNTAX_ERROR,
+                    TYPE_ERROR, URI_ERROR ->
                 false;
             default -> true;
         };

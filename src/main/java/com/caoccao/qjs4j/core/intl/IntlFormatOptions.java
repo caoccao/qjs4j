@@ -137,8 +137,7 @@ final class IntlFormatOptions {
         if (options instanceof JSObject) {
             return options;
         }
-        context.throwTypeError("Cannot convert " + JSTypeConversions.toJavaString(context, options) + " to object");
-        return JSUndefined.INSTANCE;
+        return context.throwTypeError("invalid_argument");
     }
 
     static boolean isValidLocaleMatcher(String value) {

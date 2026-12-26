@@ -392,12 +392,9 @@ public final class ObjectConstructor {
     }
 
     private static JSValue hasOwnKey(JSContext context, JSObject obj, JSValue[] args) {
-        if (args.length < 2) {
-            return JSBoolean.FALSE;
-        }
-
         // Step 2: Let P be ? ToPropertyKey(property) - supports symbols
-        JSPropertyKey key = JSPropertyKey.fromValue(context, args[1]);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, JSTypeConversions.toPrimitiveNatively(context,
+                JSValue.argumentOrUndefined(args, 1), JSTypeConversions.PreferredType.STRING));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

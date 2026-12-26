@@ -459,7 +459,7 @@ final class RegExpStringOperations {
             return context.throwTypeError("RegExp.prototype[@@split] called on non-object");
         }
 
-        JSString input = args.length > 0 ? JSTypeConversions.toString(context, args[0]) : JSString.EMPTY;
+        JSString input = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
         String s = input.value();
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
@@ -473,7 +473,8 @@ final class RegExpStringOperations {
         boolean unicodeMatching = usesUnicode(species.flags());
 
         long limit = args.length > 1 && !(args[1] instanceof JSUndefined)
-                ? JSTypeConversions.toUint32(context, args[1])
+                ? JSTypeConversions.toUint32(context,
+                        JSTypeConversions.toPrimitiveNatively(context, args[1], JSTypeConversions.PreferredType.NUMBER))
                 : 0xFFFFFFFFL;
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;

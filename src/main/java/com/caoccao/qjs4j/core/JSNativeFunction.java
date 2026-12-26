@@ -219,6 +219,12 @@ public final class JSNativeFunction extends JSFunction {
         return requiresNew;
     }
 
+    @Override
+    public void setConstructorType(JSConstructorType type) {
+        super.setConstructorType(type);
+        callerTransparent |= type != null && !type.hidesCaller();
+    }
+
     /**
      * Throw the TypeError for a call of a constructor that needs {@code new}. The error belongs to this function's
      * realm, and is pending in the caller's context, where a caller of another realm looks for it.

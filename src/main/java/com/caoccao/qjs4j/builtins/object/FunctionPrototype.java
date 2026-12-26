@@ -44,7 +44,7 @@ public final class FunctionPrototype {
             return context.getPendingException();
         }
 
-        return JSCall.forwardCall(context, thisArg, applyThisArg, callArgs);
+        return JSCall.call(context, thisArg, applyThisArg, callArgs);
     }
 
     /**
@@ -131,7 +131,7 @@ public final class FunctionPrototype {
         if (arguments.length != 0) {
             System.arraycopy(args, 1, arguments, 0, arguments.length);
         }
-        return JSCall.forwardCall(context, thisArg, receiver, arguments);
+        return JSCall.call(context, thisArg, receiver, arguments);
     }
 
     /**

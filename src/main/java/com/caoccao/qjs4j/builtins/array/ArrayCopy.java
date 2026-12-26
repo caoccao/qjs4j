@@ -165,10 +165,6 @@ final class ArrayCopy {
             return context.throwRangeError("Invalid array length");
         }
 
-        if (args.length < 2) {
-            return context.throwTypeError("Array.prototype.with requires 2 arguments");
-        }
-
         long index = ArrayIndexRange.elementIndex(context, args, length);
         if (context.hasPendingException()) {
             return context.getPendingException();
@@ -183,7 +179,7 @@ final class ArrayCopy {
             return context.getPendingException();
         }
         context.checkExecutionInterrupt();
-        result.append(args[1]);
+        result.append(JSValue.argumentOrUndefined(args, 1));
         return result.copy(context, obj, index + 1, length - index - 1, 1)
                 ? result.finish(context)
                 : context.getPendingException();

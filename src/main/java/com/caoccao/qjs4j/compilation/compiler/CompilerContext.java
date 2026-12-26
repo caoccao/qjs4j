@@ -46,18 +46,14 @@ import java.util.*;
  * loop, and with-object logic is delegated to dedicated managers.
  */
 final class CompilerContext {
-    /** {@link #objectPatternSource} of a parameter's pattern. */
-    static final String PARAMETER_PATTERN_SOURCE = "%s";
     final Deque<TryStatementCompiler.FinallyHandler> activeFinallyHandlers;
     final Set<String> annexBFunctionNames;
     final Map<String, Integer> annexBFunctionScopeLocals;
-    /**
-     * V8's TypeError for the array pattern about to be compiled when its value is not iterable, named by the
-     * initializer or right-hand side that gives it; null for a nested pattern, whose value no expression names.
-     */
-    String arrayPatternNotIterable;
+    /** What the array pattern about to be compiled iterates, or null when no expression names it. */
+    CallSite arrayPatternSite;
     /** See {@link BytecodeCompiler#setBlockedAnnexBFunctionNames(Set)}; only the program's context reads it. */
     Set<String> blockedAnnexBFunctionNames = Set.of();
+    final CallSiteNames callSiteNames;
     final CaptureResolver captureResolver;
     /**
      * The {@link UnwindOrder} ordinals of the try blocks being compiled whose statement has a {@code catch} clause and
@@ -112,12 +108,8 @@ final class CompilerContext {
     boolean mayContainDirectEval;
     /** The variables of a module's top level, by name, once the module is compiled; null for other code. */
     Map<String, Integer> moduleVariables;
-    /**
-     * What gives the value of the object pattern about to be compiled, for V8's TypeError when the value is null or
-     * undefined: the initializer or right-hand side, as {@link CallPrinter} names it; {@link #PARAMETER_PATTERN_SOURCE}
-     * for a parameter, which V8 names by its value; null for a nested pattern, whose value no expression names.
-     */
-    String objectPatternSource;
+    /** What the object pattern about to be compiled takes apart, or null when no expression names it. */
+    CallSiteNames.PatternSource objectPatternSource;
     /**
      * The jumps to the end of the optional chain being compiled, or null outside one: QuickJS's
      * {@code optional_chaining_label}. Every {@code ?.} that finds a nullish value jumps there with {@code undefined}
@@ -165,6 +157,7 @@ final class CompilerContext {
         this.catchHandlerOrdinals = new ArrayDeque<>();
         this.context = context;
         this.emitter = new BytecodeEmitter();
+        this.callSiteNames = new CallSiteNames(emitter);
         this.evalMode = false;
         this.evalReturnLocalIndex = -1;
         this.finallySubroutineOrdinals = new ArrayDeque<>();

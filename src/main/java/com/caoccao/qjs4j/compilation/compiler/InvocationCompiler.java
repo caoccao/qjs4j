@@ -19,9 +19,14 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.bytecode.CallSites;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
+import java.util.List;
+
 final class InvocationCompiler {
+    private static final CallSite SUPER_CALL = new CallSite(JSKeyword.SUPER, CallSites.Kind.SUPER_CALL);
+
     private InvocationCompiler() {
     }
 
@@ -44,7 +49,7 @@ final class InvocationCompiler {
             emitter.emitOpcode(Opcode.DUP);
         }
         emitArguments(compilerContext, newExpr, spread);
-        emitCallSourcePosition(compilerContext, newExpr);
+        emitCallPosition(compilerContext, newExpr, CallPrinter.print(newExpr.getCallee()));
         if (spread) {
             emitter.emitIntOperand(Opcode.APPLY, 1);
         } else {
@@ -69,12 +74,12 @@ final class InvocationCompiler {
             emitter.emitOpcode(Opcode.GET_SUPER);
             emitArguments(compilerContext, callExpr, useArray);
             if (useArray) {
-                emitter.emitCallDescription(JSKeyword.SUPER);
+                emitter.emitCallSite(SUPER_CALL);
                 emitter.emitIntOperand(Opcode.APPLY, 1);
             } else {
                 // Stack: constructor args argc -> instance. INIT_CTOR gets new.target from the active frame.
                 emitter.emitIntOperand(Opcode.PUSH_I32, callExpr.getArguments().size());
-                emitter.emitCallDescription(JSKeyword.SUPER);
+                emitter.emitCallSite(SUPER_CALL);
             }
             emitter.emitOpcode(Opcode.INIT_CTOR);
             emitInstanceInitialization(compilerContext);
@@ -95,11 +100,11 @@ final class InvocationCompiler {
                 compilerContext.compileExpression(callee);
             }
             emitArguments(compilerContext, callExpr, hasSpread);
+            emitCallPosition(compilerContext, callExpr, callee.getName());
             if (hasSpread) {
                 emitter.emitDirectEvalScope(compilerContext.scopeManager, compilerContext.getEvalSurroundings());
                 emitter.emitIntOperand(Opcode.APPLY_EVAL, flags);
             } else {
-                emitCallSourcePosition(compilerContext, callExpr);
                 emitter.emitDirectEvalScope(compilerContext.scopeManager, compilerContext.getEvalSurroundings());
                 emitter.emitOpcode(Opcode.EVAL);
                 emitter.emitU16(callExpr.getArguments().size());
@@ -108,20 +113,26 @@ final class InvocationCompiler {
             return;
         }
         boolean memberCall = callExpr.getCallee() instanceof MemberExpression;
+        String callee = CallPrinter.print(callExpr.getCallee(), callExpr.continuesOptionalChain());
         if (callExpr.getCallee() instanceof MemberExpression member) {
-            emitMemberCalleeWithReceiver(compilerContext, member, callExpr.isPartOfOptionalChain());
+            emitMemberCalleeWithReceiver(compilerContext, member, callExpr.isPartOfOptionalChain(), callExpr, callee);
             if (callExpr.isOptional()) {
                 OptionalChainCompiler.emitOptionalChainTest(compilerContext, 2);
             }
         } else {
+            CallSite site = callExpr.getCallee() instanceof Identifier
+                    ? compilerContext.callSiteNames.describeLookup(callExpr, callee)
+                    : null;
+            emitter.setLookupSite(site);
             emitCalleeWithReceiver(compilerContext, callExpr);
+            emitter.setLookupSite(null);
         }
         // APPLY expects receiver, function. Ordinary CALL expects function, receiver.
         if (memberCall != hasSpread) {
             emitter.emitOpcode(Opcode.SWAP);
         }
         emitArguments(compilerContext, callExpr, hasSpread);
-        emitCallSourcePosition(compilerContext, callExpr);
+        emitCallPosition(compilerContext, callExpr, callee);
         if (hasSpread) {
             emitter.emitIntOperand(Opcode.APPLY, 0);
         } else {
@@ -134,7 +145,7 @@ final class InvocationCompiler {
 
     private static void emitArguments(CompilerContext ctx, InvocationExpression invocation, boolean useArray) {
         if (useArray) {
-            ArrayExpressionCompiler.emitArray(ctx, invocation.getArguments(), true);
+            ArrayExpressionCompiler.emitArray(ctx, invocation.getArguments(), invocation);
         } else {
             for (Expression argument : invocation.getArguments()) {
                 ctx.compileExpression(argument);
@@ -166,23 +177,12 @@ final class InvocationCompiler {
     }
 
     /**
-     * Record the position a frame stopped at this call reports in a stack trace, as V8 does: the property name of a
-     * {@code .name} method call, the callee of a plain call, otherwise — a computed method call included — the opening
-     * parenthesis.
+     * Record the position that a frame stopped at this call reports in a stack trace, and what an error of it names.
      */
-    private static void emitCallSourcePosition(CompilerContext compilerContext, InvocationExpression callExpr) {
-        BytecodeEmitter emitter = compilerContext.emitter;
-        Expression callee = callExpr.getCallee();
-        emitter.emitCallDescription(CallPrinter.describeCallee(callee));
-        if (callExpr instanceof NewExpression) {
-            emitter.emitSourcePosition(callExpr.getLocation());
-        } else if (callee instanceof MemberExpression memberExpr && !memberExpr.isComputed()) {
-            emitter.emitSourcePosition(memberExpr.getProperty().getLocation());
-        } else if (callee instanceof Identifier) {
-            emitter.emitSourcePosition(callee.getLocation());
-        } else {
-            emitter.emitSourcePosition(callExpr.getLocation());
-        }
+    private static void emitCallPosition(CompilerContext compilerContext, InvocationExpression call, String callee) {
+        compilerContext.emitter.emitSourcePosition(call.getLocation());
+        compilerContext.callSiteNames.nameCall(call, callee,
+                passesArray(call) ? CallSites.Kind.ARRAY_CALL : CallSites.Kind.CALL);
     }
 
     /**
@@ -217,17 +217,36 @@ final class InvocationCompiler {
      *            the callee
      * @param callIsPartOfOptionalChain
      *            whether the call itself belongs to an optional chain
+     * @param call
+     *            the call, or null for a tagged template
+     * @param name
+     *            the name of the callee in an error
      */
     static void emitMemberCalleeWithReceiver(CompilerContext compilerContext, MemberExpression memberExpr,
-            boolean callIsPartOfOptionalChain) {
+            boolean callIsPartOfOptionalChain, Expression call, String name) {
         if (memberExpr.getObject().isSuperIdentifier()) {
             MemberReferenceCompiler.emitGetSuperValue(compilerContext, memberExpr, true);
         } else if (memberExpr.isPartOfOptionalChain() && !callIsPartOfOptionalChain) {
             OptionalChainCompiler.compileOptionalChain(compilerContext,
-                    () -> MemberReferenceCompiler.compileLink(compilerContext, memberExpr, true),
+                    () -> MemberReferenceCompiler.compileLink(compilerContext, memberExpr, true, call, name),
                     () -> compilerContext.emitter.emitOpcode(Opcode.UNDEFINED));
         } else {
-            MemberReferenceCompiler.compileLink(compilerContext, memberExpr, true);
+            MemberReferenceCompiler.compileLink(compilerContext, memberExpr, true, call, name);
         }
+    }
+
+    /**
+     * Whether V8 makes an array of the arguments and calls {@code Reflect.apply} or {@code Reflect.construct} with it.
+     * It does with a spread, unless the call has only one, which is its last argument.
+     */
+    static boolean passesArray(InvocationExpression call) {
+        List<Expression> arguments = call.getArguments();
+        int last = arguments.size() - 1;
+        for (int i = 0; i <= last; i++) {
+            if (arguments.get(i) instanceof SpreadElement) {
+                return i < last || call instanceof CallExpression callExpression && callExpression.isDirectEvalCall();
+            }
+        }
+        return false;
     }
 }

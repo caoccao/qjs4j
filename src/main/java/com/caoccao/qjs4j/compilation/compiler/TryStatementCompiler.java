@@ -132,7 +132,7 @@ final class TryStatementCompiler {
             TryStatement.CatchClause handler = tryStmt.getHandler();
 
             if (handler.getParam() != null) {
-                enterCatchScope(compilerContext, handler.getParam());
+                enterCatchScope(compilerContext, handler.getParam(), tryStmt.getBlock());
             }
             compileTryFinallyBlock(compilerContext, handler.getBody());
             if (handler.getParam() != null) {
@@ -253,7 +253,7 @@ final class TryStatementCompiler {
 
             TryStatement.CatchClause handler = tryStmt.getHandler();
             if (handler.getParam() != null) {
-                enterCatchScope(compilerContext, handler.getParam());
+                enterCatchScope(compilerContext, handler.getParam(), tryStmt.getBlock());
             } else {
                 emitter.emitOpcode(Opcode.DROP);
             }
@@ -325,7 +325,7 @@ final class TryStatementCompiler {
         }
     }
 
-    private static void enterCatchScope(CompilerContext compilerContext, Pattern catchParam) {
+    private static void enterCatchScope(CompilerContext compilerContext, Pattern catchParam, BlockStatement tryBlock) {
         BytecodeEmitter emitter = compilerContext.emitter;
         compilerContext.pushState();
         compilerContext.scopeManager.enterScope();
@@ -341,6 +341,15 @@ final class TryStatementCompiler {
         } else {
             PatternCompiler.declarePatternVariables(compilerContext, catchParam);
             emitFreshCatchBindings(compilerContext, catchParam);
+            if (catchParam instanceof ObjectPattern) {
+                compilerContext.objectPatternSource = new CallSiteNames.PatternSource(".catch", null, false);
+            } else {
+                List<Statement> body = tryBlock.getBody();
+                compilerContext.arrayPatternSite = CallSiteNames.describeLeftover(
+                        !body.isEmpty() && body.get(body.size() - 1) instanceof ExpressionStatement last
+                                ? last.getExpression()
+                                : null);
+            }
             compilerContext.compilePattern(catchParam);
         }
     }

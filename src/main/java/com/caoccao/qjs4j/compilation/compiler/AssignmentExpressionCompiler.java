@@ -57,15 +57,17 @@ final class AssignmentExpressionCompiler {
             compileMemberAssignment(compilerContext, member, operator, assignExpr.getRight());
             return;
         }
-        compilerContext.compileExpression(assignExpr.getRight());
-        if (operator != AssignmentOperator.ASSIGN) {
-            emitCompoundOperator(compilerContext, operator);
-        }
         if (left instanceof ArrayExpression arrayExpr) {
+            compilerContext.callSiteNames.compileIterable(compilerContext, assignExpr.getRight(),
+                    CallSiteNames.Role.ITERATION);
             emitter.emitOpcode(Opcode.DUP);
+            compilerContext.arrayPatternSite = compilerContext.callSiteNames.describeAssignedArray(assignExpr);
             ArrayDestructuringCompiler.compile(compilerContext, arrayExpr);
         } else if (left instanceof ObjectExpression objExpr) {
+            compilerContext.compileExpression(assignExpr.getRight());
             emitter.emitOpcode(Opcode.DUP);
+            compilerContext.objectPatternSource = new CallSiteNames.PatternSource(
+                    CallPrinter.print(assignExpr.getRight()), null, false);
             ObjectDestructuringCompiler.compile(compilerContext, objExpr);
         }
     }

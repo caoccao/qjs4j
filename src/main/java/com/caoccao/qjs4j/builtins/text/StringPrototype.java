@@ -140,7 +140,7 @@ public final class StringPrototype {
         if (attr != null) {
             // Attribute requires a value from args[0]
             JSValue attrValue = JSValue.argumentOrUndefined(args, 0);
-            JSString attrStr = toStringCheckObject(context, attrValue);
+            JSString attrStr = JSTypeConversions.toString(context, attrValue);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

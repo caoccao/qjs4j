@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -185,6 +186,22 @@ public class DeepSourceCompilationTest extends BaseJavetTest {
                         + "; n",
                 "function f(k) { return k === 0 ? 5 : " + "0 || ".repeat(CHAIN_LENGTH - 1) + "0"
                         + " || f(k - 1); } f(3)");
+    }
+
+    @Test
+    public void testNamesOfLongExpressionsAreBounded() {
+        String operands = "x + 1 - ".repeat(CHAIN_LENGTH / 2) + "x";
+        String elements = "[" + "'text', ".repeat(CHAIN_LENGTH) + "1]";
+        String calls = "x" + ".valueOf()".repeat(300);
+        for (String expression : List.of("(" + operands + ")", elements, calls, "[" + elements + "][0]")) {
+            String message = context.eval("var x = 1; try { " + expression + ".missing(); } catch (e) { e.message }")
+                    .toJavaObject().toString();
+            assertThat(message).endsWith(" is not a function").hasSizeLessThan(3_100);
+        }
+        String message = context.eval("function* g(x) { " + "yield* x.y; ".repeat(CHAIN_LENGTH / 10)
+                + "} try { g({}).next() } catch (e) { e.message }").toJavaObject().toString();
+        assertThat(message).startsWith("yield* (intermediate value)(intermediate value)").endsWith(" is not iterable")
+                .hasSizeLessThan(1_100);
     }
 
     @Test

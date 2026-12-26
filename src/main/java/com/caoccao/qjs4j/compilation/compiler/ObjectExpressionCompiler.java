@@ -52,6 +52,7 @@ final class ObjectExpressionCompiler {
                 // Stack: obj -> obj expr null -> obj (via COPY_DATA_PROPERTIES)
                 compilerContext.compileExpression(prop.getValue());
                 compilerContext.emitter.emitOpcode(Opcode.NULL);
+                compilerContext.emitter.emitCallSite(CallSiteNames.describeLeftover(prop.getValue()));
                 compilerContext.emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES,
                         BytecodeOperands.copyDataPropertiesMask(2, 1, 0));
                 compilerContext.emitter.emitDrops(2);

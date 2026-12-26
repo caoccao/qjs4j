@@ -21,9 +21,14 @@ import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.function.InstancePlan;
+import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
 
 /** The ECMAScript Call operation, including callable proxies. */
 public final class JSCall {
+    /** How much of each end an error message shows of a symbol's description that is too long for it. */
+    private static final int DESCRIPTION_PART = 56;
+    /** How long the description of a symbol can be for an error message to show all of it. */
+    private static final int MAX_DESCRIPTION = 128;
     /** How many characters of a string an error message shows that names the string as something not callable. */
     private static final int MAX_STRING_IN_ERROR = 100;
 
@@ -66,6 +71,16 @@ public final class JSCall {
     public static JSValue call(JSContext context, JSValue callable, JSValue thisArg, JSValue... args) {
         if (callable instanceof JSProxy proxy) {
             return proxy.apply(context, thisArg, args);
+        }
+        if (callable instanceof JSNativeFunction function) {
+            // It hides the script from what it calls as if the script had called it directly.
+            VirtualMachine virtualMachine = context.getVirtualMachine();
+            StackFrame caller = virtualMachine.enterNative(function);
+            try {
+                return function.call(context, thisArg, args);
+            } finally {
+                virtualMachine.nativeCallFrame = caller;
+            }
         }
         if (callable instanceof JSFunction function) {
             return function.call(context, thisArg, args);
@@ -146,7 +161,7 @@ public final class JSCall {
                 }
                 target = proxy.getTarget();
             } else {
-                return forwardCall(runningContext, target, thisArg, args);
+                return call(runningContext, target, thisArg, args);
             }
         }
     }
@@ -322,6 +337,24 @@ public final class JSCall {
         return type;
     }
 
+    /** V8's TypeError for {@code Function.prototype.apply} of a value that is not callable. */
+    public static String describeNotApplicable(JSValue value) {
+        return "Function.prototype.apply was called on " + describeValue(value) + ", which is "
+                + (value.isNullOrUndefined()
+                        ? value
+                        : value instanceof JSObject ? "an object" : "a " + JSTypeChecking.typeof(value))
+                + " and not a function";
+    }
+
+    /**
+     * V8's TypeError for a value that should be called but is not callable; see
+     * {@link #throwNotFunction(JSContext, JSValue)}.
+     */
+    public static String describeNotFunction(JSContext context, JSValue value) {
+        String message = CallOpcodes.describeFailedCall(context.getVirtualMachine());
+        return message != null ? message : describeNonCallable(value) + " is not a function";
+    }
+
     /**
      * Name a proxy the way V8 does without running script: by its target's source text, error description or
      * constructor, and otherwise as an object, whatever the target's tag; a revoked proxy, which has no target, as
@@ -372,36 +405,13 @@ public final class JSCall {
             return error != null ? error : object.getObjectDescriptionForError(true);
         }
         if (value instanceof JSSymbol symbol) {
-            return symbol.toString();
+            String description = symbol.getDescription();
+            return description == null || description.length() <= MAX_DESCRIPTION
+                    ? symbol.toString()
+                    : "Symbol(" + description.substring(0, DESCRIPTION_PART) + "...<omitted>..."
+                            + description.substring(description.length() - DESCRIPTION_PART) + ")";
         }
         return JSTypeConversions.toJavaString(null, value);
-    }
-
-    /**
-     * Pass on the call of a function that only forwards it, such as {@code Function.prototype.call} or a bound
-     * function. A native function hides the script from what it calls as if the script had called it directly.
-     *
-     * @param context
-     *            the context of the running code
-     * @param callable
-     *            the function to call
-     * @param thisArg
-     *            the {@code this} of the call
-     * @param args
-     *            the arguments
-     * @return the result; null, or any value, with an exception pending
-     */
-    public static JSValue forwardCall(JSContext context, JSValue callable, JSValue thisArg, JSValue[] args) {
-        if (!(callable instanceof JSNativeFunction function)) {
-            return call(context, callable, thisArg, args);
-        }
-        VirtualMachine virtualMachine = context.getVirtualMachine();
-        StackFrame caller = virtualMachine.enterNative(function);
-        try {
-            return function.call(context, thisArg, args);
-        } finally {
-            virtualMachine.nativeCallFrame = caller;
-        }
     }
 
     /**
@@ -533,8 +543,11 @@ public final class JSCall {
         return context.throwTypeError(describeValue(value) + " is not a constructor");
     }
 
-    /** Throw V8's TypeError for a value that native code should call but is not callable. */
+    /**
+     * Throw V8's TypeError for a value that should be called but is not callable. It names what the script calls or
+     * iterates, or the value when a native function calls it.
+     */
     public static JSValue throwNotFunction(JSContext context, JSValue value) {
-        return context.throwTypeError(describeNonCallable(value) + " is not a function");
+        return context.throwTypeError(describeNotFunction(context, value));
     }
 }

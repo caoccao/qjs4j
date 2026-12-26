@@ -21,11 +21,26 @@ import java.util.Collection;
 public final class VariableDeclarator extends ASTNode {
     private final Pattern id;
     private final Expression init;
+    private final SourceLocation initLocation;
 
     public VariableDeclarator(Pattern id, Expression init) {
+        this(id, init, init == null ? null : init.getLocation());
+    }
+
+    /**
+     * @param id
+     *            the name or the pattern
+     * @param init
+     *            the initializer, or null
+     * @param initLocation
+     *            where the initializer starts, which is not where the expression is located when that is, for example,
+     *            at its operator; null without an initializer
+     */
+    public VariableDeclarator(Pattern id, Expression init, SourceLocation initLocation) {
         super(SourceLocation.firstOf(id, init));
         this.id = id;
         this.init = init;
+        this.initLocation = initLocation;
     }
 
     public void collectBoundNames(Collection<String> names) {
@@ -47,5 +62,9 @@ public final class VariableDeclarator extends ASTNode {
 
     public Expression getInit() {
         return init;
+    }
+
+    public SourceLocation getInitLocation() {
+        return initLocation;
     }
 }

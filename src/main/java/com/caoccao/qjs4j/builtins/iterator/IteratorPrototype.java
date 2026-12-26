@@ -425,14 +425,20 @@ public final class IteratorPrototype {
      * The callback argument of an iterator helper, which must be callable; when it is not, the iterator is closed after
      * the TypeError, as {@code IteratorClose(iterated, ThrowCompletion(TypeError))} requires.
      *
+     * @param name
+     *            what the error names instead of the callback, or null
      * @return the callback; null with an exception pending
      */
-    static JSValue requireCallback(JSContext context, JSObject iterator, JSValue[] args) {
+    static JSValue requireCallback(JSContext context, JSObject iterator, JSValue[] args, String name) {
         JSValue callback = JSValue.argumentOrUndefined(args, 0);
         if (JSTypeChecking.isCallable(callback)) {
             return callback;
         }
-        context.throwTypeError(JSCall.describeNonCallable(callback) + " is not a function");
+        if (name != null) {
+            context.throwTypeError(name + " is not a function");
+        } else {
+            JSCall.throwNotFunction(context, callback);
+        }
         JSIteratorHelper.closeAfterThrow(context, iterator);
         return null;
     }

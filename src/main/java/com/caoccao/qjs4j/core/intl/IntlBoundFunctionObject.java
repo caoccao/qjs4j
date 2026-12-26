@@ -33,6 +33,7 @@ public abstract class IntlBoundFunctionObject extends IntlServiceObject {
             JSNativeFunction function = new JSNativeFunction(context, "", length,
                     (activeContext, ignored, args) -> operation.call(activeContext, this, args));
             context.transferPrototype(function, JSFunction.NAME);
+            function.markCallerTransparent();
             boundFunction = function;
         }
         return boundFunction;

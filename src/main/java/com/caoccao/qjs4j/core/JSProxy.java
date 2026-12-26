@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.core.module.JSModuleNamespace;
 import com.caoccao.qjs4j.core.proxy.ProxyDescriptorInvariants;
 import com.caoccao.qjs4j.core.proxy.ProxyOwnKeys;
-import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -270,12 +269,8 @@ public final class JSProxy extends JSObject {
         if (trap == null || JSTypeChecking.isCallable(trap)) {
             return trap;
         }
-        String message = CallOpcodes.describeFailedCall(runningContext.getVirtualMachine());
-        if (message == null) {
-            JSCall.throwNotFunction(runningContext, trap);
-            return null;
-        }
-        return runningContext.rejectTypeError(message);
+        JSCall.throwNotFunction(runningContext, trap);
+        return null;
     }
 
     public JSObject getHandler() {

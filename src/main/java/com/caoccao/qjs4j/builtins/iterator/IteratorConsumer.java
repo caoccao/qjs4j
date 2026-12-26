@@ -43,7 +43,7 @@ enum IteratorConsumer {
         }
         JSValue callback = null;
         if (this != TO_ARRAY) {
-            callback = requireCallback(context, object, args);
+            callback = requireCallback(context, object, args, null);
             if (callback == null) {
                 return context.getPendingException();
             }

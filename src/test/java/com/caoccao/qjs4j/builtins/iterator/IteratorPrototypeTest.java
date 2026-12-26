@@ -138,6 +138,18 @@ public class IteratorPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testHelpersWithoutFunction() {
+        assertStringWithJavet(
+                """
+                        const helpers = ['every', 'filter', 'find', 'flatMap', 'forEach', 'map', 'reduce', 'some'];
+                        [undefined, 1, 'text', {}].flatMap(value => helpers.map(helper => {
+                            let closed = 0;
+                            const iterator = { __proto__: Iterator.prototype, next() { return { done: true }; }, return() { closed++; return {}; } };
+                            try { return String(iterator[helper](value)); } catch (e) { return `${e.name}: ${e.message} ${closed}`; }
+                        })).join('\\n')""");
+    }
+
+    @Test
     void testIteratorHelperErrorPaths() {
         assertTypeError(evalError("Iterator.from([]).map(1)"));
         assertTypeError(evalError("Iterator.from([]).filter(1)"));

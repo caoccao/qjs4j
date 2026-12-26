@@ -236,8 +236,10 @@ enum TemporalIntrinsic {
         this.constructorName = name;
         this.length = length;
         this.construct = construct;
-        this.constructorMethods = new BuiltinFunctionList(constructorMethods);
-        this.prototypeFunctions = new BuiltinFunctionList(prototypeFunctions);
+        this.constructorMethods = new BuiltinFunctionList(
+                constructorMethods.andThen(BuiltinFunctionList.Builder::transparent));
+        this.prototypeFunctions = new BuiltinFunctionList(
+                prototypeFunctions.andThen(BuiltinFunctionList.Builder::transparent));
     }
 
     void install(JSObject temporal) {
@@ -247,6 +249,7 @@ enum TemporalIntrinsic {
         prototypeFunctions.install(prototype);
         JSNativeFunction constructor = new JSNativeFunction(context, constructorName, length, construct, true, false);
         constructor.markSelfConstructing();
+        constructor.markCallerTransparent();
         constructorMethods.install(constructor);
         GlobalObjectInitializer.linkConstructor(constructor, prototype);
         GlobalObjectInitializer.defineBuiltin(temporal, constructorName, constructor);

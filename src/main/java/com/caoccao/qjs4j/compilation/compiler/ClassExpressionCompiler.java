@@ -204,6 +204,9 @@ final class ClassExpressionCompiler {
             constructorFunc.setClassPrivateSymbols(ownPrivateSymbols.values());
 
             compilerContext.emitClosure(constructorFunc);
+            if (derived && keyedMembers.isEmpty()) {
+                compilerContext.emitter.emitCallSite(CallSiteNames.describeLeftover(classExpr.getSuperClass()));
+            }
             compilerContext.emitter.emitOpcodeAtom(definition, className);
             compilerContext.emitter.emitU8(derived ? BytecodeOperands.DEFINE_CLASS_HAS_HERITAGE : 0);
 

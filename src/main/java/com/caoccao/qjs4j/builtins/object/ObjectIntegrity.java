@@ -58,7 +58,7 @@ enum ObjectIntegrity {
 
     private static boolean testIntegrityLevel(JSContext context, JSObject obj, boolean frozen) {
         // Step 1: If IsExtensible(O), return false
-        if (obj.isExtensible()) {
+        if (obj.isExtensible() || context.hasPendingException()) {
             return false;
         }
 

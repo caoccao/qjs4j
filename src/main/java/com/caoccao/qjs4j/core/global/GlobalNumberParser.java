@@ -113,7 +113,11 @@ public final class GlobalNumberParser {
             if (radixValue instanceof JSNumber number) {
                 radix = JSTypeConversions.toInt32(number.value());
             } else {
-                JSValue error = numberConversionError(context, radixValue);
+                radixValue = JSTypeConversions.toPrimitiveNatively(context, radixValue,
+                        JSTypeConversions.PreferredType.NUMBER);
+                JSValue error = context.hasPendingException()
+                        ? context.getPendingException()
+                        : numberConversionError(context, radixValue);
                 if (error != null) {
                     return error;
                 }

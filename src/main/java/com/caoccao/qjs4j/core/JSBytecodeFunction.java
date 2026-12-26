@@ -194,8 +194,7 @@ public final class JSBytecodeFunction extends JSFunction {
         if (classConstructor) {
             // The TypeError is created in the function's realm, and is pending in the caller's context, where a caller
             // of another realm looks for it.
-            JSValue error = functionRealm
-                    .throwTypeError("Class constructor " + getName() + " cannot be invoked without 'new'");
+            JSValue error = functionRealm.throwTypeError(describeMissingNew());
             if (context != null && context != functionRealm) {
                 functionRealm.clearPendingException();
                 context.setPendingException(error);
@@ -338,6 +337,14 @@ public final class JSBytecodeFunction extends JSFunction {
         JSArguments legacyArguments = new JSArguments(context, values, false, this);
         context.transferPrototype(legacyArguments, JSObject.NAME);
         return legacyArguments;
+    }
+
+    /** V8's TypeError for a class that is called without {@code new}. */
+    public String describeMissingNew() {
+        String name = getName();
+        return name == null || name.isEmpty()
+                ? "Class constructors cannot be invoked without 'new'"
+                : "Class constructor " + name + " cannot be invoked without 'new'";
     }
 
     public boolean displaysAsArgumentsObjectInToString() {

@@ -43,14 +43,25 @@ final class MemberReferenceCompiler {
         if (!joinsOptionalChain && memberExpr.isPartOfOptionalChain()) {
             // The last link of an optional chain: every `?.` in it exits here.
             OptionalChainCompiler.compileOptionalChain(compilerContext,
-                    () -> compileLink(compilerContext, memberExpr, false), null);
+                    () -> compileLink(compilerContext, memberExpr, false, null, null), null);
         } else {
-            compileLink(compilerContext, memberExpr, false);
+            compileLink(compilerContext, memberExpr, false, null, null);
         }
     }
 
-    static void compileLink(CompilerContext compilerContext, MemberExpression memberExpr, boolean keepReceiver) {
-        // Stack: -> value
+    /**
+     * Read a property that can be a link of an optional chain. Stack: -> value, or, with the receiver, -> receiver
+     * value
+     *
+     * @param keepReceiver
+     *            whether to keep the object, for a method call
+     * @param call
+     *            the call that the property is read for, or null
+     * @param callee
+     *            the name of the property in an error of that call, or null
+     */
+    static void compileLink(CompilerContext compilerContext, MemberExpression memberExpr, boolean keepReceiver,
+            Expression call, String callee) {
         int start = compilerContext.emitter.currentOffset();
         OptionalChainCompiler.compileOptionalChainLinkTarget(compilerContext, memberExpr, memberExpr.getObject());
         if (!keepReceiver && !memberExpr.isOptional() && !memberExpr.isComputed()
@@ -61,7 +72,7 @@ final class MemberReferenceCompiler {
         if (memberExpr.isOptional()) {
             OptionalChainCompiler.emitOptionalChainTest(compilerContext, 1);
         }
-        emitPropertyAccess(compilerContext, memberExpr, keepReceiver);
+        emitPropertyAccess(compilerContext, memberExpr, keepReceiver, call, callee);
     }
 
     static void emitGetSuperValue(CompilerContext compilerContext, MemberExpression member,
@@ -70,27 +81,17 @@ final class MemberReferenceCompiler {
         compilerContext.emitter.emitOpcode(Opcode.GET_SUPER_VALUE);
     }
 
-    /**
-     * Record the position a failing access of this member reports in a stack trace, as V8 does: the property name of a
-     * {@code .name} access, the {@code [} of a computed one.
-     *
-     * @param memberExpr
-     *            the member expression
-     */
-    static void emitMemberSourcePosition(CompilerContext compilerContext, MemberExpression memberExpr) {
-        compilerContext.emitter.emitSourcePosition(
-                memberExpr.isComputed() ? memberExpr.getLocation() : memberExpr.getProperty().getLocation());
-    }
-
     static void emitPrivateSymbol(CompilerContext compilerContext, PrivateIdentifier privateIdentifier) {
         compilerContext.emitter.emitPushConstant(compilerContext.privateSymbol(privateIdentifier));
     }
 
     /** A method call keeps the receiver below its function on the operand stack. */
-    static void emitPropertyAccess(CompilerContext compilerContext, MemberExpression memberExpr, boolean keepReceiver) {
+    private static void emitPropertyAccess(CompilerContext compilerContext, MemberExpression memberExpr,
+            boolean keepReceiver, Expression call, String callee) {
         BytecodeEmitter emitter = compilerContext.emitter;
+        // A failing access reports the position of the property in a stack trace, as V8 does.
         if (keepReceiver) {
-            emitMemberSourcePosition(compilerContext, memberExpr);
+            emitter.emitSourcePosition(memberExpr.getLocation());
         }
         if (memberExpr.isComputed() || memberExpr.getProperty() instanceof PrivateIdentifier) {
             if (keepReceiver) {
@@ -110,13 +111,15 @@ final class MemberReferenceCompiler {
                 read = Opcode.GET_PRIVATE_FIELD;
             }
             if (!keepReceiver) {
-                emitMemberSourcePosition(compilerContext, memberExpr);
+                emitter.emitSourcePosition(memberExpr.getLocation());
             }
+            compilerContext.callSiteNames.nameRead(memberExpr, call, callee);
             emitter.emitOpcode(read);
         } else if (memberExpr.getProperty() instanceof Identifier id) {
             if (!keepReceiver) {
-                emitMemberSourcePosition(compilerContext, memberExpr);
+                emitter.emitSourcePosition(memberExpr.getLocation());
             }
+            compilerContext.callSiteNames.nameRead(memberExpr, call, callee);
             emitter.emitOpcodeAtom(keepReceiver ? Opcode.GET_FIELD2 : Opcode.GET_FIELD, id.getName());
         }
     }
@@ -181,6 +184,7 @@ final class MemberReferenceCompiler {
         }
         if (member.isComputed()) {
             // Converts the key once for the read and the write, after it has made sure that there is an object.
+            compilerContext.callSiteNames.nameUpdatedRead(member);
             emitter.emitOpcode(Opcode.GET_ARRAY_EL3);
             return 2;
         }
@@ -197,6 +201,7 @@ final class MemberReferenceCompiler {
             return logical ? 2 : 1;
         }
         if (member.getProperty() instanceof Identifier id) {
+            compilerContext.callSiteNames.nameUpdatedRead(member);
             emitter.emitOpcodeAtom(Opcode.GET_FIELD2, id.getName());
         }
         return 1;

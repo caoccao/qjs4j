@@ -48,7 +48,6 @@ import static com.caoccao.qjs4j.core.global.GlobalObjectInitializer.*;
 enum GlobalConstructor {
     ARRAY_BUFFER(JSArrayBuffer.NAME, 1, JSConstructorType.ARRAY_BUFFER, ArrayBufferConstructor::call, prototype -> {
         IntrinsicFunctions.ARRAY_BUFFER_PROTOTYPE.install(prototype);
-        markCallerTransparent(prototype, "slice");
     }, constructor -> {
         defineMethod(constructor, "isView", 1, ArrayBufferConstructor::isView);
 
@@ -111,7 +110,6 @@ enum GlobalConstructor {
     SHARED_ARRAY_BUFFER(JSSharedArrayBuffer.NAME, 1, JSConstructorType.SHARED_ARRAY_BUFFER,
             SharedArrayBufferConstructor::call, prototype -> {
                 IntrinsicFunctions.SHARED_ARRAY_BUFFER_PROTOTYPE.install(prototype);
-                markCallerTransparent(prototype, "slice");
             }, constructor -> {
                 defineSpeciesGetter(constructor, SharedArrayBufferConstructor::getSpecies);
             }),
@@ -149,6 +147,7 @@ enum GlobalConstructor {
         linkConstructor(constructor, prototype, type);
         if (type == null) {
             constructor.markSelfConstructing();
+            constructor.markCallerTransparent();
         }
         if (staticProperties != null) {
             staticProperties.accept(constructor);
@@ -167,5 +166,7 @@ enum GlobalConstructor {
         defineMethod(prototype, "use", 1, use);
         prototype.defineProperty(alias, function, JSPropertyDescriptor.DataState.ConfigurableWritable);
         defineGetter(prototype, "disposed", disposed);
+        markCallerTransparent(prototype, "adopt", "defer", "move", "use");
+        function.markCallerTransparent();
     }
 }

@@ -336,6 +336,9 @@ final class IntlLocaleBuiltins {
                 }
             }
 
+            // The tag is checked before any option is read.
+            Locale locale = IntlLocaleTag.parseLocaleTag(localeTag);
+
             JSValue options = JSValue.argumentOrUndefined(args, 1);
             if (!(options instanceof JSUndefined)) {
                 options = IntlFormatOptions.coerceOptionsObject(context, options);
@@ -347,8 +350,6 @@ final class IntlLocaleBuiltins {
             if (overrides == null) {
                 return JSUndefined.INSTANCE;
             }
-
-            Locale locale = IntlLocaleTag.parseLocaleTag(localeTag);
 
             // Strip Java-added private use for grandfathered tags.
             // Java maps grandfathered tags like "cel-gaulish" to "xtg-x-cel-gaulish"

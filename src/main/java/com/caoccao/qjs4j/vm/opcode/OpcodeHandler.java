@@ -671,10 +671,9 @@ public final class OpcodeHandler {
         JSObject object = frame.virtualMachine.toObject(value);
         if (object == null) {
             // An object pattern's check carries V8's message, which names the pattern's source and its first property.
-            String template = frame.bytecode.getMetadata().getCallDescription(pc);
-            frame.virtualMachine.context.throwTypeError(template != null
-                    ? template.replace("%s", value instanceof JSNull ? "null" : "undefined")
-                    : "Cannot convert undefined or null to object");
+            String message = frame.bytecode.getMetadata().getCallSites().describeNotDestructurable(pc, value);
+            frame.virtualMachine.context
+                    .throwTypeError(message != null ? message : "Cannot convert undefined or null to object");
             frame.virtualMachine.pendingException = frame.virtualMachine.context.getPendingException();
             frame.sp = sp;
             frame.pc = pc;

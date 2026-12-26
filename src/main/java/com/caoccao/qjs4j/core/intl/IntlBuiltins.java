@@ -318,7 +318,12 @@ public abstract class IntlBuiltins {
                 }
             }
 
-            JSValue options = IntlFormatOptions.coerceOptionsWithLocaleMatcher(context, args);
+            JSValue options = IntlFormatOptions.getOptionsObject(context, JSValue.argumentOrUndefined(args, 1));
+            if (context.hasPendingException()) {
+                return options;
+            }
+            options = IntlFormatOptions.coerceOptionsWithLocaleMatcher(context,
+                    new JSValue[]{JSUndefined.INSTANCE, options});
             if (context.hasPendingException() || !(options instanceof JSObject optionsObject)) {
                 return options;
             }
@@ -436,15 +441,11 @@ public abstract class IntlBuiltins {
             return context
                     .throwTypeError("Intl.RelativeTimeFormat.prototype." + method + " called on incompatible receiver");
         }
-        if (args.length < 2) {
-            return context.throwTypeError("Intl.RelativeTimeFormat.prototype." + method + " requires value and unit");
-        }
-
-        double value = JSTypeConversions.toDouble(context, args[0]);
+        double value = JSTypeConversions.toDouble(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String unitValue = JSTypeConversions.toJavaString(context, args[1]);
+        String unitValue = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 1));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

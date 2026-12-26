@@ -38,6 +38,8 @@ final class PatternCompiler {
             ArrayDestructuringCompiler.compile(compilerContext, arrPattern);
         } else if (pattern instanceof AssignmentPattern assignPattern) {
             emitDefaultValue(compilerContext, assignPattern.getLeft(), assignPattern.getRight());
+            compilerContext.callSiteNames.useDefaultValue(compilerContext, assignPattern.getLeft(),
+                    assignPattern.getRight());
             compilerContext.compilePattern(assignPattern.getLeft());
         } else if (pattern instanceof RestElement) {
             // The parser places a rest element only inside an array or object pattern, which compiles it itself.

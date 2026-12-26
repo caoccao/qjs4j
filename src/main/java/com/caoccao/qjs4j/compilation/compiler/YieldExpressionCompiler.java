@@ -25,24 +25,31 @@ final class YieldExpressionCompiler {
     }
 
     static void compile(CompilerContext compilerContext, YieldExpression yieldExpr) {
+        if (yieldExpr.isDelegate()) {
+            CallSiteNames names = compilerContext.callSiteNames;
+            CallSiteNames.Role role = compilerContext.isInAsyncFunction
+                    ? CallSiteNames.Role.ASYNC_DELEGATION
+                    : CallSiteNames.Role.DELEGATION;
+            names.compileIterable(compilerContext, yieldExpr.getArgument(), role);
+            CallSite site = names.describeDelegation(yieldExpr, role);
+            if (compilerContext.isInAsyncFunction) {
+                compileAsyncDelegation(compilerContext, site);
+            } else {
+                compilerContext.emitter.emitCallSite(site);
+                compilerContext.emitter.emitOpcode(Opcode.YIELD_STAR);
+            }
+            return;
+        }
         if (yieldExpr.getArgument() != null) {
             compilerContext.compileExpression(yieldExpr.getArgument());
         } else {
             compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
         }
-        if (yieldExpr.isDelegate()) {
-            if (compilerContext.isInAsyncFunction) {
-                compileAsyncDelegation(compilerContext);
-            } else {
-                compilerContext.emitter.emitOpcode(Opcode.YIELD_STAR);
-            }
-        } else {
-            if (compilerContext.isInAsyncFunction) {
-                // Rejecting the yielded value throws at the yield expression, inside its catch/finally scope.
-                compilerContext.emitter.emitOpcode(Opcode.AWAIT);
-            }
-            compilerContext.emitter.emitOpcode(Opcode.YIELD);
+        if (compilerContext.isInAsyncFunction) {
+            // Rejecting the yielded value throws at the yield expression, inside its catch/finally scope.
+            compilerContext.emitter.emitOpcode(Opcode.AWAIT);
         }
+        compilerContext.emitter.emitOpcode(Opcode.YIELD);
     }
 
     /**
@@ -54,11 +61,15 @@ final class YieldExpressionCompiler {
      * 1 for return, 2 for throw.
      * <p>
      * Stack: iterable -> value of the yield* expression
+     *
+     * @param site
+     *            the site of the iteration, or null
      */
-    private static void compileAsyncDelegation(CompilerContext compilerContext) {
+    private static void compileAsyncDelegation(CompilerContext compilerContext, CallSite site) {
         BytecodeEmitter emitter = compilerContext.emitter;
         // iter next marker -> iter next placeholder received; the slot ITERATOR_NEXT and ITERATOR_CALL skip is not a
         // catch offset, since an error from the delegate does not close it.
+        emitter.emitCallSite(site);
         emitter.emitOpcode(Opcode.FOR_AWAIT_OF_START);
         emitter.emitOpcode(Opcode.DROP);
         emitter.emitOpcode(Opcode.UNDEFINED);
@@ -66,6 +77,7 @@ final class YieldExpressionCompiler {
 
         // next: iter next placeholder received -> iter next placeholder result
         int loop = emitter.currentOffset();
+        emitter.emitCallSite(site);
         emitter.emitOpcode(Opcode.ITERATOR_NEXT);
         emitter.emitOpcode(Opcode.AWAIT);
         emitter.emitOpcode(Opcode.ITERATOR_CHECK_OBJECT);

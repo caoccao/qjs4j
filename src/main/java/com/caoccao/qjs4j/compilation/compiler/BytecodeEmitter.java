@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeMetadata;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.bytecode.CallSites;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
 import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
@@ -34,11 +35,15 @@ import java.util.*;
  * Emits bytecode instructions. Handles encoding of opcodes, operands, and manages constant/atom pools.
  */
 public final class BytecodeEmitter {
+    private static final int INITIAL_CALL_SITES = 8;
     private static final int INITIAL_CODE_CAPACITY = 256;
     private final Map<String, Integer> atomIndexCache;
     private final List<String> atomPool;
-    /** Callee descriptions indexed by call instruction position, for diagnostics. */
-    private Map<Integer, String> callDescriptions;
+    private int callSiteCount;
+    private CallSites.Kind[] callSiteKinds;
+    private String[] callSiteNames;
+    /** The positions of the instructions that {@link #emitCallSite(CallSite)} has named, in ascending order. */
+    private int[] callSiteOffsets;
     /**
      * The scopes open where each closure whose creation records them is created, innermost first. A function is created
      * at one place in its enclosing code. They are read when the code is built.
@@ -62,6 +67,8 @@ public final class BytecodeEmitter {
      * the code is built, once every one of them holds all its declarations.
      */
     private Map<Integer, DirectEvalScopeChain> directEvalScopeChains;
+    /** See {@link #setLookupSite(CallSite)}. */
+    private CallSite lookupSite;
     /**
      * QuickJS's {@code pc2line} table, as flattened (pc, line, column) triples in ascending pc order: the source
      * position of the instructions from each pc up to the next entry's.
@@ -118,7 +125,13 @@ public final class BytecodeEmitter {
             }
         }
         BytecodeMetadata metadata = new BytecodeMetadata(localCount, localVarNames,
-                Arrays.copyOf(sourcePositions, sourcePositionsSize), callDescriptions, directEvalScopes);
+                Arrays.copyOf(sourcePositions, sourcePositionsSize),
+                callSiteCount == 0
+                        ? null
+                        : new CallSites(Arrays.copyOf(callSiteOffsets, callSiteCount),
+                                Arrays.copyOf(callSiteNames, callSiteCount),
+                                Arrays.copyOf(callSiteKinds, callSiteCount)),
+                directEvalScopes);
         return new Bytecode(instructions, constants, atoms, metadata);
     }
 
@@ -202,19 +215,39 @@ public final class BytecodeEmitter {
     }
 
     /**
-     * Record how the call instruction emitted next names its callee, for {@code TypeError: x is not a function}.
+     * Name what the instruction emitted next calls or iterates, for the error when that fails.
      *
-     * @param description
+     * @param site
      *            the name, or null to describe the value instead
      */
-    public void emitCallDescription(String description) {
-        if (description == null) {
-            return;
+    void emitCallSite(CallSite site) {
+        if (site != null) {
+            emitCallSite(site.name(), site.kind());
         }
-        if (callDescriptions == null) {
-            callDescriptions = new HashMap<>();
+    }
+
+    /**
+     * Name what the instruction emitted next calls or iterates.
+     *
+     * @param name
+     *            the name
+     * @param kind
+     *            what the instruction does with it
+     */
+    void emitCallSite(String name, CallSites.Kind kind) {
+        if (callSiteOffsets == null) {
+            callSiteOffsets = new int[INITIAL_CALL_SITES];
+            callSiteNames = new String[INITIAL_CALL_SITES];
+            callSiteKinds = new CallSites.Kind[INITIAL_CALL_SITES];
+        } else if (callSiteCount == callSiteOffsets.length) {
+            int capacity = callSiteCount * 2;
+            callSiteOffsets = Arrays.copyOf(callSiteOffsets, capacity);
+            callSiteNames = Arrays.copyOf(callSiteNames, capacity);
+            callSiteKinds = Arrays.copyOf(callSiteKinds, capacity);
         }
-        callDescriptions.put(codeSize, description);
+        callSiteOffsets[callSiteCount] = codeSize;
+        callSiteNames[callSiteCount] = name;
+        callSiteKinds[callSiteCount++] = kind;
     }
 
     /**
@@ -327,6 +360,9 @@ public final class BytecodeEmitter {
      * Emit a single opcode.
      */
     public void emitOpcode(Opcode op) {
+        if (lookupSite != null) {
+            emitCallSite(lookupSite);
+        }
         int opcode = op.getCode();
         if (opcode <= 0xFF) {
             write(opcode);
@@ -393,8 +429,9 @@ public final class BytecodeEmitter {
     }
 
     /** Reject null and undefined while leaving the original value on the stack. */
-    void emitRequireObjectCoercible() {
+    void emitRequireObjectCoercible(CallSite site) {
         emitOpcode(Opcode.DUP);
+        emitCallSite(site);
         emitOpcode(Opcode.TO_OBJECT);
         emitOpcode(Opcode.DROP);
     }
@@ -535,6 +572,17 @@ public final class BytecodeEmitter {
 
     void patchJumpToHere(int operandOffset) {
         patchJump(operandOffset, currentOffset());
+    }
+
+    /**
+     * Give a site to the instructions emitted from here on, which look up a variable: one inside {@code with} takes
+     * several of them, and a getter or a proxy's trap that one calls can fail.
+     *
+     * @param site
+     *            the site, or null to end that
+     */
+    void setLookupSite(CallSite site) {
+        lookupSite = site;
     }
 
     private void write(int value) {

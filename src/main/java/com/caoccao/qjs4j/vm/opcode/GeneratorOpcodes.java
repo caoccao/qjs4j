@@ -39,7 +39,7 @@ public final class GeneratorOpcodes {
 
     private static JSObject callDelegateMethod(StackFrame frame, JSObject iterator, JSValue method, JSValue argument) {
         if (!JSTypeChecking.isCallable(method)) {
-            frame.raiseTypeError(JSCall.describeNonCallable(method) + " is not a function");
+            frame.raiseTypeError(JSCall.describeNotFunction(frame.virtualMachine.context, method));
             return null;
         }
         return callForResult(frame, iterator, method, frame.virtualMachine.singleArg(argument));
@@ -290,7 +290,7 @@ public final class GeneratorOpcodes {
         }
         VirtualMachine vm = frame.virtualMachine;
         if (!JSTypeChecking.isCallable(next)) {
-            frame.raiseTypeError(JSCall.describeNonCallable(next) + " is not a function");
+            frame.raiseTypeError(JSCall.describeNotFunction(vm.context, next));
             return false;
         }
         JSValue argument = JSUndefined.INSTANCE;

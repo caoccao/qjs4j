@@ -71,7 +71,8 @@ final class IteratorHelpers {
             }
             count = limit;
         } else {
-            callback = requireCallback(context, iterator, args);
+            callback = requireCallback(context, iterator, args,
+                    operation == HelperOperation.FLAT_MAP ? operation.methodName : null);
             if (callback == null) {
                 return context.getPendingException();
             }

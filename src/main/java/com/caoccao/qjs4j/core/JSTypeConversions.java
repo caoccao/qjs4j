@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.exceptions.*;
 import com.caoccao.qjs4j.utils.Ascii;
+import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -862,6 +863,10 @@ public final class JSTypeConversions {
      * ToPrimitive(input, preferredType) ES2020 7.1.1
      */
     public static JSValue toPrimitive(JSContext context, JSValue input, PreferredType hint) {
+        return toPrimitive(context, input, hint, false);
+    }
+
+    private static JSValue toPrimitive(JSContext context, JSValue input, PreferredType hint, boolean nativeCode) {
         // If input is already primitive, return it
         if (isPrimitive(input)) {
             return input;
@@ -882,7 +887,11 @@ public final class JSTypeConversions {
             // GetMethod: undefined and null mean no method; anything else must be callable, a callable proxy included.
             if (!(toPrimitiveMethod instanceof JSUndefined) && !(toPrimitiveMethod instanceof JSNull)) {
                 if (!JSTypeChecking.isCallable(toPrimitiveMethod)) {
-                    context.throwTypeError(JSCall.describeNonCallable(toPrimitiveMethod) + " is not a function");
+                    context.throwTypeError(nativeCode || CallOpcodes.convertsNatively(context.getVirtualMachine())
+                            ? "'" + JSCall.describeValue(toPrimitiveMethod)
+                                    + "' returned for property 'Symbol(Symbol.toPrimitive)' of object '"
+                                    + JSCall.describeValue(obj) + "' is not a function"
+                            : JSCall.describeNotFunction(context, toPrimitiveMethod));
                     return JSUndefined.INSTANCE;
                 }
 
@@ -908,6 +917,16 @@ public final class JSTypeConversions {
         }
 
         return input;
+    }
+
+    /**
+     * ToPrimitive for an argument that a built-in converts in C++ although V8 has not implemented all of it there,
+     * which only the error for a {@code Symbol.toPrimitive} that is not callable shows.
+     *
+     * @return the primitive value; undefined with an exception pending when the conversion failed
+     */
+    public static JSValue toPrimitiveNatively(JSContext context, JSValue input, PreferredType hint) {
+        return toPrimitive(context, input, hint, true);
     }
 
     /**

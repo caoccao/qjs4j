@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.bytecode.CallSites;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.List;
@@ -52,15 +53,22 @@ final class FunctionParametersCompiler {
      * Give a parameter the value at the top of the stack, taking it apart for a pattern.
      * <p>
      * Stack: value ->
+     *
+     * @param defaultValue
+     *            the parameter's default value, or null
      */
-    private void emitBinding(Pattern parameter) {
+    private void emitBinding(Pattern parameter, Expression defaultValue) {
         if (parameter instanceof Identifier identifier) {
             functionContext.emitter
                     .emitPutLocal(functionContext.scopeManager.currentScope().getLocal(identifier.getName()));
         } else {
             functionContext.emitter.emitSourcePosition(parameter.getLocation());
             if (parameter instanceof ObjectPattern) {
-                functionContext.objectPatternSource = CompilerContext.PARAMETER_PATTERN_SOURCE;
+                functionContext.objectPatternSource = new CallSiteNames.PatternSource(
+                        defaultValue == null ? CallSites.DESCRIPTION : CallPrinter.describeDefaultedParameter(), null,
+                        false);
+            } else {
+                functionContext.arrayPatternSite = CallSiteNames.describeLeftover(defaultValue);
             }
             functionContext.compilePattern(parameter);
         }
@@ -112,12 +120,13 @@ final class FunctionParametersCompiler {
         List<Pattern> params = parameters.params();
         List<Expression> defaults = parameters.defaults();
         for (int i = 0; i < params.size(); i++) {
-            emitValue(i, params.get(i), defaults != null && i < defaults.size() ? defaults.get(i) : null);
-            emitBinding(params.get(i));
+            Expression defaultValue = defaults != null && i < defaults.size() ? defaults.get(i) : null;
+            emitValue(i, params.get(i), defaultValue);
+            emitBinding(params.get(i), defaultValue);
         }
         if (parameters.restParameter() != null) {
             functionContext.emitter.emitIntOperand(Opcode.REST, params.size());
-            emitBinding(parameters.restParameter().getArgument());
+            emitBinding(parameters.restParameter().getArgument(), null);
         }
     }
 

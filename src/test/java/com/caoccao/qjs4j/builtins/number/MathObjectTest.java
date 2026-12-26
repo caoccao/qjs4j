@@ -510,14 +510,14 @@ public class MathObjectTest extends BaseJavetTest {
                           return sum + ' ' + reads;
                         })()""",
                 "3 1");
-        assertEvalJavaValue("""
+        assertStringWithJavet("""
                 (() => {
                   try {
-                    Math.sumPrecise({ [Symbol.iterator]() { return { next: 1 }; } });
+                    return Math.sumPrecise({ [Symbol.iterator]() { return { next: 1 }; } });
                   } catch (e) {
                     return e.constructor.name + ': ' + e.message;
                   }
-                })()""", "TypeError: number 1 is not a function");
+                })()""");
         assertEvalJavaValue(
                 """
                         (() => {

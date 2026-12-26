@@ -456,6 +456,17 @@ public class ObjectPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testToStringOfRevokedProxies() {
+        assertStringWithJavet(
+                """
+                        const revoke = target => { const { proxy, revoke } = Proxy.revocable(target, {}); revoke(); return proxy; };
+                        const calls = [value => Object.prototype.toString.call(value), value => Array.isArray(value), value => [].concat(value), value => `${value}`];
+                        [revoke({}), revoke([]), revoke(() => 1), new Proxy(revoke({}), {})].flatMap(value => calls.map(call => {
+                            try { return String(call(value)); } catch (e) { return `${e.name}: ${e.message}`; }
+                        })).join('\\n')""");
+    }
+
+    @Test
     public void testValueOf() {
         JSObject obj = new JSObject(context);
         obj.set("a", new JSNumber(1));

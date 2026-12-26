@@ -21,15 +21,22 @@ package com.caoccao.qjs4j.compilation.ast;
  */
 public final class ConditionalExpression extends Expression {
     private final Expression alternate;
+    private final boolean chained;
     private final Expression consequent;
     private final Expression test;
 
-    public ConditionalExpression(Expression test, Expression consequent, Expression alternate,
+    /**
+     * @param chained
+     *            whether the alternate is another conditional expression that is not in parentheses:
+     *            {@code a ? b : c ? d : e}
+     */
+    public ConditionalExpression(Expression test, Expression consequent, Expression alternate, boolean chained,
             SourceLocation location) {
         super(location);
         this.test = test;
         this.consequent = consequent;
         this.alternate = alternate;
+        this.chained = chained;
     }
 
     @Override
@@ -52,5 +59,10 @@ public final class ConditionalExpression extends Expression {
     @Override
     public boolean hasTailCallInTailPosition() {
         return getConsequent().hasTailCallInTailPosition() || getAlternate().hasTailCallInTailPosition();
+    }
+
+    /** Whether the alternate is another conditional expression that is not in parentheses. */
+    public boolean isChained() {
+        return chained;
     }
 }

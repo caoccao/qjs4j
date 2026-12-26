@@ -61,7 +61,13 @@ public final class PropertyOpcodes {
     private static JSError createCannotReadPropertiesTypeError(JSContext context, JSValue value, JSValue keyValue) {
         String objectType = value instanceof JSNull ? "null" : "undefined";
         String keyDescription = describePropertyKeyForError(keyValue);
-        String message;
+        StackFrame frame = context.getVirtualMachine().getCurrentFrame();
+        String message = frame == null || keyDescription == null
+                ? null
+                : frame.bytecode.getMetadata().getCallSites().describeUnreadable(frame.pc, keyDescription, value);
+        if (message != null) {
+            return context.throwTypeError(message);
+        }
         if (keyValue == JSSymbol.ITERATOR) {
             // V8 reports a read of Symbol.iterator as the iteration it begins.
             message = JSCall.describeNonCallable(value) + " is not iterable (cannot read property " + keyDescription
@@ -208,8 +214,9 @@ public final class PropertyOpcodes {
         }
         JSObject target = vm.toObject(value);
         if (target == null) {
-            vm.pendingException = vm.context.throwTypeError("Cannot read properties of "
-                    + (value instanceof JSNull ? "null" : "undefined") + " (reading '" + name + "')");
+            String message = frame.bytecode.getMetadata().getCallSites().describeUnreadable(frame.pc, name, value);
+            vm.pendingException = vm.context.throwTypeError(
+                    message != null ? message : "Cannot read properties of " + value + " (reading '" + name + "')");
             return JSUndefined.INSTANCE;
         }
         // GET_LENGTH uses the object's own get(key), including exotic overrides.

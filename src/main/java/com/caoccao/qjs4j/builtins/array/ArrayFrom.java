@@ -90,6 +90,9 @@ final class ArrayFrom {
             mapFn = args[1];
         }
         JSValue mapThisArg = JSValue.argumentOrUndefined(args, 2);
+        if (items.isNullOrUndefined()) {
+            return JSIteratorHelper.throwNotIterable(context, items);
+        }
         JSObject itemsObject = ArrayPrototype.toObjectChecked(context, items);
         if (itemsObject == null || context.hasPendingException()) {
             return context.getPendingException();

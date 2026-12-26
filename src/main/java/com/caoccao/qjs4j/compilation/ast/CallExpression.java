@@ -24,21 +24,25 @@ import java.util.List;
  * Represents a function call expression.
  */
 public final class CallExpression extends InvocationExpression {
+    private final boolean continuesOptionalChain;
     private final boolean optional;
     private final boolean optionalChainInside;
-    private final boolean partOfOptionalChain;
 
-    public CallExpression(Expression callee, List<Expression> arguments, boolean optional, boolean partOfOptionalChain,
-            SourceLocation location) {
+    /**
+     * @param continuesOptionalChain
+     *            whether the callee is an earlier part of the same optional chain, which parentheses around it end
+     */
+    public CallExpression(Expression callee, List<Expression> arguments, boolean optional,
+            boolean continuesOptionalChain, SourceLocation location) {
         super(callee, arguments, location);
         this.optional = optional;
-        this.partOfOptionalChain = partOfOptionalChain;
+        this.continuesOptionalChain = continuesOptionalChain;
         // See MemberExpression: cached so the parser's per-link question costs O(1).
         this.optionalChainInside = optional || callee.containsOptionalChain();
     }
 
     public CallExpression(Expression callee, List<Expression> arguments, boolean optional, SourceLocation location) {
-        this(callee, arguments, optional, optional || (callee != null && callee.isPartOfOptionalChain()), location);
+        this(callee, arguments, optional, callee != null && callee.isPartOfOptionalChain(), location);
     }
 
     @Override
@@ -51,6 +55,11 @@ public final class CallExpression extends InvocationExpression {
         // A direct eval can declare a function or class that captures the caller's bindings.
         return (kind == SyntaxQuery.CLOSURE || kind == SyntaxQuery.DIRECT_EVAL_CALL) && isDirectEvalCall()
                 || kind == SyntaxQuery.SUPER_CALL && isSuperCall() || super.containsSuspension(kind);
+    }
+
+    /** Whether the callee is an earlier part of the same optional chain. */
+    public boolean continuesOptionalChain() {
+        return continuesOptionalChain;
     }
 
     @Override
@@ -74,7 +83,7 @@ public final class CallExpression extends InvocationExpression {
 
     @Override
     public boolean isPartOfOptionalChain() {
-        return partOfOptionalChain;
+        return optional || continuesOptionalChain;
     }
 
     /** Whether this is {@code super(...)}, the call of the parent's constructor. */

@@ -38,6 +38,7 @@ final class StatementCompiler {
         }
         // The fallback position of everything the statement emits, for stack traces.
         compilerContext.emitter.emitSourcePosition(stmt.getLocation());
+        compilerContext.callSiteNames.setStatementPosition(stmt.getLocation());
         if (stmt instanceof ExpressionStatement exprStmt) {
             compileExpressionStatement(compilerContext, exprStmt.getExpression());
         } else if (stmt instanceof BlockStatement block) {

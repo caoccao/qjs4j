@@ -67,10 +67,10 @@ public class DirectEvalCallOffsetsTest extends BaseJavetTest {
     @Test
     public void testOffsetsAreThoseOfDirectEvalCalls() {
         String source = "eval('a'); f(evaluate); obj.eval('b'); eval?.('c'); `${eval('d')}`; (eval)('e');";
-        assertThat(offsets(source)).containsExactly(source.indexOf("('a')"), source.indexOf("('d')"),
+        assertThat(offsets(source)).containsExactly(source.indexOf("eval('a')"), source.indexOf("eval('d')"),
                 source.indexOf("('e')"));
         assertThat(offsets("var retrieval = 'eval'; // eval(x)")).isEmpty();
-        assertThat(offsets("eval(eval(eval(1)))")).containsExactly(4, 9, 14);
+        assertThat(offsets("eval(eval(eval(1)))")).containsExactly(0, 5, 10);
         Program built = new Program(List.of(), false, false, null);
         assertThat(built.getDirectEvalCallOffsets()).isNull();
     }

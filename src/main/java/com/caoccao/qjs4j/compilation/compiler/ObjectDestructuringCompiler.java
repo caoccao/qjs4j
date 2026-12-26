@@ -31,6 +31,8 @@ final class ObjectDestructuringCompiler {
 
     static void compile(CompilerContext context, ObjectExpression pattern) {
         BytecodeEmitter emitter = context.emitter;
+        CallSiteNames.PatternSource patternSource = context.objectPatternSource;
+        context.objectPatternSource = null;
         List<ObjectExpressionProperty> properties = pattern.getProperties();
         // Keep accepting hand-built trees containing spread before the end: visit their ordinary
         // properties in order, and assign the rest to the last spread target.
@@ -43,13 +45,13 @@ final class ObjectDestructuringCompiler {
                 ordinaryCount++;
             }
         }
-        if (ordinaryCount == 0) {
-            if (restTarget == null) {
-                emitter.emitOpcode(Opcode.TO_OBJECT);
+        if (ordinaryCount == 0 || properties.get(0).isComputed()) {
+            // Reading the first property checks the value otherwise.
+            emitter.emitRequireObjectCoercible(CallSiteNames.describePattern(null, patternSource));
+            if (ordinaryCount == 0 && restTarget == null) {
                 emitter.emitOpcode(Opcode.DROP);
                 return;
             }
-            emitter.emitRequireObjectCoercible();
         }
 
         int source = context.storeTemporary("#objectAssignSource");
@@ -66,7 +68,10 @@ final class ObjectDestructuringCompiler {
             int keyLocal = saveComputedKey(context, property);
             int depth = ExpressionDestructuringAssignmentCompiler.prepare(context, property.getValue());
             emitter.emitGetLocal(source);
-            read(emitter, prepareRead(context, property, keyLocal));
+            String atom = prepareRead(context, property, keyLocal);
+            context.callSiteNames.namePatternRead(property, patternSource);
+            read(emitter, atom);
+            CallSiteNames.useProperty(context, property.getValue(), patternSource, property);
             ExpressionDestructuringAssignmentCompiler.compileFromPreEvaluated(context, property.getValue(), depth);
             if (hasExclusions) {
                 emitter.emitGetLocal(exclusions);
@@ -78,7 +83,7 @@ final class ObjectDestructuringCompiler {
                 emitter.emitGetLocal(exclusions);
             }
             emitter.emitGetLocal(source);
-            copyRest(emitter, hasExclusions);
+            copyRest(context, hasExclusions, patternSource);
             ExpressionDestructuringAssignmentCompiler.compile(context, restTarget);
             finishRest(emitter, hasExclusions);
         }
@@ -87,12 +92,10 @@ final class ObjectDestructuringCompiler {
     static void compile(CompilerContext context, ObjectPattern pattern) {
         BytecodeEmitter emitter = context.emitter;
         boolean hasRest = pattern.getRestElement() != null;
-        String source = context.objectPatternSource;
+        CallSiteNames.PatternSource source = context.objectPatternSource;
         context.objectPatternSource = null;
-        emitter.emitOpcode(Opcode.DUP);
-        emitter.emitCallDescription(CallPrinter.describeNotDestructurable(pattern, source));
-        emitter.emitOpcode(Opcode.TO_OBJECT);
-        emitter.emitOpcode(Opcode.DROP);
+        emitter.emitRequireObjectCoercible(CallSiteNames
+                .describePattern(pattern.getProperties().isEmpty() ? null : pattern.getProperties().get(0), source));
         boolean hasExclusions = hasRest && !pattern.getProperties().isEmpty();
         if (hasExclusions) {
             emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_NULL_PROTOTYPE);
@@ -104,13 +107,16 @@ final class ObjectDestructuringCompiler {
             String atom = prepareRead(context, property, keyLocal);
             WithReference reference = findVariableReference(context, property.getValue());
             if (reference == null) {
+                context.callSiteNames.namePatternRead(property, source);
                 read(emitter, atom);
+                CallSiteNames.useProperty(context, property.getValue(), source, property);
                 context.compilePattern(property.getValue());
             } else {
                 // The variable is resolved before its value is read, but the operands of the read are on the stack.
                 reference.emit();
                 int name = context.storeTemporary("#referenceName");
                 int object = context.storeTemporary("#referenceObject");
+                context.callSiteNames.namePatternRead(property, source);
                 read(emitter, atom);
                 if (property.getValue() instanceof AssignmentPattern pattern_) {
                     PatternCompiler.emitDefaultValue(context, pattern_.getLeft(), pattern_.getRight());
@@ -129,7 +135,7 @@ final class ObjectDestructuringCompiler {
             }
         }
         if (hasRest) {
-            copyRest(emitter, hasExclusions);
+            copyRest(context, hasExclusions, source);
             context.compilePattern(pattern.getRestElement().getArgument());
             finishRest(emitter, hasExclusions);
         } else {
@@ -138,14 +144,17 @@ final class ObjectDestructuringCompiler {
     }
 
     /** Stack before copy: [source] or [excludedKeys, source]. Leaves a fresh result on top. */
-    private static void copyRest(BytecodeEmitter emitter, boolean hasExclusions) {
+    private static void copyRest(CompilerContext context, boolean hasExclusions, CallSiteNames.PatternSource source) {
+        BytecodeEmitter emitter = context.emitter;
         emitter.emitOpcode(Opcode.OBJECT);
         if (hasExclusions) {
+            context.callSiteNames.namePatternRest(source);
             emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, BytecodeOperands.copyDataPropertiesMask(0, 1, 2));
         } else {
             emitter.emitOpcode(Opcode.DUP);
             emitter.emitOpcode(Opcode.ROT3L);
             emitter.emitOpcode(Opcode.NULL);
+            context.callSiteNames.namePatternRest(source);
             emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, BytecodeOperands.copyDataPropertiesMask(3, 1, 0));
             emitter.emitDrops(2);
         }

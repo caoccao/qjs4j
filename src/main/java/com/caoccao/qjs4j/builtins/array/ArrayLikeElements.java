@@ -147,7 +147,13 @@ final class ArrayLikeElements {
             return missing;
         }
         JSValue needle = JSValue.argumentOrUndefined(args, 0);
-        double offset = args.length > 1 ? JSTypeConversions.toInteger(context, args[1]) : reverse ? length - 1 : 0;
+        double offset = args.length < 2
+                ? reverse ? length - 1 : 0
+                : JSTypeConversions.toInteger(context,
+                        reverse
+                                ? args[1]
+                                : JSTypeConversions.toPrimitiveNatively(context, args[1],
+                                        JSTypeConversions.PreferredType.NUMBER));
         if (context.hasPendingException()) {
             return context.getPendingException();
         }

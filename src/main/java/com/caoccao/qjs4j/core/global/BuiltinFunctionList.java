@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.core.JSValue;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -45,6 +46,9 @@ final class BuiltinFunctionList {
         JSContext context = target.getContext();
         for (Entry entry : entries) {
             JSNativeFunction function = new JSNativeFunction(context, entry.name, entry.length, entry.callback);
+            if (entry.transparent) {
+                function.markCallerTransparent();
+            }
             if (entry.getter) {
                 target.defineProperty(entry.key, function, JSPropertyDescriptor.AccessorState.Configurable);
             } else {
@@ -57,15 +61,15 @@ final class BuiltinFunctionList {
         private final List<Entry> entries = new ArrayList<>();
 
         void getter(String name, JSNativeCallback callback) {
-            entries.add(new Entry(JSPropertyKey.fromString(name), "get " + name, 0, callback, true));
+            entries.add(new Entry(JSPropertyKey.fromString(name), "get " + name, 0, callback, true, false));
         }
 
         void method(Method method, JSNativeCallback callback) {
-            entries.add(new Entry(method.key, method.key.asString(), method.length, callback, false));
+            entries.add(new Entry(method.key, method.key.asString(), method.length, callback, false, false));
         }
 
         void method(String name, int length, JSNativeCallback callback) {
-            entries.add(new Entry(JSPropertyKey.fromString(name), name, length, callback, false));
+            entries.add(new Entry(JSPropertyKey.fromString(name), name, length, callback, false, false));
         }
 
         /** A callback that is pure on a receiver of the given type and primitive arguments. */
@@ -84,9 +88,24 @@ final class BuiltinFunctionList {
             define.accept(this);
             entries.subList(first, entries.size()).sort(Comparator.comparing(entry -> entry.key.asString()));
         }
+
+        /** Mark all functions of the list as {@linkplain JSNativeFunction#isCallerTransparent() transparent}. */
+        void transparent() {
+            entries.replaceAll(Entry::asTransparent);
+        }
+
+        /** Mark functions of the list as {@linkplain JSNativeFunction#isCallerTransparent() transparent}. */
+        void transparent(String... names) {
+            Set<String> marked = Set.of(names);
+            entries.replaceAll(entry -> marked.contains(entry.name) ? entry.asTransparent() : entry);
+        }
     }
 
-    private record Entry(JSPropertyKey key, String name, int length, JSNativeCallback callback, boolean getter) {
+    private record Entry(JSPropertyKey key, String name, int length, JSNativeCallback callback, boolean getter,
+            boolean transparent) {
+        private Entry asTransparent() {
+            return new Entry(key, name, length, callback, getter, true);
+        }
     }
 
     /** Names and lengths shared by multiple intrinsic function lists. */
