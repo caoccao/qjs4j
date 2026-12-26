@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.eval.CompilationCache;
 import com.caoccao.qjs4j.core.eval.EvalRunner;
 import com.caoccao.qjs4j.core.eval.GlobalEval;
 import com.caoccao.qjs4j.core.global.GlobalLexicalScope;
+import com.caoccao.qjs4j.core.interop.JavaInterop;
 import com.caoccao.qjs4j.core.module.ModuleLoader;
 import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
@@ -98,6 +99,7 @@ public final class JSContext implements AutoCloseable {
     private boolean inCatchHandler;
     private final JSShape initialArrayShape;
     private final JSShape iteratorResultShape;
+    private JavaInterop javaInterop;
     private final JSGlobalObject jsGlobalObject;
     private int maxCallDepth;
     private IJSMicrotaskFailureCallback microtaskFailureCallback;
@@ -183,6 +185,9 @@ public final class JSContext implements AutoCloseable {
 
         this.currentThis = jsGlobalObject.getGlobalObject();
         initializeGlobalObject();
+        if (runtime.getOptions().isJavaInteropEnabled()) {
+            getJavaInterop().installGlobals();
+        }
     }
 
     void captureErrorStackTrace() {
@@ -282,6 +287,10 @@ public final class JSContext implements AutoCloseable {
         // Host callbacks: an embedder's listener can reach arbitrary application state.
         microtaskFailureCallback = null;
         promiseRejectCallback = null;
+        if (javaInterop != null) {
+            javaInterop.clear();
+            javaInterop = null;
+        }
         // Cached intrinsics. Each one is a live handle on the realm.
         realmIntrinsics.release();
         // Transient execution values.
@@ -1192,6 +1201,19 @@ public final class JSContext implements AutoCloseable {
         return realmIntrinsics.getIteratorPrototypes();
     }
 
+    /**
+     * The Java class and object bridge belonging to this context. Obtaining it does not install script globals.
+     *
+     * @return the bridge
+     */
+    public JavaInterop getJavaInterop() {
+        requireOpen();
+        if (javaInterop == null) {
+            javaInterop = new JavaInterop(this);
+        }
+        return javaInterop;
+    }
+
     public JSGlobalObject getJSGlobalObject() {
         return jsGlobalObject;
     }
@@ -1664,8 +1686,8 @@ public final class JSContext implements AutoCloseable {
         }
         // Never silent. A JSException is not left to the promise reject callback: a failure
         // escaping a microtask is not a promise rejection, so that callback never sees it.
-        System.getLogger(JSContext.class.getName()).log(System.Logger.Level.WARNING, "Unhandled failure in microtask",
-                failure);
+        System.err.println("Unhandled failure in microtask");
+        failure.printStackTrace(System.err);
     }
 
     /**
@@ -1782,6 +1804,23 @@ public final class JSContext implements AutoCloseable {
 
     public void setGlobalFunctionBindingInitializations(Set<String> functionNames, boolean configurable) {
         globalLexicalScope.setFunctionBindingInitializations(functionNames, configurable);
+    }
+
+    /**
+     * Inject a Java class, instance, or primitive as a script global. Java instances retain their identity and expose
+     * their public members. This also works when global Java class lookup is disabled.
+     *
+     * @param name
+     *            the global property name
+     * @param value
+     *            the Java value, or null
+     * @return the injected JavaScript value
+     */
+    public JSValue setJavaGlobal(String name, Object value) {
+        Objects.requireNonNull(name);
+        JSValue wrapped = getJavaInterop().wrap(value);
+        getGlobalObject().set(name, wrapped);
+        return wrapped;
     }
 
     /**

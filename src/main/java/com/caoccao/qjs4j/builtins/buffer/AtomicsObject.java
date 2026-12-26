@@ -369,8 +369,8 @@ public final class AtomicsObject implements AutoCloseable {
                 }
             }
         }
-        // Java 9+ Thread.onSpinWait() provides a hint to the JVM that we're in a spin-wait loop
-        Thread.onSpinWait();
+        // Android 10 does not expose Thread.onSpinWait(); yield remains a portable spin-loop hint.
+        Thread.yield();
         return JSUndefined.INSTANCE;
     }
 

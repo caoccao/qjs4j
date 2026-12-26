@@ -467,7 +467,7 @@ public final class FunctionCaches {
     private static final class LoopFeedback {
         // On JDK 21, let C2 profile ordinary calls and keyed collection dispatch before batching them.
         // Count polls only during initial profiling. No per-call or steady-state checks are needed.
-        static final int CALL_PROFILE_SAMPLES = Runtime.version().feature() == 21 ? 512 : 0;
+        static final int CALL_PROFILE_SAMPLES = "21".equals(System.getProperty("java.specification.version")) ? 512 : 0;
         static final int RETRY_SAMPLES = 8;
         static final Object WARM = new Object();
         CallLoop calls;

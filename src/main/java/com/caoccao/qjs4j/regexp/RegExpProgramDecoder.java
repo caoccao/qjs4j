@@ -433,7 +433,7 @@ final class RegExpProgramDecoder {
         int opcode = bytes[pc];
         int end = pc + singleCharacterLength(pc);
         // A quantifier with a count repeats its atom, so the same class often comes several times in a row.
-        if (Arrays.equals(bytes, pc, end, bytes, lastSetStart, lastSetEnd)) {
+        if (sameRange(bytes, pc, end, lastSetStart, lastSetEnd)) {
             return sets.size() - 1;
         }
         lastSetStart = pc;
@@ -463,6 +463,19 @@ final class RegExpProgramDecoder {
 
     private int register(int pc) {
         return captureCount * 2 + (bytes[pc + 1] & 0xFF);
+    }
+
+    private boolean sameRange(byte[] values, int start, int end, int otherStart, int otherEnd) {
+        int length = end - start;
+        if (length != otherEnd - otherStart || otherStart < 0) {
+            return false;
+        }
+        for (int index = 0; index < length; index++) {
+            if (values[start + index] != values[otherStart + index]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The length of the instruction at {@code pc} when it matches exactly one character, otherwise 0. */

@@ -15,6 +15,7 @@
  */
 package com.caoccao.qjs4j.compilation.ast;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,7 +40,7 @@ public record ModuleEntries(List<Request> requests, List<Import> imports, List<E
 
     /** The local names of the imports. */
     public Set<String> importedNames() {
-        return imports.stream().map(Import::localName).collect(Collectors.toUnmodifiableSet());
+        return Collections.unmodifiableSet(imports.stream().map(Import::localName).collect(Collectors.toSet()));
     }
 
     /**

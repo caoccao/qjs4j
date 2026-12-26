@@ -134,15 +134,14 @@ public final class DtoaConverter {
             double scale = FIXED_SCALES[fractionDigits];
             double scaled = magnitude * scale;
             // Below 2^52 every half-integer is representable. Rounding the product to double can land
-            // on the midpoint but cannot cross it. In that case recover the exact side with a single
-            // fused operation, rounding a true tie away from zero.
+            // on the midpoint but cannot cross it. Resolve ambiguous ties with the exact decimal
+            // path below, which also works on Android 10 without Math.fma.
             if (scaled < 0x1.0p52) {
                 long rounded = (long) scaled;
                 double midpoint = rounded + 0.5;
-                if (scaled > midpoint || (scaled == midpoint && Math.fma(magnitude, scale, -midpoint) >= 0)) {
-                    rounded++;
+                if (scaled != midpoint) {
+                    return formatFixed(scaled > midpoint ? rounded + 1 : rounded, fractionDigits, value < 0);
                 }
-                return formatFixed(rounded, fractionDigits, value < 0);
             }
         }
         if (!Double.isFinite(value) || magnitude >= FIXED_THRESHOLD) {

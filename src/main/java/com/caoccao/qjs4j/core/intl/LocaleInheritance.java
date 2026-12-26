@@ -121,7 +121,7 @@ final class LocaleInheritance {
                 id.append('_').append(part);
             }
         }
-        String name = id.isEmpty() ? ROOT : id.toString();
+        String name = id.length() == 0 ? ROOT : id.toString();
         while (!name.equals(ROOT)) {
             names.add(name);
             int end = name.lastIndexOf('_');

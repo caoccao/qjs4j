@@ -70,7 +70,7 @@ public final class RealmIntrinsics {
     /**
      * The namespace objects whose members {@link #cacheFromGlobalObject} also records.
      */
-    private static final List<String> INTRINSIC_NAMESPACES = List.of("Intl", "JSON", "Temporal");
+    private static final String[] INTRINSIC_NAMESPACES = {"Intl", "JSON", "Temporal"};
     /** What iterating an array of this realm depends on, or null until something has asked for it. */
     private ArrayIterationGuard arrayIterationGuard;
     /**

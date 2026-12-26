@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.utils;
 
 import org.junit.jupiter.api.Test;
 
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
@@ -188,6 +190,27 @@ public class ByteArrayAtomicsTest {
     }
 
     @Test
+    public void testMissingVarHandleUsesLockedDispatch() throws Exception {
+        URL classes = ByteArrayAtomics.class.getProtectionDomain().getCodeSource().getLocation();
+        try (URLClassLoader loader = new URLClassLoader(new URL[]{classes}, ClassLoader.getPlatformClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (name.equals("java.lang.invoke.VarHandle")) {
+                    throw new ClassNotFoundException(name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        }) {
+            Class<?> atomics = loader.loadClass(ByteArrayAtomics.class.getName());
+            assertThat(atomics.getMethod("isLockFree").invoke(null)).isEqualTo(false);
+            byte[] array = block();
+            assertThat(atomics.getMethod("getAndAddInt", byte[].class, int.class, int.class).invoke(null, array, 0, 42))
+                    .isEqualTo(0);
+            assertThat(ByteArrayAccess.read32(array, 0)).isEqualTo(42);
+        }
+    }
+
+    @Test
     public void testOneBlockAlwaysGetsOneLock() {
         // Correctness of the fallback depends on the stripe being a function of the array's
         // identity alone, so every width and every offset within a block agree.
@@ -215,7 +238,7 @@ public class ByteArrayAtomicsTest {
         // nothing checked — the very failure this abstraction exists to prevent.
         for (Class<?> viewType : List.of(short[].class, int[].class, long[].class)) {
             VarHandle handle = MethodHandles.byteArrayViewVarHandle(viewType, ByteOrder.LITTLE_ENDIAN);
-            for (VarHandle.AccessMode accessMode : ByteArrayAtomics.requiredAccessModes(viewType)) {
+            for (VarHandle.AccessMode accessMode : ByteArrayAtomics.LockFree.requiredAccessModes(viewType)) {
                 assertThat(handle.isAccessModeSupported(accessMode)).as(viewType.getSimpleName() + " " + accessMode)
                         .isEqualTo(ByteArrayAtomics.isLockFree());
             }
@@ -224,15 +247,15 @@ public class ByteArrayAtomicsTest {
 
     @Test
     public void testRequiredAccessModesNameEveryModeUsedForEachWidth() {
-        assertThat(ByteArrayAtomics.requiredAccessModes(short[].class)).contains(VarHandle.AccessMode.GET_VOLATILE,
-                VarHandle.AccessMode.SET_VOLATILE);
-        assertThat(ByteArrayAtomics.requiredAccessModes(int[].class)).contains(VarHandle.AccessMode.GET_VOLATILE,
-                VarHandle.AccessMode.SET_VOLATILE, VarHandle.AccessMode.COMPARE_AND_EXCHANGE,
-                VarHandle.AccessMode.GET_AND_SET, VarHandle.AccessMode.GET_AND_ADD,
-                VarHandle.AccessMode.GET_AND_BITWISE_AND, VarHandle.AccessMode.GET_AND_BITWISE_OR,
-                VarHandle.AccessMode.GET_AND_BITWISE_XOR);
-        assertThat(ByteArrayAtomics.requiredAccessModes(long[].class))
-                .isEqualTo(ByteArrayAtomics.requiredAccessModes(int[].class));
+        assertThat(ByteArrayAtomics.LockFree.requiredAccessModes(short[].class))
+                .contains(VarHandle.AccessMode.GET_VOLATILE, VarHandle.AccessMode.SET_VOLATILE);
+        assertThat(ByteArrayAtomics.LockFree.requiredAccessModes(int[].class)).contains(
+                VarHandle.AccessMode.GET_VOLATILE, VarHandle.AccessMode.SET_VOLATILE,
+                VarHandle.AccessMode.COMPARE_AND_EXCHANGE, VarHandle.AccessMode.GET_AND_SET,
+                VarHandle.AccessMode.GET_AND_ADD, VarHandle.AccessMode.GET_AND_BITWISE_AND,
+                VarHandle.AccessMode.GET_AND_BITWISE_OR, VarHandle.AccessMode.GET_AND_BITWISE_XOR);
+        assertThat(ByteArrayAtomics.LockFree.requiredAccessModes(long[].class))
+                .isEqualTo(ByteArrayAtomics.LockFree.requiredAccessModes(int[].class));
     }
 
     private static byte[] block() {

@@ -16,7 +16,7 @@
 
 package com.caoccao.qjs4j.unicode;
 
-import java.util.HexFormat;
+import com.caoccao.qjs4j.utils.AsciiHex;
 
 /**
  * QuickJS Unicode property tables. Hex literals are folded at compile time and decoded once on first use.
@@ -32,23 +32,23 @@ final class UnicodePropertyTablesData {
     private static final String EMOJI_PRESENTATION_RANGES = "978093012082948140ada08b8880c580958baa1c8b901082c6008040ba81be8c1897918099818c80d5d4afc5"
             + "28120b138a0e8840e28b18411aae80898040b8ef8c828a82b800838f818b8389";
 
-    static final byte[] PROP_ASCII_Hex_Digit = HexFormat.of().parseHex("af89359985");
-    static final byte[] PROP_Basic_Emoji1 = HexFormat.of()
+    static final byte[] PROP_ASCII_Hex_Digit = AsciiHex.parseHex("af89359985");
+    static final byte[] PROP_Basic_Emoji1 = AsciiHex
             .parseHex("6023198140cc1a01804208819481b18baa8092808c0781900c0f048094060803010603819b80a200031080bc"
                     + "8297808d80435a81b2038061c4ad8040c98040bd0189e580" + EMOJI_PRESENTATION_RANGES);
-    static final byte[] PROP_Basic_Emoji2 = HexFormat.of()
+    static final byte[] PROP_Basic_Emoji2 = AsciiHex
             .parseHex("40a803805f8c808b8040d7809580d9858e81417c8040a5809c100c8240c68040e68189808880b90a84880105"
                     + "0301000902020f1400809b09000880910180920018000a050781950500008094050901170409080100000502"
                     + "8090818e01809a81bb8041918141ce824527808b804258008061bed5818b81408180b38040e801888880c580"
                     + "97081181aa1c8b92000080c6008040ba80ca81a309868c011980930107818804828b171100030502058040cf"
                     + "00828f2a050180");
-    static final byte[] PROP_Bidi_Control = HexFormat.of().parseHex("461b8059f0819984b683");
-    static final byte[] PROP_Bidi_Mirrored = HexFormat.of()
+    static final byte[] PROP_Bidi_Control = AsciiHex.parseHex("461b8059f0819984b683");
+    static final byte[] PROP_Bidi_Mirrored = AsciiHex
             .parseHex("a7819100809b00809c0080ac808e804e7d83475c81499b818981b5818d8140b08040bf1a2a020a1818000388"
                     + "20809123880800389f0b208809922188210b97818f3b930e81443c8dc9011808141c128d4192950d808d3835"
                     + "101c010c1802098929818b920308000803212a97818a0b18090baa0f80a72000142218140040ff8042021a08"
                     + "818d0989aa8741aa890f60ce3c2c8140a1819100809b00809c0000088160d77680b880b880b880b880");
-    static final byte[] PROP_Case_Ignorable = HexFormat.of()
+    static final byte[] PROP_Case_Ignorable = AsciiHex
             .parseHex("a605808a80a20080c6030003018141f640bf191888088040fa8640ce0480b0ac00010100ab808a85898a00a2"
                     + "8089948f80e4388903a000809d9ada8ab98a18089797aa82ab060c88a8b9b600033b028689818c808e80b903"
                     + "1f809381990181b8030b0912809d0a808a81b803200b809381952880b901001f06818a819d80bc808b80b102"
@@ -67,15 +67,15 @@ final class UnicodePropertyTablesData {
                     + "b3240080968054d490858e602cc78b1249bf84ba86888341fb82a78141e180be90bf08818c81603ffb183081"
                     + "4c9d0883525bad8196421f82888f0e9d8340938247bab683b1388d8095208e454f30900e010484bda080409f"
                     + "8d416f80bc8341fa8440fd8140f201060c80888041cf86ec874aae846c0c00809ddfff40ef");
-    static final byte[] PROP_Cased1 = HexFormat.of()
+    static final byte[] PROP_Cased1 = AsciiHex
             .parseHex("40a9808e80fc80d3809b818d0280e18091859a0100011103040801083008011520013199319d84409480d682"
                     + "a680416280a6804b72804c02f802808f80b040db088041d0808c808f8ce403018900142810110201180b244b"
                     + "26010186e5806079b681409181bd889405809880c01a824334a206808d605c150110a9808860cc44d480c601"
                     + "08090b808b000680c0030f06809b0304001680415381988098809e8098809e8098809e8098809e8098074733"
                     + "8980932d4104bd50c19985998599");
-    static final byte[] PROP_Changes_When_Casefolded1 = HexFormat.of()
+    static final byte[] PROP_Changes_When_Casefolded1 = AsciiHex
             .parseHex("41ef80419e809e805ae48340b500000080de0606808a09818910818d80");
-    static final byte[] PROP_Changes_When_NFKC_Casefolded1 = HexFormat.of()
+    static final byte[] PROP_Changes_When_NFKC_Casefolded1 = AsciiHex
             .parseHex("409f0600010001121082f3808b804084010180a2018040bb889e2984da08818980a30402040807809e80a082"
                     + "9c80422880d78342de87fb0880d20180a1118040fc8142d480fe80a781ad80b58088030303808b8088002680"
                     + "908088030303808b80414180e181465281d484451b108a8091809b8c80a1a440d58340b50000008099000000"
@@ -87,16 +87,16 @@ final class UnicodePropertyTablesData {
                     + "0b808b000680c0030f06809b0304001680415381412381b1482fbd4d91189a01000880890300002818000002"
                     + "0100080000000001000b06030300808980902204809042438a849e809f9982a280ee828cab838831499d8960"
                     + "fc05421d6b05e14fff");
-    static final byte[] PROP_Changes_When_Titlecased1 = HexFormat.of()
+    static final byte[] PROP_Changes_When_Titlecased1 = AsciiHex
             .parseHex("41c3080881a4814edcaa0a4e873f3f878b808e80ae80");
-    static final byte[] PROP_Dash = HexFormat.of()
+    static final byte[] PROP_Dash = AsciiHex
             .parseHex("ac80455b80b2804e4080440480480885bc80a6808e804185804c0301809e0b809b8041bd809280ee8060cd8f"
                     + "81a480898040a8804e5f80413d80");
-    static final byte[] PROP_Default_Ignorable_Code_Point = HexFormat.of()
+    static final byte[] PROP_Default_Ignorable_Code_Point = AsciiHex
             .parseHex("40ac8042a08042cb804b4181465281d48447fa849984b08f50f38060cc9a8f40ee80409f80ce8860bca68354"
                     + "ce876c2e844fff");
-    static final byte[] PROP_Deprecated = HexFormat.of().parseHex("4148804528804902008048288148c48542b8816ddcd580");
-    static final byte[] PROP_Diacritic = HexFormat.of()
+    static final byte[] PROP_Deprecated = AsciiHex.parseHex("4148804528804902008048288148c48542b8816ddcd580");
+    static final byte[] PROP_Diacritic = AsciiHex
             .parseHex("dd0080c60503018141f6409e0725900b80888140fc8440d080b6ac0001010040823b8140850b0a82c29ada8a"
                     + "b98aa181fd87a8898f9bbc808f02839b80c9808f80ed808f80ed808f80ae82bb808f0680f680ed808f80ed80"
                     + "8f80ec818f80fb80ee808b2880ea808c84ca819a00000381c11081bd80ef0081a70b84983080898142c08243"
@@ -108,33 +108,30 @@ final class UnicodePropertyTablesData {
                     + "f581f280410c8141010b80409b80d2809180d08041a48041010081d080c080416681968054eb8e602cd88049"
                     + "bf84ba86423381422190cf81603ffd1830815f00ad8196421f122f39869d834e81bd40c186417680bc8342fd"
                     + "8142df86ec1082");
-    static final byte[] PROP_Emoji = HexFormat.of()
-            .parseHex("a2050489ee" + EMOJI_PICTOGRAPHIC_RANGES
-                    + "40c980409f818b818d0189ca99019680930188948140ada181ef090281d20a80410680be8a2897310f8b0119"
-                    + "03818c0907818804828b17110003050205d5afc5270b8289100110818940e28b18411aae80898040b8ef8c82"
-                    + "8a82b800838f818b8389");
-    static final byte[] PROP_Emoji_Component = HexFormat.of()
+    static final byte[] PROP_Emoji = AsciiHex.parseHex("a2050489ee" + EMOJI_PICTOGRAPHIC_RANGES
+            + "40c980409f818b818d0189ca99019680930188948140ada181ef090281d20a80410680be8a2897310f8b0119"
+            + "03818c0907818804828b17110003050205d5afc5270b8289100110818940e28b18411aae80898040b8ef8c82"
+            + "8a82b800838f818b8389");
+    static final byte[] PROP_Emoji_Component = AsciiHex
             .parseHex("a20504895fd28040d48060dd2a8060f3d59941fa8445af836c066bdf");
-    static final byte[] PROP_Emoji_Keycap_Sequence = HexFormat.of().parseHex("a2050489");
-    static final byte[] PROP_Emoji_Modifier = HexFormat.of().parseHex("61f3fa84");
-    static final byte[] PROP_Emoji_Modifier_Base = HexFormat.of()
+    static final byte[] PROP_Emoji_Keycap_Sequence = AsciiHex.parseHex("a2050489");
+    static final byte[] PROP_Emoji_Modifier = AsciiHex.parseHex("61f3fa84");
+    static final byte[] PROP_Emoji_Modifier_Base = AsciiHex
             .parseHex("60261c8040da808f8361cc7680bb110182f4098a9492" + EMOJI_MODIFIER_BASE_RANGES);
-    static final byte[] PROP_Emoji_Presentation = HexFormat.of()
+    static final byte[] PROP_Emoji_Presentation = AsciiHex
             .parseHex("6023198140cc1a01804208819481b18baa8092808c0781900c0f048094060803010603819b80a200031080bc"
                     + "8297808d80435a81b2038061c4ad8040c98040bd0189ca9900" + EMOJI_PRESENTATION_RANGES);
-    static final byte[] PROP_Extended_Pictographic = HexFormat.of()
-            .parseHex("40a8" + EMOJI_PICTOGRAPHIC_RANGES
-                    + "a683e38b8e818e808d81a489ef818b818d018992b79a8e89809301880388968540bb81ef090281d20a038440"
-                    + "fd80be8a2897310f8b011903818c0907818804828b17110003050205d5afc52781901005818c40d9a58b83b7"
-                    + "878985a7879d818b198d88a68bae80898040b8d7878d409140ff43fd");
-    static final byte[] PROP_Extender = HexFormat.of()
+    static final byte[] PROP_Extended_Pictographic = AsciiHex.parseHex("40a8" + EMOJI_PICTOGRAPHIC_RANGES
+            + "a683e38b8e818e808d81a489ef818b818d018992b79a8e89809301880388968540bb81ef090281d20a038440"
+            + "fd80be8a2897310f8b011903818c0907818804828b17110003050205d5afc52781901005818c40d9a58b83b7"
+            + "878985a7879d818b198d88a68bae80898040b8d7878d409140ff43fd");
+    static final byte[] PROP_Extender = AsciiHex
             .parseHex("40b680421781436d8041b880427580408880d88042ef80fe80494280b780426280418d80c380538880aa84e6"
                     + "81dc82606f158045f58043c1809580408880eb80948160547a80480f8145ca809a038044c680412480f38141"
                     + "f18244ce80433f80604d6781449b08808d816071478144b080435382");
-    static final byte[] PROP_Hex_Digit = HexFormat.of().parseHex("af8935998560fea889359985");
-    static final byte[] PROP_Hyphen = HexFormat.of()
-            .parseHex("ac80fe8044db80527a804808814e048042e28060cd668040a880d680");
-    static final byte[] PROP_ID_Continue1 = HexFormat.of()
+    static final byte[] PROP_Hex_Digit = AsciiHex.parseHex("af8935998560fea889359985");
+    static final byte[] PROP_Hyphen = AsciiHex.parseHex("ac80fe8044db80527a804808814e048042e28060cd668040a880d680");
+    static final byte[] PROP_ID_Continue1 = AsciiHex
             .parseHex("af89a480d6804247ef968040fa844108ac00010100c78aaf9e28e4312908198996809d9ada8a8e89a0888880"
                     + "9718880204aa82ba88a99780a0b51091068909899082b70031098288808909898d0182b70023091280938b10"
                     + "8a82b700381082930989892882b700310916828909899180ba22108388808d898f84b60030101e818a098990"
@@ -152,7 +149,7 @@ final class UnicodePropertyTablesData {
                     + "41d400b633d0808a81604caa815050894205ad8196421d222f39869d834093824588b141ffb683b1388d8095"
                     + "208e454f30900e0104e380409f868889416380bc8d41f18d40f3088940e701060c8041d986ec34895295896c"
                     + "050540ef");
-    static final byte[] PROP_ID_Start = HexFormat.of()
+    static final byte[] PROP_ID_Start = AsciiHex
             .parseHex("c0998599ae8089030496809e8041c9838b8d2600804080200918050010009380d280408a8740a580a50885a8"
                     + "c69a1bacaaa208e2008e0e818911808f009d9cd88a8097a0880b0495188802809698868a8497068fa9b9b510"
                     + "9106898e8f1f098195060013108f808c08828d8189072b0995060101019e188092828f880280950601041091"
@@ -180,19 +177,19 @@ final class UnicodePropertyTablesData {
                     + "0840ce9e0201060c888140df3018088e8040c4bac33044b3189a010008808903000028180000020100080000"
                     + "000001000b060303008089809022048090514360a6df9f511d81568d815d308e426d49a1421d45e1534a8460"
                     + "2129");
-    static final byte[] PROP_Ideographic = HexFormat.of()
+    static final byte[] PROP_Ideographic = AsciiHex
             .parseHex("6030058198888d8243c459bfbf6051ff6058ff416d81e9607509808c84885cd5a89fe0f260237c418b604d03"
                     + "60a6df9f511d81568d815d308e426d49a1421d45e1534a84602129");
-    static final byte[] PROP_IDS_Binary_Operator = HexFormat.of().parseHex("602fef098941f080");
-    static final byte[] PROP_IDS_Trinary_Operator = HexFormat.of().parseHex("602ff181");
-    static final byte[] PROP_IDS_Unary_Operator = HexFormat.of().parseHex("602ffd81");
-    static final byte[] PROP_Join_Control = HexFormat.of().parseHex("60200b81");
-    static final byte[] PROP_Logical_Order_Exception = HexFormat.of().parseHex("4e3f84fa844aef11806090f9090081");
-    static final byte[] PROP_Modifier_Combining_Mark = HexFormat.of().parseHex("46530980408205028141e00812809e80");
-    static final byte[] PROP_Noncharacter_Code_Point = HexFormat.of()
+    static final byte[] PROP_IDS_Binary_Operator = AsciiHex.parseHex("602fef098941f080");
+    static final byte[] PROP_IDS_Trinary_Operator = AsciiHex.parseHex("602ff181");
+    static final byte[] PROP_IDS_Unary_Operator = AsciiHex.parseHex("602ffd81");
+    static final byte[] PROP_Join_Control = AsciiHex.parseHex("60200b81");
+    static final byte[] PROP_Logical_Order_Exception = AsciiHex.parseHex("4e3f84fa844aef11806090f9090081");
+    static final byte[] PROP_Modifier_Combining_Mark = AsciiHex.parseHex("46530980408205028141e00812809e80");
+    static final byte[] PROP_Noncharacter_Code_Point = AsciiHex
             .parseHex("60fdcf9f420d8160fffd8160fffd8160fffd8160fffd8160fffd8160fffd8160fffd8160fffd8160fffd8160"
                     + "fffd8160fffd8160fffd8160fffd8160fffd8160fffd8160fffd81");
-    static final byte[] PROP_Other_Alphabetic = HexFormat.of()
+    static final byte[] PROP_Other_Alphabetic = AsciiHex
             .parseHex("4344809c8c423f8d00010100c78aaf8c068f80e433190b80a2809d8fe58ae40a880203e980bb8b168593b509"
                     + "8e012289819c82b9310981898089819c82b923090b809d0a808a82b93810819481951382b931098188818981"
                     + "9d80ba2210828980a784b8301017818a819c82b9301017818a818e808b83b9301082898089819c82ca280087"
@@ -204,75 +201,73 @@ final class UnicodePropertyTablesData {
                     + "e98ae68d41008c40f628090a0080408d312b809b89a92083918aad8d40c78740c63886d295808df92a000810"
                     + "0280c1200883415b83880880af32826041dc904e1f00b633dc81604cab8060236030900e0104e38046520106"
                     + "0c8042508047e79985998599");
-    static final byte[] PROP_Other_Default_Ignorable_Code_Point = HexFormat.of()
+    static final byte[] PROP_Other_Default_Ignorable_Code_Point = AsciiHex
             .parseHex("434e804e0e8146528148ae8050fd8060ce3a80ce886d0006009ddfff40ef4e0f");
-    static final byte[] PROP_Other_Grapheme_Extend = HexFormat.of()
+    static final byte[] PROP_Other_Grapheme_Extend = AsciiHex
             .parseHex("49bd8097804165809780e580978040e7000308818881e6809780f6808e804934809d8043ff04000481e480c6"
                     + "8144178050208160792280eb806055dc81521f80f3804107808d808880df80880100148040df808b8040f080"
                     + "4105804278808b804602806050ad816061720d856c2eacdf");
-    static final byte[] PROP_Other_ID_Continue = HexFormat.of()
-            .parseHex("40b68042ce804fe08846678046308150ec8060ce6880");
-    static final byte[] PROP_Other_ID_Start = HexFormat.of().parseHex("58848148908094804f6b81");
-    static final byte[] PROP_Other_Lowercase = HexFormat.of()
+    static final byte[] PROP_Other_ID_Continue = AsciiHex.parseHex("40b68042ce804fe08846678046308150ec8060ce6880");
+    static final byte[] PROP_Other_ID_Start = AsciiHex.parseHex("58848148908094804f6b81");
+    static final byte[] PROP_Other_Lowercase = AsciiHex
             .parseHex("40a9808e8041f488319d84df80b3804d80804c2ebe8c80a1a442b0808c808f8c40d28f434f99479181607a1d"
                     + "8140d180ff1a814361838880605c150110a9808860d874bd");
-    static final byte[] PROP_Other_Math = HexFormat.of()
+    static final byte[] PROP_Other_Math = AsciiHex
             .parseHex("dd80437011809909815c1f809a828a809f8397818d81c08c18111c91030189001428110902051324ca211808"
                     + "0800210b0b91090006002941218340a708809780908041bc818b88242109148d0001859781b800809c838881"
                     + "4155819e89419295be839f8160d46200038040d2008060d4c0d480c60108090b808b000680c0030f06809b03"
                     + "04001680415381988098809e8098809e8098809e8098809e80980781b155ff189a0100088089030000281800"
                     + "00020100080000000001000b060303008089809022048090");
-    static final byte[] PROP_Other_Uppercase = HexFormat.of().parseHex("60215f8f43459961cc5f9985998599");
-    static final byte[] PROP_Pattern_Syntax = HexFormat.of()
+    static final byte[] PROP_Other_Uppercase = AsciiHex.parseHex("60215f8f43459961cc5f9985998599");
+    static final byte[] PROP_Pattern_Syntax = AsciiHex
             .parseHex("a08e89869918809983a1300008000b03028096809e805f1797878e81928089413042cf409f42759d446b41ff"
                     + "ff418013988e8060cd0c81410481");
-    static final byte[] PROP_Pattern_White_Space = HexFormat.of().parseHex("88849180e3805f87819781");
-    static final byte[] PROP_Prepended_Concatenation_Mark = HexFormat.of()
-            .parseHex("45ff8540d680b080417f81cf806107d9808e80");
-    static final byte[] PROP_Quotation_Mark = HexFormat.of()
+    static final byte[] PROP_Pattern_White_Space = AsciiHex.parseHex("88849180e3805f87819781");
+    static final byte[] PROP_Prepended_Concatenation_Mark = AsciiHex.parseHex("45ff8540d680b080417f81cf806107d9808e80");
+    static final byte[] PROP_Quotation_Mark = AsciiHex
             .parseHex("a103804082808e805f5b8798814e068041c8838c8260ce208340bc0380d981");
-    static final byte[] PROP_Radical = HexFormat.of().parseHex("602e7f9980d88b40d5");
-    static final byte[] PROP_Regional_Indicator = HexFormat.of().parseHex("61f1e599");
-    static final byte[] PROP_RGI_Emoji_Flag_Sequence = HexFormat.of()
+    static final byte[] PROP_Radical = AsciiHex.parseHex("602e7f9980d88b40d5");
+    static final byte[] PROP_Regional_Indicator = AsciiHex.parseHex("61f1e599");
+    static final byte[] PROP_RGI_Emoji_Flag_Sequence = AsciiHex
             .parseHex("0c00090004010206030301020103070d1800090000890800008188838c100001070829102800808a000a000e"
                     + "151883890600818d001208000300240005210000299000020008090008188b808c02191a110000809c808802"
                     + "00000220880a0003010205080001092021182200000000182889808b80908092808d05808a808880");
-    static final byte[] PROP_RGI_Emoji_Modifier_Sequence = HexFormat.of()
+    static final byte[] PROP_RGI_Emoji_Modifier_Sequence = AsciiHex
             .parseHex("60261c8040da808f8361cc7680bb110182f4098a94188d" + EMOJI_MODIFIER_BASE_RANGES);
-    static final byte[] PROP_Sentence_Terminal = HexFormat.of()
+    static final byte[] PROP_Sentence_Terminal = AsciiHex
             .parseHex("a0808b808f8045488040928240b380aa8240f580bc00028141248146e3814315038143048040c581409c81ac"
                     + "048041398141618340a1818909819c8240ba81c08143a380968188824cae824131808c80958141ac806074fb"
                     + "80410d8140e20280417d81d581de80409781409282408f8140f8806052250181ba028140a8808b808f80c080"
                     + "4af38144fc84ab8340bc81f483fe8240800d808f81d70881eb80412981f48141740c8ee88140f88242040080"
                     + "40fa81d68141a38142b381c981604b2881408480c0818a80422881412780604e05805de780");
-    static final byte[] PROP_Soft_Dotted = HexFormat.of()
+    static final byte[] PROP_Soft_Dotted = AsciiHex
             .parseHex("e88140c3804118809d80b3809380413f80e10080590880b2808c0280408380409c8041a48040d5814b318061"
                     + "a7a481b181b181b181b181b181b181b181b181b181b181b181b1814885804130819980");
-    static final byte[] PROP_Terminal_Punctuation = HexFormat.of()
+    static final byte[] PROP_Terminal_Punctuation = AsciiHex
             .parseHex("a0808900808a0a80433d0780420080b880c7808d008240b380aa8a0040ea81b528879e8041048144f38140ab"
                     + "0385413681431487430480fb82c681409c1280a6198141398141618340a1818908829c8240ba84bd8143a380"
                     + "968188824cae824131808c038089000a8141ab816074fa81410c8240e284417d81d581de80409682409282fe"
                     + "808f8140f8806052250181b8108340a8808900808a0a80c00180443980af8044858040c680413581409785c3"
                     + "85d88343b784ab8340bc86ef83fe8240800d808f81d784eb80412981f4828b8141651a8ee88140f882420400"
                     + "8040fa81d60b81419d82ac80428481c981452a846045f881408480c0828980422881412681604e05805de683");
-    static final byte[] PROP_Unified_Ideograph = HexFormat.of().parseHex(
+    static final byte[] PROP_Unified_Ideograph = AsciiHex.parseHex(
             "6033ff59bfbf6051ff605a0d08008189000009826105d560a6df9f511d81568d815d308e426d51a1534a8460" + "2129");
-    static final byte[] PROP_Variation_Selector = HexFormat.of().parseHex("580a108060e5ef8f6d02ef40ef");
-    static final byte[] PROP_White_Space = HexFormat.of().parseHex("88849180e380998055de80497e8a9c0c80ae804f9f80");
-    static final byte[] PROP_XID_Continue1 = HexFormat.of().parseHex("437980602d1f8160cbc085419581f30000000000000080");
-    static final byte[] PROP_XID_Start1 = HexFormat.of()
+    static final byte[] PROP_Variation_Selector = AsciiHex.parseHex("580a108060e5ef8f6d02ef40ef");
+    static final byte[] PROP_White_Space = AsciiHex.parseHex("88849180e380998055de80497e8a9c0c80ae804f9f80");
+    static final byte[] PROP_XID_Continue1 = AsciiHex.parseHex("437980602d1f8160cbc085419581f30000000000000080");
+    static final byte[] PROP_XID_Start1 = AsciiHex
             .parseHex("4379804ab780fe806021e68160cbc085419581f30000000000000080411e81");
 
     /**
      * RGI Emoji Tag Sequence data from QuickJS libunicode-table.h. Each sequence is a null-terminated string of ASCII
      * tag characters. Decoded as: 0x1F3F4, then each byte + 0xE0000, then 0xE007F.
      */
-    static final byte[] RGI_EMOJI_TAG_SEQUENCE = HexFormat.of().parseHex("6762656e67006762736374006762776c7300");
+    static final byte[] RGI_EMOJI_TAG_SEQUENCE = AsciiHex.parseHex("6762656e67006762736374006762776c7300");
 
     /**
      * RGI Emoji ZWJ Sequence data from QuickJS libunicode-table.h. Compact encoding of ZWJ emoji sequences.
      */
-    static final byte[] RGI_EMOJI_ZWJ_SEQUENCE = HexFormat.of()
+    static final byte[] RGI_EMOJI_ZWJ_SEQUENCE = AsciiHex
             .parseHex("02b819408602d139b019022639428602b43642860368546487685402dc39428602d139731302393940860269"
                     + "34bd1903b6364086a1870368741d196874036834bd19a18702f17af27a02ca334286026934b0190468146814"
                     + "6714661402f92642860369741d19697403d119bc19a187023c194086026834eb1302c333a187027034408602"

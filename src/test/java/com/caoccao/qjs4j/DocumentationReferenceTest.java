@@ -65,7 +65,7 @@ public class DocumentationReferenceTest {
         Set<String> declared = declaredTypes(root);
         Set<String> globals = javaScriptGlobals();
         assertThat(globals).as("the JavaScript names the check accepts").contains("DisposableStack", "WeakRef",
-                "DateTimeFormat", "PlainDate");
+                "DateTimeFormat", "PlainDate", "Packages", "Java");
         List<String> missing = new ArrayList<>();
         for (Path document : livingDocuments(root)) {
             List<String> lines = Files.readAllLines(document, StandardCharsets.UTF_8);
@@ -109,7 +109,8 @@ public class DocumentationReferenceTest {
     }
 
     private static Set<String> javaScriptGlobals() {
-        JSRuntimeOptions options = new JSRuntimeOptions().setShadowRealmEnabled(true).setTemporalEnabled(true);
+        JSRuntimeOptions options = new JSRuntimeOptions().setShadowRealmEnabled(true).setTemporalEnabled(true)
+                .setJavaInteropEnabled(true);
         try (JSRuntime runtime = new JSRuntime(options); JSContext context = runtime.createContext()) {
             return Set.of(context.eval("""
                     Object.getOwnPropertyNames(globalThis).concat(Object.getOwnPropertyNames(Intl),

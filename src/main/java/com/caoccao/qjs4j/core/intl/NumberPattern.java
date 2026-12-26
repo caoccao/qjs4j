@@ -131,7 +131,7 @@ record NumberPattern(NumberLayer positive, NumberLayer negative, int groupSize, 
                 literal.append(character);
                 continue;
             }
-            if (!literal.isEmpty()) {
+            if (literal.length() != 0) {
                 affix.add(new NumberPart(NumberPart.LITERAL, literal.toString()));
                 literal.setLength(0);
             }

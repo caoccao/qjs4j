@@ -94,6 +94,8 @@ public class JSRuntimeOptions {
      * Whether the TC39 decorators proposal's syntax is accepted. See {@link #setDecoratorsEnabled(boolean)}.
      */
     protected boolean decoratorsEnabled;
+    protected boolean javaInteropEnabled;
+    protected boolean javaInteropPrivateAccessEnabled;
     protected long loopCompilationThreshold;
     protected int maxCallDepth;
     protected long maxDataBlockBytes;
@@ -115,7 +117,8 @@ public class JSRuntimeOptions {
 
     public JSRuntimeOptions() {
         decoratorsEnabled = false;
-        loopCompilationThreshold = DEFAULT_LOOP_COMPILATION_THRESHOLD;
+        javaInteropEnabled = false;
+        loopCompilationThreshold = isAndroidRuntime() ? -1 : DEFAULT_LOOP_COMPILATION_THRESHOLD;
         maxCallDepth = DEFAULT_MAX_CALL_DEPTH;
         maxDataBlockBytes = DEFAULT_MAX_DATA_BLOCK_BYTES;
         maxOperandStackSize = DEFAULT_MAX_OPERAND_STACK_SIZE;
@@ -249,6 +252,14 @@ public class JSRuntimeOptions {
         return decoratorsEnabled;
     }
 
+    public boolean isJavaInteropEnabled() {
+        return javaInteropEnabled;
+    }
+
+    public boolean isJavaInteropPrivateAccessEnabled() {
+        return javaInteropPrivateAccessEnabled;
+    }
+
     /**
      * Whether an object that is not extensible refuses private elements too.
      *
@@ -308,6 +319,35 @@ public class JSRuntimeOptions {
      */
     public JSRuntimeOptions setDecoratorsEnabled(boolean decoratorsEnabled) {
         this.decoratorsEnabled = decoratorsEnabled;
+        return this;
+    }
+
+    /**
+     * Install {@code Java.type}, {@code Packages}, {@code java}, {@code javax}, and {@code importClass} in new
+     * contexts. Public Java classes and their public members become accessible with the host application's permissions.
+     * Disabled by default. Explicit host injection through {@link JSContext#setJavaGlobal(String, Object)} is also
+     * available without installing these globals.
+     *
+     * @param javaInteropEnabled
+     *            whether new contexts expose Java class lookup to scripts
+     * @return this
+     */
+    public JSRuntimeOptions setJavaInteropEnabled(boolean javaInteropEnabled) {
+        this.javaInteropEnabled = javaInteropEnabled;
+        return this;
+    }
+
+    /**
+     * Allow Java wrappers to expose declared non-public members, including inherited fields and methods. The bridge
+     * attempts {@code setAccessible(true)}; Android hidden API and JVM module restrictions still apply. Final fields
+     * remain read-only. Disabled by default; configure before creating a context or using its bridge.
+     *
+     * @param enabled
+     *            whether Java reflection may attempt to open non-public members
+     * @return this
+     */
+    public JSRuntimeOptions setJavaInteropPrivateAccessEnabled(boolean enabled) {
+        javaInteropPrivateAccessEnabled = enabled;
         return this;
     }
 
@@ -510,5 +550,10 @@ public class JSRuntimeOptions {
     public JSRuntimeOptions setTemporalEnabled(boolean temporalEnabled) {
         this.temporalEnabled = temporalEnabled;
         return this;
+    }
+
+    private static boolean isAndroidRuntime() {
+        String vmName = System.getProperty("java.vm.name", "");
+        return vmName.contains("Dalvik") || vmName.contains("ART");
     }
 }

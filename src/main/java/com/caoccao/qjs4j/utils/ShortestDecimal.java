@@ -209,7 +209,15 @@ final class ShortestDecimal {
 
         /** The upper half of a product of an unsigned number and one that is not negative. */
         private static long multiplyHigh(long unsigned, long factor) {
-            return Math.multiplyHigh(unsigned, factor) + (unsigned >> 63 & factor);
+            long xHigh = unsigned >>> 32;
+            long xLow = unsigned & 0xFFFF_FFFFL;
+            long yHigh = factor >>> 32;
+            long yLow = factor & 0xFFFF_FFFFL;
+            long lowProduct = xLow * yLow;
+            long cross1 = xHigh * yLow;
+            long cross2 = xLow * yHigh;
+            long middle = (lowProduct >>> 32) + (cross1 & 0xFFFF_FFFFL) + (cross2 & 0xFFFF_FFFFL);
+            return xHigh * yHigh + (cross1 >>> 32) + (cross2 >>> 32) + (middle >>> 32);
         }
 
         static Power of(int e) {
