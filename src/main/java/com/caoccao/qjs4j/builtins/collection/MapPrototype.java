@@ -118,7 +118,7 @@ public final class MapPrototype {
             return context.throwTypeError("Map.prototype.getOrInsertComputed called on non-Map");
         }
         if (args.length < 2 || !JSTypeChecking.isCallable(args[1])) {
-            return context.throwTypeError("not a function");
+            return context.throwTypeError("Map.prototype.getOrInsertComputed is not a function");
         }
         JSValue callback = args[1];
         JSValue key = JSValue.argumentOrUndefined(args, 0);

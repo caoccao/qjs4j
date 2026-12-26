@@ -326,6 +326,33 @@ public final class CallOpcodes {
         return JSAsyncIterator.describeIteratorResult(callee);
     }
 
+    /**
+     * V8's TypeError for a call that fails further on, because the callee is a proxy whose trap is not callable. V8
+     * finds the instruction that the script has got to and reports it: {@code o.f is not a function} for a call or
+     * {@code new}, {@code o is not iterable} where the value was going to be iterated.
+     *
+     * @param vm
+     *            the VM of the running script
+     * @return the message; null when no instruction names the callee, because no script is running, because a native
+     *         function makes the call, or because it is a getter or a conversion that is called
+     */
+    public static String describeFailedCall(VirtualMachine vm) {
+        StackFrame frame = vm.currentFrame;
+        if (frame == null || frame == vm.nativeCallFrame) {
+            return null;
+        }
+        String description = frame.bytecode.getMetadata().getCallDescription(frame.pc);
+        if (description == null) {
+            return null;
+        }
+        return switch (Opcode.fromInt(frame.instructions[frame.pc] & 0xFF)) {
+            case APPEND, FOR_AWAIT_OF_START, FOR_OF_START -> description;
+            case APPLY, APPLY_EVAL, CALL, CALL_CONSTRUCTOR, CALL_METHOD, EVAL, INIT_CTOR, TAIL_CALL, TAIL_CALL_METHOD ->
+                description + " is not a function";
+            default -> null;
+        };
+    }
+
     /** The interpreter has already read the count to locate the callee. Keep a separate C2 profile per arity. */
     public static void dispatchByArity(Opcode op, StackFrame frame, int count) {
         switch (count) {
@@ -338,15 +365,6 @@ public final class CallOpcodes {
                 frame.pc += OpcodeCodes.SIZE_U16;
             }
         }
-    }
-
-    /** Mark the boundary that callbacks observe through the legacy caller accessor. */
-    private static StackFrame enterNative(VirtualMachine vm, JSNativeFunction function) {
-        StackFrame saved = vm.nativeCallFrame;
-        if (!function.isCallerTransparent()) {
-            vm.nativeCallFrame = vm.currentFrame;
-        }
-        return saved;
     }
 
     private static void finishCall(StackFrame frame, int slot, JSValue result) {
@@ -425,13 +443,13 @@ public final class CallOpcodes {
         JSValue result;
         try {
             if (isConstructorCall != 0) {
-                // A `new` with spread arguments names its callee; a super(...) call has no description, and names the
-                // super constructor and the class, as V8 does.
+                // A `new` with spread arguments names its callee; a super(...) call names the super constructor and
+                // the class, as V8 does.
                 String description = frame.bytecode.getMetadata().getCallDescription(pc);
                 if (!JSTypeChecking.isConstructor(functionValue)) {
-                    frame.raiseTypeError(description != null
-                            ? description + " is not a constructor"
-                            : notSuperConstructor(frame, functionValue));
+                    frame.raiseTypeError(JSKeyword.SUPER.equals(description)
+                            ? notSuperConstructor(frame, functionValue)
+                            : describeCallee(frame, functionValue) + " is not a constructor");
                     frame.finishWithResult(op, sp, JSUndefined.INSTANCE);
                     return;
                 }
@@ -524,7 +542,7 @@ public final class CallOpcodes {
             if (function.requiresNew()) {
                 result = missingNew(vm, function);
             } else {
-                StackFrame saved = enterNative(vm, function);
+                StackFrame saved = vm.enterNative(function);
                 try {
                     result = function.call(vm.context, receiver, JSValue.NO_ARGS);
                 } catch (JSException | JSVirtualMachineException | JSErrorException e) {
@@ -582,7 +600,7 @@ public final class CallOpcodes {
             if (function.requiresNew()) {
                 result = missingNew(vm, function);
             } else {
-                StackFrame saved = enterNative(vm, function);
+                StackFrame saved = vm.enterNative(function);
                 try {
                     result = function.call(vm.context, receiver, new JSValue[]{arg0});
                 } catch (JSException | JSVirtualMachineException | JSErrorException e) {
@@ -639,7 +657,7 @@ public final class CallOpcodes {
             if (function.requiresNew()) {
                 result = missingNew(vm, function);
             } else {
-                StackFrame saved = enterNative(vm, function);
+                StackFrame saved = vm.enterNative(function);
                 try {
                     result = function.call(vm.context, receiver, new JSValue[]{arg0, arg1});
                 } catch (JSException | JSVirtualMachineException | JSErrorException e) {
@@ -699,7 +717,7 @@ public final class CallOpcodes {
             if (function.requiresNew()) {
                 result = missingNew(vm, function);
             } else {
-                StackFrame saved = enterNative(vm, function);
+                StackFrame saved = vm.enterNative(function);
                 try {
                     result = function.call(vm.context, receiver, new JSValue[]{arg0, arg1, arg2});
                 } catch (JSException | JSVirtualMachineException | JSErrorException e) {
@@ -854,7 +872,7 @@ public final class CallOpcodes {
         }
         // Direct eval is a call spelled eval(...) whose callee is this realm's %eval% itself.
         boolean directEval = directEvalSyntax && nativeFunc == context.getIntrinsicGlobal(JSKeyword.EVAL);
-        StackFrame saved = directEval ? virtualMachine.nativeCallFrame : enterNative(virtualMachine, nativeFunc);
+        StackFrame saved = directEval ? virtualMachine.nativeCallFrame : virtualMachine.enterNative(nativeFunc);
         try {
             return directEval
                     ? JSGlobalObject.GlobalFunction.eval(context, context, args, true)

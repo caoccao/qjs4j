@@ -203,7 +203,7 @@ public final class ObjectPrototype {
             return context.throwTypeError("Property descriptor must be an object");
         }
 
-        JSPropertyDescriptor desc = JSPropertyDescriptor.readDefinition(context, descObj, false);
+        JSPropertyDescriptor desc = JSPropertyDescriptor.readDefinition(context, descObj);
         if (desc == null) {
             return context.getPendingException();
         }
@@ -425,7 +425,7 @@ public final class ObjectPrototype {
         }
         return JSTypeChecking.isCallable(toStringMethod)
                 ? JSCall.call(context, toStringMethod, thisArg)
-                : context.throwTypeError("toString is not a function");
+                : JSCall.throwNotFunction(context, toStringMethod);
     }
 
     /**

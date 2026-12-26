@@ -48,7 +48,7 @@ public final class JSTypeChecking {
         // The target of a proxy exists before the proxy, so the chain ends.
         while (target instanceof JSProxy proxy) {
             if (proxy.isRevoked()) {
-                context.throwTypeError("Cannot perform 'isArray' on a proxy that has been revoked");
+                context.throwTypeError("Cannot perform 'IsArray' on a proxy that has been revoked");
                 return -1;
             }
             target = proxy.getTarget();

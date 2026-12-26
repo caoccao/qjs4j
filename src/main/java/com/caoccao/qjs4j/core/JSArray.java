@@ -1030,7 +1030,7 @@ public final class JSArray extends JSObject {
         return index < capacity || index < MAX_DENSE_SIZE || index - capacity < Math.max(MAX_DENSE_SIZE, capacity >> 1);
     }
 
-    private boolean isLengthWritable() {
+    public boolean isLengthWritable() {
         int offset = lengthOffset();
         return offset < 0 || (shape.getFlagsAt(offset) & JSShape.WRITABLE) != 0;
     }

@@ -85,12 +85,7 @@ public final class JSONObject {
     }
 
     private JSValue parseText(JSValue[] args) {
-        if (args.length == 0) {
-            return context.throwSyntaxError("\"undefined\" is not valid JSON");
-        }
-
-        JSValue source = args[0];
-        JSString textString = JSTypeConversions.toString(context, source);
+        JSString textString = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -109,14 +104,10 @@ public final class JSONObject {
      * [[IsRawJSON]] internal slot.
      */
     public JSValue rawJSON(JSValue thisArg, JSValue[] args) {
-        if (args.length == 0) {
-            return throwRawJSONInvalidJson("undefined");
-        }
-
         // Step 1: Let jsonString be ? ToString(text)
         JSString jsonString;
         try {
-            jsonString = JSTypeConversions.toString(context, args[0]);
+            jsonString = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
         } catch (JSVirtualMachineException e) {
             context.restoreVMException(e);
             return JSUndefined.INSTANCE;
@@ -125,33 +116,11 @@ public final class JSONObject {
             return JSUndefined.INSTANCE;
         }
 
-        // Step 2: Throw a SyntaxError if jsonString is the empty String, or if
-        // either the first or last code unit is 0x0009, 0x000A, 0x000D, or 0x0020
-        String text = jsonString.value();
-        if (text.isEmpty()) {
-            return throwRawJSONInvalidValue();
-        }
-        char firstChar = text.charAt(0);
-        char lastChar = text.charAt(text.length() - 1);
-        if (JSONParser.isWhitespace(firstChar) || JSONParser.isWhitespace(lastChar)) {
-            return throwRawJSONUnexpectedToken(firstChar, text);
-        }
-
-        // Step 3: Parse jsonString and validate it is a single JSON value (not object/array)
+        // Steps 2 and 3: a single JSON value that is no object or array, without whitespace around it
         try {
-            char ch = text.charAt(0);
-            // Must not be an object or array
-            if (ch == '{' || ch == '[') {
-                return throwRawJSONUnexpectedToken(ch, text);
-            }
-            if (!new JSONParser(context, text, null).isCompleteValue()) {
-                return throwRawJSONInvalidValue();
-            }
+            new JSONParser(context, jsonString.value(), null).checkRawValue();
         } catch (JSONParser.JSONParseException e) {
-            if ("undefined".equals(text)) {
-                return throwRawJSONInvalidJson(text);
-            }
-            return throwRawJSONInvalidValue();
+            return context.throwSyntaxError(e.getMessage());
         }
 
         // Step 5: Let obj be OrdinaryObjectCreate(null, internalSlotsList)
@@ -185,18 +154,6 @@ public final class JSONObject {
             convertJSException(e);
         }
         return JSUndefined.INSTANCE;
-    }
-
-    private JSValue throwRawJSONInvalidJson(String text) {
-        return context.throwSyntaxError("\"" + text + "\" is not valid JSON");
-    }
-
-    private JSValue throwRawJSONInvalidValue() {
-        return context.throwSyntaxError("Invalid value for JSON.rawJSON");
-    }
-
-    private JSValue throwRawJSONUnexpectedToken(char token, String text) {
-        return context.throwSyntaxError("Unexpected token '" + token + "', \"" + text + "\" is not valid JSON");
     }
 
     public static long arrayLength(JSContext context, JSObject array) {

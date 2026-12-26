@@ -176,7 +176,7 @@ enum SetOperation {
         }
         JSIteratorHelper.IteratorRecord iteratorRecord = JSIteratorHelper.getIteratorDirect(context, iteratorObject);
         if (iteratorRecord != null && !JSTypeChecking.isCallable(iteratorRecord.nextMethod())) {
-            return context.rejectTypeError("Iterator next is not a function");
+            return rejectMethod(context, JSPropertyKey.NEXT);
         }
         return iteratorRecord;
     }
@@ -187,8 +187,7 @@ enum SetOperation {
             return null;
         }
         if (!JSTypeChecking.isCallable(method)) {
-            return context.rejectTypeError("." + key.toPropertyString()
-                    + (method instanceof JSUndefined ? " is undefined" : " is not a function"));
+            return rejectMethod(context, key);
         }
         return method;
     }
@@ -233,6 +232,14 @@ enum SetOperation {
             return null;
         }
         return new SetRecord(value, size, hasValue, keysValue);
+    }
+
+    /**
+     * Leave the error for a method of the set-like that is not callable. V8 names it by its key: {@code string "has"}.
+     */
+    private static <T> T rejectMethod(JSContext context, JSPropertyKey key) {
+        JSCall.throwNotFunction(context, new JSString(key.toPropertyString()));
+        return null;
     }
 
     private record SetRecord(JSValue objectValue, long size, JSValue hasFunction, JSValue keysFunction) {

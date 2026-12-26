@@ -450,7 +450,7 @@ public final class DatePrototype {
         }
         return JSTypeChecking.isCallable(method)
                 ? JSCall.call(context, method, obj)
-                : context.throwTypeError("object needs toISOString method");
+                : context.throwTypeError("toISOString is not a function");
     }
 
     public static JSValue toLocaleDateString(JSContext context, JSValue thisArg, JSValue[] args) {

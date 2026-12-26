@@ -114,6 +114,11 @@ public final class JSBoundFunction extends JSFunction {
     }
 
     @Override
+    public String toString() {
+        return "function () { [native code] }";
+    }
+
+    @Override
     public JSValueType type() {
         return JSValueType.FUNCTION;
     }

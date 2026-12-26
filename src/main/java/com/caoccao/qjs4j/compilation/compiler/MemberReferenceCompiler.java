@@ -180,13 +180,8 @@ final class MemberReferenceCompiler {
             return depth;
         }
         if (member.isComputed()) {
-            if (logical) {
-                emitter.emitOpcode(Opcode.TO_PROPKEY);
-                emitter.emitOpcode(Opcode.DUP2);
-                emitter.emitOpcode(Opcode.GET_ARRAY_EL);
-            } else {
-                emitter.emitOpcode(Opcode.GET_ARRAY_EL3);
-            }
+            // Converts the key once for the read and the write, after it has made sure that there is an object.
+            emitter.emitOpcode(Opcode.GET_ARRAY_EL3);
             return 2;
         }
         if (member.getProperty() instanceof PrivateIdentifier id) {

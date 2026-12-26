@@ -68,7 +68,7 @@ public final class WeakMapPrototype {
         }
         JSValue value = JSValue.argumentOrUndefined(args, 1);
         if (computed && !JSTypeChecking.isCallable(value)) {
-            return context.throwTypeError("not a function");
+            return context.throwTypeError("WeakMap.prototype.getOrInsertComputed is not a function");
         }
         JSValue key = JSValue.argumentOrUndefined(args, 0);
         if (!JSWeakMap.isWeakMapKey(key)) {

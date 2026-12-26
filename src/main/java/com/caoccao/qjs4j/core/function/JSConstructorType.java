@@ -40,6 +40,7 @@ import com.caoccao.qjs4j.core.JSInt32Array;
 import com.caoccao.qjs4j.core.JSInt8Array;
 import com.caoccao.qjs4j.core.JSMap;
 import com.caoccao.qjs4j.core.JSNativeCallback;
+import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumberObject;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPromise;
@@ -166,6 +167,21 @@ public enum JSConstructorType {
      */
     public JSNativeCallback.Pure getPureConstructor() {
         return pureConstructor;
+    }
+
+    /**
+     * Whether the functions that the constructor calls, such as an executor or an iterator's methods, have no caller
+     * for the legacy {@code caller} accessor. They see the script behind the other constructors, which V8 has
+     * implemented in C++. See {@link JSNativeFunction#isCallerTransparent()} for functions that are called.
+     */
+    public boolean hidesCaller() {
+        return switch (this) {
+            case AGGREGATE_ERROR, ARRAY_BUFFER, ASYNC_DISPOSABLE_STACK, BIG_INT_OBJECT, DATA_VIEW, DATE,
+                    DISPOSABLE_STACK, ERROR, EVAL_ERROR, RANGE_ERROR, REFERENCE_ERROR, SHARED_ARRAY_BUFFER,
+                    SUPPRESSED_ERROR, SYMBOL_OBJECT, SYNTAX_ERROR, TYPE_ERROR, URI_ERROR ->
+                false;
+            default -> true;
+        };
     }
 
     /**

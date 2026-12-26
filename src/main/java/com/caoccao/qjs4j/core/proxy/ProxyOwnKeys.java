@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.proxy;
 
+import com.caoccao.qjs4j.core.JSCall;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSString;
@@ -37,24 +38,28 @@ public final class ProxyOwnKeys {
 
     public static List<JSPropertyKey> read(JSContext context, JSObject target, JSValue result) {
         if (!(result instanceof JSObject object)) {
-            return reject(context, "ownKeys trap result must be an object");
+            return reject(context, "CreateListFromArrayLike called on non-object");
         }
         long length = JSTypeConversions.toLength(context, object.get(JSPropertyKey.LENGTH));
         if (context.hasPendingException()) {
             return new ArrayList<>();
         }
         if (length > Integer.MAX_VALUE) {
-            return reject(context, "ownKeys trap result is too large");
+            context.throwRangeError("Invalid array length");
+            return new ArrayList<>();
         }
         List<JSPropertyKey> keys = new ArrayList<>((int) length);
         for (int i = 0; i < length; i++) {
             JSValue value = object.get(JSPropertyKey.fromIndex(i));
+            if (context.hasPendingException()) {
+                return new ArrayList<>();
+            }
             if (value instanceof JSString string) {
                 keys.add(JSPropertyKey.fromString(string.value()));
             } else if (value instanceof JSSymbol symbol) {
                 keys.add(JSPropertyKey.fromSymbol(symbol));
             } else {
-                return reject(context, "ownKeys trap result must contain only strings or symbols");
+                return reject(context, JSCall.describeValue(value) + " is not a valid property name");
             }
         }
 
@@ -64,12 +69,21 @@ public final class ProxyOwnKeys {
             return reject(context, "'ownKeys' on proxy: trap returned duplicate entries");
         }
 
-        List<JSPropertyKey> targetKeys = target.getOwnPropertyKeys();
         boolean extensible = target.isExtensible();
+        if (context.hasPendingException()) {
+            return new ArrayList<>();
+        }
+        List<JSPropertyKey> targetKeys = target.getOwnPropertyKeys();
+        if (context.hasPendingException()) {
+            return new ArrayList<>();
+        }
         JSPropertyKey missingRequired = null;
         JSPropertyKey missingConfigurable = null;
         for (JSPropertyKey key : targetKeys) {
             JSPropertyDescriptor descriptor = target.getOwnPropertyDescriptor(key);
+            if (context.hasPendingException()) {
+                return new ArrayList<>();
+            }
             if (remaining.remove(key)) {
                 continue;
             }

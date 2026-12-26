@@ -139,7 +139,7 @@ public final class AsyncFromSyncIterator {
             return promise;
         }
         if (!JSTypeChecking.isCallable(method)) {
-            return JSAsyncIterator.rejectTypeError(context, "iterator return is not a function");
+            return JSAsyncIterator.rejectTypeError(context, JSCall.describeNonCallable(method) + " is not a function");
         }
         return callAndContinue(context, syncIterator, method,
                 args.length > 0 ? new JSValue[]{args[0]} : JSValue.NO_ARGS, false, false);
@@ -163,7 +163,7 @@ public final class AsyncFromSyncIterator {
             return JSAsyncIterator.rejectTypeError(context, "The iterator does not provide a 'throw' method.");
         }
         if (!JSTypeChecking.isCallable(method)) {
-            return JSAsyncIterator.rejectTypeError(context, "iterator throw is not a function");
+            return JSAsyncIterator.rejectTypeError(context, JSCall.describeNonCallable(method) + " is not a function");
         }
         return callAndContinue(context, syncIterator, method, new JSValue[]{JSValue.argumentOrUndefined(args, 0)}, true,
                 false);

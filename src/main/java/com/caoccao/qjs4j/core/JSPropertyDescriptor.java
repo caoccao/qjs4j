@@ -400,11 +400,9 @@ public final class JSPropertyDescriptor {
      *            the context of the running code
      * @param descriptorObject
      *            the object that describes the property
-     * @param reflect
-     *            whether {@code Reflect.defineProperty} reads it, whose error does not name the object
      * @return the descriptor, or null with an exception pending
      */
-    public static JSPropertyDescriptor readDefinition(JSContext context, JSObject descriptorObject, boolean reflect) {
+    public static JSPropertyDescriptor readDefinition(JSContext context, JSObject descriptorObject) {
         JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
         JSValue enumerable = readField(context, descriptorObject, JSPropertyKey.ENUMERABLE);
         if (enumerable != null) {
@@ -431,8 +429,8 @@ public final class JSPropertyDescriptor {
             return null;
         }
         if (descriptor.isAccessorDescriptor() && descriptor.isDataDescriptor()) {
-            String message = "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute";
-            return context.rejectTypeError(reflect ? message : message + ", #<Object>");
+            return context.rejectTypeError("Invalid property descriptor. Cannot both specify accessors and a value or "
+                    + "writable attribute, " + JSCall.describeValue(descriptorObject));
         }
         return descriptor;
     }

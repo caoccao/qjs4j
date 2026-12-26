@@ -74,9 +74,10 @@ deliberate limit.
   results in the last digit, which the specification leaves open.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors
   (test262 checks their identity), where V8 15 uses its own accessor functions.
-- `JSON.parse` error messages and `console` string quoting/layout differ from V8's wording.
-- `super()` with a non-constructor parent and `Reflect.construct` with a non-constructor target
-  report QuickJS-style messages, not V8's `Super constructor … is not a constructor`.
+- `console` string quoting/layout differs from V8's.
+- When a proxy is called whose `apply` trap is not callable, V8 names whatever it finds in the source at the position
+  of the error. For a getter or a conversion this can be the call around it, as in `o.x is not a function` for
+  `o.x()` where the getter of `x` is such a proxy. qjs4j names the value that is not callable there.
 - An `await using` disposer that throws without awaiting is called once, as DisposeResources
   specifies. When a null `await using` resource is still to be awaited and a `using` resource
   follows in disposal order, V8 15.9 calls the throwing disposer a second time and throws a

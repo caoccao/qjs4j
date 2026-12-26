@@ -67,7 +67,7 @@ public final class StringPrototype {
 
     private static JSValue callRegExpMethod(JSContext context, JSValue method, JSObject object, JSValue input) {
         if (!JSTypeChecking.isCallable(method)) {
-            return context.throwTypeError("not a function");
+            return JSCall.throwNotFunction(context, method);
         }
         return JSCall.call(context, method, object, input);
     }
@@ -577,7 +577,7 @@ public final class StringPrototype {
             }
             if (!(replacer instanceof JSUndefined) && !(replacer instanceof JSNull)) {
                 if (!JSTypeChecking.isCallable(replacer)) {
-                    return context.throwTypeError("not a function");
+                    return JSCall.throwNotFunction(context, replacer);
                 }
                 return JSCall.call(context, replacer, searchValueObject, thisArg, replaceValue);
             }
@@ -744,7 +744,7 @@ public final class StringPrototype {
             if (!(splitter instanceof JSUndefined) && !(splitter instanceof JSNull)) {
                 return JSTypeChecking.isCallable(splitter)
                         ? JSCall.call(context, splitter, separatorObject, thisArg, limitArg)
-                        : context.throwTypeError("not a function");
+                        : JSCall.throwNotFunction(context, splitter);
             }
         }
 

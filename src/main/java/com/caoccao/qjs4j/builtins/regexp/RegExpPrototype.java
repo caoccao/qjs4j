@@ -185,7 +185,8 @@ public final class RegExpPrototype {
      */
     public static JSValue exec(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSRegExp regexp)) {
-            return context.throwTypeError("RegExp.prototype.exec called on non-RegExp");
+            return context.throwTypeError(
+                    "Method RegExp.prototype.exec called on incompatible receiver " + JSCall.describeValue(thisArg));
         }
 
         JSString inputString = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));

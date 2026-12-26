@@ -80,6 +80,17 @@ public class JSONStringifierTest extends BaseJavetTest {
     }
 
     @Test
+    public void testLengthOfProxiedArrays() {
+        assertStringWithJavet(
+                """
+                        const lengths = [0, 2, -1, NaN, '1', 2 ** 32, 1e40, Infinity, { valueOf: () => 1 }, Symbol('length')];
+                        lengths.map(length => {
+                            const proxy = new Proxy([], { get: (target, key) => key === 'length' ? length : key === 'toJSON' ? undefined : key });
+                            try { return JSON.stringify([proxy]); } catch (e) { return `${e.name}: ${e.message}`; }
+                        }).join('\\n')""");
+    }
+
+    @Test
     public void testNestedDeeperThanTheStack() {
         assertStringWithJavet("""
                 let nested = [];
@@ -144,6 +155,19 @@ public class JSONStringifierTest extends BaseJavetTest {
                 let nested = shared;
                 for (let i = 0; i < 40; i++) { nested = [shared, nested, shared.a]; }
                 JSON.stringify([shared, { shared }, nested])""");
+    }
+
+    @Test
+    public void testToJSONOfFunctions() {
+        assertStringWithJavet(
+                """
+                        class Named { static toJSON(key) { return `${key}:${this.name}`; } }
+                        const callable = Object.assign(() => 1, { toJSON() { return [1, 2]; } });
+                        const proxy = new Proxy(() => 1, { get: (target, key) => key === 'toJSON' ? () => 'proxy' : target[key] });
+                        [
+                            JSON.stringify(callable), JSON.stringify({ Named, callable, proxy, plain: () => 1 }), JSON.stringify([Named, () => 1]),
+                            JSON.stringify(Object.assign(() => 1, { toJSON: () => () => 1 }))
+                        ].join('\\n')""");
     }
 
     @Test

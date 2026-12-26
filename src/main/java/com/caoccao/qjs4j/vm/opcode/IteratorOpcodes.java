@@ -155,6 +155,9 @@ public final class IteratorOpcodes {
         JSValue iterator = operandStack.peek(1);
         // GetIterator does not check `next`; calling it does, a callable proxy included.
         JSValue result = JSCall.call(frame.virtualMachine.context, nextMethod, iterator);
+        if (frame.capturePendingException()) {
+            return;
+        }
         operandStack.pushStackValue(catchOffset);
         operandStack.push(result);
         frame.finishStackOpcode(op);
@@ -267,7 +270,6 @@ public final class IteratorOpcodes {
             return;
         }
 
-        String methodName = (flags & 1) != 0 ? "throw" : "return";
         JSValue methodValue = (flags & 1) != 0
                 ? iteratorObject.get(JSPropertyKey.THROW)
                 : iteratorObject.get(JSPropertyKey.RETURN);
@@ -277,13 +279,16 @@ public final class IteratorOpcodes {
         boolean noMethod = methodValue.isNullOrUndefined();
         if (!noMethod) {
             if (!JSTypeChecking.isCallable(methodValue)) {
-                frame.raiseTypeError("iterator " + methodName + " is not a function");
+                frame.raiseTypeError(JSCall.describeNonCallable(methodValue) + " is not a function");
                 return;
             }
             JSValue callResult = (flags & 2) != 0
                     ? JSCall.call(frame.virtualMachine.context, methodValue, iteratorObject)
                     : JSCall.call(frame.virtualMachine.context, methodValue, iteratorObject,
                             frame.virtualMachine.singleArg(argumentValue));
+            if (frame.capturePendingException()) {
+                return;
+            }
             frame.set(0, callResult);
         }
         // The getter and the call run JavaScript, which can replace the backing array.
@@ -294,9 +299,7 @@ public final class IteratorOpcodes {
     static void handleIteratorCheckObject(Opcode op, StackFrame frame) {
         JSValue iteratorResult = frame.peek(0);
         if (!(iteratorResult instanceof JSObject)) {
-            // V8's wording, which names the value.
-            frame.raiseTypeError(
-                    "Iterator result " + JSAsyncIterator.describeIteratorResult(iteratorResult) + " is not an object");
+            frame.raiseTypeError(notObjectMessage(iteratorResult));
             return;
         }
         frame.advance(op);
@@ -351,14 +354,17 @@ public final class IteratorOpcodes {
         int sp = frame.sp;
         JSValue iteratorResult = (JSValue) stack[sp - 1];
         if (!(iteratorResult instanceof JSObject iteratorResultObject)) {
-            frame.raiseTypeError("iterator must return an object");
+            frame.raiseTypeError(notObjectMessage(iteratorResult));
             return;
         }
 
         JSValue doneValue = iteratorResultObject.get(JSPropertyKey.DONE);
+        if (frame.capturePendingException()) {
+            return;
+        }
         JSValue value = iteratorResultObject.get(JSPropertyKey.VALUE);
-        if (value == null) {
-            value = JSUndefined.INSTANCE;
+        if (frame.capturePendingException()) {
+            return;
         }
         boolean done = JSTypeConversions.toBoolean(doneValue).isBooleanTrue();
 
@@ -382,6 +388,9 @@ public final class IteratorOpcodes {
         }
         JSValue nextResult = JSCall.call(frame.virtualMachine.context, nextMethodValue, iteratorValue,
                 frame.virtualMachine.singleArg(argumentValue));
+        if (frame.capturePendingException()) {
+            return;
+        }
         // The call runs JavaScript, which can replace the backing array.
         frame.set(0, nextResult);
         frame.set(1, catchOffsetValue);
@@ -394,7 +403,12 @@ public final class IteratorOpcodes {
         return guard != null && guard.hasNothingToClose(iterator);
     }
 
-    private static String notIterableMessage(StackFrame frame, JSValue iterable) {
+    /**
+     * V8's TypeError for a value an iteration found not iterable: the message the compiler recorded for the
+     * instruction, which names the iterated expression, or, for a pattern no expression names, the value and the read
+     * that failed.
+     */
+    static String notIterableMessage(StackFrame frame, JSValue iterable) {
         String message = frame.bytecode.getMetadata().getCallDescription(frame.pc);
         return message != null
                 ? message
@@ -402,16 +416,9 @@ public final class IteratorOpcodes {
                         + " is not iterable (cannot read property Symbol(Symbol.iterator))";
     }
 
-    /**
-     * V8's TypeError for a value an iteration found not iterable: the message the compiler recorded for the
-     * instruction, which names the iterated expression, or, for a pattern no expression names, the value and the read
-     * that failed.
-     */
-    private static String notIterableMessage(StackFrame frame, JSValue iterable, boolean async) {
-        if (async) {
-            return "object is not async iterable";
-        }
-        return notIterableMessage(frame, iterable);
+    /** V8's TypeError for what an iterator's method has returned instead of an object. */
+    static String notObjectMessage(JSValue result) {
+        return "Iterator result " + JSCall.describeValue(result) + " is not an object";
     }
 
     /** The instruction that stores an element of an array pattern, past the default of one that is not undefined. */
@@ -475,7 +482,9 @@ public final class IteratorOpcodes {
         JSContext context = vm.context;
         JSObject object = vm.toObject(iterable);
         if (object == null) {
-            vm.pendingException = context.throwTypeError(notIterableMessage(frame, iterable, async));
+            vm.pendingException = context.throwTypeError(async
+                    ? "Cannot read properties of " + iterable + " (reading 'Symbol(Symbol.asyncIterator)')"
+                    : notIterableMessage(frame, iterable));
             return;
         }
 
@@ -491,7 +500,10 @@ public final class IteratorOpcodes {
             }
         }
         if (!JSTypeChecking.isCallable(method)) {
-            vm.pendingException = context.throwTypeError(notIterableMessage(frame, iterable, async));
+            // Only the yield* of an async generator has no description. V8 calls the method then, which fails.
+            vm.pendingException = async && frame.bytecode.getMetadata().getCallDescription(frame.pc) == null
+                    ? JSCall.throwNotFunction(context, method)
+                    : context.throwTypeError(notIterableMessage(frame, iterable));
             return;
         }
 
@@ -549,7 +561,7 @@ public final class IteratorOpcodes {
             return ITERATOR_DONE;
         }
         if (!(result instanceof JSObject resultObject)) {
-            context.throwTypeError("Iterator result must be an object");
+            context.throwTypeError(notObjectMessage(result));
             return ITERATOR_DONE;
         }
         return JSIteratorHelper.stepValue(context, resultObject);

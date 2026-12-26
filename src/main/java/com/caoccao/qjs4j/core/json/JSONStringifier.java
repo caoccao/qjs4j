@@ -31,6 +31,7 @@ public final class JSONStringifier {
     private static final int CYCLE_SUFFIX = 1;
     private static final int INTERRUPT_CHECK_MASK = 0xFFF;
     private static final int LONG_STRING = 1024;
+    private static final long MAX_ARRAY_LENGTH = 0xFFFF_FFFFL;
     /**
      * How deep the output can become while a script produces it, for example a {@code toJSON} that returns an array of
      * itself, which never ends, and while it is indented, as its size grows with the square of the depth. V8 uses its
@@ -197,7 +198,7 @@ public final class JSONStringifier {
      * value, or null on exception.
      */
     private JSValue jsonCheck(JSValue holder, JSValue value, JSPropertyKey key) {
-        if ((value instanceof JSObject || value instanceof JSBigInt) && !JSTypeChecking.isCallable(value)) {
+        if (value instanceof JSObject || value instanceof JSBigInt) {
             JSValue toJSON;
             if (value instanceof JSObject object) {
                 toJSON = object.get(TO_JSON);
@@ -266,6 +267,10 @@ public final class JSONStringifier {
         long length;
         if (isArray == 1) {
             length = JSONObject.arrayLength(context, object);
+            if (length > MAX_ARRAY_LENGTH) {
+                // Only a proxy has so many elements, and their text would be too long. V8 does not even start, either.
+                throw new JSException(context.throwRangeError("Invalid string length"));
+            }
         } else {
             keys = propertyList != null ? propertyList : enumerableKeys(context, object);
             length = keys.size();

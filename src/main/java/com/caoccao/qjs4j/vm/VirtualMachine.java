@@ -27,7 +27,6 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.codegen.CompiledLoop;
-import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
 import com.caoccao.qjs4j.vm.opcode.GeneratorOpcodes;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
@@ -95,7 +94,7 @@ public final class VirtualMachine {
     public JSValue lastConstructorThisArg;
     /** The steps that a register plan runs before it gets the code of a {@link CompiledLoop}. */
     public long loopCompilationThreshold;
-    /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
+    /** The frame whose script called the native function now running, or null; see {@link #enterNative}. */
     public StackFrame nativeCallFrame;
     public JSValue pendingException;
     final JSValue[] singleArgBuffer = new JSValue[1]; // Reusable 1-element args buffer
@@ -400,7 +399,12 @@ public final class VirtualMachine {
             excludedKeys.add(JSPropertyKey.fromValue(context, excludeListValue));
         }
 
-        for (JSPropertyKey key : sourceObject.getOwnPropertyKeys()) {
+        List<JSPropertyKey> keys = sourceObject.getOwnPropertyKeys();
+        if (context.hasPendingException()) {
+            pendingException = context.takePendingException();
+            return;
+        }
+        for (JSPropertyKey key : keys) {
             if (isExcludedPropertyKey(excludedKeys, key)) {
                 continue;
             }
@@ -594,6 +598,23 @@ public final class VirtualMachine {
                 ensureConstantObjectPrototype(nestedObject);
             }
         }
+    }
+
+    /**
+     * Note that the running script calls a native function. The functions that this one calls then have no caller for
+     * the legacy {@code caller} accessor, and no call instruction names them in an error. A function that is
+     * {@linkplain JSNativeFunction#isCallerTransparent() transparent} changes neither.
+     *
+     * @param function
+     *            the native function
+     * @return the value of {@link #nativeCallFrame} to restore after the call
+     */
+    public StackFrame enterNative(JSNativeFunction function) {
+        StackFrame saved = nativeCallFrame;
+        if (!function.isCallerTransparent()) {
+            nativeCallFrame = currentFrame;
+        }
+        return saved;
     }
 
     /**
@@ -1334,12 +1355,19 @@ public final class VirtualMachine {
 
     /**
      * Convert a runtime value to an ECMAScript property key value (string or symbol).
+     *
+     * @throws JSVirtualMachineException
+     *             when the conversion has thrown
      */
     public JSValue toPropertyKeyValue(JSValue rawKey) {
         if (rawKey instanceof JSString || rawKey instanceof JSSymbol) {
             return rawKey;
         }
         JSPropertyKey key = JSPropertyKey.fromValue(context, rawKey);
+        if (context.hasPendingException()) {
+            throw new JSVirtualMachineException("The conversion to a property key has thrown",
+                    context.getPendingException());
+        }
         if (key.isSymbol()) {
             return key.asSymbol();
         }

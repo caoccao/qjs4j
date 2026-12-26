@@ -45,8 +45,7 @@ final class ArrayCopy {
                 return null;
             }
         }
-        result.set(JSPropertyKey.LENGTH, JSNumber.of(count));
-        return context.hasPendingException() ? null : result;
+        return ArrayMutation.setOrThrow(context, result, JSPropertyKey.LENGTH, JSNumber.of(count)) ? result : null;
     }
 
     private static JSValue copySpliced(JSContext context, JSObject obj, JSValue[] args, long length, long start,

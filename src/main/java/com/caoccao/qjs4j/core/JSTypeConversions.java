@@ -798,7 +798,7 @@ public final class JSTypeConversions {
         }
         if (value instanceof JSSymbol) {
             if (context != null) {
-                context.throwTypeError("cannot convert symbol to number");
+                context.throwTypeError("Cannot convert a Symbol value to a number");
             }
             return JSNumber.of(Double.NaN);
         }
@@ -817,7 +817,7 @@ public final class JSTypeConversions {
     /** Coerces a numeric argument and rejects both primitive and boxed Symbol and BigInt values. */
     public static JSNumber toNumberOrNull(JSContext context, JSValue value) {
         if (value.isSymbol() || value.isSymbolObject()) {
-            return context.rejectTypeError("cannot convert symbol to number");
+            return context.rejectTypeError("Cannot convert a Symbol value to a number");
         }
         if (value.isBigInt() || value.isBigIntObject()) {
             return context.rejectTypeError("cannot convert bigint to number");

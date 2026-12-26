@@ -46,12 +46,14 @@ import static com.caoccao.qjs4j.core.global.GlobalObjectInitializer.*;
 
 /** Global constructors that require new and have an ordinary, tagged prototype. */
 enum GlobalConstructor {
-    ARRAY_BUFFER(JSArrayBuffer.NAME, 1, JSConstructorType.ARRAY_BUFFER, ArrayBufferConstructor::call,
-            IntrinsicFunctions.ARRAY_BUFFER_PROTOTYPE::install, constructor -> {
-                defineMethod(constructor, "isView", 1, ArrayBufferConstructor::isView);
+    ARRAY_BUFFER(JSArrayBuffer.NAME, 1, JSConstructorType.ARRAY_BUFFER, ArrayBufferConstructor::call, prototype -> {
+        IntrinsicFunctions.ARRAY_BUFFER_PROTOTYPE.install(prototype);
+        markCallerTransparent(prototype, "slice");
+    }, constructor -> {
+        defineMethod(constructor, "isView", 1, ArrayBufferConstructor::isView);
 
-                defineSpeciesGetter(constructor, ArrayBufferConstructor::getSpecies);
-            }),
+        defineSpeciesGetter(constructor, ArrayBufferConstructor::getSpecies);
+    }),
     ASYNC_DISPOSABLE_STACK(JSAsyncDisposableStack.NAME, 0, JSConstructorType.ASYNC_DISPOSABLE_STACK,
             AsyncDisposableStackConstructor::call, prototype -> {
                 installDisposable(prototype, "disposeAsync", JSPropertyKey.SYMBOL_ASYNC_DISPOSE,
@@ -107,8 +109,10 @@ enum GlobalConstructor {
         defineMethod(prototype, "importValue", 2, ShadowRealmPrototype::importValue);
     }, null),
     SHARED_ARRAY_BUFFER(JSSharedArrayBuffer.NAME, 1, JSConstructorType.SHARED_ARRAY_BUFFER,
-            SharedArrayBufferConstructor::call, IntrinsicFunctions.SHARED_ARRAY_BUFFER_PROTOTYPE::install,
-            constructor -> {
+            SharedArrayBufferConstructor::call, prototype -> {
+                IntrinsicFunctions.SHARED_ARRAY_BUFFER_PROTOTYPE.install(prototype);
+                markCallerTransparent(prototype, "slice");
+            }, constructor -> {
                 defineSpeciesGetter(constructor, SharedArrayBufferConstructor::getSpecies);
             }),
     WEAK_MAP(JSWeakMap.NAME, 0, JSConstructorType.WEAK_MAP, WeakMapConstructor::call,

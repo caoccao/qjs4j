@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
@@ -68,10 +69,12 @@ final class InvocationCompiler {
             emitter.emitOpcode(Opcode.GET_SUPER);
             emitArguments(compilerContext, callExpr, useArray);
             if (useArray) {
+                emitter.emitCallDescription(JSKeyword.SUPER);
                 emitter.emitIntOperand(Opcode.APPLY, 1);
             } else {
                 // Stack: constructor args argc -> instance. INIT_CTOR gets new.target from the active frame.
                 emitter.emitIntOperand(Opcode.PUSH_I32, callExpr.getArguments().size());
+                emitter.emitCallDescription(JSKeyword.SUPER);
             }
             emitter.emitOpcode(Opcode.INIT_CTOR);
             emitInstanceInitialization(compilerContext);

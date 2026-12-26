@@ -65,12 +65,22 @@ final class PromiseCapability {
         return context.hasPendingException() ? JSUndefined.INSTANCE : promise;
     }
 
+    /**
+     * NewPromiseCapability (ES2024 27.2.1.5).
+     *
+     * @return the capability; null with an exception pending
+     */
     static PromiseCapability create(JSContext context, JSValue constructor) {
+        if (!JSTypeChecking.isConstructor(constructor)) {
+            JSCall.throwNotConstructor(context, constructor);
+            return null;
+        }
         PromiseCapability promiseCapability = new PromiseCapability();
         JSNativeFunction executor = PromiseConstructor.createBuiltinFunction(context, "", 2,
                 (childContext, thisArg, args) -> {
                     if (!promiseCapability.resolve.isUndefined() || !promiseCapability.reject.isUndefined()) {
-                        return childContext.throwTypeError("Promise capability executor called multiple times");
+                        return childContext.throwTypeError(
+                                "Promise executor has already been invoked with non-undefined arguments");
                     }
                     promiseCapability.resolve = JSValue.argumentOrUndefined(args, 0);
                     promiseCapability.reject = JSValue.argumentOrUndefined(args, 1);
@@ -86,7 +96,7 @@ final class PromiseCapability {
         }
         if (!JSTypeChecking.isCallable(promiseCapability.resolve)
                 || !JSTypeChecking.isCallable(promiseCapability.reject)) {
-            return context.rejectTypeError("Promise constructor returned non-callable resolve or reject");
+            return context.rejectTypeError("Promise resolve or reject function is not callable");
         }
         promiseCapability.promise = promise;
         return promiseCapability;

@@ -195,7 +195,7 @@ final class ArrayLikeElements {
     static long callbackLength(JSContext context, JSObject object, JSValue[] args) {
         long length = ArrayPrototype.checkedLength(context, object);
         if (length >= 0 && (args.length == 0 || !JSTypeChecking.isCallable(args[0]))) {
-            context.throwTypeError("Callback must be a function");
+            JSCall.throwNotFunction(context, JSValue.argumentOrUndefined(args, 0));
             return -1;
         }
         return length;

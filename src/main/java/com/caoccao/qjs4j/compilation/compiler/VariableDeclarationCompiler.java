@@ -91,7 +91,7 @@ final class VariableDeclarationCompiler {
             }
             // Assign to pattern (handles Identifier, ObjectPattern, ArrayPattern)
             if (declarator.getId() instanceof ArrayPattern) {
-                compilerContext.arrayPatternNotIterable = CallPrinter.describeNotIterable(declarator.getInit());
+                compilerContext.arrayPatternNotIterable = CallPrinter.describeNotIterable(declarator.getInit(), false);
             } else if (declarator.getId() instanceof ObjectPattern) {
                 compilerContext.objectPatternSource = CallPrinter.describeSource(declarator.getInit());
             }

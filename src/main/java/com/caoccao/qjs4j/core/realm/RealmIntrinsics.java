@@ -321,7 +321,7 @@ public final class RealmIntrinsics {
                 target = boundFunction.getTarget();
             } else if (target instanceof JSProxy proxy) {
                 if (proxy.isRevoked()) {
-                    context.throwTypeError("Cannot perform 'get' on a proxy that has been revoked");
+                    context.throwTypeError("Cannot perform 'GetFunctionRealm' on a proxy that has been revoked");
                     return context;
                 }
                 target = proxy.getTarget();

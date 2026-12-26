@@ -22,8 +22,13 @@ import com.caoccao.qjs4j.utils.AsciiHex;
 
 import java.util.*;
 
-/** Parses one JSON input and tracks primitive source text when a reviver requests it. */
+/**
+ * Parses one JSON input and tracks primitive source text when a reviver requests it. Invalid input is reported with the
+ * messages of V8's JsonParser, at the character where V8 stops.
+ */
 public final class JSONParser {
+    /** How many characters of the input a message about an unexpected character shows on each side of it. */
+    private static final int MAX_CONTEXT_CHARACTERS = 10;
     private final JSContext context;
     // Source tracking for primitive values within structured types (arrays/objects)
     // Tracks both the source text and original parsed value per (parent, key) pair
@@ -39,20 +44,47 @@ public final class JSONParser {
     }
 
     /**
-     * Get line and column from position (0-based position, 1-based line/column)
+     * Check the input of JSON.rawJSON: one string, number, boolean or null, with nothing around it.
      */
-    private String getPositionInfo(int position) {
-        int line = 1;
-        int column = 1;
-        for (int i = 0; i < position && i < text.length(); i++) {
-            if (text.charAt(i) == '\n') {
-                line++;
-                column = 1;
-            } else {
-                column++;
+    public void checkRawValue() {
+        if (!text.isEmpty()) {
+            char first = text.charAt(0);
+            if (first == '[' || first == '{' || isWhitespace(first)) {
+                throw unexpectedCharacter(0);
+            }
+            if (parseValue().endIndex == text.length()) {
+                return;
             }
         }
-        return "at position " + position + " (line " + line + " column " + column + ")";
+        throw new JSONParseException("Invalid value for JSON.rawJSON");
+    }
+
+    /**
+     * Describe a problem at a position of the input: {@code <problem> at position 5 (line 1 column 6)}.
+     *
+     * @param problem
+     *            the problem
+     * @param position
+     *            the index of the character that is wrong, or the length of the input
+     * @return the exception to throw
+     */
+    private JSONParseException errorAt(String problem, int position) {
+        int line = 1;
+        int lineStart = 0;
+        int i = 0;
+        while (i < position) {
+            char ch = text.charAt(i++);
+            // A line feed after a carriage return belongs to the same line break.
+            if (ch == '\r' && i < position && text.charAt(i) == '\n') {
+                i++;
+            }
+            if (ch == '\r' || ch == '\n') {
+                line++;
+                lineStart = i;
+            }
+        }
+        return new JSONParseException(problem + " at position " + position + " (line " + line + " column "
+                + (position - lineStart + 1) + ")");
     }
 
     /**
@@ -76,7 +108,7 @@ public final class JSONParser {
 
         String sourceText = null;
 
-        if (val instanceof JSObject obj && !(val instanceof JSFunction)) {
+        if (val instanceof JSObject obj) {
             int isArray = JSTypeChecking.isArray(context, val);
             if (isArray < 0) {
                 return null; // exception from revoked proxy
@@ -114,15 +146,11 @@ public final class JSONParser {
         return JSCall.call(context, reviver, holder, nameValue, val, contextObj);
     }
 
-    public boolean isCompleteValue() {
-        return skipWhitespace(parseValue().endIndex) == text.length();
-    }
-
     public JSValue parse() {
         ParseResult result = parseValue();
         int end = skipWhitespace(result.endIndex);
         if (end != text.length()) {
-            throw new JSONParseException("Unexpected data after JSON " + getPositionInfo(end));
+            throw errorAt("Unexpected non-whitespace character after JSON", end);
         }
         if (reviver == null) {
             return result.value;
@@ -136,7 +164,11 @@ public final class JSONParser {
 
     private ParseResult parseLiteral(int start, String literal, JSValue value) {
         if (!text.startsWith(literal, start)) {
-            throw new JSONParseException("Invalid literal " + getPositionInfo(start));
+            int matched = 1;
+            while (start + matched < text.length() && text.charAt(start + matched) == literal.charAt(matched)) {
+                matched++;
+            }
+            throw unexpectedCharacter(start + matched);
         }
         return new ParseResult(value, start + literal.length(), start);
     }
@@ -151,7 +183,7 @@ public final class JSONParser {
 
         // Digits
         if (i >= text.length() || !Ascii.isDigit(text.charAt(i))) {
-            throw new JSONParseException("Invalid number in JSON " + getPositionInfo(i));
+            throw errorAt("No number after minus sign in JSON", i);
         }
 
         // Integer part
@@ -159,7 +191,7 @@ public final class JSONParser {
             i++;
             // Leading zero must not be followed by another digit
             if (i < text.length() && Ascii.isDigit(text.charAt(i))) {
-                throw new JSONParseException("Unexpected number in JSON " + getPositionInfo(i));
+                throw unexpectedCharacter(i);
             }
         } else {
             while (i < text.length() && Ascii.isDigit(text.charAt(i))) {
@@ -170,8 +202,7 @@ public final class JSONParser {
 
         // Optional fraction
         if (i < text.length() && text.charAt(i) == '.') {
-            i++;
-            i = readNumberDigits(i);
+            i = readNumberDigits(i + 1, "Unterminated fractional number in JSON");
         }
 
         // Optional exponent
@@ -180,7 +211,7 @@ public final class JSONParser {
             if (i < text.length() && (text.charAt(i) == '+' || text.charAt(i) == '-')) {
                 i++;
             }
-            i = readNumberDigits(i);
+            i = readNumberDigits(i, "Exponent part is missing a number in JSON");
         }
 
         String numStr = text.substring(start, i);
@@ -197,21 +228,17 @@ public final class JSONParser {
         frame.key = ((JSString) keyResult.value).value();
         int i = skipWhitespace(keyResult.endIndex);
         if (i >= text.length() || text.charAt(i) != ':') {
-            throw new JSONParseException("Expected ':' after property name in JSON " + getPositionInfo(i));
+            throw errorAt("Expected ':' after property name in JSON", i);
         }
         return skipWhitespace(i + 1);
     }
 
     private ParseResult parsePropertyName(int start, int propertyCount) {
-        char firstChar = text.charAt(start);
-        if (firstChar != '"') {
-            if (propertyCount > 0) {
-                throw new JSONParseException("Expected double-quoted property name in JSON " + getPositionInfo(start));
-            } else {
-                throw new JSONParseException("Expected property name or '}' in JSON " + getPositionInfo(start));
-            }
+        if (start >= text.length() || text.charAt(start) != '"') {
+            throw errorAt(propertyCount > 0
+                    ? "Expected double-quoted property name in JSON"
+                    : "Expected property name or '}' in JSON", start);
         }
-
         return parseQuotedString(start, true);
     }
 
@@ -240,9 +267,7 @@ public final class JSONParser {
                 sb.append(text, segmentStart, i);
                 i++;
                 if (i >= text.length()) {
-                    throw new JSONParseException(
-                            (propertyName ? "Unexpected end in property name " : "Unexpected end in string ")
-                                    + getPositionInfo(i));
+                    throw unexpectedCharacter(i);
                 }
                 char escaped = text.charAt(i);
                 switch (escaped) {
@@ -258,27 +283,27 @@ public final class JSONParser {
                         // Unicode escape
                         int codePoint = AsciiHex.read(text, i + 1, 4);
                         if (codePoint < 0) {
-                            throw new JSONParseException((propertyName
-                                    ? "Invalid unicode escape in property name "
-                                    : "Invalid unicode escape ") + getPositionInfo(i));
+                            int invalid = i + 1;
+                            while (invalid < text.length() && AsciiHex.value(text.charAt(invalid)) >= 0) {
+                                invalid++;
+                            }
+                            throw errorAt("Bad Unicode escape in JSON", invalid);
                         }
                         sb.append((char) codePoint);
                         i += 4;
                     }
-                    default -> throw new JSONParseException(
-                            (propertyName ? "Invalid escape in property name: " : "Invalid escape: ") + "\\" + escaped
-                                    + getPositionInfo(i));
+                    // V8 looks up what an escape means in a table for the characters up to U+00FF.
+                    default ->
+                        throw escaped <= 0xFF ? errorAt("Bad escaped character in JSON", i) : unexpectedCharacter(i);
                 }
                 segmentStart = i + 1;
             } else if (ch <= 0x1F) {
-                throw new JSONParseException("Bad control character in string literal in JSON " + getPositionInfo(i));
+                throw errorAt("Bad control character in string literal in JSON", i);
             }
             i++;
         }
 
-        throw new JSONParseException(
-                (propertyName ? "Unterminated property name in JSON " : "Unterminated string in JSON ")
-                        + getPositionInfo(i));
+        throw errorAt("Unterminated string in JSON", i);
     }
 
     /**
@@ -297,7 +322,7 @@ public final class JSONParser {
             // Read one value; an array or object that is not empty is opened instead, and read element by element.
             i = skipWhitespace(i);
             if (i >= length) {
-                throw new JSONParseException("Unexpected end of JSON input");
+                throw unexpectedCharacter(i);
             }
             char ch = text.charAt(i);
             ParseResult completed;
@@ -309,11 +334,6 @@ public final class JSONParser {
 
                     completed = new ParseResult(container, next + 1);
                 } else {
-                    if (next >= length) {
-                        throw new JSONParseException(
-                                (isArray ? "Unterminated array in JSON " : "Unterminated object in JSON ")
-                                        + getPositionInfo(next));
-                    }
                     ParseFrame frame = new ParseFrame(container);
                     stack.push(frame);
                     i = isArray ? next : parseObjectKey(frame, next);
@@ -326,7 +346,7 @@ public final class JSONParser {
                     case 'f' -> parseLiteral(i, "false", JSBoolean.FALSE);
                     case 'n' -> parseLiteral(i, "null", JSNull.INSTANCE);
                     case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' -> parseNumber(i);
-                    default -> throw new JSONParseException("Unexpected character: " + ch + getPositionInfo(i));
+                    default -> throw unexpectedCharacter(i);
                 };
             }
             // Hand the completed value to the containers it closes, innermost first.
@@ -350,27 +370,17 @@ public final class JSONParser {
                 }
                 frame.count++;
                 i = skipWhitespace(completed.endIndex);
-                String expected = isArray
-                        ? "Expected ',' or ']' after array element in JSON "
-                        : "Expected ',' or '}' after property value in JSON ";
-                if (i >= length) {
-                    throw new JSONParseException(expected + getPositionInfo(i));
-                }
-                if (text.charAt(i) == (isArray ? ']' : '}')) {
-
+                if (i < length && text.charAt(i) == (isArray ? ']' : '}')) {
                     stack.pop();
                     completed = new ParseResult(frame.container, i + 1);
                     continue;
                 }
-                if (text.charAt(i) != ',') {
-                    throw new JSONParseException(expected + getPositionInfo(i));
+                if (i >= length || text.charAt(i) != ',') {
+                    throw errorAt(isArray
+                            ? "Expected ',' or ']' after array element in JSON"
+                            : "Expected ',' or '}' after property value in JSON", i);
                 }
                 i = skipWhitespace(i + 1);
-                if (i >= length) {
-                    throw new JSONParseException(
-                            (isArray ? "Unterminated array in JSON " : "Unterminated object in JSON ")
-                                    + getPositionInfo(i));
-                }
                 if (!isArray) {
                     i = parseObjectKey(frame, i);
                 }
@@ -379,9 +389,9 @@ public final class JSONParser {
         }
     }
 
-    private int readNumberDigits(int i) {
+    private int readNumberDigits(int i, String problemWithoutDigit) {
         if (i >= text.length() || !Ascii.isDigit(text.charAt(i))) {
-            throw new JSONParseException("Invalid number in JSON " + getPositionInfo(i));
+            throw errorAt(problemWithoutDigit, i);
         }
         while (i < text.length() && Ascii.isDigit(text.charAt(i))) {
             context.checkExecutionInterrupt();
@@ -432,6 +442,42 @@ public final class JSONParser {
     }
 
     /**
+     * Describe a character that nothing in JSON has where it stands. V8 names strings and numbers by their kind, and
+     * any other character with the input around it. The inputs that come from passing something else than text are only
+     * quoted.
+     *
+     * @param position
+     *            the index of the character, or the length of the input for its end
+     * @return the exception to throw
+     */
+    private JSONParseException unexpectedCharacter(int position) {
+        int length = text.length();
+        if (position >= length) {
+            return new JSONParseException("Unexpected end of JSON input");
+        }
+        char ch = text.charAt(position);
+        if (ch == '"') {
+            return errorAt("Unexpected string in JSON", position);
+        }
+        if (ch == '-' || Ascii.isDigit(ch)) {
+            return errorAt("Unexpected number in JSON", position);
+        }
+        switch (text) {
+            case "[object Object]", "undefined", "Infinity", "NaN" -> {
+                return new JSONParseException("\"" + text + "\" is not valid JSON");
+            }
+        }
+        boolean shorten = length > 2 * MAX_CONTEXT_CHARACTERS;
+        // As in V8, the dots before the input also stand where the context starts with its first character.
+        boolean cutBefore = shorten && position >= MAX_CONTEXT_CHARACTERS;
+        boolean cutAfter = shorten && position + MAX_CONTEXT_CHARACTERS < length;
+        String context = text.substring(cutBefore ? position - MAX_CONTEXT_CHARACTERS : 0,
+                cutAfter ? position + MAX_CONTEXT_CHARACTERS : length);
+        return new JSONParseException("Unexpected token '" + ch + "', " + (cutBefore ? "..." : "") + "\"" + context
+                + "\"" + (cutAfter ? "..." : "") + " is not valid JSON");
+    }
+
+    /**
      * Check if a char is a JSON whitespace character (tab, newline, carriage return, space).
      */
     public static boolean isWhitespace(char ch) {
@@ -439,7 +485,7 @@ public final class JSONParser {
     }
 
     /**
-     * Custom exception for JSON parsing errors with position information
+     * Invalid input, with the message of the SyntaxError for it.
      */
     public static final class JSONParseException extends RuntimeException {
         JSONParseException(String message) {

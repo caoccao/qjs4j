@@ -16,8 +16,10 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.module.JSModuleNamespace;
 import com.caoccao.qjs4j.core.proxy.ProxyDescriptorInvariants;
 import com.caoccao.qjs4j.core.proxy.ProxyOwnKeys;
+import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -60,12 +62,12 @@ public final class JSProxy extends JSObject {
         return JSCall.callThroughTargets(context, this, thisArg, args);
     }
 
-    /** Call the trap for [[Call]], which {@link #getOperationTrap} has read. */
+    /** Call the trap for [[Call]], which {@link #getCallTrap} has read. */
     JSValue callApplyTrap(JSContext runningContext, JSValue trap, JSValue thisArg, JSValue[] args) {
         return callTrap(runningContext, runningContext, trap, target, thisArg, runningContext.createJSArray(args));
     }
 
-    /** Call the trap for [[Construct]], which {@link #getOperationTrap} has read. */
+    /** Call the trap for [[Construct]], which {@link #getCallTrap} has read. */
     JSValue callConstructTrap(JSContext runningContext, JSValue trap, JSValue[] args, JSValue newTarget) {
         JSValue result = callTrap(runningContext, runningContext, trap, target, runningContext.createJSArray(args),
                 newTarget);
@@ -252,6 +254,30 @@ public final class JSProxy extends JSObject {
         return get(JSPropertyKey.fromString(propertyName));
     }
 
+    /**
+     * Start [[Call]] or [[Construct]]: check that the proxy still has its target, and read the trap. V8 calls these two
+     * traps without checking them. The error for one that is not callable is that of any such call, and names the
+     * function that the script calls.
+     *
+     * @return the trap; null for none, and with an exception pending when the proxy has been revoked or the trap cannot
+     *         be read or called
+     */
+    JSValue getCallTrap(JSContext runningContext, String operation) {
+        if (rejectRevoked(runningContext, operation)) {
+            return null;
+        }
+        JSValue trap = readTrap(operation, runningContext);
+        if (trap == null || JSTypeChecking.isCallable(trap)) {
+            return trap;
+        }
+        String message = CallOpcodes.describeFailedCall(runningContext.getVirtualMachine());
+        if (message == null) {
+            JSCall.throwNotFunction(runningContext, trap);
+            return null;
+        }
+        return runningContext.rejectTypeError(message);
+    }
+
     public JSObject getHandler() {
         return handler;
     }
@@ -324,14 +350,13 @@ public final class JSProxy extends JSObject {
         return JSUndefined.INSTANCE;
     }
 
-    /**
-     * Start an operation: check that the proxy still has its target, and read the trap.
-     *
-     * @return the trap; null for none, and with an exception pending when the proxy has been revoked or the trap cannot
-     *         be read
-     */
-    JSValue getOperationTrap(JSContext runningContext, String operation) {
-        return rejectRevoked(runningContext, operation) ? null : getTrap(operation, runningContext);
+    /** The first target on the chain of proxies that is no proxy itself. */
+    private JSObject getOrdinaryTarget() {
+        JSValue object = target;
+        while (object instanceof JSProxy proxy) {
+            object = proxy.target;
+        }
+        return (JSObject) object;
     }
 
     /**
@@ -368,32 +393,39 @@ public final class JSProxy extends JSObject {
         }
 
         JSPropertyDescriptor targetDesc = targetObj.getOwnPropertyDescriptor(key);
-        boolean targetExtensible = targetObj.isExtensible();
-
-        if (trapResult instanceof JSUndefined) {
-            // Invariant: cannot return undefined for non-configurable property
-            if (targetDesc != null && !targetDesc.isConfigurable()) {
-                return runningContext
-                        .rejectTypeError("'getOwnPropertyDescriptor' on proxy: trap returned undefined for property '"
-                                + key.toPropertyString() + "' which is non-configurable in the proxy target");
-            }
-            // Invariant: cannot return undefined if target is non-extensible and has property
-            if (!targetExtensible && targetDesc != null) {
-                return runningContext.rejectTypeError("proxy: inconsistent getOwnPropertyDescriptor");
-            }
+        if (runningContext.hasPendingException() || trapResult instanceof JSUndefined && targetDesc == null) {
             return null;
         }
+        if (trapResult instanceof JSUndefined && !targetDesc.isConfigurable()) {
+            return runningContext
+                    .rejectTypeError("'getOwnPropertyDescriptor' on proxy: trap returned undefined for property '"
+                            + key.toPropertyString() + "' which is non-configurable in the proxy target");
+        }
+        boolean targetExtensible = targetObj.isExtensible();
+        if (runningContext.hasPendingException()) {
+            return null;
+        }
+        if (trapResult instanceof JSUndefined) {
+            return targetExtensible
+                    ? null
+                    : runningContext.rejectTypeError(
+                            "'getOwnPropertyDescriptor' on proxy: trap returned undefined for property '"
+                                    + key.toPropertyString() + "' which exists in the non-extensible proxy target");
+        }
 
-        // Convert result to JSPropertyDescriptor
         JSPropertyDescriptor resultDesc = toPropertyDescriptor((JSObject) trapResult);
         if (runningContext.hasPendingException()) {
             return null;
         }
-
-        if (!ProxyDescriptorInvariants.canReport(resultDesc, targetDesc, targetExtensible)) {
-            return runningContext.rejectTypeError("proxy: inconsistent getOwnPropertyDescriptor");
+        // The fields that the trap has left out count as undefined and false.
+        if (resultDesc.hasGetter() || resultDesc.hasSetter()) {
+            resultDesc.completeAsAccessor();
+        } else {
+            resultDesc.completeAsData();
         }
-        return resultDesc;
+        return ProxyDescriptorInvariants.canReport(runningContext, key, resultDesc, targetDesc, targetExtensible)
+                ? resultDesc
+                : null;
     }
 
     /**
@@ -483,12 +515,8 @@ public final class JSProxy extends JSObject {
      * @return the trap; null for none, and with the exception pending when reading it threw or it is not callable
      */
     private JSValue getTrap(String trapName, JSContext runningContext) {
-        JSValue trap = handler.get(JSPropertyKey.fromString(trapName));
-        if (runningContext.hasPendingException() || JSTypeChecking.isUndefinedOrMissing(trap)
-                || trap instanceof JSNull) {
-            return null;
-        }
-        return JSTypeChecking.isCallable(trap) ? trap : rejectTrap(trapName, trap, runningContext);
+        JSValue trap = readTrap(trapName, runningContext);
+        return trap == null || JSTypeChecking.isCallable(trap) ? trap : rejectTrap(trapName, trap, runningContext);
     }
 
     /**
@@ -634,8 +662,7 @@ public final class JSProxy extends JSObject {
 
             if (!trapResult) {
                 if (throwOnFailure && effectiveContext.isStrictMode()) {
-                    effectiveContext.throwTypeError(
-                            "'set' on proxy: trap returned falsish for property '" + key.toPropertyString() + "'");
+                    throwFalsishSet(effectiveContext, key);
                 }
                 return false;
             }
@@ -662,20 +689,28 @@ public final class JSProxy extends JSObject {
 
         boolean success;
         try {
-            success = targetObj.setWithResult(key, value, receiver);
+            success = targetObj instanceof JSProxy targetProxy
+                    ? targetProxy.proxySetInternal(effectiveContext, key, value, receiver, throwOnFailure)
+                    : targetObj.setWithResult(key, value, receiver);
         } catch (StackOverflowError e) {
             rejectEndlessLookup(effectiveContext, e);
             return false;
         }
         if (!success && throwOnFailure && effectiveContext.isStrictMode() && !effectiveContext.hasPendingException()) {
-            effectiveContext.throwTypeError(
-                    "'set' on proxy: trap returned falsish for property '" + key.toPropertyString() + "'");
+            throwSetFailure(effectiveContext, key, receiver);
         }
         return success;
     }
 
     public boolean proxySetWithReceiver(JSPropertyKey key, JSValue value, JSValue receiver) {
         return proxySetInternal(resolveExecutionContext(null), key, value, receiver, false);
+    }
+
+    /** Read a trap from the handler without checking that it is callable, and otherwise as {@link #getTrap} does. */
+    private JSValue readTrap(String trapName, JSContext runningContext) {
+        JSValue trap = handler.get(JSPropertyKey.fromString(trapName));
+        return runningContext.hasPendingException() || JSTypeChecking.isUndefinedOrMissing(trap)
+                || trap instanceof JSNull ? null : trap;
     }
 
     /**
@@ -724,6 +759,11 @@ public final class JSProxy extends JSObject {
     @Override
     public void set(JSPropertyKey key, JSValue value) {
         proxySetInternal(resolveExecutionContext(null), key, value, this, true);
+    }
+
+    /** The [[Set]] of an object that inherits from this proxy. */
+    boolean set(JSPropertyKey key, JSValue value, JSObject receiver, boolean throwOnFailure) {
+        return proxySetInternal(resolveExecutionContext(null), key, value, receiver, throwOnFailure);
     }
 
     /**
@@ -808,6 +848,47 @@ public final class JSProxy extends JSObject {
         return proxySetInternal(resolveExecutionContext(null), key, value, receiver, false);
     }
 
+    private void throwFalsishSet(JSContext runningContext, JSPropertyKey key) {
+        runningContext
+                .throwTypeError("'set' on proxy: trap returned falsish for property '" + key.toPropertyString() + "'");
+    }
+
+    /**
+     * Throw the TypeError for an assignment that the target has refused, with the reason for it. V8 has it from the
+     * object that refused; here the objects are looked at again, which runs no script.
+     */
+    private void throwSetFailure(JSContext runningContext, JSPropertyKey key, JSValue receiver) {
+        String keyName = key.toPropertyString();
+        JSObject holder = (JSObject) target;
+        while (holder != null && !(holder instanceof JSProxy) && !holder.hasOwnProperty(key)) {
+            holder = holder.prototype;
+        }
+        if (holder instanceof JSProxy proxy) {
+            if (proxy.handler.findDataPropertyForDiagnostics(JSPropertyKey.SET) instanceof JSObject) {
+                proxy.throwFalsishSet(runningContext, key);
+            } else {
+                proxy.throwSetFailure(runningContext, key, receiver);
+            }
+            return;
+        }
+        JSPropertyDescriptor property = holder == null || holder instanceof JSModuleNamespace
+                ? null
+                : holder.getOwnPropertyDescriptor(key);
+        if (property != null && property.isAccessorDescriptor()) {
+            runningContext.throwTypeError("Cannot set property " + keyName + " of " + JSCall.describeValue(holder)
+                    + " which has only a getter");
+        } else if (holder != null) {
+            runningContext.throwTypeError("Cannot assign to read only property '" + keyName + "' of "
+                    + JSTypeChecking.typeof(receiver) + " '" + JSCall.describeValue(receiver) + "'");
+        } else if (receiver instanceof JSProxy proxy && proxy.getOrdinaryTarget().isExtensible()) {
+            runningContext
+                    .throwTypeError("'defineProperty' on proxy: trap returned falsish for property '" + keyName + "'");
+        } else {
+            runningContext.throwTypeError("Cannot " + (receiver instanceof JSProxy ? "define" : "add") + " property "
+                    + keyName + ", object is not extensible");
+        }
+    }
+
     private JSValue toKeyValue(JSPropertyKey key) {
         if (key.isSymbol()) {
             return key.asSymbol();
@@ -819,7 +900,7 @@ public final class JSProxy extends JSObject {
      * Helper to convert JSObject to JSPropertyDescriptor.
      */
     private JSPropertyDescriptor toPropertyDescriptor(JSObject obj) {
-        return JSPropertyDescriptor.readDefinition(resolveExecutionContext(null), obj, false);
+        return JSPropertyDescriptor.readDefinition(resolveExecutionContext(null), obj);
     }
 
     @Override

@@ -111,34 +111,6 @@ final class RegExpStringOperations {
         return flagsString.value();
     }
 
-    private static JSValue getRegExpSpeciesConstructor(JSContext context, JSObject regexpObject) {
-        JSValue defaultConstructor = context.getCachedRegExpConstructor();
-        if (!(defaultConstructor instanceof JSFunction)) {
-            return context.throwTypeError("RegExp constructor is not available");
-        }
-        JSValue constructorValue = regexpObject.get(JSPropertyKey.CONSTRUCTOR);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (constructorValue instanceof JSUndefined) {
-            return defaultConstructor;
-        }
-        if (!(constructorValue instanceof JSObject constructorObject)) {
-            return context.throwTypeError("constructor is not an object");
-        }
-        JSValue speciesValue = constructorObject.get(JSPropertyKey.SYMBOL_SPECIES);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (JSTypeChecking.isNullish(speciesValue)) {
-            return defaultConstructor;
-        }
-        if (!JSTypeChecking.isConstructor(speciesValue)) {
-            return context.throwTypeError("Species is not a constructor");
-        }
-        return speciesValue;
-    }
-
     private static boolean isSameValuePositiveZero(JSValue value) {
         if (!(value instanceof JSNumber numberValue)) {
             return false;
@@ -192,11 +164,8 @@ final class RegExpStringOperations {
             }
             return result;
         }
-        // Step 5-6: If exec is not callable, fall back to RegExpBuiltinExec
-        if (regexpObject instanceof JSRegExp) {
-            return RegExpPrototype.exec(context, regexpObject, new JSValue[]{inputString});
-        }
-        return context.throwTypeError("RegExp.prototype.exec called on incompatible receiver");
+        // Steps 5-6: If exec is not callable, fall back to RegExpBuiltinExec, which wants a regular expression
+        return RegExpPrototype.exec(context, regexpObject, new JSValue[]{inputString});
     }
 
     static JSValue regExpStringIteratorNext(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -795,7 +764,7 @@ final class RegExpStringOperations {
     private record SpeciesMatcher(JSObject matcher, String flags) {
         static SpeciesMatcher create(JSContext context, JSObject regexp, boolean sticky) {
             // Both algorithms resolve the species before reading the flags.
-            JSValue constructor = getRegExpSpeciesConstructor(context, regexp);
+            JSValue constructor = JSCall.speciesConstructor(context, regexp, context.getCachedRegExpConstructor());
             if (context.hasPendingException()) {
                 return null;
             }

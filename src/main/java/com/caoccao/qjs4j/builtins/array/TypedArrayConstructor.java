@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 public final class TypedArrayConstructor {
 
@@ -31,7 +30,7 @@ public final class TypedArrayConstructor {
 
     public static JSValue from(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!JSTypeChecking.isConstructor(thisArg)) {
-            return context.throwTypeError("TypedArray.from called on non-TypedArray constructor");
+            return JSCall.throwNotConstructor(context, thisArg);
         }
 
         JSValue items = JSValue.argumentOrUndefined(args, 0);
@@ -42,7 +41,7 @@ public final class TypedArrayConstructor {
         JSValue mapFn = null;
         if (!(mapFnValue instanceof JSUndefined)) {
             if (!JSTypeChecking.isCallable(mapFnValue)) {
-                return context.throwTypeError(JSCall.describeNonCallable(mapFnValue) + " is not a function");
+                return JSCall.throwNotFunction(context, mapFnValue);
             }
             mapFn = mapFnValue;
         }
@@ -77,7 +76,7 @@ public final class TypedArrayConstructor {
             }
         }
 
-        JSTypedArray target = typedArrayCreate(context, thisArg, itemsLength, "TypedArray.from");
+        JSTypedArray target = typedArrayCreate(context, thisArg, itemsLength, "from");
         if (target == null) {
             return context.getPendingException();
         }
@@ -94,12 +93,12 @@ public final class TypedArrayConstructor {
     public static JSValue of(JSContext context, JSValue thisArg, JSValue[] args) {
         // Per ES2024 spec: C must be a constructor, but not necessarily a TypedArray constructor
         if (!JSTypeChecking.isConstructor(thisArg)) {
-            return context.throwTypeError("TypedArray.of called on non-constructor");
+            return JSCall.throwNotConstructor(context, thisArg);
         }
 
         int len = args.length;
         // TypedArrayCreate(C, [len]) - construct using the constructor
-        JSTypedArray newObj = typedArrayCreate(context, thisArg, len, "TypedArray.of");
+        JSTypedArray newObj = typedArrayCreate(context, thisArg, len, "of");
         if (newObj == null) {
             return context.getPendingException();
         }
@@ -119,16 +118,7 @@ public final class TypedArrayConstructor {
         if (length > Integer.MAX_VALUE) {
             return context.rejectRangeError("invalid array length");
         }
-        JSValue target = JSReflectObject.constructSimple(context, constructor, new JSValue[]{JSNumber.of(length)});
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!(target instanceof JSTypedArray typedArray)) {
-            return context.rejectTypeError(methodName + " constructor must return a TypedArray");
-        }
-        if (typedArray.getLength() < length) {
-            return context.rejectTypeError("TypedArray length is too small");
-        }
-        return typedArray;
+        return TypedArrayPrototype.constructTypedArray(context, constructor, new JSValue[]{JSNumber.of(length)}, length,
+                methodName);
     }
 }

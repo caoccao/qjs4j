@@ -45,11 +45,7 @@ public final class BigIntConstructor {
      * with new operator in ES2020.
      */
     public static JSValue call(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length == 0) {
-            return context.throwTypeError("BigInt requires an argument");
-        }
-
-        JSValue arg = args[0];
+        JSValue arg = JSValue.argumentOrUndefined(args, 0);
 
         // Step 2: Let prim be ? ToPrimitive(value, number).
         if (!JSTypeConversions.isPrimitive(arg)) {

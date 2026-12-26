@@ -33,7 +33,7 @@ public final class FunctionPrototype {
         // Following QuickJS: proxies to functions should work with Function.prototype.apply
 
         if (!JSTypeChecking.isCallable(thisArg)) {
-            return context.throwTypeError("Function.prototype.apply called on non-function");
+            return throwNotFunction(context, "apply", thisArg);
         }
 
         // First argument is the 'this' value for the called function
@@ -44,7 +44,7 @@ public final class FunctionPrototype {
             return context.getPendingException();
         }
 
-        return JSCall.call(context, thisArg, applyThisArg, callArgs);
+        return JSCall.forwardCall(context, thisArg, applyThisArg, callArgs);
     }
 
     /**
@@ -124,14 +124,14 @@ public final class FunctionPrototype {
      */
     public static JSValue call(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!JSTypeChecking.isCallable(thisArg)) {
-            return context.throwTypeError("Function.prototype.call called on non-function");
+            return throwNotFunction(context, "call", thisArg);
         }
         JSValue receiver = JSValue.argumentOrUndefined(args, 0);
         JSValue[] arguments = new JSValue[Math.max(0, args.length - 1)];
         if (arguments.length != 0) {
             System.arraycopy(args, 1, arguments, 0, arguments.length);
         }
-        return JSCall.call(context, thisArg, receiver, arguments);
+        return JSCall.forwardCall(context, thisArg, receiver, arguments);
     }
 
     /**
@@ -189,6 +189,27 @@ public final class FunctionPrototype {
         JSValue value = JSValue.argumentOrUndefined(args, 0);
         boolean result = JSCall.ordinaryHasInstance(context, thisArg, value);
         return context.hasPendingException() ? context.getPendingException() : JSBoolean.valueOf(result);
+    }
+
+    /**
+     * Throw V8's TypeError for a method that calls its receiver when the receiver is not callable. Reflect.apply
+     * reports it for Function.prototype.apply, too.
+     *
+     * @param context
+     *            the context of the running code
+     * @param method
+     *            the method's name
+     * @param value
+     *            the value that is not callable
+     * @return the error
+     */
+    public static JSValue throwNotFunction(JSContext context, String method, JSValue value) {
+        String type = JSTypeChecking.typeof(value);
+        String kind = value instanceof JSUndefined || value instanceof JSNull
+                ? value.toString()
+                : (value instanceof JSObject ? "an " : "a ") + type;
+        return context.throwTypeError("Function.prototype." + method + " was called on " + JSCall.describeValue(value)
+                + ", which is " + kind + " and not a function");
     }
 
     /**

@@ -265,6 +265,7 @@ final class ForLoopCompiler {
             int nextError = emitter.emitJump(Opcode.CATCH);
             emitter.emitOpcode(Opcode.SWAP);
             emitter.emitOpcode(Opcode.AWAIT);
+            emitter.emitOpcode(Opcode.ITERATOR_CHECK_OBJECT);
             emitter.emitOpcodeAtom(Opcode.GET_FIELD2, "done");
             int doneJump = emitter.emitJump(Opcode.IF_TRUE);
             emitter.emitOpcodeAtom(Opcode.GET_FIELD, "value");
@@ -362,9 +363,7 @@ final class ForLoopCompiler {
             emitter.emitOpcode(Opcode.FOR_IN_START);
         } else {
             emitter.emitSourcePosition(statement.getRight().getLocation());
-            if (!statement.isAsync()) {
-                emitter.emitCallDescription(CallPrinter.describeNotIterable(statement.getRight()));
-            }
+            emitter.emitCallDescription(CallPrinter.describeNotIterable(statement.getRight(), statement.isAsync()));
             emitter.emitOpcode(statement.isAsync() ? Opcode.FOR_AWAIT_OF_START : Opcode.FOR_OF_START);
         }
     }

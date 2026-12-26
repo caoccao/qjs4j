@@ -88,7 +88,7 @@ final class ArrayExpressionCompiler {
                     emitter.emitSourcePosition(spread.getArgument().getLocation());
                     emitter.emitCallDescription(arguments
                             ? "Spread syntax requires ...iterable[Symbol.iterator] to be a function"
-                            : CallPrinter.describeNotIterable(spread.getArgument()));
+                            : CallPrinter.describeNotIterable(spread.getArgument(), false));
                     emitter.emitOpcode(Opcode.APPEND);
                 } else {
                     context.compileExpression(element);

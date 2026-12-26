@@ -19,6 +19,8 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.utils.DtoaConverter;
 
+import java.util.StringJoiner;
+
 /**
  * Names the callee of a call the way V8's CallPrinter does in {@code TypeError: o.a.b is not a function}.
  * <p>
@@ -49,6 +51,14 @@ final class CallPrinter {
         }
         if (expression instanceof UnaryExpression unaryExpression) {
             return describeUnary(unaryExpression);
+        }
+        if (expression instanceof SequenceExpression sequenceExpression) {
+            // V8 prints the comma as it prints any binary operator: (0 , o.f).
+            StringJoiner joiner = new StringJoiner(" , ", "(", ")");
+            for (Expression operand : sequenceExpression.getExpressions()) {
+                joiner.add(describe(operand));
+            }
+            return joiner.toString();
         }
         if (expression instanceof ObjectExpression objectExpression) {
             return objectExpression.getProperties().isEmpty() ? "{}" : "{" + INTERMEDIATE_VALUE + "}";
@@ -148,13 +158,16 @@ final class CallPrinter {
      *
      * @param iterable
      *            the iterated expression
+     * @param async
+     *            whether the iteration awaits the elements
      * @return the message
      */
-    static String describeNotIterable(Expression iterable) {
+    static String describeNotIterable(Expression iterable, boolean async) {
+        String failure = async ? " is not async iterable" : " is not iterable";
         if (iterable instanceof CallExpression callExpression) {
-            return describe(callExpression.getCallee()) + " is not a function or its return value is not iterable";
+            return describe(callExpression.getCallee()) + " is not a function or its return value" + failure;
         }
-        return describe(iterable) + " is not iterable";
+        return describe(iterable) + failure;
     }
 
     /**

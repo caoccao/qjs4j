@@ -63,7 +63,10 @@ public final class PromisePrototype {
      */
     public static JSValue finallyMethod(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue onFinallyValue = JSValue.argumentOrUndefined(args, 0);
-        JSValue constructor = speciesConstructor(context, thisArg, getDefaultPromiseConstructor(context));
+        if (!(thisArg instanceof JSObject promise)) {
+            return context.throwTypeError("Promise.prototype.finally called on a non-object");
+        }
+        JSValue constructor = JSCall.speciesConstructor(context, promise, context.getIntrinsicGlobal(JSPromise.NAME));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -76,56 +79,15 @@ public final class PromisePrototype {
         return invokeThen(context, thisArg, new JSValue[]{thenFinally, catchFinally});
     }
 
-    private static JSValue getDefaultPromiseConstructor(JSContext context) {
-        JSObject global = context.getGlobalObject();
-        if (global == null) {
-            return JSUndefined.INSTANCE;
-        }
-        return global.get(JSPropertyKey.fromString(JSPromise.NAME));
-    }
-
     private static JSValue invokeThen(JSContext context, JSValue target, JSValue[] thenArgs) {
         JSValue thenMethod = PromiseConstructor.callGet(context, target, JSPropertyKey.THEN);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
         if (!JSTypeChecking.isCallable(thenMethod)) {
-            return context.throwTypeError("then is not a function");
+            return JSCall.throwNotFunction(context, thenMethod);
         }
         return PromiseConstructor.callCallable(context, thenMethod, target, thenArgs);
-    }
-
-    private static JSValue speciesConstructor(JSContext context, JSValue target, JSValue defaultConstructor) {
-        JSObject targetObject;
-        if (target instanceof JSObject jsObject) {
-            targetObject = jsObject;
-        } else {
-            targetObject = JSTypeConversions.toObject(context, target);
-            if (targetObject == null || context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-        JSValue constructor = targetObject.get(JSPropertyKey.CONSTRUCTOR);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (constructor instanceof JSUndefined) {
-            return defaultConstructor;
-        }
-        if (!(constructor instanceof JSObject constructorObject)) {
-            return context.throwTypeError("Promise constructor is not an object");
-        }
-        JSValue species = constructorObject.get(JSPropertyKey.SYMBOL_SPECIES);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (JSTypeChecking.isNullish(species)) {
-            return defaultConstructor;
-        }
-        if (!JSTypeChecking.isConstructor(species)) {
-            return context.throwTypeError("Promise[Symbol.species] is not a constructor");
-        }
-        return species;
     }
 
     /**
@@ -137,7 +99,7 @@ public final class PromisePrototype {
             return context.throwTypeError("Promise.prototype.then called on non-Promise");
         }
 
-        JSValue constructor = speciesConstructor(context, promise, getDefaultPromiseConstructor(context));
+        JSValue constructor = JSCall.speciesConstructor(context, promise, context.getIntrinsicGlobal(JSPromise.NAME));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

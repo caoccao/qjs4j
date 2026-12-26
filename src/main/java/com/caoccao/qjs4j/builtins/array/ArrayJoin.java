@@ -135,7 +135,7 @@ final class ArrayJoin {
             return context.getPendingException();
         }
         if (!JSTypeChecking.isCallable(method)) {
-            return context.throwTypeError("toLocaleString is not a function");
+            return JSCall.throwNotFunction(context, method);
         }
         return JSCall.call(context, method, element, JSValue.argumentOrUndefined(args, 0),
                 JSValue.argumentOrUndefined(args, 1));

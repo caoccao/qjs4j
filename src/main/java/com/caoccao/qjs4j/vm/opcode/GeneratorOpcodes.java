@@ -37,18 +37,15 @@ public final class GeneratorOpcodes {
     private GeneratorOpcodes() {
     }
 
-    private static JSObject callDelegateMethod(StackFrame frame, JSObject iterator, JSValue method, JSValue argument,
-            String nonCallableMessage) {
+    private static JSObject callDelegateMethod(StackFrame frame, JSObject iterator, JSValue method, JSValue argument) {
         if (!JSTypeChecking.isCallable(method)) {
-            frame.raiseTypeError(nonCallableMessage);
+            frame.raiseTypeError(JSCall.describeNonCallable(method) + " is not a function");
             return null;
         }
-        return callForResult(frame, iterator, method, frame.virtualMachine.singleArg(argument),
-                "iterator must return an object");
+        return callForResult(frame, iterator, method, frame.virtualMachine.singleArg(argument));
     }
 
-    private static JSObject callForResult(StackFrame frame, JSObject iterator, JSValue method, JSValue[] args,
-            String errorMessage) {
+    private static JSObject callForResult(StackFrame frame, JSObject iterator, JSValue method, JSValue[] args) {
         JSValue result = JSCall.call(frame.virtualMachine.context, method, iterator, args);
         if (frame.capturePendingException()) {
             return null;
@@ -56,7 +53,7 @@ public final class GeneratorOpcodes {
         if (result instanceof JSObject object) {
             return object;
         }
-        frame.raiseTypeError(errorMessage);
+        frame.raiseTypeError(IteratorOpcodes.notObjectMessage(result));
         return null;
     }
 
@@ -182,7 +179,7 @@ public final class GeneratorOpcodes {
                 } else {
                     iterableObj = vm.toObject(iterable);
                     if (iterableObj == null) {
-                        frame.raiseTypeError("Object is not iterable");
+                        frame.raiseTypeError(IteratorOpcodes.notIterableMessage(frame, iterable));
                         return;
                     }
                 }
@@ -193,12 +190,15 @@ public final class GeneratorOpcodes {
                     return;
                 }
                 if (!JSTypeChecking.isCallable(iteratorMethod)) {
-                    frame.raiseTypeError("Object is not iterable");
+                    frame.raiseTypeError(IteratorOpcodes.notIterableMessage(frame, iterable));
                     return;
                 }
 
                 // Call Symbol.iterator to get the iterator
                 JSValue iterator = JSCall.call(vm.context, iteratorMethod, iterable);
+                if (frame.capturePendingException()) {
+                    return;
+                }
                 if (!(iterator instanceof JSObject iteratorObject)) {
                     frame.raiseTypeError("Result of the Symbol.iterator method is not an object");
                     return;
@@ -248,8 +248,7 @@ public final class GeneratorOpcodes {
         }
         JSValue value = record.value();
         if (!method.isNullOrUndefined()) {
-            JSObject result = callDelegateMethod(frame, iterator, method, value,
-                    returning ? "iterator return is not a function" : "iterator throw is not a function");
+            JSObject result = callDelegateMethod(frame, iterator, method, value);
             if (result == null) {
                 return false;
             }
@@ -299,8 +298,7 @@ public final class GeneratorOpcodes {
             vm.generatorResumeIndex++;
             argument = record.value();
         }
-        JSObject result = callForResult(frame, iterator, next, new JSValue[]{argument},
-                "Iterator result must be an object");
+        JSObject result = callForResult(frame, iterator, next, new JSValue[]{argument});
         if (result == null) {
             return false;
         }

@@ -235,20 +235,17 @@ final class ArrayMutation {
      * error messages based on the failure reason.
      */
     static boolean setOrThrow(JSContext context, JSObject obj, JSPropertyKey key, JSValue value) {
-        if (!obj.setWithResult(key, value)) {
-            if (!context.hasPendingException()) {
-                JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
-                if (desc != null && desc.isDataDescriptor() && !desc.isWritable()) {
-                    context.throwTypeError("Cannot assign to read only property '" + key.toPropertyString() + "' of "
-                            + obj.getObjectDescriptionForError(false));
-                } else if (!obj.isExtensible()) {
-                    context.throwTypeError(
-                            "Cannot add property " + key.toPropertyString() + ", object is not extensible");
-                } else {
-                    context.throwTypeError("Cannot set property '" + key.toPropertyString() + "'");
-                }
+        // An assignment reports its failure in strict code only, whatever the code that calls the built-in is.
+        boolean strict = context.isStrictMode();
+        if (!strict) {
+            context.enterStrictMode();
+        }
+        try {
+            obj.set(key, value);
+        } finally {
+            if (!strict) {
+                context.exitStrictMode();
             }
-            return false;
         }
         return !context.hasPendingException();
     }

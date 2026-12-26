@@ -26,14 +26,6 @@ public final class ProxyDescriptorInvariants {
     private ProxyDescriptorInvariants() {
     }
 
-    private static boolean addsRestriction(JSPropertyDescriptor descriptor, JSPropertyDescriptor current) {
-        if (current.isConfigurable()) {
-            return setsNonConfigurable(descriptor);
-        }
-        return current.isDataDescriptor() && current.isWritable() && descriptor.hasWritable()
-                && !descriptor.isWritable();
-    }
-
     /** A successful delete and a failed has trap both report that an own property is absent. */
     public static boolean canHideProperty(JSContext context, JSObject target, JSPropertyKey key, boolean deleting) {
         JSPropertyDescriptor descriptor = target.getOwnPropertyDescriptor(key);
@@ -57,11 +49,40 @@ public final class ProxyDescriptorInvariants {
         return false;
     }
 
-    public static boolean canReport(JSPropertyDescriptor descriptor, JSPropertyDescriptor current, boolean extensible) {
-        if (current == null) {
-            return extensible && !setsNonConfigurable(descriptor);
+    /**
+     * Check what the getOwnPropertyDescriptor trap reports about a property.
+     *
+     * @param context
+     *            the context of the running code
+     * @param key
+     *            the property
+     * @param descriptor
+     *            the reported descriptor with every field, as CompletePropertyDescriptor leaves it
+     * @param current
+     *            the property of the target, or null
+     * @param extensible
+     *            whether the target is extensible
+     * @return whether the target allows the report; otherwise a TypeError is pending
+     */
+    public static boolean canReport(JSContext context, JSPropertyKey key, JSPropertyDescriptor descriptor,
+            JSPropertyDescriptor current, boolean extensible) {
+        String name = " for property '" + key.toPropertyString() + "' ";
+        if (current == null ? !extensible : !compatible(descriptor, current)) {
+            return reject(context, "'getOwnPropertyDescriptor' on proxy: trap returned descriptor" + name
+                    + "that is incompatible with the existing property in the proxy target");
         }
-        return compatible(descriptor, current) && !addsRestriction(descriptor, current);
+        if (!descriptor.isConfigurable()) {
+            if (current == null || current.isConfigurable()) {
+                return reject(context, "'getOwnPropertyDescriptor' on proxy: trap reported non-configurability" + name
+                        + "which is either non-existent or configurable in the proxy target");
+            }
+            if (makesReadOnly(descriptor, current)) {
+                return reject(context,
+                        "'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable" + name
+                                + "which is non-configurable, writable in the proxy target");
+            }
+        }
+        return true;
     }
 
     private static boolean compatible(JSPropertyDescriptor descriptor, JSPropertyDescriptor current) {
@@ -87,29 +108,39 @@ public final class ProxyDescriptorInvariants {
                 && (!descriptor.hasValue() || JSObject.sameValue(descriptor.getValue(), current.getValue())));
     }
 
-    private static boolean setsNonConfigurable(JSPropertyDescriptor descriptor) {
-        return descriptor.hasConfigurable() && !descriptor.isConfigurable();
+    /** Whether a descriptor is not writable where the property is, although it cannot be configured. */
+    private static boolean makesReadOnly(JSPropertyDescriptor descriptor, JSPropertyDescriptor current) {
+        return !current.isConfigurable() && current.isDataDescriptor() && current.isWritable()
+                && descriptor.hasWritable() && !descriptor.isWritable();
+    }
+
+    private static boolean reject(JSContext context, String message) {
+        context.throwTypeError(message);
+        return false;
     }
 
     public static boolean validateDefinition(JSContext context, JSPropertyKey key, JSPropertyDescriptor descriptor,
             JSPropertyDescriptor current, boolean extensible) {
-        if (current == null) {
-            if (extensible && !setsNonConfigurable(descriptor)) {
-                return true;
-            }
-            context.throwTypeError("'defineProperty' on proxy: trap returned truish for adding property '"
-                    + key.toPropertyString() + "'  to the non-extensible proxy target");
-            return false;
+        String name = "'" + key.toPropertyString() + "' ";
+        if (current == null && !extensible) {
+            return reject(context, "'defineProperty' on proxy: trap returned truish for adding property " + name
+                    + " to the non-extensible proxy target");
         }
-        if (!compatible(descriptor, current)) {
-            context.throwTypeError(
-                    "'defineProperty' on proxy: trap returned truish for adding property '" + key.toPropertyString()
-                            + "'  that is incompatible with the existing property in the proxy target");
-            return false;
+        if (current != null && !compatible(descriptor, current)) {
+            return reject(context, "'defineProperty' on proxy: trap returned truish for adding property " + name
+                    + " that is incompatible with the existing property in the proxy target");
         }
-        if (addsRestriction(descriptor, current)) {
-            context.throwTypeError("proxy: inconsistent defineProperty");
-            return false;
+        if (descriptor.hasConfigurable() && !descriptor.isConfigurable()
+                && (current == null || current.isConfigurable())) {
+            return reject(context,
+                    "'defineProperty' on proxy: trap returned truish for defining non-configurable property " + name
+                            + "which is either non-existent or configurable in the proxy target");
+        }
+        if (current != null && makesReadOnly(descriptor, current)) {
+            return reject(context,
+                    "'defineProperty' on proxy: trap returned truish for defining non-configurable property " + name
+                            + "which cannot be non-writable, unless there exists a corresponding non-configurable, "
+                            + "non-writable own property of the target object.");
         }
         return true;
     }

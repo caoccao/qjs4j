@@ -135,6 +135,16 @@ final class SortOperations {
         return true;
     }
 
+    /** Whether a value can be the comparison function of a sort. A TypeError is pending when it cannot. */
+    static boolean isComparator(JSContext context, JSValue value) {
+        if (value instanceof JSUndefined || JSTypeChecking.isCallable(value)) {
+            return true;
+        }
+        context.throwTypeError(
+                "The comparison function must be either a function or undefined: " + JSCall.describeValue(value));
+        return false;
+    }
+
     private static int requireWorkspaceLength(JSContext context, long length) {
         if (length > Integer.MAX_VALUE - 8L) {
             throw new JSException(context.throwRangeError("Invalid array length"));
@@ -145,9 +155,8 @@ final class SortOperations {
     static JSValue sortArray(JSContext context, JSValue thisArg, JSValue[] args, boolean copy) {
         // ES2024 23.1.3.30 step 1: validate comparefn before anything else
         JSValue compareFunction = JSValue.argumentOrUndefined(args, 0);
-        if (!(compareFunction instanceof JSUndefined) && !JSTypeChecking.isCallable(compareFunction)) {
-            return context.throwTypeError("The comparison function must be either a function or undefined: "
-                    + (compareFunction instanceof JSObject ? "#<Object>" : compareFunction.toString()));
+        if (!isComparator(context, compareFunction)) {
+            return context.getPendingException();
         }
 
         JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, copy ? "toSorted" : "sort");

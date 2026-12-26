@@ -32,15 +32,29 @@ public final class TypedArrayPrototype {
         return elements == null ? context.getPendingException() : elements.at(args);
     }
 
-    static JSValue constructTypedArray(JSContext context, JSValue constructor, JSValue[] args) {
+    /**
+     * TypedArrayCreateFromCtor (ES2024 23.2.4.2).
+     *
+     * @param length
+     *            the elements that the array has to have room for, or 0
+     * @param methodName
+     *            the name of the calling method within %TypedArray%, for the error
+     * @return the array; null with an exception pending
+     */
+    static JSTypedArray constructTypedArray(JSContext context, JSValue constructor, JSValue[] args, long length,
+            String methodName) {
         JSValue result = JSReflectObject.constructSimple(context, constructor, args);
         if (context.hasPendingException()) {
-            return context.getPendingException();
+            return null;
         }
-        if (!(result instanceof JSTypedArray)) {
-            return context.throwTypeError("TypedArray species constructor did not return a TypedArray");
+        if (!(result instanceof JSTypedArray typedArray)) {
+            return context.rejectTypeError("Method %TypedArray%." + methodName + " called on incompatible receiver "
+                    + JSCall.describeValue(result));
         }
-        return result;
+        if (typedArray.getLength() < length) {
+            return context.rejectTypeError("Derived TypedArray constructor created an array which was too small");
+        }
+        return typedArray;
     }
 
     static JSValue convertElement(JSContext context, boolean bigInt, JSValue value) {
@@ -108,7 +122,7 @@ public final class TypedArrayPrototype {
         }
 
         // TypedArraySpeciesCreate (includes validation)
-        JSTypedArray resultArray = speciesOfLength(context, typedArray, kept.size());
+        JSTypedArray resultArray = speciesOfLength(context, typedArray, kept.size(), "filter");
         if (resultArray == null) {
             return context.getPendingException();
         }
@@ -218,16 +232,20 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue map(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTypedArray typedArray = toTypedArrayForCallback(context, thisArg, args, "TypedArray.prototype.map");
+        JSTypedArray typedArray = validateTypedArray(context, thisArg, "TypedArray.prototype.map");
         if (typedArray == null) {
             return context.getPendingException();
         }
-        JSValue callbackFn = args[0];
+        JSValue callbackFn = JSValue.argumentOrUndefined(args, 0);
+        if (!JSTypeChecking.isCallable(callbackFn)) {
+            // V8 names the value itself here, not its kind as in the other methods.
+            return context.throwTypeError(JSCall.describeValue(callbackFn) + " is not a function");
+        }
         JSValue callbackThisArg = JSValue.argumentOrUndefined(args, 1);
         long length = typedArray.getLength();
 
         // TypedArraySpeciesCreate with same length
-        JSTypedArray resultArray = speciesOfLength(context, typedArray, length);
+        JSTypedArray resultArray = speciesOfLength(context, typedArray, length, "map");
         if (resultArray == null) {
             return context.getPendingException();
         }
@@ -290,10 +308,8 @@ public final class TypedArrayPrototype {
             return context.getPendingException();
         }
         JSValue compareArg = JSValue.argumentOrUndefined(args, 0);
-        if (!(compareArg instanceof JSUndefined)) {
-            if (!JSTypeChecking.isCallable(compareArg)) {
-                return context.throwTypeError("compareFn is not a function");
-            }
+        if (!SortOperations.isComparator(context, compareArg)) {
+            return context.getPendingException();
         }
         long length = typedArray.getLength();
         if (length <= 1) {
@@ -303,35 +319,17 @@ public final class TypedArrayPrototype {
         return SortOperations.sortTypedArray(context, typedArray, typedArray, length, compareArg);
     }
 
-    static JSValue speciesConstructor(JSContext context, JSTypedArray exemplar, boolean requireFunction) {
+    static JSValue speciesConstructor(JSContext context, JSTypedArray exemplar) {
         // TypedArraySpeciesCreate's default constructor is the intrinsic one for the exemplar's element type.
-        JSValue fallback = context.getIntrinsicGlobal(exemplar.getTypedArrayName());
-        JSValue constructor = exemplar.get(JSPropertyKey.CONSTRUCTOR);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        if (constructor instanceof JSUndefined) {
-            return fallback;
-        }
-        if (!(constructor instanceof JSObject object)) {
-            return context.throwTypeError("constructor is not an object");
-        }
-        JSValue species = object.get(JSPropertyKey.SYMBOL_SPECIES);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        if (JSTypeChecking.isNullish(species)) {
-            return fallback;
-        }
-        if (requireFunction && !JSTypeChecking.isConstructor(species)) {
-            return context.throwTypeError("Species is not a constructor");
-        }
-        return species;
+        return JSCall.speciesConstructor(context, exemplar, context.getIntrinsicGlobal(exemplar.getTypedArrayName()));
     }
 
-    static JSTypedArray speciesOfLength(JSContext context, JSTypedArray array, long length) {
-        JSValue result = typedArraySpeciesCreate(context, array, new JSValue[]{JSNumber.of(length)});
-        return context.hasPendingException() ? null : (JSTypedArray) result;
+    static JSTypedArray speciesOfLength(JSContext context, JSTypedArray array, long length, String methodName) {
+        JSValue constructor = speciesConstructor(context, array);
+        return constructor == null
+                ? null
+                : constructTypedArray(context, constructor, new JSValue[]{JSNumber.of(length)}, length,
+                        "prototype." + methodName);
     }
 
     public static JSValue subarray(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -350,10 +348,8 @@ public final class TypedArrayPrototype {
     public static JSValue toSorted(JSContext context, JSValue thisArg, JSValue[] args) {
         // Step 1: Validate compareFn first (before this-value validation per spec)
         JSValue compareArg = JSValue.argumentOrUndefined(args, 0);
-        if (!(compareArg instanceof JSUndefined)) {
-            if (!JSTypeChecking.isCallable(compareArg)) {
-                return context.throwTypeError("compareFn is not a function");
-            }
+        if (!SortOperations.isComparator(context, compareArg)) {
+            return context.getPendingException();
         }
 
         JSTypedArray typedArray = validateTypedArray(context, thisArg, "TypedArray.prototype.toSorted");
@@ -409,38 +405,12 @@ public final class TypedArrayPrototype {
         if (typedArray == null) {
             return null;
         }
-        if (args.length == 0 || !JSTypeChecking.isCallable(args[0])) {
-            return context.rejectTypeError(args.length == 0 || args[0].isUndefined()
-                    ? "undefined is not a function"
-                    : JSTypeConversions.toJavaString(context, args[0]) + " is not a function");
+        JSValue callback = JSValue.argumentOrUndefined(args, 0);
+        if (!JSTypeChecking.isCallable(callback)) {
+            JSCall.throwNotFunction(context, callback);
+            return null;
         }
         return typedArray;
-    }
-
-    /**
-     * TypedArraySpeciesCreate per ES2024 23.2.4.1. Creates a new TypedArray using the species constructor pattern.
-     * Includes TypedArrayCreate length validation (step 3a).
-     */
-    static JSValue typedArraySpeciesCreate(JSContext context, JSTypedArray exemplar, JSValue[] args) {
-        JSValue constructor = speciesConstructor(context, exemplar, true);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        JSValue result = constructTypedArray(context, constructor, args);
-        if (!(result instanceof JSTypedArray resultArray) || context.hasPendingException()) {
-            return result;
-        }
-
-        // TypedArrayCreate step 3: If argumentList is a single Number,
-        // check that newTypedArray's length >= that number
-        if (args.length == 1 && args[0] instanceof JSNumber) {
-            long requestedLength = (long) ((JSNumber) args[0]).value();
-            if (resultArray.getLength() < requestedLength) {
-                return context.throwTypeError("TypedArray species constructor returned an array that is too small");
-            }
-        }
-
-        return result;
     }
 
     static JSTypedArray validateTypedArray(JSContext context, JSValue thisArg, String methodName) {

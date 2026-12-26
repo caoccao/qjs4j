@@ -18,10 +18,15 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.property.PrototypeWalk;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
+import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.function.InstancePlan;
 
 /** The ECMAScript Call operation, including callable proxies. */
 public final class JSCall {
+    /** How many characters of a string an error message shows that names the string as something not callable. */
+    private static final int MAX_STRING_IN_ERROR = 100;
+
     private JSCall() {
     }
 
@@ -65,7 +70,7 @@ public final class JSCall {
         if (callable instanceof JSFunction function) {
             return function.call(context, thisArg, args);
         }
-        return context.throwTypeError(describeNonCallable(callable) + " is not a function");
+        return throwNotFunction(context, callable);
     }
 
     public static JSValue callConstructor(JSContext context, JSContext constructorContext, JSFunction function,
@@ -130,9 +135,9 @@ public final class JSCall {
             } else if (target instanceof JSProxy proxy) {
                 runningContext = proxy.resolveExecutionContext(runningContext);
                 if (!proxy.isCallable()) {
-                    return runningContext.rejectTypeError("not a function");
+                    return throwNotFunction(runningContext, proxy);
                 }
-                JSValue trap = proxy.getOperationTrap(runningContext, "apply");
+                JSValue trap = proxy.getCallTrap(runningContext, "apply");
                 if (runningContext.hasPendingException()) {
                     return null;
                 }
@@ -141,7 +146,7 @@ public final class JSCall {
                 }
                 target = proxy.getTarget();
             } else {
-                return ((JSFunction) target).call(runningContext, thisArg, args);
+                return forwardCall(runningContext, target, thisArg, args);
             }
         }
     }
@@ -237,7 +242,7 @@ public final class JSCall {
         while (true) {
             if (target instanceof JSBoundFunction boundFunction) {
                 if (!boundFunction.isConstructor()) {
-                    return context.throwTypeError(boundFunction.getName() + " is not a constructor");
+                    return throwNotConstructor(context, boundFunction);
                 }
                 args = boundFunction.prependBoundArgs(args);
                 if (newTarget == target) {
@@ -246,9 +251,9 @@ public final class JSCall {
                 target = boundFunction.getTarget();
             } else if (target instanceof JSProxy proxy) {
                 if (!proxy.isConstructor()) {
-                    return context.rejectTypeError("target is not a constructor");
+                    return throwNotConstructor(context, proxy);
                 }
-                JSValue trap = proxy.getOperationTrap(context, "construct");
+                JSValue trap = proxy.getCallTrap(context, "construct");
                 if (context.hasPendingException()) {
                     return null;
                 }
@@ -303,7 +308,10 @@ public final class JSCall {
     public static String describeNonCallable(JSValue value) {
         String type = JSTypeChecking.typeof(value);
         if (value instanceof JSString string) {
-            return type + " \"" + string.value() + "\"";
+            String text = string.value();
+            return type + " \""
+                    + (text.length() > MAX_STRING_IN_ERROR ? text.substring(0, MAX_STRING_IN_ERROR) + "<...>" : text)
+                    + "\"";
         }
         if (value instanceof JSNull) {
             return type + " null";
@@ -315,8 +323,9 @@ public final class JSCall {
     }
 
     /**
-     * Name a proxy the way V8 does without running script: by its target's error description or constructor, and
-     * otherwise as an object, whatever the target's tag; a revoked proxy, which has no target, as {@code null}.
+     * Name a proxy the way V8 does without running script: by its target's source text, error description or
+     * constructor, and otherwise as an object, whatever the target's tag; a revoked proxy, which has no target, as
+     * {@code null}.
      *
      * @param proxy
      *            the proxy
@@ -329,6 +338,9 @@ public final class JSCall {
                 return "null";
             }
             target = targetProxy.getTarget();
+        }
+        if (target instanceof JSFunction function) {
+            return function.getObjectDescriptionForError(true);
         }
         if (target instanceof JSObject object) {
             String description = describeError(object);
@@ -363,6 +375,33 @@ public final class JSCall {
             return symbol.toString();
         }
         return JSTypeConversions.toJavaString(null, value);
+    }
+
+    /**
+     * Pass on the call of a function that only forwards it, such as {@code Function.prototype.call} or a bound
+     * function. A native function hides the script from what it calls as if the script had called it directly.
+     *
+     * @param context
+     *            the context of the running code
+     * @param callable
+     *            the function to call
+     * @param thisArg
+     *            the {@code this} of the call
+     * @param args
+     *            the arguments
+     * @return the result; null, or any value, with an exception pending
+     */
+    public static JSValue forwardCall(JSContext context, JSValue callable, JSValue thisArg, JSValue[] args) {
+        if (!(callable instanceof JSNativeFunction function)) {
+            return call(context, callable, thisArg, args);
+        }
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        StackFrame caller = virtualMachine.enterNative(function);
+        try {
+            return function.call(context, thisArg, args);
+        } finally {
+            virtualMachine.nativeCallFrame = caller;
+        }
     }
 
     /**
@@ -450,5 +489,52 @@ public final class JSCall {
             }
         }
         return false;
+    }
+
+    /** Leave V8's TypeError for a {@code Symbol.species} that is not a constructor. The result is null. */
+    public static JSValue rejectSpecies(JSContext context) {
+        return context.rejectTypeError("object.constructor[Symbol.species] is not a constructor");
+    }
+
+    /**
+     * SpeciesConstructor (ES2024 7.3.22).
+     *
+     * @param context
+     *            the context of the running code
+     * @param object
+     *            the object whose {@code constructor} decides
+     * @param defaultConstructor
+     *            what to return when it names no other constructor
+     * @return the constructor; null with an exception pending
+     */
+    public static JSValue speciesConstructor(JSContext context, JSObject object, JSValue defaultConstructor) {
+        JSValue constructor = object.get(JSPropertyKey.CONSTRUCTOR);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (constructor instanceof JSUndefined) {
+            return defaultConstructor;
+        }
+        if (!(constructor instanceof JSObject constructorObject)) {
+            return context.rejectTypeError("The .constructor property is not an object");
+        }
+        JSValue species = constructorObject.get(JSPropertyKey.SYMBOL_SPECIES);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (JSTypeChecking.isNullish(species)) {
+            return defaultConstructor;
+        }
+        return JSTypeChecking.isConstructor(species) ? species : rejectSpecies(context);
+    }
+
+    /** Throw V8's TypeError for a value that should be constructed but is not a constructor. */
+    public static JSValue throwNotConstructor(JSContext context, JSValue value) {
+        return context.throwTypeError(describeValue(value) + " is not a constructor");
+    }
+
+    /** Throw V8's TypeError for a value that native code should call but is not callable. */
+    public static JSValue throwNotFunction(JSContext context, JSValue value) {
+        return context.throwTypeError(describeNonCallable(value) + " is not a function");
     }
 }

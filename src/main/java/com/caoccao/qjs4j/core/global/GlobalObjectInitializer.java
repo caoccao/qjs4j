@@ -172,6 +172,7 @@ public final class GlobalObjectInitializer {
         context.transferPrototype(arrayPrototype, JSObject.NAME);
         JSNativeFunction valuesFunction = new JSNativeFunction(context, "values", 0, IteratorPrototype::arrayValues);
         IntrinsicFunctions.ARRAY_PROTOTYPE.install(arrayPrototype);
+        markCallerTransparent(arrayPrototype, "concat");
         defineBuiltin(arrayPrototype, "values", valuesFunction);
         defineMethod(arrayPrototype, "with", 2, ArrayPrototype::with);
 
@@ -423,8 +424,7 @@ public final class GlobalObjectInitializer {
         functionPrototype.delete(JSPropertyKey.LENGTH);
 
         IntrinsicFunctions.FUNCTION_PROTOTYPE.install(functionPrototype);
-        markCallerTransparent(functionPrototype, "apply");
-        markCallerTransparent(functionPrototype, "call");
+        markCallerTransparent(functionPrototype, "apply", "call");
 
         String restrictedFunctionPropertyMessage = "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
 
@@ -729,6 +729,7 @@ public final class GlobalObjectInitializer {
         defineMethod(json, "stringify", 3, (ctx, thisArg, args) -> jsonObject.stringify(thisArg, args));
         defineMethod(json, "rawJSON", 1, (ctx, thisArg, args) -> jsonObject.rawJSON(thisArg, args));
         defineMethod(json, "isRawJSON", 1, (ctx, thisArg, args) -> jsonObject.isRawJSON(thisArg, args));
+        markCallerTransparent(json, "parse", "stringify");
         defineToStringTag(json, "JSON");
 
         defineBuiltin(globalObject, "JSON", json);
@@ -875,7 +876,7 @@ public final class GlobalObjectInitializer {
     private void initializeReflectObject() {
         JSObject reflect = context.createJSObject();
         IntrinsicFunctions.REFLECT.install(reflect);
-        markCallerTransparent(reflect, "apply");
+        markCallerTransparent(reflect, "apply", "construct");
         defineToStringTag(reflect, "Reflect");
 
         defineBuiltin(globalObject, "Reflect", reflect);
@@ -1250,11 +1251,13 @@ public final class GlobalObjectInitializer {
     }
 
     /**
-     * Mark a built-in that only forwards a call — Function.prototype.call and apply, Reflect.apply — so that the
-     * function it calls reports the script that called it as its legacy {@code caller}, as in V8.
+     * Mark built-ins so that a function they call reports the script that called them as its legacy {@code caller}; see
+     * {@link JSNativeFunction#isCallerTransparent()}.
      */
-    private static void markCallerTransparent(JSObject holder, String name) {
-        ((JSNativeFunction) holder.get(JSPropertyKey.fromString(name))).markCallerTransparent();
+    static void markCallerTransparent(JSObject holder, String... names) {
+        for (String name : names) {
+            ((JSNativeFunction) holder.get(JSPropertyKey.fromString(name))).markCallerTransparent();
+        }
     }
 
     @FunctionalInterface
