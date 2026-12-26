@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.intl;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * A piece of a formatted number or range.
@@ -37,21 +38,27 @@ public record NumberPart(String type, String text, String source) {
     static final String MINUS_SIGN = "minusSign";
     static final String PERCENT_SIGN = "percentSign";
     static final String PLUS_SIGN = "plusSign";
+    /** The source of what the numbers of a range have in common. */
+    static final String SHARED = "shared";
     static final String UNIT = "unit";
 
     NumberPart(String type, String text) {
         this(type, text, null);
     }
 
-    /** Append a piece, joined with the one before it when both are literals of the same number. */
+    /**
+     * Append a piece, joined with the one before it when both are literals of the same number. As in ICU, what is next
+     * to a literal that both numbers of a range share, such as a mark for the text direction, is a part of it.
+     */
     private static void append(List<NumberPart> parts, String type, String text, String source) {
         if (text.isEmpty()) {
             return;
         }
         NumberPart last = parts.isEmpty() ? null : parts.get(parts.size() - 1);
         if (last != null && last.type.equals(LITERAL) && type.equals(LITERAL)
-                && (source == null ? last.source == null : source.equals(last.source))) {
-            parts.set(parts.size() - 1, new NumberPart(type, last.text + text, source));
+                && (Objects.equals(source, last.source) || SHARED.equals(source) || SHARED.equals(last.source))) {
+            parts.set(parts.size() - 1,
+                    new NumberPart(type, last.text + text, SHARED.equals(source) ? source : last.source));
         } else {
             parts.add(new NumberPart(type, text, source));
         }

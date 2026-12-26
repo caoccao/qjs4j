@@ -26,8 +26,12 @@ public final class CurrencyData {
     private static final Map<String, Integer> DIGITS = new HashMap<>();
     private static final Map<String, String> NAME_PATTERNS = LocaleInheritance
             .table(NumberFormatData.CURRENCY_NAME_PATTERNS);
+    private static final Map<String, String> NARROW_SYMBOLS = LocaleInheritance.table(NumberFormatData.NARROW_SYMBOLS);
+
     /** What locale data has instead of the symbol of the currency {@code XXX}, which stands for no currency. */
     private static final String NO_SYMBOL = "\u00A4";
+    private static final Map<String, String> PATTERNS = LocaleInheritance.table(NumberFormatData.CURRENCY_PATTERNS);
+    private static final Map<String, String> SYMBOLS = LocaleInheritance.table(NumberFormatData.CURRENCY_SYMBOLS);
 
     static {
         for (String line : NumberFormatData.CURRENCY_DIGITS) {
@@ -61,17 +65,6 @@ public final class CurrencyData {
         return DIGITS.getOrDefault(code, 2);
     }
 
-    /** The value for a key in a line with fields such as {@code one=US dollar}, or null. */
-    private static String field(String line, String key) {
-        int start = line.indexOf('\t' + key + '=');
-        if (start < 0) {
-            return null;
-        }
-        start += key.length() + 2;
-        int end = line.indexOf('\t', start);
-        return line.substring(start, end < 0 ? line.length() : end);
-    }
-
     private static String name(Locale locale, String code, String plural) {
         boolean hasNames = false;
         for (String name : LocaleInheritance.chain(locale)) {
@@ -79,9 +72,8 @@ public final class CurrencyData {
             int start = lines == null ? -1 : lines.indexOf('\n' + code + '\t');
             hasNames |= lines != null;
             if (start >= 0) {
-                String line = lines.substring(start + 1, lines.indexOf('\n', start + 1));
-                String form = field(line, plural);
-                return form == null ? line.split("\t", 3)[1] : form;
+                start += code.length() + 2;
+                return LocaleInheritance.form(lines.substring(start, lines.indexOf('\n', start)), plural);
             }
         }
         // Java has the names of more languages, but not their plural forms.
@@ -101,12 +93,8 @@ public final class CurrencyData {
      * @return the pattern
      */
     static String namePattern(Locale locale, String code, String plural) {
-        String patterns = LocaleInheritance.find(NAME_PATTERNS, locale);
-        String pattern = field(patterns, plural);
-        if (pattern == null) {
-            pattern = patterns.split("\t", 2)[0];
-        }
-        return pattern.replace("{1}", name(locale, code, plural));
+        return LocaleInheritance.form(LocaleInheritance.find(NAME_PATTERNS, locale), plural).replace("{1}",
+                name(locale, code, plural));
     }
 
     /**
@@ -119,14 +107,22 @@ public final class CurrencyData {
      * @return the narrow symbol, or the usual one without it
      */
     static String narrowSymbol(Locale locale, String code) {
-        for (String name : LocaleInheritance.chain(locale)) {
-            String line = NarrowSymbols.LINES.get(name);
-            String symbol = line == null ? null : field('\t' + line, code);
-            if (symbol != null) {
-                return symbol;
-            }
-        }
-        return symbol(locale, code);
+        String symbol = symbol(NARROW_SYMBOLS, locale, code);
+        return symbol == null ? symbol(locale, code) : symbol;
+    }
+
+    /**
+     * The pattern and the separators that amounts of a currency have in a locale, where they are special.
+     *
+     * @param locale
+     *            the locale
+     * @param code
+     *            the code of the currency in upper case
+     * @return the pattern, the decimal separator and the group separator, or null
+     */
+    static String[] pattern(Locale locale, String code) {
+        String fields = LocaleInheritance.field('\t' + LocaleInheritance.find(PATTERNS, locale), code);
+        return fields == null ? null : fields.split("\\|", -1);
     }
 
     /**
@@ -139,12 +135,18 @@ public final class CurrencyData {
      * @return the symbol, or the code without it
      */
     static String symbol(Locale locale, String code) {
-        Currency currency = currency(code);
-        String symbol = currency == null ? NO_SYMBOL : currency.getSymbol(locale);
-        return symbol.equals(NO_SYMBOL) ? code : symbol;
+        String symbol = symbol(SYMBOLS, locale, code);
+        return symbol == null || symbol.equals(NO_SYMBOL) ? code : symbol;
     }
 
-    private static final class NarrowSymbols {
-        static final Map<String, String> LINES = LocaleInheritance.table(NumberFormatData.NARROW_SYMBOLS);
+    private static String symbol(Map<String, String> table, Locale locale, String code) {
+        for (String name : LocaleInheritance.chain(locale)) {
+            String line = table.get(name);
+            String symbol = line == null ? null : LocaleInheritance.field('\t' + line, code);
+            if (symbol != null) {
+                return symbol;
+            }
+        }
+        return null;
     }
 }

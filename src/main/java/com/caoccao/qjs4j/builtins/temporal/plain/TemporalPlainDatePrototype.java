@@ -150,7 +150,7 @@ public final class TemporalPlainDatePrototype {
             }
         }
 
-        String timeZoneId = TemporalTimeZone.requireTimeZoneIdentifier(context, timeZoneLike);
+        String timeZoneId = TemporalTimeZone.toTimeZoneIdentifier(context, timeZoneLike);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

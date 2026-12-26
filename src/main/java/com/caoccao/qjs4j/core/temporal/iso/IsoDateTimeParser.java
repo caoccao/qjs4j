@@ -34,10 +34,14 @@ public final class IsoDateTimeParser extends IsoParsingState {
     private static final String INVALID_DATE = TemporalError.INVALID_ISO_DATE.message();
     private static final String INVALID_INSTANT = "Temporal error: Instant argument must be Instant or string.";
     private static final String INVALID_TIME = TemporalError.INVALID_TIME.message();
+    private static final String INVALID_TIME_ZONE = "Temporal error: Invalid time zone.";
     private static final String INVALID_YEAR = "Temporal error: Invalid character while parsing year value.";
     private static final int NO_SECOND = -2;
     /** Whether {@link #parseDate} has read a day, which only a date with a month and a year can leave out. */
     private boolean dayRead;
+    /** Where the offset or the {@code Z} of a time is in the string; the start is negative without one. */
+    private int offsetEnd;
+    private int offsetStart;
 
     private IsoDateTimeParser(JSContext context, String input) {
         super(context, input);
@@ -140,7 +144,10 @@ public final class IsoDateTimeParser extends IsoParsingState {
         if (!hasTime || zulu && !allowZulu) {
             return context.rejectRangeError(INVALID_DATE);
         }
-        return parseOffset();
+        offsetStart = position;
+        IsoOffset offset = parseOffset();
+        offsetEnd = position;
+        return offset;
     }
 
     private IsoDate parseDate(boolean enforceRange, boolean yearMonth) {
@@ -340,7 +347,7 @@ public final class IsoDateTimeParser extends IsoParsingState {
         return zone == null && calendar == null ? ParsedAnnotations.EMPTY : new ParsedAnnotations(calendar, zone);
     }
 
-    private boolean readCalendarDateTime() {
+    private boolean readAnyDateTime() {
         if (parseDate(false, false) == null) {
             return false;
         }
@@ -348,7 +355,27 @@ public final class IsoDateTimeParser extends IsoParsingState {
         return (!hasTime || parseTime() != null) && optionalOffset(hasTime, true) != null && atAnnotations();
     }
 
-    private boolean readCalendarMonthDay() {
+    /**
+     * Read a string with any of the formats that Temporal has for a date, a time, a month or a day, for a method that
+     * only wants to know the calendar or the time zone. The date can be outside the range of Temporal.
+     *
+     * @return the annotations, or null when the string has none of the formats, for the caller to report
+     */
+    private ParsedAnnotations readAnyFormat() {
+        boolean dateOrTime = reads(IsoDateTimeParser::readAnyDateTime) || reads(IsoDateTimeParser::readAnyTime);
+        boolean matched = dateOrTime || reads(IsoDateTimeParser::readAnyMonthDay)
+                || reads(IsoDateTimeParser::readAnyYearMonth);
+        ParsedAnnotations annotations = matched ? readAnnotations(true) : null;
+        if (annotations == null || dateOrTime || annotations.calendarAnnotation() == null) {
+            return annotations;
+        }
+        // A month or a day without the rest of the date only has a meaning in the ISO calendar.
+        return TemporalCalendarId.fromIdentifier(annotations.calendarAnnotation()) == TemporalCalendarId.ISO8601
+                ? annotations
+                : null;
+    }
+
+    private boolean readAnyMonthDay() {
         if (input.startsWith("--")) {
             position = 2;
         }
@@ -358,14 +385,14 @@ public final class IsoDateTimeParser extends IsoParsingState {
         return day >= 0 && new IsoDate(IsoDate.REFERENCE_ISO_YEAR, month, day).isValid() && atAnnotations();
     }
 
-    private boolean readCalendarTime() {
+    private boolean readAnyTime() {
         if (!take('T') && !take('t') && isAmbiguousTimeStringWithoutDesignator(input)) {
             return false;
         }
         return parseTime() != null && optionalOffset(true, false) != null && atAnnotations();
     }
 
-    private boolean readCalendarYearMonth() {
+    private boolean readAnyYearMonth() {
         parseYear();
         if (context.hasPendingException()) {
             return false;
@@ -426,6 +453,7 @@ public final class IsoDateTimeParser extends IsoParsingState {
     /** Whether the string has a format. An error of the attempt is no error of the string, which can have another. */
     private boolean reads(Predicate<IsoDateTimeParser> format) {
         position = 0;
+        offsetStart = -1;
         boolean matched = format.test(this);
         context.clearPendingException();
         return matched;
@@ -512,12 +540,7 @@ public final class IsoDateTimeParser extends IsoParsingState {
         if (input.isEmpty()) {
             return TemporalError.INVALID_CALENDAR.reject(context);
         }
-        IsoDateTimeParser state = new IsoDateTimeParser(context, input);
-        boolean dateOrTime = state.reads(IsoDateTimeParser::readCalendarDateTime)
-                || state.reads(IsoDateTimeParser::readCalendarTime);
-        boolean matched = dateOrTime || state.reads(IsoDateTimeParser::readCalendarMonthDay)
-                || state.reads(IsoDateTimeParser::readCalendarYearMonth);
-        ParsedAnnotations annotations = matched ? state.readAnnotations(true) : null;
+        ParsedAnnotations annotations = new IsoDateTimeParser(context, input).readAnyFormat();
         if (annotations == null) {
             return TemporalError.INVALID_CALENDAR.reject(context);
         }
@@ -525,8 +548,7 @@ public final class IsoDateTimeParser extends IsoParsingState {
         TemporalCalendarId calendar = annotation == null
                 ? TemporalCalendarId.ISO8601
                 : TemporalCalendarId.fromIdentifier(annotation);
-        // A month or a day without the rest of the date only has a meaning in the ISO calendar.
-        if (calendar == null || !dateOrTime && calendar != TemporalCalendarId.ISO8601) {
+        if (calendar == null) {
             return TemporalError.INVALID_CALENDAR.reject(context);
         }
         return calendar;
@@ -616,6 +638,37 @@ public final class IsoDateTimeParser extends IsoParsingState {
         return time != null && state.optionalOffset(true, false) != null && state.endOfDateTime(false) != null
                 ? time
                 : null;
+    }
+
+    /**
+     * The time zone that a method gets as its time zone argument: an identifier, or a string in ISO 8601 format with a
+     * time zone, a {@code Z} or an offset (ParseTemporalTimeZoneString).
+     *
+     * @param context
+     *            the context, which gets a RangeError when the string has none of the formats, an invalid annotation or
+     *            nothing that says the time zone
+     * @param input
+     *            the string
+     * @return the identifier as the string has it, or null after an error. It can still be the name of an unknown time
+     *         zone, or an offset with seconds, which only a time can have.
+     */
+    public static String parseTimeZone(JSContext context, String input) {
+        IsoDateTimeParser state = new IsoDateTimeParser(context, input);
+        if (state.isTimeZoneIdentifier(0, input.length())) {
+            return input;
+        }
+        ParsedAnnotations annotations = input.isEmpty() ? null : state.readAnyFormat();
+        if (annotations == null) {
+            return context.rejectRangeError(INVALID_TIME_ZONE);
+        }
+        if (annotations.timeZoneAnnotation() != null) {
+            return annotations.timeZoneAnnotation();
+        }
+        if (state.offsetStart < 0) {
+            return context.rejectRangeError(INVALID_TIME_ZONE);
+        }
+        String offset = input.substring(state.offsetStart, state.offsetEnd);
+        return offset.equalsIgnoreCase("Z") ? "UTC" : offset;
     }
 
     public static IsoDate parseYearMonthString(JSContext context, String input) {

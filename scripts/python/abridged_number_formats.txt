@@ -1,0 +1,309 @@
+// © 2016 and later: Unicode, Inc. and others.
+// License & terms of use: http://www.unicode.org/copyright.html
+// The number formats of ICU 78 for the locales whose data Chrome's copy of ICU leaves out, as derb prints them.
+ku{
+    NumberElements{
+        latn{
+            miscPatterns{
+                atLeast{"⩾{0}"}
+            }
+            patterns{
+                accountingFormat{"#,##0.00 ¤;(#,##0.00 ¤)"}
+                currencyFormat{"#,##0.00 ¤"}
+                percentFormat{"%#,##0"}
+            }
+            patternsLong{
+                decimalFormat{
+                    1000{
+                        one{"0 hezar"}
+                        other{"0 hezar"}
+                    }
+                    10000{
+                        one{"00 hezar"}
+                        other{"00 hezar"}
+                    }
+                    100000{
+                        one{"000 hezar"}
+                        other{"000 hezar"}
+                    }
+                    1000000{
+                        one{"0 milyon"}
+                        other{"0 milyon"}
+                    }
+                    10000000{
+                        one{"00 milyon"}
+                        other{"00 milyon"}
+                    }
+                    100000000{
+                        one{"000 milyon"}
+                        other{"000 milyon"}
+                    }
+                    1000000000{
+                        one{"0 milyar"}
+                        other{"0 milyar"}
+                    }
+                    10000000000{
+                        one{"00 milyar"}
+                        other{"00 milyar"}
+                    }
+                    100000000000{
+                        one{"000 milyar"}
+                        other{"000 milyar"}
+                    }
+                    1000000000000{
+                        one{"0 trilyon"}
+                        other{"0 trilyon"}
+                    }
+                    10000000000000{
+                        one{"00 trilyon"}
+                        other{"00 trilyon"}
+                    }
+                    100000000000000{
+                        one{"000 trilyon"}
+                        other{"000 trilyon"}
+                    }
+                }
+            }
+            patternsShort{
+                currencyFormat{
+                    1000{
+                        one{"0H ¤"}
+                        other{"0H ¤"}
+                    }
+                    10000{
+                        one{"00H ¤"}
+                        other{"00H ¤"}
+                    }
+                    100000{
+                        one{"000H ¤"}
+                        other{"000H ¤"}
+                    }
+                    1000000{
+                        one{"0MN ¤"}
+                        other{"0MN ¤"}
+                    }
+                    10000000{
+                        one{"00MN ¤"}
+                        other{"00MN ¤"}
+                    }
+                    100000000{
+                        one{"000MN ¤"}
+                        other{"000MN ¤"}
+                    }
+                    1000000000{
+                        one{"0MR ¤"}
+                        other{"0MR ¤"}
+                    }
+                    10000000000{
+                        one{"00MR ¤"}
+                        other{"00MR ¤"}
+                    }
+                    100000000000{
+                        one{"000MR ¤"}
+                        other{"000MR ¤"}
+                    }
+                    1000000000000{
+                        one{"0TN ¤"}
+                        other{"0TN ¤"}
+                    }
+                    10000000000000{
+                        one{"00TN ¤"}
+                        other{"00TN ¤"}
+                    }
+                    100000000000000{
+                        one{"000TN ¤"}
+                        other{"000TN ¤"}
+                    }
+                }
+                decimalFormat{
+                    1000{
+                        one{"0H"}
+                        other{"0H"}
+                    }
+                    10000{
+                        one{"00H"}
+                        other{"00H"}
+                    }
+                    100000{
+                        one{"000H"}
+                        other{"000H"}
+                    }
+                    1000000{
+                        one{"0MN"}
+                        other{"0MN"}
+                    }
+                    10000000{
+                        one{"00MN"}
+                        other{"00MN"}
+                    }
+                    100000000{
+                        one{"000MN"}
+                        other{"000MN"}
+                    }
+                    1000000000{
+                        one{"0MR"}
+                        other{"0MR"}
+                    }
+                    10000000000{
+                        one{"00MR"}
+                        other{"00MR"}
+                    }
+                    100000000000{
+                        one{"000MR"}
+                        other{"000MR"}
+                    }
+                    1000000000000{
+                        one{"0TN"}
+                        other{"0TN"}
+                    }
+                    10000000000000{
+                        one{"00TN"}
+                        other{"00TN"}
+                    }
+                    100000000000000{
+                        one{"000TN"}
+                        other{"000TN"}
+                    }
+                }
+            }
+            symbols{
+                decimal{","}
+                group{"."}
+            }
+        }
+    }
+}
+tg{
+    NumberElements{
+        latn{
+            miscPatterns{
+                atLeast{"⩾{0}"}
+            }
+            patterns{
+                currencyFormat{"#,##0.00 ¤"}
+            }
+            patternsLong{
+                decimalFormat{
+                    1000{
+                        other{"0 ҳазор"}
+                    }
+                    10000{
+                        other{"00 ҳазор"}
+                    }
+                    100000{
+                        other{"000 ҳазор"}
+                    }
+                    1000000{
+                        other{"0 миллион"}
+                    }
+                    10000000{
+                        other{"00 миллион"}
+                    }
+                    100000000{
+                        other{"000 миллион"}
+                    }
+                    1000000000{
+                        other{"0 миллиард"}
+                    }
+                    10000000000{
+                        other{"00 миллиард"}
+                    }
+                    100000000000{
+                        other{"000 миллиард"}
+                    }
+                    1000000000000{
+                        other{"0 триллион"}
+                    }
+                    10000000000000{
+                        other{"00 триллион"}
+                    }
+                    100000000000000{
+                        other{"000 триллион"}
+                    }
+                }
+            }
+            patternsShort{
+                currencyFormat{
+                    1000{
+                        other{"0 ҳзр'.' ¤"}
+                    }
+                    10000{
+                        other{"00 ҳзр'.' ¤"}
+                    }
+                    100000{
+                        other{"000 ҳзр'.' ¤"}
+                    }
+                    1000000{
+                        other{"0 млн'.' ¤"}
+                    }
+                    10000000{
+                        other{"00 млн'.' ¤"}
+                    }
+                    100000000{
+                        other{"000 млн'.' ¤"}
+                    }
+                    1000000000{
+                        other{"0 млрд'.' ¤"}
+                    }
+                    10000000000{
+                        other{"00 млрд'.' ¤"}
+                    }
+                    100000000000{
+                        other{"000 млрд'.' ¤"}
+                    }
+                    1000000000000{
+                        other{"0 трлн'.' ¤"}
+                    }
+                    10000000000000{
+                        other{"00 трлн'.' ¤"}
+                    }
+                    100000000000000{
+                        other{"000 трлн'.' ¤"}
+                    }
+                }
+                decimalFormat{
+                    1000{
+                        other{"0 ҳзр'.'"}
+                    }
+                    10000{
+                        other{"00 ҳзр'.'"}
+                    }
+                    100000{
+                        other{"000 ҳзр'.'"}
+                    }
+                    1000000{
+                        other{"0 млн'.'"}
+                    }
+                    10000000{
+                        other{"00 млн'.'"}
+                    }
+                    100000000{
+                        other{"000 млн'.'"}
+                    }
+                    1000000000{
+                        other{"0 млрд'.'"}
+                    }
+                    10000000000{
+                        other{"00 млрд'.'"}
+                    }
+                    100000000000{
+                        other{"000 млрд'.'"}
+                    }
+                    1000000000000{
+                        other{"0 трлн'.'"}
+                    }
+                    10000000000000{
+                        other{"00 трлн'.'"}
+                    }
+                    100000000000000{
+                        other{"000 трлн'.'"}
+                    }
+                }
+            }
+            symbols{
+                decimal{","}
+                group{" "}
+            }
+        }
+    }
+}

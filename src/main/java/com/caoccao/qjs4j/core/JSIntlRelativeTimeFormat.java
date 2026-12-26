@@ -222,9 +222,8 @@ public final class JSIntlRelativeTimeFormat extends IntlServiceObject {
     }
 
     private JSIntlNumberFormat numberFormat() {
-        String useGroupingMode = locale.getLanguage().equals("pl") ? "min2" : "auto";
-        return new JSIntlNumberFormat(context, locale, "decimal", null, useGroupingMode, 1, 0, 3, false, 0, null, null,
-                "auto", "halfExpand", numberingSystem);
+        return new JSIntlNumberFormat(context, locale, "decimal", null, "auto", 1, 0, 3, false, 0, null, null, "auto",
+                "halfExpand", numberingSystem);
     }
 
     private String selectPolishPluralCategory(double absoluteValue) {

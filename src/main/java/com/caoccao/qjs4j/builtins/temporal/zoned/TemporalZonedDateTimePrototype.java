@@ -91,16 +91,8 @@ public final class TemporalZonedDateTimePrototype {
                 return JSUndefined.INSTANCE;
             }
         }
-        String receiverTimeZoneId = TemporalTimeZone.canonicalizeTimeZoneIdentifierForEquals(context,
-                zonedDateTime.getTimeZoneId());
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        String argumentTimeZoneId = TemporalTimeZone.canonicalizeTimeZoneIdentifierForEquals(context,
-                other.getTimeZoneId());
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
+        String receiverTimeZoneId = TemporalTimeZone.primaryTimeZoneIdentifier(zonedDateTime.getTimeZoneId());
+        String argumentTimeZoneId = TemporalTimeZone.primaryTimeZoneIdentifier(other.getTimeZoneId());
         boolean equal = zonedDateTime.getEpochNanoseconds().equals(other.getEpochNanoseconds())
                 && receiverTimeZoneId.equals(argumentTimeZoneId)
                 && zonedDateTime.getCalendarId().equals(other.getCalendarId());
@@ -497,19 +489,8 @@ public final class TemporalZonedDateTimePrototype {
         if (zonedDateTime == null) {
             return JSUndefined.INSTANCE;
         }
-        JSValue tzArg = JSValue.argumentOrUndefined(args, 0);
-        if (!(tzArg instanceof JSString timeZoneString)) {
-            context.throwTypeError("Temporal error: Time zone must be string");
-            return JSUndefined.INSTANCE;
-        }
-        String timeZoneId = TemporalOffsetInterpretation.normalizeTimeZoneIdentifier(context, timeZoneString.value());
-        if (context.hasPendingException() || timeZoneId == null) {
-            return JSUndefined.INSTANCE;
-        }
-        try {
-            TemporalTimeZone.resolveTimeZone(timeZoneId);
-        } catch (DateTimeException invalidTimeZoneException) {
-            context.throwRangeError("Temporal error: Invalid time zone: " + timeZoneId);
+        String timeZoneId = TemporalTimeZone.toTimeZoneIdentifier(context, JSValue.argumentOrUndefined(args, 0));
+        if (timeZoneId == null) {
             return JSUndefined.INSTANCE;
         }
         return JSTemporalZonedDateTime.create(context, zonedDateTime.getEpochNanoseconds(), timeZoneId,

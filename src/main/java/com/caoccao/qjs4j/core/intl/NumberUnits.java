@@ -16,75 +16,98 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import java.util.List;
 import java.util.Locale;
 
-/** Numbers with a unit. */
+/** The names and symbols of units, as in {@code 5 km/h}. */
 final class NumberUnits {
+    private static final LocaleDataCache<Name, String> CACHE = new LocaleDataCache<>();
+    /** The entry with the text between two units. */
+    private static final String PER = "per";
+    private static final String SHORT = "short";
+
     private NumberUnits() {
     }
 
     /**
-     * Write the unit next to a number.
+     * The entry of a unit from the nearest locale that has one for the width, or else for the short one.
      *
-     * @param number
-     *            the formatted number
+     * @param locales
+     *            the names of the locale and of those that it inherits from
+     * @param width
+     *            the width
      * @param unit
-     *            the identifier of the unit
-     * @param unitDisplay
-     *            long, short or narrow, or null for short
+     *            the unit
+     * @return the pattern, and the patterns that differ from it with their keys, or null
+     */
+    private static String find(List<String> locales, String width, String unit) {
+        String start = '\n' + width + ' ' + unit + '\t';
+        for (String name : locales) {
+            String lines = UnitNameData.patterns(name);
+            int index = lines == null ? -1 : lines.indexOf(start);
+            if (index >= 0) {
+                index += start.length();
+                return lines.substring(index, lines.indexOf('\n', index));
+            }
+        }
+        return width.equals(SHORT) ? null : find(locales, SHORT, unit);
+    }
+
+    /**
+     * A number with its unit.
+     *
      * @param locale
      *            the locale
-     * @return the number with its unit
+     * @param unit
+     *            the identifier of the unit, which can be a compound with {@code -per-}
+     * @param width
+     *            long, short or narrow, or null for short
+     * @param plural
+     *            the plural category of the number
+     * @return the pattern, such as {@code {0} km/h}, which some languages have without a number for one or two
      */
-    static String format(String number, String unit, String unitDisplay, Locale locale) {
-        if ("percent".equals(unit)) {
-            return number + "%";
+    static String pattern(Locale locale, String unit, String width, String plural) {
+        return CACHE.get(new Name(locale, unit, width == null ? SHORT : width, plural), NumberUnits::pattern);
+    }
+
+    private static String pattern(Name name) {
+        List<String> locales = LocaleInheritance.chain(name.locale());
+        String unit = name.unit();
+        String display = name.width();
+        String plural = name.plural();
+        String patterns = find(locales, display, unit);
+        if (patterns != null) {
+            return LocaleInheritance.form(patterns, plural);
         }
-        String display = unitDisplay != null ? unitDisplay : "short";
-        String englishUnit = IntlDurationUnitFormat.formatEnglishTimeUnit(number, unit, display, locale);
-        if (englishUnit != null) {
-            return englishUnit;
+        int separator = unit.indexOf("-per-");
+        String numerators = separator < 0 ? null : find(locales, display, unit.substring(0, separator));
+        String denominators = separator < 0 ? null : find(locales, display, unit.substring(separator + 5));
+        if (numerators == null || denominators == null) {
+            // Only Java can ask for a unit that ECMA-402 does not have.
+            return "{0} " + unit;
         }
-        if (!"kilometer-per-hour".equals(unit)) {
-            return number + " " + unit;
+        String numerator = LocaleInheritance.form(numerators, plural);
+        String per = LocaleInheritance.field(denominators, PER);
+        if (per == null) {
+            String denominator = LocaleInheritance.form(denominators, "one").replace("{0}", "");
+            per = find(locales, display, PER).replace("{1}", trimSpaces(denominator));
         }
-        String languageTag = locale.toLanguageTag();
-        if (languageTag.startsWith("de")) {
-            if ("long".equals(display)) {
-                return number + " Kilometer pro Stunde";
-            }
-            return number + " km/h";
+        return per.replace("{0}", numerator);
+    }
+
+    /** The text without spaces around it, also those that do not break a line. */
+    private static String trimSpaces(String text) {
+        int start = 0;
+        int end = text.length();
+        while (start < end && Character.isSpaceChar(text.charAt(start))) {
+            start++;
         }
-        if (languageTag.startsWith("ja")) {
-            if ("long".equals(display)) {
-                return "時速 " + number + " キロメートル";
-            }
-            if ("narrow".equals(display)) {
-                return number + "km/h";
-            }
-            return number + " km/h";
+        while (end > start && Character.isSpaceChar(text.charAt(end - 1))) {
+            end--;
         }
-        if (languageTag.startsWith("ko")) {
-            if ("long".equals(display)) {
-                return "시속 " + number + "킬로미터";
-            }
-            return number + "km/h";
-        }
-        if (languageTag.startsWith("zh-TW")) {
-            if ("long".equals(display)) {
-                return "每小時 " + number + " 公里";
-            }
-            if ("narrow".equals(display)) {
-                return number + "公里/小時";
-            }
-            return number + " 公里/小時";
-        }
-        if ("long".equals(display)) {
-            return number + " kilometers per hour";
-        }
-        if ("narrow".equals(display)) {
-            return number + "km/h";
-        }
-        return number + " km/h";
+        return text.substring(start, end);
+    }
+
+    private record Name(Locale locale, String unit, String width, String plural) {
     }
 }

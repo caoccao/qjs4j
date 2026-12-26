@@ -56,9 +56,15 @@ Open after the 2026-10 code review; each was checked against V8 and is either de
 deliberate limit.
 
 - An async generator's `return()` at a `yield` can run its `finally` one microtask early.
-- `Intl`: unit names are translated for English only; component date patterns follow CLDR
-  skeletons on JDK 19+ and the date styles on JDK 17/18; the JDK's CLDR version differs from V8's
-  ICU data.
+- `Intl`: `ListFormat`, and with it `DurationFormat`, joins lists as in English, except in Spanish,
+  German, Japanese, Chinese and French; component date patterns follow CLDR skeletons on JDK 19+
+  and the date styles on JDK 17/18; the JDK's CLDR version, which dates use, differs from V8's ICU
+  data.
+- `Intl.NumberFormat` does not copy errors of V8: the pattern of a country's own currency for other
+  currencies (`US$1,234.50` in `en-DE`), `5%` for 5 `percent-per-hour`, and ranges with the digits
+  of the locale in spite of `numberingSystem: 'latn'`.
+- Strings that are calendars or time zones of `Temporal` follow the grammar of the specification. V8
+  accepts `T03:04Z` and rejects `0304+01:00`.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors
   (test262 checks their identity), where V8 15 uses its own accessor functions.
 - `JSON.parse` error messages and `console` string quoting/layout differ from V8's wording.

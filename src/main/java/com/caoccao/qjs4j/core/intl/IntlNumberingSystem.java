@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import java.util.Locale;
 import java.util.Map;
 
 /** Digit substitution shared by the Intl formatters. */
@@ -44,13 +45,32 @@ public final class IntlNumberingSystem {
             Map.entry("tnsa", 0x16AC0), Map.entry("tols", 0x11DE0), Map.entry("telu", 0xC66), Map.entry("thai", 0xE50),
             Map.entry("tibt", 0xF20), Map.entry("tirh", 0x114D0), Map.entry("vaii", 0xA620), Map.entry("wara", 0x118E0),
             Map.entry("wcho", 0x1E2F0));
+    private static final Map<String, String> DEFAULTS = LocaleInheritance.table(NumberFormatData.NUMBERING_SYSTEMS);
     private static final String HANIDEC = "〇一二三四五六七八九";
+    static final String LATIN = "latn";
 
     private IntlNumberingSystem() {
     }
 
+    /**
+     * The numbering system that a locale uses unless a script asks for another one.
+     *
+     * @param locale
+     *            the locale
+     * @return the numbering system
+     */
+    static String defaultOf(Locale locale) {
+        return LocaleInheritance.find(DEFAULTS, locale);
+    }
+
+    /** Whether a character is a digit of a numbering system, also of one that is newer than Java's Unicode version. */
+    static boolean isDigit(int character) {
+        return Character.isDigit(character) || CONTIGUOUS_ZERO_CODE_POINTS.values().stream()
+                .anyMatch(zero -> character >= zero && character < zero + 10);
+    }
+
     public static String localize(String text, String system, boolean arabicDecimal) {
-        if (system == null || "latn".equals(system)) {
+        if (system == null || LATIN.equals(system)) {
             return text;
         }
         boolean hanidec = "hanidec".equals(system);

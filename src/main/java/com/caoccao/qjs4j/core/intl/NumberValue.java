@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.builtins.number.NumberPrototype;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 
@@ -53,8 +55,12 @@ public record NumberValue(BigDecimal magnitude, boolean negative, boolean infini
             return NAN;
         }
         boolean negative = Double.doubleToRawLongBits(value) < 0;
-        return Double.isInfinite(value)
-                ? new NumberValue(null, negative, true)
-                : of(BigDecimal.valueOf(value), negative);
+        if (Double.isInfinite(value)) {
+            return new NumberValue(null, negative, true);
+        }
+        // A cast is a faster way to the digits of an integer than its shortest decimal text, where both are the same.
+        long integer = (long) value;
+        boolean exact = integer == value && Math.abs(integer) <= NumberPrototype.MAX_SAFE_INTEGER;
+        return of(exact ? BigDecimal.valueOf(integer) : BigDecimal.valueOf(value), negative);
     }
 }

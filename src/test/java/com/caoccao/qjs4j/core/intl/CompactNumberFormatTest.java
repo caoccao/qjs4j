@@ -74,6 +74,39 @@ public class CompactNumberFormatTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNegativeThousand() {
+        // French has a word of its own for 1000 but not for -1000.
+        assertStringWithJavet(
+                """
+                        [1000, -1000, 999.9, -999.9, 1499, 2000].map((number) => new Intl.NumberFormat('fr', { notation: 'compact', compactDisplay: 'long' }).format(number)).join('|');""");
+    }
+
+    @Test
+    public void testOtherLanguages() {
+        // A hyphen in a word is no sign, and Lao has other texts with its own digits. The V8 of the other tests has no
+        // data
+        // of these languages; the results are those of Node.js.
+        assertEvalString(
+                """
+                        [1234567, -1234567].map((number) => new Intl.NumberFormat('yrl', { notation: 'compact', compactDisplay: 'long' }).format(number)).join('|');""",
+                "1,2 miliãu-ita|-1,2 miliãu-ita");
+        assertEvalString(
+                """
+                        [1200, 3400000].flatMap((number) => ['short', 'long'].map((compactDisplay) =>
+                          new Intl.NumberFormat('lo', { notation: 'compact', compactDisplay, numberingSystem: 'laoo' }).format(number))).join('|');""",
+                "໑,໒ພັນ|໑,໒ພັນ|໓,໔ລ້ານ|໓,໔ລ້ານ");
+    }
+
+    @Test
+    public void testPercentSignInParts() {
+        // V8 says that the percent sign is a unit.
+        assertEvalString(
+                """
+                        new Intl.NumberFormat('en', { style: 'percent', notation: 'compact' }).formatToParts(12).map((part) => part.type + '=' + part.value).join();""",
+                "integer=1,decimal=.,fraction=2,compact=K,percentSign=%");
+    }
+
+    @Test
     public void testResolvedOptions() {
         assertStringWithJavet(
                 """

@@ -21,8 +21,6 @@ import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 
-import java.time.DateTimeException;
-
 public record TemporalInstantToStringOptions(TemporalFractionalSecondDigitsOption fractionalSecondDigitsOption,
         TemporalRoundingMode roundingMode, TemporalUnit smallestUnit,
         String timeZoneId) implements TemporalTimePrecision {
@@ -49,27 +47,16 @@ public record TemporalInstantToStringOptions(TemporalFractionalSecondDigitsOptio
             return null;
         }
 
-        String timeZoneId = null;
-        if (!(timeZoneValue instanceof JSUndefined) && timeZoneValue != null) {
-            if (!(timeZoneValue instanceof JSString timeZoneString)) {
-                return context.rejectTypeError("Temporal error: Time zone must be string");
-            }
-            timeZoneId = TemporalTimeZone.parseTimeZoneIdentifierString(context, timeZoneString.value());
-            if (context.hasPendingException()) {
-                return null;
-            }
-        }
-
         TemporalPlainTimeToStringSettings time = options.resolve(context, fractionalSecondDigitsOption,
                 TemporalUnit.MINUTE, "Temporal error: Invalid smallest unit.");
         if (time == null) {
             return null;
         }
-        if (timeZoneId != null) {
-            try {
-                TemporalTimeZone.resolveTimeZone(timeZoneId);
-            } catch (DateTimeException invalidTimeZoneException) {
-                return context.rejectRangeError("Temporal error: Invalid time zone: " + timeZoneId);
+        String timeZoneId = null;
+        if (!JSTypeChecking.isUndefinedOrMissing(timeZoneValue)) {
+            timeZoneId = TemporalTimeZone.toTimeZoneIdentifier(context, timeZoneValue);
+            if (timeZoneId == null) {
+                return null;
             }
         }
 

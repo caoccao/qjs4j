@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.temporal;
 
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.JSTemporalZonedDateTime;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.temporal.iso.*;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalOffsetParts;
@@ -37,13 +38,13 @@ public final class TemporalTimeZone {
     private static final Map<String, String> AVAILABLE_TIME_ZONE_IDS_BY_LOWERCASE = createAvailableTimeZoneIdentifierLookup();
     private static final BigInteger BILLION = TemporalConstants.BI_SECOND_NANOSECONDS;
     private static final Pattern OFFSET_BASIC_PATTERN = Pattern
-            .compile("^([+\\-\\u2212])(\\d{2})(\\d{2})(?:(\\d{2})(?:\\.(\\d{1,9}))?)?$");
+            .compile("^([+\\-])(\\d{2})(\\d{2})(?:(\\d{2})(?:\\.(\\d{1,9}))?)?$");
     private static final Pattern OFFSET_EXTENDED_PATTERN = Pattern
-            .compile("^([+\\-\\u2212])(\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.(\\d{1,9}))?)?$");
-    private static final Pattern OFFSET_HOUR_ONLY_PATTERN = Pattern.compile("^([+\\-\\u2212])(\\d{2})$");
+            .compile("^([+\\-])(\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.(\\d{1,9}))?)?$");
+    private static final Pattern OFFSET_HOUR_ONLY_PATTERN = Pattern.compile("^([+\\-])(\\d{2})$");
     private static final int SECONDS_PER_HOUR = 3_600;
     private static final int SECONDS_PER_MINUTE = 60;
-    private static final Pattern SIMPLE_OFFSET_PATTERN = Pattern.compile("^([+\\-\\u2212])(\\d{2}):(\\d{2})$");
+    private static final Pattern SIMPLE_OFFSET_PATTERN = Pattern.compile("^([+\\-])(\\d{2}):(\\d{2})$");
     private static final Map<String, String> SUPPLEMENTARY_TIME_ZONE_IDS = Map.of("est", "EST", "mst", "MST", "hst",
             "HST", "gmt+0", "GMT+0", "gmt-0", "GMT-0", "gmt0", "GMT0", "roc", "ROC");
 
@@ -130,77 +131,22 @@ public final class TemporalTimeZone {
     private TemporalTimeZone() {
     }
 
-    public static String canonicalizeTimeZoneIdentifier(String timeZoneText) {
-        String normalizedTimeZoneText = Ascii.toLowerCase(timeZoneText);
-        String canonicalSupplementaryTimeZoneId = SUPPLEMENTARY_TIME_ZONE_IDS.get(normalizedTimeZoneText);
-        if (canonicalSupplementaryTimeZoneId != null) {
-            return canonicalSupplementaryTimeZoneId;
-        }
-        String canonicalAvailableTimeZoneId = AVAILABLE_TIME_ZONE_IDS_BY_LOWERCASE.get(normalizedTimeZoneText);
-        if (canonicalAvailableTimeZoneId != null) {
-            return canonicalAvailableTimeZoneId;
-        }
-        if ("ut".equals(normalizedTimeZoneText)) {
-            return "UT";
-        }
-        try {
-            ZoneOffset zoneOffset = ZoneOffset.of(timeZoneText);
-            if (zoneOffset.getTotalSeconds() % 60 != 0) {
-                return timeZoneText;
-            } else {
-                return formatOffset(zoneOffset.getTotalSeconds());
-            }
-        } catch (DateTimeException ignoredException) {
-            return timeZoneText;
-        }
-    }
-
-    public static String canonicalizeTimeZoneIdentifierForEquals(JSContext context, String timeZoneId) {
-        return canonicalizeTimeZoneIdentifierForEquals(context, timeZoneId, TIME_ZONE_PRIMARY_IDENTIFIERS);
-    }
-
-    public static String canonicalizeTimeZoneIdentifierForEquals(JSContext context, String timeZoneId,
-            Map<String, String> primaryTimeZoneIdentifiersByLowercase) {
-        if (timeZoneId == null || timeZoneId.isEmpty()) {
-            return timeZoneId;
-        }
-        String normalizedTimeZoneId = timeZoneId.replace('\u2212', '-');
-        if ("Z".equals(normalizedTimeZoneId)) {
-            return "offset:+00:00";
-        }
-        try {
-            ZoneOffset zoneOffset = ZoneOffset.of(normalizedTimeZoneId);
-            return "offset:" + formatOffset(zoneOffset.getTotalSeconds());
-        } catch (DateTimeException ignoredException) {
-            String canonicalTimeZoneId = parseTimeZoneIdentifierString(context, normalizedTimeZoneId);
-            if (context.hasPendingException() || canonicalTimeZoneId == null) {
-                return "named:" + normalizedTimeZoneId;
-            }
-            String lowerCaseTimeZoneId = Ascii.toLowerCase(canonicalTimeZoneId);
-            String primaryTimeZoneId = primaryTimeZoneIdentifiersByLowercase.get(lowerCaseTimeZoneId);
-            if (primaryTimeZoneId == null) {
-                primaryTimeZoneId = canonicalTimeZoneId;
-            }
-            return "named:" + primaryTimeZoneId;
-        }
-    }
-
     private static Map<String, String> createAvailableTimeZoneIdentifierLookup() {
         List<String> availableTimeZoneIdentifiers = new ArrayList<>(ZoneId.getAvailableZoneIds());
         Collections.sort(availableTimeZoneIdentifiers);
         Map<String, String> availableTimeZoneIdentifiersByLowercase = new HashMap<>(
                 availableTimeZoneIdentifiers.size());
         for (String availableTimeZoneIdentifier : availableTimeZoneIdentifiers) {
+            if (availableTimeZoneIdentifier.startsWith("SystemV/")) {
+                // The only names of Java that are not in the time zone database.
+                continue;
+            }
             String normalizedTimeZoneIdentifier = Ascii.toLowerCase(availableTimeZoneIdentifier);
             if (!availableTimeZoneIdentifiersByLowercase.containsKey(normalizedTimeZoneIdentifier)) {
                 availableTimeZoneIdentifiersByLowercase.put(normalizedTimeZoneIdentifier, availableTimeZoneIdentifier);
             }
         }
         return Map.copyOf(availableTimeZoneIdentifiersByLowercase);
-    }
-
-    public static String extractOffsetText(String text) {
-        return extractOffsetText(text, Math.max(text.indexOf('T'), text.indexOf('t')));
     }
 
     public static String extractOffsetText(String text, int timeSeparatorIndex) {
@@ -269,10 +215,6 @@ public final class TemporalTimeZone {
                 .add(BigInteger.valueOf(transInstant.getNano()));
     }
 
-    public static boolean hasOffsetDesignator(String text) {
-        return hasOffsetDesignator(text, Math.max(text.indexOf('T'), text.indexOf('t')));
-    }
-
     public static boolean hasOffsetDesignator(String text, int timeSeparatorIndex) {
         return offsetDesignatorIndex(text, timeSeparatorIndex) >= 0;
     }
@@ -293,12 +235,6 @@ public final class TemporalTimeZone {
         return false;
     }
 
-    public static boolean isValidOffsetString(String offsetText) {
-        TemporalOffsetParts parts = parseOffsetParts(offsetText);
-        return parts != null && parts.hasValidHoursAndMinutes()
-                && (parts.secondsText() == null || Integer.parseInt(parts.secondsText()) <= 59);
-    }
-
     public static boolean isValidTimeZoneOffsetWithoutSeconds(String offsetText) {
         TemporalOffsetParts parts = parseOffsetParts(offsetText);
         return parts != null && parts.hasValidHoursAndMinutes() && parts.secondsText() == null
@@ -312,7 +248,7 @@ public final class TemporalTimeZone {
                 if (ch == '[') {
                     break;
                 }
-                if (ch == 'Z' || ch == 'z' || ch == '+' || ch == '-' || ch == '\u2212') {
+                if (ch == 'Z' || ch == 'z' || ch == '+' || ch == '-') {
                     return i;
                 }
             }
@@ -349,7 +285,7 @@ public final class TemporalTimeZone {
             return null;
         }
 
-        int sign = ("-".equals(offsetMatcher.group(1)) || "\u2212".equals(offsetMatcher.group(1))) ? -1 : 1;
+        int sign = "-".equals(offsetMatcher.group(1)) ? -1 : 1;
         return sign * (hourValue * SECONDS_PER_HOUR + minuteValue * SECONDS_PER_MINUTE);
     }
 
@@ -358,7 +294,7 @@ public final class TemporalTimeZone {
             return null;
         }
         char sign = offsetText.charAt(0);
-        if (sign != '+' && sign != '-' && sign != '\u2212') {
+        if (sign != '+' && sign != '-') {
             return null;
         }
         if (offsetText.length() == 3) {
@@ -384,59 +320,35 @@ public final class TemporalTimeZone {
         return offsetParts.totalSeconds();
     }
 
-    public static String parseTimeZoneIdentifierString(JSContext context, String timeZoneText) {
-        if (timeZoneText.isEmpty()) {
-            return context.rejectRangeError("Temporal error: Invalid time zone.");
+    /**
+     * The identifier of an available time zone as the time zone database writes it, or of an offset with hours and
+     * minutes (ParseTimeZoneIdentifier and GetAvailableNamedTimeZoneIdentifier).
+     *
+     * @param context
+     *            the context, which gets a RangeError for anything else
+     * @param text
+     *            the identifier, whose name can be in any case
+     * @return the identifier, or null after an error
+     */
+    public static String parseTimeZoneIdentifier(JSContext context, String text) {
+        if (isValidTimeZoneOffsetWithoutSeconds(text)) {
+            return formatOffset(parseOffsetSeconds(text));
         }
-        char firstCharacter = timeZoneText.charAt(0);
-        boolean startsWithDateCharacter = Ascii.isDigit(firstCharacter) || firstCharacter == '+'
-                || firstCharacter == '-' || firstCharacter == '\u2212';
-        boolean looksLikeIsoDateTime = startsWithDateCharacter
-                && (timeZoneText.contains("T") || timeZoneText.contains("t")) && timeZoneText.contains("-");
-        if (!looksLikeIsoDateTime) {
-            return canonicalizeTimeZoneIdentifier(timeZoneText);
-        }
-
-        if (timeZoneText.contains("[")) {
-            String adjustedTimeZoneText = timeZoneText;
-            if (adjustedTimeZoneText.contains(":60")) {
-                adjustedTimeZoneText = adjustedTimeZoneText.replace(":60", ":59");
-            }
-            String offsetText = extractOffsetText(adjustedTimeZoneText);
-            if (offsetText != null && !isValidOffsetString(offsetText)) {
-                return TemporalError.INVALID_OFFSET_STRING.reject(context);
-            }
-            IsoZonedDateTimeOffset parsedZonedDateTime = IsoZonedDateTimeOffset.parseZonedDateTimeString(context,
-                    adjustedTimeZoneText);
-            if (parsedZonedDateTime == null || context.hasPendingException()) {
-                return null;
-            }
-            return canonicalizeTimeZoneIdentifier(parsedZonedDateTime.timeZoneId());
-        }
-
-        if (!hasOffsetDesignator(timeZoneText)) {
-            return context.rejectRangeError("Temporal error: Invalid time zone.");
-        }
-        String offsetText = extractOffsetText(timeZoneText);
-        if (offsetText != null && !isValidTimeZoneOffsetWithoutSeconds(offsetText)) {
-            return TemporalError.INVALID_OFFSET_STRING.reject(context);
-        }
-        IsoDateTimeOffset parsedInstant = IsoDateTimeOffset.parseInstantString(context, timeZoneText);
-        if (parsedInstant == null || context.hasPendingException()) {
-            return null;
-        }
-        if (parsedInstant.offset().totalSeconds() == 0) {
-            return "UTC";
-        } else {
-            return formatOffset(parsedInstant.offset().totalSeconds());
-        }
+        String name = Ascii.toLowerCase(text);
+        String identifier = SUPPLEMENTARY_TIME_ZONE_IDS.getOrDefault(name,
+                AVAILABLE_TIME_ZONE_IDS_BY_LOWERCASE.get(name));
+        return identifier == null ? context.rejectRangeError("Temporal error: Invalid time zone: " + text) : identifier;
     }
 
-    public static String requireTimeZoneIdentifier(JSContext context, JSValue timeZoneLike) {
-        if (!(timeZoneLike instanceof JSString timeZoneString)) {
-            return context.rejectTypeError("Temporal error: Time zone must be string.");
-        }
-        return parseTimeZoneIdentifierString(context, timeZoneString.value());
+    /**
+     * The identifier that all names of the same time zone have in common, for comparisons.
+     *
+     * @param timeZoneId
+     *            the identifier of a time zone
+     * @return the primary identifier
+     */
+    public static String primaryTimeZoneIdentifier(String timeZoneId) {
+        return TIME_ZONE_PRIMARY_IDENTIFIERS.getOrDefault(Ascii.toLowerCase(timeZoneId), timeZoneId);
     }
 
     /**
@@ -450,13 +362,11 @@ public final class TemporalTimeZone {
             }
             return ZoneOffset.ofTotalSeconds(fixedOffsetSeconds);
         }
-        String normalizedTimeZoneId = Ascii.toLowerCase(timeZoneId);
         // Resolve links through the same primary identifiers used by equals(). Older
         // JDK time-zone databases may still give a link its own historical rules.
         // The ZonedDateTime retains the supplied identifier for timeZoneId and display.
-        String primaryTimeZoneId = TIME_ZONE_PRIMARY_IDENTIFIERS.getOrDefault(normalizedTimeZoneId, timeZoneId);
         try {
-            return ZoneId.of(primaryTimeZoneId);
+            return ZoneId.of(primaryTimeZoneIdentifier(timeZoneId));
         } catch (DateTimeException ignored) {
             ZoneOffset zoneOffset = ZoneOffset.of(timeZoneId);
             if (zoneOffset.getTotalSeconds() % 60 != 0) {
@@ -470,6 +380,10 @@ public final class TemporalTimeZone {
      * Returns epoch nanoseconds for the first instant of the given date in the specified timezone.
      */
     public static BigInteger startOfDayToEpochNs(IsoDate isoDate, String timeZoneId) {
+        Integer fixedOffsetSeconds = parseFixedOffsetSeconds(timeZoneId);
+        if (fixedOffsetSeconds != null) {
+            return utcDateTimeToEpochNs(isoDate, IsoTime.MIDNIGHT, fixedOffsetSeconds);
+        }
         ZoneId zoneId = resolveTimeZone(timeZoneId);
         LocalDate localDate = LocalDate.of(isoDate.year(), isoDate.month(), isoDate.day());
         Instant instant = localDate.atStartOfDay(zoneId).toInstant();
@@ -486,6 +400,26 @@ public final class TemporalTimeZone {
             nanoAdjust += 1_000_000_000;
         }
         return Instant.ofEpochSecond(seconds, nanoAdjust);
+    }
+
+    /**
+     * The identifier of the time zone that a method gets as its argument (ToTemporalTimeZoneIdentifier).
+     *
+     * @param context
+     *            the context, which gets a TypeError or a RangeError when the argument has no time zone
+     * @param timeZoneLike
+     *            the argument: a string, or an object with a time zone
+     * @return the identifier, or null after an error
+     */
+    public static String toTimeZoneIdentifier(JSContext context, JSValue timeZoneLike) {
+        if (timeZoneLike instanceof JSTemporalZonedDateTime zonedDateTime) {
+            return zonedDateTime.getTimeZoneId();
+        }
+        if (!(timeZoneLike instanceof JSString text)) {
+            return context.rejectTypeError("Temporal error: Time zone must be string or ZonedDateTime object.");
+        }
+        String timeZone = IsoDateTimeParser.parseTimeZone(context, text.value());
+        return timeZone == null ? null : parseTimeZoneIdentifier(context, timeZone);
     }
 
     /**

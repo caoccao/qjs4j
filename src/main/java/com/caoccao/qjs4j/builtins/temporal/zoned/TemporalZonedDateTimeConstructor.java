@@ -69,11 +69,7 @@ public final class TemporalZonedDateTimeConstructor {
             context.throwTypeError("Temporal error: Time zone must be string");
             return JSUndefined.INSTANCE;
         }
-        if (timeZoneString.value().indexOf('[') >= 0) {
-            context.throwRangeError("Temporal error: Invalid time zone: " + timeZoneString.value());
-            return JSUndefined.INSTANCE;
-        }
-        String timeZoneId = TemporalOffsetInterpretation.resolveTimeZoneIdentifier(context, timeZoneString.value());
+        String timeZoneId = TemporalTimeZone.parseTimeZoneIdentifier(context, timeZoneString.value());
         if (context.hasPendingException() || timeZoneId == null) {
             return JSUndefined.INSTANCE;
         }
@@ -141,7 +137,7 @@ public final class TemporalZonedDateTimeConstructor {
 
     private static JSValue createZonedDateTimeFromString(JSContext context, String input, IsoZonedDateTimeOffset parsed,
             TemporalZonedDateTimeOptions options) {
-        String timeZoneId = TemporalOffsetInterpretation.resolveTimeZoneIdentifier(context, parsed.timeZoneId());
+        String timeZoneId = TemporalTimeZone.parseTimeZoneIdentifier(context, parsed.timeZoneId());
         if (context.hasPendingException() || timeZoneId == null) {
             return JSUndefined.INSTANCE;
         }
@@ -333,27 +329,7 @@ public final class TemporalZonedDateTimeConstructor {
             return TemporalError.INVALID_DATE_TIME_ARGUMENT.reject(context);
         }
 
-        String timeZoneId;
-        if (timeZoneValue instanceof JSTemporalZonedDateTime zonedDateTime) {
-            timeZoneId = zonedDateTime.getTimeZoneId();
-        } else if (timeZoneValue instanceof JSString timeZoneString) {
-            timeZoneId = TemporalOffsetInterpretation.normalizeTimeZoneIdentifier(context, timeZoneString.value());
-            if (context.hasPendingException() || timeZoneId == null) {
-                return null;
-            }
-        } else {
-            return context.rejectTypeError("Temporal error: Time zone must be string.");
-        }
-
-        if (!TemporalOffsetInterpretation.isOffsetTimeZoneIdentifier(timeZoneId)) {
-            try {
-                TemporalTimeZone.resolveTimeZone(timeZoneId);
-            } catch (DateTimeException invalidTimeZoneException) {
-                return context.rejectRangeError("Temporal error: Invalid time zone: " + timeZoneId);
-            }
-        }
-
-        return timeZoneId;
+        return TemporalTimeZone.toTimeZoneIdentifier(context, timeZoneValue);
     }
 
     public static JSValue toTemporalZonedDateTime(JSContext context, JSValue item) {

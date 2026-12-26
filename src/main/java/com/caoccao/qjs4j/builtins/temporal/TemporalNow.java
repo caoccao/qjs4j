@@ -44,21 +44,7 @@ public final class TemporalNow {
         if (args.length == 0 || args[0] instanceof JSUndefined || args[0] == null) {
             return ZoneId.systemDefault().getId();
         }
-        JSValue timeZoneValue = args[0];
-        if (!(timeZoneValue instanceof JSString timeZoneString)) {
-            return context.rejectTypeError("Temporal error: Time zone must be string");
-        }
-
-        String normalizedTimeZoneId = TemporalTimeZone.parseTimeZoneIdentifierString(context, timeZoneString.value());
-        if (context.hasPendingException() || normalizedTimeZoneId == null) {
-            return null;
-        }
-        try {
-            TemporalTimeZone.resolveTimeZone(normalizedTimeZoneId);
-        } catch (Exception ignored) {
-            return context.rejectRangeError("Temporal error: Invalid time zone: " + normalizedTimeZoneId);
-        }
-        return normalizedTimeZoneId;
+        return TemporalTimeZone.toTimeZoneIdentifier(context, args[0]);
     }
 
     public static JSValue instant(JSContext context, JSValue thisArg, JSValue[] args) {

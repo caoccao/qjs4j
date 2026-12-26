@@ -171,7 +171,7 @@ public final class TemporalPlainDateTimePrototype {
         }
 
         JSValue temporalTimeZoneLike = JSValue.argumentOrUndefined(args, 0);
-        String timeZoneId = TemporalTimeZone.requireTimeZoneIdentifier(context, temporalTimeZoneLike);
+        String timeZoneId = TemporalTimeZone.toTimeZoneIdentifier(context, temporalTimeZoneLike);
         if (context.hasPendingException() || timeZoneId == null) {
             return JSUndefined.INSTANCE;
         }

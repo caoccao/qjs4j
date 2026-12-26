@@ -16,8 +16,10 @@
 
 package com.caoccao.qjs4j.core;
 
-import com.caoccao.qjs4j.core.intl.IntlDurationUnitFormat;
 import com.caoccao.qjs4j.core.intl.IntlServiceObject;
+import com.caoccao.qjs4j.core.intl.NumberFormatter;
+import com.caoccao.qjs4j.core.intl.NumberPart;
+import com.caoccao.qjs4j.core.intl.NumberValue;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
@@ -25,8 +27,6 @@ import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.*;
-
-import static com.caoccao.qjs4j.core.intl.IntlDurationUnitFormat.UNIT_NAMES;
 
 /**
  * Intl.DurationFormat instance object. Stores all resolved options per the Intl.DurationFormat proposal.
@@ -52,13 +52,21 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
             "millisecond", "microsecond", "nanosecond"};
     static final String[] SUBSECOND_UNIT_STYLES = {"long", "short", "narrow", "numeric"};
     static final String[] TIME_UNIT_STYLES = {"long", "short", "narrow", "numeric", "2-digit"};
+    /**
+     * Units in table order.
+     */
+    public static final List<String> UNIT_NAMES = List.of("years", "months", "weeks", "days", "hours", "minutes",
+            "seconds", "milliseconds", "microseconds", "nanoseconds");
 
     private final Integer fractionalDigits;
     private JSIntlListFormat listFormat;
+    /** The formats of the units with and without a sign, which are created when they are needed. */
+    private final JSIntlNumberFormat[] numberFormats = new JSIntlNumberFormat[UNIT_NAMES.size() * 2];
     private final String numberingSystem;
     private final String style;
+    /** What separates hours, minutes and seconds in numeric styles. */
+    private final String timeSeparator;
     private final String[] unitDisplays;
-    private IntlDurationUnitFormat[] unitFormats;
     private final String[] unitStyles;
 
     public JSIntlDurationFormat(JSContext context, Locale locale, String numberingSystem, String style,
@@ -69,6 +77,7 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
         this.unitStyles = unitStyles.clone();
         this.unitDisplays = unitDisplays.clone();
         this.fractionalDigits = fractionalDigits;
+        timeSeparator = NumberFormatter.timeSeparator(locale, numberingSystem);
     }
 
     @Override
@@ -137,28 +146,15 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
     public String formatDuration(Map<String, Double> durationValues) {
         List<String> result = new ArrayList<>();
         forEachDisplayedUnit(durationValues, (index, value, fraction, suppressSign, append) -> {
-            String formatted = formatUnit(index, value, fraction, suppressSign);
+            String formatted = numberFormat(index, fraction != null, suppressSign).format(toNumber(value, fraction));
             if (append) {
                 int last = result.size() - 1;
-                result.set(last, result.get(last) + ":" + formatted);
+                result.set(last, result.get(last) + timeSeparator + formatted);
             } else {
                 result.add(formatted);
             }
         });
         return unitListFormat().format(result);
-    }
-
-    private String formatUnit(int index, double value, BigDecimal fraction, boolean suppressSign) {
-        String formatted = unitFormat(index, fraction != null).format(value, fraction, suppressSign);
-        if ("digital".equals(style) && "day".equals(SINGULAR_UNIT_NAMES[index]) && Math.abs(value) >= 1000
-                && formatted.endsWith(" day")) {
-            return formatted + "s";
-        }
-        return formatted;
-    }
-
-    private List<FormatPart> formatUnitParts(int index, double value, BigDecimal fraction, boolean suppressSign) {
-        return unitFormat(index, fraction != null).parts(value, fraction, suppressSign);
     }
 
     public Integer getFractionalDigits() {
@@ -181,6 +177,22 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
         return unitStyles[index];
     }
 
+    private synchronized JSIntlNumberFormat numberFormat(int index, boolean fractional, boolean suppressSign) {
+        // Whether a unit has a fraction depends on the style of the next unit, so it is always the same here.
+        int slot = index * 2 + (suppressSign ? 1 : 0);
+        if (numberFormats[slot] == null) {
+            String unitStyle = unitStyles[index];
+            boolean numeric = isNumericStyle(unitStyle);
+            int minimumDecimals = fractional && fractionalDigits != null ? fractionalDigits : 0;
+            int maximumDecimals = fractional && fractionalDigits == null ? 9 : minimumDecimals;
+            numberFormats[slot] = new JSIntlNumberFormat(context, locale, numeric ? "decimal" : "unit", null,
+                    numeric ? "false" : "auto", "2-digit".equals(unitStyle) ? 2 : 1, minimumDecimals, maximumDecimals,
+                    false, 0, numeric ? null : SINGULAR_UNIT_NAMES[index], numeric ? null : unitStyle,
+                    suppressSign ? "never" : "auto", "trunc", numberingSystem);
+        }
+        return numberFormats[slot];
+    }
+
     /**
      * Partition a duration into formatted parts (PartitionDurationFormatPattern).
      *
@@ -194,13 +206,14 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
             List<FormatPart> group;
             if (append) {
                 group = result.get(result.size() - 1);
-                group.add(new FormatPart("literal", ":", null));
+                group.add(new FormatPart("literal", timeSeparator, null));
             } else {
                 group = new ArrayList<>();
                 result.add(group);
             }
-            for (FormatPart part : formatUnitParts(index, value, fraction, suppressSign)) {
-                group.add(new FormatPart(part.type(), part.value(), SINGULAR_UNIT_NAMES[index]));
+            for (NumberPart part : numberFormat(index, fraction != null, suppressSign)
+                    .parts(toNumber(value, fraction))) {
+                group.add(new FormatPart(part.type(), part.text(), SINGULAR_UNIT_NAMES[index]));
             }
         });
 
@@ -230,23 +243,6 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
         }
 
         return flattened;
-    }
-
-    private synchronized IntlDurationUnitFormat unitFormat(int index, boolean fractional) {
-        if (unitFormats == null) {
-            unitFormats = new IntlDurationUnitFormat[unitStyles.length * 2];
-        }
-        int slot = fractional ? index + unitStyles.length : index;
-        IntlDurationUnitFormat format = unitFormats[slot];
-        if (format == null) {
-            String display = unitStyles[index];
-            String unit = isNumericStyle(display) ? null : SINGULAR_UNIT_NAMES[index];
-            int min = fractional ? (fractionalDigits == null ? 0 : fractionalDigits) : -1;
-            int max = fractional ? (fractionalDigits == null ? 9 : fractionalDigits) : -1;
-            format = new IntlDurationUnitFormat(locale, unit, display, "2-digit".equals(display), min, max, fractional);
-            unitFormats[slot] = format;
-        }
-        return format;
     }
 
     private synchronized JSIntlListFormat unitListFormat() {
@@ -323,25 +319,6 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
     }
 
     /**
-     * Format a number with an English time unit, choosing the plural and display width as CLDR does. Printing the
-     * singular unit identifier for every count and width would give "30 minute" where V8 prints "30 minutes", "30 min"
-     * or "30m".
-     *
-     * @param numberPart
-     *            the formatted number
-     * @param unit
-     *            the singular unit identifier
-     * @param unitDisplay
-     *            long, short or narrow
-     * @param locale
-     *            the locale
-     * @return the formatted unit, or null when the locale is not English or the unit is not a time unit
-     */
-    public static String formatEnglishTimeUnit(String numberPart, String unit, String unitDisplay, Locale locale) {
-        return IntlDurationUnitFormat.formatEnglishTimeUnit(numberPart, unit, unitDisplay, locale);
-    }
-
-    /**
      * Simplified ListFormat.formatToParts that matches our JSIntlListFormat logic. For "unit" type: separators are ", "
      * (long/short) or " " (narrow), with no conjunction word (unlike "conjunction" type which uses "and"/"or").
      */
@@ -359,51 +336,6 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
             }
         }
         return parts;
-    }
-
-    public static List<FormatPart> formatToPartsWithUnit(BigDecimal value, String singularUnit, String unitDisplay,
-            boolean suppressSign, int minFractionDigits, int maxFractionDigits, Locale locale) {
-        return new IntlDurationUnitFormat(locale, singularUnit, unitDisplay, false, minFractionDigits,
-                maxFractionDigits, true).parts(0, value, suppressSign);
-    }
-
-    /**
-     * Format a value to parts for unit style formatting.
-     */
-    public static List<FormatPart> formatToPartsWithUnit(double value, String singularUnit, String unitDisplay,
-            boolean suppressSign, Locale locale) {
-        return new IntlDurationUnitFormat(locale, singularUnit, unitDisplay, false, -1, -1, false).parts(value, null,
-                suppressSign);
-    }
-
-    /**
-     * Format a number with unit display, supporting BigDecimal for precision.
-     */
-    public static String formatWithUnit(BigDecimal value, String singularUnit, String unitDisplay, boolean suppressSign,
-            int minFractionDigits, int maxFractionDigits, Locale locale) {
-        return new IntlDurationUnitFormat(locale, singularUnit, unitDisplay, false, minFractionDigits,
-                maxFractionDigits, true).format(0, value, suppressSign);
-    }
-
-    /**
-     * Format a number with unit display, matching Intl.NumberFormat({style:"unit",...}).format() output.
-     *
-     * @param value
-     *            the number to format
-     * @param singularUnit
-     *            the singular unit name (e.g., "year")
-     * @param unitDisplay
-     *            "long", "short", or "narrow"
-     * @param suppressSign
-     *            if true, format absolute value (signDisplay: "never")
-     * @param locale
-     *            the locale
-     * @return formatted string
-     */
-    public static String formatWithUnit(double value, String singularUnit, String unitDisplay, boolean suppressSign,
-            Locale locale) {
-        return new IntlDurationUnitFormat(locale, singularUnit, unitDisplay, false, -1, -1, false).format(value, null,
-                suppressSign);
     }
 
     /**
@@ -587,6 +519,10 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
         durationRecord.put("microseconds", (double) temporalDuration.microseconds());
         durationRecord.put("nanoseconds", (double) temporalDuration.nanoseconds());
         return durationRecord;
+    }
+
+    private static NumberValue toNumber(double value, BigDecimal fraction) {
+        return fraction == null ? NumberValue.of(value) : NumberValue.of(fraction, fraction.signum() < 0);
     }
 
     @FunctionalInterface
