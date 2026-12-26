@@ -323,7 +323,7 @@ public final class TypedArrayPrototype {
         if (JSTypeChecking.isNullish(species)) {
             return fallback;
         }
-        if (requireFunction && !(species instanceof JSFunction)) {
+        if (requireFunction && !JSTypeChecking.isConstructor(species)) {
             return context.throwTypeError("Species is not a constructor");
         }
         return species;
@@ -382,8 +382,8 @@ public final class TypedArrayPrototype {
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            if (joinFn instanceof JSFunction fn) {
-                JSValue result = fn.call(context, thisArg);
+            if (JSTypeChecking.isCallable(joinFn)) {
+                JSValue result = JSCall.call(context, joinFn, thisArg);
                 if (context.hasPendingException()) {
                     return context.getPendingException();
                 }

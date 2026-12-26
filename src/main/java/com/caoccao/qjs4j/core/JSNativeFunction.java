@@ -34,6 +34,8 @@ public final class JSNativeFunction extends JSFunction {
     private final int length;
     private final String name;
     private final boolean requiresNew;
+    /** Whether [[Construct]] leaves the object to the callback; see {@link #markSelfConstructing()}. */
+    private boolean selfConstructing;
 
     public JSNativeFunction(JSContext context, String name, int length, JSNativeCallback callback) {
         this(context, name, length, callback, false, false);
@@ -184,8 +186,22 @@ public final class JSNativeFunction extends JSFunction {
         return isConstructor;
     }
 
+    /** Whether the callback creates the object that {@code new} returns; see {@link #markSelfConstructing()}. */
+    boolean isSelfConstructing() {
+        return selfConstructing;
+    }
+
     public void markCallerTransparent() {
         callerTransparent = true;
+    }
+
+    /**
+     * Mark a constructor whose callback creates the object itself, with the {@linkplain JSCall#newTargetPrototype
+     * prototype of new.target}, which it reads at the point of its algorithm that does. {@code new} gives the callback
+     * no object as {@code this} then, for which it would have to read the prototype a second time.
+     */
+    public void markSelfConstructing() {
+        selfConstructing = true;
     }
 
     public boolean requiresNew() {

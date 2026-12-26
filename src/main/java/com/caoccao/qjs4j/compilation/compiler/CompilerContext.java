@@ -132,24 +132,6 @@ final class CompilerContext {
     Expression optionalChainLink;
     /** {@link ScopeManager#withLevel} where the function is: how many scope objects are around it. */
     int outerWithLevel;
-    /**
-     * The named-function-expression bindings the code being compiled resolves through enclosing parameter environments.
-     * Never null; empty when there are none.
-     * <p>
-     * Set while a default initializer of a function expression whose body redeclares its own name is being compiled,
-     * and inherited by every function nested inside that initializer — everything lexically there is in the parameter
-     * environment, whose outer environment holds the name. A closure created there must capture the bindings by name,
-     * because a direct {@code eval} inside it resolves names at run time and the frame it runs on is the closure's, not
-     * the one whose parameters were being initialized.
-     * <p>
-     * A set rather than one name, because the initializers nest: a named function expression inside another one's
-     * default initializer is inside <em>both</em> parameter environments, and a single slot could only remember the
-     * inner one. It held the inner one, so the outer binding silently disappeared from anything compiled there. A set
-     * rather than a list because membership is the only question asked of it.
-     *
-     * @see JSBytecodeFunction#getInheritedParameterScopeFunctionNames()
-     */
-    Set<String> parameterScopeFunctionNames = Set.of();
     boolean predeclareProgramLexicalsAsLocals;
     Map<String, JSSymbol> privateSymbols;
     final ScopeManager scopeManager;

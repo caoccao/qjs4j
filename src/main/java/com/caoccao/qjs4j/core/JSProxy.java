@@ -62,7 +62,7 @@ public final class JSProxy extends JSObject {
             return runningContext.rejectTypeError("not a function");
         }
 
-        JSValue trapFunc = getCallableTrap("apply", runningContext);
+        JSValue trapFunc = getTrap("apply", runningContext);
         if (runningContext.hasPendingException()) {
             return null;
         }
@@ -81,10 +81,11 @@ public final class JSProxy extends JSObject {
 
         // Call trap: handler.apply(target, thisArg, argumentsList)
         JSValue[] trapArgs = new JSValue[]{target, thisArg, argArray};
-        return callCallableTrap(runningContext, runningContext, trapFunc, trapArgs);
+        return callTrap(runningContext, runningContext, trapFunc, trapArgs);
     }
 
-    private JSValue callCallableTrap(JSContext caller, JSContext trapContext, JSValue trap, JSValue[] args) {
+    /** Call a trap. The result is undefined, or null, when the trap leaves an exception pending in the caller. */
+    private JSValue callTrap(JSContext caller, JSContext trapContext, JSValue trap, JSValue... args) {
         if (trap instanceof JSProxy proxy) {
             // Keep the native trap's interrupt and cross-realm exception boundary without allocating a JS function.
             return JSNativeFunction.callInRealm(caller, trapContext, proxy::apply, handler, args);
@@ -99,22 +100,17 @@ public final class JSProxy extends JSObject {
             return false;
         }
         JSObject object = (JSObject) target;
-        JSValue trap = getTrapMethod(operation, runningContext);
+        JSValue trap = getTrap(operation, runningContext);
         if (runningContext.hasPendingException()) {
             return false;
         }
-        if (trap instanceof JSUndefined) {
-            if (prevent) {
-                object.preventExtensions();
-                return true;
-            }
-            return object.isExtensible();
+        if (trap == null) {
+            return prevent ? object.preventExtensionsWithResult() : object.isExtensible();
         }
-        if (!(trap instanceof JSFunction function)) {
-            runningContext.throwTypeError(operation + " trap must be a function");
+        JSValue result = callTrap(runningContext, runningContext, trap, target);
+        if (runningContext.hasPendingException()) {
             return false;
         }
-        JSValue result = function.call(runningContext, handler, target);
         boolean reported = JSTypeConversions.toBoolean(result) == JSBoolean.TRUE;
         if (prevent) {
             if (reported && object.isExtensible()) {
@@ -124,7 +120,8 @@ public final class JSProxy extends JSObject {
             }
         } else if (reported != object.isExtensible()) {
             runningContext.throwTypeError(
-                    "'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is 'true')");
+                    "'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is '"
+                            + !reported + "')");
             return false;
         }
         return reported;
@@ -143,7 +140,7 @@ public final class JSProxy extends JSObject {
             return runningContext.rejectTypeError("target is not a constructor");
         }
 
-        JSValue trapFunc = getCallableTrap("construct", runningContext);
+        JSValue trapFunc = getTrap("construct", runningContext);
         if (runningContext.hasPendingException()) {
             return null;
         }
@@ -159,11 +156,15 @@ public final class JSProxy extends JSObject {
 
         // Call trap: handler.construct(target, argumentsList, newTarget)
         JSValue[] trapArgs = new JSValue[]{target, argArray, newTarget};
-        JSValue result = callCallableTrap(runningContext, runningContext, trapFunc, trapArgs);
+        JSValue result = callTrap(runningContext, runningContext, trapFunc, trapArgs);
+        if (runningContext.hasPendingException()) {
+            return null;
+        }
 
         // Result must be an object
         if (!(result instanceof JSObject)) {
-            return runningContext.rejectTypeError("construct trap must return an object");
+            return runningContext.rejectTypeError(
+                    "'construct' on proxy: trap returned non-object ('" + JSCall.describeValue(result) + "')");
         }
 
         return result;
@@ -185,28 +186,19 @@ public final class JSProxy extends JSObject {
         // Since JSFunction extends JSObject, target is always a JSObject
         JSObject targetObj = (JSObject) target;
 
-        JSValue trap = handler.get(JSPropertyKey.fromString("defineProperty"));
+        JSValue trap = getTrap("defineProperty", runningContext);
         if (runningContext.hasPendingException()) {
             return false;
         }
-        if (trap instanceof JSNull) {
-            trap = JSUndefined.INSTANCE;
-        }
-        if (trap instanceof JSUndefined) {
+        if (trap == null) {
             return targetObj.defineProperty(key, descriptor);
-        }
-
-        if (!(trap instanceof JSFunction trapFunc)) {
-            runningContext.throwTypeError("defineProperty trap must be a function");
-            return false;
         }
 
         // Convert descriptor to object
         JSObject descObj = descriptor.toPartialDescriptorObject(runningContext);
 
         // Call trap: handler.defineProperty(target, property, descriptor)
-        JSValue[] args = new JSValue[]{target, toKeyValue(key), descObj};
-        JSValue result = trapFunc.call(runningContext, handler, args);
+        JSValue result = callTrap(runningContext, runningContext, trap, target, toKeyValue(key), descObj);
         if (runningContext.hasPendingException()) {
             return false;
         }
@@ -232,18 +224,21 @@ public final class JSProxy extends JSObject {
     public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
         JSContext runningContext = resolveExecutionContext(null);
         boolean strictMode = throwOnFailure;
-        if (rejectRevoked(runningContext, "delete")) {
+        if (rejectRevoked(runningContext, "deleteProperty")) {
             return false;
         }
 
         JSObject targetObj = (JSObject) target;
-        JSValue deleteTrapFunc = getCallableTrap("deleteProperty", runningContext);
+        JSValue deleteTrapFunc = getTrap("deleteProperty", runningContext);
         if (runningContext.hasPendingException()) {
             return false;
         }
         if (deleteTrapFunc != null) {
             JSValue[] args = new JSValue[]{target, toKeyValue(key)};
-            JSValue result = callCallableTrap(runningContext, runningContext, deleteTrapFunc, args);
+            JSValue result = callTrap(runningContext, runningContext, deleteTrapFunc, args);
+            if (runningContext.hasPendingException()) {
+                return false;
+            }
             boolean success = JSTypeConversions.toBoolean(result) == JSBoolean.TRUE;
 
             if (success) {
@@ -299,19 +294,6 @@ public final class JSProxy extends JSObject {
         return get(JSPropertyKey.fromString(propertyName));
     }
 
-    private JSValue getCallableTrap(String trapName, JSContext runningContext) {
-        JSValue trap = getTrapMethod(trapName, runningContext);
-        if (JSTypeChecking.isUndefinedOrMissing(trap)) {
-            return null;
-        }
-        if (JSTypeChecking.isCallable(trap)) {
-            return trap;
-        }
-        String trapValue = JSTypeConversions.toJavaString(runningContext, trap);
-        return runningContext.rejectTypeError(
-                "'" + trapValue + "' returned for property '" + trapName + "' of object '#<Object>' is not a function");
-    }
-
     public JSObject getHandler() {
         return handler;
     }
@@ -333,7 +315,7 @@ public final class JSProxy extends JSObject {
         if (getTrap != null && !(getTrap instanceof JSUndefined) && !(getTrap instanceof JSNull)) {
             if (JSTypeChecking.isCallable(getTrap)) {
                 JSValue[] args = new JSValue[]{target, toKeyValue(key), receiver};
-                JSValue trapResult = callTrapValue(runningContext, getTrap, handler, args);
+                JSValue trapResult = callTrap(runningContext, runningContext, getTrap, args);
                 if (runningContext.hasPendingException()) {
                     return null;
                 }
@@ -349,7 +331,7 @@ public final class JSProxy extends JSObject {
                             String keyStr = key.isString() ? key.asString() : String.valueOf(key.getValue());
                             return runningContext.rejectTypeError("'get' on proxy: property '" + keyStr
                                     + "' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '"
-                                    + JSTypeConversions.toJavaString(runningContext, trapResult) + "')");
+                                    + JSCall.describeValue(trapResult) + "')");
                         }
                     }
 
@@ -361,16 +343,14 @@ public final class JSProxy extends JSObject {
                             String keyStr = key.isString() ? key.asString() : String.valueOf(key.getValue());
                             return runningContext.rejectTypeError("'get' on proxy: property '" + keyStr
                                     + "' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '"
-                                    + JSTypeConversions.toJavaString(runningContext, targetDesc.getValue())
-                                    + "' but got '" + JSTypeConversions.toJavaString(runningContext, trapResult)
-                                    + "')");
+                                    + JSCall.describeValue(targetDesc.getValue()) + "' but got '"
+                                    + JSCall.describeValue(trapResult) + "')");
                         }
                     }
                 }
                 return trapResult;
             } else {
-                return runningContext.rejectTypeError("'" + JSTypeConversions.toString(runningContext, getTrap)
-                        + "' returned for property 'get' of object '#<Object>' is not a function");
+                return rejectTrap("get", getTrap, runningContext);
             }
         }
         // No trap, forward to target
@@ -394,25 +374,25 @@ public final class JSProxy extends JSObject {
 
         JSObject targetObj = (JSObject) target;
 
-        JSValue trap = getTrapMethod("getOwnPropertyDescriptor", runningContext);
-        if (trap == null) {
+        JSValue trap = getTrap("getOwnPropertyDescriptor", runningContext);
+        if (runningContext.hasPendingException()) {
             return null;
         }
-        if (trap instanceof JSUndefined) {
+        if (trap == null) {
             return targetObj.getOwnPropertyDescriptor(key);
         }
 
-        if (!(trap instanceof JSFunction trapFunc)) {
-            return runningContext.rejectTypeError("getOwnPropertyDescriptor trap must be a function");
-        }
-
         // Call trap: handler.getOwnPropertyDescriptor(target, property)
-        JSValue[] args = new JSValue[]{target, toKeyValue(key)};
-        JSValue trapResult = trapFunc.call(runningContext, handler, args);
+        JSValue trapResult = callTrap(runningContext, runningContext, trap, target, toKeyValue(key));
+        if (runningContext.hasPendingException()) {
+            return null;
+        }
 
         // Result must be undefined or object
         if (!(trapResult instanceof JSUndefined) && !(trapResult instanceof JSObject)) {
-            return runningContext.rejectTypeError("getOwnPropertyDescriptor trap must return an object or undefined");
+            return runningContext.rejectTypeError(
+                    "'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property '"
+                            + key.toPropertyString() + "'");
         }
 
         JSPropertyDescriptor targetDesc = targetObj.getOwnPropertyDescriptor(key);
@@ -456,17 +436,19 @@ public final class JSProxy extends JSObject {
     @Override
     public List<JSPropertyKey> getOwnPropertyKeys() {
         JSContext runningContext = resolveExecutionContext(null);
-        if (rejectRevoked(runningContext, "getOwnPropertyKeys")) {
+        if (rejectRevoked(runningContext, "ownKeys")) {
             return new ArrayList<>();
         }
 
-        JSValue ownKeysTrapFunc = getCallableTrap("ownKeys", runningContext);
+        JSValue ownKeysTrapFunc = getTrap("ownKeys", runningContext);
         if (runningContext.hasPendingException()) {
             return new ArrayList<>();
         }
         if (ownKeysTrapFunc != null) {
-            JSValue result = callCallableTrap(runningContext, runningContext, ownKeysTrapFunc, new JSValue[]{target});
-
+            JSValue result = callTrap(runningContext, runningContext, ownKeysTrapFunc, target);
+            if (runningContext.hasPendingException()) {
+                return new ArrayList<>();
+            }
             return ProxyOwnKeys.read(runningContext, (JSObject) target, result);
         }
 
@@ -480,31 +462,29 @@ public final class JSProxy extends JSObject {
     @Override
     public JSObject getPrototype() {
         JSContext runningContext = resolveExecutionContext(null);
-        if (rejectRevoked(runningContext, "getPrototype")) {
+        if (rejectRevoked(runningContext, "getPrototypeOf")) {
             return null;
         }
 
         JSObject targetObj = (JSObject) target;
 
-        JSValue trap = getTrapMethod("getPrototypeOf", runningContext);
-        if (trap == null) {
+        JSValue trap = getTrap("getPrototypeOf", runningContext);
+        if (runningContext.hasPendingException()) {
             return null;
         }
-        if (trap instanceof JSUndefined) {
+        if (trap == null) {
             return targetObj.getPrototype();
         }
 
-        if (!JSTypeChecking.isCallable(trap)) {
-            return runningContext.rejectTypeError("getPrototypeOf trap must be a function");
-        }
-
         // Call trap: handler.getPrototypeOf(target)
-        JSValue[] args = new JSValue[]{target};
-        JSValue result = callTrapValue(runningContext, trap, handler, args);
+        JSValue result = callTrap(runningContext, runningContext, trap, target);
+        if (runningContext.hasPendingException()) {
+            return null;
+        }
 
         // Validate result is null or object
         if (!(result instanceof JSNull) && !(result instanceof JSObject)) {
-            return runningContext.rejectTypeError("proxy getPrototypeOf handler must return an object or null");
+            return runningContext.rejectTypeError("'getPrototypeOf' on proxy: trap returned neither object nor null");
         }
         JSObject handlerPrototype = result instanceof JSNull ? null : (JSObject) result;
 
@@ -525,26 +505,18 @@ public final class JSProxy extends JSObject {
     }
 
     /**
-     * Read a trap from the handler, following QuickJS get_proxy_method(). A getter on the handler runs in its own realm
-     * and leaves its error in the executing context.
+     * Read a trap from the handler, which is any callable value, a proxy included. A getter on the handler runs in its
+     * own realm and leaves its error in the executing context.
      *
-     * @return the trap, undefined for none; null with the exception pending when the proxy is revoked or reading the
-     *         trap threw
+     * @return the trap; null for none, and with the exception pending when reading it threw or it is not callable
      */
-    private JSValue getTrapMethod(String trapName, JSContext runningContext) {
-        if (rejectRevoked(runningContext, "getTrapMethod")) {
+    private JSValue getTrap(String trapName, JSContext runningContext) {
+        JSValue trap = handler.get(JSPropertyKey.fromString(trapName));
+        if (runningContext.hasPendingException() || JSTypeChecking.isUndefinedOrMissing(trap)
+                || trap instanceof JSNull) {
             return null;
         }
-
-        JSValue method = handler.get(JSPropertyKey.fromString(trapName));
-        if (runningContext.hasPendingException()) {
-            return null;
-        }
-        // Treat null as undefined
-        if (method instanceof JSNull) {
-            return JSUndefined.INSTANCE;
-        }
-        return method;
+        return JSTypeChecking.isCallable(trap) ? trap : rejectTrap(trapName, trap, runningContext);
     }
 
     /**
@@ -566,13 +538,16 @@ public final class JSProxy extends JSObject {
         }
 
         JSObject targetObj = (JSObject) target;
-        JSValue hasTrapFunc = getCallableTrap("has", runningContext);
+        JSValue hasTrapFunc = getTrap("has", runningContext);
         if (runningContext.hasPendingException()) {
             return false;
         }
         if (hasTrapFunc != null) {
             JSValue[] args = new JSValue[]{target, toKeyValue(key)};
-            JSValue result = callCallableTrap(runningContext, runningContext, hasTrapFunc, args);
+            JSValue result = callTrap(runningContext, runningContext, hasTrapFunc, args);
+            if (runningContext.hasPendingException()) {
+                return false;
+            }
             boolean trapResult = JSTypeConversions.toBoolean(result) == JSBoolean.TRUE;
 
             if (!trapResult) {
@@ -660,13 +635,16 @@ public final class JSProxy extends JSObject {
 
         JSObject targetObj = (JSObject) target;
         JSContext trapContext = resolveExecutionContext(null);
-        JSValue setTrapFunc = getCallableTrap("set", trapContext);
+        JSValue setTrapFunc = getTrap("set", trapContext);
         if (effectiveContext.hasPendingException()) {
             return false;
         }
         if (setTrapFunc != null) {
             JSValue[] args = new JSValue[]{target, toKeyValue(key), value, receiver};
-            JSValue result = callCallableTrap(effectiveContext, trapContext, setTrapFunc, args);
+            JSValue result = callTrap(effectiveContext, trapContext, setTrapFunc, args);
+            if (effectiveContext.hasPendingException()) {
+                return false;
+            }
             boolean trapResult = JSTypeConversions.toBoolean(result) == JSBoolean.TRUE;
 
             if (!trapResult) {
@@ -698,7 +676,7 @@ public final class JSProxy extends JSObject {
         }
 
         boolean success = targetObj.setWithResult(key, value, receiver);
-        if (!success && throwOnFailure && effectiveContext.isStrictMode()) {
+        if (!success && throwOnFailure && effectiveContext.isStrictMode() && !effectiveContext.hasPendingException()) {
             effectiveContext.throwTypeError(
                     "'set' on proxy: trap returned falsish for property '" + key.toPropertyString() + "'");
         }
@@ -714,6 +692,11 @@ public final class JSProxy extends JSObject {
             runningContext.throwTypeError("Cannot perform '" + operation + "' on a proxy that has been revoked");
         }
         return revoked;
+    }
+
+    private JSValue rejectTrap(String trapName, JSValue trap, JSContext runningContext) {
+        return runningContext.rejectTypeError("'" + JSCall.describeValue(trap) + "' returned for property '" + trapName
+                + "' of object '#<Object>' is not a function");
     }
 
     private JSContext resolveExecutionContext(JSContext explicitContext) {
@@ -768,13 +751,13 @@ public final class JSProxy extends JSObject {
 
     public boolean setPrototypeWithResult(JSObject proto) {
         JSContext runningContext = resolveExecutionContext(null);
-        if (rejectRevoked(runningContext, "setPrototype")) {
+        if (rejectRevoked(runningContext, "setPrototypeOf")) {
             return false;
         }
 
         JSObject targetObj = (JSObject) target;
 
-        JSValue trapFunc = getCallableTrap("setPrototypeOf", runningContext);
+        JSValue trapFunc = getTrap("setPrototypeOf", runningContext);
         if (runningContext.hasPendingException()) {
             return false;
         }
@@ -789,7 +772,10 @@ public final class JSProxy extends JSObject {
 
         // Call trap: handler.setPrototypeOf(target, proto)
         JSValue[] args = new JSValue[]{target, proto == null ? JSNull.INSTANCE : proto};
-        JSValue result = callCallableTrap(runningContext, runningContext, trapFunc, args);
+        JSValue result = callTrap(runningContext, runningContext, trapFunc, args);
+        if (runningContext.hasPendingException()) {
+            return false;
+        }
 
         // Convert to boolean
         boolean boolResult = JSTypeConversions.toBoolean(result).isBooleanTrue();
@@ -833,25 +819,12 @@ public final class JSProxy extends JSObject {
      * Helper to convert JSObject to JSPropertyDescriptor.
      */
     private JSPropertyDescriptor toPropertyDescriptor(JSObject obj) {
-        return JSPropertyDescriptor.fromDescriptorObject(resolveExecutionContext(null), obj, false);
+        return JSPropertyDescriptor.readDefinition(resolveExecutionContext(null), obj, false);
     }
 
     @Override
     public String toString() {
         return "[object Proxy]";
-    }
-
-    /**
-     * Call a trap value that may be a JSFunction or a callable JSProxy.
-     */
-    private static JSValue callTrapValue(JSContext context, JSValue trap, JSValue thisArg, JSValue[] args) {
-        if (trap instanceof JSFunction trapFunc) {
-            return trapFunc.call(context, thisArg, args);
-        }
-        if (trap instanceof JSProxy trapProxy) {
-            return trapProxy.apply(context, thisArg, args);
-        }
-        return context.rejectTypeError("trap is not a function");
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

@@ -38,6 +38,7 @@ public class SharedArrayBufferConstructorTest extends BaseJavetTest {
 
         // Edge case: negative length
         assertRangeError(JSSharedArrayBuffer.create(context, new JSNumber(-1)));
+        context.clearPendingException();
 
         // Edge case: non-numeric length
         assertThat(JSSharedArrayBuffer.create(context, new JSString("32"))).isInstanceOfSatisfying(

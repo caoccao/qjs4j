@@ -18,8 +18,6 @@ package com.caoccao.qjs4j.core.eval;
 
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
-import com.caoccao.qjs4j.core.JSUndefined;
-import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
@@ -60,21 +58,6 @@ final class EvalCallerBindings {
     }
 
     /**
-     * ES2024 15.2.5: a default initializer runs in the parameter environment, whose outer environment holds the named
-     * function expression's own binding. A {@code var}, lexical, class or function declaration of that name in the body
-     * is a different binding, and it does not exist yet. Both are slots of one flattened frame and the name maps to the
-     * body one, so while the frame is still initializing parameters the name denotes the function.
-     */
-    private void bindParameterFunction(JSEvalEnvironment environment) {
-        int selfLocalIndex = callerFunction.getSelfLocalIndex();
-        if (selfLocalIndex >= 0 && callerFunction.isOwnParameterScopeActive(callerFrame)) {
-            JSValue function = callerFrame.getLocals()[selfLocalIndex];
-            environment.bind(callerFunction.getParameterScopeFunctionName(),
-                    new VarRef(function != null ? function : JSUndefined.INSTANCE), JSEvalBinding.Kind.FUNCTION_NAME);
-        }
-    }
-
-    /**
      * Give the eval the bindings around the call: the caller's locals and captures, then the locals of the functions
      * that enclose the caller. The environment of the caller has those around an eval that created it.
      *
@@ -92,18 +75,16 @@ final class EvalCallerBindings {
         VarRef[] captures = callerFunction.getVarRefs();
         if (captures != null) {
             EvalSurroundings surroundings = directEvalScope.getSurroundings();
-            Set<String> functionNames = callerFunction.getInheritedParameterScopeFunctionNames();
             for (int captureSlot = 0; captureSlot < captures.length; captureSlot++) {
                 String name = callerFunction.getCapturedVarName(captureSlot);
                 if (isBindable(environment, name, searchedSource)) {
                     // A named function expression's own name is immutable; a function declaration's own name is a
                     // binding of the code around it like any other.
-                    JSEvalBinding.Kind kind = functionNames.contains(name)
-                            || surroundings.functionNameCaptures().contains(name)
-                                    ? JSEvalBinding.Kind.FUNCTION_NAME
-                                    : surroundings.constantCaptures().contains(name)
-                                            ? JSEvalBinding.Kind.CONSTANT
-                                            : JSEvalBinding.Kind.VARIABLE;
+                    JSEvalBinding.Kind kind = surroundings.functionNameCaptures().contains(name)
+                            ? JSEvalBinding.Kind.FUNCTION_NAME
+                            : surroundings.constantCaptures().contains(name)
+                                    ? JSEvalBinding.Kind.CONSTANT
+                                    : JSEvalBinding.Kind.VARIABLE;
                     environment.bind(name, captures[captureSlot], kind);
                 }
             }
@@ -120,7 +101,6 @@ final class EvalCallerBindings {
             }
             bindLocals(environment, frame, scope, searchedSource);
         }
-        bindParameterFunction(environment);
     }
 
     /**

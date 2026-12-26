@@ -103,16 +103,12 @@ public class FunctionTemplateTest extends BaseTest {
     public void testDescriptionSurvivesOtherBytecode() {
         Bytecode code = new BytecodeEmitter().build(0);
         FunctionTemplate template = new FunctionTemplate(code, "f", 2, true, false, true, false, false, 3);
-        template.bodyScopeEnteredLocalIndex = 4;
         template.capturedVarNames = new String[]{"a"};
         template.captureSourceInfos = new int[]{-1};
         template.classPrivateSymbols = Set.of(new JSSymbol("#x"));
         template.displaysAsArgumentsObjectInToString = true;
-        template.hasArgumentsParameterBinding = true;
         template.hasParameterExpressions = true;
-        template.inheritedParameterScopeFunctionNames = Set.of("g");
         template.numericCallbackProfiled = true;
-        template.parameterScopeFunctionName = "h";
         template.selfLocalIndex = 5;
         template.sourceCode = "source";
         template.setCreationScope(DirectEvalScope.allLocals(1));

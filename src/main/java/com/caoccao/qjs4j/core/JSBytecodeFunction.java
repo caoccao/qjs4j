@@ -345,16 +345,6 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     /**
-     * The local slot this function sets to {@code true} the moment it enters its body, or -1 when it has no such slot.
-     *
-     * @return the slot index, or -1
-     * @see #getParameterScopeFunctionName()
-     */
-    public int getBodyScopeEnteredLocalIndex() {
-        return template.bodyScopeEnteredLocalIndex;
-    }
-
-    /**
      * Get the bytecode for this function.
      */
     public Bytecode getBytecode() {
@@ -484,23 +474,6 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     /**
-     * The named-function-expression bindings this function captured from enclosing parameter environments.
-     * <p>
-     * A closure written inside two nested initializers is inside both environments, so one name was never enough — the
-     * inner one displaced the outer, and the outer binding silently vanished from everything compiled there.
-     * <p>
-     * These are names, not binding identities, and a name is not a binding: a function nested in an enclosing
-     * initializer may declare its own parameter, {@code var}, lexical, class or function of the same spelling, and that
-     * nearer binding is a different one — mutable, except for {@code const}. Callers must therefore treat an entry here
-     * as authoritative only for a name the frame does not bind itself.
-     *
-     * @return the inherited bindings; empty when there are none
-     */
-    public Set<String> getInheritedParameterScopeFunctionNames() {
-        return template.inheritedParameterScopeFunctionNames;
-    }
-
-    /**
      * The object that instances of this function inherit from.
      *
      * @return the prototype, or null when it takes the general lookup to find it
@@ -518,27 +491,6 @@ public final class JSBytecodeFunction extends JSFunction {
     @Override
     public String getName() {
         return template.name;
-    }
-
-    /**
-     * The name of this named function expression, when the body declares that name again.
-     * <p>
-     * ES2024 15.2.5 binds the {@code BindingIdentifier} of a named function expression in a function environment that
-     * <em>wraps</em> the parameter and variable environments. A default initializer therefore resolves the name to the
-     * function itself, while a {@code var}, lexical, class or function declaration of the same name in the body is a
-     * different binding that starts as {@code undefined}. Both live in one flattened frame here, in two slots, and
-     * compiled code refers to whichever is correct by index.
-     * <p>
-     * Direct {@code eval} cannot: it resolves by name, at run time, and the answer depends on which of the two
-     * environments the frame is currently executing in. {@link #getBodyScopeEnteredLocalIndex()} is what tells the two
-     * phases apart — it is false for the whole of parameter initialization and true from the first instruction of the
-     * body — so a direct {@code eval} in a default initializer can be given the function, and one in the body the
-     * body's own binding.
-     *
-     * @return the shadowed function-expression name, or null when this function has none
-     */
-    public String getParameterScopeFunctionName() {
-        return template.parameterScopeFunctionName;
     }
 
     /** The names that a script declares with {@code let}, {@code const} or {@code class} at its top level. */
@@ -577,10 +529,6 @@ public final class JSBytecodeFunction extends JSFunction {
      */
     public VarRef[] getVarRefs() {
         return varRefs;
-    }
-
-    public boolean hasArgumentsParameterBinding() {
-        return template.hasArgumentsParameterBinding;
     }
 
     @Override
@@ -721,23 +669,6 @@ public final class JSBytecodeFunction extends JSFunction {
 
     public boolean isNewTargetAllowed() {
         return newTargetAllowed;
-    }
-
-    /**
-     * Whether this frame is still initializing the parameters of a named function expression whose body redeclares its
-     * own name.
-     *
-     * @param frame
-     *            the frame to answer for
-     * @return true while the parameter environment, not the body, is what the name resolves through
-     */
-    public boolean isOwnParameterScopeActive(StackFrame frame) {
-        int entered = template.bodyScopeEnteredLocalIndex;
-        if (template.parameterScopeFunctionName == null || entered < 0) {
-            return false;
-        }
-        JSValue[] locals = frame == null ? null : frame.getLocals();
-        return locals != null && entered < locals.length && locals[entered] != JSBoolean.TRUE;
     }
 
     public boolean isProgram() {
@@ -909,10 +840,6 @@ public final class JSBytecodeFunction extends JSFunction {
         this.evalSuperCallAllowed = evalSuperCallAllowed;
     }
 
-    public void setHasArgumentsParameterBinding(boolean hasArgumentsParameterBinding) {
-        template.hasArgumentsParameterBinding = hasArgumentsParameterBinding;
-    }
-
     /**
      * Set whether this function has parameter expressions.
      */
@@ -920,36 +847,8 @@ public final class JSBytecodeFunction extends JSFunction {
         template.hasParameterExpressions = hasParameterExpressions;
     }
 
-    /**
-     * Record the named-function-expression bindings this function captured from the parameter environments it was
-     * created inside.
-     *
-     * @param inheritedParameterScopeFunctionNames
-     *            the names
-     * @see #getInheritedParameterScopeFunctionNames()
-     */
-    public void setInheritedParameterScopeFunctionNames(Set<String> inheritedParameterScopeFunctionNames) {
-        template.inheritedParameterScopeFunctionNames = inheritedParameterScopeFunctionNames == null
-                ? Set.of()
-                : inheritedParameterScopeFunctionNames;
-    }
-
     public void setNewTargetAllowed(boolean newTargetAllowed) {
         this.newTargetAllowed = newTargetAllowed;
-    }
-
-    /**
-     * Record the two-environment shape of a named function expression whose body redeclares its name.
-     *
-     * @param parameterScopeFunctionName
-     *            the function-expression name
-     * @param bodyScopeEnteredLocalIndex
-     *            the slot set to true on entering the body
-     * @see #isOwnParameterScopeActive(StackFrame)
-     */
-    public void setOwnParameterScopeFunctionName(String parameterScopeFunctionName, int bodyScopeEnteredLocalIndex) {
-        template.parameterScopeFunctionName = parameterScopeFunctionName;
-        template.bodyScopeEnteredLocalIndex = bodyScopeEnteredLocalIndex;
     }
 
     public void setProgram(boolean program) {

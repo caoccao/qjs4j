@@ -182,8 +182,8 @@ final class RegExpStringOperations {
             return JSUndefined.INSTANCE;
         }
         // Step 4: If IsCallable(exec) is true, call it
-        if (execValue instanceof JSFunction execFunction) {
-            JSValue result = execFunction.call(context, regexpObject, inputString);
+        if (JSTypeChecking.isCallable(execValue)) {
+            JSValue result = JSCall.call(context, execValue, regexpObject, inputString);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

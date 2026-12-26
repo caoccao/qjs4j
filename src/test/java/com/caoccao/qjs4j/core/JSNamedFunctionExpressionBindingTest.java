@@ -200,17 +200,41 @@ public class JSNamedFunctionExpressionBindingTest extends BaseJavetTest {
     }
 
     @Test
-    void testAnEvalInTheParameterListCannotDeclareTheOwnName() {
-        // The own name counts as a lexical binding between the call and the variable environment, as in the V8 15.8
-        // that Javet runs. The specification has the name outside that environment (ES2024 15.2.5), so there it would
-        // be a new variable, as in V8 14, and no Test262 case settles it.
+    void testAnEvalInTheParameterListDeclaresAVariableThatHidesTheOwnName() {
+        // The own name is bound outside the environment that the variables of the eval are in (ES2024 15.2.5).
         assertStringWithJavet("""
-                try {
-                  (function g(a = eval('var g = 1'), b = () => typeof g + g) { return b(); })();
-                } catch (e) { e.name + e.message; }""", """
-                try {
-                  (function g(h = () => g, a = eval('var g = 1')) { return String(h()); })();
-                } catch (e) { e.name + e.message; }""");
+                (function g(a = eval('var g = 1'), b = () => typeof g + g) { return b() + typeof g; })()""", """
+                (function g(h = () => g, a = eval('var g = 1')) { return String(h()); })()""", """
+                (function g(a = eval('var g = 1'), b = delete g, c = typeof g) { return [a, b, c].join(); })()""", """
+                (function g(a = eval('var g = 1'), b = () => { g = 3; return g; }) {
+                  return [b(), g, delete g, typeof g, typeof b()].join();
+                })()""");
+    }
+
+    @Test
+    void testAnEvalInTheParameterListDoesNotDeclareTheVariableOfTheBody() {
+        // The body declares the name again, in the scope of its own variables, which starts without a value.
+        assertStringWithJavet(
+                """
+                        (function n(a = () => eval('typeof n'), b = eval('var n = 1')) { var n = 's'; return typeof n + a(); })()""",
+                """
+                        (function n(a = () => typeof n, b = eval('var n = 1')) { let n = 's'; return typeof n + a(); })()""",
+                """
+                        (function n(a = () => typeof n, b = eval('var n = 1')) { function n() {} return typeof n + a(); })()""",
+                """
+                        (function n(b = eval('var n = 1'), a = eval('typeof n'), c = typeof n) { var n; return a + c + typeof n; })()""",
+                """
+                        (function n(a = function q(b = eval('var n = 1, q = 2'), c = () => eval('[n, q]')) {
+                          var q, n;
+                          return c() + typeof q + typeof n;
+                        }) {
+                          var n;
+                          return a() + typeof n;
+                        })()""",
+                """
+                        with ({ n: 5 }) {
+                          (function n(a = eval('var n = "s"'), b = () => typeof n) { var n = {}; return typeof n + b(); })();
+                        }""");
     }
 
     @Test
@@ -646,6 +670,42 @@ public class JSNamedFunctionExpressionBindingTest extends BaseJavetTest {
                   return [a === f, n].join(',');
                 };
                 f();""");
+    }
+
+    @Test
+    void testTheArgumentsObjectHidesTheOwnName() {
+        assertStringWithJavet("""
+                (function arguments() { return typeof arguments; })()""", """
+                (function arguments() { var arguments; return typeof arguments; })()""", """
+                (function arguments() { arguments = 5; return arguments + ''; })()""", """
+                (function arguments(a = () => typeof arguments) { var arguments; return a() + typeof arguments; })()""",
+                """
+                        (function arguments() { let arguments; return typeof arguments; })()""", """
+                        (function arguments(arguments) { return typeof arguments; })(1)""", """
+                        (function arguments() { return eval('typeof arguments') + (() => typeof arguments)(); })()""");
+    }
+
+    @Test
+    void testTheBodyDeclaresTheOwnNameAgain() {
+        assertStringWithJavet("""
+                (function n(a = () => n) { var n; return typeof a() + typeof n; })()""", """
+                (function n(a = () => n) { let n = 1; return typeof a() + typeof n; })()""", """
+                (function n(a = () => n) { class n {} return (a() === n) + typeof n; })()""", """
+                (function n(a = () => n) { function n() { return 2; } return (a() === n) + '' + n(); })()""", """
+                (function n(a) { return typeof n; var n; })()""", """
+                (function n(a = 1) { const before = typeof n; { function n() {} } return before + typeof n; })()""", """
+                (function n(a) { const before = typeof n; { function n() {} } return before + typeof n; })()""", """
+                (function n({ a = () => typeof n } = {}) {
+                  const before = typeof n;
+                  { function n() {} }
+                  return before + typeof n + a();
+                })()""", """
+                (function n(a = () => { n = 5; return typeof n; }) { var n; return a() + typeof n; })()""", """
+                (function n(a = () => { 'use strict'; try { n = 5; } catch (e) { return e.message; } }) {
+                  var n;
+                  return a() + typeof n;
+                })()""", """
+                (function n(i, a = () => n) { var n = 3; return i ? a()(i - 1) : 'done'; })(3)""");
     }
 
     @Test

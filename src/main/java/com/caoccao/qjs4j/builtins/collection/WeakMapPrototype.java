@@ -67,7 +67,7 @@ public final class WeakMapPrototype {
             return context.throwTypeError("WeakMap.prototype." + method + " called on non-WeakMap");
         }
         JSValue value = JSValue.argumentOrUndefined(args, 1);
-        if (computed && !(value instanceof JSFunction)) {
+        if (computed && !JSTypeChecking.isCallable(value)) {
             return context.throwTypeError("not a function");
         }
         JSValue key = JSValue.argumentOrUndefined(args, 0);
@@ -78,7 +78,7 @@ public final class WeakMapPrototype {
             return map.weakMapGet(key);
         }
         if (computed) {
-            value = ((JSFunction) value).call(context, JSUndefined.INSTANCE, key);
+            value = JSCall.call(context, value, JSUndefined.INSTANCE, key);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

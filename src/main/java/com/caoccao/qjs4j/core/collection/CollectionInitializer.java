@@ -104,7 +104,9 @@ public final class CollectionInitializer {
             return returnAbruptResult(context, collection);
         }
         if (!JSTypeChecking.isCallable(adder)) {
-            return context.throwTypeError("set/add is not a function");
+            return context.throwTypeError(
+                    "'" + JSCall.describeValue(adder) + "' returned for property '" + (entries ? "set" : "add")
+                            + "' of object '" + JSCall.describeValue(collection) + "' is not a function");
         }
 
         JSIteratorHelper.IteratorRecord iteratorRecord = JSIteratorHelper.getIterator(context, args[0]);
@@ -128,20 +130,6 @@ public final class CollectionInitializer {
             }
         }
         return context.hasPendingException() ? returnAbruptResult(context, collection) : collection;
-    }
-
-    public static void initializePrototypeFromNewTarget(JSContext context, JSObject collection, String name) {
-        JSValue newTarget = context.getNativeConstructorNewTarget();
-        if (!(newTarget instanceof JSObject newTargetObject)) {
-            return;
-        }
-        JSObject resolvedPrototype = context.getPrototypeFromConstructor(newTargetObject, name);
-        if (context.hasPendingException()) {
-            return;
-        }
-        if (resolvedPrototype != null) {
-            collection.setPrototype(resolvedPrototype);
-        }
     }
 
     public static JSObject returnAbruptResult(JSContext context, JSObject fallbackObject) {

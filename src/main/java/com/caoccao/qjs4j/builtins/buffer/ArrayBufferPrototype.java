@@ -170,7 +170,7 @@ public final class ArrayBufferPrototype {
             return context.getPendingException();
         }
         long newLength = Math.max(end - start, 0);
-        JSValue constructor = speciesConstructor(context, source, shared);
+        JSValue constructor = speciesConstructor(context, source);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -216,7 +216,7 @@ public final class ArrayBufferPrototype {
      * SpeciesConstructor(O, defaultConstructor) per ES2020 7.3.20. Returns JSUndefined.INSTANCE to use the default
      * constructor, or the species constructor function. Sets pending exception on error.
      */
-    private static JSValue speciesConstructor(JSContext context, JSObject obj, boolean shared) {
+    private static JSValue speciesConstructor(JSContext context, JSObject obj) {
         JSValue ctor = obj.get(JSPropertyKey.CONSTRUCTOR);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
@@ -235,7 +235,7 @@ public final class ArrayBufferPrototype {
         if (JSTypeChecking.isNullish(species)) {
             return JSUndefined.INSTANCE;
         }
-        if (shared ? species instanceof JSFunction : JSTypeChecking.isConstructor(species)) {
+        if (JSTypeChecking.isConstructor(species)) {
             return species;
         }
         context.throwTypeError("Species is not a constructor");

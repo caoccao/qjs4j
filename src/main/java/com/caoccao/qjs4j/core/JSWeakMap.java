@@ -81,11 +81,12 @@ public final class JSWeakMap extends JSWeakCollection {
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        JSWeakMap weakMapObj = context.createJSWeakMap();
-        CollectionInitializer.initializePrototypeFromNewTarget(context, weakMapObj, NAME);
+        JSObject prototype = JSCall.newTargetPrototype(context, NAME);
         if (context.hasPendingException()) {
-            return CollectionInitializer.returnAbruptResult(context, weakMapObj);
+            return CollectionInitializer.returnAbruptResult(context, prototype);
         }
+        JSWeakMap weakMapObj = context.createJSWeakMap();
+        weakMapObj.setPrototype(prototype);
         return CollectionInitializer.initializeFromIterable(context, weakMapObj, args, true);
     }
 

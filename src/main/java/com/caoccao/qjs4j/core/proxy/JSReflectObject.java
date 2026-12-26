@@ -16,9 +16,7 @@
 
 package com.caoccao.qjs4j.core.proxy;
 
-import com.caoccao.qjs4j.core.IJSArrayBuffer;
 import com.caoccao.qjs4j.core.JSArray;
-import com.caoccao.qjs4j.core.JSArrayBuffer;
 import com.caoccao.qjs4j.core.JSBoolean;
 import com.caoccao.qjs4j.core.JSBoundFunction;
 import com.caoccao.qjs4j.core.JSCall;
@@ -30,7 +28,6 @@ import com.caoccao.qjs4j.core.JSNull;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSProxy;
 import com.caoccao.qjs4j.core.JSRegExp;
-import com.caoccao.qjs4j.core.JSSharedArrayBuffer;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSTypeChecking;
 import com.caoccao.qjs4j.core.JSUndefined;
@@ -39,7 +36,6 @@ import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
-import com.caoccao.qjs4j.exceptions.JSException;
 
 /**
  * Implementation of Reflect object static methods. Based on ES2020 Reflect specification. The Reflect object provides
@@ -98,19 +94,6 @@ public final class JSReflectObject {
         return constructWithNewTarget(context, args[0], constructorArgs, newTarget);
     }
 
-    private static JSValue constructDynamicFunction(JSContext context, JSNativeFunction nativeFunction, JSValue[] args,
-            JSValue newTarget) {
-        JSContext realm = nativeFunction.getRealmContext() != null ? nativeFunction.getRealmContext() : context;
-        JSValue result = JSCall.callConstructor(context, realm, nativeFunction, JSUndefined.INSTANCE, args, newTarget);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        if (result instanceof JSObject) {
-            return result;
-        }
-        return context.throwTypeError(nativeFunction.getName() + " constructor must return an object");
-    }
-
     private static JSValue constructFunction(JSContext context, JSValue target, JSValue[] args, JSValue newTarget) {
         if (target instanceof JSProxy proxy) {
             return proxy.construct(context, args, newTarget);
@@ -120,7 +103,7 @@ public final class JSReflectObject {
         }
 
         if (function instanceof JSBoundFunction boundFunction) {
-            JSFunction targetFunction = boundFunction.getTarget();
+            JSObject targetFunction = boundFunction.getTarget();
             if (!JSTypeChecking.isConstructor(targetFunction)) {
                 return context.throwTypeError(boundFunction.getName() + " is not a constructor");
             }
@@ -130,11 +113,15 @@ public final class JSReflectObject {
 
         JSConstructorType constructorType = function.getConstructorType();
         if (constructorType == null) {
-            if (function instanceof JSNativeFunction nativeFunction && isDynamicFunctionConstructor(nativeFunction)) {
-                return constructDynamicFunction(context, nativeFunction, args, newTarget);
-            }
-
             return JSCall.constructOrdinary(context, function, args, newTarget);
+        }
+
+        // A built-in constructor runs in its own realm, which its errors belong to.
+        JSContext realm = function.getRealmContext();
+        if (realm != null && realm != context) {
+            return JSNativeFunction.callInRealm(context, realm, (realmContext, receiver,
+                    arguments) -> constructFunction(realmContext, target, arguments, newTarget), JSUndefined.INSTANCE,
+                    args);
         }
 
         // RegExp: ES2024 22.2.3.1 ordering:
@@ -165,49 +152,18 @@ public final class JSReflectObject {
             return result;
         }
 
-        // ArrayBuffer/SharedArrayBuffer: ES spec requires OrdinaryCreateFromConstructor
-        // (prototype access) AFTER argument validation but BEFORE CreateByteDataBlock
-        // (allocation). Use createForConstruct which handles this ordering.
-        if (constructorType == JSConstructorType.ARRAY_BUFFER) {
-            try {
-                return JSArrayBuffer.createForConstruct(context, function, newTarget, args);
-            } catch (JSErrorException e) {
-                return context.throwError(e);
-            }
-        }
-        if (constructorType == JSConstructorType.SHARED_ARRAY_BUFFER) {
-            try {
-                return JSSharedArrayBuffer.createForConstruct(context, function, newTarget, args);
-            } catch (JSErrorException e) {
-                return context.throwError(e);
-            } catch (JSException e) {
-                if (e.getErrorValue() instanceof JSObject errorObject) {
-                    return errorObject;
-                }
-                return context.throwRangeError("Invalid array buffer length");
-            }
-        }
-
-        // For TypedArray constructors with buffer argument, ES2024 requires
-        // AllocateTypedArray (prototype from newTarget) BEFORE argument processing.
-        boolean isTypedArrayConstructor = constructorType.name().startsWith("TYPED_ARRAY_");
         JSObject resolvedPrototype = null;
-        if (isTypedArrayConstructor && args.length > 0 && args[0] instanceof IJSArrayBuffer) {
+        if (constructorType.readsPrototypeFirst(args)) {
             resolvedPrototype = newTargetPrototype(context, function, newTarget);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
         }
 
-        // An error constructor reached through super() or Reflect.construct needs new.target: the stack it captures
-        // leaves out the frames of the subclass constructors above it, as V8's does.
-        boolean isErrorConstructor = constructorType.name().endsWith("ERROR");
         JSValue savedConstructorNewTarget = context.getConstructorNewTarget();
         JSValue savedNativeConstructorNewTarget = context.getNativeConstructorNewTarget();
-        if (isErrorConstructor) {
-            context.setConstructorNewTarget(newTarget);
-            context.setNativeConstructorNewTarget(newTarget);
-        }
+        context.setConstructorNewTarget(newTarget);
+        context.setNativeConstructorNewTarget(newTarget);
         JSValue result;
         try {
             result = constructorType.create(context, args);
@@ -221,7 +177,7 @@ public final class JSReflectObject {
             return context.getPendingException();
         }
 
-        if (result instanceof JSObject jsObject && !jsObject.isProxy()) {
+        if (result instanceof JSObject jsObject && !jsObject.isProxy() && !constructorType.createsWithPrototype()) {
             if (resolvedPrototype == null) {
                 resolvedPrototype = newTargetPrototype(context, function, newTarget);
                 if (context.hasPendingException()) {
@@ -360,12 +316,6 @@ public final class JSReflectObject {
     public static JSValue has(JSContext context, JSValue thisArg, JSValue[] args) {
         return ReflectTarget.property(context, "has", args,
                 (ctx, target, key, arguments) -> JSBoolean.valueOf(target.has(key)));
-    }
-
-    private static boolean isDynamicFunctionConstructor(JSNativeFunction function) {
-        String functionName = function.getName();
-        return JSFunction.NAME.equals(functionName) || "GeneratorFunction".equals(functionName)
-                || "AsyncFunction".equals(functionName) || "AsyncGeneratorFunction".equals(functionName);
     }
 
     /**

@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.module.JSModuleNamespace;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.property.ObjectLayout;
+import com.caoccao.qjs4j.core.property.PrototypeWalk;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.vm.function.InstancePlan;
@@ -134,7 +135,7 @@ public non-sealed class JSObject extends JSValue {
      * has an accessor property. A shape holds only each property's attributes, so the functions live in the object, as
      * the values of data properties do.
      */
-    private JSFunction[] accessorFunctions;
+    private JSObject[] accessorFunctions;
     protected JSConstructorType constructorType; // Internal slot for [[Constructor]] type (not accessible from JS)
     protected final JSContext context;
     /**
@@ -219,12 +220,12 @@ public non-sealed class JSObject extends JSValue {
      * receiver's.
      *
      * @param getter
-     *            the getter
+     *            the getter, a function or a proxy of one
      * @param receiver
      *            the receiver, the getter's {@code this}
      * @return the getter's result; with the getter's error pending, the error or undefined
      */
-    private JSValue callGetter(JSFunction getter, JSValue receiver) {
+    private JSValue callGetter(JSObject getter, JSValue receiver) {
         JSContext readerContext = context.getRuntime().getCurrentExecutingContext();
         if (readerContext == null) {
             readerContext = receiver instanceof JSObject receiverObject && receiverObject.context != null
@@ -238,7 +239,9 @@ public non-sealed class JSObject extends JSValue {
                     return value;
                 }
             }
-            JSValue result = getter.call(readerContext, receiver);
+            JSValue result = getter instanceof JSFunction function
+                    ? function.call(readerContext, receiver)
+                    : JSCall.call(readerContext, getter, receiver);
             if (readerContext.hasPendingException()) {
                 return result != null ? result : readerContext.getPendingException();
             }
@@ -253,7 +256,7 @@ public non-sealed class JSObject extends JSValue {
         }
     }
 
-    private boolean callSetter(JSPropertyKey key, JSObject receiver, JSFunction setter, JSValue value,
+    private boolean callSetter(JSPropertyKey key, JSObject receiver, JSObject setter, JSValue value,
             boolean throwOnFailure) {
         if (setter == null) {
             return failSetWithoutSetter(key, receiver, throwOnFailure);
@@ -263,7 +266,7 @@ public non-sealed class JSObject extends JSValue {
         }
         // A pre-existing pending exception does not imply that this setter failed.
         JSValue before = context.getPendingException();
-        setter.call(context, receiver, value);
+        JSCall.call(context, setter, receiver, value);
         JSValue after = context.getPendingException();
         return after == null || after == before;
     }
@@ -325,7 +328,7 @@ public non-sealed class JSObject extends JSValue {
     /**
      * Define an accessor property with a getter and a setter.
      */
-    public boolean defineProperty(JSPropertyKey key, JSFunction getter, JSFunction setter,
+    public boolean defineProperty(JSPropertyKey key, JSObject getter, JSObject setter,
             JSPropertyDescriptor.AccessorState state) {
         return defineProperty(key, JSPropertyDescriptor.accessorDescriptor(getter, setter, state));
     }
@@ -333,7 +336,7 @@ public non-sealed class JSObject extends JSValue {
     /**
      * Define an accessor property with a getter and no setter.
      */
-    public boolean defineProperty(JSPropertyKey key, JSFunction getter, JSPropertyDescriptor.AccessorState state) {
+    public boolean defineProperty(JSPropertyKey key, JSObject getter, JSPropertyDescriptor.AccessorState state) {
         return defineProperty(key, JSPropertyDescriptor.accessorDescriptor(getter, null, state));
     }
 
@@ -913,7 +916,7 @@ public non-sealed class JSObject extends JSValue {
                     JSValue value = propertyValues[offset];
                     return value != null ? value : JSUndefined.INSTANCE;
                 }
-                JSFunction getter = getterAt(offset);
+                JSObject getter = getterAt(offset);
                 JSValue value = getter == null ? JSUndefined.INSTANCE : callGetter(getter, this);
                 // A native getter can return null. Treat it as a miss, just as getWithReceiver does.
                 if (value != null) {
@@ -1233,7 +1236,7 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /** The getter of the accessor property at an offset, whose functions {@link #accessorFunctions} holds. */
-    private JSFunction getterAt(int offset) {
+    private JSObject getterAt(int offset) {
         return accessorFunctions[offset * 2];
     }
 
@@ -1491,7 +1494,7 @@ public non-sealed class JSObject extends JSValue {
      * setter is {@code %ThrowTypeError%}, which test262 checks by identity, so the accessor stays and the write is
      * intercepted here, as the read of the live value is in {@link JSBytecodeFunction#lookupOwnForGet}.
      */
-    private boolean isIgnoredLegacyFunctionPropertyWrite(JSPropertyKey key, JSObject receiver, JSFunction setter) {
+    private boolean isIgnoredLegacyFunctionPropertyWrite(JSPropertyKey key, JSObject receiver, JSObject setter) {
         return setter == context.getThrowTypeErrorIntrinsic() && receiver instanceof JSFunction receiverFunction
                 && isLegacyFunctionPropertyAccessible(receiverFunction)
                 && (LEGACY_ARGUMENTS_KEY.equals(key) || LEGACY_CALLER_KEY.equals(key));
@@ -1573,13 +1576,16 @@ public non-sealed class JSObject extends JSValue {
 
     /** Returns the enumerability of the first matching own or inherited property. */
     public final boolean isPropertyEnumerable(JSPropertyKey key) {
-        JSObject currentObject = this;
-        while (currentObject != null) {
-            JSPropertyDescriptor descriptor = currentObject.getOwnPropertyDescriptorRaw(key);
+        JSPropertyDescriptor descriptor = getOwnPropertyDescriptorRaw(key);
+        if (descriptor != null) {
+            return descriptor.isEnumerable();
+        }
+        PrototypeWalk walk = new PrototypeWalk(context.getRunningContext());
+        for (JSObject link = walk.next(this); link != null; link = walk.next(link)) {
+            descriptor = link.getOwnPropertyDescriptorRaw(key);
             if (descriptor != null) {
                 return descriptor.isEnumerable();
             }
-            currentObject = currentObject.getPrototype();
         }
         return false;
     }
@@ -1625,7 +1631,7 @@ public non-sealed class JSObject extends JSValue {
         int offset = getOwnPropertyOffset(key);
         if (offset >= 0) {
             if ((shape.getFlagsAt(offset) & JSShape.ACCESSOR) != 0) {
-                JSFunction getter = getterAt(offset);
+                JSObject getter = getterAt(offset);
                 if (getter != null) {
                     return callGetter(getter, receiver);
                 }
@@ -1878,10 +1884,10 @@ public non-sealed class JSObject extends JSValue {
         set(JSPropertyKey.fromString(propertyName), value);
     }
 
-    private void setAccessorFunctionsAt(int offset, JSFunction getter, JSFunction setter) {
+    private void setAccessorFunctionsAt(int offset, JSObject getter, JSObject setter) {
         int requiredLength = offset * 2 + 2;
         if (accessorFunctions == null) {
-            accessorFunctions = new JSFunction[Math.max(requiredLength, propertyValues.length * 2)];
+            accessorFunctions = new JSObject[Math.max(requiredLength, propertyValues.length * 2)];
         } else if (accessorFunctions.length < requiredLength) {
             accessorFunctions = Arrays.copyOf(accessorFunctions,
                     Math.max(requiredLength, accessorFunctions.length * 2));
@@ -2180,7 +2186,7 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /** The setter of the accessor property at an offset, whose functions {@link #accessorFunctions} holds. */
-    private JSFunction setterAt(int offset) {
+    private JSObject setterAt(int offset) {
         return accessorFunctions[offset * 2 + 1];
     }
 
@@ -2201,13 +2207,13 @@ public non-sealed class JSObject extends JSValue {
             if (propertyOffset >= 0) {
                 int flags = current.shape.getFlagsAt(propertyOffset);
                 if ((flags & JSShape.ACCESSOR) != 0) {
-                    JSFunction setter = current.setterAt(propertyOffset);
+                    JSObject setter = current.setterAt(propertyOffset);
                     if (setter != null) {
                         // Exception identity, not just presence: testing only the flag reported
                         // success whenever an exception was already pending on entry, which
                         // swallowed the setter's own failure.
                         JSValue exceptionBefore = context == null ? null : context.getPendingException();
-                        setter.call(context, primitiveReceiver, value);
+                        JSCall.call(context, setter, primitiveReceiver, value);
                         JSValue exceptionAfter = context == null ? null : context.getPendingException();
                         return exceptionAfter == null || exceptionAfter == exceptionBefore;
                     }
@@ -2438,7 +2444,7 @@ public non-sealed class JSObject extends JSValue {
             accessor = (shape.getFlagsAt(offset) & JSShape.ACCESSOR) != 0;
         }
 
-        public JSFunction getter(JSObject object) {
+        public JSObject getter(JSObject object) {
             return accessor && object.getClass() == JSObject.class && object.shape == shape
                     ? object.getterAt(offset)
                     : null;

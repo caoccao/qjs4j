@@ -337,8 +337,8 @@ public final class JSPromise extends JSObject {
         reaction.context.enqueueMicrotask(reaction.evaluation, () -> {
             if (reaction.handler != null) {
                 try {
-                    JSValue[] args = new JSValue[]{value};
-                    JSValue handlerResult = reaction.handler.call(reaction.context, JSUndefined.INSTANCE, args);
+                    JSValue handlerResult = JSCall.call(reaction.context, reaction.handler, JSUndefined.INSTANCE,
+                            value);
                     if (reaction.context.hasPendingException()) {
                         JSValue error = reaction.context.takePendingException();
                         rejectReactionTarget(reaction, error);
@@ -383,8 +383,12 @@ public final class JSPromise extends JSObject {
                     + JSCall.describeValue(JSValue.argumentOrUndefined(args, 0)) + " is not a function");
         }
         JSValue executor = args[0];
-        // Create Promise object
+        JSObject prototype = JSCall.newTargetPrototype(context, NAME);
+        if (context.hasPendingException()) {
+            return null;
+        }
         JSPromise jsPromise = context.createJSPromise();
+        jsPromise.setPrototype(prototype);
         final ResolveState resolveState = new ResolveState();
         JSValue[] executorArgs = jsPromise.resolvingFunctions(context, resolveState, true);
         try {
@@ -414,7 +418,6 @@ public final class JSPromise extends JSObject {
                 jsPromise.reject(error);
             }
         }
-        context.transferPrototype(jsPromise, NAME);
         return jsPromise;
     }
 
@@ -483,16 +486,16 @@ public final class JSPromise extends JSObject {
     }
 
     /**
-     * A reaction record stores a callback and the promise it will affect. Its job belongs to the evaluation that the
-     * code which creates the record belongs to, or to none if that is null.
+     * A reaction record stores a callback, a function or a proxy of one, and the promise it will affect. Its job
+     * belongs to the evaluation that the code which creates the record belongs to, or to none if that is null.
      */
-    public record ReactionRecord(JSFunction handler, JSPromise promise, JSContext context, JSValue capabilityResolve,
+    public record ReactionRecord(JSObject handler, JSPromise promise, JSContext context, JSValue capabilityResolve,
             JSValue capabilityReject, PendingEvaluation evaluation) {
-        public ReactionRecord(JSFunction handler, JSPromise promise, JSContext context) {
+        public ReactionRecord(JSObject handler, JSPromise promise, JSContext context) {
             this(handler, promise, context, null, null, context.getRuntime().getPendingEvaluation());
         }
 
-        public ReactionRecord(JSFunction handler, JSContext context, JSValue capabilityResolve,
+        public ReactionRecord(JSObject handler, JSContext context, JSValue capabilityResolve,
                 JSValue capabilityReject) {
             this(handler, null, context, capabilityResolve, capabilityReject,
                     context.getRuntime().getPendingEvaluation());

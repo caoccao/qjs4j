@@ -26,11 +26,12 @@ public record ArrayBufferLengths(long length, long maxLength) {
 
     public static ArrayBufferLengths forArrayBuffer(JSContext context, JSValue[] args) {
         long length = JSTypeConversions.toIndex(context, JSValue.argumentOrUndefined(args, 0));
-        JSValue maximum = maxLengthOption(context, args, false);
+        JSValue maximum = maxLengthOption(context, args);
         if (maximum instanceof JSUndefined) {
             return new ArrayBufferLengths(length, -1);
         }
         long maxLength = (long) JSTypeConversions.toInteger(context, maximum);
+        throwPending(context);
         if (maxLength < length || maxLength > NumberPrototype.MAX_SAFE_INTEGER) {
             throw new JSException(context.throwRangeError("invalid array buffer max length"));
         }
@@ -39,27 +40,33 @@ public record ArrayBufferLengths(long length, long maxLength) {
 
     public static ArrayBufferLengths forSharedArrayBuffer(JSContext context, JSValue[] args) {
         long length = sharedIndex(context, JSValue.argumentOrUndefined(args, 0), "Invalid array buffer length");
-        JSValue maximum = maxLengthOption(context, args, true);
+        JSValue maximum = maxLengthOption(context, args);
         if (maximum instanceof JSUndefined) {
             return new ArrayBufferLengths(length, -1);
         }
         long maxLength = sharedIndex(context, maximum, "Invalid array buffer max length");
+        throwPending(context);
         if (maxLength < length) {
             throw new JSException(context.throwRangeError("Invalid array buffer max length"));
         }
         return new ArrayBufferLengths(length, maxLength);
     }
 
-    private static JSValue maxLengthOption(JSContext context, JSValue[] args, boolean shared) {
+    /** The maximum length, once the length itself has been converted without an error. */
+    private static JSValue maxLengthOption(JSContext context, JSValue[] args) {
+        throwPending(context);
         if (args.length < 2 || !(args[1] instanceof JSObject options)) {
             return JSUndefined.INSTANCE;
         }
-        boolean alreadyPending = shared && context.hasPendingException();
         JSValue maximum = options.get(JSPropertyKey.fromString("maxByteLength"));
-        if (!alreadyPending && context.hasPendingException()) {
+        throwPending(context);
+        return maximum;
+    }
+
+    private static void throwPending(JSContext context) {
+        if (context.hasPendingException()) {
             throw new JSException(context.getPendingException());
         }
-        return maximum;
     }
 
     private static long sharedIndex(JSContext context, JSValue value, String message) {

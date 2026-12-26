@@ -35,6 +35,18 @@ public class JSFinalizationRegistryCleanupTest extends BaseTest {
     }
 
     @Test
+    public void testACleanupThatIsAProxyRuns() {
+        JSFinalizationRegistry registry = registryWithOneTarget("""
+                var cleaned = [];
+                new FinalizationRegistry(new Proxy(held => { cleaned.push(String(held)); }, {
+                  apply(target, self, args) { cleaned.push(args.length); return Reflect.apply(target, self, args); }
+                }))""");
+        registry.pollCleanups();
+        assertThat(context.getMicrotaskFailures()).isEmpty();
+        assertEvalText("cleaned.join()", "1,one");
+    }
+
+    @Test
     public void testACleanupThatLeavesAPendingExceptionIsReported() {
         context.getGlobalObject().set("pendingCleanup", new JSNativeFunction(context, "pendingCleanup", 1,
                 (ctx, thisArg, args) -> ctx.throwTypeError("pending cleanup")));

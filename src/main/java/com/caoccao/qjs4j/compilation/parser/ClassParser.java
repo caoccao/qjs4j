@@ -136,7 +136,8 @@ final class ClassParser extends GrammarProduction {
             return parseMethodOrField(parseClassElementName(), isStatic, true, true, methodStartLocation);
         }
 
-        if (parserContext.decoratorsEnabled && tokens.identifier("accessor")) {
+        // An escaped `accessor` is never the modifier either.
+        if (parserContext.decoratorsEnabled && tokens.identifier("accessor") && !tokens.current().escaped()) {
             TokenType nextType = tokens.next().type();
             if (tokens.nextOnSameLine() && nextType != TokenType.LPAREN && nextType != TokenType.ASSIGN
                     && nextType != TokenType.SEMICOLON && nextType != TokenType.COMMA && nextType != TokenType.RBRACE) {

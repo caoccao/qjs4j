@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm.opcode;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.vm.CallStack;
@@ -111,7 +112,7 @@ final class ClassOpcodes {
             boolean defineSucceeded = object.defineProperty(methodKey, methodValue,
                     JSPropertyDescriptor.DataState.ConfigurableWritable);
             if (!defineSucceeded) {
-                frame.raiseTypeError("Cannot redefine property: " + methodKey.toPropertyString());
+                frame.raiseDefinitionError(object, methodKey);
                 return;
             }
         }
@@ -164,9 +165,15 @@ final class ClassOpcodes {
                 }
             }
 
-            if (isPrivateSymbolKey
+            if (isPrivateSymbolKey && (methodFlags & BytecodeOperands.DEFINE_NEXT_PRIVATE_METHOD) == 0
                     && ClassPropertyOpcodes.rejectsPrivateElements(frame.virtualMachine.context, object)) {
-                frame.raiseTypeError(ClassPropertyOpcodes.notExtensible(key));
+                JSContext context = frame.virtualMachine.context;
+                if (context.hasPendingException()) {
+                    // A proxy's trap threw.
+                    frame.virtualMachine.pendingException = context.getPendingException();
+                } else {
+                    frame.raiseTypeError(ClassPropertyOpcodes.notExtensible(key));
+                }
                 return;
             }
             JSPropertyDescriptor descriptor;
@@ -197,8 +204,8 @@ final class ClassOpcodes {
                     return;
                 }
                 JSFunction method = methodValue instanceof JSFunction function ? function : null;
-                JSFunction getter = isGetter ? method : previous != null ? previous.getGetter() : null;
-                JSFunction setter = !isGetter ? method : previous != null ? previous.getSetter() : null;
+                JSObject getter = isGetter ? method : previous != null ? previous.getGetter() : null;
+                JSObject setter = !isGetter ? method : previous != null ? previous.getSetter() : null;
                 descriptor = JSPropertyDescriptor.accessorDescriptor(getter, setter,
                         enumerable
                                 ? JSPropertyDescriptor.AccessorState.All
@@ -209,8 +216,7 @@ final class ClassOpcodes {
             if (isPrivateSymbolKey) {
                 object.definePrivatePropertyDirect(key, descriptor);
             } else if (!object.defineProperty(key, descriptor)) {
-                String keyName = key != null ? key.toPropertyString() : "property";
-                frame.raiseTypeError("Cannot redefine property: " + keyName);
+                frame.raiseDefinitionError(object, key);
                 return;
             }
         }
@@ -288,17 +294,8 @@ final class ClassOpcodes {
                 return;
             }
 
-            JSValue superResult;
-            if (superConstructorObject instanceof JSProxy superProxy) {
-                superResult = superProxy.construct(activeFrame.virtualMachine.context, activeFrame.getArguments(),
-                        frameNewTarget);
-            } else if (superConstructorObject instanceof JSFunction superConstructor) {
-                superResult = activeFrame.virtualMachine.constructFunction(superConstructor, activeFrame.getArguments(),
-                        frameNewTarget);
-            } else {
-                activeFrame.failStackTypeError(op, "parent class must be constructor");
-                return;
-            }
+            JSValue superResult = JSReflectObject.constructWithNewTarget(activeFrame.virtualMachine.context,
+                    superConstructorObject, activeFrame.getArguments(), frameNewTarget);
             if (activeFrame.capturePendingException()) {
                 operandStack.push(JSUndefined.INSTANCE);
             } else if (!(superResult instanceof JSObject superObject)) {

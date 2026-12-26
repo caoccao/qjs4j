@@ -246,6 +246,7 @@ enum TemporalIntrinsic {
         GlobalObjectInitializer.defineToStringTag(prototype, "Temporal." + constructorName);
         prototypeFunctions.install(prototype);
         JSNativeFunction constructor = new JSNativeFunction(context, constructorName, length, construct, true, false);
+        constructor.markSelfConstructing();
         constructorMethods.install(constructor);
         GlobalObjectInitializer.linkConstructor(constructor, prototype);
         GlobalObjectInitializer.defineBuiltin(temporal, constructorName, constructor);

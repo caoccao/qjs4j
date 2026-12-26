@@ -17,21 +17,17 @@
 package com.caoccao.qjs4j.compilation.ast;
 
 import com.caoccao.qjs4j.BaseJavetTest;
-import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
-
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Test cases for EvalDeclarationInstantiation checks and generator initial execution.
  * <p>
  * An eval in the parameter list of a function whose parameter list is not simple may not declare {@code var arguments}:
- * the parameters' environment already binds the name (Test262 language/eval-code/direct/*-declare-arguments.js). V8
- * accepts it there, so those cases use direct qjs4j assertions. In the body, the eval's var is a new binding of the
- * body's variable environment, as in V8.
+ * the parameters' environment already binds the name (Test262 language/eval-code/direct/*-declare-arguments.js). In the
+ * body, the eval's var is a new binding of the body's variable environment.
  * <p>
  * Generator functions must evaluate parameter defaults during the function call (up to INITIAL_YIELD), not deferred to
- * .next(). These tests use assertWithJavet.
+ * .next().
  */
 public class EvalArgumentsDeclarationTest extends BaseJavetTest {
     @Test
@@ -62,12 +58,8 @@ public class EvalArgumentsDeclarationTest extends BaseJavetTest {
 
     @Test
     public void testEvalVarArgumentsInParameterListThrows() {
-        assertThatThrownBy(() -> resetContext().eval("(function(p = eval('var arguments')) {})()"))
-                .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
-        assertThatThrownBy(() -> resetContext().eval("(function*(p = eval('var arguments')) {})()"))
-                .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
-        assertThatThrownBy(() -> resetContext().eval("(function(a, b = eval('var arguments = 1')) {})(1)"))
-                .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
+        assertErrorWithJavet("(function(p = eval('var arguments')) {})()",
+                "(function*(p = eval('var arguments')) {})()", "(function(a, b = eval('var arguments = 1')) {})(1)");
     }
 
     @Test

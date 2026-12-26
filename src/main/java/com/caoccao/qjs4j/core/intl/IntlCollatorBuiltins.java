@@ -72,6 +72,10 @@ final class IntlCollatorBuiltins {
     }
 
     static JSValue createCollator(JSContext context, JSObject prototype, JSValue[] args) {
+        JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "Collator");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         try {
             Locale locale = resolveLocale(context, args, 0);
             if (context.hasPendingException()) {
@@ -177,7 +181,8 @@ final class IntlCollatorBuiltins {
 
             JSIntlCollator collator = new JSIntlCollator(context, resolvedLocale, sensitivity, usage, collation,
                     numeric, caseFirst, ignorePunctuation, resolvedLocaleTag);
-            return IntlFormatOptions.initializePrototype(context, collator, prototype, "Collator");
+            collator.setPrototype(resolvedPrototype);
+            return collator;
         } catch (IllegalArgumentException e) {
             return context.throwRangeError(e.getMessage());
         }

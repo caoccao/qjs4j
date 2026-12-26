@@ -24,11 +24,10 @@ import java.util.Set;
 public interface FunctionNode {
     FunctionParams getFunctionParams();
 
+    /** Every name that the parameter list binds, those of patterns and of the rest parameter included. */
     default Set<String> getParameterNames() {
         Set<String> paramNames = new HashSet<>();
-        for (Pattern param : getFunctionParams().params()) {
-            paramNames.addAll(param.getBoundNames());
-        }
+        getFunctionParams().forEachBoundName(paramNames::add);
         return paramNames;
     }
 

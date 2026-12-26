@@ -69,7 +69,11 @@ public class NonExtensiblePrivateElementTest extends BaseJavetTest {
                   names.push(new C(object) === object);
                   try { new C(object); } catch (e) { names.push(e.name); }
                 }
-                names.join() + Field.has(Object.freeze({}))""");
+                names.join() + Field.has(Object.freeze({}))""", """
+                class Return { constructor(object) { return object; } }
+                class Field extends Return { #x = 1; }
+                const object = new Field({});
+                try { new Field(object); } catch (e) { e.message; }""");
     }
 
     @Test
@@ -168,12 +172,102 @@ public class NonExtensiblePrivateElementTest extends BaseJavetTest {
     }
 
     @Test
+    public void testTheOptionAsksOnceForAllPrivateMethods() {
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setNonExtensibleAppliesToPrivate(true));
+                JSContext rejecting = runtime.createContext()) {
+            // An object gets either all of a class's private methods or none of them. Each field asks for itself.
+            assertThat(rejecting
+                    .eval("""
+                            class Return { constructor(object) { return object; } }
+                            class Methods extends Return { #a() {} #b() {} static has(o) { return [#a in o, #b in o].join(''); } }
+                            class Pair extends Return { get #a() { return 1; } set #a(value) {} static has(o) { return #a in o; } }
+                            class Arrow extends Return {
+                              constructor(object) { (() => super(object))(); }
+                              #a() {} set #b(value) {} #c() {}
+                              static has(o) { return [#a in o, #b in o, #c in o].join(''); }
+                            }
+                            class Mixed extends Return { #x = 1; #a() {} #b() {} static has(o) { return [#x in o, #a in o, #b in o].join(''); } }
+                            const results = [];
+                            for (const C of [Methods, Pair, Arrow, Mixed]) {
+                              for (const answer of [
+                                target => Reflect.isExtensible(target),
+                                (target, calls) => { if (calls === 2) { throw 'second'; } return true; },
+                                () => { throw 'first'; }
+                              ]) {
+                                let calls = 0;
+                                const proxy = new Proxy({}, { isExtensible: target => answer(target, ++calls) });
+                                let error = '';
+                                try { new C(proxy); } catch (e) { error = e; }
+                                results.push(C.name + calls + error + C.has(proxy));
+                              }
+                            }
+                            const proxy = new Proxy({}, { isExtensible: new Proxy(Reflect.isExtensible, {}) });
+                            new Methods(proxy);
+                            results.push(Methods.has(proxy));
+                            results.join()""")
+                    .toString())
+                    .isEqualTo("Methods1truetrue,Methods1truetrue,Methods1firstfalsefalse,"
+                            + "Pair1true,Pair1true,Pair1firstfalse,"
+                            + "Arrow1truetruetrue,Arrow1truetruetrue,Arrow1firstfalsefalsefalse,"
+                            + "Mixed2truetruetrue,Mixed2secondfalsetruetrue,Mixed1firstfalsefalsefalse,truetrue");
+        }
+    }
+
+    @Test
+    public void testTheOptionAsksProxies() {
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setNonExtensibleAppliesToPrivate(true));
+                JSContext rejecting = runtime.createContext()) {
+            // A proxy answers through its trap, before the object is searched for the element.
+            assertThat(rejecting.eval("""
+                    class Return { constructor(object) { return object; } }
+                    class Field extends Return { #x = 1; static has(object) { return #x in object; } }
+                    class Method extends Return { #m() {} }
+                    class Accessor extends Return { get #a() { return 1; } }
+                    const results = [];
+                    for (const C of [Field, Method, Accessor]) {
+                      const attempt = (target, isExtensible) => {
+                        let calls = 0;
+                        const proxy = new Proxy(target, isExtensible && {
+                          isExtensible(target) { calls++; return isExtensible(target, proxy); }
+                        } || {});
+                        try { new C(proxy); results.push(calls); } catch (e) { results.push(calls + (e.name ?? e)); }
+                        return proxy;
+                      };
+                      attempt({});
+                      attempt(Object.freeze({}));
+                      attempt({}, Reflect.isExtensible);
+                      attempt(Object.freeze({}), Reflect.isExtensible);
+                      attempt({}, () => false);
+                      attempt({}, () => { throw 'trap'; });
+                      const { proxy, revoke } = Proxy.revocable({}, {});
+                      revoke();
+                      try { new C(proxy); } catch (e) { results.push(e.name); }
+                      let nested = false;
+                      attempt({}, (target, proxy) => {
+                        if (!nested) { nested = true; new C(proxy); }
+                        return true;
+                      });
+                    }
+                    const twice = new Proxy({}, {});
+                    new Field(twice);
+                    try { new Field(twice); } catch (e) { results.push(e.message); }
+                    Object.preventExtensions(twice);
+                    try { new Field(twice); } catch (e) { results.push(e.message); }
+                    results.push(Field.has(twice));
+                    results.join()""").toString())
+                    .isEqualTo("0,0TypeError,1,1TypeError,1TypeError,1trap,TypeError,2TypeError,".repeat(3)
+                            + "Cannot initialize #x twice on the same object,"
+                            + "Cannot define property #x, object is not extensible,true");
+        }
+    }
+
+    @Test
     public void testTheOptionRejectsPrivateElements() {
         assertThat(new JSRuntimeOptions().isNonExtensibleAppliesToPrivate()).isFalse();
         try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setNonExtensibleAppliesToPrivate(true));
                 JSContext rejecting = runtime.createContext()) {
             assertThat(runtime.getOptions().isNonExtensibleAppliesToPrivate()).isTrue();
-            // V8 has the same rule behind --js-nonextensible-applies-to-private. It exempts proxies.
+            // V8 has the same rule behind --js-nonextensible-applies-to-private.
             assertThat(rejecting.eval("""
                     class Return { constructor(object) { return object; } }
                     class Field extends Return { #x = 1; static next(object) { return ++object.#x; } }
@@ -181,7 +275,6 @@ public class NonExtensiblePrivateElementTest extends BaseJavetTest {
                     class Accessor extends Return { get #a() { return 1; } }
                     const results = [];
                     for (const C of [Field, Method, Accessor]) {
-                      new C(new Proxy(Object.freeze({}), { isExtensible() { throw 'trap'; } }));
                       try { new C(Object.freeze({})); } catch (e) { results.push(e.name + ': ' + e.message); }
                     }
                     const object = {};

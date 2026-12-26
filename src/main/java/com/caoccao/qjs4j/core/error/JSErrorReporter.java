@@ -28,6 +28,7 @@ import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.JSProxy;
 import com.caoccao.qjs4j.core.JSRangeError;
 import com.caoccao.qjs4j.core.JSReferenceError;
 import com.caoccao.qjs4j.core.JSStackFrame;
@@ -444,7 +445,11 @@ public final class JSErrorReporter {
         if (receiver instanceof JSFunction function && !getNameProperty(function).isEmpty()) {
             return getNameProperty(function);
         }
-        for (JSObject object = receiver.getPrototype(); object != null; object = object.getPrototype()) {
+        if (receiver.isProxy()) {
+            return JSProxy.NAME;
+        }
+        for (JSObject object = receiver.getPrototype(); object != null
+                && !object.isProxy(); object = object.getPrototype()) {
             if (object.getOwnDataPropertyForDiagnostics(JSPropertyKey.CONSTRUCTOR) instanceof JSFunction constructor) {
                 // The name the constructor was compiled with survives `delete C.name`, as V8's does.
                 String constructorName = getNameProperty(constructor).isEmpty()

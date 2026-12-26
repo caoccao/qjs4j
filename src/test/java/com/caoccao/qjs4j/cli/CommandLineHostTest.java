@@ -94,6 +94,21 @@ public class CommandLineHostTest extends BaseTest {
     }
 
     @Test
+    public void testProxiesOfFunctionsAsCallbacks() {
+        CommandLineHost host = new CommandLineHost(context, () -> 0L);
+        host.install();
+        context.eval("""
+                globalThis.order = [];
+                setTimeout(new Proxy(name => order.push(name), {}), 1, 'timer');
+                queueMicrotask(new Proxy(() => order.push('microtask'), {}));
+                for (const install of [setTimeout, queueMicrotask]) {
+                  try { install(new Proxy({}, {})); } catch (e) { order.push(e.name); }
+                }""");
+        assertThat(host.runTimers(() -> true)).isTrue();
+        assertEvalValue("order.join()", new JSString("TypeError,TypeError,microtask,timer"));
+    }
+
+    @Test
     public void testTimersDueTogetherRunInCreationOrder() {
         CommandLineHost host = new CommandLineHost(context, () -> 0L);
         host.install();

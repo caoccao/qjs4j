@@ -302,7 +302,7 @@ public class DateConstructorTest extends BaseJavetTest {
     @Test
     public void testToJSON() {
         // Known timestamp: 2025-01-01T00:00:00.000Z
-        JSDate date = new JSDate(context, 1735689600000L);
+        JSDate date = context.createJSDate(1735689600000L);
 
         var toJSON = nativeMethod(DatePrototype::toJSON);
         assertThat(toJSON.call(date)).isInstanceOfSatisfying(JSString.class, jsStr -> {

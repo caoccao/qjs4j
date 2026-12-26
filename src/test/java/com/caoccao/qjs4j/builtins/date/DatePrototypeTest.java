@@ -345,7 +345,7 @@ public class DatePrototypeTest extends BaseJavetTest {
     @Test
     public void testToJSON() {
         // Test with 2024-01-01 00:00:00 UTC
-        JSDate date = new JSDate(context, 1704067200000L);
+        JSDate date = context.createJSDate(1704067200000L);
 
         var toJSON = nativeMethod(DatePrototype::toJSON);
         assertThat(toJSON.call(date)).isInstanceOfSatisfying(JSString.class, jsStr -> {
@@ -354,6 +354,24 @@ public class DatePrototypeTest extends BaseJavetTest {
 
         // Edge case: called on non-Date
         assertPendingTypeError(toJSON.call("not a date"));
+    }
+
+    @Test
+    public void testToJSONCallsTheMethodsOfTheDate() {
+        assertStringWithJavet("""
+                const date = new Date(0);
+                date.toISOString = () => 'own';
+                JSON.stringify([date, { date }])""", """
+                class Day extends Date { toISOString() { return super.toISOString().slice(0, 10); } }
+                JSON.stringify([new Day(0), new Day(0).toJSON()])""", """
+                const early = new Date(0);
+                early.valueOf = () => NaN;
+                const primitive = new Date(0);
+                primitive[Symbol.toPrimitive] = () => Infinity;
+                JSON.stringify([early, primitive, new Date(NaN), new Date(0)])""", """
+                const date = new Date(0);
+                date.toISOString = 5;
+                try { date.toJSON(); } catch (e) { e.name; }""");
     }
 
     @Test

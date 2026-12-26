@@ -750,10 +750,9 @@ public final class StringPrototype {
                 return JSUndefined.INSTANCE;
             }
             if (!(splitter instanceof JSUndefined) && !(splitter instanceof JSNull)) {
-                if (!(splitter instanceof JSFunction splitFunction)) {
-                    return context.throwTypeError("not a function");
-                }
-                return splitFunction.call(context, separatorObject, thisArg, limitArg);
+                return JSTypeChecking.isCallable(splitter)
+                        ? JSCall.call(context, splitter, separatorObject, thisArg, limitArg)
+                        : context.throwTypeError("not a function");
             }
         }
 

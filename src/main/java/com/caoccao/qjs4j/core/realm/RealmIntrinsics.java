@@ -652,19 +652,6 @@ public final class RealmIntrinsics {
         return true;
     }
 
-    /**
-     * Transfer prototype using Get(constructor, "prototype") with full JS semantics. This is used by constructor paths
-     * that must observe accessors and propagate abrupt completions.
-     */
-    public boolean transferPrototypeFromConstructor(JSObject receiver, JSObject constructor) {
-        JSObject prototype = getPrototypeFromConstructor(constructor, JSObject.NAME);
-        if (prototype == null) {
-            return false;
-        }
-        receiver.setPrototype(prototype);
-        return true;
-    }
-
     private static JSObject prototypeOrDefault(JSValue constructor, JSObject fallback) {
         if (constructor instanceof JSObject object
                 && object.get(JSPropertyKey.PROTOTYPE) instanceof JSObject prototype) {

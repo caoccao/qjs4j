@@ -308,49 +308,8 @@ public final class OpcodeHandler {
         CallStack operandStack = frame.beginStackOpcode();
         JSValue right = operandStack.pop();
         JSValue left = operandStack.pop();
-
-        // Per ECMAScript spec, right must be an object
-        if (!(right instanceof JSObject constructor)) {
-            frame.failStackTypeError(op, "Right-hand side of instanceof is not an object");
-            return;
-        }
-
-        JSValue hasInstanceMethod = constructor.get(JSPropertyKey.SYMBOL_HAS_INSTANCE);
-        if (frame.capturePendingException()) {
-            operandStack.push(JSUndefined.INSTANCE);
-            frame.finishStackOpcode(op);
-            return;
-        }
-        if (!(hasInstanceMethod instanceof JSUndefined) && !(hasInstanceMethod instanceof JSNull)) {
-            if (!(hasInstanceMethod instanceof JSFunction hasInstanceFunction)) {
-                frame.failStackTypeError(op, "@@hasInstance is not callable");
-                return;
-            }
-            JSValue result = hasInstanceFunction.call(frame.virtualMachine.context, right,
-                    frame.virtualMachine.singleArg(left));
-            if (frame.capturePendingException()) {
-                operandStack.push(JSUndefined.INSTANCE);
-                frame.finishStackOpcode(op);
-                return;
-            }
-            operandStack.push(JSTypeConversions.toBoolean(result) == JSBoolean.TRUE ? JSBoolean.TRUE : JSBoolean.FALSE);
-        } else {
-            boolean callable = right instanceof JSFunction;
-            if (right instanceof JSProxy proxy && JSTypeChecking.isFunction(proxy.getTarget())) {
-                callable = true;
-            }
-            if (!callable) {
-                frame.failStackTypeError(op, "Right-hand side of instanceof is not callable");
-                return;
-            }
-            try {
-                operandStack
-                        .push(frame.virtualMachine.ordinaryHasInstance(right, left) ? JSBoolean.TRUE : JSBoolean.FALSE);
-            } catch (JSVirtualMachineException e) {
-                frame.virtualMachine.captureVMException(e);
-                operandStack.push(JSUndefined.INSTANCE);
-            }
-        }
+        boolean result = JSCall.instanceOf(frame.virtualMachine.context, left, right);
+        operandStack.push(frame.capturePendingException() ? JSUndefined.INSTANCE : JSBoolean.valueOf(result));
         frame.finishStackOpcode(op);
     }
 

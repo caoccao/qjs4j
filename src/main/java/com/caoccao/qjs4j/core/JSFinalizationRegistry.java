@@ -37,7 +37,7 @@ import java.util.Map;
  */
 public final class JSFinalizationRegistry extends JSObject {
     public static final String NAME = "FinalizationRegistry";
-    private final JSFunction cleanupCallback;
+    private final JSObject cleanupCallback;
     private final JSContext context;
     private final ReferenceQueue<Object> referenceQueue;
     private final Map<PhantomReference<Object>, RegistrationRecord> registrations;
@@ -48,9 +48,9 @@ public final class JSFinalizationRegistry extends JSObject {
      * @param context
      *            The execution context
      * @param cleanupCallback
-     *            Callback function called with held values
+     *            Callback called with held values, a function or a proxy of one
      */
-    public JSFinalizationRegistry(JSContext context, JSFunction cleanupCallback) {
+    public JSFinalizationRegistry(JSContext context, JSObject cleanupCallback) {
         super(context);
         this.cleanupCallback = cleanupCallback;
         this.context = context;
@@ -89,7 +89,7 @@ public final class JSFinalizationRegistry extends JSObject {
             RegistrationRecord record = registrations.remove(ref);
             if (record != null) {
                 try {
-                    cleanupCallback.call(context, JSUndefined.INSTANCE, record.heldValue);
+                    JSCall.call(context, cleanupCallback, JSUndefined.INSTANCE, record.heldValue);
                     if (context.hasPendingException()) {
                         context.recordMicrotaskFailure(new JSException(context.takePendingException()));
                     }
@@ -154,7 +154,7 @@ public final class JSFinalizationRegistry extends JSObject {
 
     public static JSObject create(JSContext context, JSValue... args) {
         JSValue cbArg = JSValue.argumentOrUndefined(args, 0);
-        if (!(cbArg instanceof JSFunction callback)) {
+        if (!(cbArg instanceof JSObject callback) || !JSTypeChecking.isCallable(callback)) {
             return context.throwTypeError("argument must be a function");
         }
         JSObject jsObject = new JSFinalizationRegistry(context, callback);

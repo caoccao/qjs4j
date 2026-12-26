@@ -50,6 +50,12 @@ public final class BytecodeOperands {
      */
     public static final int DEFINE_KEEPS_FUNCTION = 16;
     /**
+     * {@code DEFINE_METHOD_COMPUTED} flag: a private method or accessor that an instance gets after another one of the
+     * same class. Whether the object accepts private elements is decided once, for the first: a proxy's trap runs then,
+     * and nothing that runs script comes between them.
+     */
+    public static final int DEFINE_NEXT_PRIVATE_METHOD = 32;
+    /**
      * {@code DEFINE_METHOD_COMPUTED} flags: an enumerable property that holds a value rather than a method.
      */
     public static final int DEFINE_VALUE = 4 | DEFINE_KEEPS_FUNCTION;

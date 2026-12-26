@@ -1975,10 +1975,6 @@ public final class JSContext implements AutoCloseable {
         return realmIntrinsics.transferPrototype(receiver, constructorName);
     }
 
-    public boolean transferPrototypeFromConstructor(JSObject receiver, JSObject constructor) {
-        return realmIntrinsics.transferPrototypeFromConstructor(receiver, constructor);
-    }
-
     /** Record a successful match: see {@link RegExpLegacyStatics#update}. */
     public void updateRegExpLegacyStatics(String subject, int[] offsets) {
         regExpLegacyStatics.update(subject, offsets);

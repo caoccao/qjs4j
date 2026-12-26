@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.property.PrototypeWalk;
 
 /**
  * Implementation of iterator-related prototype methods. Based on ES2020 iteration protocols.
@@ -272,7 +273,11 @@ public final class IteratorPrototype {
             return context.getPendingException();
         }
 
-        if (isIteratorInstance(context, iteratorObject)) {
+        boolean instance = isIteratorInstance(context, iteratorObject);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        if (instance) {
             return iteratorObject;
         }
 
@@ -328,12 +333,11 @@ public final class IteratorPrototype {
     private static boolean isIteratorInstance(JSContext context, JSObject object) {
         // OrdinaryHasInstance(%Iterator%, O); %Iterator%.prototype is non-writable and non-configurable.
         JSObject iteratorPrototypeObject = context.getIntrinsicPrototypeByName(JSIterator.NAME);
-        JSObject current = object;
-        while (current != null) {
-            if (current == iteratorPrototypeObject) {
+        PrototypeWalk walk = new PrototypeWalk(context);
+        for (JSObject link = walk.next(object); link != null; link = walk.next(link)) {
+            if (link == iteratorPrototypeObject) {
                 return true;
             }
-            current = current.getPrototype();
         }
         return false;
     }

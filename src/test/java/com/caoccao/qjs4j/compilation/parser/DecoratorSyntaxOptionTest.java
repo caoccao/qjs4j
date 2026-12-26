@@ -49,6 +49,30 @@ public class DecoratorSyntaxOptionTest extends BaseJavetTest {
     }
 
     @Test
+    public void testTheModifierIsNotEscaped() {
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setDecoratorsEnabled(true));
+                JSContext enabled = runtime.createContext()) {
+            // The results are those of V8 with --js-decorators.
+            assertThat(enabled.eval("""
+                    const log = [];
+                    for (const element of ['acc\\\\u0065ssor x', 'static acc\\\\u0065ssor x', 'acc\\\\u0065ssor\\nx',
+                      'acc\\\\u0065ssor = 1', 'acc\\\\u0065ssor\\n() {}', 'accessor\\n() {}', 'static accessor\\n() {}',
+                      'accessor\\n= 1', 'accessor\\nx', 'accessor accessor', 'accessor static', 'accessor constructor',
+                      'accessor x() {}', 'accessor *x() {}']) {
+                      try {
+                        const C = eval('(class { ' + element + ' })');
+                        log.push(Object.getOwnPropertyNames(C.prototype).slice(1) + '|' + Object.keys(new C()));
+                      } catch (e) {
+                        log.push(e.name);
+                      }
+                    }
+                    log.join()""").toString()).isEqualTo(
+                    "SyntaxError,SyntaxError,|accessor,x,|accessor,accessor|,accessor|,|,|accessor,|accessor,x,accessor|,"
+                            + "static|,SyntaxError,SyntaxError,SyntaxError");
+        }
+    }
+
+    @Test
     public void testTheOptionAcceptsDecoratorSyntax() {
         try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setDecoratorsEnabled(true));
                 JSContext enabled = runtime.createContext()) {

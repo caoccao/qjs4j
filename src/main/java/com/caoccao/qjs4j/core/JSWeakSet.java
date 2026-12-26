@@ -71,11 +71,12 @@ public final class JSWeakSet extends JSWeakCollection {
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        JSWeakSet weakSetObj = context.createJSWeakSet();
-        CollectionInitializer.initializePrototypeFromNewTarget(context, weakSetObj, NAME);
+        JSObject prototype = JSCall.newTargetPrototype(context, NAME);
         if (context.hasPendingException()) {
-            return CollectionInitializer.returnAbruptResult(context, weakSetObj);
+            return CollectionInitializer.returnAbruptResult(context, prototype);
         }
+        JSWeakSet weakSetObj = context.createJSWeakSet();
+        weakSetObj.setPrototype(prototype);
         return CollectionInitializer.initializeFromIterable(context, weakSetObj, args, false);
     }
 

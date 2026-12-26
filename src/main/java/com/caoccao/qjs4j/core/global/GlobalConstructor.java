@@ -143,6 +143,9 @@ enum GlobalConstructor {
         defineToStringTag(prototype, name);
         JSNativeFunction constructor = new JSNativeFunction(context, name, length, call, true, true);
         linkConstructor(constructor, prototype, type);
+        if (type == null) {
+            constructor.markSelfConstructing();
+        }
         if (staticProperties != null) {
             staticProperties.accept(constructor);
         }

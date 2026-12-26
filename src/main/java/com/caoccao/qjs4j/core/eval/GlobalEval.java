@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.eval;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
@@ -110,15 +109,6 @@ public final class GlobalEval {
             // the caller: a direct eval in strict code is strict by inheritance.
             if (declarations != null && !evalCode.isStrict()) {
                 Set<String> varNames = declarations.varDeclarations();
-                // EvalDeclarationInstantiation: check if eval code in a parameter list declares "var arguments". Per
-                // QuickJS add_arguments_arg(), a lexical "arguments" binding exists in the argument scope when the
-                // parameter list is not simple (non-strict mode), preventing eval from redeclaring it. An eval in the
-                // body declares a var of the body that shadows it.
-                if (bindings.isInParameterList() && varNames.contains(JSKeyword.ARGUMENTS)
-                        && !declarations.annexBFunctionDeclarations().contains(JSKeyword.ARGUMENTS)
-                        && (!callerFunction.isArrow() || callerFunction.hasArgumentsParameterBinding())) {
-                    throw createRedeclarationException(context, JSKeyword.ARGUMENTS);
-                }
                 // The bindings of the frames from the caller to the variable environment's: a var may not redeclare a
                 // lexical binding of any, and takes no catch parameter's name over in any.
                 List<EvalCallerBindings> varPathBindings = List.of(bindings);
@@ -131,7 +121,7 @@ public final class GlobalEval {
                     } while (frame != varFrame);
                 }
                 blockedAnnexBFunctionNames = findBlockedAnnexBFunctions(context, declarations, varPathBindings,
-                        varsInFunction, ((JSBytecodeFunction) varFrame.getFunction()).getScriptLexicalNames());
+                        ((JSBytecodeFunction) varFrame.getFunction()).getScriptLexicalNames());
                 if (!blockedAnnexBFunctionNames.isEmpty()) {
                     varNames = new LinkedHashSet<>(varNames);
                     varNames.removeAll(blockedAnnexBFunctionNames);
@@ -202,20 +192,17 @@ public final class GlobalEval {
      *
      * @param varPathBindings
      *            the bindings of the frames from the caller to the variable environment's
-     * @param varsInFunction
-     *            whether the variable environment is a function's
      * @param scriptLexicalNames
      *            the lexical declarations of the script whose code this is in the end, when it is a script's
      * @return the names of block-level functions that such a binding stands in the way of
      */
     private static Set<String> findBlockedAnnexBFunctions(JSContext context, Program.GlobalDeclarations declarations,
-            List<EvalCallerBindings> varPathBindings, boolean varsInFunction, Set<String> scriptLexicalNames) {
+            List<EvalCallerBindings> varPathBindings, Set<String> scriptLexicalNames) {
         Set<String> blockedNames = Set.of();
         for (String name : declarations.varDeclarations()) {
             boolean annexB = declarations.annexBFunctionDeclarations().contains(name);
-            // In a parameter list that is not simple, the parameters themselves are lexical bindings.
-            if (!(varsInFunction && JSKeyword.ARGUMENTS.equals(name)) && conflictsWithVar(varPathBindings, name)
-                    || annexB && scriptLexicalNames.contains(name)) {
+            // In a parameter list that is not simple, the parameters and the implicit arguments are lexical bindings.
+            if (conflictsWithVar(varPathBindings, name) || annexB && scriptLexicalNames.contains(name)) {
                 if (!annexB) {
                     throw createRedeclarationException(context, name);
                 }

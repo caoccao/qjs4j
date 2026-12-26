@@ -50,27 +50,8 @@ public final class FunctionPrototype {
      * Function.prototype.bind(thisArg, ...args) ES2024 20.2.3.2
      */
     public static JSValue bind(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSFunction targetFunction;
-        JSObject callableObject;
-        if (thisArg instanceof JSFunction jsFunction) {
-            targetFunction = jsFunction;
-            callableObject = jsFunction;
-        } else if (thisArg instanceof JSProxy jsProxy) {
-            if (!JSTypeChecking.isFunction(jsProxy.getTarget())) {
-                return context.throwTypeError("Function.prototype.bind called on non-function");
-            }
-            boolean constructableTarget = JSTypeChecking.isConstructor(jsProxy.getTarget());
-            targetFunction = new JSNativeFunction(context, "", 0, (childContext, childThisArg, childArgs) -> {
-                JSValue newTarget = childContext.getNativeConstructorNewTarget();
-                if (newTarget != null && !(newTarget instanceof JSUndefined)) {
-                    return jsProxy.construct(childContext, childArgs, newTarget);
-                }
-                return jsProxy.apply(childContext, childThisArg, childArgs);
-            }, constructableTarget);
-            context.transferPrototype(targetFunction, JSFunction.NAME);
-            callableObject = jsProxy;
-        } else {
-            return context.throwTypeError("Function.prototype.bind called on non-function");
+        if (!(thisArg instanceof JSObject target) || !JSTypeChecking.isCallable(target)) {
+            return context.throwTypeError("Bind must be called on a function");
         }
 
         // First argument is the 'this' value to bind
@@ -83,36 +64,36 @@ public final class FunctionPrototype {
             System.arraycopy(args, 1, boundArgs, 0, args.length - 1);
         }
 
+        // BoundFunctionCreate comes first, with [[Prototype]] from targetFunction.[[GetPrototypeOf]]().
+        JSObject targetPrototype = target.getPrototype();
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+
         // Step 5-7: Compute length from target's "length" own property
         // Per spec, read target's "length" property (not use internal getLength())
         // to handle overridden length values including Infinity, NaN, etc.
         double computedLength = 0;
-        JSPropertyDescriptor lengthDesc = callableObject.getOwnPropertyDescriptor(JSPropertyKey.LENGTH);
+        JSPropertyDescriptor lengthDesc = target.getOwnPropertyDescriptor(JSPropertyKey.LENGTH);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
         if (lengthDesc != null) {
-            JSValue targetLenValue = callableObject.get(JSPropertyKey.LENGTH);
+            JSValue targetLenValue = target.get(JSPropertyKey.LENGTH);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
             if (targetLenValue instanceof JSNumber targetLenNum) {
-                double targetLen = targetLenNum.value();
-                if (Double.isInfinite(targetLen) && targetLen > 0) {
-                    computedLength = Double.POSITIVE_INFINITY;
-                } else if (Double.isInfinite(targetLen) && targetLen < 0) {
-                    computedLength = 0;
-                } else if (Double.isNaN(targetLen)) {
-                    computedLength = 0;
-                } else {
-                    // ToIntegerOrInfinity: truncate towards zero
-                    long targetLenInt = (long) targetLen;
-                    computedLength = Math.max(targetLenInt - argCount, 0);
-                }
+                // ToIntegerOrInfinity truncates towards zero; a negative length and NaN count as zero anyway.
+                double targetLen = Math.floor(targetLenNum.value());
+                computedLength = targetLen > argCount ? targetLen - argCount : 0;
             }
             // If targetLen is not a number, L = 0 (default)
         }
 
         // Step 12-15: Compute name from target's "name" property
         // Per spec, read target's "name" property (not use internal getName())
-        JSValue targetNameValue = callableObject.get(JSPropertyKey.NAME);
+        JSValue targetNameValue = target.get(JSPropertyKey.NAME);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -125,12 +106,7 @@ public final class FunctionPrototype {
         String boundName = "bound " + targetName;
 
         // Create bound function with computed length and name
-        JSBoundFunction boundFunc = new JSBoundFunction(targetFunction, boundThis, boundArgs, computedLength,
-                boundName);
-
-        // ES2024 10.4.1.3 BoundFunctionCreate step 1-4:
-        // Set [[Prototype]] to targetFunction.[[GetPrototypeOf]]()
-        JSObject targetPrototype = callableObject.getPrototype();
+        JSBoundFunction boundFunc = new JSBoundFunction(target, boundThis, boundArgs, computedLength, boundName);
         boundFunc.setPrototype(targetPrototype);
         return boundFunc;
     }
@@ -206,63 +182,12 @@ public final class FunctionPrototype {
     }
 
     /**
-     * OrdinaryHasInstance(C, O) - ES2024 7.3.21
-     */
-    private static JSValue ordinaryHasInstance(JSContext context, JSValue constructor, JSValue objectValue) {
-        // Step 1: If IsCallable(C) is false, return false.
-        if (!JSTypeChecking.isCallable(constructor)) {
-            return JSBoolean.FALSE;
-        }
-
-        // Step 2: If C has [[BoundTargetFunction]], use InstanceofOperator on bound target
-        if (constructor instanceof JSBoundFunction boundFunc) {
-            // Recursively check with the bound target function
-            return ordinaryHasInstance(context, boundFunc.getTarget(), objectValue);
-        }
-
-        // Step 3: If Type(O) is not Object, return false.
-        if (!(objectValue instanceof JSObject object)) {
-            return JSBoolean.FALSE;
-        }
-
-        // Step 4: Let P be ? Get(C, "prototype").
-        if (!(constructor instanceof JSObject constructorObj)) {
-            return JSBoolean.FALSE;
-        }
-        JSValue prototypeValue = constructorObj.get(JSPropertyKey.PROTOTYPE);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-
-        // Step 5: If Type(P) is not Object, throw TypeError.
-        if (!(prototypeValue instanceof JSObject constructorPrototype)) {
-            return context.throwTypeError("Function has non-object prototype '" + JSCall.describeValue(prototypeValue)
-                    + "' in instanceof check");
-        }
-
-        // Step 7: Repeat - walk prototype chain
-        JSObject currentPrototype = object.getPrototype();
-        while (currentPrototype != null) {
-            if (currentPrototype == constructorPrototype) {
-                return JSBoolean.TRUE;
-            }
-            // Handle proxy getPrototypeOf trap
-            if (currentPrototype instanceof JSProxy proxy) {
-                JSValue proxyProto = proxy.get(JSPropertyKey.SYMBOL_TO_STRING_TAG);
-                // Actually, we need to call [[GetPrototypeOf]] on the proxy
-                // For now, get the prototype from the proxy itself
-            }
-            currentPrototype = currentPrototype.getPrototype();
-        }
-        return JSBoolean.FALSE;
-    }
-
-    /**
      * Function.prototype[Symbol.hasInstance](V) ES2024 20.2.3.6 - OrdinaryHasInstance
      */
     public static JSValue symbolHasInstance(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue value = JSValue.argumentOrUndefined(args, 0);
-        return ordinaryHasInstance(context, thisArg, value);
+        boolean result = JSCall.ordinaryHasInstance(context, thisArg, value);
+        return context.hasPendingException() ? context.getPendingException() : JSBoolean.valueOf(result);
     }
 
     /**
@@ -305,8 +230,9 @@ public final class FunctionPrototype {
 
         // QuickJS: name = JS_GetProperty(ctx, this_val, JS_ATOM_name)
         // Read the JS "name" property (may differ from internal getName())
+        // V8 gives a proxy no name, and does not ask its handler for one.
         String name = "";
-        if (thisArg instanceof JSObject funcObj) {
+        if (thisArg instanceof JSObject funcObj && !(funcObj instanceof JSProxy)) {
             JSValue nameValue = funcObj.get(JSPropertyKey.NAME);
             if (nameValue instanceof JSString nameStr) {
                 name = nameStr.value();

@@ -470,39 +470,18 @@ public final class JSArrayBuffer extends JSObject implements IJSArrayBuffer {
         return transferContents(context, -1, false, true);
     }
 
-    static JSObject bufferPrototype(JSContext context, JSValue target, String name) {
-        if (!(target instanceof JSObject constructor)) {
-            return null;
-        }
-        JSObject prototype = context.getPrototypeFromConstructor(constructor, name);
-        if (context.hasPendingException()) {
-            throw new JSException(context.getPendingException());
-        }
-        return prototype;
-    }
-
     /**
-     * ArrayBuffer constructor implementation. new ArrayBuffer(byteLength) new ArrayBuffer(byteLength, options)
-     * <p>
-     * Based on ES2020 24.1.1.1
+     * The ArrayBuffer constructor: new ArrayBuffer(byteLength), new ArrayBuffer(byteLength, options). It converts the
+     * lengths, reads the prototype of new.target and then checks the limits and allocates, in this order.
      */
     public static JSArrayBuffer create(JSContext context, JSValue... args) {
         ArrayBufferLengths lengths = ArrayBufferLengths.forArrayBuffer(context, args);
-        return lengths.allocate(context);
-    }
-
-    /**
-     * ArrayBuffer constructor with newTarget support for Reflect.construct. Follows QuickJS
-     * js_array_buffer_constructor0/3 ordering: 1. Argument validation (ToIndex, options, byteLength > maxByteLength) 2.
-     * OrdinaryCreateFromConstructor (accesses newTarget.prototype) 3. CreateByteDataBlock (allocation limit check +
-     * buffer creation)
-     */
-    public static JSArrayBuffer createForConstruct(JSContext context, JSFunction constructor, JSValue newTarget,
-            JSValue... args) {
-        ArrayBufferLengths lengths = ArrayBufferLengths.forArrayBuffer(context, args);
-        JSObject prototype = bufferPrototype(context, newTarget, NAME);
+        JSObject prototype = JSCall.newTargetPrototype(context, NAME);
+        if (context.hasPendingException()) {
+            throw new JSException(context.getPendingException());
+        }
         JSArrayBuffer buffer = lengths.allocate(context);
-        setBufferPrototype(context, buffer, prototype, constructor, NAME);
+        buffer.setPrototype(prototype);
         return buffer;
     }
 
@@ -512,16 +491,6 @@ public final class JSArrayBuffer extends JSObject implements IJSArrayBuffer {
             throw new JSRangeErrorException("Invalid array buffer length");
         }
         return (byteLength + 3L) & ~3L;
-    }
-
-    static void setBufferPrototype(JSContext context, JSObject buffer, JSObject prototype, JSFunction constructor,
-            String name) {
-        if (prototype == null) {
-            prototype = bufferPrototype(context, constructor, name);
-        }
-        if (prototype != null) {
-            buffer.setPrototype(prototype);
-        }
     }
 
     static long sliceIndex(long relative, long length) {

@@ -141,20 +141,6 @@ final class IntlFormatOptions {
         return JSUndefined.INSTANCE;
     }
 
-    /**
-     * Resolve the prototype for an Intl constructor per GetPrototypeFromConstructor. When called via Reflect.construct
-     * with a newTarget from another realm whose prototype is not an object, falls back to that realm's
-     * Intl.X.prototype.
-     */
-    static JSValue initializePrototype(JSContext context, JSObject instance, JSObject prototype, String name) {
-        JSObject resolved = resolveIntlPrototype(context, prototype, name);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        instance.setPrototype(resolved);
-        return instance;
-    }
-
     static boolean isValidLocaleMatcher(String value) {
         return value == null || "lookup".equals(value) || "best fit".equals(value);
     }
@@ -239,25 +225,15 @@ final class IntlFormatOptions {
         return context.rejectRangeError("Value " + stringValue + " out of range for property " + key.asString());
     }
 
+    /**
+     * The prototype for the object that an Intl constructor creates, which it reads before its arguments.
+     *
+     * @return the prototype, or null with an exception pending
+     */
     static JSObject resolveIntlPrototype(JSContext context, JSObject defaultPrototype, String intlConstructorName) {
-        JSValue newTarget = context.getNativeConstructorNewTarget();
-        if (!(newTarget instanceof JSObject newTargetObject)) {
-            return defaultPrototype;
-        }
-        JSValue newTargetProto = newTargetObject.get(JSPropertyKey.PROTOTYPE);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (newTargetProto instanceof JSObject newTargetProtoObj) {
-            return newTargetProtoObj;
-        }
-        // newTarget.prototype is not an object; fall back to realm's Intl.X.prototype
-        JSContext functionRealm = context.getFunctionRealm(newTargetObject);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        JSObject intrinsicPrototype = functionRealm.getIntrinsicPrototypeByName("Intl." + intlConstructorName);
-        return Objects.requireNonNullElse(intrinsicPrototype, defaultPrototype);
+        return context.getNativeConstructorNewTarget() instanceof JSObject
+                ? JSCall.newTargetPrototype(context, "Intl." + intlConstructorName)
+                : defaultPrototype;
     }
 
     static boolean validateUnicodeType(JSContext context, String key, String value) {

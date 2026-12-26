@@ -32,7 +32,7 @@ final class PromiseCapability {
     }
 
     JSPromise.ReactionRecord reaction(JSContext context, JSValue handler) {
-        JSFunction callback = handler instanceof JSFunction function ? function : null;
+        JSObject callback = handler instanceof JSObject object && JSTypeChecking.isCallable(object) ? object : null;
         if (promise instanceof JSPromise chained) {
             return new JSPromise.ReactionRecord(callback, chained, context);
         }

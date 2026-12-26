@@ -173,6 +173,17 @@ public class ProxyConstructorTest extends BaseJavetTest {
     }
 
     @Test
+    public void testIsExtensibleHasToAgreeWithTheTarget() {
+        assertStringWithJavet(
+                """
+                        try { Object.isExtensible(new Proxy({}, { isExtensible() { return false; } })); } catch (e) { e.message; }""",
+                """
+                        try {
+                          Object.isExtensible(new Proxy(Object.freeze({}), { isExtensible() { return true; } }));
+                        } catch (e) { e.message; }""");
+    }
+
+    @Test
     public void testNestedFunctionApply() {
         // Simulate what the apply trap does manually
         assertIntegerWithJavet("""
@@ -1775,5 +1786,4 @@ public class ProxyConstructorTest extends BaseJavetTest {
 
         assertErrorWithJavet("new Proxy()", "Proxy()");
     }
-
 }

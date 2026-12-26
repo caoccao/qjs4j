@@ -757,6 +757,17 @@ public final class StackFrame {
         }
     }
 
+    /**
+     * Raise the error of a property definition that an object refused: the exception of a proxy's trap, or the
+     * TypeError that tells the reason.
+     */
+    public void raiseDefinitionError(JSObject object, JSPropertyKey key) {
+        JSContext context = virtualMachine.context;
+        setErrorAsPending(context.hasPendingException()
+                ? context.getPendingException()
+                : object.throwDefinePropertyFailure(context, key));
+    }
+
     public void raiseReferenceError(String message) {
         setErrorAsPending(virtualMachine.context.throwReferenceError(message));
     }

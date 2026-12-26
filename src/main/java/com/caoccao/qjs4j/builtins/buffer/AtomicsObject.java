@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -159,12 +160,11 @@ public final class AtomicsObject implements AutoCloseable {
         return AtomicOperation.COMPARE_EXCHANGE.apply(context, args);
     }
 
-    private JSValue enqueueWait(JSContext context, JSTypedArray typedArray, long index, long timeoutMillis) {
+    private JSValue enqueueWait(JSContext context, WaitRegistration waitRegistration, long timeoutMillis) {
         JSPromise promise = context.createJSPromise();
         JSObject result = context.createJSObject();
         result.set(JSPropertyKey.ASYNC, JSBoolean.TRUE);
         result.set(JSPropertyKey.VALUE, promise);
-        WaitRegistration waitRegistration = registerWaiter(typedArray, index);
         JSRuntime owningRuntime = context.getRuntime();
         AsyncWaitRegistration registration = new AsyncWaitRegistration(waitRegistration.waitList(),
                 waitRegistration.waiter());
@@ -304,11 +304,7 @@ public final class AtomicsObject implements AutoCloseable {
      * given index. Returns the number of agents that were awoken.
      */
     public JSValue notify(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length < 1) {
-            return context.throwTypeError("Atomics.notify requires typedArray");
-        }
-
-        if (!(args[0] instanceof JSTypedArray typedArray)) {
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSTypedArray typedArray)) {
             return context.throwTypeError("Atomics.notify requires a TypedArray");
         }
 
@@ -316,8 +312,7 @@ public final class AtomicsObject implements AutoCloseable {
             return context.throwTypeError(typedArray.getObjectTag() + " is not an int32 or BigInt64 typed array.");
         }
         try {
-            long index = AtomicOperation.getAtomicIndex(context, typedArray,
-                    args.length >= 2 ? args[1] : JSUndefined.INSTANCE);
+            long index = AtomicOperation.getAtomicIndex(context, typedArray, JSValue.argumentOrUndefined(args, 1));
             double countNumber = args.length >= 3 && !(args[2] instanceof JSUndefined)
                     ? JSTypeConversions.toInteger(context, args[2])
                     : Double.POSITIVE_INFINITY;
@@ -385,17 +380,24 @@ public final class AtomicsObject implements AutoCloseable {
      *            the view
      * @param index
      *            the element index
-     * @return the caller's registration
+     * @param condition
+     *            whether to wait at all, which is asked under the list's lock (see {@link WaitList#registerIf})
+     * @return the caller's registration, or {@code null} when the condition does not hold
      */
-    WaitRegistration registerWaiter(JSTypedArray typedArray, long index) {
+    WaitRegistration registerWaiter(JSTypedArray typedArray, long index, BooleanSupplier condition) {
         byte[] block = AtomicOperation.requireAtomicArray(typedArray, index);
         int offset = AtomicOperation.byteOffset(typedArray, index);
         while (true) {
             Map<Integer, WaitList> byOffset = waitLists.computeIfAbsent(block, key -> new ConcurrentHashMap<>());
             WaitList waitList = byOffset.computeIfAbsent(offset, key -> new WaitList());
-            WaitList.Waiter waiter = waitList.registerIfLive();
+            WaitList.Waiter waiter = waitList.registerIf(condition);
+            WaitRegistration registration = new WaitRegistration(waitList, waiter, block, offset);
             if (waiter != null) {
-                return new WaitRegistration(waitList, waiter, block, offset);
+                return registration;
+            }
+            if (!waitList.isRetired()) {
+                releaseWaitList(registration);
+                return null;
             }
         }
     }
@@ -404,13 +406,13 @@ public final class AtomicsObject implements AutoCloseable {
      * Drop a wait list once its last waiter has gone.
      * <p>
      * Emptiness, retirement and removal from the lookup happen under the wait list's own lock, so they are one step as
-     * far as {@link #registerWaiter(JSTypedArray, int)} is concerned. Testing emptiness and then removing as two steps
-     * left a window in which an agent that had already looked the list up could join it after it stopped being
-     * reachable: a later {@code Atomics.notify} would look in the map, find nothing or a fresh list, report zero, and
-     * leave that agent blocked — forever, for a wait with no timeout.
+     * far as {@link #registerWaiter} is concerned. Testing emptiness and then removing as two steps left a window in
+     * which an agent that had already looked the list up could join it after it stopped being reachable: a later
+     * {@code Atomics.notify} would look in the map, find nothing or a fresh list, report zero, and leave that agent
+     * blocked — forever, for a wait with no timeout.
      *
      * @param registration
-     *            the registration returned by {@link #registerWaiter(JSTypedArray, int)}
+     *            the registration returned by {@link #registerWaiter}
      */
     void releaseWaitList(WaitRegistration registration) {
         registration.waitList().retireIfEmpty(() -> {
@@ -456,11 +458,7 @@ public final class AtomicsObject implements AutoCloseable {
 
     private JSValue waitForValue(JSContext context, JSValue[] args, boolean async) {
         String method = async ? "Atomics.waitAsync" : "Atomics.wait";
-        if (args.length < 3) {
-            return context.throwTypeError(method + " requires typedArray, index, and value");
-        }
-
-        if (!(args[0] instanceof JSTypedArray typedArray)) {
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSTypedArray typedArray)) {
             return context.throwTypeError(method + " requires a TypedArray");
         }
 
@@ -472,38 +470,38 @@ public final class AtomicsObject implements AutoCloseable {
                 return context.throwTypeError(method + " requires a SharedArrayBuffer");
             }
 
-            long index = AtomicOperation.getAtomicIndex(context, typedArray, args[1]);
+            long index = AtomicOperation.getAtomicIndex(context, typedArray, JSValue.argumentOrUndefined(args, 1));
             boolean int32 = typedArray instanceof JSInt32Array;
-            long expected = AtomicOperation.toAtomicOperand(context, typedArray.getBytesPerElement(), args[2]);
+            long expected = AtomicOperation.toAtomicOperand(context, typedArray.getBytesPerElement(),
+                    JSValue.argumentOrUndefined(args, 2));
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            byte[] bytes = AtomicOperation.requireAtomicArray(typedArray, index);
-            int offset = AtomicOperation.byteOffset(typedArray, index);
-            long current = int32
-                    ? ByteArrayAtomics.getVolatileInt(bytes, offset)
-                    : ByteArrayAtomics.getVolatileLong(bytes, offset);
-            if (current != expected) {
-                return async ? createWaitAsyncSyncResult(context, "not-equal") : new JSString("not-equal");
-            }
-
+            // Converting the timeout can run script that changes the element, so the element is read afterwards.
+            // An agent that must not wait gets its error whatever the element is.
             double timeoutDouble = getAtomicsWaitTimeout(context, args, 3);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-
             if (!async && !context.isWaitable()) {
                 return context.throwTypeError("Atomics.wait cannot be called in this context");
             }
-            if (timeoutDouble <= 0.0) {
-                return async ? createWaitAsyncSyncResult(context, "timed-out") : new JSString("timed-out");
+
+            byte[] bytes = AtomicOperation.requireAtomicArray(typedArray, index);
+            int offset = AtomicOperation.byteOffset(typedArray, index);
+            BooleanSupplier isExpected = () -> expected == (int32
+                    ? ByteArrayAtomics.getVolatileInt(bytes, offset)
+                    : ByteArrayAtomics.getVolatileLong(bytes, offset));
+            WaitRegistration registration = timeoutDouble > 0 ? registerWaiter(typedArray, index, isExpected) : null;
+            if (registration == null) {
+                String result = timeoutDouble > 0 || !isExpected.getAsBoolean() ? "not-equal" : "timed-out";
+                return async ? createWaitAsyncSyncResult(context, result) : new JSString(result);
             }
 
             long timeout = Double.isInfinite(timeoutDouble) ? -1L : (long) timeoutDouble;
             if (async) {
-                return enqueueWait(context, typedArray, index, timeout);
+                return enqueueWait(context, registration, timeout);
             }
-            WaitRegistration registration = registerWaiter(typedArray, index);
             String result;
             try {
                 result = registration.waitList().await(registration.waiter(), timeout);
@@ -637,6 +635,16 @@ public final class AtomicsObject implements AutoCloseable {
             }
         }
 
+        /** Whether this list has left the lookup, so that no notification can reach a waiter in it. */
+        boolean isRetired() {
+            lock.lock();
+            try {
+                return retired;
+            } finally {
+                lock.unlock();
+            }
+        }
+
         /**
          * Wake the given number of waiters, oldest first.
          *
@@ -665,15 +673,22 @@ public final class AtomicsObject implements AutoCloseable {
         }
 
         /**
-         * Join the queue, unless this list has already been retired from the lookup.
+         * Join the queue if a condition holds, unless this list has already been retired from the lookup.
+         * <p>
+         * The condition compares the element with the value the agent expects, and asking it under the lock is the
+         * critical section of ECMAScript's DoWait. An agent that stores another value and then notifies has either
+         * stored it before the comparison, or its notification waits for the lock and finds the waiter. Between a
+         * comparison without the lock and the registration, the notification would reach nobody.
          *
-         * @return the caller's node, or {@code null} when the list is no longer reachable and the caller must take the
-         *         one that replaced it
+         * @param condition
+         *            whether to wait
+         * @return the caller's node, or {@code null} when the condition does not hold or the list is
+         *         {@linkplain #isRetired retired} and the caller must take the one that replaced it
          */
-        Waiter registerIfLive() {
+        Waiter registerIf(BooleanSupplier condition) {
             lock.lock();
             try {
-                if (retired) {
+                if (retired || !condition.getAsBoolean()) {
                     return null;
                 }
                 Waiter waiter = new Waiter(lock.newCondition());

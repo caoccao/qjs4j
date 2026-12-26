@@ -84,7 +84,7 @@ public class UsingDeclarationTest extends BaseJavetTest {
     @Test
     public void testAnAsyncDisposerThatThrowsIsCalledOnce() {
         // DisposeResources calls each disposer once. b throws without awaiting, so its error is the completion and c,
-        // the null resource, is awaited before a; a then leaves the completion as it is. V8 15.8 calls b a second
+        // the null resource, is awaited before a; a then leaves the completion as it is. V8 15.9 calls b a second
         // time before a and throws a SuppressedError of b's error suppressing itself; its AsyncDisposableStack calls b
         // once. This follows the specification, and is not compared with V8.
         JSValue value = resetContext().eval("""

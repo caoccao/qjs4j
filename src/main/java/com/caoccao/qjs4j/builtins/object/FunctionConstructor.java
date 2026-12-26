@@ -124,6 +124,7 @@ public final class FunctionConstructor {
         parameterValidationSource.append(parameterSuffix);
         parameterValidationSource.append("\n}");
 
+        JSBytecodeFunction created;
         try {
             Compiler compiler = new Compiler(functionSource.toString(), filename).setContext(context);
             CompilationCache cache = context.getCompilationCache();
@@ -144,30 +145,11 @@ public final class FunctionConstructor {
             func.setImportMetaFilename(context.getActiveFilename());
 
             // Execute the compiled code to get the function object
-            JSValue result = context.getVirtualMachine().execute(func, context.getGlobalObject(), JSValue.NO_ARGS);
-            if (result instanceof JSObject resultObject) {
-                if (resultObject instanceof JSBytecodeFunction bytecodeFunction) {
-                    bytecodeFunction.setSourceCode(toStringSource.toString());
-                }
-                if (resultObject instanceof JSFunction) {
-                    resultObject.defineProperty(JSPropertyKey.NAME, new JSString("anonymous"),
-                            JSPropertyDescriptor.DataState.Configurable);
-                }
-                JSValue constructorNewTarget = context.getNativeConstructorNewTarget();
-                if (constructorNewTarget instanceof JSObject newTargetObject) {
-                    JSObject resolvedPrototype = context.getPrototypeFromConstructor(newTargetObject,
-                            intrinsicDefaultPrototypeName);
-                    if (context.hasPendingException()) {
-                        return context.getPendingException();
-                    }
-                    if (resolvedPrototype != null) {
-                        resultObject.setPrototype(resolvedPrototype);
-                    }
-                } else {
-                    context.transferPrototype(resultObject, intrinsicDefaultPrototypeName);
-                }
-            }
-            return result;
+            created = (JSBytecodeFunction) context.getVirtualMachine().execute(func, context.getGlobalObject(),
+                    JSValue.NO_ARGS);
+            created.setSourceCode(toStringSource.toString());
+            created.defineProperty(JSPropertyKey.NAME, new JSString("anonymous"),
+                    JSPropertyDescriptor.DataState.Configurable);
         } catch (JSCompilerException e) {
             return context.throwSyntaxError(e.getMessage(), e.getSourceLocation());
         } catch (JSSyntaxErrorException e) {
@@ -180,6 +162,17 @@ public final class FunctionConstructor {
         } catch (Exception e) {
             return context.throwError(errorPrefix + e.getMessage());
         }
+        // Reading the prototype can run script, whose exceptions are not those of the compilation.
+        if (context.getNativeConstructorNewTarget() == null) {
+            context.transferPrototype(created, intrinsicDefaultPrototypeName);
+            return created;
+        }
+        JSObject prototype = JSCall.newTargetPrototype(context, intrinsicDefaultPrototypeName);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        created.setPrototype(prototype);
+        return created;
     }
 
     private static String toSourceString(JSContext context, JSValue value) {

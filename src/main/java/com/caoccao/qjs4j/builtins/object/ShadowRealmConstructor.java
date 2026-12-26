@@ -16,9 +16,12 @@
 
 package com.caoccao.qjs4j.builtins.object;
 
+import com.caoccao.qjs4j.core.JSCall;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSShadowRealm;
+import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 
 /**
@@ -30,10 +33,14 @@ public final class ShadowRealmConstructor {
     }
 
     public static JSValue call(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSObject prototype = JSCall.newTargetPrototype(context, JSShadowRealm.NAME);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         JSRuntime runtime = context.getRuntime();
         JSContext shadowContext = runtime.createContext();
         JSShadowRealm shadowRealm = new JSShadowRealm(context, shadowContext);
-        context.transferPrototype(shadowRealm, JSShadowRealm.NAME);
+        shadowRealm.setPrototype(prototype);
         return shadowRealm;
     }
 }

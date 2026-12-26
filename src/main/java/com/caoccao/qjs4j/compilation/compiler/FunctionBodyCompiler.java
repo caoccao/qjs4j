@@ -102,7 +102,7 @@ enum FunctionBodyCompiler {
      * Enter the variable scope of a function whose parameter list is not simple (ES2024
      * FunctionDeclarationInstantiation steps 27 and 28): the body's vars are bound in a scope of their own, which a
      * closure created in the parameter list does not see, and a var named like a parameter starts with the parameter's
-     * value.
+     * value. The function's own name, which is bound around the parameters, gives a var no value.
      */
     private static void enterVarScope(CompilerContext context, ASTNode body, List<Statement> statements,
             HoistedDeclarations declarations) {
@@ -125,7 +125,8 @@ enum FunctionBodyCompiler {
         CompilerAnalysis.collectVarNames(declarations, varNames);
         for (String varName : varNames) {
             Integer parameterIndex = parameterScope.getLocal(varName);
-            if (parameterIndex != null && !functionNames.contains(varName)) {
+            if (parameterIndex != null && !functionNames.contains(varName) && !parameterScope.isConstLocal(varName)
+                    && !parameterScope.isFunctionNameLocal(varName)) {
                 context.emitter.emitGetLocal(parameterIndex);
                 context.emitter.emitPutLocal(varScope.declareLocal(varName));
             }

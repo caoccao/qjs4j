@@ -52,7 +52,8 @@ final class ClassPropertyOpcodes {
         JSPropertyDescriptor descriptor = object.getOwnPrivatePropertyDescriptorDirect(key);
         if (descriptor != null) {
             if (descriptor.isAccessorDescriptor()) {
-                JSFunction accessor = write ? descriptor.getSetter() : descriptor.getGetter();
+                // The functions of a private accessor are methods of the class.
+                JSFunction accessor = (JSFunction) (write ? descriptor.getSetter() : descriptor.getGetter());
                 if (accessor != null) {
                     if (!write) {
                         return accessor.call(vm.context, object);
@@ -75,12 +76,15 @@ final class ClassPropertyOpcodes {
 
     private static void definePrivateField(VirtualMachine vm, JSObject object, JSPropertyKey key, JSValue value) {
         if (rejectsPrivateElements(vm.context, object)) {
-            vm.pendingException = vm.context.throwTypeError(notExtensible(key));
+            // A proxy's trap can throw an exception of its own.
+            vm.pendingException = vm.context.hasPendingException()
+                    ? vm.context.getPendingException()
+                    : vm.context.throwTypeError(notExtensible(key));
             return;
         }
         if (object.hasOwnPrivatePropertyDirect(key)) {
-            vm.pendingException = vm.context
-                    .throwTypeError("Cannot initialize the same private elements twice on an object");
+            vm.pendingException = vm.context.throwTypeError(
+                    "Cannot initialize " + key.asSymbol().getDescription() + " twice on the same object");
             return;
         }
         object.definePrivatePropertyDirect(key,
@@ -257,13 +261,13 @@ final class ClassPropertyOpcodes {
     }
 
     /**
-     * Whether an object gets no private elements because it is not extensible. That is only so with
-     * {@link JSRuntimeOptions#setNonExtensibleAppliesToPrivate(boolean)}, and never for a proxy, which does not have
-     * the {@code [[Extensible]]} slot that the rule is about.
+     * Whether an object gets no private elements because it is not extensible, which is only so with
+     * {@link JSRuntimeOptions#setNonExtensibleAppliesToPrivate(boolean)}. A proxy answers through its
+     * {@code isExtensible} trap, whose exception is pending then.
      */
     static boolean rejectsPrivateElements(JSContext context, JSObject object) {
-        return context.getRuntime().getOptions().isNonExtensibleAppliesToPrivate() && !(object instanceof JSProxy)
-                && !object.isExtensible();
+        return context.getRuntime().getOptions().isNonExtensibleAppliesToPrivate()
+                && (!object.isExtensible() || context.hasPendingException());
     }
 
     /**

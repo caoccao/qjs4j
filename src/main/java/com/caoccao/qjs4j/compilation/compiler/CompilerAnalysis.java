@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
+import com.caoccao.qjs4j.core.JSArguments;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.HashSet;
@@ -154,8 +155,7 @@ final class CompilerAnalysis {
      * @param body
      *            the function body
      * @param parameterNames
-     *            the set of parameter names (BoundNames of argumentsList), including "arguments" when the function has
-     *            an implicit arguments binding
+     *            the names that the parameter list binds, without an implicit "arguments"
      */
     static void hoistFunctionBodyAnnexBDeclarations(CompilerContext compilerContext, BlockStatement body,
             Set<String> parameterNames) {
@@ -177,23 +177,30 @@ final class CompilerAnalysis {
         collectVarNames(body.getHoistedDeclarations(), alreadyDeclared);
 
         for (String name : candidates) {
-            // Per B.3.3.1 step ii: skip if F is an element of BoundNames of argumentsList
-            // (including the implicit "arguments" binding).
-            // QuickJS: !((func_idx = find_var(fd, func_name)) >= 0 && (func_idx & ARGUMENT_VAR_OFFSET))
-            // && !(func_name == JS_ATOM_arguments && fd->has_arguments_binding)
+            // Per B.3.3.1 step ii: skip if F is an element of BoundNames of argumentsList.
             if (parameterNames.contains(name)) {
                 continue;
             }
             compilerContext.annexBFunctionNames.add(name);
-            Integer existingLocal = compilerContext.scopeManager.findLocalInScopes(name);
+            // The function's own name, which is bound around the parameters, is not a variable of the body.
+            Integer existingLocal = compilerContext.scopeManager.currentScope().getLocal(name);
             if (existingLocal != null) {
                 // Already exists (e.g., explicit var declaration)
                 compilerContext.annexBFunctionScopeLocals.put(name, existingLocal);
             } else if (!alreadyDeclared.contains(name)) {
-                // Create new local in function scope, initialized to undefined
+                // Create new local in function scope, initialized to undefined, or to the implicit arguments object
+                // that the parameters' scope binds.
+                Integer argumentsIndex = name.equals(JSArguments.NAME)
+                        ? compilerContext.scopeManager.findLocalInScopes(name)
+                        : null;
                 int localIndex = compilerContext.scopeManager.currentScope().declareLocal(name);
                 compilerContext.annexBFunctionScopeLocals.put(name, localIndex);
-                compilerContext.emitter.emitUndefinedLocal(localIndex);
+                if (argumentsIndex == null) {
+                    compilerContext.emitter.emitUndefinedLocal(localIndex);
+                } else {
+                    compilerContext.emitter.emitGetLocal(argumentsIndex);
+                    compilerContext.emitter.emitPutLocal(localIndex);
+                }
             }
         }
     }

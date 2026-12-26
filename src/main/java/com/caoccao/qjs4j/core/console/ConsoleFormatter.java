@@ -548,7 +548,7 @@ public final class ConsoleFormatter {
      */
     private static boolean hasBuiltInToString(JSObject object) {
         JSValue toString = object.get(JSPropertyKey.TO_STRING);
-        if (!(toString instanceof JSFunction)) {
+        if (!JSTypeChecking.isCallable(toString)) {
             return true;
         }
         if (object.hasOwnProperty(JSPropertyKey.TO_STRING)) {
