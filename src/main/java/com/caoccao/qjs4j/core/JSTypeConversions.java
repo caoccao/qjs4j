@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.exceptions.*;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -157,7 +158,7 @@ public final class JSTypeConversions {
     public static boolean hasDecimalDigits(String str, int index) {
         int length = str.length();
         boolean hasIntegerDigits = false;
-        while (index < length && isAsciiDigit(str.charAt(index))) {
+        while (index < length && Ascii.isDigit(str.charAt(index))) {
             hasIntegerDigits = true;
             index++;
         }
@@ -165,7 +166,7 @@ public final class JSTypeConversions {
         boolean hasFractionDigits = false;
         if (index < length && str.charAt(index) == '.') {
             index++;
-            while (index < length && isAsciiDigit(str.charAt(index))) {
+            while (index < length && Ascii.isDigit(str.charAt(index))) {
                 hasFractionDigits = true;
                 index++;
             }
@@ -181,7 +182,7 @@ public final class JSTypeConversions {
                 index++;
             }
             int exponentStart = index;
-            while (index < length && isAsciiDigit(str.charAt(index))) {
+            while (index < length && Ascii.isDigit(str.charAt(index))) {
                 index++;
             }
             if (exponentStart == index) {
@@ -190,10 +191,6 @@ public final class JSTypeConversions {
         }
 
         return index == length;
-    }
-
-    private static boolean isAsciiDigit(char c) {
-        return c >= '0' && c <= '9';
     }
 
     /**
@@ -387,7 +384,7 @@ public final class JSTypeConversions {
         BigInteger value = BigInteger.ZERO;
         BigInteger radixBigInt = BigInteger.valueOf(radix);
         for (int i = 0; i < digits.length(); i++) {
-            int digit = Character.digit(digits.charAt(i), radix);
+            int digit = Ascii.digit(digits.charAt(i), radix);
             value = value.multiply(radixBigInt).add(BigInteger.valueOf(digit));
         }
         return value;
@@ -404,7 +401,7 @@ public final class JSTypeConversions {
         long value = 0L;
         boolean overflow = false;
         for (int i = 0; i < digits.length(); i++) {
-            int digit = Character.digit(digits.charAt(i), radix);
+            int digit = Ascii.digit(digits.charAt(i), radix);
             if (digit < 0) {
                 return JSNumber.of(Double.NaN);
             }

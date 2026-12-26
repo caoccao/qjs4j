@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,11 +18,10 @@ package com.caoccao.qjs4j.core.temporal.calendar;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
-import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.iso.IsoCalendarDateTime;
+import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeParser;
 
 import java.time.DateTimeException;
 import java.time.chrono.HijrahChronology;
@@ -381,56 +380,6 @@ public enum TemporalCalendarId {
         return eras == null ? null : eras.get(eraIdentifier.toLowerCase(Locale.ROOT));
     }
 
-    private static boolean canParseCalendarLikeString(JSContext context, String calendarLikeText) {
-        JSValue originalPendingException = context.getPendingException();
-        String calendarLikeBaseText = calendarLikeText;
-        int annotationStart = calendarLikeBaseText.indexOf('[');
-        if (annotationStart >= 0) {
-            calendarLikeBaseText = calendarLikeBaseText.substring(0, annotationStart);
-        }
-
-        if (IsoDate.parseDateString(context, calendarLikeBaseText) != null && !context.hasPendingException()) {
-            return true;
-        }
-        context.clearPendingException();
-
-        if (IsoCalendarDateTime.parseDateTimeString(context, calendarLikeBaseText) != null
-                && !context.hasPendingException()) {
-            return true;
-        }
-        context.clearPendingException();
-
-        if (IsoDate.parseYearMonthString(context, calendarLikeBaseText) != null && !context.hasPendingException()) {
-            return true;
-        }
-        context.clearPendingException();
-
-        if (IsoDate.parseMonthDayString(context, calendarLikeBaseText) != null && !context.hasPendingException()) {
-            return true;
-        }
-        context.clearPendingException();
-
-        if (IsoTime.parseTimeString(context, calendarLikeBaseText) != null && !context.hasPendingException()) {
-            return true;
-        }
-        context.clearPendingException();
-
-        if (calendarLikeBaseText.length() == 5 && Character.isDigit(calendarLikeBaseText.charAt(0))
-                && Character.isDigit(calendarLikeBaseText.charAt(1)) && calendarLikeBaseText.charAt(2) == '-'
-                && Character.isDigit(calendarLikeBaseText.charAt(3))
-                && Character.isDigit(calendarLikeBaseText.charAt(4))
-                && IsoDate.parseMonthDayString(context, "--" + calendarLikeBaseText) != null
-                && !context.hasPendingException()) {
-            return true;
-        }
-        context.clearPendingException();
-
-        if (originalPendingException != null) {
-            context.setPendingException(originalPendingException);
-        }
-        return false;
-    }
-
     public static TemporalCalendarId createFromCalendarString(JSContext context, JSValue calendarValue) {
         if (JSTypeChecking.isUndefinedOrMissing(calendarValue)) {
             return TemporalCalendarId.ISO8601;
@@ -461,21 +410,7 @@ public enum TemporalCalendarId {
             return canonicalCalendarId;
         }
 
-        String calendarStringValue = calendarString.value();
-        if (!canParseCalendarLikeString(context, calendarStringValue)) {
-            return TemporalError.INVALID_CALENDAR.reject(context);
-        }
-
-        String firstCalendarAnnotation = TemporalUtils.firstCalendarAnnotation(calendarStringValue);
-        if (firstCalendarAnnotation != null) {
-            TemporalCalendarId validatedCalendar = TemporalCalendarId.createFromCalendarString(context,
-                    new JSString(firstCalendarAnnotation));
-            if (context.hasPendingException()) {
-                return null;
-            }
-            return validatedCalendar;
-        }
-        return TemporalCalendarId.ISO8601;
+        return IsoDateTimeParser.parseCalendar(context, calendarString.value());
     }
 
     /**
@@ -545,7 +480,7 @@ public enum TemporalCalendarId {
             case "dangi" -> DANGI;
             case "ethioaa", "ethiopic-amete-alem" -> ETHIOAA;
             case "ethiopic" -> ETHIOPIC;
-            case "gregory", "gregorian" -> GREGORY;
+            case "gregory" -> GREGORY;
             case "hebrew" -> HEBREW;
             case "indian" -> INDIAN;
             case "islamic-civil", "islamicc" -> ISLAMIC_CIVIL;

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,31 +25,43 @@ import java.util.*;
 
 /** Parses module declarations and records their imported bindings and exported names. */
 final class ModuleDeclarationParser extends GrammarProduction {
-    private String defaultExportClassName;
-    /** The statement {@code export default class X {}} became, and {@code X}; null without one. */
-    private Statement defaultExportClassStatement;
-    private final List<ModuleExport> exports = new ArrayList<>();
-    private final List<ExportSpecifier> exportSpecifiers = new ArrayList<>();
-    private final Set<String> importedBindingNames = new HashSet<>();
-
-    private final Set<String> moduleExportedNames = new HashSet<>();
+    private final Set<String> exportedNames = new HashSet<>();
+    private final List<ModuleEntries.Export> exports = new ArrayList<>();
+    private boolean hasExportDeclaration;
+    private final Map<String, ModuleEntries.Import> imports = new LinkedHashMap<>();
     private final Set<String> moduleLexicalNames = new HashSet<>();
-    private final List<String> pendingExportBindings = new ArrayList<>();
+    private final List<ModuleEntries.Request> requests = new ArrayList<>();
 
     ModuleDeclarationParser(ParserContext parserContext) {
         super(parserContext);
     }
 
-    /** Import declarations only parse in a module. */
-    private void addImportedBindingName(String name) {
-        addModuleLexicalName(name);
-        importedBindingNames.add(name);
+    private void addExport(String exportedName, String localName, ModuleEntries.Request request, String importedName,
+            SourceLocation location) {
+        if (exportedName != null && !exportedNames.add(exportedName)) {
+            throw new JSSyntaxErrorException("Duplicate export of '" + exportedName + "'");
+        }
+        exports.add(new ModuleEntries.Export(exportedName, localName, request, importedName, location));
     }
 
-    private void addModuleExportedName(String name) {
-        if (parserContext.moduleMode && !moduleExportedNames.add(name)) {
-            throw new JSSyntaxErrorException("Duplicate export of '" + name + "'");
+    /**
+     * Add an import whose module the declaration names after it.
+     *
+     * @param importedName
+     *            the name in the module, or null for its namespace
+     */
+    private void addImport(List<ModuleEntries.Import> declared, String importedName, String localName,
+            SourceLocation location) {
+        if (JSKeyword.EVAL.equals(localName) || JSKeyword.ARGUMENTS.equals(localName)) {
+            throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
         }
+        // Import declarations only parse in a module.
+        addModuleLexicalName(localName);
+        declared.add(new ModuleEntries.Import(null, importedName, localName, location));
+    }
+
+    private void addLocalExport(String exportedName, String localName) {
+        addExport(exportedName, localName, null, null, null);
     }
 
     void addModuleLexicalName(String name) {
@@ -69,56 +81,61 @@ final class ModuleDeclarationParser extends GrammarProduction {
         tokens.advance();
     }
 
-    List<ModuleExport> getExports() {
-        return exports;
+    /**
+     * What the module imports and exports. An export of an imported binding is an export of the module it comes from
+     * (ES2024 16.2.1.7.1 ParseModule step 10).
+     */
+    ModuleEntries getEntries() {
+        exports.replaceAll(export -> {
+            ModuleEntries.Import imported = export.localName() == null ? null : imports.get(export.localName());
+            return imported == null
+                    ? export
+                    : new ModuleEntries.Export(export.exportedName(), null, imported.request(), imported.importedName(),
+                            imported.location());
+        });
+        return new ModuleEntries(List.copyOf(requests), List.copyOf(imports.values()), List.copyOf(exports),
+                hasExportDeclaration);
     }
 
+    private SourceLocation getTokenLocation() {
+        return tokens.getLocation().withEndOffset(tokens.current().endOffset());
+    }
+
+    /**
+     * Parse the declaration or the value of a default export. A binding named {@code default}, which source text cannot
+     * name, holds what has no name of its own.
+     */
     private Statement parseDefaultExport(SourceLocation location) {
         tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
-        addModuleExportedName("default");
         tokens.advance();
-
-        int start = tokens.current().offset();
-        if (tokens.match(TokenType.CLASS)) {
-            // export default class { ... } — infer name "default" per spec
-            ClassExpression classExpr = parserContext.classes().parseClassExpression();
-            String className = classExpr.getId() != null ? classExpr.getId().getName() : null;
-            recordExport(className != null ? ModuleExport.Kind.CLASS : ModuleExport.Kind.VALUE, true,
-                    className != null ? List.of(className) : List.of(), location, start, -1);
-            if (className == null) {
-                classExpr = new ClassExpression(new Identifier(JSKeyword.DEFAULT, classExpr.getLocation()),
-                        classExpr.getSuperClass(), classExpr.getBody(), classExpr.getLocation());
-            }
-            ExpressionStatement statement = new ExpressionStatement(classExpr, location);
-            // Named class in export default creates a lexical binding
-            if (className != null) {
-                addModuleLexicalName(className);
-                defaultExportClassStatement = statement;
-                defaultExportClassName = className;
-            }
-            return statement;
+        if (tokens.match(TokenType.CLASS) && tokens.next().type().isIdentifierCandidate()) {
+            ClassDeclaration declaration = parserContext.classes().parseClassDeclaration();
+            addLocalExport(JSKeyword.DEFAULT, declaration.getId().getName());
+            return declaration;
         }
         boolean async = tokens.match(TokenType.ASYNC) && tokens.nextOnSameLine(TokenType.FUNCTION);
         if (async || tokens.match(TokenType.FUNCTION)) {
-            FunctionDeclaration declaration = async
-                    ? parserContext.functions.parseExportDefaultAsyncFunctionDeclaration()
-                    : parserContext.functions.parseExportDefaultFunctionDeclaration(false);
-            Identifier id = declaration.getId();
-            boolean anonymous = JSKeyword.DEFAULT.equals(id.getName());
-            recordExport(ModuleExport.Kind.FUNCTION, true, anonymous ? List.of() : List.of(id.getName()), location,
-                    start, anonymous ? id.getLocation().offset() : -1);
+            FunctionDeclaration declaration = parserContext.functions.parseExportDefaultFunctionDeclaration(async);
+            addLocalExport(JSKeyword.DEFAULT, declaration.getId().getName());
             return declaration;
         }
-        // export default <expression>;
-        Expression expr = parserContext.expressions.parseAssignmentExpression();
-        recordExport(ModuleExport.Kind.VALUE, true, List.of(), location, start, -1);
-        parserContext.consumeSemicolon();
-        return new ExpressionStatement(expr, location);
+        boolean classDeclaration = tokens.match(TokenType.CLASS);
+        Expression value = classDeclaration
+                ? parserContext.classes().parseClassExpression()
+                : parserContext.expressions.parseAssignmentExpression();
+        addLocalExport(JSKeyword.DEFAULT, JSKeyword.DEFAULT);
+        if (!classDeclaration) {
+            parserContext.consumeSemicolon();
+        }
+        return new VariableDeclaration(
+                List.of(new VariableDeclarator(new Identifier(JSKeyword.DEFAULT, location), value)), VariableKind.CONST,
+                location);
     }
 
     Statement parseExportDeclaration() {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.EXPORT);
+        hasExportDeclaration = true;
 
         if (tokens.match(TokenType.DEFAULT)) {
             return parseDefaultExport(location);
@@ -128,46 +145,38 @@ final class ModuleDeclarationParser extends GrammarProduction {
         // export * as name from 'module';
         // export * as "string" from 'module';
         if (tokens.consumeIf(TokenType.MUL)) {
+            String exportedName = null;
             if (tokens.match(TokenType.AS)) {
                 tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
                 tokens.advance();
                 // export name can be identifier or string literal
-                String exportedName = parseModuleExportName();
-                addModuleExportedName(exportedName);
+                exportedName = parseModuleExportName();
             }
             expectContextualKeyword(TokenType.FROM, "from");
-            parseSourceAndAttributes();
+            addExport(exportedName, null, parseSourceAndAttributes(false), null, null);
             parserContext.consumeSemicolon();
-            return new BlockStatement(List.of(), location);
+            return null;
         }
         if (tokens.match(TokenType.LBRACE)) {
             parseExportNamedSpecifiers();
             parserContext.consumeSemicolon();
-            return new BlockStatement(List.of(), location);
+            return null;
         }
 
         // export var/let/const/function/class ...
-        int start = tokens.current().offset();
-        ModuleExport.Kind kind;
         Statement declaration;
         if (tokens.match(TokenType.VAR) || tokens.match(TokenType.LET) || tokens.match(TokenType.CONST)) {
-            kind = ModuleExport.Kind.VARIABLES;
             declaration = parserContext.statements.parseVariableDeclaration();
         } else if (tokens.match(TokenType.FUNCTION)) {
-            kind = ModuleExport.Kind.FUNCTION;
             declaration = parserContext.functions.parseFunctionDeclaration(false, false);
         } else if (tokens.match(TokenType.ASYNC) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
-            kind = ModuleExport.Kind.FUNCTION;
             declaration = parserContext.statements.parseAsyncDeclaration();
         } else if (tokens.match(TokenType.CLASS)) {
-            kind = ModuleExport.Kind.CLASS;
             declaration = parserContext.classes().parseClassDeclaration();
         } else {
-            throw new JSSyntaxErrorException("Unexpected export syntax");
+            throw new JSSyntaxErrorException("Unexpected token 'export'");
         }
-        List<String> names = getDeclaredNames(declaration);
-        names.forEach(this::addModuleExportedName);
-        recordExport(kind, false, names, location, start, -1);
+        getDeclaredNames(declaration).forEach(name -> addLocalExport(name, name));
         return declaration;
     }
 
@@ -177,17 +186,15 @@ final class ModuleDeclarationParser extends GrammarProduction {
      */
     private void parseExportNamedSpecifiers() {
         tokens.advance(); // consume '{'
-        boolean hasStringLocalName = false;
-        exportSpecifiers.clear();
+        // What a local name cannot be. It can be the name in another module.
+        boolean hasReservedWord = false;
+        boolean hasString = false;
+        List<ExportSpecifier> specifiers = new ArrayList<>();
         while (!tokens.match(TokenType.RBRACE)) {
-            if (tokens.consumeIf(TokenType.COMMA)) {
-                continue;
-            }
             // The local name in export { local as exported }
-            boolean localIsString = tokens.match(TokenType.STRING);
-            if (localIsString) {
-                hasStringLocalName = true;
-            }
+            hasReservedWord |= !tokens.current().type().isIdentifierCandidate();
+            hasString |= tokens.match(TokenType.STRING);
+            SourceLocation location = getTokenLocation();
             String localName = parseModuleExportName();
             String exportedName = localName;
             if (tokens.identifier(JSKeyword.AS)) {
@@ -199,39 +206,40 @@ final class ModuleDeclarationParser extends GrammarProduction {
                 // The exported name can also be identifier or string
                 exportedName = parseModuleExportName();
             }
-            exportSpecifiers.add(new ExportSpecifier(localName, exportedName));
-            tokens.consumeIf(TokenType.COMMA);
+            specifiers.add(new ExportSpecifier(localName, exportedName, location));
+            if (!tokens.consumeIf(TokenType.COMMA)) {
+                break;
+            }
         }
         tokens.expect(TokenType.RBRACE);
-        boolean hasFrom = false;
+        ModuleEntries.Request request = null;
         if (tokens.match(TokenType.FROM)) {
             tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
-            hasFrom = true;
             tokens.advance();
-            parseSourceAndAttributes();
-        } else if (hasStringLocalName) {
-            // String local names require a 'from' clause per spec
-            throw new JSSyntaxErrorException("Expected 'from' but got '" + tokens.current().value() + "'");
+            request = parseSourceAndAttributes(false);
+        } else if (hasString) {
+            throw new JSSyntaxErrorException("String literal module export names must be followed by a 'from' clause");
+        } else if (hasReservedWord) {
+            throw new JSSyntaxErrorException("Unexpected reserved word");
         }
-        // Register exported names and track local bindings
-        for (ExportSpecifier spec : exportSpecifiers) {
-            addModuleExportedName(spec.exportedName());
-            if (!hasFrom) {
-                // Without 'from', the local names must be bound locally
-                pendingExportBindings.add(spec.localName());
+        for (ExportSpecifier specifier : specifiers) {
+            if (request == null) {
+                addLocalExport(specifier.exportedName(), specifier.localName());
+            } else {
+                addExport(specifier.exportedName(), null, request, specifier.localName(), specifier.location());
             }
         }
     }
 
-    private void parseImportBindings() {
+    private void parseImportBindings(List<ModuleEntries.Import> declared) {
+        SourceLocation location = getTokenLocation();
         if (tokens.consumeIf(TokenType.MUL)) {
             expectContextualKeyword(TokenType.AS, "as");
-            String name = parserContext.parseBindingIdentifierName();
-            addImportedBindingName(name);
+            addImport(declared, null, parserContext.parseBindingIdentifierName(), location);
         } else if (tokens.match(TokenType.LBRACE)) {
-            parseNamedImportSpecifiers();
+            parseNamedImportSpecifiers(declared);
         } else {
-            throw new JSSyntaxErrorException("Unsupported import declaration");
+            throw tokens.unexpectedToken();
         }
     }
 
@@ -243,27 +251,33 @@ final class ModuleDeclarationParser extends GrammarProduction {
         tokens.expect(TokenType.IMPORT);
 
         // Side-effect-only import: import 'module';
-        if (tokens.consumeIf(TokenType.STRING)) {
-            parseWithClause();
+        if (tokens.match(TokenType.STRING)) {
+            parseSourceAndAttributes(false);
             parserContext.consumeSemicolon();
             return null;
         }
 
         // In a deferred namespace import the rest of the clause has ordinary namespace syntax.
-        if (tokens.identifier("defer") && tokens.nextIs(TokenType.MUL)) {
+        boolean deferred = tokens.identifier("defer") && tokens.nextIs(TokenType.MUL);
+        if (deferred) {
             tokens.advance();
         }
-        if (tokens.match(TokenType.IDENTIFIER)) {
-            String name = parserContext.parseBindingIdentifierName();
-            addImportedBindingName(name);
+        List<ModuleEntries.Import> declared = new ArrayList<>();
+        if (tokens.current().type().isIdentifierCandidate()) {
+            SourceLocation location = getTokenLocation();
+            addImport(declared, JSKeyword.DEFAULT, parserContext.parseBindingIdentifierName(), location);
             if (tokens.consumeIf(TokenType.COMMA)) {
-                parseImportBindings();
+                parseImportBindings(declared);
             }
         } else {
-            parseImportBindings();
+            parseImportBindings(declared);
         }
         expectContextualKeyword(TokenType.FROM, "from");
-        parseSourceAndAttributes();
+        ModuleEntries.Request request = parseSourceAndAttributes(deferred);
+        for (ModuleEntries.Import binding : declared) {
+            imports.put(binding.localName(),
+                    new ModuleEntries.Import(request, binding.importedName(), binding.localName(), binding.location()));
+        }
         parserContext.consumeSemicolon();
         return null;
     }
@@ -288,24 +302,24 @@ final class ModuleDeclarationParser extends GrammarProduction {
         throw tokens.unexpectedToken();
     }
 
-    private void parseNamedImportSpecifiers() {
+    private void parseNamedImportSpecifiers(List<ModuleEntries.Import> declared) {
         tokens.expect(TokenType.LBRACE);
         if (!tokens.match(TokenType.RBRACE)) {
             while (true) {
-                String importName = parseModuleExportName();
-                String localName;
-                if (tokens.match(TokenType.AS) && !tokens.current().escaped()) {
+                SourceLocation location = getTokenLocation();
+                if (tokens.nextIs(TokenType.AS) && !tokens.next().escaped()) {
+                    String importedName = parseModuleExportName();
                     tokens.advance();
-                    localName = parserContext.parseBindingIdentifierName();
+                    addImport(declared, importedName, parserContext.parseBindingIdentifierName(), location);
+                } else if (tokens.current().type().isIdentifierCandidate()) {
+                    String name = parserContext.parseBindingIdentifierName();
+                    addImport(declared, name, name, location);
+                } else if (tokens.match(TokenType.STRING) || tokens.current().type().isIdentifierName()) {
+                    // A name that cannot be a variable's must be renamed.
+                    throw new JSSyntaxErrorException("Unexpected reserved word");
                 } else {
-                    localName = importName;
+                    throw tokens.unexpectedToken();
                 }
-                // In strict mode (modules are always strict), eval/arguments are forbidden
-                if (parserContext.strictMode
-                        && (JSKeyword.EVAL.equals(localName) || JSKeyword.ARGUMENTS.equals(localName))) {
-                    throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
-                }
-                addImportedBindingName(localName);
                 if (!tokens.match(TokenType.COMMA)) {
                     break;
                 }
@@ -318,49 +332,53 @@ final class ModuleDeclarationParser extends GrammarProduction {
         tokens.expect(TokenType.RBRACE);
     }
 
-    private void parseSourceAndAttributes() {
-        tokens.expect(TokenType.STRING);
-        parseWithClause();
+    /**
+     * Parse the module that a declaration names, with its attributes.
+     *
+     * @param deferred
+     *            whether the declaration is an {@code import defer}
+     */
+    private ModuleEntries.Request parseSourceAndAttributes(boolean deferred) {
+        SourceLocation location = getTokenLocation();
+        String specifier = tokens.expect(TokenType.STRING).value();
+        ModuleEntries.Request request = new ModuleEntries.Request(specifier, parseWithClause(), deferred, location);
+        requests.add(request);
+        return request;
     }
 
-    private void parseWithClause() {
-        if (tokens.identifier("with")) {
-            tokens.advance(); // consume 'with'
-            tokens.expect(TokenType.LBRACE);
-            Set<String> attributeKeys = new HashSet<>();
-            while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
-                // Parse key: either identifier or string
-                String key;
-                if (tokens.match(TokenType.STRING)) {
-                    key = tokens.current().value();
-                    tokens.advance();
-                } else if (tokens.current().type().isIdentifierName()) {
-                    // AttributeKey is IdentifierName, not IdentifierReference, so a reserved word
-                    // is a valid key: `import x from './m.js' with {if: ''}` parses.
-                    key = tokens.current().value();
-                    tokens.advance();
-                } else {
-                    throw new JSSyntaxErrorException("identifier expected");
-                }
-                if (!attributeKeys.add(key)) {
-                    throw new JSSyntaxErrorException("Duplicate attribute key '" + key + "'");
-                }
-                tokens.expect(TokenType.COLON);
-                tokens.expect(TokenType.STRING);
-                if (!tokens.match(TokenType.COMMA)) {
-                    break;
-                }
-                tokens.advance();
-            }
-            tokens.expect(TokenType.RBRACE);
+    private Map<String, String> parseWithClause() {
+        if (!tokens.identifier("with")) {
+            return Map.of();
         }
-    }
-
-    /** Record an export whose last token has just been read. */
-    private void recordExport(ModuleExport.Kind kind, boolean defaultExport, List<String> names,
-            SourceLocation location, int start, int nameOffset) {
-        exports.add(new ModuleExport(kind, defaultExport, names, location.offset(), start, tokens.previousEnd(),
-                nameOffset));
+        tokens.advance(); // consume 'with'
+        tokens.expect(TokenType.LBRACE);
+        Map<String, String> attributes = new LinkedHashMap<>();
+        while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
+            // Parse key: either identifier or string
+            String key;
+            if (tokens.match(TokenType.STRING)) {
+                key = tokens.current().value();
+                tokens.advance();
+            } else if (tokens.current().type().isIdentifierName()) {
+                // AttributeKey is IdentifierName, not IdentifierReference, so a reserved word
+                // is a valid key: `import x from './m.js' with {if: ''}` parses.
+                key = tokens.current().value();
+                tokens.advance();
+            } else {
+                throw new JSSyntaxErrorException("identifier expected");
+            }
+            if (attributes.containsKey(key)) {
+                throw new JSSyntaxErrorException("Duplicate attribute key '" + key + "'");
+            }
+            tokens.expect(TokenType.COLON);
+            attributes.put(key, tokens.expect(TokenType.STRING).value());
+            if (!tokens.match(TokenType.COMMA)) {
+                break;
+            }
+            tokens.advance();
+        }
+        tokens.expect(TokenType.RBRACE);
+        return Collections.unmodifiableMap(attributes);
     }
 
     /**
@@ -376,7 +394,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
      *            the module declares no {@code var}
      */
     void validateModuleEarlyErrors(List<Statement> body, int[] statementVarEnds) {
-        Set<String> lexicalNames = new HashSet<>();
+        Set<String> lexicalNames = new HashSet<>(imports.keySet());
         Set<String> varNames = new HashSet<>();
         HoistedDeclarationCollector hoisting = parserContext.hoisting;
         int varIndex = 0;
@@ -394,15 +412,13 @@ final class ModuleDeclarationParser extends GrammarProduction {
                 DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, declaration.getId().getName());
             } else if (stmt instanceof ClassDeclaration declaration && declaration.getId() != null) {
                 DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, declaration.getId().getName());
-            } else if (stmt == defaultExportClassStatement) {
-                DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, defaultExportClassName);
             }
             // The var declarations of the statement, its own included.
             if (statementVarEnds != null) {
                 for (int varEnd = statementVarEnds[statementIndex]; varIndex < varEnd; varIndex++) {
                     for (String name : hoisting.varDeclarator(varIndex).getId().getBoundNames()) {
                         // Imports are hoisted, so a var conflicts with one wherever the import is.
-                        if (lexicalNames.contains(name) || importedBindingNames.contains(name)) {
+                        if (lexicalNames.contains(name)) {
                             throw DeclarationEarlyErrors.duplicate(name);
                         }
                         varNames.add(name);
@@ -413,10 +429,11 @@ final class ModuleDeclarationParser extends GrammarProduction {
 
         // ES2024 16.2.1.1: For each name in ExportedBindings,
         // it must be in the module's BoundNames.
-        for (String exportBinding : pendingExportBindings) {
-            if (!moduleLexicalNames.contains(exportBinding) && !lexicalNames.contains(exportBinding)
-                    && !varNames.contains(exportBinding)) {
-                throw new JSSyntaxErrorException("Export '" + exportBinding + "' is not defined in module");
+        for (ModuleEntries.Export export : exports) {
+            String localName = export.localName();
+            if (localName != null && !moduleLexicalNames.contains(localName) && !lexicalNames.contains(localName)
+                    && !varNames.contains(localName)) {
+                throw new JSSyntaxErrorException("Export '" + localName + "' is not defined in module");
             }
         }
     }
@@ -433,6 +450,6 @@ final class ModuleDeclarationParser extends GrammarProduction {
         return names;
     }
 
-    private record ExportSpecifier(String localName, String exportedName) {
+    private record ExportSpecifier(String localName, String exportedName, SourceLocation location) {
     }
 }

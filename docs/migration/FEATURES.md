@@ -206,7 +206,7 @@ This document provides a comprehensive list of all JavaScript features implement
 ### Internationalization (Intl)
 - **Namespace**: `Intl` global object with `getCanonicalLocales()`
 - **Intl.DateTimeFormat**: constructor, `format()`, `resolvedOptions()`, `supportedLocalesOf()`
-- **Intl.NumberFormat**: constructor, `format()`, `resolvedOptions()`, `supportedLocalesOf()`
+- **Intl.NumberFormat**: constructor, `format()`, `formatToParts()`, `formatRange()`, `formatRangeToParts()`, `resolvedOptions()`, `supportedLocalesOf()`
 - **Intl.Collator**: constructor, `compare()`, `resolvedOptions()`, `supportedLocalesOf()`
 - **Intl.PluralRules**: constructor, `select()`, `resolvedOptions()`, `supportedLocalesOf()`
 - **Intl.RelativeTimeFormat**: constructor, `format()`, `resolvedOptions()`, `supportedLocalesOf()`

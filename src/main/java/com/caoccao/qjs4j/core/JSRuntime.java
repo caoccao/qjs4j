@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -96,6 +96,7 @@ public final class JSRuntime implements AutoCloseable {
      * Whether {@link #close()} is responsible for closing the runtime's {@link AtomicsObject}.
      */
     private final boolean ownsAtomicsObject;
+    private PendingEvaluation pendingEvaluation;
     /**
      * The weak collections this runtime's keys have outlived.
      * <p>
@@ -344,6 +345,16 @@ public final class JSRuntime implements AutoCloseable {
     }
 
     /**
+     * The evaluation that the running code belongs to.
+     *
+     * @return the evaluation, or null for code that belongs to none, or to one that is complete
+     */
+    public PendingEvaluation getPendingEvaluation() {
+        PendingEvaluation evaluation = pendingEvaluation;
+        return evaluation != null && evaluation.isPending() ? evaluation : null;
+    }
+
+    /**
      * Check whether any host job is pending on this runtime.
      * <p>
      * This covers the host queue only. Promise reactions and {@code queueMicrotask} live on the owning
@@ -427,6 +438,11 @@ public final class JSRuntime implements AutoCloseable {
      */
     public void setCurrentExecutingContext(JSContext context) {
         this.currentExecutingContext = context;
+    }
+
+    /** Record the evaluation that the running code belongs to, or null; see {@link PendingEvaluation#run}. */
+    void setPendingEvaluation(PendingEvaluation evaluation) {
+        pendingEvaluation = evaluation;
     }
 
     /**

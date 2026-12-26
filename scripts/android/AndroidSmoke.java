@@ -1,7 +1,6 @@
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
-import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 public final class AndroidSmoke {
@@ -428,6 +427,18 @@ public final class AndroidSmoke {
                     \u03A9 === '\u03A9';
                     """);
             check(context, "Intl.PluralRules", "new Intl.PluralRules('en').select(1) === 'one'");
+            check(context, "Intl currency grouping and range parts", """
+                    (() => {
+                      const usd = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
+                      return usd.format(1234.5) === '$1,234.50' &&
+                        usd.formatRangeToParts(1, 2).some(p => p.source === 'endRange' && p.value === '2');
+                    })();
+                    """);
+            phase("ES module evaluation", () -> context.eval("""
+                    export function answer() { return 42; }
+                    globalThis.moduleAnswer = answer();
+                    """, "smoke.mjs", true));
+            check(context, "ES module result", "globalThis.moduleAnswer === 42");
             check(context, "template and direct eval", """
                     (function () {
                       let value = 42;

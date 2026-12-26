@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -436,46 +436,43 @@ val criticalClassLineFloors = mapOf(
     "com/caoccao/qjs4j/utils/DynamicBuffer" to "0.70",
     // The realm collaborators JSContext was decomposed into. A package floor cannot protect any of
     // these: `core` is large and well covered in aggregate, so the whole of ModuleLoader could stop
-    // being exercised without the package rule noticing — all 291 covered lines of ModuleLinker
-    // could go uncovered and the package would still measure about 61.5% against its 58% floor.
-    // Each sits just under what it measures. Four of the eleven were listed here to begin with,
+    // being exercised without the package rule noticing. Each sits just under what it measures. Four of the eleven were listed here to begin with,
     // which left the other seven as anonymous lines in a large package: the decomposition is what
     // makes them independently maintainable, and a ratchet that does not name them does not keep
     // them that way.
-    "com/caoccao/qjs4j/core/eval/EvalOverlayManager" to "0.95",
+    "com/caoccao/qjs4j/core/eval/EvalCallerBindings" to "0.95",
+    "com/caoccao/qjs4j/core/eval/GlobalEval" to "0.92",
     "com/caoccao/qjs4j/core/global/GlobalLexicalScope" to "0.95",
     "com/caoccao/qjs4j/core/regexp/RegExpLegacyStatics" to "0.95",
     "com/caoccao/qjs4j/core/error/JSErrorReporter" to "0.90",
     "com/caoccao/qjs4j/core/runtime/JSValueFactory" to "0.80",
-    "com/caoccao/qjs4j/core/module/ModuleSourceTransformer" to "0.78",
     "com/caoccao/qjs4j/core/eval/EvalRunner" to "0.75",
-    "com/caoccao/qjs4j/core/module/ImportBindingInstaller" to "0.72",
-    "com/caoccao/qjs4j/core/module/ModuleLinker" to "0.70",
     "com/caoccao/qjs4j/core/realm/RealmIntrinsics" to "0.70",
-    // A class rule names one class and not the classes nested in it, and in these two that is where
+    // A class rule names one class and not the classes nested in it, and in this one that is where
     // most of the code is: EvalActivation is the eval pipeline run phase by phase and is larger than
-    // EvalRunner itself, and ModuleLinkPass is the link-before-evaluate pass. A floor on the outer
-    // class alone would gate less than half of what it appears to name.
+    // EvalRunner itself. A floor on the outer class alone would gate less than half of what it
+    // appears to name.
     "com/caoccao/qjs4j/core/eval/EvalRunner.EvalActivation" to "0.75",
-    "com/caoccao/qjs4j/core/module/ModuleLinker.ModuleLinkPass" to "0.85",
-    // Lower than its neighbours because it is: the loader's TLA and deferred-evaluation ordering is
-    // reached only by evaluating real module graphs, and much of it is still only covered that way.
-    // It is a floor to raise, not a figure to be satisfied with.
-    "com/caoccao/qjs4j/core/module/ModuleLoader" to "0.50",
+    // The phases that a module goes through: loading, linking and evaluation.
+    "com/caoccao/qjs4j/core/module/SourceTextModule" to "0.95",
+    "com/caoccao/qjs4j/core/module/ModuleLinker" to "0.92",
+    "com/caoccao/qjs4j/core/module/ModuleLoader" to "0.92",
+    "com/caoccao/qjs4j/core/module/ModuleEvaluator" to "0.90",
 )
 
-// Branch floors, for the three collaborators whose job is control flow rather than allocation.
+// Branch floors, for the collaborators whose job is control flow rather than allocation.
 //
 // A line floor is a weak gate on these: EvalRunner decides which of the eval phases a call goes
-// through, ModuleLinker decides how a name resolves across a graph, and RealmIntrinsics decides
-// which prototype a constructor gets. Every one of those is a branch, and a line can be covered by
-// whichever side of it a test happened to take. Kept separate from the line floors rather than
-// widening that map to pairs, so a class that needs only a line floor still reads as one line.
+// through, ModuleLinker decides how a name resolves across a graph, ModuleEvaluator decides which
+// modules wait for others, and RealmIntrinsics decides which prototype a constructor gets. Every one
+// of those is a branch, and a line can be covered by whichever side of it a test happened to take.
+// Kept separate from the line floors rather than widening that map to pairs, so a class that needs
+// only a line floor still reads as one line.
 val criticalClassBranchFloors = mapOf(
     "com/caoccao/qjs4j/core/eval/EvalRunner" to "0.57",
     "com/caoccao/qjs4j/core/eval/EvalRunner.EvalActivation" to "0.62",
-    "com/caoccao/qjs4j/core/module/ModuleLinker" to "0.59",
-    "com/caoccao/qjs4j/core/module/ModuleLinker.ModuleLinkPass" to "0.75",
+    "com/caoccao/qjs4j/core/module/ModuleEvaluator" to "0.78",
+    "com/caoccao/qjs4j/core/module/ModuleLinker" to "0.86",
     "com/caoccao/qjs4j/core/realm/RealmIntrinsics" to "0.55",
 )
 

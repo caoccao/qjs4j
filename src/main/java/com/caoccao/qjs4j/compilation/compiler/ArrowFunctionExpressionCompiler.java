@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -56,10 +56,11 @@ final class ArrowFunctionExpressionCompiler {
                 functionContext, arrowExpr.getFunctionParams());
         boolean hasArgumentsParameterBinding = arrowExpr.getFunctionParams().bindsName(JSArguments.NAME);
 
-        FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext, arrowExpr.getParams());
+        FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
+                arrowExpr.getFunctionParams());
         functionContext.declareEvalVariables(arrowExpr, arrowExpr.getBody(), false);
 
-        parameters.initialize(arrowExpr, false);
+        parameters.initialize(false);
 
         if (arrowExpr.getBody() instanceof BlockStatement block) {
             FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block);

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,16 +17,12 @@
 package com.caoccao.qjs4j.core.temporal;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalTimeAddResult;
 import com.caoccao.qjs4j.core.temporal.format.TemporalDurationToStringOptions;
 import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeFormat;
 import com.caoccao.qjs4j.core.temporal.iso.IsoDurationParser;
-import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeComputation;
 
 import java.math.BigInteger;
-import java.time.LocalDateTime;
 
 /**
  * Internal data type representing a Temporal.Duration's component fields.
@@ -72,17 +68,6 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
         return new TemporalDuration(0, 0, 0, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds);
     }
 
-    public static TemporalDuration differenceEpochNanoseconds(BigInteger startEpochNanoseconds,
-            BigInteger endEpochNanoseconds, TemporalUnit largestUnit, long smallestUnitNanoseconds,
-            long roundingIncrement, TemporalRoundingMode roundingMode) {
-        BigInteger differenceNanoseconds = endEpochNanoseconds.subtract(startEpochNanoseconds);
-        BigInteger incrementNanoseconds = BigInteger.valueOf(smallestUnitNanoseconds)
-                .multiply(BigInteger.valueOf(roundingIncrement));
-        BigInteger roundedNanoseconds = roundingMode.roundBigIntegerToIncrementSigned(differenceNanoseconds,
-                incrementNanoseconds);
-        return createBalance(roundedNanoseconds, largestUnit);
-    }
-
     public static boolean isDurationRecordTimeRangeValid(TemporalDuration durationRecord) {
         BigInteger totalNanoseconds = durationRecord.dayTimeNanoseconds();
         return totalNanoseconds.abs().compareTo(TemporalConstants.MAX_ABSOLUTE_TIME_NANOSECONDS) <= 0;
@@ -107,35 +92,6 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
         return new TemporalDuration(Math.abs(years), Math.abs(months), Math.abs(weeks), Math.abs(days), Math.abs(hours),
                 Math.abs(minutes), Math.abs(seconds), Math.abs(milliseconds), Math.abs(microseconds),
                 Math.abs(nanoseconds));
-    }
-
-    public TemporalZonedDateTimeComputation addDurationToZonedDateTime(JSContext context,
-            TemporalRelativeToOption relativeToOption) {
-        LocalDateTime dateBalancedDateTime = relativeToOption.startDateTime().plusYears(years).plusMonths(months)
-                .plusWeeks(weeks).plusDays(days);
-        BigInteger intermediateEpochNanoseconds;
-        if (dateBalancedDateTime.equals(relativeToOption.startDateTime())) {
-            intermediateEpochNanoseconds = relativeToOption.epochNanoseconds();
-        } else {
-            intermediateEpochNanoseconds = IsoDateTime.zonedLocalDateTimeToEpochNanoseconds(context, relativeToOption,
-                    dateBalancedDateTime);
-        }
-        if (context.hasPendingException() || intermediateEpochNanoseconds == null) {
-            return null;
-        }
-
-        BigInteger timeNanoseconds = timeNanoseconds();
-        BigInteger endEpochNanoseconds = intermediateEpochNanoseconds.add(timeNanoseconds);
-        if (endEpochNanoseconds.compareTo(TemporalConstants.MIN_INSTANT_NANOSECONDS) < 0
-                || endEpochNanoseconds.compareTo(TemporalConstants.MAX_INSTANT_NANOSECONDS) > 0) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-        }
-
-        IsoDateTime endIsoDateTime = IsoDateTime.createFromEpochNsAndTimeZoneId(endEpochNanoseconds,
-                relativeToOption.timeZoneId());
-        LocalDateTime endDateTime = endIsoDateTime.toLocalDateTime();
-        int endOffsetSeconds = TemporalTimeZone.getOffsetSecondsFor(endEpochNanoseconds, relativeToOption.timeZoneId());
-        return new TemporalZonedDateTimeComputation(endDateTime, endEpochNanoseconds, endOffsetSeconds);
     }
 
     /**

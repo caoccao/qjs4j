@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -211,9 +211,11 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 if (JSKeyword.YIELD.equals(keyId.getName()) && !parserContext.isYieldIdentifierAllowed()) {
                     throw new JSSyntaxErrorException("Unexpected reserved word");
                 }
-                if (JSKeyword.AWAIT.equals(keyId.getName())
-                        && (parserContext.isAwaitExpressionAllowed() || parserContext.inClassStaticInit)) {
-                    throw new JSSyntaxErrorException("Unexpected reserved word");
+                if (JSKeyword.AWAIT.equals(keyId.getName())) {
+                    if (parserContext.isAwaitExpressionAllowed() || parserContext.inClassStaticInit) {
+                        throw new JSSyntaxErrorException("Unexpected reserved word");
+                    }
+                    parserContext.awaitIsIdentifier = true;
                 }
                 // The shorthand value is an IdentifierReference to the variable.
                 parserContext.recordArgumentsUse(keyId.getName());

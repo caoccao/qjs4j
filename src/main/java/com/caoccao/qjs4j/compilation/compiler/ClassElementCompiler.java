@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -128,7 +128,7 @@ final class ClassElementCompiler {
         }
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
-                functionExpression.getParams());
+                functionExpression.getFunctionParams());
         if (method.getValue().needsArguments()) {
             FunctionParametersCompiler.declareAndInitializeImplicitArgumentsBinding(functionContext);
         }
@@ -146,7 +146,7 @@ final class ClassElementCompiler {
             functionContext.emitter.emitOpcode(Opcode.DROP);
         }
 
-        parameters.initialize(functionExpression, functionExpression.isGenerator());
+        parameters.initialize(functionExpression.isGenerator());
 
         FunctionBodyCompiler.METHOD.compile(functionContext, functionExpression, functionExpression.getBody());
 

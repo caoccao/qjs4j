@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -120,6 +120,65 @@ public class LiteralTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNumbersEndAtTheirLastDigit() {
+        assertStringWithJavet(
+                """
+                        [
+                          0xff.toString(2), 0XFF.toString(), 0b101.toString(), 0o17.toFixed(1), 0x1.e1, 0b1.x, 0x1n.toString(), 0xff?.x,
+                          0xf[0], 0x1/2, 0xe.constructor.name, 0x1_0.toString(), 0xf in {}, 5..toString(), 1.5.toFixed(), 1e3.toFixed(),
+                          .5.toFixed(1), 1.e3.toString()
+                        ].join('|');""");
+        assertErrorWithJavet("1.toString();", "0x1.5;", "0x1..x;", "0b12;", "0b1e1;", "0o8;", "0o18;", "0o7e1;", "0xg;",
+                "0x;", "0x_1;", "0b1a;", "0x1n1;", "1.5n;", "1e3n;", ".5n;", "1a;", "1._5;", "1e;", "1\uD801\uDC00;",
+                "0x1#a;");
+    }
+
+    @Test
+    public void testNumbersThatAreLargerThanALong() {
+        assertStringWithJavet(
+                """
+                        [
+                          0xffffffffffffffff, 0x7fffffffffffffff, 0x8000000000000000, 0xfffffffffffff80000000000000000001,
+                          0x20000000000001, 0x20000000000003, 0b1111111111111111111111111111111111111111111111111111111111111111111,
+                          0o7777777777777777777777777, 0xffffffffffffffffffn, 1e999, 99999999999999999999
+                        ].join();""");
+    }
+
+    @Test
+    public void testNumbersThatEndTooEarly() {
+        // V8 has messages of its own for some of these.
+        assertStringWithJavet(
+                """
+                        ['0x1_', '0x1_.x', '0x1__2', '1_', '1_.5', '0_1', '1._5', '1.5_', '1e1_', '07.5', '00.5', '07e1'].map((source) => {
+                          try { return eval(source); } catch (error) { return error.name; }
+                        }).join();""");
+    }
+
+    @Test
+    public void testNumbersWithALeadingZero() {
+        assertWithJavet(
+                () -> v8Runtime
+                        .getExecutor(
+                                """
+                                        [
+                                          010, 010.toString(2), 010.x, 010.e1, 010?.5:1, 010/2, 00, 00.toFixed(1), 0777, 08, 08.5, 08e1, 09.5.toFixed(), 018,
+                                          08.0.toString(), 0777777777777777777777777777, Object.keys({ 010: 1, 08: 2, 0x10: 3 })
+                                        ].join('|');""")
+                        .executeString(),
+                () -> resetContext()
+                        .eval("""
+                                [
+                                  010, 010.toString(2), 010.x, 010.e1, 010?.5:1, 010/2, 00, 00.toFixed(1), 0777, 08, 08.5, 08e1, 09.5.toFixed(), 018,
+                                  08.0.toString(), 0777777777777777777777777777, Object.keys({ 010: 1, 08: 2, 0x10: 3 })
+                                ].join('|');""")
+                        .toString());
+        assertErrorWithJavet("07e1;", "07n;", "00n;", "08n;", "01_0;", "08_0;", "'use strict'; 010;",
+                "'use strict'; 08;", "'use strict'; 08.5;", "'use strict'; 010.x;", "'use strict'; ({ 010: 1 });",
+                "'use strict'; ({ 08: 1 });", "'use strict'; var { 010: x } = {};", "class A { 010() { } }",
+                "class A { static 08 = 1 }");
+    }
+
+    @Test
     public void testNumbersWithIdentifiers() {
         assertErrorWithJavet("123abc", "456xyz");
     }
@@ -132,6 +191,12 @@ public class LiteralTest extends BaseJavetTest {
     @Test
     public void testOctalNumbers() {
         assertIntegerWithJavet("0o0", "0o1", "0o7", "0o77", "0o123", "0o567", "0O0", "0O77");
+    }
+
+    @Test
+    public void testOnlyAsciiDigitsMakeANumber() {
+        assertErrorWithJavet("\u0663;", "1\u0663;", "1\uFF13;", "0x\uFF13;", "0b\uFF11;", "0o1\uFF13;", ".\u0663;",
+                "1.\u0663;", "1e\u0663;");
     }
 
     @Test

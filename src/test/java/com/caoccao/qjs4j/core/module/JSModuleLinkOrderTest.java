@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -82,9 +82,9 @@ public class JSModuleLinkOrderTest extends ModuleFileTest {
         // A legal cycle must be left completely alone: the pass resolves across it rather than
         // declining to look, and resolving must not turn a working graph into a link error.
         writeModule("cycle-b.mjs",
-                "import { a } from './cycle-a.mjs';\nexport const b = 'b';\nglobalThis.sawA = typeof a;\n");
-        assertThat(evaluateModuleResult("cycle-a.mjs",
-                "import { b } from './cycle-b.mjs';\nexport const a = 'a';\nglobalThis.result = b;\n")).isEqualTo("b");
+                "import { a } from './cycle-a.mjs';\nexport const b = 'b';\nexport const readA = () => a;\n");
+        assertThat(evaluateModuleResult("cycle-a.mjs", "import { b, readA } from './cycle-b.mjs';\n"
+                + "export const a = 'a';\nglobalThis.result = b + readA();\n")).isEqualTo("ba");
     }
 
     @Test
@@ -93,6 +93,16 @@ public class JSModuleLinkOrderTest extends ModuleFileTest {
         // an identifier, so the request for `default` was dropped and the dependency ran.
         assertImportOfAMissingNameRunsNothing("main-default-namespace.mjs",
                 "import d, * as ns from './dep.mjs';\nglobalThis.rootBodyRan = true;\n");
+    }
+
+    @Test
+    public void testADefaultExportBehindAStarRunsNothing() throws IOException {
+        // `export *` does not provide the default export of the other module.
+        writeModule("with-default.mjs", "globalThis.dependencyBodyRan = true;\nexport default 1;\n");
+        writeModule("star-default.mjs", "globalThis.dependencyBodyRan = true;\nexport * from './with-default.mjs';\n");
+        assertModuleFailsBeforeEvaluation("main-star-default.mjs",
+                "import d from './star-default.mjs';\nglobalThis.rootBodyRan = true;\n",
+                "does not provide an export named 'default'");
     }
 
     @Test
@@ -275,7 +285,7 @@ public class JSModuleLinkOrderTest extends ModuleFileTest {
                 + "export * from './ambiguous-a.mjs';\n" + "export * from './ambiguous-b.mjs';\n");
         assertModuleFailsBeforeEvaluation("main-ambiguous.mjs",
                 "import { x } from './ambiguous-middle.mjs';\nglobalThis.rootBodyRan = true;\n",
-                "contains conflicting star exports for the name 'x'");
+                "contains conflicting star exports for name 'x'");
     }
 
     @Test

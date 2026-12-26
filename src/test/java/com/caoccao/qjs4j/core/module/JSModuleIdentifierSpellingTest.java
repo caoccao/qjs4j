@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,14 +21,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * How a name is spelled is not what the name is.
- * <p>
- * The lexer has always known this: {@code café} is an identifier, {@code \u0078} <em>is</em> {@code x}, and the
- * {@code StringValue} of {@code "a\u002db"} is {@code a-b}. The module transformer did not. It re-extracted binding
- * names with {@code [A-Za-z_$][A-Za-z0-9_$]*} and read string literals with {@code substring}, so the parser accepted
- * source that the transformer then gave different semantics — a module exporting {@code café} reported no such export,
- * and {@code export const \u0078 = 1} was rejected as "not a valid identifier" for a binding the compiler had just
- * accepted.
+ * How a name is spelled is not what the name is: {@code café} is an identifier, {@code \\u0078} <em>is</em> {@code x},
+ * and the {@code StringValue} of {@code "a\\u002db"} is {@code a-b}.
  * <p>
  * These are the cases expressible in a single module, so V8 can be the arbiter directly. The cross-module halves —
  * escaped specifiers, escaped arbitrary export names between two files — need a module graph on disk and live in
@@ -70,7 +64,6 @@ public class JSModuleIdentifierSpellingTest extends BaseJavetTest {
 
     @Test
     public void testAnEscapedExportedConstName() {
-        // The review's reproduction: rejected outright as unsupported generated syntax.
         assertStringWithJavet("export const \\u0078 = 42;\nString(x);");
     }
 
@@ -123,8 +116,6 @@ public class JSModuleIdentifierSpellingTest extends BaseJavetTest {
 
     @Test
     public void testAUnicodeExportedNameIsAlsoTheExportedName() {
-        // The transformer builds an exports object keyed by the exported name, so a mis-extracted
-        // name is visible from inside the module too, through its own namespace.
         assertStringWithJavet("""
                 export const módulo = 42;
                 export function read() { return módulo; }

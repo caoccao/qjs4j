@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,8 +17,7 @@
 package com.caoccao.qjs4j.core.temporal.rounding;
 
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 
 public record TemporalRoundOptions(TemporalUnit smallestUnit, TemporalUnit largestUnit, long roundingIncrement,
-        TemporalRoundingMode roundingMode, TemporalRelativeToOption relativeToOption) {
+        TemporalRoundingMode roundingMode) {
 }

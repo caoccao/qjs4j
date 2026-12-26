@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -13,440 +13,423 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.caoccao.qjs4j.core.module;
 
-import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSObject;
-import com.caoccao.qjs4j.core.JSRuntime;
-import com.caoccao.qjs4j.core.JSString;
-import com.caoccao.qjs4j.core.JSUint8Array;
 import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSUint8Array;
+import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Direct tests for {@link ModuleLoader}: the realm's module cache, how a specifier becomes a file, the three payload
- * kinds it reads, and the ordering rules that decide when a module body may run.
- * <p>
- * All of it used to be reachable only by evaluating one module that imports another, so the parts that are hardest to
- * arrange from source — a cache entry evicted after a failed load, a JSON payload without its type attribute,
- * GatherAvailableAncestors over a graph that is half arrived — were also the least covered. Those are exactly the
- * transitions that break quietly: a record left behind after a failure makes the next import of the same specifier
- * answer with a half-built module rather than trying again.
- * <p>
- * The cases below drive the loader through its own package-private surface and read the answers off module records, so
- * a failure names the transition rather than the module that tripped over it.
+ * {@link ModuleLoader}: which module an import or an evaluation is of, what happens to one that cannot be loaded, and
+ * the payloads whose default export the engine makes. JavaScript cannot see most of it, so these cases have no V8
+ * counterpart.
  */
 public class ModuleLoaderTest extends ModuleFileTest {
-
-    private ModuleLoader loader() {
-        return context.moduleLoader();
+    private JSException importFailure(String specifier) {
+        try {
+            importModule(specifier, null);
+        } catch (JSException failure) {
+            assertThat(context.hasPendingException()).as("the exception carries the error alone").isFalse();
+            return failure;
+        }
+        throw new AssertionError("import of " + specifier + " must fail");
     }
 
-    private JSDynamicImportModule moduleRecord(String resolvedSpecifier) {
-        return new JSDynamicImportModule(resolvedSpecifier, loader().createModuleNamespaceObject());
-    }
-
-    private String namespaceText(JSDynamicImportModule moduleRecord, String exportName) {
-        return moduleRecord.namespace().get(JSPropertyKey.fromString(exportName)).toString();
-    }
-
-    @Test
-    public void testAMissingModuleIsATypeErrorThatNamesTheSpecifier() {
-        assertThatThrownBy(() -> loader().resolveDynamicImportSpecifier("./nope.mjs",
-                moduleDirectory.resolve("main.mjs").toString(), "./nope.mjs")).isInstanceOf(JSException.class);
-        assertThat(context.getPendingException().toString()).contains("Cannot find module './nope.mjs'");
-        context.clearPendingException();
-        assertThat(loader().moduleCacheSize()).as("a specifier that resolves to nothing caches nothing").isZero();
+    private JSObject importModule(String specifier, Map<String, String> attributes) {
+        return context.loadDynamicImportModule(specifier, moduleDirectory.resolve("main.mjs").toString(), attributes);
     }
 
     @Test
-    public void testAModuleThatCouldNotBeReadIsNotLeftHalfBuiltInTheCache() throws IOException {
-        // A specifier can resolve to something that exists and still not be readable as a module —
-        // a directory is the ordinary case. The record registered before the read has to go, or the
-        // next import of the same specifier finds it, sees LOADING, and answers with a namespace
-        // that was never populated instead of failing again.
-        Path directory = moduleDirectory.resolve("subdirectory");
-        Files.createDirectory(directory);
-        String resolvedSpecifier = directory.toString();
-
-        assertThatThrownBy(() -> loader().loadJSDynamicImportModule(resolvedSpecifier, new HashSet<>(), null))
-                .isInstanceOf(JSException.class).hasMessageContaining("Cannot find module");
-        context.clearPendingException();
-        assertThat(loader().cachedModule(resolvedSpecifier))
-                .as("a load that never read a byte must not leave a record behind").isNull();
-
-        assertThatThrownBy(() -> loader().loadJSDynamicImportModule(resolvedSpecifier, new HashSet<>(), null))
-                .as("so the second import fails the same way rather than succeeding emptily")
-                .isInstanceOf(JSException.class);
-        context.clearPendingException();
+    public void testADeferredModuleIsEvaluatedWhenItsNamespaceIsUsed() throws IOException {
+        writeModule("awaiting.mjs", "await null; globalThis.log.push('awaiting');");
+        writeModule("lazy.mjs", "import './awaiting.mjs'; globalThis.log.push('lazy'); export const x = 1;");
+        context.eval("globalThis.log = []");
+        JSObject namespace = context.loadDynamicImportModuleDeferred("./lazy.mjs",
+                moduleDirectory.resolve("main.mjs").toString(), null);
+        assertThat(context.eval("log.join()").toString()).as("only what has a top-level await").isEqualTo("awaiting");
+        assertThat(read(namespace, "x")).isEqualTo("1");
+        assertThat(context.eval("log.join()").toString()).isEqualTo("awaiting,lazy");
     }
 
     @Test
-    public void testAsyncEvaluationOrderIsHandedOutInSequence() {
-        // ES2024 16.2.1.5.2 runs the modules that become ready in the order they were deferred, so
-        // the stamps have to be distinct and increasing.
-        int first = loader().asyncEvaluation.nextAsyncEvaluationOrder();
-        int second = loader().asyncEvaluation.nextAsyncEvaluationOrder();
-        int third = loader().asyncEvaluation.nextAsyncEvaluationOrder();
-        assertThat(second).isEqualTo(first + 1);
-        assertThat(third).isEqualTo(second + 1);
+    public void testADeferredNamespaceHasThePropertiesOfTheModule() throws IOException {
+        for (int i = 0; i < 9; i++) {
+            writeModule("lazy" + i + ".mjs", "runs.push(" + i + "); export let x = 1; export default 'value';");
+        }
+        assertThat(evaluateModuleResult("main.mjs", """
+                import defer * as n0 from './lazy0.mjs';
+                import defer * as n1 from './lazy1.mjs';
+                import defer * as n2 from './lazy2.mjs';
+                import defer * as n3 from './lazy3.mjs';
+                import defer * as n4 from './lazy4.mjs';
+                import defer * as n5 from './lazy5.mjs';
+                import defer * as n6 from './lazy6.mjs';
+                import defer * as n7 from './lazy7.mjs';
+                import defer * as n8 from './lazy8.mjs';
+                globalThis.runs = [];
+                const symbol = Symbol.toStringTag;
+                const lines = [n8[symbol], symbol in n8, delete n8.then, n8.then, Object.getPrototypeOf(n8),
+                  Object.hasOwn(n8, symbol), Object.isExtensible(n8), Reflect.defineProperty(n8, 'then', { value: 1 })];
+                lines.push('runs ' + runs.length, n0.x, 'x' in n1, 'y' in n1, Object.hasOwn(n2, 'x'), Object.keys(n3),
+                  Reflect.ownKeys(n4).length, Reflect.deleteProperty(n5, 'x'), Reflect.deleteProperty(n5, 'y'),
+                  Reflect.defineProperty(n6, 'x', { value: 1 }), Reflect.defineProperty(n6, 'x', { value: 2 }),
+                  JSON.stringify(Object.getOwnPropertyDescriptor(n7, 'default')), Object.create(n8).x);
+                globalThis.result = [...lines, 'runs ' + runs.join('')].join('|');
+                """)).isEqualTo("Deferred Module|true|true|||true|false|false|runs 0|1|true|false|true|default,x|3|"
+                + "false|true|true|false|{\"value\":\"value\",\"writable\":true,\"enumerable\":true,"
+                + "\"configurable\":false}|1|runs 012345678");
     }
 
     @Test
-    public void testBytesImportProducesAnImmutableUint8Array() throws IOException {
-        String resolvedSpecifier = write("payload.bin", "AB");
-        JSDynamicImportModule moduleRecord = loader().loadJSDynamicImportModule(resolvedSpecifier, new HashSet<>(),
-                Map.of("type", "bytes"));
-
-        assertThat(moduleRecord.status()).isEqualTo(JSDynamicImportModule.Status.EVALUATED);
-        assertThat(moduleRecord.namespace().get(JSPropertyKey.fromString("default")))
-                .isInstanceOfSatisfying(JSUint8Array.class, uint8Array -> {
-                    assertThat(uint8Array.getLength()).isEqualTo(2);
-                    assertThat(uint8Array.getBuffer().isImmutable())
-                            .as("a bytes payload is read-only, so a module cannot rewrite what it imported").isTrue();
-                });
-        assertThat(moduleRecord.rawSource()).as("bytes are not source").isEmpty();
+    public void testAFailedEvaluationIsTheErrorOfEveryImport() throws IOException {
+        writeModule("throws.mjs", "globalThis.runs = (globalThis.runs || 0) + 1;\nthrow new Error('once');\n");
+        JSException first = importFailure("./throws.mjs");
+        assertThat(first).hasMessageContaining("once");
+        assertThat(importFailure("./throws.mjs").getErrorValue()).isSameAs(first.getErrorValue());
+        assertThat(context.eval("runs").toString()).isEqualTo("1");
     }
 
     @Test
-    public void testCacheHoldsRecordsUntilTheyAreEvictedOrTheRealmIsCleared() {
-        JSDynamicImportModule first = new JSDynamicImportModule("/modules/a.mjs",
-                loader().createModuleNamespaceObject());
-        JSDynamicImportModule second = new JSDynamicImportModule("/modules/b.mjs",
-                loader().createModuleNamespaceObject());
-        assertThat(loader().moduleCacheSize()).isZero();
-        assertThat(loader().cachedModule("/modules/a.mjs")).isNull();
-
-        loader().cacheModule("/modules/a.mjs", first);
-        loader().cacheModule("/modules/b.mjs", second);
-        assertThat(loader().moduleCacheSize()).isEqualTo(2);
-        assertThat(loader().cachedModule("/modules/a.mjs")).isSameAs(first);
-
-        loader().removeCachedModule("/modules/a.mjs");
-        assertThat(loader().cachedModule("/modules/a.mjs")).isNull();
-        assertThat(loader().moduleCacheSize()).isEqualTo(1);
-
-        loader().clearModuleCache();
-        assertThat(loader().moduleCacheSize()).isZero();
-    }
-
-    @Test
-    public void testCacheKeyQualifiesOnlyTheImportsWhoseTypeChangesThePayload() {
-        // The same file imported as text and as bytes is two different modules, so they cannot
-        // share a cache entry. Every other attribute leaves the identity alone.
-        String specifier = "/modules/dep.mjs";
-        assertThat(loader().getDynamicImportCacheKey(specifier, null)).isEqualTo(specifier);
-        assertThat(loader().getDynamicImportCacheKey(specifier, Map.of())).isEqualTo(specifier);
-        assertThat(loader().getDynamicImportCacheKey(specifier, Map.of("type", "json"))).isEqualTo(specifier);
-        assertThat(loader().getDynamicImportCacheKey(specifier, Map.of("type", "text"))).isNotEqualTo(specifier)
-                .isNotEqualTo(loader().getDynamicImportCacheKey(specifier, Map.of("type", "bytes")));
-    }
-
-    @Test
-    public void testClearingTheCacheAlsoDropsImportMetaObjects() {
-        // import.meta is per module, so a cache that keeps it across a clear would hand a reloaded
-        // module the object its previous incarnation had written to.
-        JSObject before = loader().createImportMetaObject("/modules/a.mjs");
-        before.set(JSPropertyKey.fromString("marker"), new JSString("stale"));
-        loader().clearModuleCache();
-        JSObject after = loader().createImportMetaObject("/modules/a.mjs");
-        assertThat(after).isNotSameAs(before);
-        assertThat(after.has(JSPropertyKey.fromString("marker"))).isFalse();
-    }
-
-    @Test
-    public void testGatherAvailableAncestorsTakesOnlyTheDependentsThatHaveNoneLeftToWaitFor() {
-        // ES2024 16.2.1.5.2.4. One dependency of a two-dependency module has arrived, so the
-        // dependent is not ready; the one-dependency module is.
-        JSDynamicImportModule finished = moduleRecord("/modules/finished.mjs");
-        JSDynamicImportModule ready = moduleRecord("/modules/ready.mjs");
-        ready.setPendingAsyncDependencyCount(1);
-        JSDynamicImportModule stillWaiting = moduleRecord("/modules/waiting.mjs");
-        stillWaiting.setPendingAsyncDependencyCount(2);
-        finished.pendingDependents().add(ready);
-        finished.pendingDependents().add(stillWaiting);
-
-        List<JSDynamicImportModule> execList = new ArrayList<>();
-        loader().asyncEvaluation.gatherAvailableAncestors(finished, execList);
-
-        assertThat(execList).containsExactly(ready);
-        assertThat(stillWaiting.pendingAsyncDependencyCount())
-                .as("the dependency that arrived is counted off even when the module is not ready").isEqualTo(1);
-        assertThat(finished.pendingDependents()).as("each dependent is gathered once").isEmpty();
-    }
-
-    @Test
-    public void testGatherAvailableAncestorsWalksOnPastAModuleThatWillRunSynchronously() {
-        // A ready module without top-level await runs immediately, so whatever was waiting on it
-        // becomes available in the same pass. One with top-level await does not, and its own
-        // dependents wait for its promise instead.
-        JSDynamicImportModule finished = moduleRecord("/modules/finished.mjs");
-        JSDynamicImportModule middle = moduleRecord("/modules/middle.mjs");
-        middle.setPendingAsyncDependencyCount(1);
-        JSDynamicImportModule top = moduleRecord("/modules/top.mjs");
-        top.setPendingAsyncDependencyCount(1);
-        finished.pendingDependents().add(middle);
-        middle.pendingDependents().add(top);
-
-        List<JSDynamicImportModule> execList = new ArrayList<>();
-        loader().asyncEvaluation.gatherAvailableAncestors(finished, execList);
-        assertThat(execList).containsExactly(middle, top);
-
-        JSDynamicImportModule awaitingFinished = moduleRecord("/modules/awaiting-finished.mjs");
-        JSDynamicImportModule awaiting = moduleRecord("/modules/awaiting.mjs");
-        awaiting.setHasTLA(true);
-        awaiting.setPendingAsyncDependencyCount(1);
-        JSDynamicImportModule aboveAwaiting = moduleRecord("/modules/above-awaiting.mjs");
-        aboveAwaiting.setPendingAsyncDependencyCount(1);
-        awaitingFinished.pendingDependents().add(awaiting);
-        awaiting.pendingDependents().add(aboveAwaiting);
-
-        List<JSDynamicImportModule> awaitingExecList = new ArrayList<>();
-        loader().asyncEvaluation.gatherAvailableAncestors(awaitingFinished, awaitingExecList);
-        assertThat(awaitingExecList).containsExactly(awaiting);
-    }
-
-    @Test
-    public void testImportingAnUnreadableSpecifierRejectsEveryTime() throws IOException {
-        // The same defect as the case above, seen from the language: the second `import()` used to
-        // resolve with an empty namespace because the failed first one left its record cached.
-        Files.createDirectory(moduleDirectory.resolve("subdirectory"));
-        Path entry = moduleDirectory.resolve("entry.mjs");
-        String entrySource = """
+    public void testAFailureInACycleFailsAllOfIt() throws IOException {
+        // Node's outcome: b has completed when c throws, but its cycle has not.
+        writeModule("a.mjs", "import './b.mjs'; import './c.mjs'; ran.push('a');");
+        writeModule("b.mjs", "import './a.mjs'; await null; ran.push('b');");
+        writeModule("c.mjs", "import './a.mjs'; import './b.mjs'; ran.push('c'); throw new Error('of c');");
+        assertThat(evaluateModuleResult("main.mjs", """
+                globalThis.ran = [];
                 globalThis.outcomes = [];
-                function attempt(label) {
-                    return import('./subdirectory').then(
-                        () => globalThis.outcomes.push(label + ':resolved'),
-                        (e) => globalThis.outcomes.push(label + ':' + e.name));
+                for (const name of ['a', 'b', 'c', 'a']) {
+                  await import('./' + name + '.mjs').then(() => outcomes.push('ok'), e => outcomes.push(e.message));
                 }
-                attempt('first').then(() => attempt('second'));
-                """;
-        Files.writeString(entry, entrySource, StandardCharsets.UTF_8);
+                """, "[ran, outcomes].join('|')")).isEqualTo("b,c|of c,of c,of c,of c");
+    }
 
-        context.eval(entrySource, entry.toString(), true);
+    @Test
+    public void testAFileImportedAsSeveralKindsIsSeveralModules() throws IOException {
+        writeModule("data.json", "{\"answer\": 42}");
+        JSObject json = importModule("./data.json", Map.of("type", "json"));
+        JSObject text = importModule("./data.json", Map.of("type", "text"));
+        JSObject bytes = importModule("./data.json", Map.of("type", "bytes"));
+        assertThat(json.get(JSPropertyKey.fromString("default"))).isInstanceOfSatisfying(JSObject.class,
+                value -> assertThat(read(value, "answer")).isEqualTo("42"));
+        assertThat(read(text, "default")).isEqualTo("{\"answer\": 42}");
+        assertThat(bytes.get(JSPropertyKey.fromString("default"))).isInstanceOfSatisfying(JSUint8Array.class,
+                value -> assertThat(value.getLength()).isEqualTo(14));
+        assertThat(importModule("./data.json", Map.of("type", "json"))).isSameAs(json);
+        assertThat(importModule("./data.json", Map.of("type", "text"))).isSameAs(text);
+        assertThat(importModule("./data.json", Map.of("type", "bytes"))).isSameAs(bytes);
+    }
+
+    @Test
+    public void testAModuleImportedWhileItRuns() throws IOException {
+        // The host runs the jobs while the statements of a module run.
+        context.getGlobalObject().set("runJobs", new JSNativeFunction(context, "runJobs", 0, (ctx, thisArg, args) -> {
+            context.processMicrotasks();
+            return JSUndefined.INSTANCE;
+        }));
+        context.eval("globalThis.log = [];");
+        String source = """
+                import('./main.mjs').then(m => log.push('x ' + m.x), e => log.push(e.message));
+                runJobs();
+                export const x = 1;
+                log.push('end');
+                if (globalThis.failing) throw new Error('failed');
+                """;
+        assertThat(evaluateModuleResult("main.mjs", source, "log.join()")).isEqualTo("end,x 1");
+        context.eval("log = []; globalThis.failing = true;");
+        context.moduleLoader().clearModuleCache();
+        assertThat(moduleFailure(writeModule("main.mjs", source), source)).hasMessageContaining("failed");
         context.processMicrotasks();
-        assertThat(context.eval("globalThis.outcomes.join(',')", "probe.js", false))
-                .hasToString("first:TypeError,second:TypeError");
+        assertThat(context.eval("log.join()").toString()).isEqualTo("end,failed");
+
+        // A module with a top-level await can complete before the cycle that it is in.
+        context.eval("log = []; globalThis.failing = false;");
+        writeModule("waits.mjs", "import './cycle.mjs'; await null; log.push('waited');");
+        writeModule("runs.mjs", "import './cycle.mjs'; runJobs(); log.push('ran');");
+        assertThat(evaluateModuleResult("cycle.mjs", """
+                import './waits.mjs';
+                import './runs.mjs';
+                log.push('cycle');
+                export const x = 1;
+                """, "log.join()")).isEqualTo("waited,ran,cycle");
+        assertThat(read(importModule("./cycle.mjs", null), "x")).isEqualTo("1");
+    }
+
+    @Test
+    public void testAModuleOfAWaitingOneIsImportedWhileThatRuns() throws IOException {
+        // The host imports a module while one that it names runs. That one had waited, and so does the import.
+        context.getGlobalObject().set("importNow", new JSNativeFunction(context, "importNow", 1, (ctx, thisArg,
+                args) -> context.loadDynamicImportModule(args[0].toString(), moduleDirectory + "/main.mjs")));
+        writeModule("leaf.mjs", "await null; log.push('leaf');");
+        writeModule("runs.mjs", "import './leaf.mjs'; log.push('runs'); importNow('./late.mjs'); log.push('ran');");
+        writeModule("late.mjs", "import './runs.mjs'; log.push('late'); export const x = 1;");
+        context.eval("globalThis.log = [];");
+        importModule("./runs.mjs", null);
+        assertThat(context.eval("log.join()").toString()).isEqualTo("leaf,runs,ran,late");
+        assertThat(read(importModule("./late.mjs", null), "x")).isEqualTo("1");
+
+        // A script imports a module that waits. The host needs the module now, so its jobs run.
+        writeModule("waits.mjs", "await null; export const x = 'waited';");
+        assertThat(context.eval("importNow('./waits.mjs').x").toString()).isEqualTo("waited");
+    }
+
+    @Test
+    public void testAModuleThatCannotBeReadIsTriedAgain() throws IOException {
+        // A specifier can resolve to something that exists and still not be a module: a directory is the usual case.
+        Files.createDirectory(moduleDirectory.resolve("late.mjs"));
+        for (int i = 0; i < 2; i++) {
+            assertThat(importFailure("./late.mjs")).hasMessageContaining("Cannot find module");
+        }
+        writeModule("importer.mjs", "export { value } from './late.mjs';");
+        assertThat(importFailure("./importer.mjs")).hasMessageContaining("Cannot find module");
+        Files.delete(moduleDirectory.resolve("late.mjs"));
+        writeModule("late.mjs", "export const value = 'there now';");
+        assertThat(read(importModule("./importer.mjs", null), "value")).isEqualTo("there now");
+    }
+
+    @Test
+    public void testAModuleThatDoesNotLinkIsTriedAgain() throws IOException {
+        writeModule("dep.mjs", "globalThis.dependencyRan = true; export const a = 1;");
+        writeModule("importer.mjs", "import { b } from './dep.mjs'; export { b };");
+        for (int i = 0; i < 2; i++) {
+            assertThat(importFailure("./importer.mjs")).hasMessageContaining("does not provide an export named 'b'");
+        }
+        assertThat(context.eval("globalThis.dependencyRan")).isSameAs(JSUndefined.INSTANCE);
+        assertThat(read(importModule("./dep.mjs", null), "a")).isEqualTo("1");
+    }
+
+    @Test
+    public void testAnInterruptedEvaluationCanBeRepeated() throws IOException {
+        // The host ends the evaluation of a graph, whose code cannot run again. Its modules are loaded anew.
+        writeModule("slow.mjs", "if (globalThis.slow) { while (true) {} } export const x = 'done';");
+        writeModule("importer.mjs", "import { x } from './slow.mjs'; export { x };");
+        context.eval("globalThis.slow = true");
+        context.getVirtualMachine().setExecutionDeadline(System.currentTimeMillis() + 50);
+        assertThatThrownBy(() -> importModule("./importer.mjs", null)).isInstanceOf(JSTerminationException.class);
+        context.getVirtualMachine().setExecutionDeadline(0);
+        context.eval("globalThis.slow = false");
+        assertThat(read(importModule("./importer.mjs", null), "x")).isEqualTo("done");
+    }
+
+    @Test
+    public void testBytesAreReadOnly() throws IOException {
+        writeModule("payload.bin", "AB");
+        assertThat(importModule("./payload.bin", Map.of("type", "bytes")).get(JSPropertyKey.fromString("default")))
+                .isInstanceOfSatisfying(JSUint8Array.class,
+                        value -> assertThat(value.getBuffer().isImmutable()).isTrue());
+    }
+
+    @Test
+    public void testClearingTheCacheLoadsAndEvaluatesAModuleAgain() throws IOException {
+        writeModule("counter.mjs", "export const runs = globalThis.runs = (globalThis.runs || 0) + 1;"
+                + " export const meta = import.meta;");
+        JSObject first = importModule("./counter.mjs", null);
+        assertThat(importModule("./counter.mjs", null)).isSameAs(first);
+        context.moduleLoader().clearModuleCache();
+        JSObject second = importModule("./counter.mjs", null);
+        assertThat(read(second, "runs")).isEqualTo("2");
+        assertThat(second.get(JSPropertyKey.fromString("meta")))
+                .isNotSameAs(first.get(JSPropertyKey.fromString("meta")));
+    }
+
+    @Test
+    public void testErrorsOfADeferredModuleReachTheRealmThatUsesIt() throws IOException {
+        writeModule("lazy.mjs", "throw new Error('of lazy');");
+        JSObject namespace = context.loadDynamicImportModuleDeferred("./lazy.mjs",
+                moduleDirectory.resolve("main.mjs").toString(), null);
+        try (JSContext other = context.getRuntime().createContext()) {
+            other.getGlobalObject().set("lazy", namespace);
+            assertThat(other.eval("""
+                    const errors = [];
+                    for (const use of [() => lazy.x, () => 'x' in lazy, () => Object.keys(lazy), () => delete lazy.x]) {
+                      try { use(); errors.push('none'); } catch (e) { errors.push(e.message); }
+                    }
+                    errors.join()""").toString()).isEqualTo("of lazy,of lazy,of lazy,of lazy");
+        }
+        assertThat(context.hasPendingException()).isFalse();
     }
 
     @Test
     public void testImportMetaIsOneObjectPerModuleAndCarriesItsUrl() {
-        JSObject first = loader().createImportMetaObject("/modules/a.mjs");
-        assertThat(loader().createImportMetaObject("/modules/a.mjs"))
-                .as("import.meta is the same object every time a module asks for it").isSameAs(first);
-        assertThat(first.get(JSPropertyKey.fromString("url"))).hasToString("/modules/a.mjs");
-        assertThat(first.getPrototype()).as("import.meta has a null prototype").isNull();
-        assertThat(loader().createImportMetaObject("/modules/b.mjs")).isNotSameAs(first);
+        ModuleLoader loader = context.moduleLoader();
+        JSObject first = loader.createImportMetaObject("/modules/a.mjs");
+        assertThat(loader.createImportMetaObject("/modules/a.mjs")).isSameAs(first);
+        assertThat(read(first, "url")).isEqualTo("/modules/a.mjs");
+        assertThat(first.getPrototype()).isNull();
+        assertThat(loader.createImportMetaObject("/modules/b.mjs")).isNotSameAs(first);
 
         // A synthetic name is not a URL, and neither is no name at all.
-        assertThat(loader().createImportMetaObject("<eval>").has(JSPropertyKey.fromString("url"))).isFalse();
-        assertThat(loader().createImportMetaObject("").has(JSPropertyKey.fromString("url"))).isFalse();
-        assertThat(loader().createImportMetaObject(null)).as("a module with no name still gets exactly one import.meta")
-                .isSameAs(loader().createImportMetaObject(""));
+        assertThat(loader.createImportMetaObject("<eval>").has(JSPropertyKey.fromString("url"))).isFalse();
+        assertThat(loader.createImportMetaObject("").has(JSPropertyKey.fromString("url"))).isFalse();
+        assertThat(loader.createImportMetaObject(null)).as("a module with no name still gets exactly one import.meta")
+                .isSameAs(loader.createImportMetaObject(""));
     }
 
     @Test
-    public void testIndirectExportResolutionReportsMissingAndAmbiguousBindings() {
-        JSDynamicImportModule target = moduleRecord("target.mjs");
-        target.localExportBindings().add(new JSDynamicImportModule.LocalExportBinding("local", "exported"));
-        target.ambiguousExportNames().add("conflict");
-        ModuleLinker linker = context.moduleLinker();
-        assertThat(linker.getDynamicImportModuleExport(target, "exported", "target.mjs")).isEqualTo("exported");
-        assertThatThrownBy(() -> linker.getDynamicImportModuleExport(target, "default", "target.mjs"))
-                .isInstanceOf(JSException.class).hasMessageContaining("does not provide export 'default'");
-        context.clearPendingException();
-        assertThatThrownBy(() -> linker.getDynamicImportModuleExport(target, "conflict", "target.mjs"))
-                .isInstanceOf(JSException.class).hasMessageContaining("ambiguous indirect export: conflict");
+    public void testJobsRunWhenTheHostImportsAModule() throws IOException {
+        writeModule("jobs.mjs", "Promise.resolve().then(() => { globalThis.job = 'ran'; }); export const x = 1;");
+        writeModule("throws.mjs", "Promise.resolve().then(() => { job = 'ran again'; }); throw new Error('later');");
+        importModule("./jobs.mjs", null);
+        assertThat(read(context.getGlobalObject(), "job")).isEqualTo("ran");
+        assertThat(importFailure("./throws.mjs")).hasMessageContaining("later");
+        assertThat(read(context.getGlobalObject(), "job")).isEqualTo("ran again");
     }
 
     @Test
-    public void testJsonImportParsesThroughTheRealmsJson() throws IOException {
-        String resolvedSpecifier = write("data.json", "{\"answer\": 42}");
-        JSDynamicImportModule moduleRecord = loader().loadJSDynamicImportModule(resolvedSpecifier, new HashSet<>(),
-                Map.of("type", "json"));
-
-        assertThat(moduleRecord.status()).isEqualTo(JSDynamicImportModule.Status.EVALUATED);
-        assertThat(moduleRecord.explicitExportNames()).containsExactly("default");
-        assertThat(moduleRecord.namespace().get(JSPropertyKey.fromString("default"))).isInstanceOfSatisfying(
-                JSObject.class,
-                jsObject -> assertThat(jsObject.get(JSPropertyKey.fromString("answer"))).hasToString("42"));
+    public void testJsonIsParsedByTheRealmAndNeedsItsAttribute() throws IOException {
+        writeModule("data.json", "[1, 2]");
+        writeModule("malformed.json", "{ not json }");
+        for (int i = 0; i < 2; i++) {
+            assertThat(importFailure("./data.json")).hasMessageContaining("Import attribute type must be 'json'");
+        }
+        context.eval("JSON.parse = () => 'replaced'");
+        assertThat(
+                importModule("./data.json", Map.of("type", "json")).get(JSPropertyKey.fromString("default")).toString())
+                .isEqualTo("[1, 2]");
+        assertThat(importFailure("./data.json")).as("although the JSON module exists now")
+                .hasMessageContaining("Import attribute type must be 'json'");
+        assertThatThrownBy(() -> importModule("./malformed.json", Map.of("type", "json")))
+                .isInstanceOf(JSException.class).hasMessageContaining("SyntaxError");
+        // The attribute says what the payload is, whatever the name of the file does.
+        writeModule("data.txt", "{\"a\": 1}");
+        assertThat(importModule("./data.txt", Map.of("type", "json")).get(JSPropertyKey.fromString("default")))
+                .isInstanceOfSatisfying(JSObject.class, value -> assertThat(read(value, "a")).isEqualTo("1"));
     }
 
     @Test
-    public void testJsonImportWithoutItsTypeAttributeKeepsItsErrorForTheNextImport() throws IOException {
-        // A JSON module without `with { type: 'json' }` is a TypeError. Unlike a module that could
-        // not be read at all, this one is kept: it failed evaluation, and ES2024 16.2.1.5 says a
-        // module that failed evaluation rethrows the same error object every time it is imported.
-        String resolvedSpecifier = write("data.json", "{\"answer\": 42}");
-        assertThatThrownBy(() -> loader().loadJSDynamicImportModule(resolvedSpecifier, new HashSet<>(), null))
-                .isInstanceOf(JSException.class).hasMessageContaining("Import attribute type must be 'json'");
-        context.clearPendingException();
-
-        JSDynamicImportModule cachedRecord = loader().cachedModule(resolvedSpecifier);
-        assertThat(cachedRecord).isNotNull();
-        assertThat(cachedRecord.status()).isEqualTo(JSDynamicImportModule.Status.EVALUATED_ERROR);
-        assertThatThrownBy(() -> loader().loadJSDynamicImportModule(resolvedSpecifier, new HashSet<>(), null))
-                .isInstanceOf(JSException.class).extracting(thrown -> ((JSException) thrown).getErrorValue())
-                .as("the same error object, not a new one").isSameAs(cachedRecord.evaluationError());
-        context.clearPendingException();
+    public void testSourceOfTheHostIsEvaluatedOnceWhenItCanBeImported() throws IOException {
+        String source = "globalThis.runs = (globalThis.runs || 0) + 1; export const x = 1; 'value';";
+        Path entry = writeModule("entry.mjs", source);
+        assertThat(context.eval(source, entry.toString(), true)).as("a module that exports something has no value")
+                .isSameAs(JSUndefined.INSTANCE);
+        context.eval(source, entry.toString(), true);
+        context.eval(source, moduleDirectory + "/./sub/../entry.mjs", true);
+        assertThat(read(importModule("./entry.mjs", null), "x")).isEqualTo("1");
+        assertThat(context.eval("runs").toString()).isEqualTo("1");
+        // Other source under the name is another module, which later imports find.
+        context.eval("export const x = 2;", entry.toString(), true);
+        assertThat(read(importModule("./entry.mjs", null), "x")).isEqualTo("2");
     }
 
     @Test
-    public void testMalformedJsonFailsAsASyntaxErrorRatherThanAJavaException() {
-        assertThatThrownBy(() -> loader().parseJsonModuleSource("{ not json }")).isInstanceOf(JSException.class);
-        context.clearPendingException();
-        assertThat(loader().parseJsonModuleSource("[1, 2]")).isInstanceOf(JSArray.class);
+    public void testSourceOfTheHostThatFailsRunsAgain() throws IOException {
+        String source = "export const x = 1; if (!globalThis.ready) throw new Error('not ready');";
+        Path entry = writeModule("entry.mjs", source);
+        assertThat(moduleFailure(entry, source)).hasMessageContaining("not ready");
+        context.eval("globalThis.ready = true");
+        context.eval(source, entry.toString(), true);
+        assertThat(read(importModule("./entry.mjs", null), "x")).isEqualTo("1");
+
+        // An import had failed before.
+        writeModule("other.mjs", source.replace("ready", "prepared"));
+        assertThat(importFailure("./other.mjs")).hasMessageContaining("not prepared");
+        context.eval("globalThis.prepared = true");
+        context.eval(source.replace("ready", "prepared"), moduleDirectory.resolve("other.mjs").toString(), true);
+        assertThat(read(importModule("./other.mjs", null), "x")).isEqualTo("1");
     }
 
     @Test
-    public void testNormalizeModuleSpecifierFoldsRedundantSegments() {
-        assertThat(loader().normalizeModuleSpecifier("modules/./a.mjs"))
-                .isEqualTo(Path.of("modules", "a.mjs").toString());
-        assertThat(loader().normalizeModuleSpecifier("modules/sub/../a.mjs"))
-                .isEqualTo(Path.of("modules", "a.mjs").toString());
-        assertThat(loader().normalizeModuleSpecifier("")).isEmpty();
-        assertThat(loader().normalizeModuleSpecifier(null)).isEmpty();
+    public void testSourceOfTheHostWithoutExportsRunsEachTime() throws IOException {
+        writeModule("dep.mjs", "globalThis.dependencyRuns = (globalThis.dependencyRuns || 0) + 1;");
+        String entry = writeModule("plain.mjs", "throw new Error('the host has other source');").toString();
+        for (String source : new String[]{"globalThis.runs = (globalThis.runs || 0) + 1; runs;",
+                "/* import */ runs += 1;", "import './dep.mjs'; runs += 1;", "await null; runs += 1;"}) {
+            Object first = context.eval(source, entry, true).toJavaObject();
+            Object second = context.eval(source, entry, true).toJavaObject();
+            assertThat(((Number) second).intValue()).as(source).isEqualTo(((Number) first).intValue() + 1);
+        }
+        assertThat(context.eval("[runs, dependencyRuns].join()").toString()).isEqualTo("8,1");
+        // An import finds the last evaluation.
+        importModule("./plain.mjs", null);
+        assertThat(context.eval("runs").toString()).isEqualTo("8");
+        // One that still waits is not in the way of another.
+        String waiting = "runs += 1; await new Promise(resolve => { globalThis.resume = resolve; });";
+        assertThat(context.eval(waiting, entry, true)).isNotSameAs(context.eval(waiting, entry, true));
+        assertThat(context.eval("runs").toString()).isEqualTo("10");
+        // A module without a name of its own cannot be imported, whatever it exports.
+        String exporting = "globalThis.runs++; export const x = 1;";
+        context.eval(exporting, "<eval>", true);
+        context.eval(exporting, "<eval>", true);
+        assertThat(context.eval("runs").toString()).isEqualTo("12");
     }
 
     @Test
-    public void testReadyForSyncExecutionRefusesAGraphThatHasToAwait() throws IOException {
-        // ReadyForSyncExecution from the import-defer proposal. A module that awaits at top level
-        // cannot be evaluated synchronously, and neither can anything that imports one.
-        String awaiting = write("awaiting.mjs", "await Promise.resolve();\nexport const value = 1;\n");
-        String importer = write("importer.mjs", "import { value } from './awaiting.mjs';\n");
-        String plain = write("plain.mjs", "export const value = 1;\n");
-
-        assertThat(loader().readyForSyncExecution(plain, new HashSet<>())).isTrue();
-        assertThat(loader().readyForSyncExecution(awaiting, new HashSet<>())).isFalse();
-        assertThat(loader().readyForSyncExecution(importer, new HashSet<>())).isFalse();
-        // A file that is not there cannot be shown to need awaiting, and the error belongs to
-        // whoever tries to load it rather than to this predicate.
-        assertThat(loader().readyForSyncExecution(moduleDirectory.resolve("absent.mjs").toString(), new HashSet<>()))
-                .isTrue();
+    public void testSourceThatDoesNotLoadLeavesTheModuleOfItsName() throws IOException {
+        Path entry = writeModule("entry.mjs", "export const x = 1;");
+        JSObject namespace = importModule("./entry.mjs", null);
+        moduleFailure(entry, "import './absent.mjs';");
+        assertThat(importModule("./entry.mjs", null)).isSameAs(namespace);
     }
 
     @Test
-    public void testReadyForSyncExecutionTerminatesOnACycleAndBelievesAnEvaluatedRecord() throws IOException {
-        String first = write("cycle-a.mjs", "import './cycle-b.mjs';\n");
-        write("cycle-b.mjs", "import './cycle-a.mjs';\n");
-        assertThat(loader().readyForSyncExecution(first, new HashSet<>())).as("a cycle is walked once, not forever")
-                .isTrue();
-
-        // A record that has already finished is ready whatever its source says, and one that is
-        // still evaluating is not.
-        String awaiting = write("evaluated-awaiting.mjs", "await Promise.resolve();\n");
-        JSDynamicImportModule evaluated = moduleRecord(awaiting);
-        evaluated.setStatus(JSDynamicImportModule.Status.EVALUATED);
-        loader().cacheModule(awaiting, evaluated);
-        assertThat(loader().readyForSyncExecution(awaiting, new HashSet<>())).isTrue();
-
-        evaluated.setStatus(JSDynamicImportModule.Status.EVALUATING_ASYNC);
-        assertThat(loader().readyForSyncExecution(awaiting, new HashSet<>())).isFalse();
+    public void testSpecifiersAreRelativeToTheModuleOfTheCode() throws IOException {
+        // The functions run after their module has, called by a script of another directory.
+        Files.createDirectory(moduleDirectory.resolve("inner"));
+        writeModule("inner/dep.mjs", "export const x = 'inner';");
+        writeModule("dep.mjs", "export const x = 'outer';");
+        writeModule("inner/functions.mjs", """
+                export const load = () => import('./dep.mjs');
+                export const loadAsync = async () => { await null; return import('./dep.mjs'); };
+                export const evals = [
+                  () => eval("import('./dep.mjs')"),
+                  () => (0, eval)("import('./dep.mjs')"),
+                  () => ["import('./dep.mjs')"].map(eval)[0],
+                  () => eval("eval(\\"import('./dep.mjs')\\")"),
+                  eval("() => import('./dep.mjs')"),
+                  () => new Function("return import('./dep.mjs')")(),
+                  new Function("return (() => import('./dep.mjs'))()"),
+                  () => (() => import('./dep.mjs'))(),
+                ];
+                export const url = () => import.meta.url;
+                """);
+        context.eval("import * as functions from './inner/functions.mjs'; globalThis.functions = functions;",
+                moduleDirectory.resolve("main.mjs").toString(), true);
+        context.eval("""
+                globalThis.loaded = [];
+                functions.load().then(m => loaded.push(m.x));
+                functions.loadAsync().then(m => loaded.push(m.x));
+                functions.evals.forEach(load => load().then(m => loaded.push(m.x), e => loaded.push(e.message)));""",
+                "/elsewhere/script.js", false);
+        context.processMicrotasks();
+        assertThat(context.eval("loaded.join()").toString())
+                .isEqualTo("inner,inner,inner,inner,inner,inner,inner,inner,inner,inner");
+        assertThat(context.eval("functions.url()").toString()).endsWith("functions.mjs");
     }
 
     @Test
-    public void testSpecifierResolutionIsRelativeToTheReferrer() throws IOException {
-        String dependency = write("dep.mjs", "export const value = 1;\n");
-        String referrer = write("main.mjs", "import './dep.mjs';\n");
-
-        assertThat(loader().resolveDynamicImportSpecifier("./dep.mjs", referrer, "./dep.mjs")).isEqualTo(dependency);
-        assertThat(loader().resolveDynamicImportSpecifier(dependency, null, dependency))
-                .as("an absolute specifier needs no referrer").isEqualTo(dependency);
-        // A synthetic referrer name is not a directory, so it contributes nothing.
-        assertThatThrownBy(() -> loader().resolveDynamicImportSpecifier("./dep.mjs", "<eval>", "./dep.mjs"))
-                .isInstanceOf(JSException.class);
-        context.clearPendingException();
-    }
-
-    @Test
-    public void testStarReExportKeepsExplicitBindingsAndWithdrawsAmbiguousNames() {
-        JSDynamicImportModule target = moduleRecord("target.mjs");
-        JSDynamicImportModule entry = moduleRecord("entry.mjs");
-        target.explicitExportNames().addAll(List.of("default", "own", "missing", "conflict", "valid"));
-        target.localExportBindings().add(new JSDynamicImportModule.LocalExportBinding("value", "valid"));
-        target.ambiguousExportNames().add("conflict");
-        entry.explicitExportNames().add("own");
-        context.moduleLinker().mergeStarReExport(entry, target, entry.exportOrigins(), "target.mjs");
-        assertThat(entry.exportOrigins()).containsOnlyKeys("valid");
-        assertThat(entry.ambiguousExportNames()).containsExactly("conflict");
-        assertThat(entry.namespace().has("valid")).isTrue();
-        assertThat(entry.namespace().has("default")).isFalse();
-    }
-
-    @Test
-    public void testTextImportIsDataAndNotSource() throws IOException {
-        // The payload used to go through the module normaliser, so a text file whose bytes happened
-        // to look like a declaration was tokenised and compiled as JavaScript.
+    public void testTextIsDataAndNotSource() throws IOException {
         String content = "export {}; this is arbitrary text";
-        String resolvedSpecifier = write("payload.txt", content);
-        JSDynamicImportModule moduleRecord = loader().loadJSDynamicImportModule(resolvedSpecifier, new HashSet<>(),
-                Map.of("type", "text"));
-
-        assertThat(moduleRecord.status()).isEqualTo(JSDynamicImportModule.Status.EVALUATED);
-        assertThat(namespaceText(moduleRecord, "default")).isEqualTo(content);
-        assertThat(moduleRecord.exportOrigins()).containsEntry("default", resolvedSpecifier);
-        // And the record is cached under the type-qualified key, so importing the same file as
-        // source afterwards is a different module.
-        assertThat(loader().cachedModule(loader().getDynamicImportCacheKey(resolvedSpecifier, Map.of("type", "text"))))
-                .isSameAs(moduleRecord);
+        writeModule("payload.txt", content);
+        assertThat(read(importModule("./payload.txt", Map.of("type", "text")), "default")).isEqualTo(content);
     }
 
     @Test
-    public void testTransformedSourceIsRecognisedByTheNameItIsEvaluatedUnder() throws IOException {
-        // A module with exports is evaluated by handing its rewritten source back to eval under the
-        // same file name. Anything that reads that text as a module sees one that exports nothing,
-        // so the eval pipeline has to be able to tell the two apart.
-        String resolvedSpecifier = write("exporting.mjs", "export const value = 1;\n");
-        JSDynamicImportModule moduleRecord = moduleRecord(resolvedSpecifier);
-        moduleRecord.setRawSource("export const value = 1;\n");
-        moduleRecord.setTransformedSource("const value = 1;\n");
-        loader().cacheModule(resolvedSpecifier, moduleRecord);
-
-        assertThat(loader().findTransformedModule("const value = 1;\n", resolvedSpecifier)).isSameAs(moduleRecord);
-        assertThat(loader().findTransformedModule("export const value = 1;\n", resolvedSpecifier))
-                .as("the author's own text is not the generated text").isNull();
-        // A synthetic file name never names a module, and neither does one nothing has cached.
-        assertThat(loader().findTransformedModule("const value = 1;\n", "<eval>")).isNull();
-        assertThat(loader().findTransformedModule("const value = 1;\n", null)).isNull();
-        assertThat(loader().findTransformedModule("const value = 1;\n", "unresolvable.mjs")).isNull();
-        assertThat(context.hasPendingException())
-                .as("an unresolvable name is answered, not thrown, and leaves no exception behind").isFalse();
-    }
-
-    @Test
-    public void testWithoutALoaderAPathReadDirectlyIsStillRefused() throws IOException {
-        // The loader's own entry points, below specifier resolution, also refuse.
-        Path payload = moduleDirectory.resolve("payload.txt");
-        Files.writeString(payload, "data");
+    public void testWithoutAHostLoaderNothingCanBeImported() throws IOException {
+        Path payload = writeModule("payload.txt", "data");
         try (JSRuntime runtime = new JSRuntime(); JSContext loaderContext = runtime.createContext()) {
             assertThat(runtime.getOptions().getModuleLoader()).isNull();
-            assertThatThrownBy(() -> loaderContext.moduleLoader().readModuleText(payload.toString()))
-                    .isInstanceOf(IOException.class).hasMessage("No module loader is installed");
-            assertThatThrownBy(() -> loaderContext.moduleLoader().loadJSDynamicImportModule(payload.toString(),
-                    new HashSet<>(), Map.of("type", "text"))).isInstanceOf(JSException.class)
-                    .hasMessageContaining("Cannot find module");
+            assertThatThrownBy(
+                    () -> loaderContext.loadDynamicImportModule(payload.toString(), null, Map.of("type", "text")))
+                    .isInstanceOf(JSException.class).hasMessageContaining("Cannot find module");
         }
     }
 
-    private String write(String fileName, String content) throws IOException {
-        Path path = moduleDirectory.resolve(fileName);
-        Files.writeString(path, content, StandardCharsets.UTF_8);
-        return path.toString();
+    private static String read(JSObject object, String name) {
+        return object.get(JSPropertyKey.fromString(name)).toString();
     }
-
 }

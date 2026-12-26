@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 /** Generated from CLDR 48 by scripts/python/generate_plural_rules.py. */
 public final class PluralRulesData {
     private static final Map<String, List<Rule>> CARDINAL = new HashMap<>();
+    private static final List<String> CATEGORIES = List.of("zero", "one", "two", "few", "many", "other");
     private static final Map<String, List<Rule>> ORDINAL = new HashMap<>();
     private static final Map<String, Map<String, String>> RANGES = new HashMap<>();
     static {
@@ -191,14 +192,19 @@ public final class PluralRulesData {
     }
 
     private static void addRules(Map<String, List<Rule>> data, String locales, String... definitions) {
-        List<Rule> rules = Arrays.stream(definitions).map(Rule::parse).collect(Collectors.toList());
+        // Rules overlap for some numbers with a negative exponent. ICU checks them in the order of their names.
+        List<Rule> rules = Arrays
+                .stream(definitions).map(Rule::parse).sorted(Comparator
+                        .comparing((Rule rule) -> rule.category().equals("other")).thenComparing(Rule::category))
+                .collect(Collectors.toList());
         for (String locale : locales.split(" ")) {
             data.put(locale, rules);
         }
     }
 
     public static List<String> categories(Locale locale, boolean ordinal) {
-        return rules(locale, ordinal).stream().map(Rule::category).collect(Collectors.toList());
+        List<String> categories = rules(locale, ordinal).stream().map(Rule::category).collect(Collectors.toList());
+        return CATEGORIES.stream().filter(categories::contains).collect(Collectors.toList());
     }
 
     public static String range(Locale locale, String start, String end) {

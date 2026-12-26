@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,14 +21,9 @@ import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalEra;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalMonths;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 import com.caoccao.qjs4j.core.temporal.format.TemporalDisplayCalendar;
-import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.math.BigInteger;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.time.chrono.HijrahChronology;
 import java.time.temporal.ChronoField;
 import java.util.Queue;
@@ -59,12 +54,6 @@ public final class TemporalUtils {
     private static final long HEBREW_PARTS_PER_HOUR = 1080L;
     /** Years in a Metonic cycle. */
     private static final long HEBREW_YEARS_PER_CYCLE = 19L;
-    private static final LocalDate MAXIMUM_TEMPORAL_DATE = LocalDate.of(IsoDate.MAX_SUPPORTED_YEAR, 9, 13);
-    private static final LocalDateTime MAXIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(IsoDate.MAX_SUPPORTED_YEAR, 9, 13,
-            23, 59, 59, 999_999_999);
-    private static final LocalDate MINIMUM_TEMPORAL_DATE = LocalDate.of(IsoDate.MIN_SUPPORTED_YEAR, 4, 19);
-    private static final LocalDateTime MINIMUM_TEMPORAL_DATE_TIME = LocalDateTime.of(IsoDate.MIN_SUPPORTED_YEAR, 4, 20,
-            0, 0, 0, 0);
 
     private TemporalUtils() {
     }
@@ -321,14 +310,6 @@ public final class TemporalUtils {
         return dayNumber;
     }
 
-    public static boolean isDateTimeWithinTemporalRange(LocalDateTime dateTime) {
-        return !dateTime.isBefore(MINIMUM_TEMPORAL_DATE_TIME) && !dateTime.isAfter(MAXIMUM_TEMPORAL_DATE_TIME);
-    }
-
-    public static boolean isDateWithinTemporalRange(LocalDate date) {
-        return !date.isBefore(MINIMUM_TEMPORAL_DATE) && !date.isAfter(MAXIMUM_TEMPORAL_DATE);
-    }
-
     public static boolean isHebrewLeapYear(long hebrewYear) {
         return floorMod(7L * hebrewYear + 1L, 19L) < 7L;
     }
@@ -413,51 +394,11 @@ public final class TemporalUtils {
         return TemporalMonths.get(calendarId, calendarDateFields.year()).size();
     }
 
-    public static BigInteger nanosecondsBetween(JSContext context, LocalDateTime startDateTime,
-            BigInteger knownStartEpochNanoseconds, LocalDateTime endDateTime, BigInteger knownEndEpochNanoseconds,
-            TemporalRelativeToOption relativeToOption) {
-        if (relativeToOption == null || !relativeToOption.zoned()) {
-            return nanosecondsBetween(startDateTime, endDateTime);
-        }
-        BigInteger start = relativeToOption.epochNanosecondsAt(context, startDateTime, knownStartEpochNanoseconds);
-        if (context.hasPendingException() || start == null) {
-            return BigInteger.ZERO;
-        }
-        BigInteger end = relativeToOption.epochNanosecondsAt(context, endDateTime, knownEndEpochNanoseconds);
-        return context.hasPendingException() || end == null ? BigInteger.ZERO : end.subtract(start);
-    }
-
-    public static BigInteger nanosecondsBetween(LocalDateTime startDateTime, LocalDateTime endDateTime) {
-        BigInteger startSeconds = BigInteger.valueOf(startDateTime.toEpochSecond(ZoneOffset.UTC));
-        BigInteger endSeconds = BigInteger.valueOf(endDateTime.toEpochSecond(ZoneOffset.UTC));
-        BigInteger secondDifference = endSeconds.subtract(startSeconds)
-                .multiply(TemporalConstants.BI_SECOND_NANOSECONDS);
-        long nanosecondDifference = endDateTime.getNano() - startDateTime.getNano();
-        return secondDifference.add(BigInteger.valueOf(nanosecondDifference));
-    }
-
     /** Read an optional integer component of an ISO reference date. */
     public static int optionalIntegerArgument(JSContext context, JSValue[] args, int index, int defaultValue) {
         return index >= args.length || args[index] instanceof JSUndefined
                 ? defaultValue
                 : toIntegerThrowOnInfinity(context, args[index]);
-    }
-
-    public static int parseOffsetSecondsFromTimeZoneId(String timeZoneId) {
-        String normalizedTimeZoneId = timeZoneId.replace('\u2212', '-');
-        int sign = normalizedTimeZoneId.charAt(0) == '-' ? -1 : 1;
-        int hours;
-        int minutes;
-        if (normalizedTimeZoneId.length() == 6 && normalizedTimeZoneId.charAt(3) == ':') {
-            hours = Integer.parseInt(normalizedTimeZoneId.substring(1, 3));
-            minutes = Integer.parseInt(normalizedTimeZoneId.substring(4, 6));
-        } else if (normalizedTimeZoneId.length() == 5) {
-            hours = Integer.parseInt(normalizedTimeZoneId.substring(1, 3));
-            minutes = Integer.parseInt(normalizedTimeZoneId.substring(3, 5));
-        } else {
-            throw new JSRangeErrorException("Invalid offset time zone identifier: " + timeZoneId);
-        }
-        return sign * (hours * 3600 + minutes * 60);
     }
 
     public static <Key, Value> void putBoundedMapEntry(ConcurrentHashMap<Key, Value> cache, Queue<Key> evictionQueue,

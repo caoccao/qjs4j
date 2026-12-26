@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.core.temporal;
 
-import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalDisambiguation;
 
 import java.math.BigInteger;
@@ -58,16 +56,6 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
         return new IsoDateTime(isoDate, isoTime);
     }
 
-    public static BigInteger zonedLocalDateTimeToEpochNanoseconds(JSContext context,
-            TemporalRelativeToOption relativeToOption, LocalDateTime localDateTime) {
-        IsoDateTime isoDateTime = IsoDateTime.createFromLocalDateTime(localDateTime);
-        try {
-            return isoDateTime.toEpochNs(relativeToOption.timeZoneId(), "compatible");
-        } catch (DateTimeException dateTimeException) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-        }
-    }
-
     public LocalDateTime addCalendarUnitsToLocalDateTime(TemporalUnit calendarUnit, long amount) {
         LocalDateTime localDateTime = toLocalDateTime();
         if (calendarUnit == TemporalUnit.YEAR) {
@@ -86,12 +74,6 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
         return addCalendarUnitsToLocalDateTime(parsedCalendarUnit, amount);
     }
 
-    public LocalDateTime addDurationToLocalDateTime(JSContext context, TemporalDuration durationRecord) {
-        LocalDateTime dateBalancedDateTime = toLocalDateTime().plusYears(durationRecord.years())
-                .plusMonths(durationRecord.months()).plusWeeks(durationRecord.weeks()).plusDays(durationRecord.days());
-        return addTimeNanoseconds(context, dateBalancedDateTime, durationRecord.timeNanoseconds());
-    }
-
     public LocalDateTime addFixedUnitsToLocalDateTime(TemporalUnit unit, long amount) {
         LocalDateTime localDateTime = toLocalDateTime();
         if (unit == TemporalUnit.WEEK) {
@@ -104,39 +86,6 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
     public LocalDateTime addFixedUnitsToLocalDateTime(String unit, long amount) {
         TemporalUnit parsedUnit = TemporalUnit.fromString(unit).orElse(TemporalUnit.DAY);
         return addFixedUnitsToLocalDateTime(parsedUnit, amount);
-    }
-
-    public LocalDateTime addNanosecondsToDateTime(JSContext context, BigInteger nanoseconds) {
-        try {
-            return addTimeNanoseconds(context, toLocalDateTime(), nanoseconds);
-        } catch (DateTimeException exception) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-        }
-    }
-
-    public LocalDateTime addNanosecondsToDateTime(JSContext context, BigInteger nanoseconds,
-            TemporalRelativeToOption relativeToOption) {
-        if (relativeToOption == null || !relativeToOption.zoned()) {
-            return addNanosecondsToDateTime(context, nanoseconds);
-        }
-        LocalDateTime localDateTime = toLocalDateTime();
-        BigInteger startEpochNanoseconds;
-        if (localDateTime.equals(relativeToOption.startDateTime())) {
-            startEpochNanoseconds = relativeToOption.epochNanoseconds();
-        } else {
-            startEpochNanoseconds = zonedLocalDateTimeToEpochNanoseconds(context, relativeToOption, localDateTime);
-        }
-        if (context.hasPendingException() || startEpochNanoseconds == null) {
-            return null;
-        }
-        BigInteger resultEpochNanoseconds = startEpochNanoseconds.add(nanoseconds);
-        if (resultEpochNanoseconds.compareTo(TemporalConstants.MIN_INSTANT_NANOSECONDS) < 0
-                || resultEpochNanoseconds.compareTo(TemporalConstants.MAX_INSTANT_NANOSECONDS) > 0) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-        }
-        IsoDateTime isoDateTime = IsoDateTime.createFromEpochNsAndTimeZoneId(resultEpochNanoseconds,
-                relativeToOption.timeZoneId());
-        return isoDateTime.toLocalDateTime();
     }
 
     @Override
@@ -264,21 +213,6 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
 
     public IsoDateTime withTime(IsoTime isoTime) {
         return new IsoDateTime(date, isoTime);
-    }
-
-    private static LocalDateTime addTimeNanoseconds(JSContext context, LocalDateTime dateTime, BigInteger nanoseconds) {
-        BigInteger[] parts = nanoseconds.divideAndRemainder(TemporalConstants.BI_DAY_NANOSECONDS);
-        try {
-            long days = parts[0].longValueExact();
-            long remainder = parts[1].longValueExact();
-            if (remainder < 0) {
-                days--;
-                remainder += TemporalConstants.DAY_NANOSECONDS;
-            }
-            return dateTime.plusDays(days).plusNanos(remainder);
-        } catch (ArithmeticException | DateTimeException exception) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-        }
     }
 
     public static IsoDateTime createFromEpochNsAndOffset(BigInteger epochNanoseconds, int offsetSeconds) {

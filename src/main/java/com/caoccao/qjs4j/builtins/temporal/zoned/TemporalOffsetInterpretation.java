@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.math.BigInteger;
 import java.time.*;
@@ -117,15 +118,15 @@ public final class TemporalOffsetInterpretation {
         int hours;
         int minutes;
         if (timeZoneId.length() == 6 && timeZoneId.charAt(3) == ':') {
-            if (!Character.isDigit(timeZoneId.charAt(1)) || !Character.isDigit(timeZoneId.charAt(2))
-                    || !Character.isDigit(timeZoneId.charAt(4)) || !Character.isDigit(timeZoneId.charAt(5))) {
+            if (!Ascii.isDigit(timeZoneId.charAt(1)) || !Ascii.isDigit(timeZoneId.charAt(2))
+                    || !Ascii.isDigit(timeZoneId.charAt(4)) || !Ascii.isDigit(timeZoneId.charAt(5))) {
                 return false;
             }
             hours = Integer.parseInt(timeZoneId.substring(1, 3));
             minutes = Integer.parseInt(timeZoneId.substring(4, 6));
         } else if (timeZoneId.length() == 5) {
-            if (!Character.isDigit(timeZoneId.charAt(1)) || !Character.isDigit(timeZoneId.charAt(2))
-                    || !Character.isDigit(timeZoneId.charAt(3)) || !Character.isDigit(timeZoneId.charAt(4))) {
+            if (!Ascii.isDigit(timeZoneId.charAt(1)) || !Ascii.isDigit(timeZoneId.charAt(2))
+                    || !Ascii.isDigit(timeZoneId.charAt(3)) || !Ascii.isDigit(timeZoneId.charAt(4))) {
                 return false;
             }
             hours = Integer.parseInt(timeZoneId.substring(1, 3));

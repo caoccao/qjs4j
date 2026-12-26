@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.json;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.utils.Ascii;
 import com.caoccao.qjs4j.utils.AsciiHex;
 
 import java.util.*;
@@ -149,7 +150,7 @@ public final class JSONParser {
         }
 
         // Digits
-        if (i >= text.length() || !Character.isDigit(text.charAt(i))) {
+        if (i >= text.length() || !Ascii.isDigit(text.charAt(i))) {
             throw new JSONParseException("Invalid number in JSON " + getPositionInfo(i));
         }
 
@@ -157,11 +158,11 @@ public final class JSONParser {
         if (text.charAt(i) == '0') {
             i++;
             // Leading zero must not be followed by another digit
-            if (i < text.length() && Character.isDigit(text.charAt(i))) {
+            if (i < text.length() && Ascii.isDigit(text.charAt(i))) {
                 throw new JSONParseException("Unexpected number in JSON " + getPositionInfo(i));
             }
         } else {
-            while (i < text.length() && Character.isDigit(text.charAt(i))) {
+            while (i < text.length() && Ascii.isDigit(text.charAt(i))) {
                 context.checkExecutionInterrupt();
                 i++;
             }
@@ -379,10 +380,10 @@ public final class JSONParser {
     }
 
     private int readNumberDigits(int i) {
-        if (i >= text.length() || !Character.isDigit(text.charAt(i))) {
+        if (i >= text.length() || !Ascii.isDigit(text.charAt(i))) {
             throw new JSONParseException("Invalid number in JSON " + getPositionInfo(i));
         }
-        while (i < text.length() && Character.isDigit(text.charAt(i))) {
+        while (i < text.length() && Ascii.isDigit(text.charAt(i))) {
             context.checkExecutionInterrupt();
             i++;
         }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,7 +25,6 @@ import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.exceptions.JSException;
 
-import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -33,11 +32,11 @@ import java.util.List;
  * [[Has]], etc. internal methods per the import-defer specification.
  */
 final class JSDeferredModuleNamespace extends JSModuleNamespace {
-    private final JSDynamicImportModule moduleRecord;
+    private final ModuleRecord module;
 
-    JSDeferredModuleNamespace(JSContext context, JSDynamicImportModule moduleRecord) {
+    JSDeferredModuleNamespace(JSContext context, ModuleRecord module) {
         super(context);
-        this.moduleRecord = moduleRecord;
+        this.module = module;
         setPrototype(null);
         definePropertyInternal(JSPropertyKey.SYMBOL_TO_STRING_TAG, JSPropertyDescriptor
                 .dataDescriptor(new JSString("Deferred Module"), JSPropertyDescriptor.DataState.None));
@@ -71,29 +70,10 @@ final class JSDeferredModuleNamespace extends JSModuleNamespace {
     }
 
     private JSImportNamespaceObject ensureEvaluated() {
-        if (moduleRecord.status() == JSDynamicImportModule.Status.EVALUATED_ERROR) {
-            throw new JSException(moduleRecord.evaluationError());
+        if (module instanceof SourceTextModule sourceModule) {
+            context.moduleLoader().evaluateNow(sourceModule);
         }
-        if (moduleRecord.status() == JSDynamicImportModule.Status.EVALUATING
-                || moduleRecord.status() == JSDynamicImportModule.Status.EVALUATING_ASYNC) {
-            throw new JSException(context
-                    .throwTypeError("Cannot access deferred namespace of a module that is currently being evaluated"));
-        }
-        if (moduleRecord.status() != JSDynamicImportModule.Status.EVALUATED) {
-            if (!context.moduleLoader().readyForSyncExecution(moduleRecord.resolvedSpecifier(), new HashSet<>())) {
-                throw new JSException(context.throwTypeError(
-                        "Cannot synchronously evaluate deferred module because it or one of its dependencies is not ready"));
-            }
-            moduleRecord.setStatus(JSDynamicImportModule.Status.EVALUATING);
-            try {
-                context.moduleLoader().evaluateDynamicImportModule(moduleRecord);
-                context.moduleLoader().finishLinkedModule(moduleRecord);
-            } catch (JSException jsException) {
-                moduleRecord.failEvaluation(jsException.getErrorValue());
-                throw jsException;
-            }
-        }
-        return moduleRecord.namespace();
+        return module.getNamespace();
     }
 
     @Override
@@ -204,9 +184,6 @@ final class JSDeferredModuleNamespace extends JSModuleNamespace {
     }
 
     private boolean isSymbolLikeNamespaceKey(JSPropertyKey key) {
-        if (moduleRecord.status() == JSDynamicImportModule.Status.EVALUATED) {
-            return false;
-        }
         return key.isSymbol() || JSPropertyKey.THEN.equals(key);
     }
 
@@ -218,9 +195,10 @@ final class JSDeferredModuleNamespace extends JSModuleNamespace {
     private void setEvaluationPendingException(JSException jsException) {
         JSValue error = jsException.getErrorValue();
         if (error != null) {
-            context.setPendingException(error);
+            context.getRunningContext().setPendingException(error);
         } else {
-            context.throwError(jsException.getMessage() != null ? jsException.getMessage() : "Module evaluation error");
+            context.getRunningContext().throwError(
+                    jsException.getMessage() != null ? jsException.getMessage() : "Module evaluation error");
         }
     }
 

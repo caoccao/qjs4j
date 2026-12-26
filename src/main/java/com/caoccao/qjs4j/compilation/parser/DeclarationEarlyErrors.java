@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -123,6 +123,33 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
     }
 
     /**
+     * The early errors of the names that a declaration binds.
+     *
+     * @param kind
+     *            the declaration's kind
+     * @param pattern
+     *            the pattern or name of one of its bindings
+     * @param lexicalNames
+     *            the names of the bindings before it, to which those of a lexical declaration are added
+     */
+    void validateBoundNames(VariableKind kind, Pattern pattern, Set<String> lexicalNames) {
+        for (String name : pattern.getBoundNames()) {
+            if (parserContext.inClassStaticInit && JSKeyword.AWAIT.equals(name)) {
+                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+            }
+            if (parserContext.strictMode && (JSKeyword.EVAL.equals(name) || JSKeyword.ARGUMENTS.equals(name))) {
+                throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
+            }
+            if (kind != VariableKind.VAR) {
+                if (JSKeyword.LET.equals(name)) {
+                    throw new JSSyntaxErrorException("let is disallowed as a lexically bound name");
+                }
+                addUnique(lexicalNames, name);
+            }
+        }
+    }
+
+    /**
      * The early errors of a function body, class static block or arrow body (ES2024 15.2.1): no lexically declared name
      * twice, and none that is also var-declared — by a {@code var} anywhere in the body outside nested functions, or by
      * a top-level function declaration.
@@ -215,16 +242,6 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         Set<String> varNames = new HashSet<>();
         collectVarDeclaredNames(varStart, varNames);
         checkConflicts(boundNames, varNames);
-    }
-
-    void validateForInOfDeclarationBoundNames(VariableDeclaration declaration) {
-        if (declaration == null || declaration.getKind() == VariableKind.VAR) {
-            return;
-        }
-        Set<String> boundNames = new HashSet<>();
-        for (VariableDeclarator declarator : declaration.getDeclarations()) {
-            collectPatternBoundNamesAndCheckDuplicates(declarator.getId(), boundNames);
-        }
     }
 
     /**

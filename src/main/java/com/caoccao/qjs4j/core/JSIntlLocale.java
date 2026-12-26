@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.intl.IntlLocaleObject;
 import com.caoccao.qjs4j.core.intl.IntlLocaleTag;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.util.Arrays;
 import java.util.Locale;
@@ -168,18 +169,19 @@ public final class JSIntlLocale extends IntlLocaleObject {
         static LanguageId from(String tag) {
             String base = JSIntlLocale.baseName(tag);
             String[] parts = base.split("-");
-            String script = parts.length >= 2 && parts[1].length() == 4
-                    && parts[1].chars().allMatch(Character::isLetter) ? parts[1] : "";
+            String script = parts.length >= 2 && parts[1].length() == 4 && parts[1].chars().allMatch(Ascii::isLetter)
+                    ? parts[1]
+                    : "";
             String region = "";
             int variantStart = -1;
             for (int i = 1; i < parts.length; i++) {
                 String part = parts[i];
-                if (region.isEmpty() && ((part.length() == 2 && part.chars().allMatch(Character::isLetter))
-                        || (part.length() == 3 && part.chars().allMatch(Character::isDigit)))) {
+                if (region.isEmpty() && ((part.length() == 2 && part.chars().allMatch(Ascii::isLetter))
+                        || (part.length() == 3 && part.chars().allMatch(Ascii::isDigit)))) {
                     region = part;
                 }
                 if ((part.length() >= 5 && part.length() <= 8)
-                        || (part.length() == 4 && Character.isDigit(part.charAt(0)))) {
+                        || (part.length() == 4 && Ascii.isDigit(part.charAt(0)))) {
                     if (variantStart < 0) {
                         variantStart = i;
                     }

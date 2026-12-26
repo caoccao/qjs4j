@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,8 +22,10 @@ import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.math.BigInteger;
+import java.util.function.Predicate;
 
 import static com.caoccao.qjs4j.core.temporal.TemporalConstants.*;
 
@@ -34,8 +36,16 @@ public final class IsoDateTimeParser extends IsoParsingState {
     private static final String INVALID_TIME = TemporalError.INVALID_TIME.message();
     private static final String INVALID_YEAR = "Temporal error: Invalid character while parsing year value.";
     private static final int NO_SECOND = -2;
+    /** Whether {@link #parseDate} has read a day, which only a date with a month and a year can leave out. */
+    private boolean dayRead;
+
     private IsoDateTimeParser(JSContext context, String input) {
         super(context, input);
+    }
+
+    /** Whether everything before the annotations has been read. */
+    private boolean atAnnotations() {
+        return position == input.length() || at('[');
     }
 
     private int clockFraction(boolean hasSeconds, String error) {
@@ -55,11 +65,8 @@ public final class IsoDateTimeParser extends IsoParsingState {
     }
 
     private ParsedAnnotations endOfDateTime(boolean retainValues) {
-        return position == input.length() ? ParsedAnnotations.EMPTY : readAnnotations(retainValues);
-    }
-
-    private ParsedAnnotations invalidAnnotation() {
-        return context.rejectRangeError(INVALID_DATE);
+        ParsedAnnotations annotations = readAnnotations(retainValues);
+        return annotations == null ? context.rejectRangeError(INVALID_DATE) : annotations;
     }
 
     private int invalidDigits(String field) {
@@ -67,20 +74,32 @@ public final class IsoDateTimeParser extends IsoParsingState {
         return -1;
     }
 
-    private boolean isLowercaseAnnotationKey(int start, int end) {
-        if (start == end) {
-            return false;
-        }
+    /** AnnotationKey: a lowercase letter or an underscore, then also digits and hyphens. */
+    private boolean isAnnotationKey(int start, int end) {
         for (int index = start; index < end; index++) {
             char character = input.charAt(index);
-            if (character >= 'A' && character <= 'Z') {
-                return false;
-            }
-            if (!Character.isLetterOrDigit(character) && character != '-' && character != '_') {
+            boolean leading = character >= 'a' && character <= 'z' || character == '_';
+            if (!leading && (index == start || !Ascii.isDigit(character) && character != '-')) {
                 return false;
             }
         }
-        return true;
+        return start < end;
+    }
+
+    /** AnnotationValue: letters and digits, in one or more groups with a hyphen between them. */
+    private boolean isAnnotationValue(int start, int end) {
+        boolean groupStarted = false;
+        for (int index = start; index < end; index++) {
+            char character = input.charAt(index);
+            if (Ascii.isLetterOrDigit(character)) {
+                groupStarted = true;
+            } else if (character == '-' && groupStarted) {
+                groupStarted = false;
+            } else {
+                return false;
+            }
+        }
+        return groupStarted;
     }
 
     private boolean isMinutePrecisionOffsetTimeZoneAnnotation(int start, int end) {
@@ -92,6 +111,25 @@ public final class IsoDateTimeParser extends IsoParsingState {
         }
         int minutes = start + (input.charAt(start + 3) == ':' ? 4 : 3);
         return end == minutes + 2 && hasTwoDigits(input, minutes) && parseFixedTwoDigits(input, minutes) < 60;
+    }
+
+    /** TimeZoneIdentifier: an offset without seconds, or names with a slash between them. */
+    private boolean isTimeZoneIdentifier(int start, int end) {
+        if (start < end && (input.charAt(start) == '+' || input.charAt(start) == '-')) {
+            return isMinutePrecisionOffsetTimeZoneAnnotation(start, end);
+        }
+        boolean nameStarted = false;
+        for (int index = start; index < end; index++) {
+            char character = input.charAt(index);
+            if (Ascii.isLetter(character) || character == '.' || character == '_') {
+                nameStarted = true;
+            } else if (character == '/' && nameStarted) {
+                nameStarted = false;
+            } else if (!nameStarted || !Ascii.isDigit(character) && character != '-' && character != '+') {
+                return false;
+            }
+        }
+        return nameStarted;
     }
 
     private IsoOffset optionalOffset(boolean hasTime, boolean allowZulu) {
@@ -119,7 +157,8 @@ public final class IsoDateTimeParser extends IsoParsingState {
             return context.rejectRangeError(INVALID_DATE);
         }
         int day = 1;
-        if (separated ? take('-') : atDigit()) {
+        dayRead = separated ? take('-') : atDigit();
+        if (dayRead) {
             day = readTwoDigits("day");
             if (day < 0) {
                 return null;
@@ -247,43 +286,41 @@ public final class IsoDateTimeParser extends IsoParsingState {
         return year;
     }
 
+    /**
+     * Read the time zone, if there is one, and the annotations after it, up to the end of the string.
+     *
+     * @return the annotations, or null when the rest of the string is something else, for the caller to report
+     */
     private ParsedAnnotations readAnnotations(boolean retainValues) {
         int calendars = 0;
         boolean criticalCalendar = false;
-        boolean hasZone = false;
         String zone = null;
         String calendar = null;
+        boolean first = true;
         while (take('[')) {
             boolean critical = take('!');
             int start = position;
             int separator = -1;
-            while (position < input.length()) {
-                char ch = input.charAt(position);
-                if (ch == ']') {
-                    break;
-                }
-                if (ch == '=' && separator < 0) {
+            while (position < input.length() && !at(']')) {
+                if (separator < 0 && at('=')) {
                     separator = position;
                 }
                 position++;
             }
             int end = position;
-            if (end == start || !take(']')) {
-                return invalidAnnotation();
+            if (!take(']')) {
+                return null;
             }
             if (separator < 0) {
-                char first = input.charAt(start);
-                if (hasZone
-                        || (first == '+' || first == '-') && !isMinutePrecisionOffsetTimeZoneAnnotation(start, end)) {
-                    return invalidAnnotation();
+                if (!first || !isTimeZoneIdentifier(start, end)) {
+                    return null;
                 }
-                hasZone = true;
                 if (retainValues) {
                     zone = input.substring(start, end);
                 }
             } else {
-                if (separator + 1 == end || !isLowercaseAnnotationKey(start, separator)) {
-                    return invalidAnnotation();
+                if (!isAnnotationKey(start, separator) || !isAnnotationValue(separator + 1, end)) {
+                    return null;
                 }
                 if (separator - start == 4 && input.startsWith("u-ca", start)) {
                     calendars++;
@@ -292,14 +329,50 @@ public final class IsoDateTimeParser extends IsoParsingState {
                         calendar = input.substring(separator + 1, end);
                     }
                 } else if (critical) {
-                    return invalidAnnotation();
+                    return null;
                 }
             }
+            first = false;
         }
         if (position != input.length() || criticalCalendar && calendars > 1) {
-            return invalidAnnotation();
+            return null;
         }
         return zone == null && calendar == null ? ParsedAnnotations.EMPTY : new ParsedAnnotations(calendar, zone);
+    }
+
+    private boolean readCalendarDateTime() {
+        if (parseDate(false, false) == null) {
+            return false;
+        }
+        boolean hasTime = takeTimeSeparator();
+        return (!hasTime || parseTime() != null) && optionalOffset(hasTime, true) != null && atAnnotations();
+    }
+
+    private boolean readCalendarMonthDay() {
+        if (input.startsWith("--")) {
+            position = 2;
+        }
+        int month = readTwoDigits("month");
+        take('-');
+        int day = month < 0 ? -1 : readTwoDigits("day");
+        return day >= 0 && new IsoDate(IsoDate.REFERENCE_ISO_YEAR, month, day).isValid() && atAnnotations();
+    }
+
+    private boolean readCalendarTime() {
+        if (!take('T') && !take('t') && isAmbiguousTimeStringWithoutDesignator(input)) {
+            return false;
+        }
+        return parseTime() != null && optionalOffset(true, false) != null && atAnnotations();
+    }
+
+    private boolean readCalendarYearMonth() {
+        parseYear();
+        if (context.hasPendingException()) {
+            return false;
+        }
+        take('-');
+        int month = readTwoDigits("month");
+        return month >= 1 && month <= 12 && atAnnotations();
     }
 
     /** Read an optional second, preserving the difference between an absent component and an explicit zero. */
@@ -340,10 +413,22 @@ public final class IsoDateTimeParser extends IsoParsingState {
         return value;
     }
 
+    /** Read what follows a date. Only a complete date can have a time. */
     private boolean readPlainDateSuffix() {
+        if (!dayRead) {
+            return endOfDateTime(false) != null;
+        }
         boolean hasTime = takeTimeSeparator();
         return (!hasTime || parseTime() != null) && optionalOffset(hasTime, false) != null
                 && endOfDateTime(false) != null;
+    }
+
+    /** Whether the string has a format. An error of the attempt is no error of the string, which can have another. */
+    private boolean reads(Predicate<IsoDateTimeParser> format) {
+        position = 0;
+        boolean matched = format.test(this);
+        context.clearPendingException();
+        return matched;
     }
 
     private int readTwoDigits(String field) {
@@ -375,6 +460,19 @@ public final class IsoDateTimeParser extends IsoParsingState {
         return -1;
     }
 
+    /**
+     * Whether a string has a time zone in brackets, which can only be in the first ones.
+     *
+     * @param input
+     *            the string
+     * @return whether it has one
+     */
+    public static boolean hasTimeZoneAnnotation(String input) {
+        int start = input.indexOf('[');
+        int end = start < 0 ? -1 : input.indexOf(']', start);
+        return end > start && input.lastIndexOf('=', end) < start;
+    }
+
     private static boolean isAmbiguousTimeStringWithoutDesignator(String input) {
         int end = input.indexOf('[');
         if (end < 0) {
@@ -396,6 +494,42 @@ public final class IsoDateTimeParser extends IsoParsingState {
     static boolean isValidIsoYearMonthDateForParsing(int year, int month, int dayOfMonth) {
         return IsoDate.isValidYearMonth(year, month) && dayOfMonth >= 1
                 && dayOfMonth <= IsoDate.daysInMonth(year, month);
+    }
+
+    /**
+     * The calendar of a string in ISO 8601 format that a method gets as its calendar argument: a date, a time, a month
+     * or a day (ParseTemporalCalendarString). Only the calendar matters, so the date can be outside the range of
+     * Temporal.
+     *
+     * @param context
+     *            the context, which gets a RangeError when the string has none of the formats, an invalid annotation or
+     *            an unknown calendar
+     * @param input
+     *            the string
+     * @return the calendar, ISO 8601 when the string names none, or null after an error
+     */
+    public static TemporalCalendarId parseCalendar(JSContext context, String input) {
+        if (input.isEmpty()) {
+            return TemporalError.INVALID_CALENDAR.reject(context);
+        }
+        IsoDateTimeParser state = new IsoDateTimeParser(context, input);
+        boolean dateOrTime = state.reads(IsoDateTimeParser::readCalendarDateTime)
+                || state.reads(IsoDateTimeParser::readCalendarTime);
+        boolean matched = dateOrTime || state.reads(IsoDateTimeParser::readCalendarMonthDay)
+                || state.reads(IsoDateTimeParser::readCalendarYearMonth);
+        ParsedAnnotations annotations = matched ? state.readAnnotations(true) : null;
+        if (annotations == null) {
+            return TemporalError.INVALID_CALENDAR.reject(context);
+        }
+        String annotation = annotations.calendarAnnotation();
+        TemporalCalendarId calendar = annotation == null
+                ? TemporalCalendarId.ISO8601
+                : TemporalCalendarId.fromIdentifier(annotation);
+        // A month or a day without the rest of the date only has a meaning in the ISO calendar.
+        if (calendar == null || !dateOrTime && calendar != TemporalCalendarId.ISO8601) {
+            return TemporalError.INVALID_CALENDAR.reject(context);
+        }
+        return calendar;
     }
 
     public static IsoDate parseDateString(JSContext context, String input) {
@@ -453,7 +587,7 @@ public final class IsoDateTimeParser extends IsoParsingState {
             }
             IsoDateTimeParser state = new IsoDateTimeParser(context, input);
             state.position = dayStart + 2;
-            return state.readPlainDateSuffix() ? date : null;
+            return state.endOfDateTime(false) == null ? null : date;
         }
 
         IsoDate date = readPlainDate(context, input, false, false);

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -120,8 +120,9 @@ public final class YieldLoop {
 
         private JSValue suspend(VirtualMachine vm, StackFrame frame, int base, double index) {
             frame.locals[counter] = Interpreter.number(index);
-            // A different caller can resume the same generator. Keep the saved frame relative to that caller.
-            frame.activate(vm, vm.currentFrame, base, base, vm.context.isStrictMode());
+            // A different caller can resume the same generator. Keep the saved frame relative to that caller, which a
+            // suspended frame does not keep.
+            frame.activate(vm, null, base, base, vm.context.isStrictMode());
             frame.pc = resume;
             frame.sp = base;
             frame.opcodeRequestedReturn = true;

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
 /**
@@ -72,7 +73,7 @@ public final class JSNativeFunction extends JSFunction {
         }
         JSContext realm = getRealmContext();
         if (realm == context && realm.getConstructorNewTarget() == null) {
-            context.getVirtualMachine().checkExecutionInterrupt();
+            checkExecutionInterrupt(context);
             return callback.call(context, thisArg, args);
         }
         return callWithoutNewTarget(realm, context, thisArg, args);
@@ -103,6 +104,21 @@ public final class JSNativeFunction extends JSFunction {
     /** A decoded loop also guards the receiver and checks for interruption at each native entry. */
     public boolean canCallDirect(JSContext context, JSNativeCallback expected) {
         return callback == expected && canCallDirect(context);
+    }
+
+    /**
+     * Check for an interrupt before a call, which an evaluation can be waiting for, as for one that settles a promise.
+     */
+    private void checkExecutionInterrupt(JSContext context) {
+        try {
+            context.getVirtualMachine().checkExecutionInterrupt();
+        } catch (JSTerminationException interrupt) {
+            PendingEvaluation evaluation = getPendingEvaluation();
+            if (evaluation != null) {
+                evaluation.interrupt();
+            }
+            throw interrupt;
+        }
     }
 
     /**

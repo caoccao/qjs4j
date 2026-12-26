@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.compilation.lexer.Token;
 import com.caoccao.qjs4j.compilation.lexer.TokenType;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.regexp.RegExpLiteralValue;
+import com.caoccao.qjs4j.utils.Ascii;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -54,15 +55,53 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return new MemberExpression(object, property, computed, optional, partOfOptionalChain, location);
     }
 
-    /** {@code (a, ...b)}, in which a comma can follow the last argument, but not stand for one. */
+    /**
+     * {@code async (a, ...b)}: a call of a function that is named {@code async}, or the parameters of an async arrow
+     * function. Both are read the same way, because only {@code =>} tells them apart.
+     *
+     * @return the call, or before {@code =>} a sequence of the parameters, even if there is only one or none
+     */
+    private Expression parseAsyncCallOrParameters(Expression async) {
+        SourceLocation location = tokens.getLocation();
+        boolean enclosingAwaitIsIdentifier = parserContext.awaitIsIdentifier;
+        parserContext.awaitIsIdentifier = false;
+        List<Expression> arguments = parseCallArguments(true);
+        if (tokens.match(TokenType.ARROW)) {
+            if (parserContext.awaitIsIdentifier) {
+                throw new JSSyntaxErrorException("'await' is not a valid identifier name in an async function");
+            }
+            parserContext.awaitIsIdentifier = enclosingAwaitIsIdentifier;
+            AssignmentPatterns.checkRestParameter(parserContext, arguments);
+            return new SequenceExpression(arguments, location);
+        }
+        parserContext.awaitIsIdentifier |= enclosingAwaitIsIdentifier;
+        parserContext.rejectShorthandInitializer();
+        return createCallExpression(async, arguments, false, location);
+    }
+
     private List<Expression> parseCallArguments() {
+        return parseCallArguments(false);
+    }
+
+    /**
+     * {@code (a, ...b)}, in which a comma can follow the last argument, but not stand for one.
+     *
+     * @param cover
+     *            whether the arguments can still become parameters, so that shorthand initializers are allowed in them
+     */
+    private List<Expression> parseCallArguments(boolean cover) {
         tokens.advance();
         List<Expression> args = new ArrayList<>();
         boolean savedIn = parserContext.inOperatorAllowed;
         parserContext.inOperatorAllowed = true;
         while (!tokens.match(TokenType.RPAREN)) {
             SourceLocation spreadLocation = tokens.match(TokenType.ELLIPSIS) ? tokens.consumeLocation() : null;
-            Expression argument = parserContext.expressions.parseAssignmentExpression();
+            Expression argument = cover
+                    ? parserContext.expressions.parseCoverElement()
+                    : parserContext.expressions.parseAssignmentExpression();
+            if (cover && spreadLocation != null && tokens.match(TokenType.COMMA)) {
+                parserContext.markSpreadBeforeComma(argument);
+            }
             args.add(spreadLocation != null ? new SpreadElement(argument, spreadLocation) : argument);
             if (!tokens.consumeIf(TokenType.COMMA)) {
                 break;
@@ -75,20 +114,17 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return args;
     }
 
-    /** The cover grammar after an async function parses computed keys as assignment expressions. */
-    private Expression parseCallChain(Expression expr, boolean afterAsyncFunction) {
+    private Expression parseCallChain(Expression expr) {
         while (true) {
             switch (tokens.current().type()) {
-                case TEMPLATE -> {
-                    if (expr.isPartOfOptionalChain()
-                            && (afterAsyncFunction || !parserContext.isParenthesizedExpression(expr))) {
+                case TEMPLATE_SPAN, TEMPLATE_TAIL -> {
+                    if (expr.isPartOfOptionalChain() && !parserContext.isParenthesizedExpression(expr)) {
                         throw new JSSyntaxErrorException("Invalid tagged template on optional chain");
                     }
                     expr = parseTaggedTemplate(expr);
                 }
                 case LPAREN -> {
-                    if (!afterAsyncFunction && expr instanceof Identifier identifier
-                            && JSKeyword.IMPORT.equals(identifier.getName())) {
+                    if (expr instanceof Identifier identifier && JSKeyword.IMPORT.equals(identifier.getName())) {
                         throw new JSSyntaxErrorException("Unexpected token '('");
                     }
                     expr = parseCallSuffix(expr);
@@ -97,7 +133,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 case DOT, LBRACKET -> {
                     expr = tokens.match(TokenType.DOT)
                             ? parseNamedMember(expr, tokens.consumeLocation())
-                            : parseComputedMember(expr, afterAsyncFunction, false, tokens.getLocation());
+                            : parseComputedMember(expr, false, tokens.getLocation());
                 }
                 default -> {
                     return expr;
@@ -107,7 +143,13 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     }
 
     Expression parseCallExpression() {
-        return parseCallChain(parseMemberExpression(), false);
+        boolean startsWithAsync = tokens.match(TokenType.ASYNC);
+        Expression expr = parseMemberExpression();
+        if (startsWithAsync && expr instanceof Identifier && tokens.match(TokenType.LPAREN)
+                && !tokens.hasNewlineBefore()) {
+            expr = parseAsyncCallOrParameters(expr);
+        }
+        return parseCallChain(expr);
     }
 
     private Expression parseCallSuffix(Expression callee) {
@@ -116,14 +158,11 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     }
 
     /** {@code object[property]}, located at its bracket or, when it is optional, at the {@code ?.} before it. */
-    private Expression parseComputedMember(Expression object, boolean assignmentOnly, boolean optional,
-            SourceLocation location) {
+    private Expression parseComputedMember(Expression object, boolean optional, SourceLocation location) {
         tokens.expect(TokenType.LBRACKET);
         boolean savedIn = parserContext.inOperatorAllowed;
         parserContext.inOperatorAllowed = true;
-        Expression property = assignmentOnly
-                ? parserContext.expressions.parseAssignmentExpression()
-                : parserContext.expressions.parseExpression();
+        Expression property = parserContext.expressions.parseExpression();
         parserContext.inOperatorAllowed = savedIn;
         tokens.expect(TokenType.RBRACKET);
         return createMemberExpression(object, property, true, optional, location);
@@ -242,8 +281,8 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                     callee = parseNamedMember(callee, tokens.getLocation());
                 } else if (tokens.match(TokenType.LBRACKET)) {
                     // A computed member is located at its `[`, as in the call loop and as V8 reports it.
-                    callee = parseComputedMember(callee, false, false, tokens.getLocation());
-                } else if (tokens.match(TokenType.TEMPLATE)) {
+                    callee = parseComputedMember(callee, false, tokens.getLocation());
+                } else if (tokens.match(TokenType.TEMPLATE_SPAN) || tokens.match(TokenType.TEMPLATE_TAIL)) {
                     // No optional chain can reach here: `new a?.b` is rejected, and a parenthesized
                     // chain such as `new (a?.b)`x`` is an ordinary tag.
                     callee = parseTaggedTemplate(callee);
@@ -266,7 +305,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 expr = parseNamedMember(expr, tokens.getLocation());
             } else if (tokens.match(TokenType.LBRACKET)) {
                 // A computed member is located at its `[`, as in the call loop and as V8 reports it.
-                expr = parseComputedMember(expr, false, false, tokens.getLocation());
+                expr = parseComputedMember(expr, false, tokens.getLocation());
             } else {
                 break;
             }
@@ -292,16 +331,14 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return createMemberExpression(base, parseMemberPropertyName(), false, false, location);
     }
 
-    /** A number literal, which strict code may not write as a legacy octal. */
+    /** A number literal, which strict code may not write with a leading zero: neither 010, which is octal, nor 08. */
     private Expression parseNumberToken(SourceLocation location) {
         String value = tokens.current().value();
-        // In strict mode, legacy octal (010, 07) and non-octal decimal (08, 09)
-        // literals are forbidden. These start with '0' followed by a digit.
-        if (parserContext.strictMode && value.length() > 1 && value.charAt(0) == '0') {
-            char second = value.charAt(1);
-            if (second >= '0' && second <= '9') {
-                throw new JSSyntaxErrorException("Octal literals are not allowed in strict mode.");
-            }
+        if (parserContext.strictMode && value.length() > 1 && value.charAt(0) == '0'
+                && Ascii.isDigit(value.charAt(1))) {
+            throw new JSSyntaxErrorException(radixOf(value) == 8
+                    ? "Octal literals are not allowed in strict mode."
+                    : "Decimals with leading zeros are not allowed in strict mode.");
         }
         tokens.advance();
         return parseNumericLiteral(value, location, false);
@@ -313,7 +350,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             return createCallExpression(base, parseCallArguments(), true, location);
         }
         if (tokens.match(TokenType.LBRACKET)) {
-            return parseComputedMember(base, false, true, location);
+            return parseComputedMember(base, true, location);
         }
         return createMemberExpression(base, parseMemberPropertyName(), false, true, location);
     }
@@ -388,31 +425,6 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return expr;
     }
 
-    Expression parsePostPrimaryExpression(Expression expr) {
-        expr = parseCallChain(expr, true);
-
-        AssignmentOperator operator = AssignmentOperator.fromToken(tokens.current().type());
-        if (operator != null) {
-            // Validate that expr is a valid assignment target
-            if (!(expr instanceof Identifier) && !(expr instanceof MemberExpression)
-                    && !(expr instanceof CallExpression)) {
-                throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
-            }
-            SourceLocation loc = tokens.getLocation();
-            if (parserContext.strictMode && expr instanceof Identifier identifier) {
-                String identifierName = identifier.getName();
-                if (JSKeyword.EVAL.equals(identifierName) || JSKeyword.ARGUMENTS.equals(identifierName)) {
-                    throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
-                }
-            }
-            tokens.advance();
-            Expression right = parserContext.expressions.parseAssignmentExpression();
-            return new AssignmentExpression(expr, operator, right, false, loc);
-        }
-
-        return expr;
-    }
-
     Expression parsePrimaryExpression() {
         SourceLocation location = tokens.getLocation();
 
@@ -420,12 +432,14 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             case NUMBER -> parseNumberToken(location);
             case BIGINT -> parseNumericLiteral(tokens.consumeValue(), location, true);
             case STRING -> new Literal(tokens.consumeValue(), location);
-            case REGEX -> new Literal(new RegExpLiteralValue(tokens.consumeValue()), location);
-            case TEMPLATE -> parserContext.templates.parseTemplateLiteral(false);
+            case TEMPLATE_SPAN, TEMPLATE_TAIL -> parserContext.templates.parseTemplateLiteral(false);
             case TRUE -> parseKeywordLiteral(true, location);
             case FALSE -> parseKeywordLiteral(false, location);
             case NULL -> parseKeywordLiteral(null, location);
-            case IDENTIFIER, AS, ASYNC, AWAIT, YIELD, FROM, OF, LET -> parserContext.parseIdentifier();
+            case ASYNC -> tokens.nextOnSameLine(TokenType.FUNCTION)
+                    ? parserContext.functions.parseFunctionExpression(true, tokens.consumeLocation())
+                    : parserContext.parseIdentifier();
+            case IDENTIFIER, AS, AWAIT, YIELD, FROM, OF, LET -> parserContext.parseIdentifier();
             case PRIVATE_NAME -> throw privateNameOutsideIn();
             case THIS -> {
                 tokens.advance();
@@ -433,8 +447,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             }
             case LPAREN -> parseParenthesized(location);
             case DIV, DIV_ASSIGN -> {
-                // When '/' or '/=' appears in expression position (e.g. after a block's '}'), the lexer has tokenized
-                // it as division: it is scanned again as a regexp, as QuickJS's js_parse_unary() does.
+                // An operand that starts with a slash is a regular expression, as in V8's ParsePrimaryExpression().
                 String value = tokens.rescanAsRegex().value();
                 tokens.advance();
                 yield new Literal(new RegExpLiteralValue(value), location);
@@ -466,7 +479,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return switch (type) {
             case PRIVATE_NAME -> parserContext.consumePrivateName();
             case STRING -> new Literal(tokens.consumeValue(), location);
-            case NUMBER -> parseNumericLiteral(tokens.consumeValue(), location, false);
+            case NUMBER -> parseNumberToken(location);
             case BIGINT -> parseNumericLiteral(tokens.consumeValue(), location, true);
             case LBRACKET -> {
                 tokens.advance();
@@ -507,13 +520,6 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     }
 
     Expression parseUnaryExpression() {
-        if (tokens.match(TokenType.ASYNC) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
-            tokens.requireUnescapedToken("Keyword must not contain escaped characters");
-            SourceLocation asyncLocation = tokens.consumeLocation();
-            Expression asyncFunctionExpression = parserContext.functions.parseFunctionExpression(true, asyncLocation);
-            return parsePostPrimaryExpression(asyncFunctionExpression);
-        }
-
         if (tokens.match(TokenType.AWAIT)) {
             if (tokens.current().escaped() && parserContext.isAwaitExpressionAllowed()) {
                 throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
@@ -525,7 +531,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 if (parserContext.isAwaitIdentifierAllowed()) {
                     return parsePostfixExpression();
                 }
-                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             SourceLocation location = tokens.consumeLocation();
             Expression argument = parseUnaryExpression();
@@ -615,53 +621,30 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return false;
     }
 
-    private static Object parseDecimalOrLegacyOctal(String normalizedValue) {
-        // Check for legacy octal: starts with 0, followed by digits, all digits 0-7
-        if (normalizedValue.length() > 1 && normalizedValue.charAt(0) == '0' && normalizedValue.charAt(1) >= '0'
-                && normalizedValue.charAt(1) <= '9' && normalizedValue.indexOf('.') == -1
-                && normalizedValue.indexOf('e') == -1 && normalizedValue.indexOf('E') == -1) {
-            boolean allOctalDigits = true;
-            for (int i = 1; i < normalizedValue.length(); i++) {
-                if (normalizedValue.charAt(i) > '7') {
-                    allOctalDigits = false;
-                    break;
-                }
-            }
-            if (allOctalDigits) {
-                long longVal = Long.parseLong(normalizedValue, 8);
-                return (longVal >= Integer.MIN_VALUE && longVal <= Integer.MAX_VALUE)
-                        ? (int) longVal
-                        : (double) longVal;
-            }
-        }
-        double doubleVal = Double.parseDouble(normalizedValue);
-        if (doubleVal == Math.floor(doubleVal) && !Double.isInfinite(doubleVal) && doubleVal >= Integer.MIN_VALUE
-                && doubleVal <= Integer.MAX_VALUE) {
-            return (int) doubleVal;
-        }
-        return doubleVal;
-    }
-
     private static Literal parseNumericLiteral(String token, SourceLocation location, boolean bigInt) {
         String digits = token.replace("_", "");
-        int radix = 10;
-        if (digits.length() > 1 && digits.charAt(0) == '0') {
-            radix = switch (digits.charAt(1)) {
-                case 'x', 'X' -> 16;
-                case 'o', 'O' -> 8;
-                case 'b', 'B' -> 2;
-                default -> 10;
-            };
-        }
-        if (radix != 10) {
+        int radix = radixOf(digits);
+        if (radix != 10 && !Ascii.isDigit(digits.charAt(1))) {
             digits = digits.substring(2);
         }
         if (bigInt) {
             return new Literal(new BigInteger(digits, radix), location);
         }
-        if (radix == 10) {
-            return new Literal(parseDecimalOrLegacyOctal(digits), location);
+        double value = radix == 10 ? Double.parseDouble(digits) : new BigInteger(digits, radix).doubleValue();
+        int intValue = (int) value;
+        return intValue == value ? new Literal(intValue, location) : new Literal(value, location);
+    }
+
+    /** The radix of a number literal: a prefix tells it, and a leading zero before nothing but octal digits. */
+    private static int radixOf(String digits) {
+        if (digits.length() < 2 || digits.charAt(0) != '0') {
+            return 10;
         }
-        return new Literal((double) Long.parseLong(digits, radix), location);
+        return switch (digits.charAt(1)) {
+            case 'x', 'X' -> 16;
+            case 'o', 'O' -> 8;
+            case 'b', 'B' -> 2;
+            default -> digits.chars().allMatch(digit -> digit >= '0' && digit <= '7') ? 8 : 10;
+        };
     }
 }

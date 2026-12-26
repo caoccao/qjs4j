@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -63,6 +63,9 @@ public final class ObjectConstructor {
             for (JSPropertyKey key : keys) {
                 // Step 4c.i / 4c.iii: enumerable own property? Only that bit is needed.
                 if (!sourceObj.isOwnPropertyEnumerable(key)) {
+                    if (context.hasPendingException()) {
+                        return JSUndefined.INSTANCE;
+                    }
                     continue;
                 }
 

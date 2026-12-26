@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,9 +18,6 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.vm.VarRef;
 
-import java.util.HashSet;
-import java.util.Set;
-
 /**
  * Represents the arguments object available in functions. Based on QuickJS JS_CLASS_ARGUMENTS implementation.
  * <p>
@@ -30,14 +27,18 @@ import java.util.Set;
  * Key characteristics: - Array-like: Has indexed access and a length property - Available in non-arrow functions - In
  * strict mode, has no callee property (throws TypeError if accessed) - Has Symbol.iterator for iteration support
  * <p>
+ * In a sloppy function with a simple parameter list, an element is the parameter at its position (ES2024 10.4.4): the
+ * parameter has the value, and what this object's own storage has for the element is meaningless until the element is
+ * unmapped, by deleting it, making it an accessor or making it read-only.
+ * <p>
  * ECMAScript Specification: 10.2.11 FunctionDeclarationInstantiation
  */
 public final class JSArguments extends JSObject {
     public static final String NAME = "arguments";
-    private final JSValue[] argumentValues;
+    private final int argumentCount;
     private final boolean isStrict;
-    private final Set<Integer> mappedIndices = new HashSet<>();
-    private final VarRef[] parameterVarRefs;
+    /** The parameter that each element is, null for an element that is none; null when no element is. */
+    private VarRef[] parameterVarRefs;
 
     /**
      * Create an arguments object.
@@ -85,9 +86,9 @@ public final class JSArguments extends JSObject {
      */
     public JSArguments(JSContext context, JSValue[] args, boolean isStrict, JSFunction callee, VarRef[] mappedVarRefs) {
         super(context);
-        this.argumentValues = args != null ? args : JSValue.NO_ARGS;
+        JSValue[] argumentValues = args != null ? args : JSValue.NO_ARGS;
+        argumentCount = argumentValues.length;
         this.isStrict = isStrict;
-        this.parameterVarRefs = mappedVarRefs;
 
         // Set length property (writable, non-enumerable, configurable per ES spec)
         defineProperty(JSPropertyKey.LENGTH, JSNumber.of(argumentValues.length),
@@ -95,17 +96,10 @@ public final class JSArguments extends JSObject {
 
         // Set indexed properties for each argument
         for (int i = 0; i < argumentValues.length; i++) {
-            if (mappedVarRefs != null && i < mappedVarRefs.length && mappedVarRefs[i] != null) {
-                mappedIndices.add(i);
-                JSPropertyDescriptor argDesc = JSPropertyDescriptor.dataDescriptor(argumentValues[i],
-                        JSPropertyDescriptor.DataState.All);
-                defineProperty(JSPropertyKey.fromIndex(i), argDesc);
-            } else {
-                JSPropertyDescriptor argDesc = JSPropertyDescriptor.dataDescriptor(argumentValues[i],
-                        JSPropertyDescriptor.DataState.All);
-                defineProperty(JSPropertyKey.fromIndex(i), argDesc);
-            }
+            defineProperty(JSPropertyKey.fromIndex(i),
+                    JSPropertyDescriptor.dataDescriptor(argumentValues[i], JSPropertyDescriptor.DataState.All));
         }
+        parameterVarRefs = mappedVarRefs;
 
         // Handle callee and caller properties based on strict mode
         if (isStrict) {
@@ -147,96 +141,58 @@ public final class JSArguments extends JSObject {
         }
     }
 
-    /**
-     * Override [[DefineOwnProperty]] per ES2024 10.4.4.2. Mapped parameters are stored as accessor properties for
-     * VarRef synchronization, but the spec treats them as data properties. This override implements ES2024 10.4.4.2
-     * [[DefineOwnProperty]] for arguments objects: - Before applying, unmap the accessor so OrdinaryDefineOwnProperty
-     * sees a data property - After applying, sync VarRef if descriptor has [[Value]] - Unmap on accessor descriptor or
-     * writable:false
-     */
+    /** {@code [[DefineOwnProperty]]} per ES2024 10.4.4.2. */
     @Override
     public boolean defineProperty(JSPropertyKey key, JSPropertyDescriptor descriptor) {
-        int index = key.toIndex();
-        boolean isMapped = isMappedIndex(index, key);
-
-        JSPropertyDescriptor descriptorForDefine = descriptor;
-        if (isMapped && !descriptor.isAccessorDescriptor() && !descriptor.hasValue()) {
-            descriptorForDefine = new JSPropertyDescriptor().copyFrom(descriptor);
-            descriptorForDefine.setValue(getMappedValue(index));
+        VarRef parameter = getParameter(key);
+        if (parameter == null) {
+            return super.defineProperty(key, descriptor);
         }
-
-        boolean result = super.defineProperty(key, descriptorForDefine);
-
-        // ES2024 10.4.4.2 step 7: post-define mapping updates
-        if (result && isMapped) {
-            if (descriptor.isAccessorDescriptor()) {
-                mappedIndices.remove(index);
-            } else {
-                // Step 7b.i: sync parameter map when value is explicitly provided.
-                if (descriptor.hasValue() && parameterVarRefs != null && index < parameterVarRefs.length
-                        && parameterVarRefs[index] != null) {
-                    parameterVarRefs[index].set(descriptor.getValue());
-                    argumentValues[index] = descriptor.getValue();
-                }
-                // Step 7b.ii: writable:false removes mapping
-                if (descriptor.hasWritable() && !descriptor.isWritable()) {
-                    mappedIndices.remove(index);
-                }
+        // Without a value in the descriptor, the element's storage gets the parameter's, which it has if it is
+        // unmapped.
+        if (!super.defineProperty(key, descriptor)) {
+            return false;
+        }
+        if (descriptor.isAccessorDescriptor()) {
+            unmap(key);
+        } else {
+            if (descriptor.hasValue()) {
+                storeParameter(key, descriptor.getValue());
+            }
+            if (descriptor.hasWritable() && !descriptor.isWritable()) {
+                unmap(key);
             }
         }
-
-        return result;
+        return true;
     }
 
     @Override
     public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
         boolean deleted = super.delete(key, throwOnFailure);
         if (deleted) {
-            int index = key.toIndex();
-            if (index >= 0) {
-                mappedIndices.remove(index);
-            }
+            unmap(key);
         }
         return deleted;
     }
 
     @Override
-    public JSValue get(JSPropertyKey key) {
-        int index = key.toIndex();
-        if (isMappedIndex(index, key)) {
-            return getMappedValue(index);
-        }
-        return super.get(key);
-    }
-
-    private JSValue getMappedValue(int index) {
-        if (parameterVarRefs == null || index < 0 || index >= parameterVarRefs.length) {
-            return JSUndefined.INSTANCE;
-        }
-        VarRef varRef = parameterVarRefs[index];
-        if (varRef == null) {
-            return JSUndefined.INSTANCE;
-        }
-        JSValue value = varRef.get();
-        return value != null ? value : JSUndefined.INSTANCE;
-    }
-
-    @Override
     protected JSPropertyDescriptor getOwnPropertyDescriptorRaw(JSPropertyKey key) {
         JSPropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
-        int index = key.toIndex();
-        if (descriptor != null && isMappedIndex(index, key)) {
-            descriptor.setValue(getMappedValue(index));
-            descriptor.setWritable(true);
+        VarRef parameter = getParameter(key);
+        if (parameter != null) {
+            descriptor.setValue(parameter.get());
         }
         return descriptor;
     }
 
-    private boolean isMappedIndex(int index, JSPropertyKey key) {
-        if (index < 0 || !mappedIndices.contains(index)) {
-            return false;
+    /** The parameter that an element is, or null when the key names no such element. */
+    private VarRef getParameter(JSPropertyKey key) {
+        VarRef[] parameters = parameterVarRefs;
+        if (parameters == null) {
+            return null;
         }
-        return super.getOwnPropertyDescriptorRaw(key) != null;
+        int index = key.toIndex();
+        return index >= 0 && index < parameters.length ? parameters[index] : null;
     }
 
     /**
@@ -246,24 +202,17 @@ public final class JSArguments extends JSObject {
         return isStrict;
     }
 
-    /**
-     * Override set to handle indexed properties. When setting an indexed property, we need to update both the property
-     * descriptor AND the underlying argumentValues array to keep them in sync.
-     */
     @Override
-    public void set(JSPropertyKey key, JSValue value) {
-        // First, call the parent implementation to handle the property descriptor
-        super.set(key, value);
+    protected JSValue lookupOwnForGet(JSPropertyKey key, JSValue receiver) {
+        VarRef parameter = getParameter(key);
+        return parameter != null ? parameter.get() : super.lookupOwnForGet(key, receiver);
+    }
 
-        int index = key.toIndex();
-        if (index >= 0 && index < argumentValues.length) {
-            argumentValues[index] = value;
-        }
-        if (isMappedIndex(index, key) && parameterVarRefs != null && index < parameterVarRefs.length) {
-            VarRef varRef = parameterVarRefs[index];
-            if (varRef != null) {
-                varRef.set(value);
-            }
+    /** Give the parameter that an element is, if it is one, the value that the element has been given. */
+    void storeParameter(JSPropertyKey key, JSValue value) {
+        VarRef parameter = getParameter(key);
+        if (parameter != null) {
+            parameter.set(value);
         }
     }
 
@@ -272,11 +221,18 @@ public final class JSArguments extends JSObject {
      */
     @Override
     public String toJavaObject() {
-        return "[Arguments(" + argumentValues.length + ")]";
+        return "[Arguments(" + argumentCount + ")]";
     }
 
     @Override
     public String toString() {
         return "[object Arguments]";
+    }
+
+    /** Make an element independent of the parameter that it is, if it is one. */
+    private void unmap(JSPropertyKey key) {
+        if (getParameter(key) != null) {
+            parameterVarRefs[key.toIndex()] = null;
+        }
     }
 }

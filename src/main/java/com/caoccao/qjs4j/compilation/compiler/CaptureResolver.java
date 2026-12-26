@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -177,7 +177,7 @@ final class CaptureResolver {
         return binding == null
                 ? null
                 : new CaptureSource(CaptureSourceType.VAR_REF, binding.slot(), binding.source().immutable(),
-                        binding.source().functionName());
+                        binding.source().functionName(), binding.source().imported());
     }
 
     /** The bindings of one function. */
@@ -207,8 +207,14 @@ final class CaptureResolver {
      * @param functionName
      *            a sloppy named function expression's own name, which a write leaves alone, or throws for in strict
      *            code
+     * @param imported
+     *            an import of a module, which a write throws for even when the variable has no value yet
      */
-    record CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName) {
+    record CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName, boolean imported) {
+        CaptureSource(CaptureSourceType type, int index, boolean immutable, boolean functionName) {
+            this(type, index, immutable, functionName, false);
+        }
+
         boolean isLocal() {
             return type == CaptureSourceType.LOCAL;
         }
@@ -235,8 +241,10 @@ final class CaptureResolver {
         }
 
         void emitConstError(BytecodeEmitter emitter, String name) {
-            emitRead(emitter, true);
-            emitter.emitOpcode(Opcode.DROP);
+            if (!imported) {
+                emitRead(emitter, true);
+                emitter.emitOpcode(Opcode.DROP);
+            }
             emitter.emitConstAssignmentError(name);
         }
     }

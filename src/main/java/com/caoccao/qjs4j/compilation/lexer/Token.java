@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,27 +24,25 @@ package com.caoccao.qjs4j.compilation.lexer;
  * @param endOffset
  *            the offset just past its last character: its value omits a string's quotes, a template's backticks and a
  *            BigInt's suffix, and decodes escapes, so the value's length is not the source text's
+ * @param endLine
+ *            the line of its last character: a string with a line continuation or a template can span several lines
+ * @param strictModeError
+ *            the message of the SyntaxError that the token is in strict mode code because of its octal escapes, or null
  */
-public record Token(TokenType type, String value, int line, int column, int offset, int endOffset, boolean escaped,
-        boolean hasOctalEscape) {
+public record Token(TokenType type, String value, int line, int column, int offset, int endOffset, int endLine,
+        boolean escaped, String strictModeError) {
     /** A token whose source text is its value, such as a punctuator. */
     public Token(TokenType type, String value, int line, int column, int offset) {
-        this(type, value, line, column, offset, offset + value.length(), false, false);
-    }
-
-    /** A token whose source text is its value, with its escape flags. */
-    public Token(TokenType type, String value, int line, int column, int offset, boolean escaped,
-            boolean hasOctalEscape) {
-        this(type, value, line, column, offset, offset + value.length(), escaped, hasOctalEscape);
+        this(type, value, line, column, offset, offset + value.length(), line, false, null);
     }
 
     /** A token whose source text is its value, with its escape flag. */
     public Token(TokenType type, String value, int line, int column, int offset, boolean escaped) {
-        this(type, value, line, column, offset, offset + value.length(), escaped, false);
+        this(type, value, line, column, offset, offset + value.length(), line, escaped, null);
     }
 
-    /** A token whose value is not its source text, ending at {@code endOffset}. */
+    /** A token on one line whose value is not its source text, ending at {@code endOffset}. */
     public Token(TokenType type, String value, int line, int column, int offset, int endOffset) {
-        this(type, value, line, column, offset, endOffset, false, false);
+        this(type, value, line, column, offset, endOffset, line, false, null);
     }
 }

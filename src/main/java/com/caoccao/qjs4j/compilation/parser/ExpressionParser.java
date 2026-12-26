@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -45,10 +45,12 @@ final class ExpressionParser extends GrammarProduction {
         int enclosingAsyncNesting = parserContext.enterArrowFunction(async);
         boolean enclosingStaticInit = parserContext.inClassStaticInit;
         parserContext.inClassStaticInit = false;
+        boolean enclosingAwaitIsIdentifier = parserContext.awaitIsIdentifier;
         ASTNode body;
         try {
             body = readArrowBody();
         } finally {
+            parserContext.awaitIsIdentifier = enclosingAwaitIsIdentifier;
             parserContext.inClassStaticInit = enclosingStaticInit;
             parserContext.exitArrowFunction(enclosingAsyncNesting);
         }
@@ -215,32 +217,6 @@ final class ExpressionParser extends GrammarProduction {
         return left;
     }
 
-    private boolean peekPastParensIsArrow() {
-        TokenCursor.TokenPosition start = tokens.saveTokenPosition();
-        try {
-            tokens.advance();
-            int depth = 1;
-            while (depth > 0 && !tokens.match(TokenType.EOF)) {
-                if (tokens.match(TokenType.LPAREN)) {
-                    depth++;
-                } else if (tokens.match(TokenType.RPAREN)) {
-                    depth--;
-                }
-                if (depth > 0) {
-                    tokens.advance();
-                }
-            }
-            if (depth == 0) {
-                tokens.advance();
-                // ArrowParameters [no LineTerminator here] =>
-                return tokens.match(TokenType.ARROW) && !tokens.hasNewlineBefore();
-            }
-            return false;
-        } finally {
-            tokens.restoreTokenPosition(start);
-        }
-    }
-
     private ASTNode readArrowBody() {
         if (!tokens.match(TokenType.LBRACE)) {
             return parseAssignmentExpression();
@@ -266,48 +242,18 @@ final class ExpressionParser extends GrammarProduction {
                 && JSKeyword.ASYNC.equals(tokens.current().value()) && tokens.nextOnSameLine(TokenType.FUNCTION)) {
             throw new JSSyntaxErrorException("Unexpected token 'function'");
         }
-        if (tokens.match(TokenType.ASYNC)) {
-            SourceLocation asyncLocation = location;
-            TokenCursor.TokenPosition start = tokens.saveTokenPosition();
-
+        boolean startsWithAsync = tokens.match(TokenType.ASYNC);
+        if (startsWithAsync && tokens.nextOnSameLine() && tokens.next().type().isIdentifierCandidate()
+                && tokens.lookAheadAfterNext().type() == TokenType.ARROW) {
             tokens.advance();
-
-            if (!tokens.hasNewlineBefore()) {
-                if (tokens.match(TokenType.FUNCTION)) {
-                    Expression asyncFunc = parserContext.functions.parseFunctionExpression(true, asyncLocation);
-                    return parserContext.primary.parsePostPrimaryExpression(asyncFunc);
-                }
-
-                if (tokens.current().type().isIdentifierCandidate() && tokens.nextIs(TokenType.ARROW)) {
-                    Identifier param = parserContext.parseIdentifier();
-                    parserContext.validateBindingIdentifier(param.getName(), true);
-                    if (tokens.hasNewlineBefore()) {
-                        // ArrowParameters [no LineTerminator here] =>
-                        throw new JSSyntaxErrorException("Unexpected token '=>'");
-                    }
-                    tokens.expect(TokenType.ARROW);
-
-                    return parseArrowBody(new FunctionParams(List.of(param), null, null), true, asyncLocation);
-                }
-
-                if (tokens.match(TokenType.LPAREN) && peekPastParensIsArrow()) {
-                    int enclosingAsyncNesting = parserContext.enterArrowFunction(true);
-                    boolean savedInClassStaticInit = parserContext.inClassStaticInit;
-                    parserContext.inClassStaticInit = false;
-                    try {
-                        tokens.advance();
-                        FunctionParams funcParams = parserContext.functions.parseFunctionParameters();
-                        tokens.advance();
-
-                        return finishArrow(funcParams, readArrowBody(), true, location);
-                    } finally {
-                        parserContext.inClassStaticInit = savedInClassStaticInit;
-                        parserContext.exitArrowFunction(enclosingAsyncNesting);
-                    }
-                }
+            Identifier param = parserContext.parseIdentifier();
+            parserContext.validateBindingIdentifier(param.getName(), true);
+            if (tokens.hasNewlineBefore()) {
+                // ArrowParameters [no LineTerminator here] =>
+                throw new JSSyntaxErrorException("Unexpected token '=>'");
             }
-
-            tokens.restoreTokenPosition(start);
+            tokens.advance();
+            return parseArrowBody(new FunctionParams(List.of(param), null, null), true, location);
         }
 
         // YieldExpression is at AssignmentExpression level per ES2024 spec (14.4)
@@ -344,10 +290,12 @@ final class ExpressionParser extends GrammarProduction {
         if (tokens.match(TokenType.ARROW) && !tokens.hasNewlineBefore()) {
             parserContext.shorthandInitializer = null;
             FunctionParams params;
+            boolean async = false;
             if (ParserContext.isIdentifierReference(left)) {
                 params = AssignmentPatterns.convertArrowParameters(parserContext, List.of(left));
             } else if (left instanceof SequenceExpression parenthesized) {
                 params = AssignmentPatterns.convertArrowParameters(parserContext, parenthesized.getExpressions());
+                async = startsWithAsync;
             } else {
                 // [a] => 1, a + b => 1, (a)(b) => 1, and an arrow's body before a second arrow: no parameter list.
                 throw new JSSyntaxErrorException("Malformed arrow function parameter list");
@@ -355,7 +303,7 @@ final class ExpressionParser extends GrammarProduction {
 
             tokens.advance();
 
-            return parseArrowBody(params, false, location);
+            return parseArrowBody(params, async, location);
         }
 
         AssignmentOperator operator = AssignmentOperator.fromToken(tokens.current().type());

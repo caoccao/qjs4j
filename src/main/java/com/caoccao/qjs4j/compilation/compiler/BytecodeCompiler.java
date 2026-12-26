@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.ASTNode;
+import com.caoccao.qjs4j.compilation.ast.ModuleEntries;
 import com.caoccao.qjs4j.compilation.ast.Program;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
@@ -59,6 +60,14 @@ public final class BytecodeCompiler {
     }
 
     /**
+     * @param moduleEntries
+     *            what the module that this compiles imports
+     */
+    BytecodeCompiler(ModuleEntries moduleEntries) {
+        compilerContext = new CompilerContext(moduleEntries);
+    }
+
+    /**
      * Compile an AST into bytecode.
      *
      * @param ast
@@ -72,6 +81,9 @@ public final class BytecodeCompiler {
                     || compilerContext.directEvalCallOffsets.length > 0;
             if (compilerContext.mayContainDirectEval) {
                 compilerContext.captureForDirectEval();
+                // Eval code can name any import, which the functions around it capture from the module's.
+                program.getModuleEntries().imports().forEach(
+                        binding -> compilerContext.captureResolver.resolveCapturedBindingIndex(binding.localName()));
             }
             ProgramCompiler.compile(compilerContext, program);
         } else {
@@ -88,8 +100,14 @@ public final class BytecodeCompiler {
         return compilerContext.emitter.build(localCount, localVarNames);
     }
 
+    /** The slots of the variables of a module's top level, by name, or null when this compiled no module. */
+    Map<String, Integer> getModuleVariables() {
+        return compilerContext.moduleVariables;
+    }
+
     /**
-     * Give the function of eval code the hidden locals of its caller that the code captures.
+     * Give the function of eval code the hidden locals of its caller that the code captures, and the function of a
+     * module the imports that it does.
      *
      * @param function
      *            the function made of the bytecode that {@link #compile(ASTNode)} returned
@@ -117,11 +135,6 @@ public final class BytecodeCompiler {
 
     public void setContext(JSContext context) {
         compilerContext.context = context;
-    }
-
-    /** @see Compiler#setDefaultExportFunctionName(String) */
-    public void setDefaultExportFunctionName(String defaultExportFunctionName) {
-        compilerContext.defaultExportFunctionName = defaultExportFunctionName;
     }
 
     public void setEvalMode(boolean evalMode) {

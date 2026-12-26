@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,15 +21,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Module source is put through a line-oriented transformer, and before it gets there every top-level
- * {@code import}/{@code export} declaration is moved onto lines of its own. Inserting a line terminator is not a
- * neutral edit: line terminators are what lets automatic semicolon insertion terminate a statement, so splitting
- * unconditionally handed the parser a semicolon the author never wrote and the engine accepted modules that a
- * conforming parser must reject.
- * <p>
- * The source is now parsed <em>as written</em> before any break is inserted, so the grammar — not a token heuristic —
- * decides whether the split is legal, and source missing a semicolon it needs is rejected with the parser's own
- * diagnostic rather than gaining one.
+ * Whether an import or export declaration can follow other code, or other code can follow it, on the same line is what
+ * automatic semicolon insertion says: a declaration that needs a semicolon and has neither one nor a line terminator
+ * after it is a SyntaxError.
  */
 public class JSModuleAutomaticSemicolonInsertionTest extends BaseJavetTest {
     @BeforeEach
@@ -51,8 +45,6 @@ public class JSModuleAutomaticSemicolonInsertionTest extends BaseJavetTest {
 
     @Test
     public void testExplicitSemicolonBeforeAnExportIsSplitSafely() {
-        // The shape the line-oriented scan was taught to see: the declaration is not first on its
-        // line, but the statement in front of it is explicitly terminated.
         assertStringWithJavet("const t = 'first'; export const v = 'second'; t + ',' + v;");
     }
 

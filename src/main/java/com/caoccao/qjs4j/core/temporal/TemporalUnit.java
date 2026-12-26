@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,12 +16,9 @@
 
 package com.caoccao.qjs4j.core.temporal;
 
-import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSPropertyKey;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 
 import java.math.BigInteger;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -64,26 +61,6 @@ public enum TemporalUnit {
         this.rank = rank;
     }
 
-    public LocalDateTime addCalendarUnits(LocalDateTime startDateTime, long amount) {
-        if (this == YEAR) {
-            return startDateTime.plusYears(amount);
-        } else if (this == MONTH) {
-            return startDateTime.plusMonths(amount);
-        } else if (this == WEEK) {
-            return startDateTime.plusWeeks(amount);
-        } else {
-            return startDateTime.plusDays(amount);
-        }
-    }
-
-    public LocalDateTime addFixedUnits(LocalDateTime startDateTime, long amount) {
-        if (this == WEEK) {
-            return startDateTime.plusWeeks(amount);
-        } else {
-            return startDateTime.plusDays(amount);
-        }
-    }
-
     /**
      * Returns the coarser (larger) unit between this unit and another parsed unit.
      */
@@ -97,23 +74,6 @@ public enum TemporalUnit {
 
     public JSPropertyKey durationProperty() {
         return durationProperty;
-    }
-
-    public long estimateCalendarUnitCount(LocalDateTime startDateTime, LocalDateTime endDateTime) {
-        long dayDifference = endDateTime.toLocalDate().toEpochDay() - startDateTime.toLocalDate().toEpochDay();
-        if (this == DAY) {
-            return dayDifference;
-        } else if (this == WEEK) {
-            return dayDifference / 7L;
-        }
-
-        long yearDifference = (long) endDateTime.getYear() - startDateTime.getYear();
-        if (this == YEAR) {
-            return yearDifference;
-        }
-
-        long monthDifference = (long) endDateTime.getMonthValue() - startDateTime.getMonthValue();
-        return yearDifference * 12L + monthDifference;
     }
 
     /** Length of a fixed unit, including a seven-day week. Calendar months and years have no fixed length. */
@@ -211,69 +171,6 @@ public enum TemporalUnit {
         }
     }
 
-    public long moveByWholeCalendarUnits(LocalDateTime startDateTime, LocalDateTime endDateTime) {
-        int direction = endDateTime.isBefore(startDateTime) ? -1 : 1;
-        long unitCount = estimateCalendarUnitCount(startDateTime, endDateTime);
-        while (Integer.signum(addCalendarUnits(startDateTime, unitCount).compareTo(endDateTime)) == direction) {
-            unitCount -= direction;
-        }
-        while (Integer
-                .signum(addCalendarUnits(startDateTime, unitCount + direction).compareTo(endDateTime)) != direction) {
-            unitCount += direction;
-        }
-        return unitCount;
-    }
-
-    public long moveByWholeCalendarUnitsWithRelativeTo(JSContext context, LocalDateTime startDateTime,
-            LocalDateTime endDateTime, TemporalRelativeToOption relativeToOption) {
-        if (relativeToOption == null || !relativeToOption.zoned()) {
-            return moveByWholeCalendarUnits(startDateTime, endDateTime);
-        }
-
-        BigInteger startToEndNanoseconds = nanosecondsBetween(context, startDateTime, endDateTime, relativeToOption);
-        if (context.hasPendingException()) {
-            return 0L;
-        }
-
-        int direction = startToEndNanoseconds.signum() < 0 ? -1 : 1;
-        long unitCount = estimateCalendarUnitCount(startDateTime, endDateTime);
-        while (true) {
-            LocalDateTime boundary = addCalendarUnits(startDateTime, unitCount);
-            BigInteger remaining = nanosecondsBetween(context, boundary, endDateTime, relativeToOption);
-            if (context.hasPendingException()) {
-                return unitCount;
-            }
-            if (isWithinCalendarBoundary(direction, remaining, boundary, endDateTime)) {
-                break;
-            }
-            unitCount -= direction;
-        }
-        while (true) {
-            long next = unitCount + direction;
-            LocalDateTime boundary = addCalendarUnits(startDateTime, next);
-            BigInteger remaining = nanosecondsBetween(context, boundary, endDateTime, relativeToOption);
-            if (context.hasPendingException()
-                    || !isWithinCalendarBoundary(direction, remaining, boundary, endDateTime)) {
-                return unitCount;
-            }
-            unitCount = next;
-        }
-    }
-
-    public long moveByWholeFixedUnits(LocalDateTime startDateTime, LocalDateTime endDateTime) {
-        BigInteger unitNanoseconds;
-        if (this == WEEK) {
-            unitNanoseconds = TemporalConstants.BI_WEEK_NANOSECONDS;
-        } else if (this == DAY) {
-            unitNanoseconds = TemporalConstants.BI_DAY_NANOSECONDS;
-        } else {
-            return 0L;
-        }
-
-        BigInteger deltaNanoseconds = TemporalUtils.nanosecondsBetween(startDateTime, endDateTime);
-        return deltaNanoseconds.divide(unitNanoseconds).longValue();
-    }
-
     public int rank() {
         return rank;
     }
@@ -308,18 +205,4 @@ public enum TemporalUnit {
         });
     }
 
-    private static boolean isWithinCalendarBoundary(int direction, BigInteger remaining, LocalDateTime boundary,
-            LocalDateTime end) {
-        if (remaining.signum() != 0) {
-            return remaining.signum() == direction;
-        }
-        // Across a skipped hour, distinct wall times can resolve to the same instant.
-        // When moving backwards the boundary must also have reached the local end time.
-        return direction > 0 || boundary.equals(end);
-    }
-
-    private static BigInteger nanosecondsBetween(JSContext context, LocalDateTime startDateTime,
-            LocalDateTime endDateTime, TemporalRelativeToOption relativeToOption) {
-        return TemporalUtils.nanosecondsBetween(context, startDateTime, null, endDateTime, null, relativeToOption);
-    }
 }

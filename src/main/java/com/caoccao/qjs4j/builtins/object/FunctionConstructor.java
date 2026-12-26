@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -141,6 +141,7 @@ public final class FunctionConstructor {
 
             // Initialize the function's prototype chain
             func.initializePrototypeChain(context);
+            func.setImportMetaFilename(context.getActiveFilename());
 
             // Execute the compiled code to get the function object
             JSValue result = context.getVirtualMachine().execute(func, context.getGlobalObject(), JSValue.NO_ARGS);

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -100,12 +100,9 @@ public final class Parser {
         List<Statement> body = new ArrayList<>();
         SourceLocation location = tokens.getLocation();
 
-        // Parse directives (like "use strict") at the beginning
-        // Pass body so directive strings are also added as expression statements
-        // (required for eval completion value per ES spec)
-        boolean strict = parserContext.parseDirectives(body) || parserContext.moduleMode
-                || parserContext.inheritedStrictMode;
-        parserContext.setStrictMode(strict);
+        parserContext.setStrictMode(parserContext.moduleMode || parserContext.inheritedStrictMode);
+        parserContext.parseDirectives(body);
+        boolean strict = parserContext.strictMode;
 
         HoistedDeclarationCollector hoisting = parserContext.hoisting;
         hoisting.enterVarScope(strict);
@@ -113,7 +110,7 @@ public final class Parser {
         // there are none.
         int[] statementVarEnds = null;
         while (!tokens.match(TokenType.EOF)) {
-            Statement stmt = parserContext.statements.parseStatement();
+            Statement stmt = parserContext.statements.parseStatementListItem();
             if (stmt != null) {
                 int varCount = hoisting.varCount();
                 if (varCount > 0) {
@@ -137,7 +134,7 @@ public final class Parser {
 
         return new Program(body, parserContext.moduleMode, strict, location, parserContext.getDirectEvalCallOffsets(),
                 hoisting.exitVarScope(body),
-                parserContext.moduleMode ? parserContext.modules().getExports() : List.of());
+                parserContext.moduleMode ? parserContext.modules().getEntries() : ModuleEntries.NONE);
     }
 
     public void setClassFieldEval(boolean classFieldEval) {

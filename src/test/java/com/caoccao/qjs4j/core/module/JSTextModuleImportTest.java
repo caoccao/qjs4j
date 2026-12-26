@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -25,12 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * {@code import text from './x' with \{ type: 'text' \}} makes a synthetic module whose default export is the file's
- * contents, exactly as they are. The payload is data.
- * <p>
- * Both the eager and the deferred loader put it through the JavaScript module normaliser first, and that normaliser
- * compiles what it is given. A text file was therefore accepted or rejected according to whether its bytes happened to
- * resemble an ECMAScript declaration: {@code export \{\}; this is arbitrary text} was a {@code SyntaxError} instead of
- * a string, and an innocuous edit to a data file could change whether the file loaded at all.
+ * contents, exactly as they are. The payload is data: what it reads like as JavaScript does not matter.
  */
 public class JSTextModuleImportTest extends ModuleFileTest {
 

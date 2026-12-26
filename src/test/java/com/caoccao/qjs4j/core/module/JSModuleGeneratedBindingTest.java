@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,24 +26,9 @@ import java.nio.file.Path;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Module semantics are still implemented by rewriting module source into ordinary JavaScript, and the rewrite declares
- * bookkeeping bindings in the author's own scope. Three ways that went wrong are pinned here.
- * <p>
- * The generated names were fixed strings, so a module that happened to declare {@code __qjs4jDefaultExport$0} had its
- * value silently replaced. The per-module export binding was built from {@code Math.abs(specifier.hashCode())}, which
- * is still negative for {@code Integer.MIN_VALUE} — so a module failed to evaluate because of what its file was called.
- * And the expression of an {@code export default} was taken from one line, so a default that spans lines produced a
- * syntax error at a position in text the caller never wrote.
- * <p>
- * Which name the source uses is now asked of the identifiers the lexer produces, so an identifier written with escapes
- * — {@code \\u005f_qjs4jDefaultExport$0} is {@code __qjs4jDefaultExport$0} — is seen for what it is. Where a
- * default-export expression ends is asked of the parser, so operators, conditionals, member chains, templates, comments
- * and regular expressions all end it where the grammar does rather than where a bracket count happens to balance.
- * <p>
- * These are containment: the generated bindings are still in the module's scope and still observable — direct eval can
- * build a name the source never spells, and no choice of prefix hides a binding from that. Only real module
- * environments remove them, which is why this suite asserts what the author's own bindings do rather than that the
- * generated ones are absent.
+ * The engine adds nothing to the scope of a module that its code can see or collide with, whatever names the module
+ * declares and whatever its file is called, and a default export is the value of its whole expression, however many
+ * lines that spans.
  */
 public class JSModuleGeneratedBindingTest extends ModuleFileTest {
 
@@ -56,7 +41,6 @@ public class JSModuleGeneratedBindingTest extends ModuleFileTest {
 
     @Test
     public void testADefaultExportFollowedByCodeOnTheSameLineKeepsThatCode() throws IOException {
-        // The line-oriented scan discarded whatever followed the declaration on its line.
         assertThat(evaluateModuleResult("default-trailing.mjs", "export default 1 + 2; globalThis.result = 'ok';\n"))
                 .isEqualTo("ok");
     }
@@ -125,8 +109,6 @@ public class JSModuleGeneratedBindingTest extends ModuleFileTest {
 
     @Test
     public void testAModuleDeclaringTheGeneratedDefaultNameKeepsItsOwnValue() throws IOException {
-        // The review's reproduction: Node leaves `result` at 7, and the transformer used to
-        // overwrite it with the default export's 9.
         assertThat(evaluateModuleResult("collide-default.mjs", "const __qjs4jDefaultExport$0 = 7;\n"
                 + "export default 9;\n" + "globalThis.result = __qjs4jDefaultExport$0;\n")).isEqualTo("7");
     }
@@ -139,9 +121,7 @@ public class JSModuleGeneratedBindingTest extends ModuleFileTest {
 
     @Test
     public void testAModuleDeclaringTheGeneratedNamesWithUnicodeEscapesKeepsThem() throws IOException {
-        // The review's reproduction. `\u005f` is `_`, so these declare exactly the names the
-        // transformer generates — and a substring search over the source text does not see them,
-        // so a valid module was rejected with a syntax error in generated source.
+        // `\u005f` is `_`.
         assertThat(evaluateModuleResult("collide-escaped.mjs", "const \\u005f_qjs4jDefaultExport$0 = 7;\n"
                 + "const \\u005f_qjs4jModuleExports = 'mine';\n" + "export default 9;\n" + "export const v = 1;\n"
                 + "globalThis.result = [\\u005f_qjs4jDefaultExport$0, " + "\\u005f_qjs4jModuleExports].join(',');\n"))
@@ -157,9 +137,7 @@ public class JSModuleGeneratedBindingTest extends ModuleFileTest {
 
     @Test
     public void testAModuleWhoseFileNameHashesToTheMostNegativeIntegerEvaluates() throws IOException {
-        // "polygenelubricants".hashCode() is Integer.MIN_VALUE, and Math.abs of that is still
-        // negative — so the generated identifier contained a minus sign and the module would not
-        // parse.
+        // Math.abs(Integer.MIN_VALUE) is negative, so a name made of this hash code would have a minus sign.
         assertThat("polygenelubricants".hashCode()).isEqualTo(Integer.MIN_VALUE);
         assertThat(evaluateModuleResult("polygenelubricants", "export const v = 1;\nglobalThis.result = v;\n"))
                 .isEqualTo("1");
@@ -187,9 +165,7 @@ public class JSModuleGeneratedBindingTest extends ModuleFileTest {
 
     @Test
     public void testAnInvalidDefaultExportIsReportedInsideTheCallersOwnSource() throws IOException {
-        // The other half of the guarantee: when the module really is invalid, the position must be
-        // one the caller can find. A generated-source offset — line 4, offset 263, of a 52-character
-        // module — names no character of what was passed in.
+        // When the module really is invalid, the position must be one the caller can find.
         String entrySource = "export default (\n  1 +\n);\nglobalThis.result = 'ok';\n";
         Path entry = writeModule("default-invalid.mjs", entrySource);
         JSException failure = moduleFailure(entry, entrySource);

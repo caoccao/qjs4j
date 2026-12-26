@@ -109,14 +109,14 @@ com.caoccao.qjs4j/
 ├── compilation/           ← Frontend pipeline
 │   ├── ast/               Records implementing sealed interfaces (Expression, Statement, etc.)
 │   ├── compiler/          Compiler (entry), BytecodeCompiler, CompilerContext, BytecodeEmitter
-│   ├── lexer/             Lexer, LexerTemplateScanner
+│   ├── lexer/             Lexer, Token, TokenType
 │   └── parser/            Parser, ParserContext, Expression*Parser, StatementParser
 ├── core/                  ← Public Java API: runtimes, contexts, values, functions and property descriptors
 │   ├── runtime/           Built-in value allocation
 │   ├── global/            Built-in installation and global lexical bindings
 │   ├── realm/             Realm intrinsics
 │   ├── eval/              Evaluation, and the variables around a direct eval
-│   └── module/            Module loading, linking, and async evaluation
+│   └── module/            Module records, loading, linking, evaluation and namespaces
 ├── vm/                    ← VirtualMachine, Interpreter, StackFrame, CallStack, VarRef
 │   ├── bytecode/          Bytecode, its metadata and operands, direct eval scopes
 │   ├── opcode/            Opcode, OpcodeCodes and the handlers of the opcodes (*Opcodes)
@@ -181,14 +181,26 @@ for the Java API migration from contiguous `ByteBuffer` storage.
 | `CompilationCache` | the code compiled from a source that is evaluated again, for scripts, evals and the `Function` constructors |
 | `RegExpCompilationCache` | the compiled patterns that `RegExp` objects with the same source and flags share |
 | `RegExpLegacyStatics` | `RegExp.input` / `.lastMatch` / `.$1`–`.$9` |
-| `EvalRunner` | the eval pipeline (QuickJS `JS_EvalInternal`); `EvalActivation` runs it phase by phase |
-| `ModuleSourceTransformer` | the textual module rewrite, all `MODULE_*` patterns, identifier/string decoding |
-| `ModuleLinker` | the link-before-evaluate pass, ResolveExport, import/export token readers |
-| `ModuleLoader` | module cache, specifier resolution, JSON/text/bytes payloads, async evaluation ordering |
-| `ImportBindingInstaller` | installing import bindings and namespace exports where running code sees them |
+| `EvalRunner` | the eval pipeline (QuickJS `JS_EvalInternal`); `EvalActivation` runs it phase by phase, and `ModuleActivation` hands a module to the loader |
+| `ModuleLoader` | module cache, specifier resolution, JSON/text/bytes payloads, dynamic import; `ModuleLinker` and `ModuleEvaluator` do the phases after loading |
 
-Collaborators hold a `JSContext` reference and are built in dependency order in the constructor;
-where two of them need each other (the transformer and linker call back into the loader), they use the context to reach the loader after construction.
+Collaborators hold a `JSContext` reference and are built in dependency order in the constructor.
+
+#### Modules (core/module/)
+
+As in QuickJS, a module is compiled once, to one function, and nothing rewrites its source. The parser records its
+import and export declarations (`ModuleEntries`). A graph goes through loading, linking and evaluation (ES2024
+16.2.1.5), each phase for all of its modules before the next one starts.
+
+- **SourceTextModule**: A module with source text. The variables of its top level are locals of the function's frame.
+  Other modules have those it exports as `VarRef`s, which the importing function captures like variables around it
+- **Steps**: The function runs in three steps, each ended by `INITIAL_YIELD`: create the variables, instantiate the
+  functions, evaluate the statements. The first two belong to linking, so in a cycle a module can call functions of one
+  that has not been evaluated yet
+- **ModuleEvaluator**: Evaluation order, cycles and top-level await, with the names of the specification's operations
+- **PendingEvaluation** (core/): What the code of a module with a top-level await belongs to, with the jobs and functions
+  that it leaves. When the host ends one of them, the next import loads the module anew, or one that waits for it
+- **JSImportNamespaceObject**, **JSDeferredModuleNamespace**: Namespaces, whose properties read the variables
 
 #### Virtual Machine (vm/)
 
@@ -318,7 +330,7 @@ When porting QuickJS C code to Java:
 
 ## Code Style
 
-- **License header**: Apache 2.0 (`Copyright (c) 2025-2026. caoccao.com Sam Cao`) on `src/main/` files.
+- **License header**: Apache 2.0 (`Copyright (c) 2025-2027. caoccao.com Sam Cao`) on `src/main/` files.
 - **Java 17+ features**: Use records, sealed classes, pattern matching where appropriate.
 - **4-space indentation**, no tabs. Prefer `final` classes where the project does.
 - **Spotless**: Always follow the required formatting and validation steps above after making changes. Eclipse JDT uses `config/eclipse-java-formatter.properties` and sorts members as `SF,SI,F,I,C,M,SM,T`, including fields. Eclipse requires the initializer category `I`; omitting it makes the formatter silently revert to its default order. Keep dependent field initialization in constructors or static initialization blocks so sorting declarations cannot change initialization behavior.

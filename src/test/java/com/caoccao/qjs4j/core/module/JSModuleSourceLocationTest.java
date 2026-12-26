@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -31,15 +31,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
 /**
- * Module source does not reach the compiler as the caller wrote it: top-level declarations are moved onto lines of
- * their own, and a module with exports is then rewritten into generated code that wraps it. Neither rewrite preserves
- * the caller's coordinate system, so an error discovered after them carries a position that belongs to text the caller
- * never saw — a duplicate {@code __proto__} at offset 44 of a 60-character module was reported at line 3, column 34,
- * offset 119, which names no character of the input at all.
- * <p>
- * Parsing the untouched source first was not enough: it answers the automatic-semicolon-insertion question but leaves
- * every early error the bytecode compiler raises to be found later, after the rewrites. The source is therefore
- * compiled as written, and these cases hold every such error to the caller's own coordinates.
+ * The early errors of a module, those that the bytecode compiler raises included, have a position in the source that
+ * the caller passed, or in that of the dependency that has the error.
  * <p>
  * These assertions are about {@link JSException#getSourceLocation()}, which is an embedder-facing Java API with no
  * JavaScript counterpart, so they cannot be made against V8. The messages themselves are compared with V8 in
@@ -67,8 +60,6 @@ public class JSModuleSourceLocationTest extends ModuleFileTest {
         assertThat(location.column()).as("column of: " + source).isEqualTo(expectedColumn);
         assertThat(location.offset()).as("start offset of: " + source).isBetween(0, source.length());
         assertThat(location.endOffset()).as("end offset of: " + source).isBetween(location.offset(), source.length());
-        // The whole point: the position is the one the source has on its own, not one that a
-        // rewritten copy of it happens to produce.
         assertThat(location).as("the reported location matches compiling the untouched source")
                 .isEqualTo(untouchedCompilationLocation(source));
     }
@@ -93,17 +84,12 @@ public class JSModuleSourceLocationTest extends ModuleFileTest {
 
     @Test
     public void testAMultiLineModuleKeepsItsOwnLineNumbers() {
-        // Several declarations on their own lines already, so nothing is split; the point here is
-        // that the generated module code the export syntax produces does not shift anything either.
         String source = "export const a = 1;\n" + "const b = 2;\n" + "const o = { __proto__: null, __proto__: {} };\n";
         assertModuleErrorIsInTheCallersSource(source, "multi-line.js", 3, 30);
     }
 
     @Test
     public void testAnErrorInADependencyIsReportedInThatDependencysSource() throws IOException {
-        // A dependency becomes generated module code too, and its errors used to be reported
-        // against that: a duplicate __proto__ at offset 35 of a 52-character file came back at
-        // offset 228.
         String dependencySource = "export const o = { __proto__: null, __proto__: {} };\n";
         Path dependency = moduleDirectory.resolve("bad_dep.mjs");
         Files.writeString(dependency, dependencySource);
@@ -122,8 +108,6 @@ public class JSModuleSourceLocationTest extends ModuleFileTest {
 
     @Test
     public void testAValidModuleStillEvaluates() {
-        // Compiling the source before rewriting it must not reject anything that was fine, and the
-        // second compilation must not have side effects the first one would trip over.
         context.eval("export const v = 'ok'; globalThis.result = v;", "valid.js", true);
         assertThat(context.eval("globalThis.result", "check.js", false).toString()).isEqualTo("ok");
     }

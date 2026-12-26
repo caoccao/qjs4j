@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -39,23 +39,6 @@ final class IntlNumberFormatBuiltins {
     private static final String[] UNIT_DISPLAY_VALUES = {"short", "narrow", "long"};
 
     private IntlNumberFormatBuiltins() {
-    }
-
-    private static void appendRangePartsWithSource(JSContext context, JSArray target, JSArray sourceParts,
-            String sourceName) {
-        int length = (int) sourceParts.getLength();
-        for (int index = 0; index < length; index++) {
-            JSValue partValue = sourceParts.get(index);
-            if (!(partValue instanceof JSObject partObject)) {
-                continue;
-            }
-            JSValue typeValue = partObject.get(JSPropertyKey.TYPE);
-            JSValue valueValue = partObject.get(JSPropertyKey.VALUE);
-            if (!(typeValue instanceof JSString typeString) || !(valueValue instanceof JSString valueString)) {
-                continue;
-            }
-            target.push(IntlBuiltins.createPartObject(context, typeString.value(), valueString.value(), sourceName));
-        }
     }
 
     static JSValue createNumberFormat(JSContext context, JSObject prototype, JSValue[] args) {
@@ -166,37 +149,36 @@ final class IntlNumberFormatBuiltins {
                 return JSUndefined.INSTANCE;
             }
 
-            int currencyDigits = 2;
-            if ("currency".equals(style) && currency != null) {
-                currencyDigits = getCurrencyDigits(currency);
-            }
-            int minimumFractionDefault;
-            int maximumFractionDefault;
+            int minimumFractionDefault = 0;
+            int maximumFractionDefault = "percent".equals(style) ? 0 : 3;
             if ("currency".equals(style) && "standard".equals(notation)) {
-                minimumFractionDefault = currencyDigits;
-                maximumFractionDefault = currencyDigits;
-            } else if ("percent".equals(style)) {
-                minimumFractionDefault = 0;
-                maximumFractionDefault = 0;
-            } else if ("currency".equals(style) && "compact".equals(notation)) {
-                minimumFractionDefault = 0;
-                maximumFractionDefault = 0;
-            } else {
-                minimumFractionDefault = 0;
-                maximumFractionDefault = 3;
+                minimumFractionDefault = CurrencyData.digits(currency);
+                maximumFractionDefault = minimumFractionDefault;
             }
 
-            boolean useSignificantDigits = significantDigits.specified();
+            // SetNumberFormatDigitOptions: which of the two kinds of digits are used, or both.
+            String roundingPriority = rounding.roundingPriority();
+            boolean automatic = "auto".equals(roundingPriority);
+            boolean useSignificantDigits = !automatic || significantDigits.specified();
+            boolean useFractionDigits = !automatic
+                    || !significantDigits.specified() && (fractionDigits.specified() || !"compact".equals(notation));
             if (useSignificantDigits) {
                 significantDigits = significantDigits.resolveSignificant();
             }
-            fractionDigits = useSignificantDigits && "auto".equals(rounding.roundingPriority())
-                    ? new DigitRange(minimumFractionDefault, maximumFractionDefault)
-                    : fractionDigits.resolveFraction(minimumFractionDefault, maximumFractionDefault);
+            if (useFractionDigits) {
+                fractionDigits = fractionDigits.resolveFraction(minimumFractionDefault, maximumFractionDefault);
+            } else {
+                fractionDigits = new DigitRange(0, 0);
+            }
+            if (!useSignificantDigits && !useFractionDigits) {
+                // Compact notation shows integers, but at least two digits.
+                useSignificantDigits = true;
+                significantDigits = new DigitRange(1, 2);
+                roundingPriority = "morePrecision";
+            }
 
             if (rounding.roundingIncrement() != 1) {
-                if (useSignificantDigits || "morePrecision".equals(rounding.roundingPriority())
-                        || "lessPrecision".equals(rounding.roundingPriority())) {
+                if (useSignificantDigits) {
                     return context.throwTypeError("Invalid roundingIncrement for current rounding settings");
                 }
                 if (!fractionDigits.minimum().equals(fractionDigits.maximum())) {
@@ -213,43 +195,11 @@ final class IntlNumberFormatBuiltins {
                     useSignificantDigits ? significantDigits.maximum() : 0, unit, unitDisplay, signDisplay,
                     rounding.roundingMode(), numbering.numberingSystem(), notation,
                     "compact".equals(notation) ? compactDisplay : null, currencyDisplay, currencySign,
-                    rounding.roundingIncrement(), rounding.roundingPriority(), rounding.trailingZeroDisplay());
+                    rounding.roundingIncrement(), roundingPriority, rounding.trailingZeroDisplay());
             return constructor.finish(numberFormat);
         } catch (IllegalArgumentException e) {
             return context.throwRangeError(e.getMessage());
         }
-    }
-
-    private static int findFirstDigitIndex(String text) {
-        for (int index = 0; index < text.length(); index++) {
-            if (Character.isDigit(text.charAt(index))) {
-                return index;
-            }
-        }
-        return -1;
-    }
-
-    private static int findLastDigitIndex(String text) {
-        for (int index = text.length() - 1; index >= 0; index--) {
-            if (Character.isDigit(text.charAt(index))) {
-                return index;
-            }
-        }
-        return -1;
-    }
-
-    private static String formatIntlNumberValue(JSContext context, JSIntlNumberFormat numberFormat, JSValue value) {
-        if (value instanceof JSBigInt bigInt) {
-            return numberFormat.format(bigInt.value());
-        }
-        if (value instanceof JSString jsString) {
-            return numberFormat.format(jsString.value());
-        }
-        double numeric = JSTypeConversions.toDouble(context, value);
-        if (context.hasPendingException()) {
-            return "";
-        }
-        return numberFormat.format(numeric);
     }
 
     private static JSValue formatNumberRange(JSContext context, JSValue thisArg, JSValue[] args, boolean toParts) {
@@ -262,91 +212,20 @@ final class IntlNumberFormatBuiltins {
         if (startValue instanceof JSUndefined || endValue instanceof JSUndefined) {
             return context.throwTypeError("start and end must not be undefined");
         }
-        if (isNaNRangeNumberValue(context, startValue)) {
+        NumberValue start = toNumberValue(context, numberFormat, startValue);
+        NumberValue end = start == null ? null : toNumberValue(context, numberFormat, endValue);
+        if (end == null) {
+            return JSUndefined.INSTANCE;
+        }
+        if (start.isNaN()) {
             return context.throwRangeError("Invalid start : " + JSCall.describeValue(startValue));
         }
-        if (isNaNRangeNumberValue(context, endValue)) {
+        if (end.isNaN()) {
             return context.throwRangeError("Invalid end : " + JSCall.describeValue(endValue));
         }
-        String startFormatted = formatIntlNumberValue(context, numberFormat, startValue);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        String endFormatted = formatIntlNumberValue(context, numberFormat, endValue);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (toParts) {
-            return numberRangeParts(context, numberFormat, startValue, endValue, startFormatted.equals(endFormatted));
-        }
-        if (startFormatted.equals(endFormatted)) {
-            return new JSString("~" + startFormatted);
-        }
-
-        String localeTag = numberFormat.getLocale().toLanguageTag();
-        String separator = localeTag.startsWith("pt") ? " - " : " \u2013 ";
-        if ("currency".equals(numberFormat.getStyle())) {
-            int startDigitStart = findFirstDigitIndex(startFormatted);
-            int startDigitEnd = findLastDigitIndex(startFormatted);
-            int endDigitStart = findFirstDigitIndex(endFormatted);
-            int endDigitEnd = findLastDigitIndex(endFormatted);
-            if (startDigitStart >= 0 && startDigitEnd >= startDigitStart && endDigitStart >= 0
-                    && endDigitEnd >= endDigitStart) {
-                String startPrefix = startFormatted.substring(0, startDigitStart);
-                String startCore = startFormatted.substring(startDigitStart, startDigitEnd + 1);
-                String startSuffix = startFormatted.substring(startDigitEnd + 1);
-                String endPrefix = endFormatted.substring(0, endDigitStart);
-                String endCore = endFormatted.substring(endDigitStart, endDigitEnd + 1);
-                String endSuffix = endFormatted.substring(endDigitEnd + 1);
-
-                if (!startSuffix.isEmpty() && startSuffix.equals(endSuffix)) {
-                    if (startCore.startsWith("+") && endCore.startsWith("+")) {
-                        endCore = endCore.substring(1);
-                    }
-                    return new JSString(startPrefix + startCore + separator + endCore + startSuffix);
-                }
-
-                if ("always".equals(numberFormat.getSignDisplay()) && !startPrefix.isEmpty()
-                        && startPrefix.equals(endPrefix) && startPrefix.startsWith("+")) {
-                    return new JSString(startPrefix + startCore + "\u2013" + endCore + startSuffix);
-                }
-            }
-        }
-
-        if ("currency".equals(numberFormat.getStyle())) {
-            return new JSString(startFormatted + separator + endFormatted);
-        }
-        if (localeTag.startsWith("pt")) {
-            return new JSString(startFormatted + " - " + endFormatted);
-        }
-        return new JSString(startFormatted + "\u2013" + endFormatted);
-    }
-
-    private static int getCurrencyDigits(String currencyCode) {
-        try {
-            Currency currency = Currency.getInstance(currencyCode);
-            int digits = currency.getDefaultFractionDigits();
-            if (digits < 0) {
-                return 2;
-            }
-            return digits;
-        } catch (IllegalArgumentException e) {
-            return 2;
-        }
-    }
-
-    private static boolean isNaNRangeNumberValue(JSContext context, JSValue value) {
-        if (value instanceof JSBigInt) {
-            return false;
-        }
-        if (value instanceof JSString jsString) {
-            String text = JSIntlNumberFormat.trimEcmaWhitespace(jsString.value());
-            // StringToNumber reads what is not a decimal literal: "" is 0, "Infinity" and "0x10" are numbers.
-            return JSIntlNumberFormat.parseDecimalLiteral(text) == null
-                    && Double.isNaN(JSTypeConversions.toDouble(context, new JSString(text)));
-        }
-        double numericValue = JSTypeConversions.toDouble(context, value);
-        return !context.hasPendingException() && Double.isNaN(numericValue);
+        return toParts
+                ? numberFormat.formatRangeToParts(context, start, end)
+                : new JSString(numberFormat.formatRange(start, end));
     }
 
     private static boolean isWellFormedCurrencyCode(String currencyCode) {
@@ -381,9 +260,8 @@ final class IntlNumberFormatBuiltins {
         if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
             return context.throwTypeError("Intl.NumberFormat.prototype.format called on incompatible receiver");
         }
-        JSValue value = JSValue.argumentOrUndefined(args, 0);
-        String formatted = formatIntlNumberValue(context, numberFormat, value);
-        return context.hasPendingException() ? JSUndefined.INSTANCE : new JSString(formatted);
+        NumberValue value = toNumberValue(context, numberFormat, JSValue.argumentOrUndefined(args, 0));
+        return value == null ? JSUndefined.INSTANCE : new JSString(numberFormat.format(value));
     }
 
     static JSValue numberFormatFormatGetter(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -405,50 +283,8 @@ final class IntlNumberFormatBuiltins {
         if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
             return context.throwTypeError("Intl.NumberFormat.prototype.formatToParts called on incompatible receiver");
         }
-        if (args.length == 0) {
-            return numberFormat.formatToParts(context, Double.NaN);
-        }
-        JSValue arg = args[0];
-        if (arg instanceof JSBigInt jsBigInt) {
-            return numberFormat.formatToParts(context, jsBigInt.value().toString());
-        }
-        if (arg instanceof JSString str) {
-            return numberFormat.formatToParts(context, str.value());
-        }
-        double numValue = JSTypeConversions.toDouble(context, arg);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        return numberFormat.formatToParts(context, numValue);
-    }
-
-    private static JSValue numberRangeParts(JSContext context, JSIntlNumberFormat numberFormat, JSValue startValue,
-            JSValue endValue, boolean equalAfterFormatting) {
-        JSValue startPartsValue = numberFormatFormatToParts(context, numberFormat, new JSValue[]{startValue});
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        JSValue endPartsValue = numberFormatFormatToParts(context, numberFormat, new JSValue[]{endValue});
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!(startPartsValue instanceof JSArray startParts) || !(endPartsValue instanceof JSArray endParts)) {
-            return context.throwTypeError("formatToParts did not return an array");
-        }
-
-        JSArray result = context.createJSArray();
-        if (equalAfterFormatting) {
-            result.push(IntlBuiltins.createPartObject(context, "approximatelySign", "~", "shared"));
-            appendRangePartsWithSource(context, result, startParts, "shared");
-            return result;
-        }
-
-        appendRangePartsWithSource(context, result, startParts, "startRange");
-        String localeTag = numberFormat.getLocale().toLanguageTag();
-        String separator = localeTag.startsWith("pt") ? " - " : " \u2013 ";
-        result.push(IntlBuiltins.createPartObject(context, "literal", separator, "shared"));
-        appendRangePartsWithSource(context, result, endParts, "endRange");
-        return result;
+        NumberValue value = toNumberValue(context, numberFormat, JSValue.argumentOrUndefined(args, 0));
+        return value == null ? JSUndefined.INSTANCE : numberFormat.formatToParts(context, value);
     }
 
     private static String parseUseGroupingOption(JSContext context, JSValue useGroupingValue, String notation) {
@@ -493,5 +329,23 @@ final class IntlNumberFormatBuiltins {
         }
         context.throwRangeError("Invalid option value: " + JSTypeConversions.toJavaString(context, useGroupingValue));
         return defaultValue;
+    }
+
+    /** ToIntlMathematicalValue; the result is null after an exception. */
+    private static NumberValue toNumberValue(JSContext context, JSIntlNumberFormat numberFormat, JSValue value) {
+        JSValue primitive = value instanceof JSObject
+                ? JSTypeConversions.toPrimitive(context, value, JSTypeConversions.PreferredType.NUMBER)
+                : value;
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (primitive instanceof JSBigInt bigInt) {
+            return NumberValue.of(bigInt.value());
+        }
+        if (primitive instanceof JSString string) {
+            return numberFormat.toNumberValue(string.value());
+        }
+        double number = JSTypeConversions.toDouble(context, primitive);
+        return context.hasPendingException() ? null : NumberValue.of(number);
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -73,17 +73,10 @@ public final class TemporalDurationConstructor {
             }
         }
 
-        BigInteger firstTotalNanoseconds = TemporalRelativeTo.totalDurationNanoseconds(context, firstRecord,
-                relativeToReference);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        BigInteger secondTotalNanoseconds = TemporalRelativeTo.totalDurationNanoseconds(context, secondRecord,
-                relativeToReference);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        return JSNumber.of(Integer.signum(firstTotalNanoseconds.compareTo(secondTotalNanoseconds)));
+        Integer comparison = relativeToReference == null
+                ? Integer.valueOf(firstRecord.dayTimeNanoseconds().compareTo(secondRecord.dayTimeNanoseconds()))
+                : relativeToReference.durations(context).compare(firstRecord, secondRecord);
+        return comparison == null ? JSUndefined.INSTANCE : JSNumber.of(comparison);
     }
 
     /**

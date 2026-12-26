@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -234,7 +234,7 @@ public final class JSPromise extends JSObject {
      */
     public void resolveThenable(JSContext context, JSObject resolutionObject, JSValue thenValue) {
         ResolveState resolveState = new ResolveState();
-        context.enqueueMicrotask(() -> {
+        context.enqueueMicrotask(context.getRuntime().getPendingEvaluation(), () -> {
             JSValue[] resolvingFunctions = resolvingFunctions(context, resolveState, false);
             try {
                 JSCall.call(context, thenValue, resolutionObject, resolvingFunctions);
@@ -280,6 +280,8 @@ public final class JSPromise extends JSObject {
         });
         context.transferPrototype(resolve, JSFunction.NAME);
         context.transferPrototype(reject, JSFunction.NAME);
+        resolve.belongToRunningEvaluation();
+        reject.belongToRunningEvaluation();
         return new JSValue[]{resolve, reject};
     }
 
@@ -332,7 +334,7 @@ public final class JSPromise extends JSObject {
      */
     private void triggerReaction(ReactionRecord reaction, JSValue value) {
         // Enqueue a microtask to execute the reaction
-        reaction.context.enqueueMicrotask(() -> {
+        reaction.context.enqueueMicrotask(reaction.evaluation, () -> {
             if (reaction.handler != null) {
                 try {
                     JSValue[] args = new JSValue[]{value};
@@ -481,17 +483,19 @@ public final class JSPromise extends JSObject {
     }
 
     /**
-     * A reaction record stores a callback and the promise it will affect.
+     * A reaction record stores a callback and the promise it will affect. Its job belongs to the evaluation that the
+     * code which creates the record belongs to, or to none if that is null.
      */
     public record ReactionRecord(JSFunction handler, JSPromise promise, JSContext context, JSValue capabilityResolve,
-            JSValue capabilityReject) {
+            JSValue capabilityReject, PendingEvaluation evaluation) {
         public ReactionRecord(JSFunction handler, JSPromise promise, JSContext context) {
-            this(handler, promise, context, null, null);
+            this(handler, promise, context, null, null, context.getRuntime().getPendingEvaluation());
         }
 
         public ReactionRecord(JSFunction handler, JSContext context, JSValue capabilityResolve,
                 JSValue capabilityReject) {
-            this(handler, null, context, capabilityResolve, capabilityReject);
+            this(handler, null, context, capabilityResolve, capabilityReject,
+                    context.getRuntime().getPendingEvaluation());
         }
     }
 

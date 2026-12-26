@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -179,6 +179,7 @@ public final class IteratorOpcodes {
         operandStack.pushStackValue(new JSInternalValue(enumerator));
         operandStack.push(nextKey);
         frame.finishStackOpcode(op);
+        frame.capturePendingException();
     }
 
     static void handleForInStart(Opcode op, StackFrame frame) {
@@ -193,9 +194,10 @@ public final class IteratorOpcodes {
                 enumerableValue = JSUndefined.INSTANCE;
             }
         }
-        JSForInEnumerator enumerator = new JSForInEnumerator(enumerableValue);
+        JSForInEnumerator enumerator = new JSForInEnumerator(frame.virtualMachine.context, enumerableValue);
         operandStack.pushStackValue(new JSInternalValue(enumerator));
         frame.finishStackOpcode(op);
+        frame.capturePendingException();
     }
 
     /**

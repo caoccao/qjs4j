@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -37,25 +37,30 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class InlinedFunctionTest extends BaseJavetTest {
     private static final int INTERVAL = Interpreter.BACKWARD_JUMPS_PER_POLL;
 
+    /** On JDK 21, a loop with a direct call is profiled for half of these iterations before it gets a plan. */
+    private static final int WARM_UP = 262144;
+
     private int sources;
 
     private Integer[] operations(String source, String argument) {
-        return Arrays.stream(plan(run(source, argument)).steps).map(ValueLoop.Step::op).toArray(Integer[]::new);
+        return Arrays.stream(plan(run(WARM_UP, source, argument)).steps).map(ValueLoop.Step::op)
+                .toArray(Integer[]::new);
     }
 
     /** Run a loop, which is the first one in a function, until it has a plan. Equal sources would share it. */
-    private JSBytecodeFunction run(String source, String... arguments) {
+    private JSBytecodeFunction run(int iterations, String source, String... arguments) {
         JSBytecodeFunction function = (JSBytecodeFunction) context.eval("(" + source + ") /* " + ++sources + " */");
         JSValue[] values = new JSValue[arguments.length + 1];
-        int iterations = "21".equals(System.getProperty("java.specification.version"))
-                ? 512 * Interpreter.BACKWARD_JUMPS_PER_POLL + 1
-                : 5000;
         values[0] = JSNumber.of(iterations);
         for (int i = 0; i < arguments.length; i++) {
             values[i + 1] = context.eval(arguments[i]);
         }
         function.call(context, JSUndefined.INSTANCE, values);
         return function;
+    }
+
+    private JSBytecodeFunction run(String source, String... arguments) {
+        return run(5000, source, arguments);
     }
 
     @Test

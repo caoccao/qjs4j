@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -162,6 +162,16 @@ public class JSIntlObjectTest extends BaseJavetTest {
         assertEvalThrows("Intl.PluralRules.prototype.select.call({}, 1)", "TypeError");
         assertEvalThrows("new Intl.PluralRules('', { type: 'cardinal' })", "RangeError");
         assertEvalThrows("new Intl.PluralRules('en-US', { type: 'bad-type' })", "RangeError");
+    }
+
+    @Test
+    public void testPluralRulesWithExponents() {
+        assertStringWithJavet(
+                """
+                        ['fr', 'pt', 'es', 'en', 'ru'].map((locale) => ['scientific', 'engineering', 'compact', 'standard'].map((notation) =>
+                          [0.045, 0.5, 1, 2, 1000, 1e6, 1.5e6].map((value) => new Intl.PluralRules(locale, { notation }).select(value)).join()).join()).join('|');""",
+                """
+                        ['fr', 'ar', 'ru', 'cy'].map((locale) => new Intl.PluralRules(locale).resolvedOptions().pluralCategories.join()).join('|');""");
     }
 
     @Test

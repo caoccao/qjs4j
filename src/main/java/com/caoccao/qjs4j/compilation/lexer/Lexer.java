@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.compilation.lexer;
 
+import com.caoccao.qjs4j.utils.Ascii;
 import com.caoccao.qjs4j.utils.AsciiHex;
 import com.caoccao.qjs4j.utils.StringEscapes;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
@@ -27,41 +28,25 @@ import com.caoccao.qjs4j.unicode.UnicodeData;
  * <p>
  * Implements ECMAScript lexical grammar including: - Number literals (decimal, hex, binary, octal, scientific) - String
  * literals with escape sequences - Identifiers and keywords - Operators and punctuation - Comments (single-line,
- * multi-line) - Template literals (basic support)
+ * multi-line) - Template literals, whose text the parser continues after each substitution
  */
 public final class Lexer {
+    private static final String EIGHT_OR_NINE_ESCAPE_ERROR = "\\8 and \\9 are not allowed in strict mode.";
+    private static final String OCTAL_ESCAPE_ERROR = "Octal escape sequences are not allowed in strict mode.";
     int column;
-    /**
-     * Whether the {@code default} keyword just produced was a property name — {@code x.default} — rather than the
-     * {@code default} of {@code export default}. See {@link #expectRegex()}.
-     */
-    private boolean defaultFollowsPropertyAccess;
-    private TokenType lastTokenType;
     int line;
     private Token lookahead;
     private boolean moduleMode;
     int position;
     final String source;
-    /**
-     * Where {@link #source} starts in the script it was cut from, added to every token offset so that locations are
-     * offsets into that script; 0 for a whole script.
-     */
-    private final int sourceOffset;
     private boolean strictMode;
 
     public Lexer(String source) {
-        this(source, 0, 1, 1);
-    }
-
-    private Lexer(String source, int sourceOffset, int line, int column) {
         this.source = source;
-        this.sourceOffset = sourceOffset;
         this.position = 0;
-        this.line = line;
-        this.column = column;
+        this.line = 1;
+        this.column = 1;
         this.lookahead = null;
-        this.lastTokenType = null;
-        this.defaultFollowsPropertyAccess = false;
         this.moduleMode = false;
         this.strictMode = false;
     }
@@ -73,6 +58,10 @@ public final class Lexer {
         return c;
     }
 
+    private JSSyntaxErrorException atCurrentPosition(JSSyntaxErrorException error) {
+        return error.withSourceLocation(new SourceLocation(line, column, position));
+    }
+
     private boolean atIdentifierStart() {
         char c = peek();
         return isIdentifierStart(c)
@@ -80,78 +69,32 @@ public final class Lexer {
     }
 
     /**
-     * Determine if the current context expects a regex literal. Regex can appear after operators, keywords, or at the
-     * start of an expression.
+     * End a number literal. Neither a digit nor the start of an identifier can follow it, but anything else can: the
+     * dot in {@code 0xff.toString()} belongs to the property.
+     *
+     * @param integer
+     *            whether the literal can have the suffix of a BigInt
      */
-    private boolean expectRegex() {
-        if (lastTokenType == null) {
-            return true; // Start of input
-        }
-
-        return switch (lastTokenType) {
-            // After operators
-            case ASSIGN, EQ, NE, STRICT_EQ, STRICT_NE, LT, LE, GT, GE, PLUS, MINUS, MUL, DIV, MOD, EXP, BIT_AND, BIT_OR,
-                    BIT_XOR, BIT_NOT, LOGICAL_AND, LOGICAL_OR, NOT, LSHIFT, RSHIFT, URSHIFT, PLUS_ASSIGN, MINUS_ASSIGN,
-                    MUL_ASSIGN, DIV_ASSIGN, MOD_ASSIGN, EXP_ASSIGN, AND_ASSIGN, OR_ASSIGN, XOR_ASSIGN, LSHIFT_ASSIGN,
-                    RSHIFT_ASSIGN, URSHIFT_ASSIGN, NULLISH_COALESCING,
-                    // After punctuation
-                    LPAREN, LBRACKET, LBRACE, COMMA, SEMICOLON, COLON, QUESTION, ARROW,
-                    // After keywords that start expressions
-                    // Note: AWAIT is intentionally excluded — in non-async context await is
-                    // an identifier and '/' is division. In async context, the parser's
-                    // rescanAsRegex() path in parsePrimaryExpression handles the DIV→REGEX rescan.
-                    // Note: YIELD is intentionally excluded for the same reason in non-generator
-                    // sloppy code (`yield` may be an identifier, so '/' can be division).
-                    // Generator contexts that need a regex after yield use parser rescan.
-                    RETURN, THROW, TYPEOF, VOID, DELETE, NEW, IF, WHILE, FOR, CASE ->
-                true;
-            // `export default /re/` is a regular expression: `default` is followed by an
-            // AssignmentExpression there, and it was read as division, so `export default /\(/;`
-            // failed to lex at all. `case` was already here; `default` is its other half in a
-            // switch, where a colon always separates it from what follows. The one other place the
-            // keyword can appear before a '/' is as a property name — `x.default / 2` — which is
-            // division, so that is asked about separately.
-            case DEFAULT -> !defaultFollowsPropertyAccess;
-            default -> false;
-        };
-    }
-
-    private Token finalizeNumberOrBigIntToken(int startPos, int startLine, int startColumn) {
-        if (!isAtEnd() && peek() == 'n') {
-            advance(); // consume 'n'
-            if (!isAtEnd() && (isIdentifierStart(peek()) || Character.isDigit(peek()))) {
-                throw new JSSyntaxErrorException("Invalid or unexpected token");
-            }
-            String value = source.substring(startPos, position - 1); // exclude 'n' from value
-            return new Token(TokenType.BIGINT, value, startLine, startColumn, startPos + sourceOffset,
-                    position + sourceOffset);
-        }
+    private Token finishNumber(int startPos, int startLine, int startColumn, boolean integer) {
         String value = source.substring(startPos, position);
-        return new Token(TokenType.NUMBER, value, startLine, startColumn, startPos + sourceOffset);
+        boolean bigInt = integer && match('n');
+        if (Ascii.isDigit(peek()) || isIdentifierStart(peek())) {
+            throw new JSSyntaxErrorException("Invalid or unexpected token");
+        }
+        return new Token(bigInt ? TokenType.BIGINT : TokenType.NUMBER, value, startLine, startColumn, startPos,
+                position);
     }
 
     public String getSource() {
         return source;
     }
 
-    /**
-     * Where {@link #getSource()} starts in the script it was cut from; token offsets are {@code getSourceOffset()} plus
-     * an index into {@link #getSource()}.
-     */
-    public int getSourceOffset() {
-        return sourceOffset;
-    }
-
     boolean isAtEnd() {
         return position >= source.length();
     }
 
-    private boolean isDigitForRadix(char c, int radix) {
-        return Character.digit(c, radix) >= 0;
-    }
-
     private Token makeToken(TokenType type, String value) {
-        return new Token(type, value, line, column, position + sourceOffset);
+        return new Token(type, value, line, column, position);
     }
 
     private boolean match(char expected) {
@@ -224,12 +167,24 @@ public final class Lexer {
     }
 
     /**
-     * Re-scan a DIV or DIV_ASSIGN token as a regex literal. Called by the parser when it encounters '/' or '/=' in
-     * expression position (e.g. after a block statement's closing brace) where the lexer incorrectly tokenized it as
-     * division. Mirrors QuickJS's js_parse_regexp() re-scan.
+     * Reject an escape that strict mode code cannot have.
+     *
+     * @return the message, for a directive after the string can make the code strict
+     */
+    private String rejectInStrictMode(String message) {
+        if (strictMode) {
+            throw new JSSyntaxErrorException(message);
+        }
+        return message;
+    }
+
+    /**
+     * Read a DIV or DIV_ASSIGN token as a regex literal. The lexer returns every slash as division, and the parser asks
+     * for the literal where an operand belongs: only the parser knows that, as {@code x.return / 2} and
+     * {@code if (x) /2/} show.
      */
     public Token rescanAsRegex(Token divToken) {
-        int startPos = divToken.offset() - sourceOffset;
+        int startPos = divToken.offset();
         int startLine = divToken.line();
         int startColumn = divToken.column();
         // Back up to the '/' character — for DIV_ASSIGN the token is '/=' (2 chars)
@@ -237,9 +192,11 @@ public final class Lexer {
         line = startLine;
         column = startColumn;
         lookahead = null;
-        Token regexToken = scanRegex(startPos, startLine, startColumn);
-        lastTokenType = regexToken.type();
-        return regexToken;
+        try {
+            return scanRegex(startPos, startLine, startColumn);
+        } catch (JSSyntaxErrorException e) {
+            throw atCurrentPosition(e);
+        }
     }
 
     /**
@@ -250,29 +207,12 @@ public final class Lexer {
         line = 1;
         column = 1;
         lookahead = null;
-        lastTokenType = null;
-        defaultFollowsPropertyAccess = false;
-    }
-
-    public void restoreState(LexerState state) {
-        this.position = state.position();
-        this.line = state.line();
-        this.column = state.column();
-        this.lastTokenType = state.lastTokenType();
-        this.defaultFollowsPropertyAccess = state.defaultFollowsPropertyAccess();
-        this.lookahead = state.lookahead();
-        this.strictMode = state.strictMode();
-    }
-
-    public LexerState saveState() {
-        return new LexerState(position, line, column, lastTokenType, defaultFollowsPropertyAccess, lookahead,
-                strictMode);
     }
 
     private void scanDigitsWithNumericSeparators(int radix, boolean firstDigitAlreadyConsumed,
             boolean firstDigitIsZero) {
         if (!firstDigitAlreadyConsumed) {
-            if (isAtEnd() || !isDigitForRadix(peek(), radix)) {
+            if (isAtEnd() || Ascii.digit(peek(), radix) < 0) {
                 throw new JSSyntaxErrorException("Invalid or unexpected token");
             }
             advance();
@@ -283,13 +223,13 @@ public final class Lexer {
 
         while (!isAtEnd()) {
             char c = peek();
-            if (isDigitForRadix(c, radix)) {
+            if (Ascii.digit(c, radix) >= 0) {
                 advance();
                 digitCount++;
                 lastWasSeparator = false;
             } else if (c == '_') {
                 if (lastWasSeparator || (radix == 10 && firstDigitIsZero && digitCount == 1)
-                        || position + 1 >= source.length() || !isDigitForRadix(source.charAt(position + 1), radix)) {
+                        || position + 1 >= source.length() || Ascii.digit(source.charAt(position + 1), radix) < 0) {
                     throw new JSSyntaxErrorException("Invalid or unexpected token");
                 }
                 advance();
@@ -310,7 +250,7 @@ public final class Lexer {
             if (!isAtEnd() && (peek() == '+' || peek() == '-')) {
                 advance();
             }
-            if (isAtEnd() || !Character.isDigit(peek())) {
+            if (isAtEnd() || !Ascii.isDigit(peek())) {
                 throw new JSSyntaxErrorException("Invalid or unexpected token");
             }
             scanDigitsWithNumericSeparators(10, false, false);
@@ -362,106 +302,63 @@ public final class Lexer {
                 ? source.substring(startPos, position)
                 : decoded.append(source, segmentStart, position).toString();
         if (privateName) {
-            return new Token(TokenType.PRIVATE_NAME, value, startLine, startColumn, startPos + sourceOffset,
-                    position + sourceOffset);
+            return new Token(TokenType.PRIVATE_NAME, value, startLine, startColumn, startPos, position);
         }
         // Escaped reserved words stay identifiers until the parser checks their context.
         TokenType type = hasEscape ? TokenType.IDENTIFIER : TokenType.keywordOrIdentifier(value);
-        return new Token(type, value, startLine, startColumn, startPos + sourceOffset, position + sourceOffset,
-                hasEscape, false);
+        return new Token(type, value, startLine, startColumn, startPos, position, startLine, hasEscape, null);
     }
 
     private Token scanNumber(int startPos, int startLine, int startColumn) {
-        // Handle special prefixes (0x, 0b, 0o)
-        if (source.charAt(startPos) == '0' && position < source.length()) {
-            int radix = switch (peek()) {
-                case 'x', 'X' -> 16;
-                case 'o', 'O' -> 8;
-                case 'b', 'B' -> 2;
-                default -> 0;
-            };
-            if (radix != 0) {
-                advance();
-                scanDigitsWithNumericSeparators(radix, false, false);
-                validateNoRadixLiteralContinuation();
-                return finalizeNumberOrBigIntToken(startPos, startLine, startColumn);
-            }
+        boolean leadingZero = source.charAt(startPos) == '0';
+        int radix = !leadingZero ? 10 : switch (peek()) {
+            case 'x', 'X' -> 16;
+            case 'o', 'O' -> 8;
+            case 'b', 'B' -> 2;
+            default -> 10;
+        };
+        if (radix != 10) {
+            advance();
+            scanDigitsWithNumericSeparators(radix, false, false);
+            return finishNumber(startPos, startLine, startColumn, true);
         }
 
-        // Scan decimal number
-        boolean hasDecimalPoint = false;
-        scanDigitsWithNumericSeparators(10, true, source.charAt(startPos) == '0');
-
-        // Numeric separators are not allowed in legacy-octal-like or non-octal decimal
-        // literals (e.g. 00_0, 01_0, 08_0, 09_0). These start with 0 followed by digits.
-        if (source.charAt(startPos) == '0' && position > startPos + 1) {
-            for (int i = startPos + 1; i < position; i++) {
-                if (source.charAt(i) == '_') {
-                    throw new JSSyntaxErrorException("Invalid or unexpected token");
+        scanDigitsWithNumericSeparators(10, true, leadingZero);
+        boolean integer = true;
+        boolean octal = false;
+        if (leadingZero && position > startPos + 1) {
+            // 010 is octal and 08 is decimal. Neither can have separators or be a BigInt.
+            String digits = source.substring(startPos, position);
+            if (digits.indexOf('_') >= 0) {
+                throw new JSSyntaxErrorException("Invalid or unexpected token");
+            }
+            integer = false;
+            octal = digits.chars().allMatch(digit -> digit < '8');
+        }
+        // An octal number has neither a fraction nor an exponent: the dot in 010.x belongs to the property.
+        if (!octal) {
+            if (match('.')) {
+                integer = false;
+                if (Ascii.isDigit(peek())) {
+                    scanDigitsWithNumericSeparators(10, false, false);
                 }
             }
-        }
-
-        // Check for decimal point. Match QuickJS behavior: for decimal literals that already
-        // have an integer part, '.' is part of the numeric token even without following digits.
-        if (!isAtEnd() && peek() == '.') {
-            hasDecimalPoint = true;
-            advance(); // consume '.'
-            if (!isAtEnd() && peek() == '_') {
-                throw new JSSyntaxErrorException("Invalid or unexpected token");
-            }
-            if (!isAtEnd() && Character.isDigit(peek())) {
-                scanDigitsWithNumericSeparators(10, false, false);
+            if (scanExponent()) {
+                integer = false;
             }
         }
-
-        boolean hasExponent = scanExponent();
-
-        // Check for invalid identifier characters after number (e.g., '1abc')
-        if (!isAtEnd() && isIdentifierStart(peek()) && peek() != 'n') {
-            throw new JSSyntaxErrorException("Invalid or unexpected token");
-        }
-
-        // Check for BigInt literal suffix 'n'
-        if (!isAtEnd() && peek() == 'n') {
-            // BigInt literals cannot have decimal points or exponents
-            if (hasDecimalPoint || hasExponent) {
-                throw new JSSyntaxErrorException("Invalid or unexpected token");
-            }
-            // Decimal BigInt with a leading zero followed by more digits is invalid.
-            // This covers legacy-octal-like (00n, 01n, 07n) and non-octal decimal (08n, 0008n, 08_0n).
-            // The only valid single-zero decimal BigInt is 0n.
-            if (source.charAt(startPos) == '0' && position > startPos + 1) {
-                throw new JSSyntaxErrorException("Invalid or unexpected token");
-            }
-        }
-        return finalizeNumberOrBigIntToken(startPos, startLine, startColumn);
+        return finishNumber(startPos, startLine, startColumn, integer);
     }
 
     private Token scanNumberStartingWithDot(int startPos, int startLine, int startColumn) {
         // At least one decimal digit is required after '.'
         scanDigitsWithNumericSeparators(10, false, false);
-
-        // Optional exponent part
         scanExponent();
-
-        if (!isAtEnd() && (peek() == 'n' || isIdentifierStart(peek()))) {
-            throw new JSSyntaxErrorException("Invalid or unexpected token");
-        }
-
-        String value = source.substring(startPos, position);
-        return new Token(TokenType.NUMBER, value, startLine, startColumn, startPos + sourceOffset);
+        return finishNumber(startPos, startLine, startColumn, false);
     }
 
     private Token scanOperatorOrPunctuation(char c, int startPos, int startLine, int startColumn) {
-        // Special case: check for regex literal when encountering '/'
-        if (c == '/' && expectRegex()) {
-            // Back up one position and scan as regex
-            position = startPos;
-            column = startColumn;
-            return scanRegex(startPos, startLine, startColumn);
-        }
-        if (c == '.' && !isAtEnd() && Character.isDigit(peek())) {
+        if (c == '.' && !isAtEnd() && Ascii.isDigit(peek())) {
             return scanNumberStartingWithDot(startPos, startLine, startColumn);
         }
 
@@ -470,8 +367,7 @@ public final class Lexer {
                 && source.charAt(position + 1) == '.') {
             advance();
             advance();
-            return new Token(TokenType.ELLIPSIS, TokenType.ELLIPSIS.fixedText(), startLine, startColumn,
-                    startPos + sourceOffset);
+            return new Token(TokenType.ELLIPSIS, TokenType.ELLIPSIS.fixedText(), startLine, startColumn, startPos);
         }
         TokenType type = TokenType.punctuator(source, startPos);
         if (type == null) {
@@ -480,7 +376,7 @@ public final class Lexer {
         int width = type.fixedText().length();
         position = startPos + width;
         column = startColumn + width;
-        return new Token(type, type.fixedText(), startLine, startColumn, startPos + sourceOffset);
+        return new Token(type, type.fixedText(), startLine, startColumn, startPos);
     }
 
     private Token scanRegex(int startPos, int startLine, int startColumn) {
@@ -542,13 +438,12 @@ public final class Lexer {
 
         // Combine pattern and flags in the value
         String value = "/" + pattern + "/" + flags;
-        return new Token(TokenType.REGEX, value, startLine, startColumn, startPos + sourceOffset,
-                position + sourceOffset);
+        return new Token(TokenType.REGEX, value, startLine, startColumn, startPos, position);
     }
 
     private Token scanString(char quote, int startPos, int startLine, int startColumn) {
         StringBuilder value = new StringBuilder();
-        boolean hasOctalEscape = false;
+        String strictModeError = null;
 
         while (!isAtEnd() && peek() != quote) {
             if (peek() == '\n' || peek() == '\r') {
@@ -564,11 +459,7 @@ public final class Lexer {
                 switch (escaped) {
                     case '0' -> {
                         if (!isAtEnd() && peek() >= '0' && peek() <= '9') {
-                            if (strictMode) {
-                                throw new JSSyntaxErrorException(
-                                        "Octal escape sequences are not allowed in strict mode");
-                            }
-                            hasOctalEscape = true;
+                            strictModeError = rejectInStrictMode(OCTAL_ESCAPE_ERROR);
                             if (peek() <= '7') {
                                 value.append(parseLegacyOctalEscape(escaped));
                             } else {
@@ -595,35 +486,13 @@ public final class Lexer {
                         }
                         value.appendCodePoint(codePoint);
                     }
-                    case '\n' -> {
-                        line++;
-                        column = 1;
-                    }
-                    case '\r' -> {
-                        if (!isAtEnd() && peek() == '\n') {
-                            advance();
-                        }
-                        line++;
-                        column = 1;
-                    }
-                    case '\u2028', '\u2029' -> {
-                        // Line continuation with Unicode line/paragraph separator
-                        line++;
-                        column = 1;
-                    }
+                    case '\n', '\r', '\u2028', '\u2029' -> startNewLine(escaped);
                     default -> {
                         if (escaped >= '1' && escaped <= '7') {
-                            if (strictMode) {
-                                throw new JSSyntaxErrorException(
-                                        "Octal escape sequences are not allowed in strict mode");
-                            }
-                            hasOctalEscape = true;
+                            strictModeError = rejectInStrictMode(OCTAL_ESCAPE_ERROR);
                             value.append(parseLegacyOctalEscape(escaped));
                         } else if (escaped == '8' || escaped == '9') {
-                            if (strictMode) {
-                                throw new JSSyntaxErrorException("\\8 and \\9 are not allowed in strict mode");
-                            }
-                            hasOctalEscape = true;
+                            strictModeError = rejectInStrictMode(EIGHT_OR_NINE_ESCAPE_ERROR);
                             value.append(escaped);
                         } else {
                             value.append(StringEscapes.character(escaped));
@@ -631,7 +500,12 @@ public final class Lexer {
                     }
                 }
             } else {
-                value.append(advance());
+                char c = advance();
+                value.append(c);
+                if (isLineTerminator(c)) {
+                    // Only U+2028 and U+2029, which a string can contain as they are.
+                    startNewLine(c);
+                }
             }
         }
 
@@ -640,63 +514,79 @@ public final class Lexer {
         }
         advance(); // consume closing quote
 
-        return new Token(TokenType.STRING, value.toString(), startLine, startColumn, startPos + sourceOffset,
-                position + sourceOffset, false, hasOctalEscape);
+        return new Token(TokenType.STRING, value.toString(), startLine, startColumn, startPos, position, line, false,
+                strictModeError);
     }
 
-    private Token scanTemplate(int startPos, int startLine, int startColumn) {
-        int end = LexerTemplateScanner.templateEnd(source, position);
-        String value = source.substring(position, end);
-        SourceLocation after = locationAfter(source, position, end + 1, new SourceLocation(line, column, position));
-        line = after.line();
-        column = after.column();
-        position = end + 1;
-        return new Token(TokenType.TEMPLATE, value, startLine, startColumn, startPos + sourceOffset,
-                position + sourceOffset);
+    /**
+     * Read a template's text after the substitution that {@code brace} ends. The parser asks for it, as only the parser
+     * knows that the expression in the substitution is complete.
+     */
+    public Token scanTemplateContinuation(Token brace) {
+        position = brace.offset() + 1;
+        line = brace.line();
+        column = brace.column() + 1;
+        lookahead = null;
+        try {
+            return scanTemplateText(brace.offset(), brace.line(), brace.column());
+        } catch (JSSyntaxErrorException e) {
+            throw atCurrentPosition(e);
+        }
+    }
+
+    /** Read a template's text up to its end or its next substitution, whose tokens are ordinary ones. */
+    private Token scanTemplateText(int startPos, int startLine, int startColumn) {
+        int textStart = position;
+        while (!isAtEnd()) {
+            char c = advance();
+            boolean tail = c == '`';
+            if (tail || c == '$' && match('{')) {
+                String text = source.substring(textStart, position - (tail ? 1 : 2));
+                return new Token(tail ? TokenType.TEMPLATE_TAIL : TokenType.TEMPLATE_SPAN, text, startLine, startColumn,
+                        startPos, position, line, false, null);
+            }
+            if (c == '\\' && !isAtEnd()) {
+                c = advance();
+            }
+            if (isLineTerminator(c)) {
+                startNewLine(c);
+            }
+        }
+        throw new JSSyntaxErrorException("Unexpected end of input");
     }
 
     private Token scanToken() {
         skipWhitespaceAndComments();
         if (isAtEnd()) {
-            lastTokenType = TokenType.EOF;
             return makeToken(TokenType.EOF, "");
         }
         int startPos = position;
         int startLine = line;
         int startColumn = column;
         char c = peek();
-        Token token;
         if (atIdentifierStart() || c == '\\') {
-            if (isIdentifierStart(c)) {
-                defaultFollowsPropertyAccess = lastTokenType == TokenType.DOT
-                        || lastTokenType == TokenType.OPTIONAL_CHAINING;
-            }
-            token = scanIdentifier(startPos, startLine, startColumn, false);
-        } else {
-            advance();
-            if (Character.isDigit(c)) {
-                token = scanNumber(startPos, startLine, startColumn);
-            } else {
-                token = switch (c) {
-                    case '"', '\'' -> scanString(c, startPos, startLine, startColumn);
-                    case '`' -> scanTemplate(startPos, startLine, startColumn);
-                    case '@' -> new Token(TokenType.AT, "@", startLine, startColumn, startPos + sourceOffset);
-                    case '#' -> atIdentifierStart() || peek() == '\\'
-                            ? scanIdentifier(startPos, startLine, startColumn, true)
-                            : makeToken(TokenType.HASH, "#");
-                    default -> scanOperatorOrPunctuation(c, startPos, startLine, startColumn);
-                };
-            }
+            return scanIdentifier(startPos, startLine, startColumn, false);
         }
-        lastTokenType = token.type();
-        return token;
+        advance();
+        if (Ascii.isDigit(c)) {
+            return scanNumber(startPos, startLine, startColumn);
+        }
+        return switch (c) {
+            case '"', '\'' -> scanString(c, startPos, startLine, startColumn);
+            case '`' -> scanTemplateText(startPos, startLine, startColumn);
+            case '@' -> new Token(TokenType.AT, "@", startLine, startColumn, startPos);
+            case '#' -> atIdentifierStart() || peek() == '\\'
+                    ? scanIdentifier(startPos, startLine, startColumn, true)
+                    : makeToken(TokenType.HASH, "#");
+            default -> scanOperatorOrPunctuation(c, startPos, startLine, startColumn);
+        };
     }
 
     private Token scanTokenWithLocation() {
         try {
             return scanToken();
         } catch (JSSyntaxErrorException e) {
-            throw e.withSourceLocation(new SourceLocation(line, column, position + sourceOffset));
+            throw atCurrentPosition(e);
         }
     }
 
@@ -715,7 +605,8 @@ public final class Lexer {
     }
 
     private void skipWhitespaceAndComments() {
-        boolean seenLineTerminator = false;
+        // The start of the source counts as the start of a line for an HTML-like close comment.
+        boolean seenLineTerminator = position == 0;
         while (!isAtEnd()) {
             char c = peek();
 
@@ -725,21 +616,9 @@ public final class Lexer {
                 continue;
             }
 
-            // Annex B SingleLineHTMLCloseComment in first line before any token.
-            if (lastTokenType == null && line == 1 && sourceOffset == 0 && c == '-' && position + 2 < source.length()
-                    && source.charAt(position + 1) == '-' && source.charAt(position + 2) == '>') {
-                skipLineComment();
-                continue;
-            }
-
             // Line terminators (must be checked BEFORE isWhiteSpace)
             if (isLineTerminator(c)) {
-                if (c == '\r' && position + 1 < source.length() && source.charAt(position + 1) == '\n') {
-                    advance(); // consume \r
-                }
-                advance(); // consume line terminator
-                line++;
-                column = 1;
+                startNewLine(advance());
                 seenLineTerminator = true;
                 continue;
             }
@@ -772,12 +651,11 @@ public final class Lexer {
                             closed = true;
                             break;
                         }
-                        if (isLineTerminator(peek())) {
-                            line++;
-                            column = 0;
+                        char inComment = advance();
+                        if (isLineTerminator(inComment)) {
+                            startNewLine(inComment);
                             seenLineTerminator = true;
                         }
-                        advance();
                     }
                     if (!closed) {
                         throw new JSSyntaxErrorException("Invalid or unexpected token");
@@ -798,7 +676,7 @@ public final class Lexer {
             }
 
             // Annex B: HTML-like close comment --> (treated as single-line comment
-            // only when preceded by a line terminator per ES spec)
+            // only at the start of a line per ES spec)
             // Not allowed in module code per ES spec B.1.1
             if (seenLineTerminator && c == '-' && position + 2 < source.length() && source.charAt(position + 1) == '-'
                     && source.charAt(position + 2) == '>') {
@@ -813,39 +691,13 @@ public final class Lexer {
         }
     }
 
-    private void validateNoRadixLiteralContinuation() {
-        if (isAtEnd()) {
-            return;
+    /** Start a new line after {@code terminator}, which has just been read. A CR LF pair is one line break. */
+    private void startNewLine(char terminator) {
+        if (terminator == '\r' && !isAtEnd() && peek() == '\n') {
+            position++;
         }
-
-        char next = peek();
-        if (next == '.' || next == 'e' || next == 'E' || next == '_' || Character.isDigit(next)) {
-            throw new JSSyntaxErrorException("Invalid or unexpected token");
-        }
-        if (isIdentifierStart(next) && next != 'n') {
-            throw new JSSyntaxErrorException("Invalid or unexpected token");
-        }
-    }
-
-    /**
-     * A lexer for the substitution {@code template[start, end)} of a template literal, whose tokens carry their line,
-     * column and offset in the enclosing script, so that functions defined there know their source text and errors
-     * thrown there report where they are.
-     *
-     * @param template
-     *            the template literal's raw text between the backticks
-     * @param substitutionLocation
-     *            the location in the script of {@code template[start]}
-     * @param start
-     *            the index in {@code template} of the substitution's first character
-     * @param end
-     *            the index in {@code template} of the substitution's closing brace
-     * @return the lexer
-     */
-    public static Lexer forTemplateSubstitution(String template, SourceLocation substitutionLocation, int start,
-            int end) {
-        return new Lexer(template.substring(start, end), substitutionLocation.offset(), substitutionLocation.line(),
-                substitutionLocation.column());
+        line++;
+        column = 1;
     }
 
     static boolean isIdentifierPart(char c) {
@@ -864,37 +716,5 @@ public final class Lexer {
 
     private static boolean isLineTerminator(char c) {
         return c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029';
-    }
-
-    /**
-     * The location of {@code text[to]}, given the location of {@code text[from]}: a line terminator, or a CR LF pair,
-     * starts a new line, as whitespace skipping counts them.
-     *
-     * @param text
-     *            the text
-     * @param from
-     *            the index whose location is known
-     * @param to
-     *            the index whose location is wanted, not before {@code from}
-     * @param location
-     *            the location of {@code text[from]}
-     * @return the location of {@code text[to]}
-     */
-    public static SourceLocation locationAfter(String text, int from, int to, SourceLocation location) {
-        int line = location.line();
-        int column = location.column();
-        for (int index = from; index < to; index++) {
-            char c = text.charAt(index);
-            if (isLineTerminator(c)) {
-                if (c == '\r' && index + 1 < to && text.charAt(index + 1) == '\n') {
-                    index++;
-                }
-                line++;
-                column = 1;
-            } else {
-                column++;
-            }
-        }
-        return new SourceLocation(line, column, location.offset() + to - from);
     }
 }

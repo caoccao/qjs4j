@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -30,19 +30,14 @@ final class FunctionParser extends GrammarProduction {
     }
 
     /**
-     * Parse export default async function declaration with optional name.
-     */
-    FunctionDeclaration parseExportDefaultAsyncFunctionDeclaration() {
-        tokens.advance(); // consume 'async'
-        return parseExportDefaultFunctionDeclaration(true);
-    }
-
-    /**
      * Parse export default function declaration with optional name. Per ES spec, export default HoistableDeclaration
      * allows anonymous functions.
      */
     FunctionDeclaration parseExportDefaultFunctionDeclaration(boolean isAsync) {
         SourceLocation location = tokens.getLocation();
+        if (isAsync) {
+            tokens.expect(TokenType.ASYNC);
+        }
         tokens.expect(TokenType.FUNCTION);
 
         boolean isGenerator = tokens.consumeIf(TokenType.MUL);
@@ -82,12 +77,6 @@ final class FunctionParser extends GrammarProduction {
 
         // Parse directives (like "use strict") at the beginning of the function body
         boolean hasUseStrict = parserContext.parseDirectives(body);
-
-        // If "use strict" directive found, retroactively validate parameters
-        // Following QuickJS js_parse_function_check_names
-        if (hasUseStrict) {
-            parserContext.setStrictMode(true);
-        }
 
         // Validate parameters when in strict mode (either from outer context or "use strict" directive)
         if (hasUseStrict || savedStrictMode) {

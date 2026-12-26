@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -36,6 +36,20 @@ final class AssignmentPatterns {
         }
         if (argument instanceof AssignmentExpression) {
             throw new JSSyntaxErrorException("Rest element cannot have a default initializer");
+        }
+    }
+
+    /** The rest parameter of an async arrow function, read as an argument, is its last one and has no default value. */
+    static void checkRestParameter(ParserContext parserContext, List<Expression> parameters) {
+        for (Expression parameter : parameters) {
+            if (parameter instanceof SpreadElement rest) {
+                if (parserContext.isSpreadBeforeComma(rest.getArgument())) {
+                    throw new JSSyntaxErrorException("Rest parameter must be last formal parameter");
+                }
+                if (rest.getArgument() instanceof AssignmentExpression) {
+                    throw new JSSyntaxErrorException("Rest parameter may not have a default initializer");
+                }
+            }
         }
     }
 

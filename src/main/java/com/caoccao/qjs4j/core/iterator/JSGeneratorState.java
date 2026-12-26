@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -36,6 +36,7 @@ import java.util.List;
  * (SUSPENDED_START, SUSPENDED_YIELD, EXECUTING, COMPLETED)
  */
 public final class JSGeneratorState {
+    private static final JSStackValue[] NO_VALUES = new JSStackValue[0];
     private final JSValue[] args;
     private boolean awaitSuspended;
     private final JSBytecodeFunction function;
@@ -210,6 +211,15 @@ public final class JSGeneratorState {
 
     public void setState(State state) {
         this.state = state;
+    }
+
+    /**
+     * Have the function begin in a frame that exists already, as the code of a module does, rather than in one of its
+     * own.
+     */
+    public void suspendAtStart(StackFrame frame) {
+        saveSuspendedExecutionState(frame, 0, NO_VALUES);
+        setLastYieldResult(new YieldResult(YieldResult.Type.INITIAL_YIELD, JSUndefined.INSTANCE));
     }
 
     public enum ResumeKind {

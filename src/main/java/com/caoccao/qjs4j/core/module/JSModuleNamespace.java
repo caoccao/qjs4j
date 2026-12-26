@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.caoccao.qjs4j.core.module;
 
 import com.caoccao.qjs4j.core.JSContext;
@@ -39,12 +38,17 @@ public abstract sealed class JSModuleNamespace extends JSObject
         setWithReceiverAndException(key, value, this);
     }
 
+    // ES2024 10.4.6.1 [[SetPrototypeOf]]: the prototype is null and stays so.
+    @Override
+    public final SetPrototypeResult setPrototypeChecked(JSObject proto) {
+        return proto == null ? SetPrototypeResult.SUCCESS : SetPrototypeResult.NOT_EXTENSIBLE;
+    }
+
     @Override
     public final boolean setWithReceiverAndException(JSPropertyKey key, JSValue value, JSObject receiver) {
         JSContext running = context.getRunningContext();
         if (running.isStrictMode()) {
-            running.throwTypeError(
-                    "Cannot assign to read only property '" + key.toPropertyString() + "' of [object Module]");
+            running.throwTypeError("Cannot assign to property '" + key.toPropertyString() + "' of [object Module]");
         }
         return false;
     }
@@ -57,5 +61,11 @@ public abstract sealed class JSModuleNamespace extends JSObject
     @Override
     public final boolean setWithResult(JSPropertyKey key, JSValue value, JSObject receiver) {
         return false;
+    }
+
+    /** V8 words this alike for a property that does not exist. */
+    @Override
+    public final JSValue throwDefinePropertyFailure(JSContext context, JSPropertyKey key) {
+        return context.throwTypeError("Cannot redefine property: " + key.toPropertyString());
     }
 }

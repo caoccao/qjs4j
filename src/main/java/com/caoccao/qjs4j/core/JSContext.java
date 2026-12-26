@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,10 +24,7 @@ import com.caoccao.qjs4j.core.eval.EvalRunner;
 import com.caoccao.qjs4j.core.eval.GlobalEval;
 import com.caoccao.qjs4j.core.global.GlobalLexicalScope;
 import com.caoccao.qjs4j.core.interop.JavaInterop;
-import com.caoccao.qjs4j.core.module.ImportBindingInstaller;
-import com.caoccao.qjs4j.core.module.ModuleLinker;
 import com.caoccao.qjs4j.core.module.ModuleLoader;
-import com.caoccao.qjs4j.core.module.ModuleSourceTransformer;
 import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSShape;
@@ -41,6 +38,7 @@ import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.unicode.UnicodePropertyResolver;
+import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
 import java.util.*;
@@ -79,12 +77,6 @@ public final class JSContext implements AutoCloseable {
     // Runs source: the eval pipeline; see EvalRunner
     private final EvalRunner evalRunner;
     /**
-     * Whether the module body about to run was pulled in to satisfy an import.
-     * <p>
-     * See {@link #getImportedModuleBodyEvaluationCount()}.
-     */
-    private boolean evaluatingImportedModule;
-    /**
      * How many module bodies threw instead of running to completion.
      * <p>
      * See {@link #getFailedModuleBodyEvaluationCount()}.
@@ -98,8 +90,6 @@ public final class JSContext implements AutoCloseable {
     // Global declaration tracking for cross-script collision detection
     // Following QuickJS global_var_obj pattern (GlobalDeclarationInstantiation)
     private final GlobalLexicalScope globalLexicalScope;
-    // Installs a module's imports and exports where running code can see them
-    private final ImportBindingInstaller importBindingInstaller;
     /**
      * How many of the module bodies that ran were pulled in to satisfy an import.
      * <p>
@@ -123,9 +113,7 @@ public final class JSContext implements AutoCloseable {
      * See {@link #getModuleBodyEvaluationCount()}.
      */
     private int moduleBodyEvaluationCount;
-    // Links a module graph before any of it is evaluated; see ModuleLinker
-    private final ModuleLinker moduleLinker;
-    // Loads, caches and orders the evaluation of modules; see ModuleLoader
+    // Loads, links and evaluates modules; see ModuleLoader
     private final ModuleLoader moduleLoader;
     private JSValue nativeConstructorNewTarget;
     private JSValue pendingException;
@@ -146,7 +134,6 @@ public final class JSContext implements AutoCloseable {
     private final JSRuntime runtime;
     private int stackDepth;
     private boolean strictMode;
-    private boolean suppressEvalMicrotaskProcessing;
     private final UnicodePropertyResolver unicodePropertyResolver;
     // Allocates built-in objects with their prototypes attached; see JSValueFactory
     private final JSValueFactory valueFactory;
@@ -182,14 +169,8 @@ public final class JSContext implements AutoCloseable {
         // engine actually applies.
         this.maxCallDepth = runtime.getOptions().getMaxCallDepth();
         this.microtaskQueue = new JSMicrotaskQueue(this);
-        // A local, not a field: the transformer is given to the three collaborators that use it and
-        // the context itself never asks for it again. Keeping a reference would be realm state that
-        // nothing reads.
-        ModuleSourceTransformer moduleSourceTransformer = new ModuleSourceTransformer(this);
-        this.evalRunner = new EvalRunner(this, moduleSourceTransformer, globalLexicalScope);
-        this.moduleLinker = new ModuleLinker(this, moduleSourceTransformer);
-        this.importBindingInstaller = new ImportBindingInstaller(this, moduleSourceTransformer, moduleLinker);
-        this.moduleLoader = new ModuleLoader(this, moduleSourceTransformer, moduleLinker);
+        this.evalRunner = new EvalRunner(this, globalLexicalScope);
+        this.moduleLoader = new ModuleLoader(this);
         this.pendingException = null;
         this.runtime = runtime;
         this.unicodePropertyResolver = new UnicodePropertyResolver();
@@ -858,6 +839,20 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * Enqueue a microtask that belongs to an evaluation.
+     *
+     * @param evaluation
+     *            the evaluation, or null for none
+     * @param microtask
+     *            the microtask to enqueue
+     */
+    public void enqueueMicrotask(PendingEvaluation evaluation, JSMicrotaskQueue.Microtask microtask) {
+        microtaskQueue.enqueue(evaluation == null || !evaluation.isPending()
+                ? microtask
+                : () -> evaluation.run(runtime, microtask::execute));
+    }
+
+    /**
      * Enter strict mode.
      */
     public void enterStrictMode() {
@@ -887,8 +882,9 @@ public final class JSContext implements AutoCloseable {
      *            Source filename for stack traces
      * @param isModule
      *            Whether to evaluate as module (vs script)
-     * @return The completion value; for a module with a top-level await that is still waiting once the jobs have run,
-     *         such as on a timer the host has yet to run, the promise of its completion
+     * @return The completion value, which is undefined for a module with an export declaration; for one with a
+     *         top-level await that is still waiting once the jobs have run, such as on a timer the host has yet to run,
+     *         the promise of its completion
      */
     public JSValue eval(String code, String filename, boolean isModule) {
         return evalRunner.evalOrThrow(evalRunner.eval(code, filename, isModule, false, false, false));
@@ -946,6 +942,22 @@ public final class JSContext implements AutoCloseable {
      */
     public void exitStrictMode() {
         this.strictMode = false;
+    }
+
+    /**
+     * The name of the script or module that the running code is in, which a specifier in the code is relative to
+     * (ES2024 9.4.1 GetActiveScriptOrModule). A function keeps the name of the one that it was created in.
+     *
+     * @return the name, or null when there is none
+     */
+    public String getActiveFilename() {
+        StackFrame frame = virtualMachine.getCurrentFrame();
+        String filename = frame == null ? null : frame.getFunction().getImportMetaFilename();
+        if (filename != null && !filename.isEmpty() && !filename.startsWith("<")) {
+            return filename;
+        }
+        JSStackFrame stackFrame = getCurrentStackFrame();
+        return stackFrame != null ? stackFrame.filename() : null;
     }
 
     /**
@@ -1437,18 +1449,6 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
-     * The realm's import-binding installer.
-     * <p>
-     * Package-private, and reached through the context rather than injected, because the linker is built before the
-     * installer that it calls back into.
-     *
-     * @return the import-binding installer
-     */
-    public ImportBindingInstaller importBindingInstaller() {
-        return importBindingInstaller;
-    }
-
-    /**
      * Initialize the global object with built-in properties. Delegates to JSGlobalObject to set up all global functions
      * and properties.
      */
@@ -1488,15 +1488,6 @@ public final class JSContext implements AutoCloseable {
      */
     public boolean isErrorToStringIntrinsic(JSValue function) {
         return realmIntrinsics.isErrorToStringIntrinsic(function);
-    }
-
-    /**
-     * Whether the module body about to run was pulled in to satisfy an import.
-     *
-     * @return true when the current evaluation is of an imported module
-     */
-    public boolean isEvaluatingImportedModule() {
-        return evaluatingImportedModule;
     }
 
     /** Whether the callee is this realm's original {@code Function.prototype.call}. */
@@ -1550,47 +1541,48 @@ public final class JSContext implements AutoCloseable {
         return strictMode;
     }
 
-    /**
-     * Whether an {@code eval} that finishes now should leave the microtask queue alone.
-     * <p>
-     * The module loader raises this while it evaluates a graph's dependencies, so that a nested {@code eval} cannot
-     * drain the queue before every import has been processed — which is what decides the order asynchronous module
-     * completions run in.
-     *
-     * @return true while microtask processing is suppressed
-     */
-    public boolean isSuppressingEvalMicrotasks() {
-        return suppressEvalMicrotaskProcessing;
-    }
-
     public boolean isWaitable() {
         return waitable;
     }
 
+    /**
+     * Import a module as {@code import(specifier)} does, and run the jobs that it leaves. When this is called by code
+     * that is running, only a module that waits for a top-level await has them run.
+     * <p>
+     * When the host has ended code that ran for a module with a top-level await, by an interrupt or an execution
+     * deadline, the next import of the module, or of one that waits for it, loads and evaluates it anew.
+     *
+     * @param specifier
+     *            the specifier
+     * @param referrerFilename
+     *            the name of the script or module that a relative specifier is relative to, or null
+     * @return the namespace of the module
+     * @throws JSException
+     *             when the module, or one that it names, cannot be loaded or linked, or has thrown
+     */
     public JSObject loadDynamicImportModule(String specifier, String referrerFilename) {
-        return moduleLoader.loadDynamicImportModule(specifier, referrerFilename);
+        return loadDynamicImportModule(specifier, referrerFilename, null);
     }
 
+    /**
+     * Import a module with attributes; see {@link #loadDynamicImportModule(String, String)}.
+     *
+     * @param importAttributes
+     *            the attributes, such as {@code type}, or null for none
+     */
     public JSObject loadDynamicImportModule(String specifier, String referrerFilename,
             Map<String, String> importAttributes) {
-        return moduleLoader.loadDynamicImportModule(specifier, referrerFilename, importAttributes);
+        return moduleLoader.importModule(specifier, referrerFilename, importAttributes, false, null);
     }
 
-    public JSObject loadDynamicImportModule(String specifier, String referrerFilename,
-            Map<String, String> importAttributes, JSPromise importPromise, JSPromise.ResolveState resolveState) {
-        return moduleLoader.loadDynamicImportModule(specifier, referrerFilename, importAttributes, importPromise,
-                resolveState);
-    }
-
+    /**
+     * Import a module as {@code import.defer(specifier)} does: its namespace evaluates it when it is first used.
+     *
+     * @see #loadDynamicImportModule(String, String, Map)
+     */
     public JSObject loadDynamicImportModuleDeferred(String specifier, String referrerFilename,
             Map<String, String> importAttributes) {
-        return moduleLoader.loadDynamicImportModuleDeferred(specifier, referrerFilename, importAttributes);
-    }
-
-    public JSObject loadDynamicImportModuleDeferred(String specifier, String referrerFilename,
-            Map<String, String> importAttributes, JSPromise importPromise, JSPromise.ResolveState resolveState) {
-        return moduleLoader.loadDynamicImportModuleDeferred(specifier, referrerFilename, importAttributes,
-                importPromise, resolveState);
+        return moduleLoader.importModule(specifier, referrerFilename, importAttributes, true, null);
     }
 
     /**
@@ -1608,19 +1600,7 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
-     * The realm's module linker.
-     *
-     * @return the module linker
-     */
-    public ModuleLinker moduleLinker() {
-        return moduleLinker;
-    }
-
-    /**
      * The realm's module loader.
-     * <p>
-     * Package-private, and reached through the context rather than injected, because the loader is built after the
-     * transformer and the linker that call back into it.
      *
      * @return the module loader
      */
@@ -1714,10 +1694,13 @@ public final class JSContext implements AutoCloseable {
      * Count a module body that is about to start executing.
      * <p>
      * See {@link #getModuleBodyEvaluationCount()} and {@link #getImportedModuleBodyEvaluationCount()}.
+     *
+     * @param imported
+     *            whether another module names the module, rather than the host having asked for it
      */
-    public void recordModuleBodyEvaluation() {
+    public void recordModuleBodyEvaluation(boolean imported) {
         moduleBodyEvaluationCount++;
-        if (evaluatingImportedModule) {
+        if (imported) {
             importedModuleBodyEvaluationCount++;
         }
     }
@@ -1815,10 +1798,6 @@ public final class JSContext implements AutoCloseable {
         realmIntrinsics.setDefaultLocaleCompareCollator(locale, collator);
     }
 
-    public void setEvaluatingImportedModule(boolean value) {
-        this.evaluatingImportedModule = value;
-    }
-
     public void setGeneratorFunctionPrototype(JSObject generatorFunctionPrototype) {
         realmIntrinsics.setGeneratorFunctionPrototype(generatorFunctionPrototype);
     }
@@ -1908,10 +1887,6 @@ public final class JSContext implements AutoCloseable {
 
     public void setRegExpLegacyInput(String inputValue) {
         regExpLegacyStatics.setInput(inputValue);
-    }
-
-    public void setSuppressingEvalMicrotasks(boolean value) {
-        this.suppressEvalMicrotaskProcessing = value;
     }
 
     public void setThrowTypeErrorIntrinsic(JSNativeFunction throwTypeError) {

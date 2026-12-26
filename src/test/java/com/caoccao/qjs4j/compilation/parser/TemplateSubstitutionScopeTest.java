@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -53,6 +53,16 @@ public class TemplateSubstitutionScopeTest extends BaseJavetTest {
                         function ownFunction(a) { return `${function () { return arguments.length; }(1, 2, 3)}:${arguments.length}`; }
                         function evaluated(a) { return () => `${eval('arguments[0]')}`; }
                         [arrow(42)(), direct(43), nested(44)(), arrowInSubstitution(1, 45)(), ownFunction(7), evaluated(46)()].join()""");
+    }
+
+    @Test
+    public void testASubstitutionInTheHeadOfAForLoop() {
+        // `in` is an operator in the substitution only.
+        assertStringWithJavet("""
+                const target = {}, keys = [];
+                const tag = (text, value) => { keys.push(value); return target; };
+                for (tag`${'a' in { a: 1 }}`.key in { b: 1 }) keys.push(target.key);
+                keys.join();""");
     }
 
     @Test

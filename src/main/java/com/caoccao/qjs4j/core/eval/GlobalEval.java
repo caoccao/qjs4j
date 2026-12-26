@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,7 +22,6 @@ import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
-import com.caoccao.qjs4j.core.JSStackFrame;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
@@ -74,10 +73,9 @@ public final class GlobalEval {
         if (!(x instanceof JSString source)) {
             return x;
         }
-        String filename = "<eval>";
-        JSStackFrame callerStackFrame = callerContext.getCurrentStackFrame();
-        if (callerStackFrame != null && callerStackFrame.filename() != null && !callerStackFrame.filename().isEmpty()) {
-            filename = callerStackFrame.filename();
+        String filename = callerContext.getActiveFilename();
+        if (filename == null || filename.isEmpty()) {
+            filename = "<eval>";
         }
         EvalCode evalCode = realmContext.evalRunner().prepare(source.value(), filename, direct);
         return direct
@@ -128,7 +126,7 @@ public final class GlobalEval {
                     varPathBindings = new ArrayList<>(varPathBindings);
                     StackFrame frame = callerFrame;
                     do {
-                        frame = frame.getCaller();
+                        frame = frame.getLexicalParentFrame();
                         varPathBindings.add(new EvalCallerBindings(frame));
                     } while (frame != varFrame);
                 }
@@ -165,8 +163,8 @@ public final class GlobalEval {
      */
     public static JSValue evaluateDirect(JSContext context, String source, String filename,
             boolean inheritedStrictMode) {
-        EvalCode evalCode = new EvalCode(context, source == null ? "" : source, filename, false,
-                EvalCode.Kind.DIRECT_EVAL, inheritedStrictMode);
+        EvalCode evalCode = new EvalCode(context, source == null ? "" : source, filename, EvalCode.Kind.DIRECT_EVAL,
+                inheritedStrictMode);
         JSValue result = evalCode.getCallerFrame() != null
                 ? evaluateDirect(context, evalCode)
                 : evaluateIndirect(context, context, evalCode);

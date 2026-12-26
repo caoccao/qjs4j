@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
-import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.HashSet;
@@ -51,11 +50,6 @@ final class VariableDeclarationCompiler {
                 || compilerContext.isGlobalProgram && varDecl.getKind() == VariableKind.VAR;
         for (VariableDeclarator declarator : varDecl.getDeclarations()) {
             if (isUsingDeclaration) {
-                if (declarator.getInit() == null) {
-                    throw new JSCompilerException(varDecl.getKind() + " declaration requires an initializer",
-                            declarator);
-                }
-
                 ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInit());
                 int usingStackLocalIndex = UsingScopeCompiler.ensureUsingStackLocal(compilerContext,
                         isAwaitUsingDeclaration);
@@ -74,10 +68,6 @@ final class VariableDeclarationCompiler {
                     // must initialize the function-scope binding to undefined.
                     compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
                     PatternCompiler.compileVarPatternAssignment(compilerContext, declarator.getId());
-                    continue;
-                }
-                if (!(declarator.getId() instanceof Identifier)) {
-                    throw new JSCompilerException("Missing initializer in destructuring declaration", declarator);
                 }
                 continue;
             }
@@ -93,19 +83,17 @@ final class VariableDeclarationCompiler {
                 }
             }
 
-            // Compile initializer or push undefined
+            // Compile the initializer. Of a let without one, which the parser allows for a name only, it is undefined.
             if (declarator.getInit() != null) {
                 ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInit());
             } else {
                 compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
             }
             // Assign to pattern (handles Identifier, ObjectPattern, ArrayPattern)
-            if (declarator.getId() instanceof ArrayPattern && declarator.getInit() != null) {
+            if (declarator.getId() instanceof ArrayPattern) {
                 compilerContext.arrayPatternNotIterable = CallPrinter.describeNotIterable(declarator.getInit());
             } else if (declarator.getId() instanceof ObjectPattern) {
-                compilerContext.objectPatternSource = declarator.getInit() != null
-                        ? CallPrinter.describeSource(declarator.getInit())
-                        : "undefined";
+                compilerContext.objectPatternSource = CallPrinter.describeSource(declarator.getInit());
             }
             if (varDecl.getKind() == VariableKind.VAR) {
                 PatternCompiler.compileVarPatternAssignment(compilerContext, declarator.getId());

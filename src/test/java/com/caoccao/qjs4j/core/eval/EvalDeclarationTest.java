@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2025-2026. caoccao.com Sam Cao
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -175,7 +175,7 @@ public class EvalDeclarationTest extends BaseJavetTest {
                         log.join();""",
                 """
                         globalThis.x = 'g';
-                        const inner = "(function () { var x = 'b'; return eval(\"(0, eval)('x')\") + x; })() + x";
+                        const inner = "(function () { var x = 'b'; return eval(\\"(0, eval)('x')\\") + x; })() + x";
                         const log = [];
                         for (let i = 0; i < 3; i++) log.push((function () { var x = 'a'; return eval(inner); })());
                         log.join();""",
