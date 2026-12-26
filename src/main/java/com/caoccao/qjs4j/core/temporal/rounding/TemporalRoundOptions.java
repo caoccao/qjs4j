@@ -17,8 +17,7 @@
 package com.caoccao.qjs4j.core.temporal.rounding;
 
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
 
 public record TemporalRoundOptions(TemporalUnit smallestUnit, TemporalUnit largestUnit, long roundingIncrement,
-        TemporalRoundingMode roundingMode, TemporalRelativeToOption relativeToOption) {
+        TemporalRoundingMode roundingMode) {
 }

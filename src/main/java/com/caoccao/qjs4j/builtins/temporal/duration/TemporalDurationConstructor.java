@@ -73,17 +73,10 @@ public final class TemporalDurationConstructor {
             }
         }
 
-        BigInteger firstTotalNanoseconds = TemporalRelativeTo.totalDurationNanoseconds(context, firstRecord,
-                relativeToReference);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        BigInteger secondTotalNanoseconds = TemporalRelativeTo.totalDurationNanoseconds(context, secondRecord,
-                relativeToReference);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        return JSNumber.of(Integer.signum(firstTotalNanoseconds.compareTo(secondTotalNanoseconds)));
+        Integer comparison = relativeToReference == null
+                ? Integer.valueOf(firstRecord.dayTimeNanoseconds().compareTo(secondRecord.dayTimeNanoseconds()))
+                : relativeToReference.durations(context).compare(firstRecord, secondRecord);
+        return comparison == null ? JSUndefined.INSTANCE : JSNumber.of(comparison);
     }
 
     /**

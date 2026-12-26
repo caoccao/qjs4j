@@ -80,7 +80,7 @@ public class AsyncFunctionExpressionTest extends BaseJavetTest {
                         ];
                         const await = 1;
                         const async = (...values) => values.join();
-                        list.length + async(await, { await }.await, (await) => 0, await => 0) + (async () => await)();""");
+                        list.length + async(await, { await }.await, (await) => 0, await => 0) + (async () => await 2)();""");
         assertErrorWithJavet("async (await) => 0;", "async (x = await) => 0;", "async ([x = await]) => 0;",
                 "async ({ await }) => 0;", "async ({ await = 1 }) => 0;", "async (...await) => 0;", "async await => 0;",
                 "async (x = (await) => 0) => 0;", "async (x = await => 0) => 0;", "async (x = async(await)) => 0;",

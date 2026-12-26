@@ -90,7 +90,18 @@ public final class TemporalZonedDateTimeConstructor {
         return JSTemporalZonedDateTime.create(context, epochNs, timeZoneId, calendarId, resolvedPrototype);
     }
 
-    private static JSValue createZonedDateTimeFromPropertyBag(JSContext context,
+    /**
+     * Create a time from what {@link #parseZonedDateTimePropertyBag} has read.
+     *
+     * @param context
+     *            the context
+     * @param propertyBagData
+     *            the fields, with a time zone
+     * @param options
+     *            how to resolve invalid and ambiguous fields
+     * @return the time, or undefined after an error
+     */
+    public static JSValue createZonedDateTimeFromPropertyBag(JSContext context,
             TemporalZonedDateTimePropertyBagData propertyBagData, TemporalZonedDateTimeOptions options) {
         Integer monthFromProperty = propertyBagData.month();
         IsoMonth parsedMonthCode = propertyBagData.parsedMonthCode();
@@ -211,8 +222,19 @@ public final class TemporalZonedDateTimeConstructor {
         return parts.totalSeconds();
     }
 
-    private static TemporalZonedDateTimePropertyBagData parseZonedDateTimePropertyBag(JSContext context,
-            JSObject itemObject) {
+    /**
+     * Read the fields of a time from an object, in the order of the specification.
+     *
+     * @param context
+     *            the context
+     * @param itemObject
+     *            the object
+     * @param timeZoneRequired
+     *            whether the object has to have a time zone
+     * @return the fields, or null after an error
+     */
+    public static TemporalZonedDateTimePropertyBagData parseZonedDateTimePropertyBag(JSContext context,
+            JSObject itemObject, boolean timeZoneRequired) {
         TemporalCalendarId calendarId = TemporalCalendarId.ISO8601;
         JSValue calendarValue = itemObject.get(JSPropertyKey.CALENDAR);
         if (context.hasPendingException()) {
@@ -267,8 +289,10 @@ public final class TemporalZonedDateTimeConstructor {
         if (context.hasPendingException()) {
             return null;
         }
-        String timeZoneId = toTemporalTimeZoneId(context, timeZoneValue);
-        if (context.hasPendingException() || timeZoneId == null) {
+        String timeZoneId = !timeZoneRequired && JSTypeChecking.isUndefinedOrMissing(timeZoneValue)
+                ? null
+                : toTemporalTimeZoneId(context, timeZoneValue);
+        if (context.hasPendingException()) {
             return null;
         }
 
@@ -347,7 +371,8 @@ public final class TemporalZonedDateTimeConstructor {
         }
 
         if (item instanceof JSObject itemObject) {
-            TemporalZonedDateTimePropertyBagData propertyBagData = parseZonedDateTimePropertyBag(context, itemObject);
+            TemporalZonedDateTimePropertyBagData propertyBagData = parseZonedDateTimePropertyBag(context, itemObject,
+                    true);
             if (context.hasPendingException() || propertyBagData == null) {
                 return JSUndefined.INSTANCE;
             }

@@ -16,61 +16,61 @@
 
 package com.caoccao.qjs4j.builtins.temporal.duration;
 
-import com.caoccao.qjs4j.builtins.temporal.TemporalPropertyBag;
-import com.caoccao.qjs4j.builtins.temporal.zoned.TemporalOffsetInterpretation;
+import com.caoccao.qjs4j.builtins.temporal.zoned.TemporalZonedDateTimeConstructor;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
-import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
-import com.caoccao.qjs4j.core.temporal.TemporalConstants;
-import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
-import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
-import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalRelativeToOption;
-import com.caoccao.qjs4j.core.temporal.iso.*;
-import com.caoccao.qjs4j.utils.Ascii;
+import com.caoccao.qjs4j.core.temporal.iso.IsoCalendarDateTime;
+import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeParser;
+import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
+import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimePropertyBagData;
 
 import java.math.BigInteger;
-import java.time.*;
-import java.time.temporal.ChronoUnit;
 
-/** The plain or zoned starting point for duration comparison, rounding, and totals. */
-record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger epochNanoseconds, String timeZoneId,
-        Integer offsetSeconds) {
+/**
+ * The value of the option {@code relativeTo}, from which on a duration is measured: a date, or an instant in a time
+ * zone.
+ *
+ * @param calendar
+ *            the calendar, which decides how long years and months are
+ * @param date
+ *            the date, or null for an instant
+ * @param epochNanoseconds
+ *            the instant, or null for a date
+ * @param timeZoneId
+ *            the time zone of the instant
+ */
+record TemporalRelativeTo(TemporalCalendarId calendar, IsoDate date, BigInteger epochNanoseconds, String timeZoneId) {
 
-    private static String constrainLeapSecond(String text) {
-        int timeSeparatorIndex = Math.max(text.indexOf('T'), text.indexOf('t'));
-        if (timeSeparatorIndex < 0) {
-            return text;
-        }
-        int firstColonIndex = text.indexOf(':', timeSeparatorIndex + 1);
-        if (firstColonIndex < 0) {
-            return text;
-        }
-        int secondColonIndex = text.indexOf(':', firstColonIndex + 1);
-        if (secondColonIndex < 0 || secondColonIndex + 2 >= text.length()) {
-            return text;
-        }
-        if (text.charAt(secondColonIndex + 1) == '6' && text.charAt(secondColonIndex + 2) == '0') {
-            return text.substring(0, secondColonIndex + 1) + "59" + text.substring(secondColonIndex + 3);
-        }
-        return text;
+    private static TemporalRelativeTo of(JSContext context, IsoDate date, TemporalCalendarId calendar) {
+        return date.isWithinSupportedRange()
+                ? new TemporalRelativeTo(calendar, date, null, null)
+                : TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
     }
 
-    private static boolean hasOwnAccessor(JSObject object, String name) {
-        JSPropertyKey key = JSPropertyKey.fromString(name);
-        if (!object.hasOwnProperty(key)) {
-            return false;
-        }
-        JSPropertyDescriptor desc = object.getOwnPropertyDescriptor(key);
-        return desc != null && desc.isAccessorDescriptor();
+    /** The durations that begin there. */
+    TemporalRelativeDuration durations(JSContext context) {
+        return epochNanoseconds == null
+                ? TemporalRelativeDuration.from(context, date.atTime(IsoTime.MIDNIGHT), calendar)
+                : TemporalRelativeDuration.from(context, epochNanoseconds, timeZoneId, calendar);
     }
 
-    private static boolean hasZuluDesignator(String text) {
-        int timeSeparatorIndex = Math.max(text.indexOf('T'), text.indexOf('t'));
-        return TemporalTimeZone.hasZuluDesignator(text, timeSeparatorIndex);
+    private static TemporalRelativeTo parsePropertyBag(JSContext context, JSObject object) {
+        TemporalZonedDateTimePropertyBagData fields = TemporalZonedDateTimeConstructor
+                .parseZonedDateTimePropertyBag(context, object, false);
+        if (fields == null || context.hasPendingException()) {
+            return null;
+        }
+        if (fields.timeZoneId() != null) {
+            return parseRelativeToValue(context, TemporalZonedDateTimeConstructor
+                    .createZonedDateTimeFromPropertyBag(context, fields, TemporalZonedDateTimeOptions.DEFAULT_FROM));
+        }
+        String monthCode = fields.parsedMonthCode() == null ? null : fields.parsedMonthCode().monthCode();
+        IsoDate date = IsoDate.calendarDateToIsoDate(context, fields.calendarId(), fields.year(), fields.month(),
+                monthCode, fields.day(), "constrain");
+        return date == null || context.hasPendingException() ? null : of(context, date, fields.calendarId());
     }
 
     static TemporalRelativeTo parseRelativeToOption(JSContext context, JSValue optionsValue) {
@@ -81,385 +81,47 @@ record TemporalRelativeTo(IsoDate relativeDate, IsoTime relativeTime, BigInteger
             return TemporalError.INVALID_OPTIONS.reject(context);
         }
         JSValue relativeToValue = optionsObject.get(JSPropertyKey.fromString("relativeTo"));
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (JSTypeChecking.isUndefinedOrMissing(relativeToValue)) {
-            return null;
-        }
-        return parseRelativeToValue(context, relativeToValue);
+        return context.hasPendingException() ? null : parseRelativeToValue(context, relativeToValue);
     }
 
-    private static TemporalRelativeTo parseRelativeToPropertyBag(JSContext context, JSObject relativeToObject) {
-        JSValue calendarValue = relativeToObject.get(JSPropertyKey.CALENDAR);
-        if (context.hasPendingException()) {
+    /**
+     * GetTemporalRelativeToOption, after the property has been read.
+     *
+     * @param context
+     *            the context
+     * @param value
+     *            the value of the property
+     * @return the value as a date or an instant, or null for undefined and after an error
+     */
+    static TemporalRelativeTo parseRelativeToValue(JSContext context, JSValue value) {
+        if (context.hasPendingException() || JSTypeChecking.isUndefinedOrMissing(value)) {
             return null;
         }
-        if (!(calendarValue instanceof JSUndefined) && calendarValue != null) {
-            TemporalCalendarId.createFromCalendarValue(context, calendarValue);
-            if (context.hasPendingException()) {
-                return null;
-            }
+        if (value instanceof JSTemporalPlainDate plainDate) {
+            return of(context, plainDate.getIsoDate(), plainDate.getCalendarId());
         }
-
-        if (!(relativeToObject instanceof JSProxy)) {
-            boolean hasOwnDateField = relativeToObject.hasOwnProperty(JSPropertyKey.YEAR)
-                    || relativeToObject.hasOwnProperty(JSPropertyKey.MONTH)
-                    || relativeToObject.hasOwnProperty(JSPropertyKey.MONTH_CODE)
-                    || relativeToObject.hasOwnProperty(JSPropertyKey.DAY);
-            if (!hasOwnDateField) {
-                return TemporalError.INVALID_RELATIVE_TO.reject(context);
-            }
-            if (hasOwnAccessor(relativeToObject, "day") || hasOwnAccessor(relativeToObject, "year")) {
-                return TemporalError.INVALID_RELATIVE_TO.reject(context);
-            }
+        if (value instanceof JSTemporalPlainDateTime plainDateTime) {
+            return of(context, plainDateTime.getIsoDateTime().date(), plainDateTime.getCalendarId());
         }
-
-        TemporalPropertyBag bag = new TemporalPropertyBag(context, relativeToObject);
-        Long dayOfMonth = toRequiredIntegralLong(context, bag.valueByKey(JSPropertyKey.DAY));
-        Long hour = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.HOUR), 0L);
-        Long microsecond = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.MICROSECOND), 0L);
-        Long millisecond = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.MILLISECOND), 0L);
-        Long minute = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.MINUTE), 0L);
-        Long month = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.MONTH), null);
-        String monthCode = bag.stringByKey(JSPropertyKey.MONTH_CODE);
-        Long nanosecond = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.NANOSECOND), 0L);
-        String offsetText = bag.offset();
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (offsetText != null && !TemporalTimeZone.isValidOffsetString(offsetText)) {
-            return TemporalError.INVALID_OFFSET_STRING.reject(context);
-        }
-        Long second = toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.SECOND), 0L);
-        JSValue timeZoneValue = bag.valueByKey(JSPropertyKey.TIME_ZONE);
-        JSValue yearValue = bag.valueByKey(JSPropertyKey.YEAR);
-        if (JSTypeChecking.isUndefinedOrMissing(yearValue)) {
-            toOptionalIntegralLong(context, bag.valueByKey(JSPropertyKey.ERA_YEAR), null);
-        }
-        Long year = toRequiredIntegralLong(context, yearValue);
-        if (context.hasPendingException()) {
-            return null;
-        }
-
-        int monthNumber;
-        if (month != null) {
-            monthNumber = month.intValue();
-        } else if (monthCode != null) {
-            if (monthCode.length() != 3 || monthCode.charAt(0) != 'M') {
-                return TemporalError.MONTH_CODE_OUT_OF_RANGE.reject(context);
-            }
-            if (!Ascii.isDigit(monthCode.charAt(1)) || !Ascii.isDigit(monthCode.charAt(2))) {
-                return TemporalError.MONTH_CODE_OUT_OF_RANGE.reject(context);
-            }
-            monthNumber = Integer.parseInt(monthCode.substring(1));
-            if (monthNumber < 1 || monthNumber > 12) {
-                return TemporalError.MONTH_CODE_OUT_OF_RANGE.reject(context);
-            }
-        } else {
-            return TemporalError.INVALID_RELATIVE_TO.reject(context);
-        }
-
-        IsoDate isoDate = new IsoDate(year.intValue(), monthNumber, dayOfMonth.intValue());
-        if (!isoDate.isValid()) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-
-        int hourInt = hour.intValue();
-        int minuteInt = minute.intValue();
-        int secondInt = second.intValue();
-        if (secondInt == 60) {
-            secondInt = 59;
-        }
-        int millisecondInt = millisecond.intValue();
-        int microsecondInt = microsecond.intValue();
-        int nanosecondInt = nanosecond.intValue();
-        IsoTime relativeTime = new IsoTime(hourInt, minuteInt, secondInt, millisecondInt, microsecondInt,
-                nanosecondInt);
-        if (!relativeTime.isValid()) {
-            return TemporalError.INVALID_TIME.reject(context);
-        }
-        IsoDateTime relativeDateTime = isoDate.atTime(relativeTime);
-        if (JSTypeChecking.isUndefinedOrMissing(timeZoneValue)) {
-            return new TemporalRelativeTo(isoDate, relativeTime, null, null, null);
-        }
-        if (!(timeZoneValue instanceof JSString timeZoneString)) {
-            return context.rejectTypeError("Temporal error: Time zone must be string.");
-        }
-        String timeZoneText = timeZoneString.value();
-        String normalizedTimeZoneId = TemporalTimeZone.parseTimeZoneIdentifierString(context, timeZoneText);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        boolean offsetTimeZoneIdentifier = TemporalTimeZone.isValidTimeZoneOffsetWithoutSeconds(normalizedTimeZoneId);
-        if (!offsetTimeZoneIdentifier) {
-            try {
-                TemporalTimeZone.resolveTimeZone(normalizedTimeZoneId);
-            } catch (DateTimeException invalidTimeZoneException) {
-                return context.rejectRangeError("Temporal error: Invalid time zone: " + normalizedTimeZoneId);
-            }
-        }
-
-        BigInteger epochNanoseconds;
-        Integer referenceOffsetSeconds;
-        if (offsetText != null) {
-            int offsetSeconds = TemporalTimeZone.parseOffsetSeconds(offsetText);
-            int zoneOffsetSeconds;
-            if (offsetTimeZoneIdentifier) {
-                zoneOffsetSeconds = TemporalTimeZone.parseOffsetSeconds(normalizedTimeZoneId);
-            } else {
-                try {
-                    BigInteger guessedEpochNanoseconds = TemporalTimeZone.utcDateTimeToEpochNs(isoDate, relativeTime,
-                            offsetSeconds);
-                    zoneOffsetSeconds = TemporalTimeZone.getOffsetSecondsFor(guessedEpochNanoseconds,
-                            normalizedTimeZoneId);
-                } catch (DateTimeException invalidTimeZoneException) {
-                    return context.rejectRangeError("Temporal error: Invalid time zone: " + normalizedTimeZoneId);
-                }
-            }
-            if (zoneOffsetSeconds != offsetSeconds) {
-                return TemporalError.INVALID_OFFSET.reject(context);
-            }
-            epochNanoseconds = TemporalTimeZone.utcDateTimeToEpochNs(isoDate, relativeTime, offsetSeconds);
-            referenceOffsetSeconds = offsetSeconds;
-        } else {
-            if (offsetTimeZoneIdentifier) {
-                int offsetSeconds = TemporalTimeZone.parseOffsetSeconds(normalizedTimeZoneId);
-                epochNanoseconds = TemporalTimeZone.utcDateTimeToEpochNs(isoDate, relativeTime, offsetSeconds);
-                referenceOffsetSeconds = offsetSeconds;
-            } else {
-                epochNanoseconds = relativeDateTime.toEpochNs(normalizedTimeZoneId);
-                referenceOffsetSeconds = TemporalTimeZone.getOffsetSecondsFor(epochNanoseconds, normalizedTimeZoneId);
-            }
-        }
-        if (!TemporalUtils.isValidEpochNanoseconds(epochNanoseconds)) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-        }
-        return new TemporalRelativeTo(isoDate, relativeTime, epochNanoseconds, normalizedTimeZoneId,
-                referenceOffsetSeconds);
-    }
-
-    private static TemporalRelativeTo parseRelativeToString(JSContext context, String relativeToText) {
-        if (relativeToText.startsWith("-000000")) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        String constrainedRelativeToText = constrainLeapSecond(relativeToText);
-        boolean hasTimeZoneAnnotation = relativeToText.contains("[");
-        boolean hasTimeComponent = relativeToText.contains("T") || relativeToText.contains("t");
-        boolean hasOffsetDesignator = TemporalTimeZone.hasOffsetDesignator(relativeToText);
-
-        if (hasTimeZoneAnnotation || (hasTimeComponent && hasOffsetDesignator)) {
-            if (!hasTimeZoneAnnotation && hasZuluDesignator(relativeToText)) {
-                return TemporalError.INVALID_RELATIVE_TO_STRING.reject(context);
-            }
-            String offsetText = TemporalTimeZone.extractOffsetText(relativeToText);
-            if (offsetText != null && !TemporalTimeZone.isValidOffsetString(offsetText)) {
-                return TemporalError.INVALID_OFFSET_STRING.reject(context);
-            }
-            if (!hasTimeZoneAnnotation) {
-                return parsePlainDateTime(context, constrainedRelativeToText);
-            }
-            IsoZonedDateTimeOffset parsedZonedDateTime = IsoZonedDateTimeOffset.parseZonedDateTimeString(context,
-                    constrainedRelativeToText);
-            if (parsedZonedDateTime == null || context.hasPendingException()) {
-                return null;
-            }
-            if (!parsedZonedDateTime.date().isWithinInstantDateTimeRange(parsedZonedDateTime.time())) {
-                return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-            }
-            String timeZoneId = parsedZonedDateTime.timeZoneId();
-            boolean offsetTimeZoneIdentifier = TemporalTimeZone.isValidTimeZoneOffsetWithoutSeconds(timeZoneId);
-            if (!offsetTimeZoneIdentifier) {
-                try {
-                    TemporalTimeZone.resolveTimeZone(timeZoneId);
-                } catch (DateTimeException invalidTimeZoneException) {
-                    return context.rejectRangeError("Temporal error: Invalid time zone: " + timeZoneId);
-                }
-            }
-            boolean hasSecondOrFractionOffset = offsetText != null
-                    && TemporalTimeZone.offsetTextIncludesSecondsOrFraction(offsetText);
-            IsoDateTime local = parsedZonedDateTime.date().atTime(parsedZonedDateTime.time());
-            BigInteger epochNanoseconds;
-            int zoneOffsetSeconds;
-            try {
-                if (offsetText == null && !offsetTimeZoneIdentifier) {
-                    epochNanoseconds = local.toEpochNs(timeZoneId, "compatible");
-                } else if (offsetText != null && !hasSecondOrFractionOffset && !offsetTimeZoneIdentifier) {
-                    ZoneOffset matched = TemporalOffsetInterpretation.matchingOffset(local.toLocalDateTime(),
-                            timeZoneId, parsedZonedDateTime.offsetSeconds(), true);
-                    epochNanoseconds = matched == null
-                            ? local.toEpochNs(timeZoneId, "compatible")
-                            : TemporalTimeZone.utcDateTimeToEpochNs(local.date(), local.time(),
-                                    matched.getTotalSeconds());
-                } else {
-                    epochNanoseconds = TemporalTimeZone.utcDateTimeToEpochNs(local.date(), local.time(),
-                            parsedZonedDateTime.offsetSeconds());
-                }
-                zoneOffsetSeconds = offsetTimeZoneIdentifier
-                        ? TemporalTimeZone.parseOffsetSeconds(timeZoneId)
-                        : TemporalTimeZone.getOffsetSecondsFor(epochNanoseconds, timeZoneId);
-            } catch (DateTimeException exception) {
-                return context.rejectRangeError("Temporal error: Invalid time zone: " + timeZoneId);
-            }
-            if (!TemporalUtils.isValidEpochNanoseconds(epochNanoseconds)) {
-                return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-            }
-            if (offsetText != null && !TemporalOffsetInterpretation.matches(zoneOffsetSeconds,
-                    parsedZonedDateTime.offsetSeconds(), !hasSecondOrFractionOffset)) {
-                return TemporalError.INVALID_OFFSET.reject(context);
-            }
-            int referenceOffsetSeconds = hasSecondOrFractionOffset
-                    ? parsedZonedDateTime.offsetSeconds()
-                    : zoneOffsetSeconds;
-            return new TemporalRelativeTo(parsedZonedDateTime.date(), parsedZonedDateTime.time(), epochNanoseconds,
-                    timeZoneId, referenceOffsetSeconds);
-        }
-
-        if (hasOffsetDesignator) {
-            return TemporalError.INVALID_RELATIVE_TO_STRING.reject(context);
-        }
-
-        return parsePlainDateTime(context, constrainedRelativeToText);
-    }
-
-    private static TemporalRelativeTo parsePlainDateTime(JSContext context, String constrainedRelativeToText) {
-        IsoCalendarDateTime parsedDateTime = IsoCalendarDateTime.parseDateTimeString(context,
-                constrainedRelativeToText);
-        if (parsedDateTime == null || context.hasPendingException()) {
-            return null;
-        }
-        IsoDate isoDate = parsedDateTime.date();
-        if (!isoDate.isWithinSupportedRange()) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-        }
-        return new TemporalRelativeTo(isoDate, parsedDateTime.time(), null, null, null);
-    }
-
-    static TemporalRelativeTo parseRelativeToValue(JSContext context, JSValue relativeToValue) {
-        if (relativeToValue instanceof JSTemporalPlainDate plainDate) {
-            return new TemporalRelativeTo(plainDate.getIsoDate(), IsoTime.MIDNIGHT, null, null, null);
-        }
-        if (relativeToValue instanceof JSTemporalPlainDateTime plainDateTime) {
-            return new TemporalRelativeTo(plainDateTime.getIsoDateTime().date(), plainDateTime.getIsoDateTime().time(),
-                    null, null, null);
-        }
-        if (relativeToValue instanceof JSTemporalZonedDateTime zonedDateTime) {
-            IsoDateTime relativeDateTime = IsoDateTime
-                    .createFromEpochNsAndTimeZoneId(zonedDateTime.getEpochNanoseconds(), zonedDateTime.getTimeZoneId());
-            int offsetSeconds = TemporalTimeZone.getOffsetSecondsFor(zonedDateTime.getEpochNanoseconds(),
+        if (value instanceof JSTemporalZonedDateTime zonedDateTime) {
+            return new TemporalRelativeTo(zonedDateTime.getCalendarId(), null, zonedDateTime.getEpochNanoseconds(),
                     zonedDateTime.getTimeZoneId());
-            return new TemporalRelativeTo(relativeDateTime.date(), relativeDateTime.time(),
-                    zonedDateTime.getEpochNanoseconds(), zonedDateTime.getTimeZoneId(), offsetSeconds);
         }
-
-        if (relativeToValue instanceof JSString relativeToString) {
-            return parseRelativeToString(context, relativeToString.value());
+        if (value instanceof JSString string) {
+            return parseString(context, string);
         }
-
-        if (relativeToValue instanceof JSObject relativeToObject) {
-            return parseRelativeToPropertyBag(context, relativeToObject);
+        if (value instanceof JSObject object) {
+            return parsePropertyBag(context, object);
         }
         return TemporalError.INVALID_RELATIVE_TO.reject(context);
     }
 
-    private static Long toOptionalIntegralLong(JSContext context, JSValue value, Long defaultValue) {
-        if (context.hasPendingException()) {
-            return null;
+    private static TemporalRelativeTo parseString(JSContext context, JSString string) {
+        if (IsoDateTimeParser.hasTimeZoneAnnotation(string.value())) {
+            return parseRelativeToValue(context,
+                    TemporalZonedDateTimeConstructor.toTemporalZonedDateTime(context, string));
         }
-        if (JSTypeChecking.isUndefinedOrMissing(value)) {
-            return defaultValue;
-        }
-        if (value instanceof JSFunction) {
-            return TemporalError.INVALID_RELATIVE_TO.reject(context);
-        }
-        long numericValue = TemporalUtils.toLongIfIntegral(context, value);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        return numericValue;
-    }
-
-    private static Long toRequiredIntegralLong(JSContext context, JSValue value) {
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (JSTypeChecking.isUndefinedOrMissing(value)) {
-            return TemporalError.INVALID_RELATIVE_TO.reject(context);
-        }
-        return toOptionalIntegralLong(context, value, null);
-    }
-
-    static BigInteger totalDurationNanoseconds(JSContext context, TemporalDuration durationRecord,
-            TemporalRelativeTo relativeToReference) {
-        if (relativeToReference == null) {
-            return durationRecord.dayTimeNanoseconds();
-        }
-        IsoDate date = relativeToReference.relativeDate();
-        boolean zoned = relativeToReference.epochNanoseconds() != null && relativeToReference.timeZoneId() != null;
-        BigInteger calendarNanoseconds;
-        try {
-            LocalDate start = LocalDate.of(date.year(), date.month(), date.day());
-            LocalDate end = start.plusYears(durationRecord.years()).plusMonths(durationRecord.months())
-                    .plusWeeks(durationRecord.weeks()).plusDays(durationRecord.days());
-            if (zoned && !durationRecord.hasAnyDateUnits()) {
-                // AddZonedDateTime with no date part adds the time to the reference instant itself.
-                calendarNanoseconds = BigInteger.ZERO;
-            } else if (zoned) {
-                // The intermediate wall time is resolved as "compatible", the earlier occurrence in a repeated hour:
-                // the reference's own offset belongs to the reference instant, not to the date the days lead to.
-                IsoDate endDate = new IsoDate(end.getYear(), end.getMonthValue(), end.getDayOfMonth());
-                BigInteger endEpoch = endDate.atTime(relativeToReference.relativeTime())
-                        .toEpochNs(relativeToReference.timeZoneId(), "compatible");
-                calendarNanoseconds = endEpoch.subtract(relativeToReference.epochNanoseconds());
-            } else {
-                calendarNanoseconds = BigInteger.valueOf(ChronoUnit.DAYS.between(start, end))
-                        .multiply(TemporalConstants.BI_DAY_NANOSECONDS);
-            }
-        } catch (ArithmeticException | DateTimeException e) {
-            TemporalError.INVALID_DURATION.raise(context);
-            return BigInteger.ZERO;
-        }
-        BigInteger totalNanoseconds = calendarNanoseconds.add(durationRecord.timeNanoseconds());
-        if (totalNanoseconds.abs().compareTo(TemporalConstants.MAX_ABSOLUTE_TIME_NANOSECONDS) > 0) {
-            TemporalError.DURATION_FIELD_OUT_OF_RANGE.raise(context);
-            return BigInteger.ZERO;
-        }
-        if (zoned && durationRecord.hasAnyDateUnits()) {
-            BigInteger targetEpochNanoseconds = relativeToReference.epochNanoseconds().add(totalNanoseconds);
-            if (!TemporalUtils.isValidEpochNanoseconds(targetEpochNanoseconds)) {
-                TemporalError.DURATION_FIELD_OUT_OF_RANGE.raise(context);
-                return BigInteger.ZERO;
-            }
-        }
-        return totalNanoseconds;
-    }
-
-    static TemporalRelativeToOption parseRoundRelativeToOption(JSContext context, JSValue relativeToValue) {
-        if (JSTypeChecking.isUndefinedOrMissing(relativeToValue)) {
-            return null;
-        }
-        TemporalRelativeTo relativeToReference = parseRelativeToValue(context, relativeToValue);
-        if (context.hasPendingException() || relativeToReference == null) {
-            return null;
-        }
-        if (relativeToReference.epochNanoseconds() == null || relativeToReference.timeZoneId() == null) {
-            LocalDateTime startDateTime = relativeToReference.relativeDate().atTime(relativeToReference.relativeTime())
-                    .toLocalDateTime();
-            return new TemporalRelativeToOption(startDateTime, false, null, null, null);
-        }
-        IsoDateTime localIsoDateTime;
-        if (TemporalUtils.isOffsetTimeZoneIdentifier(relativeToReference.timeZoneId())) {
-            int offsetSeconds = TemporalUtils.parseOffsetSecondsFromTimeZoneId(relativeToReference.timeZoneId());
-            IsoDateTime utcDateTime = IsoDateTime.createByEpochNs(relativeToReference.epochNanoseconds());
-            LocalDateTime utcLocalDateTime = utcDateTime.toLocalDateTime();
-            LocalDateTime offsetLocalDateTime = utcLocalDateTime.plusSeconds(offsetSeconds);
-            localIsoDateTime = IsoDateTime.createFromLocalDateTime(offsetLocalDateTime);
-        } else {
-            localIsoDateTime = IsoDateTime.createFromEpochNsAndTimeZoneId(relativeToReference.epochNanoseconds(),
-                    relativeToReference.timeZoneId());
-        }
-        LocalDateTime startDateTime = localIsoDateTime.toLocalDateTime();
-        return new TemporalRelativeToOption(startDateTime, true, relativeToReference.epochNanoseconds(),
-                relativeToReference.timeZoneId(), relativeToReference.offsetSeconds());
+        IsoCalendarDateTime parsed = IsoCalendarDateTime.parseDateTimeString(context, string.value());
+        return parsed == null || context.hasPendingException() ? null : of(context, parsed.date(), parsed.calendar());
     }
 }

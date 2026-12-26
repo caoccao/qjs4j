@@ -175,7 +175,7 @@ public class EvalDeclarationTest extends BaseJavetTest {
                         log.join();""",
                 """
                         globalThis.x = 'g';
-                        const inner = "(function () { var x = 'b'; return eval(\"(0, eval)('x')\") + x; })() + x";
+                        const inner = "(function () { var x = 'b'; return eval(\\"(0, eval)('x')\\") + x; })() + x";
                         const log = [];
                         for (let i = 0; i < 3; i++) log.push((function () { var x = 'a'; return eval(inner); })());
                         log.join();""",

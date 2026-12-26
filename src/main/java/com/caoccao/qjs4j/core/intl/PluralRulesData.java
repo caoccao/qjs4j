@@ -24,6 +24,7 @@ import java.util.*;
 /** Generated from CLDR 48 by scripts/python/generate_plural_rules.py. */
 public final class PluralRulesData {
     private static final Map<String, List<Rule>> CARDINAL = new HashMap<>();
+    private static final List<String> CATEGORIES = List.of("zero", "one", "two", "few", "many", "other");
     private static final Map<String, List<Rule>> ORDINAL = new HashMap<>();
     private static final Map<String, Map<String, String>> RANGES = new HashMap<>();
     static {
@@ -190,14 +191,19 @@ public final class PluralRulesData {
     }
 
     private static void addRules(Map<String, List<Rule>> data, String locales, String... definitions) {
-        List<Rule> rules = Arrays.stream(definitions).map(Rule::parse).toList();
+        // Rules overlap for some numbers with a negative exponent. ICU checks them in the order of their names.
+        List<Rule> rules = Arrays
+                .stream(definitions).map(Rule::parse).sorted(Comparator
+                        .comparing((Rule rule) -> rule.category().equals("other")).thenComparing(Rule::category))
+                .toList();
         for (String locale : locales.split(" ")) {
             data.put(locale, rules);
         }
     }
 
     public static List<String> categories(Locale locale, boolean ordinal) {
-        return rules(locale, ordinal).stream().map(Rule::category).toList();
+        List<String> categories = rules(locale, ordinal).stream().map(Rule::category).toList();
+        return CATEGORIES.stream().filter(categories::contains).toList();
     }
 
     public static String range(Locale locale, String start, String end) {

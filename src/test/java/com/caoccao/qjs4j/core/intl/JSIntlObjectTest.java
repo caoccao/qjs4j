@@ -165,6 +165,16 @@ public class JSIntlObjectTest extends BaseJavetTest {
     }
 
     @Test
+    public void testPluralRulesWithExponents() {
+        assertStringWithJavet(
+                """
+                        ['fr', 'pt', 'es', 'en', 'ru'].map((locale) => ['scientific', 'engineering', 'compact', 'standard'].map((notation) =>
+                          [0.045, 0.5, 1, 2, 1000, 1e6, 1.5e6].map((value) => new Intl.PluralRules(locale, { notation }).select(value)).join()).join()).join('|');""",
+                """
+                        ['fr', 'ar', 'ru', 'cy'].map((locale) => new Intl.PluralRules(locale).resolvedOptions().pluralCategories.join()).join('|');""");
+    }
+
+    @Test
     public void testRelativeTimeFormat() {
         assertBooleanWithJavet(
                 """

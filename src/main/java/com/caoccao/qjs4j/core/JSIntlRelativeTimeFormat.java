@@ -187,7 +187,7 @@ public final class JSIntlRelativeTimeFormat extends IntlServiceObject {
             result.push(createRelativeTimeLiteralPart(context, prefix));
         }
 
-        JSArray numberParts = numberFormat.formatToPartsFromFormatted(context, numberText);
+        JSArray numberParts = numberFormat.formatToParts(context, absoluteValue);
         for (int index = 0; index < numberParts.getLength(); index++) {
             JSValue numberPartValue = numberParts.get(index);
             if (numberPartValue instanceof JSObject numberPartObject) {

@@ -114,87 +114,33 @@ public final class TemporalCalendarDifference {
                 dateDifference.days(), 0, 0, 0, 0, 0, 0);
     }
 
-    static TemporalDuration differenceCalendarDates(JSContext context, IsoDate firstDate, IsoDate secondDate,
-            TemporalCalendarId calendarId, TemporalUnit largestUnit) {
-        TemporalDurationDateWeek dateDifference = TemporalDurationDateWeek.calendarDateUntil(context, firstDate,
-                secondDate, calendarId, largestUnit);
-        if (context.hasPendingException() || dateDifference == null) {
-            return null;
-        }
-        return new TemporalDuration(dateDifference.years(), dateDifference.months(), dateDifference.weeks(),
-                dateDifference.days(), 0, 0, 0, 0, 0, 0);
-    }
-
     private static TemporalDuration differenceDateTimes(JSContext context, IsoDateTime start, IsoDateTime end,
             TemporalCalendarId calendarId, TemporalDifferenceSettings settings) {
-        boolean noRounding = settings.roundingIncrement() == 1L && settings.smallestUnit() == TemporalUnit.NANOSECOND;
-        boolean sameTime = start.time().compareTo(end.time()) == 0;
-        boolean dateLargestUnit = settings.largestUnit().isDateUnit();
-        if (calendarId != TemporalCalendarId.ISO8601 && noRounding && sameTime && dateLargestUnit) {
-            return TemporalCalendarDifference.differenceCalendarDates(context, start.date(), end.date(), calendarId,
-                    settings.largestUnit());
-        } else {
-            return TemporalDurationArithmetic.differencePlainDateTime(context, start, end, settings.largestUnit(),
-                    settings.smallestUnit(), settings.roundingIncrement(), settings.roundingMode());
-        }
+        return TemporalRelativeDuration.from(context, start, calendarId).untilDateTime(end, settings.largestUnit(),
+                settings.smallestUnit(), settings.roundingIncrement(), settings.roundingMode());
     }
 
     private static TemporalDuration differenceTemporalZonedDateTime(JSContext context,
             JSTemporalZonedDateTime startZonedDateTime, JSTemporalZonedDateTime endZonedDateTime,
             TemporalDifferenceSettings settings) {
-        boolean requiresDateUnits = settings.largestUnit().isDateUnit() || settings.smallestUnit().isDateUnit();
-        if (!requiresDateUnits) {
-            return TemporalDuration.differenceEpochNanoseconds(startZonedDateTime.getEpochNanoseconds(),
-                    endZonedDateTime.getEpochNanoseconds(), settings.largestUnit(),
-                    settings.smallestUnit().getNanosecondFactor(), settings.roundingIncrement(),
-                    settings.roundingMode());
-        }
-
-        String startCanonicalTimeZoneId = TemporalTimeZone.canonicalizeTimeZoneIdentifierForEquals(context,
-                startZonedDateTime.getTimeZoneId());
-        if (context.hasPendingException()) {
-            return null;
-        }
-        String endCanonicalTimeZoneId = TemporalTimeZone.canonicalizeTimeZoneIdentifierForEquals(context,
-                endZonedDateTime.getTimeZoneId());
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!startCanonicalTimeZoneId.equals(endCanonicalTimeZoneId)) {
-            return context.rejectRangeError("Temporal error: Mismatched time zones.");
-        }
-
-        IsoDateTime startLocalDateTime = startZonedDateTime.toLocalDateTime();
-        IsoDateTime endLocalDateTime = IsoDateTime.createFromEpochNsAndTimeZoneId(
-                endZonedDateTime.getEpochNanoseconds(), startZonedDateTime.getTimeZoneId());
-
-        if (settings.largestUnit().isDateUnit() && !settings.smallestUnit().isDateUnit()) {
-            boolean sameDate = startLocalDateTime.date().equals(endLocalDateTime.date());
-            int wallClockSign = Integer.signum(endLocalDateTime.compareTo(startLocalDateTime));
-            int epochSign = Integer
-                    .signum(endZonedDateTime.getEpochNanoseconds().compareTo(startZonedDateTime.getEpochNanoseconds()));
-            if (sameDate && wallClockSign != 0 && epochSign != 0 && wallClockSign != epochSign) {
-                TemporalUnit timeLargestUnit;
-                if (TemporalUnit.HOUR.isLargerThan(settings.smallestUnit())) {
-                    timeLargestUnit = TemporalUnit.HOUR;
-                } else {
-                    timeLargestUnit = settings.smallestUnit();
-                }
-                return TemporalDuration.differenceEpochNanoseconds(startZonedDateTime.getEpochNanoseconds(),
-                        endZonedDateTime.getEpochNanoseconds(), timeLargestUnit,
-                        settings.smallestUnit().getNanosecondFactor(), settings.roundingIncrement(),
-                        settings.roundingMode());
+        if (settings.largestUnit().isDateUnit()) {
+            String startTimeZoneId = TemporalTimeZone.canonicalizeTimeZoneIdentifierForEquals(context,
+                    startZonedDateTime.getTimeZoneId());
+            String endTimeZoneId = startTimeZoneId == null
+                    ? null
+                    : TemporalTimeZone.canonicalizeTimeZoneIdentifierForEquals(context,
+                            endZonedDateTime.getTimeZoneId());
+            if (context.hasPendingException()) {
+                return null;
+            }
+            if (!startTimeZoneId.equals(endTimeZoneId)) {
+                return context.rejectRangeError("Temporal error: Mismatched time zones.");
             }
         }
-
-        TemporalCalendarId calendarId = startZonedDateTime.getCalendarId();
-        if (calendarId == TemporalCalendarId.ISO8601) {
-            return TemporalDurationArithmetic.differenceZonedDateTime(context, startZonedDateTime.getEpochNanoseconds(),
-                    endZonedDateTime.getEpochNanoseconds(), startZonedDateTime.getTimeZoneId(), settings.largestUnit(),
-                    settings.smallestUnit(), settings.roundingIncrement(), settings.roundingMode());
-        }
-
-        return differenceDateTimes(context, startLocalDateTime, endLocalDateTime, calendarId, settings);
+        return TemporalRelativeDuration.from(context, startZonedDateTime.getEpochNanoseconds(),
+                startZonedDateTime.getTimeZoneId(), startZonedDateTime.getCalendarId())
+                .untilInstant(endZonedDateTime.getEpochNanoseconds(), settings.largestUnit(), settings.smallestUnit(),
+                        settings.roundingIncrement(), settings.roundingMode());
     }
 
     private static JSValue finishDifference(JSContext context, TemporalDuration durationRecord, boolean since) {
