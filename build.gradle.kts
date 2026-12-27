@@ -403,9 +403,9 @@ val packageCoverageFloors = mapOf(
     "com/caoccao/qjs4j/compilation/lexer" to ("0.80" to "0.69"),
     "com/caoccao/qjs4j/cli" to ("0.88" to "0.88"),
     "com/caoccao/qjs4j/compilation/compiler" to ("0.82" to "0.73"),
-    "com/caoccao/qjs4j/regexp" to ("0.74" to "0.62"),
+    "com/caoccao/qjs4j/utils/regexp" to ("0.74" to "0.62"),
     "com/caoccao/qjs4j/compilation/parser" to ("0.75" to "0.63"),
-    "com/caoccao/qjs4j/unicode" to ("0.67" to "0.57"),
+    "com/caoccao/qjs4j/utils/unicode" to ("0.67" to "0.57"),
     // Calibrated to the *lowest* figure across supported JDKs, not to the toolchain's: on JDK 25
     // the lock-free half of ByteArrayAtomics is unreachable by construction, and on 17 and 21 the
     // locked half is only reached through its package-private entry points. Neither run covers

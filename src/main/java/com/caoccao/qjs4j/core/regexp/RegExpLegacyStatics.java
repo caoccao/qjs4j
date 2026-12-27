@@ -29,32 +29,11 @@ import com.caoccao.qjs4j.core.JSContext;
 public final class RegExpLegacyStatics {
     /** The number of captures with a name: {@code RegExp.$1} through {@code RegExp.$9}. */
     private static final int ADDRESSABLE_CAPTURES = 9;
-    private String input;
-    /**
-     * {@code RegExp.leftContext}, built on first read; null until then.
-     */
-    private String leftContext;
-    /** The start and the end of the last match in {@link #matchSubject}, then those of each of its captures. */
-    private int[] offsets;
-    /**
-     * {@code RegExp.rightContext}, built on first read; null until then.
-     */
-    private String rightContext;
-    /**
-     * The subject of the last successful match. Kept apart from {@link #input}, which a script can reassign without
-     * changing the values that come from the match.
-     */
-    private String subject;
+    /** The last successful match, or null after {@link #release()}. */
+    private Match match;
 
     public RegExpLegacyStatics() {
         update("", new int[]{0, 0});
-    }
-
-    private String capture(int index) {
-        // A group that took no part in the match has no offsets, and a closed context has no subject.
-        return offsets[index * 2] < 0 || subject == null
-                ? ""
-                : subject.substring(offsets[index * 2], offsets[index * 2 + 1]);
     }
 
     /**
@@ -65,13 +44,12 @@ public final class RegExpLegacyStatics {
      * @return the capture, or the empty string when there is none
      */
     public String getCapture(int captureIndex) {
-        return captureIndex < 1 || captureIndex > ADDRESSABLE_CAPTURES || captureIndex >= offsets.length / 2
-                ? ""
-                : capture(captureIndex);
+        return match == null || captureIndex < 1 || captureIndex > ADDRESSABLE_CAPTURES
+                || captureIndex >= match.offsets.length / 2 ? "" : match.capture(captureIndex);
     }
 
     public String getInput() {
-        return input;
+        return match == null ? null : match.input;
     }
 
     /**
@@ -80,7 +58,7 @@ public final class RegExpLegacyStatics {
      * @return the text of the last match, or null after {@link #release()}
      */
     public String getLastMatch() {
-        return subject == null ? null : capture(0);
+        return match == null ? null : match.capture(0);
     }
 
     /**
@@ -91,10 +69,10 @@ public final class RegExpLegacyStatics {
      * @return the capture, or null after {@link #release()}
      */
     public String getLastParen() {
-        if (subject == null) {
+        if (match == null) {
             return null;
         }
-        return offsets.length > 2 ? capture(offsets.length / 2 - 1) : "";
+        return match.offsets.length > 2 ? match.capture(match.offsets.length / 2 - 1) : "";
     }
 
     /**
@@ -103,10 +81,15 @@ public final class RegExpLegacyStatics {
      * @return the left context, or null after {@link #release()}
      */
     public String getLeftContext() {
-        if (leftContext == null && subject != null) {
-            leftContext = subject.substring(0, offsets[0]);
+        if (match != null && match.leftContext == null) {
+            match.leftContext = match.subject.substring(0, match.offsets[0]);
         }
-        return leftContext;
+        return match == null ? null : match.leftContext;
+    }
+
+    /** The last successful match, for a caller that has to {@linkplain #setMatch put it back}. */
+    public Match getMatch() {
+        return match;
     }
 
     /**
@@ -115,10 +98,10 @@ public final class RegExpLegacyStatics {
      * @return the right context, or null after {@link #release()}
      */
     public String getRightContext() {
-        if (rightContext == null && subject != null) {
-            rightContext = subject.substring(offsets[1]);
+        if (match != null && match.rightContext == null) {
+            match.rightContext = match.subject.substring(match.offsets[1]);
         }
-        return rightContext;
+        return match == null ? null : match.rightContext;
     }
 
     /**
@@ -128,18 +111,18 @@ public final class RegExpLegacyStatics {
      * must own nothing.
      */
     public void release() {
-        input = null;
-        subject = null;
-        leftContext = null;
-        rightContext = null;
+        match = null;
     }
 
     public void setInput(String inputValue) {
-        if (inputValue == null) {
-            input = "";
-        } else {
-            input = inputValue;
+        if (match != null) {
+            match.input = inputValue == null ? "" : inputValue;
         }
+    }
+
+    /** Take back the matches since another one. */
+    public void setMatch(Match match) {
+        this.match = match;
     }
 
     /**
@@ -153,10 +136,30 @@ public final class RegExpLegacyStatics {
      *            took no part; the caller must not change the array afterwards
      */
     public void update(String subject, int[] offsets) {
-        this.input = subject;
-        this.subject = subject;
-        this.offsets = offsets;
-        this.leftContext = null;
-        this.rightContext = null;
+        match = new Match(subject, offsets);
+    }
+
+    /** A successful match. It is one object, so recording a match is a single store. */
+    public static final class Match {
+        /** {@code RegExp.input}, which a script can reassign without changing the values that come from the match. */
+        private String input;
+        /** {@code RegExp.leftContext}, built on first read; null until then. */
+        private String leftContext;
+        /** The start and the end of the match, then those of each of its captures. */
+        private final int[] offsets;
+        /** {@code RegExp.rightContext}, built on first read; null until then. */
+        private String rightContext;
+        private final String subject;
+
+        private Match(String subject, int[] offsets) {
+            this.input = subject;
+            this.subject = subject;
+            this.offsets = offsets;
+        }
+
+        private String capture(int index) {
+            // A group that took no part in the match has no offsets.
+            return offsets[index * 2] < 0 ? "" : subject.substring(offsets[index * 2], offsets[index * 2 + 1]);
+        }
     }
 }

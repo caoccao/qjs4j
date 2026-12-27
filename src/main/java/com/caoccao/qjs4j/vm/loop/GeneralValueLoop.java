@@ -41,7 +41,7 @@ import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
  * compiles such a loop for all the plans that run in it.
  */
 public final class GeneralValueLoop extends ValueLoop {
-    /** Make the stores of the iteration, whose guards have all passed. */
+    /** Make the stores of the iteration, whose guards have all passed, and keep its matches. */
     public static final int COMMIT = 35;
     /** Create an object, an array or a function; see {@link Creation}. */
     public static final int CREATE = 36;
@@ -62,6 +62,8 @@ public final class GeneralValueLoop extends ValueLoop {
     public final Step[] invariants;
     /** Whether each iteration takes a value from the iterator whose record is on top of the stack. */
     public final boolean iterates;
+    /** Whether a step replaces the last match of the realm. */
+    public final boolean records;
     /** The most stores that an iteration makes. */
     private final int stores;
     /** The values to read ahead. A loop that keeps leaving the plan would read most of them again. */
@@ -76,10 +78,13 @@ public final class GeneralValueLoop extends ValueLoop {
         this.iterates = iterates;
         this.creations = creations;
         this.writes = writes;
+        boolean records = false;
         int stores = 0;
         for (Step step : steps) {
+            records |= step.records();
             stores += step.op() >= PUT_ELEMENT ? 1 : 0;
         }
+        this.records = records;
         this.stores = stores;
     }
 
@@ -373,6 +378,9 @@ public final class GeneralValueLoop extends ValueLoop {
                         case COMMIT :
                             commit(context, stores, slots, pending, numbers, values);
                             pending = 0;
+                            if (records) {
+                                batch.keepMatches();
+                            }
                             continue;
                         default :
                             throw new AssertionError(step.op());
@@ -443,6 +451,9 @@ public final class GeneralValueLoop extends ValueLoop {
         }
         if (!computeInvariants(batch.vm.context, batch.numbers, batch.values)) {
             return false;
+        }
+        if (records) {
+            batch.recordMatches();
         }
         if (iterates) {
             JSIterator iterator = (JSIterator) frame.stack()[sp - NumericLoop.Iteration.RECORD_SIZE];

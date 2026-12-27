@@ -17,9 +17,9 @@
 package com.caoccao.qjs4j.core.regexp;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.regexp.RegExpBytecode;
-import com.caoccao.qjs4j.regexp.RegExpCompiler;
-import com.caoccao.qjs4j.regexp.RegExpEngine;
+import com.caoccao.qjs4j.utils.regexp.RegExpBytecode;
+import com.caoccao.qjs4j.utils.regexp.RegExpCompiler;
+import com.caoccao.qjs4j.utils.regexp.RegExpEngine;
 
 import java.util.Arrays;
 
@@ -64,7 +64,8 @@ public final class RegExpCompilationCache {
             return entry;
         }
         RegExpBytecode bytecode = new RegExpCompiler(context.getUnicodePropertyResolver()).compile(pattern, flags);
-        entry = new Entry(pattern, flags, backtrackLimit, bytecode, new RegExpEngine(bytecode, backtrackLimit),
+        entry = new Entry(pattern, flags, backtrackLimit, bytecode,
+                new RegExpEngine(bytecode, backtrackLimit, context.getVirtualMachine().loopCompilationThreshold),
                 bytecode.flagsToString());
         if (pattern.length() <= MAX_LENGTH && bytecode.instructions().length <= MAX_LENGTH) {
             entries[slot] = entry;

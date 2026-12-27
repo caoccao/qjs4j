@@ -17,6 +17,7 @@ package com.caoccao.qjs4j.vm.codegen;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.utils.jvm.JvmMembers;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.loop.CallLoop;
 import com.caoccao.qjs4j.vm.loop.ClosureLoopTest;
@@ -26,16 +27,13 @@ import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
 import com.caoccao.qjs4j.vm.loop.LoopFormTest;
 import com.caoccao.qjs4j.vm.loop.ObjectLoopTest;
 import com.caoccao.qjs4j.vm.loop.OuterVariableLoopTest;
+import com.caoccao.qjs4j.vm.loop.RegExpLoopTest;
 import com.caoccao.qjs4j.vm.loop.StringLoopTest;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.loop.ValueLoopTest;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -321,40 +319,10 @@ public class CompiledLoopTest extends BaseJavetTest {
                 .hasToString(Integer.toString(750 * 44 * ('a' + 'b' + 'c' + 'd')));
     }
 
-    /** A misspelled member would only fail when its instruction runs. */
     @Test
     public void testMembers() throws Exception {
-        List<String> checked = new ArrayList<>();
-        for (Field field : LoopCompiler.class.getDeclaredFields()) {
-            if (field.getType() != JvmClass.Member.class) {
-                continue;
-            }
-            field.setAccessible(true);
-            JvmClass.Member member = (JvmClass.Member) field.get(null);
-            Class<?> type;
-            int modifiers;
-            if (member.isConstructor()) {
-                Constructor<?> constructor = member.owner().getDeclaredConstructor(member.parameters());
-                type = void.class;
-                modifiers = constructor.getModifiers();
-            } else if (member.parameters() == null) {
-                Field target = member.owner().getDeclaredField(member.name());
-                type = target.getType();
-                modifiers = target.getModifiers();
-            } else {
-                Method target = member.owner().getDeclaredMethod(member.name(), member.parameters());
-                type = target.getReturnType();
-                modifiers = target.getModifiers();
-            }
-            assertThat(type).as(field.getName()).isEqualTo(member.type());
-            assertThat(Modifier.isStatic(modifiers)).as(field.getName()).isEqualTo(member.isStatic());
-            assertThat(Modifier.isPrivate(modifiers)).as(field.getName()).isFalse();
-            assertThat(member.owner().getPackage() == LoopCompiler.class.getPackage()
-                    || Modifier.isPublic(member.owner().getModifiers()) && Modifier.isPublic(modifiers))
-                    .as(field.getName()).isTrue();
-            checked.add(field.getName());
-        }
-        assertThat(checked).contains("ELEMENT", "INTERRUPT_COUNTER", "CONSTRUCTOR").hasSizeGreaterThan(50);
+        List<String> checked = JvmMembers.assertMembers(LoopCompiler.class);
+        assertThat(checked).contains("ELEMENT", "INTERRUPT_COUNTER", "CONTEXT").hasSizeGreaterThan(50);
     }
 
     /** Code that expects integers gives way to another one if a variable keeps holding something else. */
@@ -533,6 +501,13 @@ public class CompiledLoopTest extends BaseJavetTest {
     }
 
     static final class OuterVariables extends OuterVariableLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class RegExps extends RegExpLoopTest {
         @Override
         protected JSRuntime createRuntime() {
             return createCompilingRuntime(0);

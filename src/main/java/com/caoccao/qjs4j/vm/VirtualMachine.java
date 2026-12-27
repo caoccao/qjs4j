@@ -92,7 +92,10 @@ public final class VirtualMachine {
     public int interruptCounter;
     /** The {@code this} of the last activation to return, null for a derived constructor without one. */
     public JSValue lastConstructorThisArg;
-    /** The steps that a register plan runs before it gets the code of a {@link CompiledLoop}. */
+    /**
+     * The steps that a register plan runs before it gets the code of a {@link CompiledLoop}, and the work of a regular
+     * expression before it gets code.
+     */
     public long loopCompilationThreshold;
     /** The frame whose script called the native function now running, or null; see {@link #enterNative}. */
     public StackFrame nativeCallFrame;

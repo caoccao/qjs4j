@@ -18,15 +18,16 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.regexp.RegExpCompilationCache;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
-import com.caoccao.qjs4j.regexp.RegExpBytecode;
-import com.caoccao.qjs4j.regexp.RegExpCompiler;
-import com.caoccao.qjs4j.regexp.RegExpEngine;
-import com.caoccao.qjs4j.regexp.RegExpFlags;
+import com.caoccao.qjs4j.utils.regexp.RegExpBytecode;
+import com.caoccao.qjs4j.utils.regexp.RegExpCompiler;
+import com.caoccao.qjs4j.utils.regexp.RegExpEngine;
+import com.caoccao.qjs4j.utils.regexp.RegExpFlags;
 
 /**
  * Represents a JavaScript RegExp object. Uses QuickJS-based regex compiler and execution engine.
  */
 public final class JSRegExp extends JSObject implements RegExpFlags {
+    private static final int LAST_INDEX_OFFSET = 0;
     public static final String NAME = "RegExp";
     private RegExpBytecode bytecode;
     private RegExpEngine engine;
@@ -86,6 +87,14 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
             return (int) num.value();
         }
         return 0;
+    }
+
+    /**
+     * What the {@code lastIndex} property holds. A regular expression has it as its first property and never loses it,
+     * and no getter can take its place.
+     */
+    public JSValue getLastIndexValue() {
+        return propertyValues[LAST_INDEX_OFFSET];
     }
 
     /**

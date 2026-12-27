@@ -801,11 +801,21 @@ public final class ValueLoopDecoder {
         }
         cost++;
         int[] arguments = Arrays.copyOfRange(stack, base + 2, sp);
+        boolean records = method != null && callee instanceof JSNativeFunction function
+                && function.getRecordingCallback(frame.virtualMachine.context) != null;
         if (method != null) {
             looked.add(code.getAtom(method.atom));
             if (callee instanceof JSNativeFunction function && function
                     .getDirectCallback(frame.virtualMachine.context) instanceof JSNativeCallback.Write write) {
                 return putItem(method, write, base, arguments);
+            }
+            if (records) {
+                if (counted) {
+                    return needGeneralPlan();
+                }
+                // The function can look this up in the prototype. A store there that waits for the end of the iteration
+                // would come too late. The plan has none into the regular expression itself.
+                looked.add(JSPropertyKey.EXEC.asString());
             }
         }
         sp = base;
@@ -813,6 +823,7 @@ public final class ValueLoopDecoder {
         call.expected = stores.items();
         call.atom = method != null ? method.atom : UNASSIGNED;
         call.callee = method != null ? UNASSIGNED : target;
+        call.records = records;
         return true;
     }
 
